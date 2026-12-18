@@ -194,6 +194,26 @@ extension type Feet(int v) {
 	})
 }
 
+// A mixin's members are named under it, as a class's are.
+func TestDartMixinMembersAreQualified(t *testing.T) {
+	res := parse(t, "a.dart", `mixin Walker on Animal {
+  int steps = 0;
+  void walk() {}
+}
+class Animal {
+  void walk() {}
+}
+`)
+	var got []string
+	for _, s := range res.Symbols {
+		got = append(got, s.Name+"="+s.FQN)
+	}
+	wantList(t, "qualified names", got, []string{
+		"Walker=", "steps=a.dart:Walker.steps", "walk=a.dart:Walker.walk",
+		"Animal=", "walk=a.dart:Animal.walk",
+	})
+}
+
 // `\. file` sources a file exactly as `. file` and `source file` do. Each
 // path is recorded against the script's directory and against the root.
 func TestBashBackslashDotIsAnImport(t *testing.T) {

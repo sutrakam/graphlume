@@ -1077,6 +1077,9 @@ func classifyNodeType(language, typ string) shFlags {
 		// below. Its members had no container, so two extension types'
 		// `show` shared a name.
 		typ == "extension_type_declaration" && language == "dart",
+		// A Dart mixin's members were not named under it either: a mixin's
+		// `walk` and a class's `walk` in one file shared a name.
+		language == "dart" && isDartMixin(typ),
 		has("class", "struct", "interface", "trait_", "enum", "record", "protocol", "extension") &&
 			!has("_type", "constant", "member", "pattern", "_list", "parameter", "field"):
 		f |= shMaybeClass
@@ -1236,6 +1239,25 @@ func (w *shWalker) classNameOf(n *ts.Node) (string, uint32, bool) {
 			}
 		}
 		return "", 0, false
+	}
+	if w.language == "dart" && isDartMixin(typ) {
+		// `mixin Walker on Animal { ... }` has no `name` or `body` field: the
+		// first identifier is the mixin and the class_body holds its members.
+		var name *ts.Node
+		body := false
+		for _, kid := range n.Children() {
+			switch {
+			case kid == nil:
+			case name == nil && kid.Type(w.lang) == "identifier":
+				name = kid
+			case kid.Type(w.lang) == "class_body":
+				body = true
+			}
+		}
+		if name == nil || !body {
+			return "", 0, false
+		}
+		return w.text(name), name.StartByte(), true
 	}
 	nameNode := w.field(n, "name")
 	switch typ {
