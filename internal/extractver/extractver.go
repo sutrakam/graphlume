@@ -239,11 +239,20 @@ const Shared = "14"
 // (parse/shape.go).
 // objc 5: a message written over several lines carries its arity
 // (parse/generic.go).
+// ruby 4, php 4, python 5: routes read from the syntax tree and the URL the
+// application serves. A Sinatra route block is a function symbol and its bare
+// helper names are calls (parse/lang_ruby_sinatra.go); Rails routes files are
+// interpreted (scope, singular resources, param:, devise_for); Laravel
+// Route::resource reads its controller and options array, Symfony parameters
+// drop their entity mapping; Django url() entries are routes, Flask methods=
+// takes a tuple or a set, FastAPI app.mount prefixes a sub-application
+// (analyze/api).
+//
 // caddy 1, disassembly 1, jq 1, nim 1: these four grammars are no longer part
 // of GraphLume (internal/grammarset), so a file an earlier build recorded
 // under one of them is read again once and keeps no rows from that grammar.
-var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 3, "python": 4, "typescript": 7, "c_sharp": 6, "tsx": 6,
-	"javascript": 5, "rust": 3, "cpp": 6, "cuda": 1, "hlsl": 1, "php": 3, "scala": 3, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
+var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 3, "python": 5, "typescript": 7, "c_sharp": 6, "tsx": 6,
+	"javascript": 5, "rust": 3, "cpp": 6, "cuda": 1, "hlsl": 1, "php": 4, "scala": 3, "crystal": 1, "apex": 2, "d": 1, "ruby": 4,
 	"kotlin": 4, "c": 5, "lua": 1, "dart": 1, "elixir": 1, "haskell": 3, "objc": 5,
 	"caddy": 1, "disassembly": 1, "jq": 1, "nim": 1}
 
