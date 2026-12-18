@@ -3,6 +3,8 @@ package capability
 import (
 	"path"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/sutrakam/graphlume/internal/engine"
 	"github.com/sutrakam/graphlume/internal/registry"
@@ -136,6 +138,9 @@ func inTestSourceTree(segs []string) bool {
 	return false
 }
 
+// goTestPrefixes are the function-name prefixes `go test` runs.
+var goTestPrefixes = []string{"Test", "Benchmark", "Fuzz", "Example"}
+
 func startsWord(s string) bool {
 	if s == "" {
 		return false
@@ -144,17 +149,26 @@ func startsWord(s string) bool {
 	return c >= 'A' && c <= 'Z'
 }
 
+// goTestRest reports whether what follows Test, Benchmark, Fuzz or Example
+// makes a function name one `go test` runs: the rest is empty or does not
+// start with a lower-case letter. Test_parse and Test1 are tests; Testing
+// and Testify are not.
+func goTestRest(rest string) bool {
+	if rest == "" {
+		return true
+	}
+	r, _ := utf8.DecodeRuneInString(rest)
+	return !unicode.IsLower(r)
+}
+
 // IsTestName reports whether a symbol name follows a test-function convention.
 func IsTestName(name string) bool {
+	for _, p := range goTestPrefixes {
+		if rest, ok := strings.CutPrefix(name, p); ok && rest != "" && goTestRest(rest) {
+			return true
+		}
+	}
 	switch {
-	case strings.HasPrefix(name, "Test") && startsWord(strings.TrimPrefix(name, "Test")):
-		return true
-	case strings.HasPrefix(name, "Benchmark") && startsWord(strings.TrimPrefix(name, "Benchmark")):
-		return true
-	case strings.HasPrefix(name, "Fuzz") && startsWord(strings.TrimPrefix(name, "Fuzz")):
-		return true
-	case strings.HasPrefix(name, "Example") && startsWord(strings.TrimPrefix(name, "Example")):
-		return true
 	case strings.HasPrefix(name, "test_"), strings.HasPrefix(name, "should_"):
 		return true
 	case strings.HasSuffix(name, "Test"), strings.HasSuffix(name, "Tests"),
@@ -397,8 +411,8 @@ func IsRunnableTest(kind, name, filePath string) bool {
 		return false
 	}
 	if strings.HasSuffix(filePath, "_test.go") {
-		for _, p := range []string{"Test", "Benchmark", "Fuzz", "Example"} {
-			if strings.HasPrefix(name, p) && startsWord(strings.TrimPrefix(name, p)) {
+		for _, p := range goTestPrefixes {
+			if rest, ok := strings.CutPrefix(name, p); ok && goTestRest(rest) {
 				return true
 			}
 		}

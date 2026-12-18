@@ -271,3 +271,29 @@ func TestIsTestSymbolLooseWithTheSwitchOff(t *testing.T) {
 		t.Fatal("a test-shaped name in a production file counted as a test with the switch off")
 	}
 }
+
+// `go test` runs TestXxx whenever the rest does not start with a lower-case
+// letter, so Test_readUntilSafeBoundary is a test, not a helper (E2E D4).
+func TestGoTestNamesFollowTheGoTestRule(t *testing.T) {
+	t.Parallel()
+	cases := map[string]bool{
+		"Test_readUntilSafeBoundary": true,
+		"Test1":                      true,
+		"Benchmark_parse":            true,
+		"Fuzz_x":                     true,
+		"Example_basic":              true,
+		"TestÜber":                   true,
+		"Testing":                    false,
+		"Testify":                    false,
+		"Testüber":                   false,
+		"helper":                     false,
+	}
+	for name, want := range cases {
+		if got := IsRunnableTest("function", name, "sources/common_test.go"); got != want {
+			t.Errorf("IsRunnableTest(%q) = %v, want %v", name, got, want)
+		}
+		if got := IsTestName(name); got != want {
+			t.Errorf("IsTestName(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
