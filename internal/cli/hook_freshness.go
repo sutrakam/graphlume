@@ -73,8 +73,33 @@ func freshnessAnswer(ctx context.Context, g *Global, stdin io.Reader, rev func(c
 	}
 	ctx, cancel := context.WithTimeout(ctx, freshnessLimit)
 	defer cancel()
+	// The read is bounded by the deadline too: a standard input that stays
+	// open with no data, or half an object, kept the hook waiting forever
+	// (Claude Code runs it on every SessionStart). The buffered channel lets
+	// the reader finish and exit after the hook has given up.
+	type decoded struct {
+		in  freshnessEvent
+		err error
+	}
+	done := make(chan decoded, 1)
+	go func() {
+		var d decoded
+		defer func() {
+			if recover() != nil {
+				d.err = io.ErrUnexpectedEOF
+			}
+			done <- d
+		}()
+		d.err = json.NewDecoder(io.LimitReader(stdin, hookrouter.MaxPostInput)).Decode(&d.in)
+	}()
 	var in freshnessEvent
-	if err := json.NewDecoder(io.LimitReader(stdin, hookrouter.MaxPostInput)).Decode(&in); err != nil {
+	select {
+	case d := <-done:
+		if d.err != nil {
+			return nil
+		}
+		in = d.in
+	case <-ctx.Done():
 		return nil
 	}
 	switch in.Event {
