@@ -70,6 +70,35 @@ func (r *Registry) CompilerImports(ctx context.Context, runID int64) (map[string
 // Row ids only grow, so a delete-and-reinsert moves the id total even when
 // the counts match. edge_withdrawals has no row id; its total is over the
 // endpoints and line of each withdrawal.
+//
+// A file's edges are read from edges itself, by its file id or (for an edge
+// stored by path) its path: filtering edges_v on evidence_file reads every
+// edge of the run once per file, which on prometheus (1,800 files, 250,000
+// edges) was 168 of the 200 seconds `graphlume resolve` took. The value is
+// the one the edges_v statement gave, so a recorded digest still compares.
+const compilerProofDigestSQL = `
+	SELECT f.path, f.content_hash,
+	       COALESCE((SELECT tool FROM compiler_coverage c WHERE c.index_run_id = f.index_run_id AND c.file_id = f.id), ''),
+	       COALESCE((SELECT group_concat(source || ':' || n || ':' || s, ',') FROM (
+	           SELECT (SELECT es.name FROM edge_sources es WHERE es.id = x.source_id) AS source, count(*) n, total(x.id) s FROM (
+	               SELECT e.id, e.source_id FROM edges e
+	                WHERE e.evidence_file_id = f.id AND e.index_run_id = f.index_run_id
+	               UNION ALL
+	               SELECT e.id, e.source_id FROM edges e
+	                WHERE e.evidence_path = f.path AND e.index_run_id = f.index_run_id AND e.evidence_file_id IS NULL) x
+	            GROUP BY x.source_id ORDER BY source)), ''),
+	       (SELECT count(*) || ':' || total(src_id + dst_id + evidence_line) FROM edge_withdrawals
+	         WHERE index_run_id = f.index_run_id AND evidence_file = f.path),
+	       COALESCE((SELECT group_concat(resolution || ':' || resolution_source || ':' || prior_resolution || ':' || n || ':' || s, ',') FROM (
+	           SELECT resolution, resolution_source, prior_resolution, count(*) n, total(COALESCE(resolved_symbol_id, 0)) s
+	             FROM symbol_references WHERE file_id = f.id
+	            GROUP BY 1, 2, 3 ORDER BY 1, 2, 3)), '')
+	  FROM files f
+	 WHERE f.index_run_id = ?
+	   AND f.language IN (SELECT value FROM json_each(?))
+	   AND (? IN ('', '.') OR f.path LIKE ? || '/%' ESCAPE '\')
+	 ORDER BY f.path`
+
 func (r *Registry) CompilerProofDigest(ctx context.Context, runID int64, dir string, languages []string) (string, error) {
 	langs, err := json.Marshal(languages)
 	if err != nil {
@@ -79,24 +108,7 @@ func (r *Registry) CompilerProofDigest(ctx context.Context, runID int64, dir str
 		langs = []byte("[]")
 	}
 	esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(dir)
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT f.path, f.content_hash,
-		       COALESCE((SELECT tool FROM compiler_coverage c WHERE c.index_run_id = f.index_run_id AND c.file_id = f.id), ''),
-		       COALESCE((SELECT group_concat(source || ':' || n || ':' || s, ',') FROM (
-		           SELECT source, count(*) n, total(id) s FROM edges_v
-		            WHERE index_run_id = f.index_run_id AND evidence_file = f.path
-		            GROUP BY source ORDER BY source)), ''),
-		       (SELECT count(*) || ':' || total(src_id + dst_id + evidence_line) FROM edge_withdrawals
-		         WHERE index_run_id = f.index_run_id AND evidence_file = f.path),
-		       COALESCE((SELECT group_concat(resolution || ':' || resolution_source || ':' || prior_resolution || ':' || n || ':' || s, ',') FROM (
-		           SELECT resolution, resolution_source, prior_resolution, count(*) n, total(COALESCE(resolved_symbol_id, 0)) s
-		             FROM symbol_references WHERE file_id = f.id
-		            GROUP BY 1, 2, 3 ORDER BY 1, 2, 3)), '')
-		  FROM files f
-		 WHERE f.index_run_id = ?
-		   AND f.language IN (SELECT value FROM json_each(?))
-		   AND (? IN ('', '.') OR f.path LIKE ? || '/%' ESCAPE '\')
-		 ORDER BY f.path`, runID, string(langs), dir, esc)
+	rows, err := r.db.QueryContext(ctx, compilerProofDigestSQL, runID, string(langs), dir, esc)
 	if err != nil {
 		return "", fmt.Errorf("registry: compiler proof digest: %w", err)
 	}

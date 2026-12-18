@@ -2,6 +2,10 @@ package registry
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -123,5 +127,109 @@ func TestApplyStagedProofKeepingLeavesKeptFilesProof(t *testing.T) {
 	}
 	if src != ResolutionSourceRuledOut {
 		t.Errorf("b.py's ruled-out mark was cleared (source %q)", src)
+	}
+}
+
+// legacyProofDigestSQL is the statement CompilerProofDigest ran before it read
+// edges by file: the same value, found by reading every edge of the run once
+// per file. Kept so the test can hold the two to one answer.
+const legacyProofDigestSQL = `
+		SELECT f.path, f.content_hash,
+		       COALESCE((SELECT tool FROM compiler_coverage c WHERE c.index_run_id = f.index_run_id AND c.file_id = f.id), ''),
+		       COALESCE((SELECT group_concat(source || ':' || n || ':' || s, ',') FROM (
+		           SELECT source, count(*) n, total(id) s FROM edges_v
+		            WHERE index_run_id = f.index_run_id AND evidence_file = f.path
+		            GROUP BY source ORDER BY source)), ''),
+		       (SELECT count(*) || ':' || total(src_id + dst_id + evidence_line) FROM edge_withdrawals
+		         WHERE index_run_id = f.index_run_id AND evidence_file = f.path),
+		       COALESCE((SELECT group_concat(resolution || ':' || resolution_source || ':' || prior_resolution || ':' || n || ':' || s, ',') FROM (
+		           SELECT resolution, resolution_source, prior_resolution, count(*) n, total(COALESCE(resolved_symbol_id, 0)) s
+		             FROM symbol_references WHERE file_id = f.id
+		            GROUP BY 1, 2, 3 ORDER BY 1, 2, 3)), '')
+		  FROM files f
+		 WHERE f.index_run_id = ?
+		   AND f.language IN (SELECT value FROM json_each(?))
+		   AND (? IN ('', '.') OR f.path LIKE ? || '/%' ESCAPE '\')
+		 ORDER BY f.path`
+
+// The digest is recorded in the index and compared on later runs, so the
+// statement that computes it may get faster but may not change its value.
+func TestCompilerProofDigestValueIsTheRecordedOne(t *testing.T) {
+	ctx := context.Background()
+	r, runID := proofFixture(t)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := r.db.ExecContext(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Edges of two sources in a file of the run, one edge stored by path (its
+	// file is not in the run), and a withdrawal.
+	for i, src := range []string{"compiler", "resolver", "compiler"} {
+		exec(`INSERT INTO edges_v (index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, evidence_col, source)
+		      SELECT index_run_id, id, id, 'calls', 'high', 'web/a.ts', ?, 1, ? FROM symbols WHERE name = 'hello'`, 5+i, src)
+	}
+	exec(`INSERT INTO edges_v (index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, evidence_col, source)
+	      SELECT index_run_id, id, id, 'calls', 'high', 'web/gone.ts', 2, 1, 'resolver' FROM symbols WHERE name = 'hello'`)
+	exec(`INSERT INTO edge_withdrawals (index_run_id, evidence_file, evidence_line, src_id, dst_id, kind, confidence, source, reason)
+	      SELECT index_run_id, 'web/a.ts', 9, id, id, 'calls', 'medium', 'resolver', 'test' FROM symbols WHERE name = 'hello'`)
+	for _, c := range []struct {
+		dir   string
+		langs []string
+	}{{"web", []string{"typescript", "javascript"}}, {".", []string{"typescript", "python"}}, {"", nil}} {
+		got, err := r.CompilerProofDigest(ctx, runID, c.dir, c.langs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		langs, _ := json.Marshal(c.langs)
+		if c.langs == nil {
+			langs = []byte("[]")
+		}
+		rows, err := r.db.QueryContext(ctx, legacyProofDigestSQL, runID, string(langs), c.dir, c.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := sha256.New()
+		for rows.Next() {
+			var f [6]string
+			if err := rows.Scan(&f[0], &f[1], &f[2], &f[3], &f[4], &f[5]); err != nil {
+				t.Fatal(err)
+			}
+			_, _ = h.Write([]byte(strings.Join(f[:], "\x00") + "\n"))
+		}
+		_ = rows.Close()
+		if want := hex.EncodeToString(h.Sum(nil)); got != want {
+			t.Errorf("dir %q langs %v: digest = %s, the edges_v statement gives %s", c.dir, c.langs, got, want)
+		}
+	}
+}
+
+// Reading a file's edges must not read the run's: the edges_v form searched
+// edges by run alone for every file (168 of resolve's 200 s on prometheus).
+func TestCompilerProofDigestReadsEdgesByFile(t *testing.T) {
+	ctx := context.Background()
+	r, runID := proofFixture(t)
+	rows, err := r.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+compilerProofDigestSQL, runID, "[]", ".", ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	edges := 0
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(detail, " e ") {
+			continue
+		}
+		edges++
+		if !strings.Contains(detail, "evidence_file_id=?") && !strings.Contains(detail, "evidence_path=?") {
+			t.Errorf("edges are not reached by file: %s", detail)
+		}
+	}
+	if edges != 2 {
+		t.Errorf("plan reads edges %d times, want 2 (by file id, by path)", edges)
 	}
 }
