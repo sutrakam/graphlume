@@ -1,0 +1,8 @@
+# group	name	languages	extensions	url	sha
+# languages: GraphLume language ids (files.language), comma separated; extensions: the files counted as "of that language" on disk.
+g1	gin	go	.go	https://github.com/gin-gonic/gin	c46982bef4e631cd6e8af239a581325625c73dcc
+g1	zod	typescript,tsx	.ts,.tsx,.mts,.cts	https://github.com/colinhacks/zod	e3309646b9165cffa3e0af305d9c01f6167bc2da
+g1	express	javascript	.js,.mjs,.cjs,.jsx	https://github.com/expressjs/express	43fca52d28a422c8be48fd489cbd4f2d6152bab6
+g1	flask	python	.py	https://github.com/pallets/flask	49943b5a94413a530761350f04e896f76e8d620e
+g1	gson	java	.java	https://github.com/google/gson	e44a74aa314719656369f5f6773fe0d358f8a8cd
+g1	okio	kotlin	.kt,.kts	https://github.com/square/okio	73e3bffab444dcc46751816eb2bc012c5850209e

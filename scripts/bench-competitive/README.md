@@ -195,3 +195,60 @@ What they cannot see, and what that does to a score:
   against a tool that reports it.
 - GitNexus's `cypher` command stops writing to a pipe at 64 KiB, so its edges
   are read in pages of 300.
+
+## The language sweep (`langsweep.py`)
+
+One public repository per language, measured on both of GraphLume's paths: the
+tree-sitter index and the compiler path (`graphlume resolve`), with
+codebase-memory-mcp indexed on the same copies. The repositories, their pinned
+commits and the file extensions counted for each language are in
+`langsweep-repos.tsv` (one row per repository; the first column is a group
+name, so several runs can share the file).
+
+```
+export LANGSWEEP_ROOT=/tmp/graphlume-competitive-bench/langsweep
+mkdir -p $LANGSWEEP_ROOT/bin
+CGO_ENABLED=0 GOARCH=arm64 go build -tags "$(scripts/grammar-tags.sh)" \
+    -o $LANGSWEEP_ROOT/bin/graphlume ./cmd/graphlume      # as a release is built
+python3 scripts/bench-competitive/langsweep.py clone --group g1
+python3 scripts/bench-competitive/langsweep.py run   --group g1    # A, B, C, D, E
+python3 scripts/bench-competitive/langsweep.py table --group g1    # Markdown tables
+```
+
+It writes `$LANGSWEEP_ROOT/results-<group>/<repo>.json` (every figure),
+`<repo>.log` (each command and its `/usr/bin/time -l` output),
+`<repo>.resolve.json` (resolve's own report) and `<repo>.sample.txt` (the
+spot-check sample with its source lines).
+
+| step | what it measures |
+|---|---|
+| `ts` (A) | fresh copy, `graphlume index --full -q`: wall, peak RSS, load average, files indexed against files on disk, files not parsed cleanly, symbols by kind, references by resolution, edges by kind and confidence, and the call edges whose evidence line is outside their caller symbol |
+| `cc` (B) | a second fresh copy, the same index, then `graphlume resolve --foreground --json` with no build consent: the indexer plan, wall, RSS, edges raised to exact, new exact edges, edges withdrawn, the same index statistics afterwards |
+| `agree` (C) | the heuristic call edges of copy A against the compiler's call edges of copy B. The definitions are the docstring of `agreement()` and are stored in every result under `C_agreement.definition` |
+| `sample` (D) | 25 call edges of the heuristic index and 10 definition lines of the source, drawn with `LANGSWEEP_SEED` (default 20261218). The script prints the lines; a person judges them |
+| `cbm` (E) | codebase-memory-mcp cold index on a third copy (its database removed first), wall and RSS, its call edges, and a comparison at the level a tool with no call-site line can take part in |
+
+Two more steps recompute from the copies already on disk without timing
+anything again: `restat` (the index statistics of A and B) and `cbmedges`
+(E's export and comparison).
+
+What the sweep does not do: it installs no indexer, runs no build of a
+repository (`resolve` is never given `--allow-repo-build`), and reaches no
+network after the clone (`GOPROXY=off`, `npm_config_offline=true`,
+`PIP_NO_INDEX=1`). A language whose compiler indexer is absent, or needs a
+build, is recorded with resolve's own reason and has no step C figure. The
+compiler indexers found on `PATH` run without the repository's dependencies
+installed, which is the state resolve calls "degraded".
+
+Limits of the sweep:
+
+- codebase-memory-mcp runs one daemon per user account and refuses to start
+  when a daemon with another cache directory is alive. Two sweeps on one
+  machine therefore cannot run step E at the same time; the refusal is
+  recorded as `ERROR(exit 1)` with the message in `<repo>.log`.
+- Its CLI hands the work to that daemon, so the RSS recorded for it is the
+  process tree sampled at 5 Hz, not one process's high-water mark.
+- Step C's truth is what the compiler pass wrote into the index, not an
+  independent oracle. Where the import itself is wrong, step C inherits it;
+  the count of call edges outside their caller's line range is the check on
+  that, and step D is the check that does not depend on either path.
