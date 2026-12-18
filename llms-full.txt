@@ -5216,8 +5216,8 @@ built-in semantic model, OTLP export) print different lines; `--version` adds
 `(tags ...)` the same way.
 
 `--json` (also `graphlume --version --json`) prints `version`, `commit`,
-`build_time`, `go_os`, `go_arch` and `build_tags` (comma separated, empty for a
-build with none).
+`build_time`, `go_os`, `go_arch`, `build_tags` (comma separated, empty for a
+build with none). `grammar_set` is `release` for a binary built with the grammar tags and `development` for one built without them (a bare `go build` or `go install`); the text form adds a `grammar set: development` line for the latter, and such a binary must not be redistributed.
 
 `--check` also looks up the latest release (one request, recorded in the
 network ledger) and says whether `graphlume upgrade`, or the package manager

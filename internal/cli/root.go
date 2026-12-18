@@ -468,6 +468,9 @@ func versionDoc() map[string]string {
 		// The build tags, comma separated ("" for none): two builds of
 		// one commit with different tags carry different features.
 		"build_tags": buildTagsText(BuildTags),
+		// "release" for a binary built with the grammar tags,
+		// "development" for one that must not be redistributed.
+		"grammar_set": grammarSetName(grammarsLinked),
 	}
 }
 
@@ -1007,6 +1010,9 @@ that forbids downloads, skips the lookup and says so.`,
 				return emitJSON(cmd.OutOrStdout(), doc)
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), versionLine(BuildTags))
+			if note := grammarSetNote(grammarsLinked); note != "" {
+				fmt.Fprintln(cmd.OutOrStdout(), note)
+			}
 			if rep != nil {
 				printVersionCheck(cmd.OutOrStdout(), rep)
 			}

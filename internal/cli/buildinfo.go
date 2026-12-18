@@ -6,6 +6,8 @@ import (
 	"runtime/debug"
 	"sort"
 	"strings"
+
+	"github.com/sutrakam/graphlume/internal/grammarset"
 )
 
 // A release build stamps Version with -ldflags. `go install
@@ -110,3 +112,27 @@ func versionLine(tags []string) string {
 	}
 	return line + ")"
 }
+
+// grammarSetName is "release" for a binary built with the grammar tags
+// (scripts/grammar-tags.sh) and "development" for one built without them.
+func grammarSetName(linked bool) string {
+	if linked {
+		return "release"
+	}
+	return "development"
+}
+
+// grammarSetNote is the line `version` adds for a binary built without the
+// grammar tags, and "" for a release build. Such a binary embeds four grammar
+// tables (caddy, disassembly, jq, nim) whose licences this project does not
+// ship under. It never loads them, but the binary must not be handed on, and
+// the release check (scripts/release/verify-stamp.sh) refuses one.
+func grammarSetNote(linked bool) string {
+	if linked {
+		return ""
+	}
+	return `grammar set: development (built without the grammar tags; do not redistribute this binary, rebuild with -tags "$(scripts/grammar-tags.sh)")`
+}
+
+// grammarsLinked is grammarset.Linked, held in a variable so tests can set it.
+var grammarsLinked = grammarset.Linked

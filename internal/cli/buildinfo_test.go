@@ -94,3 +94,27 @@ func TestVersionJSONNamesTheBuildTags(t *testing.T) {
 		t.Errorf("build_tags = %q", got)
 	}
 }
+
+// A binary built without the grammar tags says so, in text and in JSON, and a
+// release build says nothing extra.
+func TestVersionNamesAnUntaggedGrammarBuild(t *testing.T) {
+	if got := grammarSetNote(true); got != "" {
+		t.Errorf("release build note = %q, want none", got)
+	}
+	note := grammarSetNote(false)
+	for _, want := range []string{"development", "do not redistribute", "scripts/grammar-tags.sh"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("untagged build note %q does not say %q", note, want)
+		}
+	}
+	old := grammarsLinked
+	t.Cleanup(func() { grammarsLinked = old })
+	grammarsLinked = false
+	if got := versionDoc()["grammar_set"]; got != "development" {
+		t.Errorf("grammar_set = %q, want development", got)
+	}
+	grammarsLinked = true
+	if got := versionDoc()["grammar_set"]; got != "release" {
+		t.Errorf("grammar_set = %q, want release", got)
+	}
+}
