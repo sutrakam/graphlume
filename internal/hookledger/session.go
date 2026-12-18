@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -28,14 +29,50 @@ type Focus struct {
 	Line    int
 }
 
-// ReadRow is one Read the session made, or one the hook narrowed.
+// ReadRow is one Read the session made, one the hook narrowed, or one Write
+// the interlock denied (Rewritten and not Ranged: see AddWriteDeny).
 type ReadRow struct {
 	Session   string
 	Time      time.Time
-	Hash      string // Hash(file_path as the tool input gave it), as Row.Hash for a Read
+	Hash      string // FileKey of file_path, as Row.Hash for a Read
 	Bytes     int64  // what the Read returned (approximate: the size of tool_response)
 	Ranged    bool   // offset, limit or pages was given
 	Rewritten bool   // the hook narrowed a whole-file Read to a range
+}
+
+// FileKey is how the ledger names the file a Read or a Write is of: the
+// SHA-256 of its absolute path, cleaned, with the links of the part that
+// exists resolved. base is the directory a relative path is taken from (the
+// call's cwd). So "big.go", "./big.go", the absolute path and a path through
+// a linked directory are one key, and the Write interlock and the second-Read
+// rule see one file. For an absolute, clean path with no link in it the key
+// is Hash of the path as given, which is what earlier builds kept.
+func FileKey(base, p string) string {
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(base, p)
+	}
+	return Hash(resolveExisting(filepath.Clean(p)))
+}
+
+// resolveExisting resolves the links of the longest part of p that exists and
+// keeps the rest as written, so a file not yet created has a key too.
+func resolveExisting(p string) string {
+	var tail []string
+	for cur := p; ; {
+		if _, err := os.Lstat(cur); err == nil {
+			r, err := filepath.EvalSymlinks(cur)
+			if err != nil {
+				return p
+			}
+			return filepath.Join(append([]string{r}, tail...)...)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		tail = append([]string{filepath.Base(cur)}, tail...)
+		cur = parent
+	}
 }
 
 // PathKey is how a repository-relative path is kept: its SHA-256.
@@ -117,6 +154,29 @@ func (l *Ledger) NarrowedUnread(ctx context.Context, sess, hash string) (bool, e
 		  AND NOT EXISTS (SELECT 1 FROM hook_reads f
 		                   WHERE f.session_id = w.session_id AND f.path_hash = w.path_hash
 		                     AND f.ranged = 0 AND f.rewritten = 0 AND f.id > w.id))`,
+		session(sess), hash).Scan(&n)
+	if missingTable(err) {
+		return false, nil
+	}
+	return n == 1, err
+}
+
+// AddWriteDeny notes that the interlock denied a Write of this file. It is a
+// hook_reads row with rewritten set and ranged not, a pair no Read writes: the
+// file stays narrowed and unread, and WriteDenied finds the row.
+func (l *Ledger) AddWriteDeny(ctx context.Context, sess string, t time.Time, hash string) error {
+	return l.AddRead(ctx, ReadRow{Session: sess, Time: t, Hash: hash, Rewritten: true})
+}
+
+// WriteDenied reports a Write of this file that the interlock denied since
+// the hook last narrowed a Read of it.
+func (l *Ledger) WriteDenied(ctx context.Context, sess, hash string) (bool, error) {
+	var n int
+	err := l.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM hook_reads d
+		WHERE d.session_id = ? AND d.path_hash = ? AND d.rewritten = 1 AND d.ranged = 0
+		  AND d.id > COALESCE((SELECT MAX(w.id) FROM hook_reads w
+		                        WHERE w.session_id = d.session_id AND w.path_hash = d.path_hash
+		                          AND w.rewritten = 1 AND w.ranged = 1), 0))`,
 		session(sess), hash).Scan(&n)
 	if missingTable(err) {
 		return false, nil

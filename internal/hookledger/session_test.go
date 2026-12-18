@@ -127,3 +127,100 @@ func TestSearchesSinceGraph(t *testing.T) {
 		t.Errorf("s2: %d", n)
 	}
 }
+
+// TOK F1: one key for every spelling of a path to the same file.
+func TestFileKeyIsOnePerFile(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(root, "pkg")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	abs := filepath.Join(sub, "a.go")
+	if err := os.WriteFile(abs, []byte("package pkg\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := Hash(abs) // an absolute, clean path with no link: the key earlier builds kept
+	for _, c := range []struct{ base, p string }{
+		{root, abs}, {"", abs}, {sub, "a.go"}, {sub, "./a.go"}, {root, "pkg/a.go"}, {root, "pkg/../pkg/a.go"},
+		{sub, "../pkg/a.go"}, {root, filepath.Join(root, "pkg", ".", "a.go")},
+	} {
+		if got := FileKey(c.base, c.p); got != want {
+			t.Errorf("FileKey(%q, %q) is not the key of %s", c.base, c.p, abs)
+		}
+	}
+	if FileKey(root, "a.go") == want {
+		t.Error("a.go in another directory has the same key")
+	}
+	// A file not created yet has a key too, the same by either path.
+	if FileKey(sub, "new.go") != FileKey(root, filepath.Join(sub, "new.go")) || FileKey(sub, "new.go") != Hash(filepath.Join(sub, "new.go")) {
+		t.Error("a missing file's key depends on how it was named")
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(sub, link); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	if FileKey(root, "link/a.go") != want || FileKey(link, "a.go") != want || FileKey(root, "link/new.go") != FileKey(sub, "new.go") {
+		t.Error("a path through a linked directory has another key")
+	}
+}
+
+// TOK F1: a denied Write is on record until the file is narrowed again, and
+// does not make the file read.
+func TestWriteDeniedSinceTheLastNarrowing(t *testing.T) {
+	ctx, root := context.Background(), t.TempDir()
+	t0 := time.Unix(1_800_000_000, 0)
+	h := Hash("/repo/big.go")
+	narrow := Row{Session: "s1", Time: t0, Tool: "Read", Hash: h, Route: RouteRead, Raw: 100, Rewritten: true}
+	Record(ctx, root, narrow)
+	state := func() (narrowed, denied bool) {
+		t.Helper()
+		l, err := OpenReadOnly(ctx, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		narrowed, err = l.NarrowedUnread(ctx, "s1", h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if denied, err = l.WriteDenied(ctx, "s1", h); err != nil {
+			t.Fatal(err)
+		}
+		return narrowed, denied
+	}
+	if n, d := state(); !n || d {
+		t.Fatalf("after the narrowing: narrowed %v denied %v", n, d)
+	}
+	Record(ctx, root, Row{Session: "s1", Time: t0, Tool: "Write", Hash: h, WriteDenied: true})
+	Record(ctx, root, Row{Session: "s2", Time: t0, Tool: "Write", Hash: h, WriteDenied: true})
+	if n, d := state(); !n || !d {
+		t.Fatalf("after the deny: narrowed %v denied %v", n, d)
+	}
+	// The ranged Read the agent makes next changes nothing.
+	RecordRead(ctx, root, ReadRow{Session: "s1", Time: t0, Hash: h, Bytes: 10, Ranged: true})
+	if n, d := state(); !n || !d {
+		t.Fatalf("after a ranged Read: narrowed %v denied %v", n, d)
+	}
+	// Read whole, then narrowed again: guarded again.
+	RecordRead(ctx, root, ReadRow{Session: "s1", Time: t0, Hash: h, Bytes: 10})
+	if n, _ := state(); n {
+		t.Fatal("still narrowed after a whole-file Read")
+	}
+	Record(ctx, root, narrow)
+	if n, d := state(); !n || d {
+		t.Fatalf("after the second narrowing: narrowed %v denied %v", n, d)
+	}
+	// The deny is not a decision of the savings ledger.
+	l, err := OpenReadOnly(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	rows, err := l.Since(ctx, time.Unix(0, 0))
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("hook_rewrites rows: %d %v, want the two narrowed Reads only", len(rows), err)
+	}
+}

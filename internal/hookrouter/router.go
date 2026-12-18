@@ -91,12 +91,12 @@ func (r *Router) Dispatch(ctx context.Context, in Input) (out *Output, row hookl
 		if !ok {
 			return nil, row, false
 		}
-		row.Hash = hookledger.Hash(p)
+		row.Hash = r.fileKey(in, p)
 		// Not recorded: it is a guard, not a saving.
 		if denied := r.teeRead(in, p); denied != nil {
 			return denied, row, false
 		}
-		if out, row.Raw, row.Rewritten = r.read(ctx, in, p); out != nil {
+		if out, row.Raw, row.Rewritten = r.read(ctx, in, p, row.Hash); out != nil {
 			row.Route = hookledger.RouteRead
 		}
 	case "Grep":
@@ -120,17 +120,27 @@ func (r *Router) Dispatch(ctx context.Context, in Input) (out *Output, row hookl
 	case "Write":
 		// The interlock: a whole-file Write of a file this session saw only
 		// through a Read the hook narrowed (to a definition, or to its first
-		// lines with the outline) would drop what it did not see. Not
-		// recorded: it is a guard, not a saving.
+		// lines with the outline) would drop what it did not see. It denies
+		// once for each narrowing: the deny is kept (as a read row, not a
+		// saving), and the same Write asked again goes through with a note,
+		// so an agent that means it is not denied for ever.
 		p, ok := in.ToolInput["file_path"].(string)
 		if !ok || !r.Config.ReadGuard || in.SessionID == "" {
 			return nil, row, false
 		}
-		if l := r.ledger(ctx); l != nil && l.NarrowedUnread(ctx, in.SessionID, hookledger.Hash(p)) {
-			return deny(fmt.Sprintf("GraphLume: this session has read %s only through a Read narrowed to a range, so writing the whole file now would drop the lines not read. "+
-				"Read it in full first (offset=1 and a limit of its line count), or change it with Edit.", oneLine(p, 300))), row, false
+		l := r.ledger(ctx)
+		key := r.fileKey(in, p)
+		if l == nil || !l.NarrowedUnread(ctx, in.SessionID, key) {
+			return nil, row, false
 		}
-		return nil, row, false
+		if l.WriteDenied(ctx, in.SessionID, key) {
+			return &Output{Specific{Event: Event, Context: fmt.Sprintf("GraphLume: this session has read %s only through a Read narrowed to a range, and this Write replaces the whole file. "+
+				"It was denied once and is let through now because it was asked again; lines the session did not read are dropped unless they are in the new content.", oneLine(p, 300))}}, row, false
+		}
+		row.Hash, row.WriteDenied = key, true
+		return deny(fmt.Sprintf("GraphLume: this session has read %s only through a Read narrowed to a range, so writing the whole file now would drop the lines not read. "+
+			"Read it in full first (a Read with no offset or limit, which is not narrowed a second time), or change it with Edit. "+
+			"Asked again, this Write is let through.", oneLine(p, 300))), row, true
 	default:
 		return nil, row, false
 	}
@@ -335,14 +345,14 @@ type fileContentIndex interface {
 
 // read answers a whole-file Read of a long indexed file with its outline. The
 // second value is the size of the file not read.
-func (r *Router) read(ctx context.Context, in Input, p string) (*Output, int64, bool) {
+func (r *Router) read(ctx context.Context, in Input, p, key string) (*Output, int64, bool) {
 	if !r.Config.ReadGuard || given(in.ToolInput, "offset") || given(in.ToolInput, "limit") || given(in.ToolInput, "pages") || readWhole(p) {
 		return nil, 0, false
 	}
 	// Asked again for the whole file after an outline: the agent means it,
 	// and denying again costs a turn for nothing.
 	if in.SessionID != "" {
-		if l := r.ledger(ctx); l != nil && l.DeniedRead(ctx, in.SessionID, hookledger.Hash(p)) {
+		if l := r.ledger(ctx); l != nil && l.DeniedRead(ctx, in.SessionID, key) {
 			return nil, 0, false
 		}
 	}
@@ -461,6 +471,16 @@ func (r *Router) abs(in Input, p string) string {
 		base = r.Root
 	}
 	return filepath.Join(base, p)
+}
+
+// fileKey is the ledger's name for the file a call's file_path is: one key
+// for a relative and an absolute path to it.
+func (r *Router) fileKey(in Input, p string) string {
+	base := in.CWD
+	if base == "" {
+		base = r.Root
+	}
+	return hookledger.FileKey(base, p)
 }
 
 // oneLine keeps repository text on one line and bounded, so a declaration

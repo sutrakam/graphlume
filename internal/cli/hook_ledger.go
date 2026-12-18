@@ -47,6 +47,14 @@ func (h hookSessionLedger) NarrowedUnread(ctx context.Context, session, hash str
 	return yes
 }
 
+func (h hookSessionLedger) WriteDenied(ctx context.Context, session, hash string) (yes bool) {
+	h.with(ctx, func(l *hookledger.Ledger) {
+		ok, err := l.WriteDenied(ctx, session, hash)
+		yes = err == nil && ok
+	})
+	return yes
+}
+
 // SearchesSinceGraph is how many searches the session made since its last
 // GraphLume call; 0 when it is not known.
 func (h hookSessionLedger) SearchesSinceGraph(ctx context.Context, session string) (n int) {

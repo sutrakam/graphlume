@@ -13,7 +13,11 @@ type fakeLedger struct {
 	denied   map[string]bool // hash
 	focus    map[string]int  // path key -> line
 	narrowed map[string]bool // hash
+	wdenied  map[string]bool // hash
 }
+
+// key is the ledger's name for path as a call of r with no cwd gives it.
+func key(r *Router, path string) string { return hookledger.FileKey(r.Root, path) }
 
 func (f *fakeLedger) DeniedRead(_ context.Context, _, hash string) bool { return f.denied[hash] }
 func (f *fakeLedger) Focus(_ context.Context, _, key string) (int, bool) {
@@ -21,6 +25,7 @@ func (f *fakeLedger) Focus(_ context.Context, _, key string) (int, bool) {
 	return l, ok
 }
 func (f *fakeLedger) NarrowedUnread(_ context.Context, _, hash string) bool { return f.narrowed[hash] }
+func (f *fakeLedger) WriteDenied(_ context.Context, _, hash string) bool    { return f.wdenied[hash] }
 
 func sessionRouter(t *testing.T, l *fakeLedger) *Router {
 	r := router(t, &fakeIndex{files: map[string]*hookindex.File{"big.go": longFile(900)}}, Rules{})
@@ -62,7 +67,9 @@ func TestReadWithoutFocusIsTheOutline(t *testing.T) {
 
 // The agent asked again for the whole file after an outline: let it through.
 func TestSecondWholeFileReadPasses(t *testing.T) {
-	r := sessionRouter(t, &fakeLedger{denied: map[string]bool{hookledger.Hash("big.go"): true}})
+	l := &fakeLedger{}
+	r := sessionRouter(t, l)
+	l.denied = map[string]bool{key(r, "big.go"): true}
 	out, row, record := r.Dispatch(context.Background(), sessionRead())
 	if out != nil || !record || row.Route != hookledger.RoutePassthrough {
 		t.Fatalf("out=%+v row=%+v", out, row)
@@ -71,7 +78,9 @@ func TestSecondWholeFileReadPasses(t *testing.T) {
 
 // With no session id nothing is known of earlier calls.
 func TestNoSessionNoLedger(t *testing.T) {
-	r := sessionRouter(t, &fakeLedger{denied: map[string]bool{hookledger.Hash("big.go"): true}})
+	l := &fakeLedger{}
+	r := sessionRouter(t, l)
+	l.denied = map[string]bool{key(r, "big.go"): true}
 	if out, _, _ := r.Dispatch(context.Background(), read()); out == nil {
 		t.Fatal("a sessionless Read was let through on another session's deny")
 	}

@@ -57,6 +57,10 @@ type Row struct {
 	// Rewritten marks a Read the hook narrowed; Record then also arms the
 	// Write interlock with a hook_reads row. Not a column of hook_rewrites.
 	Rewritten bool
+	// WriteDenied marks a Write the interlock denied. Record keeps it as a
+	// hook_reads row only (AddWriteDeny): it is a guard, not a saving, and
+	// has no line in hook_rewrites.
+	WriteDenied bool
 	// Search marks a Grep, a Glob or a Bash search: Record then also counts
 	// it toward the session's searches since its last GraphLume call.
 	Search bool
@@ -174,6 +178,10 @@ func Record(ctx context.Context, root string, r Row) {
 		return
 	}
 	defer func() { _ = l.Close() }()
+	if r.WriteDenied {
+		_ = l.AddWriteDeny(ctx, r.Session, r.Time, r.Hash)
+		return
+	}
 	_ = l.Add(ctx, r)
 	if r.Search {
 		_ = l.AddSearch(ctx, r.Session, r.Time, SearchKindSearch)

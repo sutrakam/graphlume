@@ -395,7 +395,13 @@ func (s *scan) use(session string, b block) {
 	}
 	s.seen[b.ID] = true
 	s.rep.Calls++
-	switch s.rewrote[[2]string{session, hookledger.Hash(c.target)}] {
+	route := s.rewrote[[2]string{session, hookledger.Hash(c.target)}]
+	if route == "" && b.Name == "Read" {
+		// The ledger names a file by FileKey; the transcript has the path as
+		// the call gave it.
+		route = s.rewrote[[2]string{session, hookledger.FileKey(s.o.Root, c.target)}]
+	}
+	switch route {
 	case hookledger.RouteWrap, hookledger.RouteDiff:
 		s.rep.Already.Commands++
 		return

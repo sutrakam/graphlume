@@ -42,7 +42,7 @@ func TestPostToolRecordsFocusAndReads(t *testing.T) {
 		t.Fatalf("focus: %+v %v %v", f, ok, err)
 	}
 	reads, err := l.ReadsSince(context.Background(), now)
-	if err != nil || len(reads) != 1 || !reads[0].Ranged || reads[0].Bytes < 600 || reads[0].Hash != hookledger.Hash(big) {
+	if err != nil || len(reads) != 1 || !reads[0].Ranged || reads[0].Bytes < 600 || reads[0].Hash != hookledger.FileKey(root, big) {
 		t.Fatalf("reads: %+v %v", reads, err)
 	}
 }

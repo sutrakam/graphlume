@@ -51,13 +51,13 @@ func TestReadOfALongFileThenEditSucceeds(t *testing.T) {
 		t.Fatalf("the Edit was answered: %+v", out)
 	}
 	// A whole-file Write after a Read of the first lines would drop the rest.
-	l.narrowed = map[string]bool{hookledger.Hash("big.go"): true}
+	l.narrowed = map[string]bool{key(r, "big.go"): true}
 	write := Input{SessionID: "s1", ToolName: "Write", ToolInput: map[string]any{"file_path": "big.go", "content": "x"}}
 	if out, _, _ := r.Dispatch(context.Background(), write); out == nil || out.Hook.Decision != "deny" {
 		t.Fatalf("a whole-file Write after the outline was let through: %+v", out)
 	}
 	// Asked again for the whole file, it gets it.
-	l.denied = map[string]bool{hookledger.Hash("big.go"): true}
+	l.denied = map[string]bool{key(r, "big.go"): true}
 	if out, _, _ := r.Dispatch(context.Background(), sessionRead()); out != nil {
 		t.Fatalf("the second whole-file Read was answered: %+v", out)
 	}

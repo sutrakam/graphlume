@@ -61,8 +61,9 @@ CREATE INDEX IF NOT EXISTS idx_hook_focus ON hook_focus(session_id, path_hash, t
 
 -- v2. Each Read the session made (bytes it returned, as the PostToolUse
 -- recorder saw them) and each Read the hook narrowed (rewritten = 1).
--- path_hash is hookledger.Hash of file_path as the tool input gave it, the
--- same value hook_rewrites.orig_cmd_hash holds for a Read.
+-- path_hash is hookledger.FileKey of file_path, the same value
+-- hook_rewrites.orig_cmd_hash holds for a Read. A row with rewritten = 1 and
+-- ranged = 0 is a Write of the file that the interlock denied.
 CREATE TABLE IF NOT EXISTS hook_reads (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     session_id TEXT    NOT NULL DEFAULT '',

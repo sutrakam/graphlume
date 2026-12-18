@@ -106,7 +106,7 @@ func deny(reason string) *Output {
 // (.graphlume/hooks.db). Each method answers false when it does not know.
 type SessionLedger interface {
 	// DeniedRead: the Read guard already answered a whole-file Read of this
-	// path (Hash of file_path) in this session.
+	// path (hookledger.FileKey of file_path) in this session.
 	DeniedRead(ctx context.Context, session, hash string) bool
 	// Focus: the line the session's latest GraphLume answer named in the
 	// file whose repository-relative path has this PathKey.
@@ -114,6 +114,9 @@ type SessionLedger interface {
 	// NarrowedUnread: the hook narrowed a Read of this path and the session
 	// has not read it whole since.
 	NarrowedUnread(ctx context.Context, session, hash string) bool
+	// WriteDenied: the interlock denied a Write of this path since the hook
+	// last narrowed a Read of it.
+	WriteDenied(ctx context.Context, session, hash string) bool
 }
 
 // narrow is a Read rewritten to lines start..end. Like rewrite it decides no
