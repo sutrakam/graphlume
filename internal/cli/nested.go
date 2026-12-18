@@ -24,6 +24,41 @@ type nestedOutcome struct {
 	Actions []string `json:"actions,omitempty"`
 	// Kept says why it was not removed.
 	Kept string `json:"kept,omitempty"`
+	// own marks an index kept because the folder is a project of its own;
+	// nothing is printed for it, since nothing is left to do about it.
+	own bool
+}
+
+// gitTopOf is the nearest folder at or above dir that holds a .git entry (a
+// directory, or the file a submodule or linked work tree has), or "".
+func gitTopOf(dir string) string {
+	dir = filepath.Clean(dir)
+	for {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			return dir
+		}
+		up := filepath.Dir(dir)
+		if up == dir {
+			return ""
+		}
+		dir = up
+	}
+}
+
+// ownProject says why the index in child, a folder below root, belongs to a
+// project of its own and is not the parent's to remove, or "" when child is
+// part of the repository root is in. A parent folder that merely holds
+// several repositories covers their files when it is indexed, but each of
+// them is still a project somebody set up and may be serving from.
+func ownProject(root, child string) string {
+	top := gitTopOf(root)
+	if top == "" {
+		return "this folder is not in a git repository, so an index below it is taken to be a project of its own"
+	}
+	if gitTopOf(child) != top {
+		return "it is in a git repository of its own"
+	}
+	return ""
 }
 
 // nestedParts are what goes with a sub-folder's index: its processes, the
@@ -37,9 +72,11 @@ func nestedParts() partSet {
 }
 
 // removeNestedIndexes removes the index of every sub-folder the parent's walk
-// found one in. It runs only after the parent's index is published, so a
-// failed or cancelled run never removes anything. An index another run holds
-// is left for the next pass.
+// found one in, when that sub-folder is part of the parent's own git
+// repository; the index of any other project is never removed (ownProject).
+// It runs only after the parent's index is published, so a failed or
+// cancelled run never removes anything. An index another run holds is left
+// for the next pass.
 func removeNestedIndexes(root, home string, folders []string) []nestedOutcome {
 	var out []nestedOutcome
 	for _, rel := range folders {
@@ -48,6 +85,11 @@ func removeNestedIndexes(root, home string, folders []string) []nestedOutcome {
 		if _, err := os.Stat(projectIndexPath(child)); err != nil {
 			// A .graphlume folder with no index in it (an audit log, a
 			// half-finished init) is not an index to reconcile.
+			continue
+		}
+		if why := ownProject(root, child); why != "" {
+			o.Kept, o.own = why, true
+			out = append(out, o)
 			continue
 		}
 		lockPath := filepath.Join(child, IndexDir, "reindex.lock")
@@ -85,6 +127,9 @@ func removeNestedIndexes(root, home string, folders []string) []nestedOutcome {
 // printed under --quiet too: removing an index is not progress.
 func writeNestedOutcomes(w io.Writer, root string, outcomes []nestedOutcome) {
 	for _, o := range outcomes {
+		if o.own {
+			continue
+		}
 		if o.Removed {
 			_, _ = fmt.Fprintf(w, "Removed the index in %s/: it is covered by this index of %s, which is ready to use.\n", o.Folder, root)
 			for _, a := range o.Actions {

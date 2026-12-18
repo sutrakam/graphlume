@@ -4140,9 +4140,13 @@ folder it runs in. `--project <dir>` still indexes a sub-folder on its own.
 
 The other way round, when a service was indexed first and its parent later:
 once the parent's `index` (or `init --index`, after resolve) has published a
-revision, every sub-folder index it walked past is removed, with its compiler
-cache, its registry entry and its running `serve` or `watch` processes, and
-each removal is printed. The sub-folder's `.mcp.json`, `AGENTS.md` block,
+revision, the index of every sub-folder of the same git repository it walked
+past is removed, with its compiler cache, its registry entry and its running
+`serve` or `watch` processes, and each removal is printed. The index of
+another project is never removed: a sub-folder that is a git repository of
+its own (or inside one, as a submodule is) keeps its index, and so does every
+sub-folder when the parent is not in a git repository, as a folder that only
+holds several checkouts is not. The sub-folder's `.mcp.json`, `AGENTS.md` block,
 `.claude` settings and git hooks stay: none of them names its index, and
 `graphlume serve` started there finds the parent's. An index another run holds
 is kept and removed on a later pass. `--keep-nested` on `init` or `index`
