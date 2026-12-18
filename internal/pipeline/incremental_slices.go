@@ -129,10 +129,12 @@ func incrementalSliced(
 // snapshot until it commits, never blocked by it.
 //
 // A pass qualifies when its changed files number at most Files and their
-// estimated cost fits Budget. If the transaction then runs past twice Budget
-// it commits what it has applied and the rest goes on in today's yielding
-// slices, so a writer in another process waiting under its busy timeout is
-// never held longer than that. A larger pass keeps the slices throughout.
+// estimated cost fits Budget. Its files are written, then resolved and
+// type-checked once, and only then published. If writing the files runs past
+// twice Budget, the pass stops writing, resolves and commits what it has
+// applied (the rest named as pending) and goes on in today's yielding slices,
+// so a writer in another process is not held behind a pass that turned out
+// much larger than estimated. A larger pass keeps the slices throughout.
 // The zero value is off.
 type AtomicPass struct {
 	// Files is index.atomic_pass_files; 0 turns atomic passes off.
@@ -155,8 +157,8 @@ type AtomicPass struct {
 // default limit, estimate the default 2 s.
 const atomicPerFile = 10 * time.Millisecond
 
-// atomicStepFiles is the step of an atomic pass given no batch size: small
-// enough that a pass past twice its budget is caught within a step or so.
+// atomicStepFiles is the step of an atomic pass given no batch size. The
+// overrun check runs before every file; a step is what the tests count.
 var atomicStepFiles = 24
 
 // fits reports whether a pass over work changed files qualifies.
@@ -167,8 +169,9 @@ func (a AtomicPass) fits(work int) bool {
 	return time.Duration(work)*atomicPerFile <= a.Budget
 }
 
-// incrementalAtomic applies work in steps of batch files inside one write
-// pass; see AtomicPass. A store with no separate writer (in memory) cannot
+// incrementalAtomic applies work inside one write pass, resolving and
+// type-checking it once after its last file; see AtomicPass. batch is how
+// many files a step is, which only the tests' stepped hook counts. A store with no separate writer (in memory) cannot
 // hold a pass, and is applied in slices as before.
 func incrementalAtomic(
 	ctx context.Context,
@@ -209,45 +212,59 @@ func incrementalAtomic(
 	if err := reg.SetPendingChanges(pctx, runID, pendingOf(work)); err != nil {
 		return IncrementalStats{}, err
 	}
-	var total IncrementalStats
-	done := 0
-	for done < len(work) {
-		end := min(done+step, len(work))
-		changes := append([]FileChange(nil), work[done:end]...)
-		if end == len(work) {
-			changes = append(changes, touched...)
-		}
-		s, err := Incremental(pctx, reg, runID, walker, changes, opts)
-		total.add(s)
-		if err != nil {
-			return total, err
-		}
-		applied := make([]string, 0, end-done)
-		for _, ch := range work[done:end] {
-			if !slices.Contains(s.VanishedKept, ch.Path) {
-				applied = append(applied, ch.Path)
-			}
-		}
-		if err := reg.DropPendingChanges(pctx, runID, applied); err != nil {
-			return total, err
-		}
-		done = end
-		if a.stepped != nil {
+	// One pass over all of it: the files are written one after another and
+	// then resolved and type-checked once, at the end, inside the transaction.
+	// Resolving after every step ran the Go type check, which covers the whole
+	// module, once per step; that alone took a pass of two steps past twice
+	// its budget, and the pass published its first step beside the old state
+	// of the rest.
+	written := 0
+	one := opts
+	one.overrun = func() bool {
+		written++
+		if written%step == 0 && a.stepped != nil {
 			a.stepped()
 		}
-		if done < len(work) && now().Sub(began) > 2*a.Budget {
-			break // overrun: publish what is applied, slice the rest
+		return now().Sub(began) > 2*a.Budget
+	}
+	changes := make([]FileChange, 0, len(work)+len(touched))
+	changes = append(append(changes, work...), touched...)
+	total, err := Incremental(pctx, reg, runID, walker, changes, one)
+	if err != nil {
+		return total, err
+	}
+	// Overrun: what is written is resolved, and is published with the rest
+	// named as pending; the rest goes on in slices.
+	left := unappliedOf(work, total.unapplied)
+	total.unapplied = nil
+	rest := make(map[string]bool, len(left)+len(total.VanishedKept))
+	for _, ch := range left {
+		rest[ch.Path] = true
+	}
+	for _, p := range total.VanishedKept {
+		rest[p] = true
+	}
+	applied := make([]string, 0, len(work))
+	for _, ch := range work {
+		if !rest[ch.Path] {
+			applied = append(applied, ch.Path)
 		}
+	}
+	if err := reg.DropPendingChanges(pctx, runID, applied); err != nil {
+		return total, err
+	}
+	if len(left) == 0 && a.stepped != nil {
+		a.stepped() // the last step, which no overrun check follows
 	}
 	if err := pass.Commit(ctx); err != nil {
 		return IncrementalStats{}, err
 	}
-	if done == len(work) {
+	if len(left) == 0 {
 		return total, nil
 	}
-	rest, err := incrementalSliced(ctx, reg, runID, walker, work[done:], touched, opts, batch, budget, wall, true, len(work))
-	total.add(rest)
-	total.Remaining = rest.Remaining
+	more, err := incrementalSliced(ctx, reg, runID, walker, left, touched, opts, batch, budget, wall, true, len(work))
+	total.add(more)
+	total.Remaining = more.Remaining
 	return total, err
 }
 
@@ -646,6 +663,9 @@ func settleOwed(ctx context.Context, reg *registry.Registry, runID int64, root s
 	return err
 }
 
+// afterGoTypesForTest, when set, runs each time a pass has type-checked Go.
+var afterGoTypesForTest func()
+
 // settleOwedChecked is settleOwed that also says whether the Go type check ran
 // to completion: the compiler's edges kept across an edit stand only if it did
 // (see registry.WithKeptGoCompilerEdges). sessionHits is the check's
@@ -665,6 +685,9 @@ func settleOwedChecked(ctx context.Context, reg *registry.Registry, runID int64,
 			out := CheckGoTypes(ctx, reg, runID, GoTypesOptions{Root: root, Files: goFiles, Session: session, GOOS: gv.GOOS, Tags: gv.Tags})
 			typed = out.Ran && out.Err == nil
 			sessionHits = out.Check.SessionHits
+			if afterGoTypesForTest != nil {
+				afterGoTypesForTest()
+			}
 		}
 		_, _ = MountGoRouters(ctx, reg, runID)
 	}

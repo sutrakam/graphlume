@@ -289,8 +289,7 @@ func touchRun(ctx context.Context, db *store.DB, runID int64) error {
 }
 
 // TestAtomicPassStepsWithoutBatch: with no batch size (the edit refresher,
-// plain index) an atomic pass still runs in steps of atomicStepFiles, so the
-// overrun check between steps bounds how long it holds the writer.
+// plain index) an atomic pass still counts steps of atomicStepFiles.
 func TestAtomicPassStepsWithoutBatch(t *testing.T) {
 	defer func(n int) { atomicStepFiles = n }(atomicStepFiles)
 	atomicStepFiles = 2
