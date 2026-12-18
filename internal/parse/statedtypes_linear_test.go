@@ -229,6 +229,9 @@ var statedTypeGolden = map[string][]string{
 		"reference.call new recv=Weapon/name args=?",
 		"reference.call new recv=Weapon/name args=?",
 		"reference.call open recv=Kit/type args=?",
+		// `extends Base` is a supertype reference since the heritage queries;
+		// the receivers above are what the rewrite was held to, unchanged.
+		"reference.extends Base recv=/ args=?",
 	},
 	"src/shop/cart.d": {
 		"reference.call again recv=Cart/type args=?",

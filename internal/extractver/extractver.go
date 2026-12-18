@@ -242,12 +242,18 @@ const Shared = "14"
 // swift 1, dart 2: the supertypes a declaration lists are references, so a
 // class, struct, enum, actor, protocol, extension, mixin or extension type
 // extends or implements what it names (parse/inheritance_more.go).
+// cuda 2, hlsl 2, crystal 2, d 2, fortran 1, fsharp 1, gdscript 1, graphql 1,
+// julia 1, matlab 1, objc 6, ocaml 1, powershell 1, elixir 2, haskell 4: the
+// supertypes a declaration lists are references (base clauses, `<`, `<:`,
+// inherit, extends, implements, adopted protocols, `@behaviour`, a class
+// context), so the declaration extends or implements what it names
+// (parse/inheritance_resolved.go).
 // caddy 1, disassembly 1, jq 1, nim 1: these four grammars are no longer part
 // of GraphLume (internal/grammarset), so a file an earlier build recorded
 // under one of them is read again once and keeps no rows from that grammar.
 var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 3, "python": 4, "typescript": 7, "c_sharp": 6, "tsx": 6,
-	"javascript": 5, "rust": 3, "cpp": 6, "cuda": 1, "hlsl": 1, "php": 3, "scala": 3, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
-	"kotlin": 4, "c": 5, "lua": 1, "dart": 2, "swift": 1, "elixir": 1, "haskell": 3, "objc": 5,
+	"javascript": 5, "rust": 3, "cpp": 6, "cuda": 2, "hlsl": 2, "php": 3, "scala": 3, "crystal": 2, "apex": 2, "d": 2, "ruby": 3,
+	"kotlin": 4, "c": 5, "lua": 1, "dart": 2, "swift": 1, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "julia": 1, "matlab": 1, "ocaml": 1, "powershell": 1, "elixir": 2, "haskell": 4, "objc": 6,
 	"caddy": 1, "disassembly": 1, "jq": 1, "nim": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
