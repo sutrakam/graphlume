@@ -253,9 +253,9 @@ on this build:
 | Profile | Tools | Schema per request |
 |---|---|---|
 | `compact` | 1 (`graphlume`, a front door to all the others) | about 1,410 tokens |
-| `minimal` (default for `serve`) | 8 | about 3,700 tokens |
-| `standard` | 21 | about 9,740 tokens |
-| `full` | 55 (56 with an estate) | about 19,240 tokens |
+| `minimal` (default for `serve`) | 8 | about 3,180 tokens |
+| `standard` | 21 | about 9,140 tokens |
+| `full` | 55 (56 with an estate) | about 18,540 tokens |
 
 Tokens are estimated as bytes divided by four. Set the profile in `.graphlume.yml`:
 

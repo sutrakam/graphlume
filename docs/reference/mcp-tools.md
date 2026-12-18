@@ -105,24 +105,24 @@ The front door's `at` argument answers `symbol`, `search`, `callers`, `callees`,
 
 ### `context`
 
-Call this BEFORE EDITING: when you are about to change code, call it before exploring the repository by hand (overview orients you in a repository; this plans a change). Give it the task in plain English and it returns the minimum set of files, symbols, tests and database tables the change actually touches, found by walking the call graph rather than by keyword matching. Every included item states why it is there, and notable near-misses are listed with the reason they were excluded. Using this instead of grepping the repository is the point of this server; prefer it over search and symbol when you are starting a change rather than looking up one known symbol. For a vague or plain-English task, pass 3-8 identifier names the code likely uses in expand. With no task it suggests up to 8 questions to start from, drawn from ambiguous references, central files, isolated symbols and loosely held communities.
+Call this BEFORE EDITING, before exploring the repository by hand (overview orients; this plans a change). Give it the task in plain English and it returns the minimum set of files, symbols, tests and database tables the change touches, found by walking the call graph rather than by keyword matching. Every item states why it is there, and notable near-misses are listed with why they were excluded. Prefer it over grepping, and over search and symbol unless you are looking up one known symbol. For a vague or plain-English task, pass 3-8 identifier names the code likely uses in expand. Items give file and line range, with no source unless view is bodies; relationships below medium confidence are left out unless min_confidence asks for them.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `task` | string | no | Describe the change you are about to make, in plain English, as you would to a colleague. For example: 'Add idempotency to payment callback processing'. Full sentences work better than keywords — the task is parsed for intent, not matched literally. Omit it to get up to 8 suggested questions to start from. |
-| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
+| `task` | string | no | The change you are about to make, in plain English, e.g. 'Add idempotency to payment callback processing'. Sentences work better than keywords: it is parsed for intent, not matched literally. Omit it for up to 8 suggested questions. |
+| `count_only` | boolean | no | Return the row count only. Cheap: size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
-| `expand` | array | no | Up to 12 identifier names the code may use, e.g. ['capturePayment','settle']; weighted below the query's own words. |
-| `fresh` | boolean | no | Serve all source in full, even lines already sent this session (e.g. after compaction). |
-| `hub_degree_limit` | integer | no | Stop the walk from expanding THROUGH any symbol with more than this many edges. Default 0 (off), which is what every result you have seen so far used. Set it (50 is a reasonable start) when a result is enormous because the walk crossed a logger, a util or a base class; pruned symbols are still listed, only their neighbours are not explored, and the response says how many were cut. |
+| `expand` | array | no | Up to 12 identifier names the code may use, e.g. ['capturePayment','settle']; weighted below the query's words. |
+| `fresh` | boolean | no | Send source in full, even lines already sent this session (e.g. after compaction). |
+| `hub_degree_limit` | integer | no | Do not expand THROUGH a symbol with more than this many edges. Default 0 (off). Set it (start at 50) when a result is enormous because the walk crossed a logger, util or base class; pruned symbols are still listed and counted, their neighbours not explored. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
 | `max_files` | integer | no | Cap on returned items (default 20). Raise only if the default answer is genuinely too narrow. |
-| `max_tokens` | integer | no | Estimated token budget (characters divided by 4) to assemble the pack for, 1000 to 64000. Default 1000. A larger budget carries more source and more items; a smaller one fewer. The rows of the answer are held to max_tokens x 4 bytes. |
-| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default medium, so low relationships are left out; pass low to see them, or high for proven and strong ones only. |
-| `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
-| `seeds` | array | no | Symbols to build the pack around, each a symbol id or a name or qualified name such as 'billing.Process'. They start the walk whatever the task says. A name that matches more than one definition is refused with its candidates: re-send the id or a qualified name. At most 10. |
+| `max_tokens` | integer | no | Token budget (characters / 4) to assemble the pack for, 1000 to 64000. Default 1000. A larger budget carries more source and items. The answer's rows are held to max_tokens x 4 bytes. |
+| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium (default) or low. Pass low to see low ones, or high for proven and strong ones only. |
+| `offset` | integer | no | Rows to skip; the answer names the next offset. |
+| `seeds` | array | no | Up to 10 symbols to start the walk from, whatever the task says: ids, names or qualified names such as 'billing.Process'. A name with several definitions is refused with its candidates: re-send the id or a qualified name. |
 | `view` | string | no | 'bodies' serves each item's source. By default an item gives its file and line range only, which an agent reads when it needs the code. |
-| `within` | string | no | Only items under this path (a directory or one file), e.g. 'src/'. |
+| `within` | string | no | Only items under this directory or file, e.g. 'src/'. |
 | `fields` | array | no | Project only these item fields (e.g. symbol, path, line, why, excerpt), to save tokens. |
 
 The answer also carries a stable block (`stable_context`, and a
@@ -180,23 +180,23 @@ keeps its own edge confidence. `prompt` grounding takes the same `expand`.
 
 ### `overview`
 
-Call this to ORIENT in a repository you do not know yet; to start a task, call context instead. Reports what the project is, how much of it is indexed, which languages it uses, and how much of the code GraphLume could resolve. The resolution figure is the important one: it tells you whether relationship answers for this repo are trustworthy or mostly inferred. Do not guess at coverage — this tool states it.
+Call this to ORIENT in a repository you do not know yet; to start a task, call context instead. Reports what the project is, how much of it is indexed, its languages, and how much of the code GraphLume could resolve. The resolution figure is the important one: it says whether relationship answers for this repo are trustworthy or mostly inferred. Do not guess at coverage — this tool states it.
 
 No parameters.
 
 ### `search`
 
-Full-text search across indexed source. Prefer this over your own grep: it searches the index and returns the paths of the matching files, best match first, at a fraction of the context. Use it when you know roughly what you are looking for but not where it lives, and to confirm any relationship result that came back empty, incomplete or low-confidence. For a vague or plain-English query, pass 3-8 identifier names the code likely uses in expand.
+Full-text search across indexed source. Prefer it over your own grep: it returns the paths of the matching files, best match first, at a fraction of the context. Use it when you know roughly what you are looking for but not where it lives, and to confirm any relationship result that came back empty, incomplete or low-confidence. For a vague or plain-English query, pass 3-8 identifier names the code likely uses in expand.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `query` | string | yes | Search terms. Matches identifiers and code text; camelCase identifiers are searchable by their parts, so 'callback' finds handleCallback. Punctuation separates words: 'errors.New' finds those two side by side. |
-| `expand` | array | no | Up to 12 identifier names the code may use, e.g. ['capturePayment','settle']; weighted below the query's own words. |
+| `query` | string | yes | Search terms. Matches identifiers and code text; camelCase names match by their parts ('callback' finds handleCallback). Punctuation separates words: 'errors.New' finds the two side by side. |
+| `expand` | array | no | Up to 12 identifier names the code may use, e.g. ['capturePayment','settle']; weighted below the query's words. |
 | `limit` | integer | no | Most files to return. Default 20, maximum 200. |
-| `within` | string | no | Only files under this path (a directory or one file), e.g. 'src/'. |
+| `within` | string | no | Only files under this directory or file, e.g. 'src/'. |
 | `lang` | string | no | Only files in this language, e.g. 'go' or 'python'. |
-| `offset` | integer | no | Files to skip, for the next page. The answer says when more match. |
-| `mode` | string | no | lexical (full text), semantic (symbols by meaning, test files included) or hybrid (both, fused). Default hybrid when semantic search is enabled, else lexical. |
+| `offset` | integer | no | Files to skip. The answer says when more match. |
+| `mode` | string | no | lexical (full text), semantic (symbols by meaning, tests included) or hybrid (both, fused). Default hybrid if semantic search is enabled, else lexical. |
 | `fields` | array | no | Project only these item fields (e.g. symbol, path, line, why, excerpt), to save tokens. |
 
 `mode` matters only where the user has enabled semantic search (`graphlume semantic enable`, in a terminal; no tool can enable it or fetch its model). Without it every mode is a lexical search, and the answer says so. `hybrid` fuses the full-text ranking with the semantic one by reciprocal rank and returns files; `semantic` returns symbols. The semantic ranking in `hybrid` leaves out the symbols of test files unless the query names tests (a word such as `test`, `tests` or `spec`, also inside an identifier like `CallbackControllerTest`): in the recall harness that raised hybrid recall@5 from 52.5 to 57.5 on GraphLume and from 39.0 to 47.5 on a private 17,730-file corpus, and left the payment fixture at 87.5. `semantic` ranks test files' symbols too. A result found only by meaning is tagged `discovery_mode=semantic_seed` and carries no confidence: it is a lead to verify, never a relationship. If the stored vectors cannot answer (made by another model, say), the answer is the lexical one with one note.
@@ -221,29 +221,29 @@ an exported definition something calls and down one an explicit marker
 
 ### `symbol`
 
-Locate a symbol's definition by name. Faster and more precise than searching when you already know the identifier. Every definition of the name is listed with its file and line; when there are several, pass one row's `path` and `line` to the other tools to choose it. If this returns nothing, the symbol may still exist under a different name or in an unindexed file — fall back to search rather than concluding it is absent.
+Locate a symbol's definition by name. Faster and more precise than search when you know the identifier. Every definition of the name is listed with its file and line; when there are several, pass one row's `path` and `line` to the other tools to choose it. If this returns nothing, the symbol may still exist under another name or in an unindexed file — fall back to search rather than concluding it is absent.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `name` | string | no | Symbol name to find, e.g. 'TransactionService' or 'updateStatus'. Exact match on the name, not a substring. Omit it and pass within and/or kind to list the definitions there, paged. |
-| `kind` | string | no | Optional filter: class, interface, function, method, field, constant, type_alias. |
-| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
-| `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
-| `match` | string | no | How the name is matched: exact (default), prefix (names that start with it) or fuzzy (prefix, substring and near-miss spellings, best first). |
-| `within` | string | no | Keep only definitions in this file or under this directory (e.g. 'src/'). |
+| `name` | string | no | Symbol name, e.g. 'TransactionService'. Omit it and pass within and/or kind to list the definitions there, paged. |
+| `kind` | string | no | Only this kind: class, interface, function, method, field, constant, type_alias. |
+| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius. |
+| `offset` | integer | no | Rows to skip; the answer names the next offset. |
+| `match` | string | no | exact (default: the whole name, not a substring), prefix or fuzzy (prefix, substring and near-miss spellings, best first). |
+| `within` | string | no | Only definitions in this file or directory, e.g. 'src/'. |
 | `fields` | array | no | Project only these item fields (e.g. symbol, path, line, why, excerpt), to save tokens. |
 
 ### `definition`
 
-Get a symbol's definition with a bounded source excerpt and its immediate relationships. Call this after symbol instead of reading the whole file. The excerpt is bounded and may be truncated; the response says so explicitly when it is, so check that flag rather than assuming you have the full body.
+Get a symbol's definition with a bounded source excerpt and its immediate relationships. Call this after symbol instead of reading the whole file. The excerpt may be truncated; the response says so when it is, so check that rather than assuming you have the full body.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `name` | string | yes | Symbol name, e.g. 'updateStatus' or 'TransactionService'. |
-| `fresh` | boolean | no | Serve all source in full, even lines already sent this session (e.g. after compaction). |
-| `line` | integer | no | Line the definition starts on, to choose between several in one file (overloads). |
-| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
-| `path` | string | no | File or directory of the definition, to choose between symbols that share the name. |
+| `name` | string | yes | Symbol name, e.g. 'updateStatus'. |
+| `fresh` | boolean | no | Send source in full, even lines already sent this session (e.g. after compaction). |
+| `line` | integer | no | Line the definition starts on, to choose among overloads. |
+| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius. |
+| `path` | string | no | File or directory of the definition, to choose between namesakes. |
 
 `symbol`, `definition`, `explore` and `context` also list the documents that
 name a definition, after it: an ADR as an item of kind `decision` (its title as
@@ -263,20 +263,20 @@ When a row of `symbol` or `definition` is in a generated file, the answer also c
 
 ### `references`
 
-Find where a symbol is used. Every result carries a confidence tier: 'exact' means a compiler proved the binding, 'high' and 'medium' and 'low' mean GraphLume inferred it and may be wrong. Pass min_confidence='high' when a wrong result costs more than a missing one. CRITICAL: an EMPTY result is ambiguous — it may mean nothing references this symbol, or that GraphLume could not resolve the references that exist. Never conclude a symbol is unused from an empty result; confirm with search.
+Find where a symbol is used. Every result carries a confidence tier: 'exact' is compiler-proven; 'high', 'medium' and 'low' are inferred and may be wrong. Pass min_confidence='high' when a wrong result costs more than a missing one. CRITICAL: an EMPTY result is ambiguous — nothing may reference this symbol, or GraphLume could not resolve the references that exist. Never conclude a symbol is unused from an empty result; confirm with search.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `name` | string | yes | Symbol name whose relationships you want. |
-| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
-| `exclude_tests` | boolean | no | Leave out call sites in test files. The first line and the verdict then describe the remaining rows alone. |
+| `count_only` | boolean | no | Return the row count only. Cheap: size a list before reading it. |
+| `exclude_tests` | boolean | no | Leave out sites in test files; the first line and verdict then describe the rest. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `limit` | integer | no | Most rows to return. Default 25, maximum 200. |
-| `line` | integer | no | Line the definition starts on, to choose between several in one file (overloads). |
-| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
-| `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
-| `path` | string | no | File or directory of the definition, to choose between symbols that share the name. |
-| `within` | string | no | Keep only rows whose call site is in this file or under this directory (e.g. 'src/'). The first line and the verdict then describe those rows alone. |
+| `line` | integer | no | Line the definition starts on, to choose among overloads. |
+| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius. |
+| `offset` | integer | no | Rows to skip; the answer names the next offset. |
+| `path` | string | no | File or directory of the definition, to choose between namesakes. |
+| `within` | string | no | Only sites in this file or directory (e.g. 'src/'); the first line and verdict then describe those alone. |
 | `fields` | array | no | Project only these item fields (e.g. symbol, path, line, why, excerpt), to save tokens. |
 
 #### `writers` (front-door action)
@@ -285,20 +285,20 @@ A front-door action of the `compact` profile: who writes a field or a module-lev
 
 ### `callers`
 
-Find the functions and methods that call a symbol — the callers, not merely the files mentioning it. Use before changing a signature or behaviour. Every result carries a confidence tier, from 'exact' (a compiler proved the binding) down through 'high', 'medium' and 'low' (GraphLume inferred it and may be wrong); pass min_confidence='high' to see only bindings GraphLume can defend. CRITICAL: an EMPTY result is ambiguous and unresolved calls are reported separately, so absence of callers here is NOT evidence the symbol is dead. Confirm with search before deleting anything.
+Find the functions and methods that call a symbol — the callers, not merely the files mentioning it. Use before changing a signature or behaviour. Every result carries a confidence tier: 'exact' is compiler-proven; 'high', 'medium' and 'low' are inferred and may be wrong. Pass min_confidence='high' for only the bindings GraphLume can defend. CRITICAL: an EMPTY result is ambiguous and unresolved calls are reported separately, so absence of callers here is NOT evidence the symbol is dead. Confirm with search before deleting anything.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `name` | string | yes | Symbol name whose relationships you want. |
-| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
-| `exclude_tests` | boolean | no | Leave out call sites in test files. The first line and the verdict then describe the remaining rows alone. |
+| `count_only` | boolean | no | Return the row count only. Cheap: size a list before reading it. |
+| `exclude_tests` | boolean | no | Leave out sites in test files; the first line and verdict then describe the rest. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `limit` | integer | no | Most rows to return. Default 25, maximum 200. |
-| `line` | integer | no | Line the definition starts on, to choose between several in one file (overloads). |
-| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
-| `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
-| `path` | string | no | File or directory of the definition, to choose between symbols that share the name. |
-| `within` | string | no | Keep only rows whose call site is in this file or under this directory (e.g. 'src/'). The first line and the verdict then describe those rows alone. |
+| `line` | integer | no | Line the definition starts on, to choose among overloads. |
+| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius. |
+| `offset` | integer | no | Rows to skip; the answer names the next offset. |
+| `path` | string | no | File or directory of the definition, to choose between namesakes. |
+| `within` | string | no | Only sites in this file or directory (e.g. 'src/'); the first line and verdict then describe those alone. |
 | `fields` | array | no | Project only these item fields (e.g. symbol, path, line, why, excerpt), to save tokens. |
 
 ### `tests`
@@ -308,16 +308,16 @@ Find the tests covering a symbol, and which signal found each one — a proven c
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `changed` | string | no | Instead of one symbol: 'WORKTREE' finds the tests that reach any symbol in the files git reports changed in the working tree (tracked files only). |
-| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
+| `count_only` | boolean | no | Return the row count only. Cheap: size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `files` | array | no | Instead of one symbol: files (repo-relative) whose symbols' tests to find. The answer lists each test that reaches any symbol defined in them once, strongest evidence first. |
-| `hub_degree_limit` | integer | no | Stop the walk from expanding THROUGH any symbol with more than this many edges. Default 0 (off), which is what every result you have seen so far used. Set it (50 is a reasonable start) when a result is enormous because the walk crossed a logger, a util or a base class; pruned symbols are still listed, only their neighbours are not explored, and the response says how many were cut. |
+| `hub_degree_limit` | integer | no | Do not expand THROUGH a symbol with more than this many edges. Default 0 (off). Set it (start at 50) when a result is enormous because the walk crossed a logger, util or base class; pruned symbols are still listed and counted, their neighbours not explored. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
-| `line` | integer | no | Line the definition starts on, to choose between several in one file (overloads). |
+| `line` | integer | no | Line the definition starts on, to choose among overloads. |
 | `max_depth` | integer | no | Most calls between a test and the symbol, 1 to 8. 1 lists the tests that call it directly; 2 adds tests that call a function that calls it. Default 4. |
-| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
-| `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
-| `path` | string | no | File or directory of the definition, to choose between symbols that share the name. |
+| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius. |
+| `offset` | integer | no | Rows to skip; the answer names the next offset. |
+| `path` | string | no | File or directory of the definition, to choose between namesakes. |
 | `symbol` | string | no | The symbol whose tests to find, e.g. 'updateStatus'. Required unless files or changed is given. |
 
 ### `impact`
@@ -327,17 +327,17 @@ Before changing a symbol, find out what depends on it. Separates DIRECT callers 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `symbol` | string | no | The symbol you are about to change, e.g. 'updateStatus' or 'TransactionService'. Required unless mode is dry_run. |
-| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
+| `count_only` | boolean | no | Return the row count only. Cheap: size a list before reading it. |
 | `exclude_tests` | boolean | no | Leave out direct and indirect callers whose own file is a test file. The risk score and the tests list are still judged on the whole walk. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `enumerate` | boolean | no | List every direct site of the symbol at every confidence, in three buckets: compiler_proven (exact), review_required (high, medium) and low_confidence (low, never dropped), with a count per bucket. Paged by limit and offset. |
-| `hub_degree_limit` | integer | no | Stop the walk from expanding THROUGH any symbol with more than this many edges. Default 0 (off), which is what every result you have seen so far used. Set it (50 is a reasonable start) when a result is enormous because the walk crossed a logger, a util or a base class; pruned symbols are still listed, only their neighbours are not explored, and the response says how many were cut. |
+| `hub_degree_limit` | integer | no | Do not expand THROUGH a symbol with more than this many edges. Default 0 (off). Set it (start at 50) when a result is enormous because the walk crossed a logger, util or base class; pruned symbols are still listed and counted, their neighbours not explored. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
-| `line` | integer | no | Line the definition starts on, to choose between several in one file (overloads). |
+| `line` | integer | no | Line the definition starts on, to choose among overloads. |
 | `min_confidence` | string | no | Lowest confidence to follow: exact, high, medium or low. Default medium, so low relationships (a hint that the name exists, not a defended binding) are left out and counted; pass 'low' to walk them too, or 'high' when the result will gate an automated change. |
 | `mode` | string | no | Empty for the blast radius of symbol. 'dry_run' checks a planned edit before it is made: pass planned_symbols and planned_files, and the answer combines the proven and high callers to update, the routes served or called, the tables and configuration keys touched, the policy rules governing the files, sibling worktrees editing them and the minimal test command. A planned target the index lacks is reported as not in index (new, excluded, or misspelled). |
-| `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
-| `path` | string | no | File or directory of the definition, to choose between symbols that share the name. |
+| `offset` | integer | no | Rows to skip; the answer names the next offset. |
+| `path` | string | no | File or directory of the definition, to choose between namesakes. |
 | `planned_files` | array | no | With mode dry_run: files the edit will change, relative to the project root. |
 | `planned_symbols` | array | no | With mode dry_run: the symbols the edit will change, by name or qualified name. |
 
@@ -359,13 +359,13 @@ Plan a symbol rename. Returns the edit SITES — a file and a line each, with no
 | `member` | string | no | For estate: the estate member that defines the symbol, as named in the estate file. |
 | `allow_heuristic` | boolean | no | Also write the review-half sites (bound by a heuristic, not proven). Set it on the preview to include them in the plan_token and again on apply; without it only proven sites are written and a token that includes heuristic sites is refused. |
 | `apply` | boolean | no | Write the previewed edits. Requires plan_token from a preview of this rename; needs editing enabled. |
-| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
+| `count_only` | boolean | no | Return the row count only. Cheap: size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
-| `line` | integer | no | Line the definition starts on, to choose between several in one file (overloads). |
-| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
-| `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
-| `path` | string | no | File or directory of the definition, to choose between symbols that share the name. |
+| `line` | integer | no | Line the definition starts on, to choose among overloads. |
+| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius. |
+| `offset` | integer | no | Rows to skip; the answer names the next offset. |
+| `path` | string | no | File or directory of the definition, to choose between namesakes. |
 | `plan_token` | string | no | The single-use token a preview returned (valid 15 minutes). With apply, writes exactly the sites that preview listed under apply, after re-checking each file is unchanged. |
 
 ### `endpoints`
@@ -374,13 +374,13 @@ List the HTTP endpoints this service exposes, with the handler that serves each 
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
+| `count_only` | boolean | no | Return the row count only. Cheap: size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `method` | string | no | Filter to one HTTP method, e.g. GET. Case-insensitive. |
 | `query` | string | no | Keep only endpoints whose method and path, or handler name, contain this text, e.g. '/orders'. Case-insensitive. |
 | `within` | string | no | Keep only endpoints declared in this file or under this directory, e.g. 'services/billing/'. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
-| `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
+| `offset` | integer | no | Rows to skip; the answer names the next offset. |
 
 Without arguments the answer is what it always was: the first 50 routes. `page.total` is how many match, and `page.next_offset` is the offset that reads on (see [Paging](#paging)).
 
@@ -403,13 +403,13 @@ Report which code reads and which code writes each database table, with per-tabl
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
+| `count_only` | boolean | no | Return the row count only. Cheap: size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `table` | string | no | Filter to one table name. Case-insensitive. |
 | `query` | string | no | Keep only tables whose name contains this text, e.g. 'order'. Case-insensitive. |
 | `within` | string | no | Count only the reads and writes made by code in this file or under this directory, e.g. 'services/billing/'. A table no code there touches is left out. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
-| `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
+| `offset` | integer | no | Rows to skip; the answer names the next offset. |
 
 ### `config`
 
@@ -417,13 +417,13 @@ Look up one configuration key by name: where it is declared and how many places 
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
+| `count_only` | boolean | no | Return the row count only. Cheap: size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `key` | string | no | The configuration key to look up, e.g. DATABASE_URL. Omit it to list every key, a page at a time. |
 | `query` | string | no | Listing only: keep keys whose name contains this text. Case-insensitive. |
 | `status` | string | no | Listing only: keep keys in one state: undeclared (read, declared nowhere), unread (declared, read by no code) or declared (declared and read). |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
-| `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
+| `offset` | integer | no | Rows to skip; the answer names the next offset. |
 
 With a key the answer is unchanged. Without one, each row is a `config_key` item whose `why` starts with its status: `undeclared: 3 read(s), declared nowhere; read at <file>:<line>`, `unread: declared in <file>:<line>, ...` or `declared: 2 read(s); declared in <file>:<line>`. The summary counts each status; `page.total` is how many rows match.
 
@@ -458,14 +458,14 @@ Generate an ordered change plan for a symbol: the direct callers the index bound
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `symbol` | string | yes | The symbol you are about to change, e.g. 'updateStatus' or 'TransactionService'. |
-| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
+| `count_only` | boolean | no | Return the row count only. Cheap: size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
-| `hub_degree_limit` | integer | no | Stop the walk from expanding THROUGH any symbol with more than this many edges. Default 0 (off), which is what every result you have seen so far used. Set it (50 is a reasonable start) when a result is enormous because the walk crossed a logger, a util or a base class; pruned symbols are still listed, only their neighbours are not explored, and the response says how many were cut. |
+| `hub_degree_limit` | integer | no | Do not expand THROUGH a symbol with more than this many edges. Default 0 (off). Set it (start at 50) when a result is enormous because the walk crossed a logger, util or base class; pruned symbols are still listed and counted, their neighbours not explored. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
-| `line` | integer | no | Line the definition starts on, to choose between several in one file (overloads). |
-| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
-| `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
-| `path` | string | no | File or directory of the definition, to choose between symbols that share the name. |
+| `line` | integer | no | Line the definition starts on, to choose among overloads. |
+| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius. |
+| `offset` | integer | no | Rows to skip; the answer names the next offset. |
+| `path` | string | no | File or directory of the definition, to choose between namesakes. |
 
 ### `blindspots`
 
@@ -473,25 +473,25 @@ Audit the repository for code intelligence blindspots and hidden risks. Detects 
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
+| `count_only` | boolean | no | Return the row count only. Cheap: size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `kind` | string | no | Keep one category, a page at a time: unresolved_call, untested_critical, unmapped_endpoint, orphan_table, missing_config or unparsed_file. Omit it for every category. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
-| `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
+| `offset` | integer | no | Rows to skip; the answer names the next offset. |
 
 Without arguments the answer is unchanged: every category, the rows over the answer's bound counted per category under `omitted`. With `kind` (or `limit` or `offset`) it lists that category's findings a page at a time, and `page.total` is how many there are (each category stops at 50).
 
 ### `explore`
 
-Deep-dive on a symbol in one call: returns its definition with verbatim line-numbered source excerpt, upstream callers (with confidence tiers: 'exact' vs 'heuristic'), downstream callees, blast-radius impact summary, and linked HTTP routes. An empty callers result is ambiguous — confirm with search before assuming a symbol is dead.
+Deep-dive on a symbol in one call: its definition with a bounded verbatim source excerpt, upstream callers (each with a confidence tier: 'exact' is compiler-proven; 'high', 'medium', 'low' are inferred), downstream callees, blast-radius impact reach and linked HTTP routes. An empty callers result is ambiguous and does not prove absence of callers; confirm with search.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `name` | string | yes | Symbol name to explore. |
-| `fresh` | boolean | no | Serve all source in full, even lines already sent this session (e.g. after compaction). |
+| `fresh` | boolean | no | Send source in full, even lines already sent this session (e.g. after compaction). |
 | `limit` | integer | no | Maximum callers/callees to return (default 10). |
 | `line` | integer | no | 1-based line number for precise symbol selection. |
-| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
+| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius. |
 | `path` | string | no | File path to disambiguate symbol. |
 | `fields` | array | no | Project only these item fields (e.g. symbol, path, line, why, excerpt), to save tokens. |
 
@@ -507,13 +507,13 @@ The review budget bounds the rows (budget × 4 bytes) with the header on top, as
 |---|---|---|---|
 | `base` | string | no | The revision the change starts from: a branch, tag or commit, e.g. 'main' or 'origin/main'. Required, except with view review (default: the merge-base with the default branch). |
 | `budget` | integer | no | With view review, the estimated token budget for the answer (200 to 20000, default 4000). The least relevant rows are cut first and the answer says so. |
-| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
+| `count_only` | boolean | no | Return the row count only. Cheap: size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `head` | string | no | The revision the change ends at. Default 'HEAD'. WORKTREE: also what is edited and not yet committed. STAGED: also what is staged. |
 | `kind` | string | no | Return only one list, to page through it with limit and offset: changed (the changed symbols), file (every changed file), reached (code that depends on the changes, tests excluded) or test (tests that reach them). Default: all lists together. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
 | `min_confidence` | string | no | Lowest confidence to follow: exact, high, medium or low. Default medium. Use 'high' when the result will gate a merge. |
-| `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
+| `offset` | integer | no | Rows to skip; the answer names the next offset. |
 | `view` | string | no | Set 'review' for one answer a reviewer reads: changed symbols with their changed lines, callers (a caller left behind by a changed declaration is flagged BROKEN CALLER) and covering tests. base then defaults to the merge-base with the default branch. |
 
 ### `patch`
@@ -543,9 +543,9 @@ Find who has recent context on the code a change would touch: the people who hav
 |---|---|---|---|
 | `symbol` | string | yes | The symbol you are changing, e.g. 'updateStatus' or 'TransactionService'. |
 | `limit` | integer | no | Most people to list. Default 5. |
-| `line` | integer | no | Line the definition starts on, to choose between several in one file (overloads). |
+| `line` | integer | no | Line the definition starts on, to choose among overloads. |
 | `months` | integer | no | How many months of history to read, counted back from the newest commit. Default 12 (at most 5000 commits). |
-| `path` | string | no | File or directory of the definition, to choose between symbols that share the name. |
+| `path` | string | no | File or directory of the definition, to choose between namesakes. |
 
 ### `callees`
 
@@ -554,13 +554,13 @@ List what a symbol calls: the definitions inside this repository that its body i
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `name` | string | yes | Symbol name whose relationships you want. |
-| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
+| `count_only` | boolean | no | Return the row count only. Cheap: size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
-| `line` | integer | no | Line the definition starts on, to choose between several in one file (overloads). |
-| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
-| `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
-| `path` | string | no | File or directory of the definition, to choose between symbols that share the name. |
+| `line` | integer | no | Line the definition starts on, to choose among overloads. |
+| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius. |
+| `offset` | integer | no | Rows to skip; the answer names the next offset. |
+| `path` | string | no | File or directory of the definition, to choose between namesakes. |
 | `fields` | array | no | Project only these item fields (e.g. symbol, path, line, why, excerpt), to save tokens. |
 
 ### `implementations`
@@ -570,14 +570,14 @@ List a type's hierarchy in both directions: what implements or extends it, direc
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `name` | string | yes | Symbol name whose relationships you want. |
-| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
+| `count_only` | boolean | no | Return the row count only. Cheap: size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `direct_only` | boolean | no | Only direct subtypes. Default false: also those reached through other subtypes, direct ones first. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
-| `line` | integer | no | Line the definition starts on, to choose between several in one file (overloads). |
-| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
-| `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
-| `path` | string | no | File or directory of the definition, to choose between symbols that share the name. |
+| `line` | integer | no | Line the definition starts on, to choose among overloads. |
+| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius. |
+| `offset` | integer | no | Rows to skip; the answer names the next offset. |
+| `path` | string | no | File or directory of the definition, to choose between namesakes. |
 | `fields` | array | no | Project only these item fields (e.g. symbol, path, line, why, excerpt), to save tokens. |
 
 ### `trace`
@@ -745,7 +745,7 @@ Folder-level map of the repository, read from the index's per-file relationship 
 | `offset` | integer | no | Folders to skip, for the next page. Prefer cursor. |
 | `owners` | boolean | no | Name who has recently changed each folder, from git history. Default true. False skips reading history. |
 | `top` | integer | no | Rollup: list the folders and files directly inside path, the heaviest N by definitions, and count the rest in one others row. Default 0: the folder view. A map level uses 36. |
-| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
+| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius. |
 
 Unlike the other tools, the structured answer is not the usual envelope. `text` is a table; `result` is:
 
@@ -800,7 +800,7 @@ Check the code against the architecture the repository declares in `.graphlume.y
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `crossings` | boolean | no | Also list every component-to-component dependency in the text, not only the violations. The structured result has them either way. |
-| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
+| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius. |
 
 ### `deps`
 
@@ -1027,7 +1027,7 @@ say so. When nothing was grounded, there is no contract and a note says so.
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `contract` | boolean | no | Also return a compact task contract for `graphlume verify --contract` |
-| `expand` | array | no | Up to 12 identifier names the code may use, e.g. ['capturePayment','settle']; weighted below the query's own words. |
+| `expand` | array | no | Up to 12 identifier names the code may use, e.g. ['capturePayment','settle']; weighted below the query's words. |
 | `include_diff` | boolean | no | Include the changed tracked files from git |
 | `max_tokens` | integer | no | Estimated token budget for grounded context |
 | `mode` | string | no | Grounding mode: 'off', 'auto', or 'always' |
@@ -1314,14 +1314,14 @@ Ask across the repositories of a multi-repository estate, the members named in i
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `action` | string | yes | `links`: HTTP route links between members (an outbound call in one, the route it reaches in another), tables more than one member touches, and Go function and method calls into a module another member defines, with the version warnings for each importer and provider. `callers`: who calls `symbol`, in its own member and in the others. `impact`: what depends on `symbol` across members. |
-| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
+| `count_only` | boolean | no | Return the row count only. Cheap: size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `symbol` | string | no | For `callers` and `impact`: `member:name`, e.g. `lib:Do`, or `lib:Client.Send` for a method. |
 | `path` | string | no | For `callers` and `impact`: a file or directory in that member, to choose between definitions that share the name. |
 | `depth` | integer | no | For `impact`: hops to walk out from the symbol, repository crossings included, 1 to 8. Default 3, as `graphlume system impact --depth`. |
 | `min_confidence` | string | no | For `impact`, the floor of every hop walked: default medium, as `graphlume system impact --min-confidence`. For `links` and `callers`, rows below it are dropped and counted; default every row. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
-| `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
+| `offset` | integer | no | Rows to skip; the answer names the next offset. |
 
 Every row names its member: `member:symbol` in `name` (a shared table names
 each member that touches it), and the other end of a link in `fqn` or in the

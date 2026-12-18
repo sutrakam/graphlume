@@ -57,11 +57,11 @@ type minimizeDiffArgs struct {
 }
 
 type symbolArgs struct {
-	Name   string `json:"name,omitempty" jsonschema:"Symbol name to find, e.g. 'TransactionService' or 'updateStatus'. Exact match on the name, not a substring. Omit it and pass within and/or kind to list the definitions there, paged."`
-	Kind   string `json:"kind,omitempty" jsonschema:"Optional filter: class, interface, function, method, field, constant, type_alias."`
-	Within string `json:"within,omitempty" jsonschema:"Keep only definitions in this file or under this directory (e.g. 'src/')."`
-	Offset int    `json:"offset,omitempty" jsonschema:"Rows to skip. The answer names the next offset when more rows exist."`
-	Match  string `json:"match,omitempty" jsonschema:"How the name is matched: exact (default), prefix (names that start with it) or fuzzy (prefix, substring and near-miss spellings, best first)."`
+	Name   string `json:"name,omitempty" jsonschema:"Symbol name, e.g. 'TransactionService'. Omit it and pass within and/or kind to list the definitions there, paged."`
+	Kind   string `json:"kind,omitempty" jsonschema:"Only this kind: class, interface, function, method, field, constant, type_alias."`
+	Within string `json:"within,omitempty" jsonschema:"Only definitions in this file or directory, e.g. 'src/'."`
+	Offset int    `json:"offset,omitempty" jsonschema:"Rows to skip; the answer names the next offset."`
+	Match  string `json:"match,omitempty" jsonschema:"exact (default: the whole name, not a substring), prefix or fuzzy (prefix, substring and near-miss spellings, best first)."`
 
 	minConfidenceArg
 	fieldsArg
@@ -70,8 +70,8 @@ type symbolArgs struct {
 // symbolRefArgs selects one definition: by name, and by path and line when the
 // name is shared.
 type symbolRefArgs struct {
-	Name string `json:"name" jsonschema:"Symbol name, e.g. 'updateStatus' or 'TransactionService'."`
-	Path string `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between symbols that share the name."`
+	Name string `json:"name" jsonschema:"Symbol name, e.g. 'updateStatus'."`
+	Path string `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between namesakes."`
 	lineArg
 
 	minConfidenceArg
@@ -83,7 +83,7 @@ type symbolRefArgs struct {
 // selected definition, and so can be paged.
 type relationArgs struct {
 	Name string `json:"name" jsonschema:"Symbol name whose relationships you want."`
-	Path string `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between symbols that share the name."`
+	Path string `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between namesakes."`
 	lineArg
 
 	minConfidenceArg
@@ -96,8 +96,8 @@ type relationArgs struct {
 // site is.
 type siteArgs struct {
 	relationArgs
-	Within       string `json:"within,omitempty" jsonschema:"Keep only rows whose call site is in this file or under this directory (e.g. 'src/'). The first line and the verdict then describe those rows alone."`
-	ExcludeTests bool   `json:"exclude_tests,omitempty" jsonschema:"Leave out call sites in test files. The first line and the verdict then describe the remaining rows alone."`
+	Within       string `json:"within,omitempty" jsonschema:"Only sites in this file or directory (e.g. 'src/'); the first line and verdict then describe those alone."`
+	ExcludeTests bool   `json:"exclude_tests,omitempty" jsonschema:"Leave out sites in test files; the first line and verdict then describe the rest."`
 }
 
 // minConfidenceArg carries the confidence floor every confidence-bearing tool
@@ -118,19 +118,19 @@ type siteArgs struct {
 // it was not. minConfidenceSurface in minconfidence_test.go records that
 // decision per tool and fails the build when a new tool leaves it unmade.
 type minConfidenceArg struct {
-	MinConfidence string `json:"min_confidence,omitempty" jsonschema:"Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives."`
+	MinConfidence string `json:"min_confidence,omitempty" jsonschema:"Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius."`
 }
 
 // contextMinConfidenceArg is like minConfidenceArg for tools whose default
 // floor is medium rather than low (plan).
 type contextMinConfidenceArg struct {
-	MinConfidence string `json:"min_confidence,omitempty" jsonschema:"Lowest confidence to return: exact, high, medium or low. Default medium. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives."`
+	MinConfidence string `json:"min_confidence,omitempty" jsonschema:"Lowest confidence to return: exact, high, medium (default) or low. Pass high for automated edits and blast radius."`
 }
 
 // precisionMinConfidenceArg is context's floor, whose default is
 // precisionFloor: low relationships are left out unless asked for.
 type precisionMinConfidenceArg struct {
-	MinConfidence string `json:"min_confidence,omitempty" jsonschema:"Lowest confidence to return: exact, high, medium or low. Default medium, so low relationships are left out; pass low to see them, or high for proven and strong ones only."`
+	MinConfidence string `json:"min_confidence,omitempty" jsonschema:"Lowest confidence to return: exact, high, medium (default) or low. Pass low to see low ones, or high for proven and strong ones only."`
 }
 
 // hubDegreeLimitArg carries the hub bound offered by the traversal-backed
@@ -148,7 +148,7 @@ type precisionMinConfidenceArg struct {
 // bounded at all. hubPruneSurface in hubprune_mcp_test.go records that decision
 // per tool and fails the build when a new tool leaves it unmade.
 type hubDegreeLimitArg struct {
-	HubDegreeLimit int `json:"hub_degree_limit,omitempty" jsonschema:"Stop the walk from expanding THROUGH any symbol with more than this many edges. Default 0 (off), which is what every result you have seen so far used. Set it (50 is a reasonable start) when a result is enormous because the walk crossed a logger, a util or a base class; pruned symbols are still listed, only their neighbours are not explored, and the response says how many were cut."`
+	HubDegreeLimit int `json:"hub_degree_limit,omitempty" jsonschema:"Do not expand THROUGH a symbol with more than this many edges. Default 0 (off). Set it (start at 50) when a result is enormous because the walk crossed a logger, util or base class; pruned symbols are still listed and counted, their neighbours not explored."`
 }
 
 // parseHubDegreeLimit validates the wire value.
@@ -405,50 +405,47 @@ func toolDescriptions() map[string]string {
 			"relationship the index could not bind is not counted, so a folder that shows no inbound calls may still " +
 			"have callers.",
 
-		"overview": "Call this to ORIENT in a repository you do not know yet; to start a task, call context instead. Reports what the " +
-			"project is, how much of it is indexed, which languages it uses, and how much of the " +
-			"code GraphLume could resolve. The resolution figure is the important one: it tells you " +
-			"whether relationship answers for this repo are trustworthy or mostly inferred. Do not " +
-			"guess at coverage — this tool states it.",
+		"overview": "Call this to ORIENT in a repository you do not know yet; to start a task, call context " +
+			"instead. Reports what the project is, how much of it is indexed, its languages, and how much " +
+			"of the code GraphLume could resolve. The resolution figure is the important one: it says " +
+			"whether relationship answers for this repo are trustworthy or mostly inferred. Do not guess " +
+			"at coverage — this tool states it.",
 
-		"search": "Full-text search across indexed source. Prefer this over your own grep: it " +
-			"searches the index and returns the paths of the matching files, best match first, at a " +
-			"fraction of the context. Use it when you know roughly what you are looking for but not " +
-			"where it lives, and to confirm any relationship result that came back empty, incomplete " +
-			"or low-confidence. For a vague or plain-English query, pass 3-8 identifier names the code " +
-			"likely uses in expand.",
+		"search": "Full-text search across indexed source. Prefer it over your own grep: it returns the paths " +
+			"of the matching files, best match first, at a fraction of the context. Use it when you know " +
+			"roughly what you are looking for but not where it lives, and to confirm any relationship " +
+			"result that came back empty, incomplete or low-confidence. For a vague or plain-English " +
+			"query, pass 3-8 identifier names the code likely uses in expand.",
 
-		"symbol": "Locate a symbol's definition by name. Faster and more precise than searching " +
-			"when you already know the identifier. Every definition of the name is listed with its " +
-			"file and line; when there are several, pass one row's `path` and `line` to the other " +
-			"tools to choose it. If this returns nothing, the symbol may still exist under a different " +
-			"name or in an unindexed file — fall back to search rather than concluding it is absent.",
+		"symbol": "Locate a symbol's definition by name. Faster and more precise than search when you know the " +
+			"identifier. Every definition of the name is listed with its file and line; when there are " +
+			"several, pass one row's `path` and `line` to the other tools to choose it. If this returns " +
+			"nothing, the symbol may still exist under another name or in an unindexed file — fall back " +
+			"to search rather than concluding it is absent.",
 
-		"definition": "Get a symbol's definition with a bounded source excerpt and its immediate " +
-			"relationships. Call this after symbol instead of reading the whole file. The excerpt " +
-			"is bounded and may be truncated; the response says so explicitly when it is, so check " +
-			"that flag rather than assuming you have the full body.",
+		"definition": "Get a symbol's definition with a bounded source excerpt and its immediate relationships. " +
+			"Call this after symbol instead of reading the whole file. The excerpt may be truncated; the " +
+			"response says so when it is, so check that rather than assuming you have the full body.",
 
-		"explore": "Deep-dive on a symbol in a single call. Returns its definition with a " +
-			"bounded verbatim source excerpt, upstream callers (each carrying a confidence tier: " +
-			"'exact' means a compiler proved the binding, 'high', 'medium', 'low' are inferred), " +
-			"downstream callees, blast-radius impact reach, and linked HTTP routes. An empty callers " +
-			"result is ambiguous and does not prove absence of callers; confirm with search.",
+		"explore": "Deep-dive on a symbol in one call: its definition with a bounded verbatim source excerpt, " +
+			"upstream callers (each with a confidence tier: 'exact' is compiler-proven; 'high', 'medium', " +
+			"'low' are inferred), downstream callees, blast-radius impact reach and linked HTTP routes. " +
+			"An empty callers result is ambiguous and does not prove absence of callers; confirm with " +
+			"search.",
 
-		"references": "Find where a symbol is used. Every result carries a confidence tier: " +
-			"'exact' means a compiler proved the binding, 'high' and 'medium' and 'low' mean GraphLume " +
-			"inferred it and may be wrong. Pass min_confidence='high' when a wrong result costs more " +
-			"than a missing one. CRITICAL: an EMPTY result is ambiguous — it may mean nothing " +
-			"references this symbol, or that GraphLume could not resolve the references that exist. " +
-			"Never conclude a symbol is unused from an empty result; confirm with search.",
+		"references": "Find where a symbol is used. Every result carries a confidence tier: 'exact' is " +
+			"compiler-proven; 'high', 'medium' and 'low' are inferred and may be wrong. Pass " +
+			"min_confidence='high' when a wrong result costs more than a missing one. CRITICAL: an EMPTY " +
+			"result is ambiguous — nothing may reference this symbol, or GraphLume could not resolve the " +
+			"references that exist. Never conclude a symbol is unused from an empty result; confirm with " +
+			"search.",
 
-		"callers": "Find the functions and methods that call a symbol — the callers, not merely " +
-			"the files mentioning it. Use before changing a signature or behaviour. Every result " +
-			"carries a confidence tier, from 'exact' (a compiler proved the binding) down through " +
-			"'high', 'medium' and 'low' (GraphLume inferred it and may be wrong); pass " +
-			"min_confidence='high' to see only bindings GraphLume can defend. CRITICAL: an EMPTY " +
-			"result is ambiguous and unresolved calls are reported separately, so absence of callers " +
-			"here is NOT evidence the symbol is dead. Confirm with search before deleting " +
+		"callers": "Find the functions and methods that call a symbol — the callers, not merely the files " +
+			"mentioning it. Use before changing a signature or behaviour. Every result carries a " +
+			"confidence tier: 'exact' is compiler-proven; 'high', 'medium' and 'low' are inferred and may " +
+			"be wrong. Pass min_confidence='high' for only the bindings GraphLume can defend. CRITICAL: " +
+			"an EMPTY result is ambiguous and unresolved calls are reported separately, so absence of " +
+			"callers here is NOT evidence the symbol is dead. Confirm with search before deleting " +
 			"anything.",
 
 		"rename": "Plan a symbol rename. Returns the edit SITES — a file and a line each, with " +
@@ -460,18 +457,16 @@ func toolDescriptions() map[string]string {
 			"absent, so after applying it, run search for the old name to find bindings that " +
 			"were missed entirely.",
 
-		"context": "Call this BEFORE EDITING: when you are about to change code, call it before exploring the " +
-			"repository by hand (overview orients you in a repository; this plans a change). Give it the task in plain English and it returns the minimum set of " +
-			"files, symbols, tests and database tables the change actually touches, found by walking " +
-			"the call graph rather than by keyword matching. Every included item states why it is " +
-			"there, and notable near-misses are listed with the reason they were excluded. Using this " +
-			"instead of grepping the repository is the point of this server; prefer it over " +
-			"search and symbol when you are starting a change rather than looking up one " +
-			"known symbol. For a vague or plain-English task, pass 3-8 identifier names the code " +
-			"likely uses in expand. With no task it suggests up to 8 questions to start from, drawn from " +
-			"ambiguous references, central files, isolated symbols and loosely held communities. Items name " +
-			"their file and line range and carry no source unless view is bodies, and relationships below medium " +
-			"confidence are left out unless min_confidence asks for them.",
+		"context": "Call this BEFORE EDITING, before exploring the repository by hand (overview orients; this plans a " +
+			"change). Give it the task in plain English and it returns the " +
+			"minimum set of files, symbols, tests and database tables the change touches, found by " +
+			"walking the call graph rather than by keyword matching. Every item states why it is there, " +
+			"and notable near-misses are listed with why they were excluded. Prefer it over grepping, and " +
+			"over search and symbol unless you are looking up one known symbol. For a vague or " +
+			"plain-English task, pass 3-8 identifier names the code likely uses in expand. " +
+			"Items give file and line range, with no source " +
+			"unless view is bodies; relationships below medium confidence are left out unless " +
+			"min_confidence asks for them.",
 
 		"impact": "Before changing a symbol, find out what depends on it. Separates DIRECT " +
 			"callers (a proven call edge) from INDIRECT reach and from dispatch rows the runtime MAY " +

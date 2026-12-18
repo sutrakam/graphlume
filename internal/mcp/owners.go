@@ -29,7 +29,7 @@ import (
 
 type ownersArgs struct {
 	Symbol string `json:"symbol" jsonschema:"The symbol you are changing, e.g. 'updateStatus' or 'TransactionService'."`
-	Path   string `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between symbols that share the name."`
+	Path   string `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between namesakes."`
 	lineArg
 	Limit  int `json:"limit,omitempty" jsonschema:"Most people to list. Default 5."`
 	Months int `json:"months,omitempty" jsonschema:"How many months of history to read, counted back from the newest commit. Default 12 (at most 5000 commits)."`

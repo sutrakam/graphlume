@@ -512,7 +512,7 @@ func TestMinConfidenceParameterDescriptions(t *testing.T) {
 		t.Fatalf("list tools: %v", err)
 	}
 
-	wantDesc := "Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives."
+	wantDesc := "Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius."
 
 	for _, tool := range res.Tools {
 		if !minConfidenceSurface[tool.Name] {
@@ -630,8 +630,8 @@ func TestContextMinConfidenceDescriptionMatchesDefault(t *testing.T) {
 		}
 		schemaText = string(b)
 	}
-	if !strings.Contains(schemaText, "Default medium") {
-		t.Errorf("context's schema does not say \"Default medium\":\n%s", schemaText)
+	if !strings.Contains(schemaText, "medium (default)") {
+		t.Errorf("context's schema does not say \"medium (default)\":\n%s", schemaText)
 	}
 }
 
@@ -653,7 +653,7 @@ func TestPlanMinConfidenceDescriptionMatchesDefault(t *testing.T) {
 		}
 		schemaText = string(b)
 	}
-	if !strings.Contains(schemaText, "Default medium") {
-		t.Errorf("plan's schema does not say \"Default medium\":\n%s", schemaText)
+	if !strings.Contains(schemaText, "medium (default)") {
+		t.Errorf("plan's schema does not say \"medium (default)\":\n%s", schemaText)
 	}
 }

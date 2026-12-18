@@ -15,12 +15,12 @@ import (
 )
 
 type searchArgs struct {
-	Query  string `json:"query" jsonschema:"Search terms. Matches identifiers and code text; camelCase identifiers are searchable by their parts, so 'callback' finds handleCallback. Punctuation separates words: 'errors.New' finds those two side by side."`
+	Query  string `json:"query" jsonschema:"Search terms. Matches identifiers and code text; camelCase names match by their parts ('callback' finds handleCallback). Punctuation separates words: 'errors.New' finds the two side by side."`
 	Limit  int    `json:"limit,omitempty" jsonschema:"Most files to return. Default 20, maximum 200."`
-	Within string `json:"within,omitempty" jsonschema:"Only files under this path (a directory or one file), e.g. 'src/'."`
+	Within string `json:"within,omitempty" jsonschema:"Only files under this directory or file, e.g. 'src/'."`
 	Lang   string `json:"lang,omitempty" jsonschema:"Only files in this language, e.g. 'go' or 'python'."`
-	Offset int    `json:"offset,omitempty" jsonschema:"Files to skip, for the next page. The answer says when more match."`
-	Mode   string `json:"mode,omitempty" jsonschema:"lexical (full text), semantic (symbols by meaning, test files included) or hybrid (both, fused). Default hybrid when semantic search is enabled, else lexical."`
+	Offset int    `json:"offset,omitempty" jsonschema:"Files to skip. The answer says when more match."`
+	Mode   string `json:"mode,omitempty" jsonschema:"lexical (full text), semantic (symbols by meaning, tests included) or hybrid (both, fused). Default hybrid if semantic search is enabled, else lexical."`
 
 	expandArg
 	fieldsArg
@@ -29,7 +29,7 @@ type searchArgs struct {
 // expandArg is the expand parameter of search, context and prompt: the
 // caller's guesses at identifier names (devctx.ValidateExpand).
 type expandArg struct {
-	Expand []string `json:"expand,omitempty" jsonschema:"Up to 12 identifier names the code may use, e.g. ['capturePayment','settle']; weighted below the query's own words."`
+	Expand []string `json:"expand,omitempty" jsonschema:"Up to 12 identifier names the code may use, e.g. ['capturePayment','settle']; weighted below the query's words."`
 }
 
 // Search modes.

@@ -12,7 +12,7 @@ type fieldsKey struct{}
 // fieldsArg is embedded in list and read tool arguments so standalone tools
 // in minimal, standard, and full profiles support field projection too.
 type fieldsArg struct {
-	Fields []string `json:"fields,omitempty" jsonschema:"Project only these item fields (e.g. symbol, path, line, why, excerpt)."`
+	Fields []string `json:"fields,omitempty" jsonschema:"Item fields to return, e.g. symbol, path, line, why, excerpt."`
 }
 
 func withFieldsArg(ctx context.Context, arg fieldsArg) (context.Context, error) {

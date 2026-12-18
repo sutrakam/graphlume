@@ -1,12 +1,12 @@
 [
   {
     "name": "callers",
-    "description": "Find the functions and methods that call a symbol — the callers, not merely the files mentioning it. Use before changing a signature or behaviour. Every result carries a confidence tier, from 'exact' (a compiler proved the binding) down through 'high', 'medium' and 'low' (GraphLume inferred it and may be wrong); pass min_confidence='high' to see only bindings GraphLume can defend. CRITICAL: an EMPTY result is ambiguous and unresolved calls are reported separately, so absence of callers here is NOT evidence the symbol is dead. Confirm with search before deleting anything.",
+    "description": "Find the functions and methods that call a symbol — the callers, not merely the files mentioning it. Use before changing a signature or behaviour. Every result carries a confidence tier: 'exact' is compiler-proven; 'high', 'medium' and 'low' are inferred and may be wrong. Pass min_confidence='high' for only the bindings GraphLume can defend. CRITICAL: an EMPTY result is ambiguous and unresolved calls are reported separately, so absence of callers here is NOT evidence the symbol is dead. Confirm with search before deleting anything.",
     "arguments": [
       {
         "name": "count_only",
         "type": "boolean",
-        "desc": "Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it."
+        "desc": "Return the row count only. Cheap: size a list before reading it."
       },
       {
         "name": "cursor",
@@ -16,7 +16,12 @@
       {
         "name": "exclude_tests",
         "type": "boolean",
-        "desc": "Leave out call sites in test files. The first line and the verdict then describe the remaining rows alone."
+        "desc": "Leave out sites in test files; the first line and verdict then describe the rest."
+      },
+      {
+        "name": "fields",
+        "type": "array",
+        "desc": "Item fields to return, e.g. symbol, path, line, why, excerpt."
       },
       {
         "name": "limit",
@@ -26,12 +31,12 @@
       {
         "name": "line",
         "type": "integer",
-        "desc": "Line the definition starts on, to choose between several in one file (overloads)."
+        "desc": "Line the definition starts on, to choose among overloads."
       },
       {
         "name": "min_confidence",
         "type": "string",
-        "desc": "Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives."
+        "desc": "Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius."
       },
       {
         "name": "name",
@@ -41,28 +46,28 @@
       {
         "name": "offset",
         "type": "integer",
-        "desc": "Rows to skip. The answer names the next offset when more rows exist."
+        "desc": "Rows to skip; the answer names the next offset."
       },
       {
         "name": "path",
         "type": "string",
-        "desc": "File or directory of the definition, to choose between symbols that share the name."
+        "desc": "File or directory of the definition, to choose between namesakes."
       },
       {
         "name": "within",
         "type": "string",
-        "desc": "Keep only rows whose call site is in this file or under this directory (e.g. 'src/'). The first line and the verdict then describe those rows alone."
+        "desc": "Only sites in this file or directory (e.g. 'src/'); the first line and verdict then describe those alone."
       }
     ]
   },
   {
     "name": "context",
-    "description": "Call this BEFORE EDITING: when you are about to change code, call it before exploring the repository by hand (overview orients you in a repository; this plans a change). Give it the task in plain English and it returns the minimum set of files, symbols, tests and database tables the change actually touches, found by walking the call graph rather than by keyword matching. Every included item states why it is there, and notable near-misses are listed with the reason they were excluded. Using this instead of grepping the repository is the point of this server; prefer it over search and symbol when you are starting a change rather than looking up one known symbol. For a vague or plain-English task, pass 3-8 identifier names the code likely uses in expand. With no task it suggests up to 8 questions to start from, drawn from ambiguous references, central files, isolated symbols and loosely held communities. Items name their file and line range and carry no source unless view is bodies, and relationships below medium confidence are left out unless min_confidence asks for them.",
+    "description": "Call this BEFORE EDITING, before exploring the repository by hand (overview orients; this plans a change). Give it the task in plain English and it returns the minimum set of files, symbols, tests and database tables the change touches, found by walking the call graph rather than by keyword matching. Every item states why it is there, and notable near-misses are listed with why they were excluded. Prefer it over grepping, and over search and symbol unless you are looking up one known symbol. For a vague or plain-English task, pass 3-8 identifier names the code likely uses in expand. Items give file and line range, with no source unless view is bodies; relationships below medium confidence are left out unless min_confidence asks for them.",
     "arguments": [
       {
         "name": "count_only",
         "type": "boolean",
-        "desc": "Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it."
+        "desc": "Return the row count only. Cheap: size a list before reading it."
       },
       {
         "name": "cursor",
@@ -71,111 +76,115 @@
       },
       {
         "name": "expand",
-        "type": [
-          "null",
-          "array"
-        ],
-        "desc": "Up to 12 identifier names the code may use, e.g. ['capturePayment','settle']; weighted below the query's own words."
+        "type": "array",
+        "desc": "Up to 12 identifier names the code may use, e.g. ['capturePayment','settle']; weighted below the query's words."
+      },
+      {
+        "name": "fields",
+        "type": "array",
+        "desc": "Item fields to return, e.g. symbol, path, line, why, excerpt."
       },
       {
         "name": "fresh",
         "type": "boolean",
-        "desc": "Serve all source in full, even lines already sent this session (e.g. after compaction)."
+        "desc": "Send source in full, even lines already sent this session (e.g. after compaction)."
       },
       {
         "name": "hub_degree_limit",
         "type": "integer",
-        "desc": "Stop the walk from expanding THROUGH any symbol with more than this many edges. Default 0 (off), which is what every result you have seen so far used. Set it (50 is a reasonable start) when a result is enormous because the walk crossed a logger, a util or a base class; pruned symbols are still listed, only their neighbours are not explored, and the response says how many were cut."
+        "desc": "Do not expand THROUGH a symbol with more than this many edges. Default 0 (off). Set it (start at 50) when a result is enormous because the walk crossed a logger, util or base class; pruned symbols are still listed and counted, their neighbours not explored."
       },
       {
         "name": "limit",
         "type": "integer",
-        "desc": "Most rows to return. Default 50, maximum 200."
+        "desc": "Alias of max_files."
       },
       {
         "name": "max_files",
         "type": "integer",
-        "desc": "Cap on returned items (default 20); limit is an alias. max_tokens wins over both when given. Raise only if the default answer is genuinely too narrow."
+        "desc": "Most items to return (default 20); max_tokens wins over it. Raise it only if the default answer is too narrow."
       },
       {
         "name": "max_tokens",
         "type": "integer",
-        "desc": "Estimated token budget (characters divided by 4) to assemble the pack for, 1000 to 64000. Default 1000. A larger budget carries more source and more items; a smaller one fewer. The rows of the answer are held to max_tokens x 4 bytes."
+        "desc": "Token budget (characters / 4) to assemble the pack for, 1000 to 64000. Default 1000. A larger budget carries more source and items. The answer's rows are held to max_tokens x 4 bytes."
       },
       {
         "name": "min_confidence",
         "type": "string",
-        "desc": "Lowest confidence to return: exact, high, medium or low. Default medium, so low relationships are left out; pass low to see them, or high for proven and strong ones only."
+        "desc": "Lowest confidence to return: exact, high, medium (default) or low. Pass low to see low ones, or high for proven and strong ones only."
       },
       {
         "name": "offset",
         "type": "integer",
-        "desc": "Rows to skip. The answer names the next offset when more rows exist."
+        "desc": "Rows to skip; the answer names the next offset."
       },
       {
         "name": "seeds",
-        "type": [
-          "null",
-          "array"
-        ],
-        "desc": "Symbols to build the pack around, each a symbol id or a name or qualified name such as 'billing.Process'. They start the walk whatever the task says. A name that matches more than one definition is refused with its candidates: re-send the id or a qualified name. At most 10."
+        "type": "array",
+        "desc": "Up to 10 symbols to start the walk from, whatever the task says: ids, names or qualified names such as 'billing.Process'. A name with several definitions is refused with its candidates: re-send the id or a qualified name."
       },
       {
         "name": "task",
         "type": "string",
-        "desc": "Describe the change you are about to make, in plain English, as you would to a colleague. For example: 'Add idempotency to payment callback processing'. Full sentences work better than keywords — the task is parsed for intent, not matched literally. Omit it to get up to 8 suggested questions to start from."
+        "desc": "The change you are about to make, in plain English, e.g. 'Add idempotency to payment callback processing'. Sentences work better than keywords: it is parsed for intent, not matched literally. Omit it for up to 8 suggested questions."
       },
       {
         "name": "view",
         "type": "string",
-        "desc": "'bodies' serves each item's source. By default an item gives its file and line range only, which an agent reads when it needs the code."
+        "desc": "'signatures' (or 'outline') adds pruned signatures and docstrings; 'bodies' adds full item source."
       },
       {
         "name": "within",
         "type": "string",
-        "desc": "Only items under this path (a directory or one file), e.g. 'src/'."
+        "desc": "Only items under this directory or file, e.g. 'src/'."
       }
     ]
   },
   {
     "name": "definition",
-    "description": "Get a symbol's definition with a bounded source excerpt and its immediate relationships. Call this after symbol instead of reading the whole file. The excerpt is bounded and may be truncated; the response says so explicitly when it is, so check that flag rather than assuming you have the full body.",
+    "description": "Get a symbol's definition with a bounded source excerpt and its immediate relationships. Call this after symbol instead of reading the whole file. The excerpt may be truncated; the response says so when it is, so check that rather than assuming you have the full body.",
     "arguments": [
       {
         "name": "fresh",
         "type": "boolean",
-        "desc": "Serve all source in full, even lines already sent this session (e.g. after compaction)."
+        "desc": "Send source in full, even lines already sent this session (e.g. after compaction)."
       },
       {
         "name": "line",
         "type": "integer",
-        "desc": "Line the definition starts on, to choose between several in one file (overloads)."
+        "desc": "Line the definition starts on, to choose among overloads."
       },
       {
         "name": "min_confidence",
         "type": "string",
-        "desc": "Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives."
+        "desc": "Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius."
       },
       {
         "name": "name",
         "type": "string",
-        "desc": "Symbol name, e.g. 'updateStatus' or 'TransactionService'."
+        "desc": "Symbol name, e.g. 'updateStatus'."
       },
       {
         "name": "path",
         "type": "string",
-        "desc": "File or directory of the definition, to choose between symbols that share the name."
+        "desc": "File or directory of the definition, to choose between namesakes."
       }
     ]
   },
   {
     "name": "explore",
-    "description": "Deep-dive on a symbol in a single call. Returns its definition with a bounded verbatim source excerpt, upstream callers (each carrying a confidence tier: 'exact' means a compiler proved the binding, 'high', 'medium', 'low' are inferred), downstream callees, blast-radius impact reach, and linked HTTP routes. An empty callers result is ambiguous and does not prove absence of callers; confirm with search.",
+    "description": "Deep-dive on a symbol in one call: its definition with a bounded verbatim source excerpt, upstream callers (each with a confidence tier: 'exact' is compiler-proven; 'high', 'medium', 'low' are inferred), downstream callees, blast-radius impact reach and linked HTTP routes. An empty callers result is ambiguous and does not prove absence of callers; confirm with search.",
     "arguments": [
+      {
+        "name": "fields",
+        "type": "array",
+        "desc": "Item fields to return, e.g. symbol, path, line, why, excerpt."
+      },
       {
         "name": "fresh",
         "type": "boolean",
-        "desc": "Serve all source in full, even lines already sent this session (e.g. after compaction)."
+        "desc": "Send source in full, even lines already sent this session (e.g. after compaction)."
       },
       {
         "name": "limit",
@@ -190,7 +199,7 @@
       {
         "name": "min_confidence",
         "type": "string",
-        "desc": "Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives."
+        "desc": "Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius."
       },
       {
         "name": "name",
@@ -206,17 +215,17 @@
   },
   {
     "name": "overview",
-    "description": "Call this to ORIENT in a repository you do not know yet; to start a task, call context instead. Reports what the project is, how much of it is indexed, which languages it uses, and how much of the code GraphLume could resolve. The resolution figure is the important one: it tells you whether relationship answers for this repo are trustworthy or mostly inferred. Do not guess at coverage — this tool states it.",
+    "description": "Call this to ORIENT in a repository you do not know yet; to start a task, call context instead. Reports what the project is, how much of it is indexed, its languages, and how much of the code GraphLume could resolve. The resolution figure is the important one: it says whether relationship answers for this repo are trustworthy or mostly inferred. Do not guess at coverage — this tool states it.",
     "arguments": []
   },
   {
     "name": "references",
-    "description": "Find where a symbol is used. Every result carries a confidence tier: 'exact' means a compiler proved the binding, 'high' and 'medium' and 'low' mean GraphLume inferred it and may be wrong. Pass min_confidence='high' when a wrong result costs more than a missing one. CRITICAL: an EMPTY result is ambiguous — it may mean nothing references this symbol, or that GraphLume could not resolve the references that exist. Never conclude a symbol is unused from an empty result; confirm with search.",
+    "description": "Find where a symbol is used. Every result carries a confidence tier: 'exact' is compiler-proven; 'high', 'medium' and 'low' are inferred and may be wrong. Pass min_confidence='high' when a wrong result costs more than a missing one. CRITICAL: an EMPTY result is ambiguous — nothing may reference this symbol, or GraphLume could not resolve the references that exist. Never conclude a symbol is unused from an empty result; confirm with search.",
     "arguments": [
       {
         "name": "count_only",
         "type": "boolean",
-        "desc": "Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it."
+        "desc": "Return the row count only. Cheap: size a list before reading it."
       },
       {
         "name": "cursor",
@@ -226,7 +235,12 @@
       {
         "name": "exclude_tests",
         "type": "boolean",
-        "desc": "Leave out call sites in test files. The first line and the verdict then describe the remaining rows alone."
+        "desc": "Leave out sites in test files; the first line and verdict then describe the rest."
+      },
+      {
+        "name": "fields",
+        "type": "array",
+        "desc": "Item fields to return, e.g. symbol, path, line, why, excerpt."
       },
       {
         "name": "limit",
@@ -236,12 +250,12 @@
       {
         "name": "line",
         "type": "integer",
-        "desc": "Line the definition starts on, to choose between several in one file (overloads)."
+        "desc": "Line the definition starts on, to choose among overloads."
       },
       {
         "name": "min_confidence",
         "type": "string",
-        "desc": "Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives."
+        "desc": "Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius."
       },
       {
         "name": "name",
@@ -251,31 +265,33 @@
       {
         "name": "offset",
         "type": "integer",
-        "desc": "Rows to skip. The answer names the next offset when more rows exist."
+        "desc": "Rows to skip; the answer names the next offset."
       },
       {
         "name": "path",
         "type": "string",
-        "desc": "File or directory of the definition, to choose between symbols that share the name."
+        "desc": "File or directory of the definition, to choose between namesakes."
       },
       {
         "name": "within",
         "type": "string",
-        "desc": "Keep only rows whose call site is in this file or under this directory (e.g. 'src/'). The first line and the verdict then describe those rows alone."
+        "desc": "Only sites in this file or directory (e.g. 'src/'); the first line and verdict then describe those alone."
       }
     ]
   },
   {
     "name": "search",
-    "description": "Full-text search across indexed source. Prefer this over your own grep: it searches the index and returns the paths of the matching files, best match first, at a fraction of the context. Use it when you know roughly what you are looking for but not where it lives, and to confirm any relationship result that came back empty, incomplete or low-confidence. For a vague or plain-English query, pass 3-8 identifier names the code likely uses in expand.",
+    "description": "Full-text search across indexed source. Prefer it over your own grep: it returns the paths of the matching files, best match first, at a fraction of the context. Use it when you know roughly what you are looking for but not where it lives, and to confirm any relationship result that came back empty, incomplete or low-confidence. For a vague or plain-English query, pass 3-8 identifier names the code likely uses in expand.",
     "arguments": [
       {
         "name": "expand",
-        "type": [
-          "null",
-          "array"
-        ],
-        "desc": "Up to 12 identifier names the code may use, e.g. ['capturePayment','settle']; weighted below the query's own words."
+        "type": "array",
+        "desc": "Up to 12 identifier names the code may use, e.g. ['capturePayment','settle']; weighted below the query's words."
+      },
+      {
+        "name": "fields",
+        "type": "array",
+        "desc": "Item fields to return, e.g. symbol, path, line, why, excerpt."
       },
       {
         "name": "lang",
@@ -290,58 +306,63 @@
       {
         "name": "mode",
         "type": "string",
-        "desc": "lexical (full text), semantic (symbols by meaning, test files included) or hybrid (both, fused). Default hybrid when semantic search is enabled, else lexical."
+        "desc": "lexical (full text), semantic (symbols by meaning, tests included) or hybrid (both, fused). Default hybrid if semantic search is enabled, else lexical."
       },
       {
         "name": "offset",
         "type": "integer",
-        "desc": "Files to skip, for the next page. The answer says when more match."
+        "desc": "Files to skip. The answer says when more match."
       },
       {
         "name": "query",
         "type": "string",
-        "desc": "Search terms. Matches identifiers and code text; camelCase identifiers are searchable by their parts, so 'callback' finds handleCallback. Punctuation separates words: 'errors.New' finds those two side by side."
+        "desc": "Search terms. Matches identifiers and code text; camelCase names match by their parts ('callback' finds handleCallback). Punctuation separates words: 'errors.New' finds the two side by side."
       },
       {
         "name": "within",
         "type": "string",
-        "desc": "Only files under this path (a directory or one file), e.g. 'src/'."
+        "desc": "Only files under this directory or file, e.g. 'src/'."
       }
     ]
   },
   {
     "name": "symbol",
-    "description": "Locate a symbol's definition by name. Faster and more precise than searching when you already know the identifier. Every definition of the name is listed with its file and line; when there are several, pass one row's `path` and `line` to the other tools to choose it. If this returns nothing, the symbol may still exist under a different name or in an unindexed file — fall back to search rather than concluding it is absent.",
+    "description": "Locate a symbol's definition by name. Faster and more precise than search when you know the identifier. Every definition of the name is listed with its file and line; when there are several, pass one row's `path` and `line` to the other tools to choose it. If this returns nothing, the symbol may still exist under another name or in an unindexed file — fall back to search rather than concluding it is absent.",
     "arguments": [
+      {
+        "name": "fields",
+        "type": "array",
+        "desc": "Item fields to return, e.g. symbol, path, line, why, excerpt."
+      },
       {
         "name": "kind",
         "type": "string",
-        "desc": "Optional filter: class, interface, function, method, field, constant, type_alias."
+        "desc": "Only this kind: class, interface, function, method, field, constant, type_alias."
       },
       {
         "name": "match",
         "type": "string",
-        "desc": "How the name is matched: exact (default), prefix (names that start with it) or fuzzy (prefix, substring and near-miss spellings, best first)."
+        "desc": "exact (default: the whole name, not a substring), prefix or fuzzy (prefix, substring and near-miss spellings, best first)."
       },
       {
         "name": "min_confidence",
         "type": "string",
-        "desc": "Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives."
+        "desc": "Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius."
       },
       {
         "name": "name",
         "type": "string",
-        "desc": "Symbol name to find, e.g. 'TransactionService' or 'updateStatus'. Exact match on the name, not a substring. Omit it and pass within and/or kind to list the definitions there, paged."
+        "desc": "Symbol name, e.g. 'TransactionService'. Omit it and pass within and/or kind to list the definitions there, paged."
       },
       {
         "name": "offset",
         "type": "integer",
-        "desc": "Rows to skip. The answer names the next offset when more rows exist."
+        "desc": "Rows to skip; the answer names the next offset."
       },
       {
         "name": "within",
         "type": "string",
-        "desc": "Keep only definitions in this file or under this directory (e.g. 'src/')."
+        "desc": "Only definitions in this file or directory, e.g. 'src/'."
       }
     ]
   }

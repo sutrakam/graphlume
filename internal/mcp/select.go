@@ -43,18 +43,18 @@ import (
 // under one qualified name, so the only thing that tells the third `fromJson`
 // from the fourth is where it starts.
 type lineArg struct {
-	Line int `json:"line,omitempty" jsonschema:"Line the definition starts on, to choose between several in one file (overloads)."`
+	Line int `json:"line,omitempty" jsonschema:"Line the definition starts on, to choose among overloads."`
 }
 
 // pageArg is the `limit`, `offset` and `cursor` every list tool offers.
 type pageArg struct {
 	Limit  int    `json:"limit,omitempty" jsonschema:"Most rows to return. Default 50, maximum 200."`
-	Offset int    `json:"offset,omitempty" jsonschema:"Rows to skip. The answer names the next offset when more rows exist."`
+	Offset int    `json:"offset,omitempty" jsonschema:"Rows to skip; the answer names the next offset."`
 	Cursor string `json:"cursor,omitempty" jsonschema:"next_cursor from the previous answer, in place of offset."`
 	// CountOnly is the count mode: the answer says how many rows exist and
 	// carries none. A limit of 0 cannot mean this, because 0 is what an
 	// omitted limit decodes to.
-	CountOnly bool `json:"count_only,omitempty" jsonschema:"Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it."`
+	CountOnly bool `json:"count_only,omitempty" jsonschema:"Return the row count only. Cheap: size a list before reading it."`
 }
 
 // page validates the wire values and turns them into a Page with no total yet.

@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"regexp"
 	"strconv"
@@ -269,5 +270,80 @@ func TestProfileSchemaFiguresInDocs(t *testing.T) {
 		if found == 0 {
 			t.Errorf("%s states no schema figure for minimal, standard or full", path)
 		}
+	}
+}
+
+// minimalWireBytes is the most the default profile's tools/list may weigh as
+// a protocol client receives it from `graphlume serve`: 16,000 bytes, which
+// is 4,000 tokens at four bytes a token. Measured at 15,968 against a real
+// serve after the descriptions were shortened (18,809 before; 22,577 while
+// the profile still advertised an output schema). It is the bound with no
+// allowance, as compactSchemaTokens is: an argument or a sentence added to
+// one of these eight tools is paid for by every request, so it is a decision
+// to re-measure and write down, not drift.
+const minimalWireBytes = 16000
+
+// TestMinimalToolListWireBudget holds the default profile's tools/list to
+// minimalWireBytes, built as serve builds it: with the project and root
+// arguments on every tool, and listed over the protocol, not in process, so
+// the figure is what a client's context is charged.
+func TestMinimalToolListWireBudget(t *testing.T) {
+	parallelTest(t)
+	fs := newFullServer(t, seedChain, withProfile(config.MCPMinimal), textOnlyWire, func(d *Deps) {
+		d.Roots = func() []RootInfo { return nil }
+		d.RootRouter = &RootRouter{}
+	})
+	res, err := fs.sess.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Tools) != 8 {
+		t.Fatalf("minimal lists %d tools, want 8", len(res.Tools))
+	}
+	for _, tl := range res.Tools {
+		raw, err := json.Marshal(tl.InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var schema struct {
+			Properties map[string]struct {
+				Description string `json:"description"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatal(err)
+		}
+		for _, arg := range []string{projectArg, rootArg} {
+			if _, ok := schema.Properties[arg]; !ok {
+				t.Errorf("%s has no %s argument, so this is not the list serve sends", tl.Name, arg)
+			}
+		}
+		for arg, p := range schema.Properties {
+			if strings.TrimSpace(p.Description) == "" {
+				t.Errorf("%s: argument %s has no description", tl.Name, arg)
+			}
+		}
+		if tl.OutputSchema != nil {
+			t.Errorf("%s advertises an output schema on a text-only profile", tl.Name)
+		}
+	}
+	// What a client reads: each tool as the server encodes it, the commas
+	// between them, and the JSON-RPC message around the list, which is 78
+	// bytes from a real serve ({"jsonrpc":"2.0","id":2,"result":{"ttlMs":0,
+	// "cacheScope":"public","tools":[ ... ]}} and a newline).
+	const envelope = 78
+	got := envelope + len(res.Tools) - 1
+	for _, tl := range res.Tools {
+		raw, err := json.Marshal(tl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got += len(raw)
+	}
+	if got > minimalWireBytes {
+		t.Errorf("minimal tools/list is %d bytes on the wire (%d tokens), over %d (%d tokens); shorten a description or re-measure and restate the bound",
+			got, got/4, minimalWireBytes, minimalWireBytes/4)
+	} else {
+		t.Logf("minimal tools/list: %d bytes, about %d tokens", got, got/4)
 	}
 }

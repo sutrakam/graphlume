@@ -810,8 +810,8 @@ func profileTools(p config.MCPProfile) map[string]bool {
 // every tool takes. They are repeated per tool in tools/list, so they are one
 // sentence each (TestSharedArgDescriptionsStayShort).
 const (
-	projectArgDescription = "Project to answer for: a served repository's id, or an opened folder's path or name. Omit for the default."
-	rootArgDescription    = "Checkout to answer from: the path of a registered repository or linked worktree. Omit for this repository."
+	projectArgDescription = "Repository id or opened folder. Omit for the default."
+	rootArgDescription    = "Path of another registered checkout or worktree. Omit for this one."
 )
 
 // compactOutputSchema is the output schema every tool advertises.
@@ -845,8 +845,8 @@ func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk
 	if s.deps.RootRouter != nil && derived {
 		addRootArg[In](t)
 	}
-	if d, ok := siteListLimitDescriptions[t.Name]; ok {
-		describeArg[In](t, "limit", d)
+	for arg, d := range ownArgDescriptions[t.Name] {
+		describeArg[In](t, arg, d)
 	}
 	if s.deps.declareArgs {
 		names := inputArgNames[In]()
@@ -1709,12 +1709,15 @@ func addProjectArg[In any](t *sdk.Tool) {
 	t.InputSchema = schema
 }
 
-// siteListLimitDescriptions is what `limit` says on the tools whose default
-// page is siteListDefaultRows. The argument type is shared with every list
-// tool, whose default is the server's, so these two state their own.
-var siteListLimitDescriptions = map[string]string{
-	"callers":    "Most rows to return. Default 25, maximum 200.",
-	"references": "Most rows to return. Default 25, maximum 200.",
+// ownArgDescriptions is what an argument says on a tool where the shared
+// text would be wrong. The page arguments are one type for every list tool:
+// callers and references page at siteListDefaultRows, not the server's
+// default, and on context limit is another name for max_files, whose
+// description already gives the default.
+var ownArgDescriptions = map[string]map[string]string{
+	"callers":    {"limit": "Most rows to return. Default 25, maximum 200."},
+	"references": {"limit": "Most rows to return. Default 25, maximum 200."},
+	"context":    {"limit": "Alias of max_files."},
 }
 
 // describeArg replaces the description of one argument in a tool's input

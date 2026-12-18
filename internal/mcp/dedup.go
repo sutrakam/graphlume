@@ -228,7 +228,7 @@ func dedupNote(n int) string {
 // serve a whole file with no line anchor, and search serves no source, so
 // nothing of theirs is ever withheld and they take no fresh.
 type freshArg struct {
-	Fresh bool `json:"fresh,omitempty" jsonschema:"Serve all source in full, even lines already sent this session (e.g. after compaction)."`
+	Fresh bool `json:"fresh,omitempty" jsonschema:"Send source in full, even lines already sent this session (e.g. after compaction)."`
 }
 
 // excerptLines counts the lines an excerpt covers, ignoring a trailing newline.

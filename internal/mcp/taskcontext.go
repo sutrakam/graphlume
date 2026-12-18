@@ -23,18 +23,18 @@ import (
 // gets the most care: this description is what decides whether an agent calls
 // it FIRST or falls back to grepping the repository.
 type taskContextArgs struct {
-	Task string `json:"task,omitempty" jsonschema:"Describe the change you are about to make, in plain English, as you would to a colleague. For example: 'Add idempotency to payment callback processing'. Full sentences work better than keywords — the task is parsed for intent, not matched literally. Omit it to get up to 8 suggested questions to start from."`
+	Task string `json:"task,omitempty" jsonschema:"The change you are about to make, in plain English, e.g. 'Add idempotency to payment callback processing'. Sentences work better than keywords: it is parsed for intent, not matched literally. Omit it for up to 8 suggested questions."`
 
-	MaxFiles int `json:"max_files,omitempty" jsonschema:"Cap on returned items (default 20); limit is an alias. max_tokens wins over both when given. Raise only if the default answer is genuinely too narrow."`
+	MaxFiles int `json:"max_files,omitempty" jsonschema:"Most items to return (default 20); max_tokens wins over it. Raise it only if the default answer is too narrow."`
 
 	// MaxTokens is the budget the pack is assembled for. Without it every pack
 	// was built for the default 8,000 whatever the caller planned to spend, so
 	// a larger budget changed nothing and a smaller one was overrun.
-	MaxTokens int `json:"max_tokens,omitempty" jsonschema:"Estimated token budget (characters divided by 4) to assemble the pack for, 1000 to 64000. Default 1000. A larger budget carries more source and more items; a smaller one fewer. The rows of the answer are held to max_tokens x 4 bytes."`
+	MaxTokens int `json:"max_tokens,omitempty" jsonschema:"Token budget (characters / 4) to assemble the pack for, 1000 to 64000. Default 1000. A larger budget carries more source and items. The answer's rows are held to max_tokens x 4 bytes."`
 
 	pageArg
 
-	Within string `json:"within,omitempty" jsonschema:"Only items under this path (a directory or one file), e.g. 'src/'."`
+	Within string `json:"within,omitempty" jsonschema:"Only items under this directory or file, e.g. 'src/'."`
 
 	// The floor applies to the PACK, not to the traversal. internal/context
 	// deliberately walks every edge and discounts weak ones during ranking
@@ -55,9 +55,9 @@ type taskContextArgs struct {
 	expandArg
 	fieldsArg
 
-	View string `json:"view,omitempty" jsonschema:"'signatures' (or 'outline') serves pruned signatures and docstrings; 'bodies' serves full item source. By default an item gives its file and line range only."`
+	View string `json:"view,omitempty" jsonschema:"'signatures' (or 'outline') adds pruned signatures and docstrings; 'bodies' adds full item source."`
 
-	Seeds []string `json:"seeds,omitempty" jsonschema:"Symbols to build the pack around, each a symbol id or a name or qualified name such as 'billing.Process'. They start the walk whatever the task says. A name that matches more than one definition is refused with its candidates: re-send the id or a qualified name. At most 10."`
+	Seeds []string `json:"seeds,omitempty" jsonschema:"Up to 10 symbols to start the walk from, whatever the task says: ids, names or qualified names such as 'billing.Process'. A name with several definitions is refused with its candidates: re-send the id or a qualified name."`
 }
 
 // maxContextSeeds bounds how many explicit seeds one call resolves.

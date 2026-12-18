@@ -25,7 +25,7 @@ import (
 // is medium (matching impact.DefaultMinConfidence) rather than low.
 type planArgs struct {
 	Symbol string `json:"symbol" jsonschema:"The symbol you are about to change, e.g. 'updateStatus' or 'TransactionService'."`
-	Path   string `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between symbols that share the name."`
+	Path   string `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between namesakes."`
 	lineArg
 
 	contextMinConfidenceArg
@@ -40,7 +40,7 @@ type planArgs struct {
 // are wanted instead, so Symbol is optional in the schema.
 type testsArgs struct {
 	Symbol  string   `json:"symbol,omitempty" jsonschema:"The symbol whose tests to find, e.g. 'updateStatus'. Required unless files or changed is given."`
-	Path    string   `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between symbols that share the name."`
+	Path    string   `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between namesakes."`
 	Files   []string `json:"files,omitempty" jsonschema:"Instead of one symbol: files (repo-relative) whose symbols' tests to find. The answer lists each test that reaches any symbol defined in them once, strongest evidence first."`
 	Changed string   `json:"changed,omitempty" jsonschema:"Instead of one symbol: 'WORKTREE' finds the tests that reach any symbol in the files git reports changed in the working tree (tracked files only)."`
 	lineArg
@@ -68,7 +68,7 @@ type impactArgs struct {
 	// Symbol is optional in the schema only so mode dry_run can be called
 	// with planned_symbols alone; every other mode refuses an empty one.
 	Symbol string `json:"symbol,omitempty" jsonschema:"The symbol you are about to change, e.g. 'updateStatus' or 'TransactionService'. Required unless mode is dry_run."`
-	Path   string `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between symbols that share the name."`
+	Path   string `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between namesakes."`
 	lineArg
 
 	MinConfidence string `json:"min_confidence,omitempty" jsonschema:"Lowest confidence to follow: exact, high, medium or low. Default medium, so low relationships (a hint that the name exists, not a defended binding) are left out and counted; pass 'low' to walk them too, or 'high' when the result will gate an automated change."`
