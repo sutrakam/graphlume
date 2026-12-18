@@ -348,7 +348,8 @@ from the repository, and git allows a newline in a file name. A file named
   hash of that file, and the structured result carries the whole hash as
   `content_hash`. A hash that is not plain hex is not shown.
 
-The structured result (`structuredContent`) runs its excerpts through the
+The structured result (`structuredContent`, sent on the `standard` and `full`
+profiles and wherever `mcp.structured_content` is set) runs its excerpts through the
 same defusing as the text, and the answer carries
 `trust {untrusted_fields, preamble}` naming the fields that hold repository
 content; JSON escapes control characters. Every CLI command writes its output and its

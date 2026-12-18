@@ -45,6 +45,9 @@ func newTestServer(t *testing.T, seed func(context.Context, *registry.Registry, 
 
 	cfg := config.Defaults()
 	cfg.ProjectName = "testproj"
+	// The tests built on this read the structured envelope beside the text;
+	// the default profile sends text alone (textonly_test.go covers that).
+	cfg.MCPStructuredContent = true
 
 	srv, err := New(Deps{Registry: reg, Config: cfg})
 	if err != nil {

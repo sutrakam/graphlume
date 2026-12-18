@@ -248,6 +248,9 @@
       "properties": {
         "profile": {
           "type": "string"
+        },
+        "structured_content": {
+          "type": "boolean"
         }
       },
       "type": "object"

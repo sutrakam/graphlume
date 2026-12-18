@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/sutrakam/graphlume/internal/config"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/internal/store"
 
@@ -40,7 +39,7 @@ func TestAnswerReadsOneSnapshot(t *testing.T) {
 	if err := reg.CommitRun(ctx, run.ID); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(Deps{Registry: reg, Config: config.Defaults()})
+	srv, err := New(Deps{Registry: reg, Config: structuredDefaults()})
 	if err != nil {
 		t.Fatal(err)
 	}

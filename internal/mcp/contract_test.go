@@ -387,6 +387,7 @@ func contractServer(t *testing.T, state contractIndex, profile config.MCPProfile
 	cfg.ProjectName = "testproj"
 	cfg.RepoRoot = writeContractRepo(t)
 	cfg.MCPProfile = profile
+	cfg.MCPStructuredContent = true // the contract checks read the envelope
 	srv, err := New(Deps{
 		Registry:    reg,
 		Graph:       graph.New(db),

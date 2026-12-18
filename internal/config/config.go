@@ -144,6 +144,17 @@ const (
 // agent evaluation to decide, not schema size.
 const DefaultProfile = MCPMinimal
 
+// TextOnly reports whether the profile answers in text alone unless
+// mcp.structured_content asks for the structured copy: the two profiles built
+// to be cheap in an agent's context. An empty profile is the default one.
+func (p MCPProfile) TextOnly() bool {
+	switch p {
+	case "", MCPMinimal, MCPCompact, MCPFrontdoor:
+		return true
+	}
+	return false
+}
+
 func (p MCPProfile) Valid() bool {
 	switch p {
 	case MCPMinimal, MCPStandard, MCPFull, MCPCompact, MCPFrontdoor:
@@ -298,6 +309,10 @@ type RepoConfig struct {
 
 	MCP struct {
 		Profile MCPProfile `yaml:"profile"`
+		// StructuredContent sends every answer as structuredContent too and
+		// advertises an output schema, on the profiles that send text only
+		// (compact and minimal). See Config.MCPStructuredContent.
+		StructuredContent bool `yaml:"structured_content"`
 	} `yaml:"mcp"`
 
 	// There is deliberately no `security:` block here, and its absence is the
@@ -604,6 +619,9 @@ type UserContextConfig struct {
 // UserMCPConfig is the user's mcp: block.
 type UserMCPConfig struct {
 	Profile MCPProfile `yaml:"profile,omitempty"`
+	// StructuredContent is mcp.structured_content; see
+	// Config.MCPStructuredContent.
+	StructuredContent bool `yaml:"structured_content,omitempty"`
 }
 
 // AuditUserConfig is the user-scoped audit: block.
@@ -880,6 +898,12 @@ type Config struct {
 	MaxGraphDepth int
 
 	MCPProfile MCPProfile
+	// MCPStructuredContent is mcp.structured_content. The compact and minimal
+	// profiles answer in text only: no structuredContent in a result and no
+	// outputSchema in tools/list, because the structured copy repeats the text
+	// and more than doubled every answer on the wire. Set, every profile
+	// sends both, as standard and full always do. Either config may set it.
+	MCPStructuredContent bool
 
 	// There is no RedactSecrets field. Redaction is not configurable: see the
 	// note in RepoConfig, and pipeline.RegistrySink for where it happens.
@@ -1649,6 +1673,9 @@ func applyUserShared(cfg *Config, uc UserConfig) {
 	if uc.MCP.Profile != "" {
 		cfg.MCPProfile, cfg.userSet.Profile = uc.MCP.Profile, true
 	}
+	if uc.MCP.StructuredContent {
+		cfg.MCPStructuredContent = true
+	}
 	if len(uc.Capabilities) > 0 {
 		cfg.Capabilities, cfg.userSet.Capabilities = append([]string(nil), uc.Capabilities...), true
 	}
@@ -1738,6 +1765,9 @@ func applyRepo(cfg *Config, rc RepoConfig) {
 	}
 	if rc.MCP.Profile != "" {
 		cfg.MCPProfile = rc.MCP.Profile
+	}
+	if rc.MCP.StructuredContent {
+		cfg.MCPStructuredContent = true
 	}
 	if len(rc.Architecture.Components) > 0 || len(rc.Architecture.Rules) > 0 {
 		cfg.Architecture = rc.Architecture

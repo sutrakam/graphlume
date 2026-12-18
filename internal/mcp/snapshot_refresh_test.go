@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sutrakam/graphlume/internal/config"
 	"github.com/sutrakam/graphlume/internal/graph"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/internal/store"
@@ -75,7 +74,7 @@ func TestRefreshLandsBeforeSnapshot(t *testing.T) {
 	}
 	_, seq0, _ := g.CSRGeneration()
 
-	srv, err := New(Deps{Registry: reg, Graph: g, Refresher: markingRefresher{reg: reg, run: run.ID}, Config: config.Defaults()})
+	srv, err := New(Deps{Registry: reg, Graph: g, Refresher: markingRefresher{reg: reg, run: run.ID}, Config: structuredDefaults()})
 	if err != nil {
 		t.Fatal(err)
 	}

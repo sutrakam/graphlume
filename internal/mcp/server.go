@@ -571,6 +571,11 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		s.chain = next
 		return next
 	})
+	// Outside the chain, so only a protocol session is answered in text alone;
+	// an in-process caller still gets the structured answer it decodes.
+	if s.textOnly() {
+		s.sdk.AddReceivingMiddleware(textOnlyMiddleware)
+	}
 	return s, nil
 }
 
@@ -613,7 +618,19 @@ func (s *Server) Run(ctx context.Context, t sdk.Transport) error {
 // answers or reroutes calls must add it here so in-process callers see it too.
 // Call it before the server serves: the chain is not guarded.
 func (s *Server) AddReceivingMiddleware(mw ...sdk.Middleware) {
-	s.sdk.AddReceivingMiddleware(mw...)
+	if s.textOnly() {
+		// Middleware added here sits outside the one New added, and may build
+		// a result of its own (the answer of another repository's server, the
+		// no-index answer). Each is wrapped, so whichever is outermost a
+		// protocol session still gets text alone.
+		wrapped := make([]sdk.Middleware, len(mw))
+		for i, m := range mw {
+			wrapped[i] = func(next sdk.MethodHandler) sdk.MethodHandler { return textOnlyMiddleware(m(next)) }
+		}
+		s.sdk.AddReceivingMiddleware(wrapped...)
+	} else {
+		s.sdk.AddReceivingMiddleware(mw...)
+	}
 	for i := len(mw) - 1; i >= 0; i-- {
 		s.chain = mw[i](s.chain)
 	}

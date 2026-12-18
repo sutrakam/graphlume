@@ -1995,6 +1995,7 @@ context:                        # bounds every pack `query` and `compile` assemb
 
 mcp:
   profile: minimal              # minimal | standard | full | compact | frontdoor
+  structured_content: false     # bool. true: compact and minimal also send structuredContent and output schemas
 
 workspaces:                     # sparse workspaces for --workspace <name>
   - name: orders                # string, unique
@@ -2044,6 +2045,7 @@ Defaults, from `config.Defaults()`:
 | `context.max_lines` | 5000 |
 | `context.max_graph_depth` | 3 |
 | `mcp.profile` | `minimal` |
+| `mcp.structured_content` | `false` |
 | `deps.max_mb` | the user config's value (50) |
 
 One asymmetry to understand: `index.include` **replaces** the default when
@@ -2166,6 +2168,9 @@ someone wrote this paragraph.
 - `index.language_overrides` — decides the grammar for the files it matches,
   ahead of every detection rule.
 - `mcp.profile` — selects the tool set `graphlume serve` exposes.
+- `mcp.structured_content` — `compact` and `minimal` answer an MCP client in
+  text alone; `true` here (or in your user config) makes them send
+  `structuredContent` and advertise output schemas as `standard` and `full` do.
 - `capabilities` — validated and displayed by `graphlume status`.
 - `context.max_files`, `max_symbols`, `max_lines`, `max_graph_depth` — become the
   budget for every pack `graphlume query`, `graphlume compile` and `graphlume bench`
@@ -2300,6 +2305,7 @@ context:                        # budgets every pack may spend; the smaller of y
   max_graph_depth: 3            # int, must be 1..10
 mcp:
   profile: minimal              # minimal | standard | full | compact | frontdoor. Wins over the repository's
+  structured_content: false     # bool. true here or in the repository turns it on
 capabilities: [code, impact]    # []string. Wins over the repository's
 engine:
   gotypes_scope: full           # full | affected. Wins over the repository's

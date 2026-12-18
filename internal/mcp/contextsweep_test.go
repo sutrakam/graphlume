@@ -244,6 +244,7 @@ func sweepConnect(t *testing.T, reg *registry.Registry, g *graph.Graph, cfg conf
 	connect := func(profile config.MCPProfile) *sdk.ClientSession {
 		c := cfg
 		c.MCPProfile = profile
+		c.MCPStructuredContent = true // callers read the envelope from the front door too
 		srv, err := New(Deps{Registry: reg, Graph: g, Config: c})
 		if err != nil {
 			t.Fatal(err)

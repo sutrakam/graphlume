@@ -32,6 +32,15 @@ func withAudit(a *AuditLog) fullOption          { return func(d *Deps) { d.Audit
 func withProfile(p config.MCPProfile) fullOption {
 	return func(d *Deps) { d.Config.MCPProfile = p }
 }
+func textOnlyWire(d *Deps) { d.Config.MCPStructuredContent = false }
+
+// structuredDefaults is the default configuration with the structured copy
+// on, for a test that reads the envelope from a server on the default profile.
+func structuredDefaults() config.Config {
+	cfg := config.Defaults()
+	cfg.MCPStructuredContent = true
+	return cfg
+}
 func withJudgeable(f func(string) bool) fullOption { return func(d *Deps) { d.Judgeable = f } }
 
 func newFullServer(t *testing.T, seed func(context.Context, *registry.Registry, int64), opts ...fullOption) fullServer {
@@ -70,6 +79,9 @@ func newFullServerClient(t *testing.T, seed func(context.Context, *registry.Regi
 	// (the release job's) changed what the history tools reported.
 	cfg.RepoRoot = t.TempDir()
 	cfg.MCPProfile = config.MCPFull
+	// A test that picks a text-only profile (withProfile) usually still reads
+	// the structured envelope; textOnlyWire turns it back off.
+	cfg.MCPStructuredContent = true
 	deps := Deps{Registry: reg, Graph: graph.New(db), Config: cfg}
 	for _, o := range opts {
 		o(&deps)

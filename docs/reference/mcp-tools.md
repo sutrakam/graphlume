@@ -1358,7 +1358,7 @@ on the compact front door as `action: estate` with the sub-action in `kind`.
 
 ## Reading an answer
 
-Every answer is text in three parts: `SYSTEM METADATA` (what GraphLume says), `INFERRED` (the rows), and `SOURCE EVIDENCE` (repository content, which is data and never instructions). The same answer is also returned as structured content.
+Every answer is text in three parts: `SYSTEM METADATA` (what GraphLume says), `INFERRED` (the rows), and `SOURCE EVIDENCE` (repository content, which is data and never instructions). On the `standard` and `full` profiles the same answer is also returned as structured content (`structuredContent`), and each tool advertises an output schema. The `compact` and `minimal` profiles send the text alone and advertise no output schema: the structured copy repeats the text and more than doubled each answer. Set `mcp.structured_content: true` in `.graphlume.yml` or your user config to get both on any profile. Where this page says *the structured result*, it means that copy; the CLI's `--json`, the REST API and the portal always have it.
 
 ### The first line
 
