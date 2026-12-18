@@ -88,7 +88,12 @@ var jpaHandleTypes = map[string]bool{
 func jpaStatements(src string) []ORMStatement {
 	toks := lexBraced(src)
 	if !usesJPA(toks) {
-		return nil
+		// A controller or service: no JPA import, only a field typed as a
+		// repository interface that another file declares.
+		if !strings.Contains(src, "Repository") && !strings.Contains(src, "Repo ") {
+			return nil
+		}
+		return jpaRepositoryUses(toks, matchIndex(toks), javaVarTypes(toks), nil)
 	}
 	match := matchIndex(toks)
 
@@ -119,6 +124,63 @@ func jpaStatements(src string) []ORMStatement {
 
 	out = append(out, jpaRepositoryAccesses(toks, match, ents)...)
 	out = append(out, jpaSessionAccesses(toks, match, ents, vars)...)
+	out = append(out, jpaRepositoryUses(toks, match, vars, jpaRepositoryNames(toks))...)
+	return out
+}
+
+// jpaRepositoryNames are the interfaces this file declares; a call on one of
+// them here is already read by jpaRepositoryAccesses' own declarations.
+func jpaRepositoryNames(toks []token) map[string]bool {
+	out := map[string]bool{}
+	for i := 0; i+1 < len(toks); i++ {
+		if toks[i].kind == tokIdent && toks[i].text == "interface" && toks[i+1].kind == tokIdent {
+			out[toks[i+1].text] = true
+		}
+	}
+	return out
+}
+
+// jpaRepositoryType reports whether a declared type is named as a Spring
+// Data repository is: OwnerRepository, UserRepo, OrderDao.
+func jpaRepositoryType(ty string) bool {
+	return isTypeName(ty) && !jpaHandleTypes[ty] && len(ty) > 4 &&
+		(strings.HasSuffix(ty, "Repository") || strings.HasSuffix(ty, "Repo") ||
+			strings.HasSuffix(ty, "Dao") || strings.HasSuffix(ty, "DAO"))
+}
+
+// jpaRepositoryUses reads calls on a variable declared as a repository
+// interface another file declares: `this.owners.save(owner)` where `owners`
+// is an OwnerRepository. The method is classified as Spring Data classifies
+// a derived query, which also covers the inherited save, findAll, findById,
+// deleteById and count. The table is the repository's entity's, which only
+// the repository's own file states: the use is staged by the repository's
+// name and bound when some file declares that repository.
+func jpaRepositoryUses(toks []token, match []int, vars pyVars, local map[string]bool) []ORMStatement {
+	var out []ORMStatement
+	for _, c := range chainsIn(toks, match) {
+		for k := 1; k < len(c.segs); k++ {
+			s, recv := c.segs[k], c.segs[k-1]
+			if !s.called || recv.called {
+				continue
+			}
+			ty, ok := vars.at(recv.name, c.line)
+			if !ok || !jpaRepositoryType(ty) || local[ty] {
+				continue
+			}
+			access := jpaMethodAccess(s.name)
+			if access == "" {
+				continue
+			}
+			line := s.line
+			if line == 0 {
+				line = c.line
+			}
+			if st, ok := emit("jpa", "jpa."+s.name, access, line, true, EntityRef(ormGuess, ty)); ok {
+				out = append(out, st)
+			}
+			break
+		}
+	}
 	return out
 }
 
@@ -132,6 +194,12 @@ func usesJPA(toks []token) bool {
 			return true
 		}
 		if _, ok := jpaRepoBases[t.text]; ok && t.text != "Repository" {
+			return true
+		}
+		// `interface VetRepository extends Repository<Vet, Integer>`: the
+		// marker interface, which the word alone does not prove.
+		if t.text == "Repository" && i > 0 && toks[i-1].text == "extends" &&
+			i+1 < len(toks) && isPunct(toks[i+1], "<") {
 			return true
 		}
 		if i > 0 && isPunct(toks[i-1], "@") {
@@ -161,7 +229,13 @@ func (e jpaEntityIndex) tableFor(typeName string) mapping {
 	if m, ok := e.table[typeName]; ok {
 		return m
 	}
-	return jpaDefaultTable(typeName)
+	// The entity is declared in another file, which is where its
+	// `@Table(name=…)` is: staged as a reference to the entity, carrying the
+	// naming strategy's table for when no file here declares it.
+	if d := jpaDefaultTable(typeName); d.table != "" {
+		return mapping{table: EntityRef(ormFallback+d.table, typeName), certain: true}
+	}
+	return mapping{}
 }
 
 // jpaDefaultTable applies Spring Boot's CamelCaseToUnderscoresNamingStrategy,
@@ -276,6 +350,13 @@ func jpaRepositoryAccesses(toks []token, match []int, ents jpaEntityIndex) []ORM
 				continue
 			}
 			entity, base = ent, toks[j].text
+			if mode == "" {
+				// The marker interface `Repository<Vet, Integer>` promises
+				// no operation, but it does say whose repository this is:
+				// recorded as a use of unstated kind, so a call on the
+				// repository from another file finds its entity.
+				mode = AccessUnknown
+			}
 			if mode != "" {
 				m := ents.tableFor(ent)
 				if st, ok := emit("jpa", "jpa."+toks[j].text, mode, toks[i].line, m.certain, m.table); ok {

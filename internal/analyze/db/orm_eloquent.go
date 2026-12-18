@@ -23,11 +23,21 @@ var eloquentMethods = ormMethods{
 	both:  methodSet("updateOrCreate", "firstOrCreate"),
 }
 
+// phpNotModels are Laravel's facades and helpers: `Schema::create`,
+// `Route::get` and `Cache::get` are static calls with a query method's name
+// on a class that is never a model.
+var phpNotModels = methodSet("Schema", "DB", "Route", "Cache", "Auth", "Session", "Storage", "Log", "Config",
+	"Event", "Mail", "Queue", "Validator", "Hash", "Gate", "View", "Redirect", "Response", "Request", "Cookie",
+	"Artisan", "Bus", "File", "Http", "Lang", "Notification", "Password", "Redis", "URL", "Str", "Arr", "Carbon",
+	"App", "Blade", "Broadcast", "Crypt", "Date", "Input", "RateLimiter", "Collection", "Factory", "JWTAuth")
+
 func eloquentStatements(src string) []ORMStatement {
-	if !strings.Contains(src, `Illuminate\Database\Eloquent`) {
-		return eloquentImportedSites(src, nil)
-	}
 	lines := strings.Split(src, "\n")
+	if !strings.Contains(src, `Illuminate\Database\Eloquent`) {
+		// No model is declared here: `Tag::all()` in a controller is staged
+		// by the class's name.
+		return ormGuessSites("eloquent", lines, phpNotModels, "::", eloquentMethods)
+	}
 	var ents []ormEntity
 	for i, l := range lines {
 		m := eloquentClass.FindStringSubmatch(strings.TrimSpace(l))
@@ -43,9 +53,12 @@ func eloquentStatements(src string) []ORMStatement {
 		ents = append(ents, e)
 	}
 	local := map[string]bool{}
+	for name := range phpNotModels {
+		local[name] = true
+	}
 	for _, e := range ents {
 		local[e.receiver] = true
 	}
 	out := append(ormDeclarations("eloquent", ents), ormSites("eloquent", lines, ents, eloquentMethods)...)
-	return append(out, eloquentImportedSites(src, local)...)
+	return append(out, ormGuessSites("eloquent", lines, local, "::", eloquentMethods)...)
 }

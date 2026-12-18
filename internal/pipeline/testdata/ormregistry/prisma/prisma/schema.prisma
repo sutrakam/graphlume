@@ -1,0 +1,6 @@
+model Post {
+  id    Int    @id
+  title String
+
+  @@map(name: "posts")
+}

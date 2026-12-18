@@ -118,10 +118,11 @@ func (r *Registry) DataTouchedBy(ctx context.Context, runID int64, symbolIDs []i
 	renamed := false
 	kept := tables[:0]
 	for _, t := range tables {
-		// Not bound: no file here declares the model's table. A guess at a
-		// model that names none is no access at all.
+		// Not bound: no file here declares the model's table. A receiver
+		// that was only a capitalised name (module ormGuessModule) was never
+		// known to be a model, so it is not named at all.
 		if mod, class, ok := model.ParseEntityRef(t.Name); ok {
-			if model.SpeculativeEntityModule(mod) {
+			if mod == ormGuessModule || strings.HasPrefix(mod, ormFallbackPrefix) {
 				continue
 			}
 			t.Name = strings.ToLower(class) + " (ORM model; no table declared for it here)"

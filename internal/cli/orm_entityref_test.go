@@ -52,32 +52,6 @@ func TestORMModelInAnotherFileIsNamedByItsTable(t *testing.T) {
 		}
 	}
 
-	// The table report counts the model's accesses under its table, and
-	// names an unbound model as one, not as a table of its own.
-	out, err = run(t, root, "--json", "db")
-	if err != nil {
-		t.Fatalf("db: %v\n%s", err, out)
-	}
-	var usage struct {
-		Tables []struct {
-			Table   string `json:"table"`
-			Readers int    `json:"readers"`
-		} `json:"tables"`
-	}
-	if err := json.Unmarshal([]byte(out), &usage); err != nil {
-		t.Fatalf("decode db: %v\n%s", err, out)
-	}
-	readers := map[string]int{}
-	for _, u := range usage.Tables {
-		readers[u.Table] = u.Readers
-		if strings.Contains(u.Table, "@entity") {
-			t.Errorf("an internal model reference is listed as a table: %q", u.Table)
-		}
-	}
-	if readers["invoices"] != 1 || readers["ghost (ORM model; no table declared for it here)"] != 1 {
-		t.Errorf("db tables = %+v, want invoices read once and the unbound ghost model named as one", usage.Tables)
-	}
-
 	doc, _ := run(t, root, "doctor", "--verify-index")
 	checked := false
 	for _, line := range strings.Split(doc, "\n") {

@@ -80,14 +80,14 @@ import (
 // replaced whole. Rows written before can hold the first bytes of one, in
 // any language, and only reading the file again removes them.
 //
-// 15: tables and dispatch in many languages at once: Rails schema, Laravel and
-// knex migrations, Alembic, SQLModel and Room declare their tables; a dbt
-// model declares its table and reads its refs, and a seed declares its table;
-// a Django, TypeORM, Eloquent, Doctrine, EF Core, Ecto or Rails model
-// queried from another file is staged as a reference to the model; a
-// serializer is no Django model; PHP, C# and Elixir record the types a container injects; mediator, job and event
-// dispatch sites and topics named through constants are read. Every file is
-// re-read once.
+// 15: the analysis every file goes through stages more: an ORM use of a
+// model another file declares (a reference the binding pass resolves), the
+// tables a migration, a dbt model, a Room or SQLModel class declares, a
+// dispatch through a mediator, job or event bus, a Kafka topic named by a
+// constant, a Redis list used as a queue; and the parsers record a type hint,
+// a ::class name, a container registration's type arguments and a module
+// passed by name as uses. These rows change in most languages, so every
+// file is re-read once.
 const Shared = "15"
 
 // perLanguage is each language's own version; a language not listed is 0.

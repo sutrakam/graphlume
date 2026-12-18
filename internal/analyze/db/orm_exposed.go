@@ -37,5 +37,12 @@ func exposedStatements(src string) []ORMStatement {
 		}
 		ents = append(ents, e)
 	}
-	return append(ormDeclarations("exposed", ents), ormSites("exposed", lines, ents, exposedMethods)...)
+	local := map[string]bool{}
+	for _, e := range ents {
+		local[e.receiver] = true
+	}
+	out := append(ormDeclarations("exposed", ents), ormSites("exposed", lines, ents, exposedMethods)...)
+	// A table object declared in another file (`Wishlists.deleteWhere { }`
+	// in the DAO), staged by the object's name.
+	return append(out, ormGuessSites("exposed", lines, local, ".", exposedMethods)...)
 }

@@ -107,7 +107,7 @@ func ORMStatements(path string, src []byte) []ORMStatement {
 	case strings.HasSuffix(lower, ".cs"):
 		out = efCoreStatements(text)
 	case strings.HasSuffix(lower, ".rb"):
-		out = append(activeRecordStatements(path, text), railsSchemaStatements(text)...)
+		out = append(activeRecordStatements(text), railsSchemaStatements(text)...)
 	case strings.HasSuffix(lower, ".php"):
 		out = append(eloquentStatements(text), doctrineStatements(text)...)
 		out = append(out, laravelSchemaStatements(text)...)

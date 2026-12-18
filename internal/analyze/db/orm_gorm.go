@@ -253,11 +253,29 @@ func gormTables(c chain, overrides gormOverrides, vars pyVars) ([]string, bool) 
 		if !s.called || !gormTakesEntityArgs[s.name] {
 			continue
 		}
-		for _, t := range s.args {
+		for k, t := range s.args {
 			if t.kind != tokIdent {
 				continue
 			}
+			// A whole argument, `dst` or `&dst`: not the `a` or the `ID` of
+			// `Where(a.ID)`, which is a value and not where rows land, and
+			// not the `db` of a declaration `func AutoMigrate(db *gorm.DB)`,
+			// which is a parameter and no call at all.
+			if k+1 < len(s.args) && !isPunct(s.args[k+1], ",") {
+				continue
+			}
+			if k > 0 && !isPunct(s.args[k-1], ",") && !isPunct(s.args[k-1], "&") {
+				continue
+			}
+			if k > 1 && isPunct(s.args[k-1], "&") && !isPunct(s.args[k-2], ",") {
+				continue
+			}
 			if ty, ok := vars.at(t.text, c.line); ok {
+				if ty == "DB" {
+					// The gorm handle itself (`d *gorm.DB` handed to an
+					// application function called AutoMigrate): no entity.
+					continue
+				}
 				if m, ok := overrides.table[ty]; ok {
 					return []string{m}, false
 				}
@@ -387,10 +405,13 @@ func goVarTypes(toks []token) pyVars {
 			isPunct(toks[i+1], ":") && isPunct(toks[i+2], "="):
 			// orders := []Order{}
 			name, at = toks[i].text, i+3
-		case toks[i].kind == tokIdent && (isPunct(toks[i-1], "(") || isPunct(toks[i-1], ",")):
+		case toks[i].kind == tokIdent && (isPunct(toks[i-1], "(") || isPunct(toks[i-1], ",")) &&
+			!isPunct(toks[i+1], "."):
 			// A parameter or a struct field: `func f(o *Order)`. The type is
 			// stated at the declaration, which is the whole reason `repo.Save(o)`
-			// can be attributed to a table at all.
+			// can be attributed to a table at all. An argument that selects a
+			// field (`Where(a.ID)`) declares nothing: read as one, it retyped
+			// `a` as `ID` and the next `Find(&a)` wrote table `ids`.
 			name, at = toks[i].text, i+1
 		}
 		if name == "" || at >= len(toks) || isTypeName(name) {
