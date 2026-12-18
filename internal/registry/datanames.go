@@ -62,6 +62,11 @@ const maxDataTouchArgs = 400
 // DataTouchedBy returns the table accesses and the configuration reads made
 // inside the definitions symbolIDs or anywhere in the files paths, each
 // ordered by name, path and line. At most maxDataTouchArgs ids and paths are
+
+// unboundModelNote follows the name of an ORM model whose table no file
+// here declares, where a table's name would stand.
+const unboundModelNote = " (ORM model; no table declared for it here)"
+
 // read; more is an error, not a silently shorter answer.
 func (r *Registry) DataTouchedBy(ctx context.Context, runID int64, symbolIDs []int64, paths []string) (tables, keys []DataTouch, err error) {
 	if len(symbolIDs)+len(paths) == 0 {
@@ -126,7 +131,7 @@ func (r *Registry) DataTouchedBy(ctx context.Context, runID int64, symbolIDs []i
 			if strings.HasPrefix(mod, ormGuessModule) || strings.HasPrefix(mod, ormFallbackPrefix) {
 				continue
 			}
-			t.Name = strings.ToLower(class) + " (ORM model; no table declared for it here)"
+			t.Name = strings.ToLower(class) + unboundModelNote
 			renamed = true
 		}
 		kept = append(kept, t)

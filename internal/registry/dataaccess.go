@@ -464,7 +464,8 @@ func (r *Registry) TableUsageReportWithin(ctx context.Context, runID int64, with
 	defer func() { _ = rows.Close() }()
 
 	var out []TableUsage
-	at := map[int64]int{} // bound table symbol -> its row in out
+	at := map[int64]int{}         // bound table symbol -> its row in out
+	unboundAt := map[string]int{} // unbound model's label -> its row in out
 	merged := false
 	for rows.Next() {
 		var u TableUsage
@@ -472,7 +473,7 @@ func (r *Registry) TableUsageReportWithin(ctx context.Context, runID int64, with
 		if err := rows.Scan(&u.Table, &boundID, &u.Readers, &u.Writers, &u.Accesses, &u.Uncertain); err != nil {
 			return nil, err
 		}
-		_, _, isRef := model.ParseEntityRef(u.Table)
+		mod, class, isRef := model.ParseEntityRef(u.Table)
 		if boundID.Valid && boundID.Int64 > 0 {
 			u.SymbolID = boundID.Int64
 			u.Declared = true
@@ -489,7 +490,23 @@ func (r *Registry) TableUsageReportWithin(ctx context.Context, runID int64, with
 			}
 			at[u.SymbolID] = len(out)
 		} else if isRef {
-			continue
+			// A model no file here declares a table for. A guess (a
+			// capitalised name, or a convention's table) was never known to
+			// be a model and is not listed; a model the file imports is,
+			// once, named as a model and not as a table of its own.
+			if strings.HasPrefix(mod, ormGuessModule) || strings.HasPrefix(mod, ormFallbackPrefix) {
+				continue
+			}
+			u.Table = strings.ToLower(class) + unboundModelNote
+			if i, seen := unboundAt[u.Table]; seen {
+				out[i].Readers += u.Readers
+				out[i].Writers += u.Writers
+				out[i].Accesses += u.Accesses
+				out[i].Uncertain += u.Uncertain
+				merged = true
+				continue
+			}
+			unboundAt[u.Table] = len(out)
 		}
 		out = append(out, u)
 	}
