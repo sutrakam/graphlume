@@ -1,0 +1,113 @@
+package api
+
+import (
+	"strings"
+
+	"github.com/sutrakam/graphlume/internal/relazy"
+)
+
+// defaultRouter names the router a module exports without binding it to a
+// variable: `export default Router().use('/api', api)`.
+const defaultRouter = "<default>"
+
+var (
+	// The statement head a router chain is assigned to: `const api =`,
+	// `export default`, `module.exports =`.
+	jsAssignHead  = relazy.New(`(?:^|[;{}\n])\s*(?:export\s+)?(?:const|let|var)\s+([a-zA-Z_$][\w$]*)\s*=\s*(?:new\s+)?$`)
+	jsDefaultHead = relazy.New(`(?:^|[;{}\n])\s*(?:export\s+default|module\.exports\s*=)\s*(?:new\s+)?$`)
+	// `module.exports = router.routes()`, koa-router's middleware for the
+	// router: the module exports that router.
+	jsExportRoutes = relazy.New(`^(?:module\.exports\s*=|export\s+default)\s*([a-zA-Z_$][\w$]*)\s*\.\s*(?:routes|middleware)\s*\(\s*\)\s*;?$`)
+)
+
+// jsUseMounts reads every `x.use(...)` call that mounts a router, as call
+// expressions: a call the formatter wrapped, one chained on a router made in
+// place (`Router().use(a).use(b)`), and the one-argument form that mounts a
+// router at its parent's own path (`app.use(routes)`, koa's
+// `api.use(users)` and `app.use(routes.routes())`). It also reports the
+// variable the module exports as its default when that is a router made in
+// place.
+func jsUseMounts(src string) (mounts []JSMount, defaultIsChain bool) {
+	if !strings.Contains(src, "use") {
+		return nil, false
+	}
+	v := newCodeView(src, scanJS)
+	calls := v.allCalls()
+	for i, c := range calls {
+		if c.Name != "use" || c.RecvStart >= c.NameStart || len(c.Args) == 0 {
+			continue
+		}
+		parent := jsChainOwner(v, i)
+		if parent == "" {
+			continue
+		}
+		if parent == defaultRouter {
+			defaultIsChain = true
+		}
+		args := make([]string, len(c.Args))
+		for k, a := range c.Args {
+			args[k] = strings.TrimSpace(v.arg(a))
+		}
+		m := JSMount{Parent: parent, Line: v.line(c.NameStart)}
+		rest := args
+		if q := jsQuoted.FindStringSubmatch(args[0]); q != nil {
+			if len(args) < 2 {
+				continue
+			}
+			m.Prefix, rest = q[1], args[1:]
+		} else if len(args) > 1 {
+			// use(prefix, router) with the prefix held in a variable: the
+			// path is not known here (mount helpers are read elsewhere).
+			continue
+		}
+		last := strings.TrimSpace(rest[len(rest)-1])
+		if r := jsInlineRequire.FindStringSubmatch(last); r != nil {
+			m.ChildModule = r[1]
+			mounts = append(mounts, m)
+			continue
+		}
+		// koa-router: api.routes() is the router api's middleware.
+		for _, suf := range []string{".routes()", ".middleware()"} {
+			last = strings.TrimSpace(strings.TrimSuffix(last, suf))
+		}
+		if !jsIdentPath.MatchString(last) {
+			continue // an inline handler, express.static(...), cors()
+		}
+		m.Child = last
+		mounts = append(mounts, m)
+	}
+	return mounts, defaultIsChain
+}
+
+// jsChainOwner names the router a use() call is made on: the identifier the
+// chain starts from (`app`, `api`), or, for a router made in place
+// (`Router().use(...)`, `new Router().use(...)`), the variable the chain is
+// assigned to, or defaultRouter when the module exports it.
+func jsChainOwner(v *codeView, i int) string {
+	root := v.chainRoot(i)
+	if root != "" {
+		root = strings.TrimPrefix(root, "this.")
+		if jsIdentPath.MatchString(root) && !strings.Contains(root, ".") {
+			return root
+		}
+		return ""
+	}
+	first := v.calls[v.chain(i)[0]]
+	if first.Name != "Router" && first.Name != "express" && !strings.HasSuffix(v.text(first.RecvStart, first.NameStart), "express.") {
+		return ""
+	}
+	head := v.text(0, first.RecvStart)
+	if k := strings.LastIndexAny(head, ";}\n"); k >= 0 && k < len(head)-200 {
+		head = head[k:]
+	}
+	if len(head) > 400 {
+		head = head[len(head)-400:]
+	}
+	if m := jsAssignHead.FindStringSubmatch(head); m != nil {
+		return m[1]
+	}
+	if jsDefaultHead.MatchString(head) {
+		return defaultRouter
+	}
+	return ""
+}

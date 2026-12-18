@@ -33,8 +33,25 @@ func TestGRPCBindsWithCommittedStubs(t *testing.T) {
 		lang    string
 		types   []grpcFixtureType
 		methods []grpcFixtureMethod
-		want    string // fqn of the handler
+		// registers are files that call Register<Svc>Server.
+		registers []string
+		want      string // fqn of the handler
 	}{
+		{
+			// The rpc's own declaration in the .proto file is the contract,
+			// not the handler; with no embedding to go on, the method in
+			// the package that calls RegisterGreeterServer is the one the
+			// server serves.
+			name: "go-registered",
+			lang: "go",
+			methods: []grpcFixtureMethod{
+				{path: "proto/greeter.proto", fqn: "proto/greeter.proto:Greeter.SayHello", line: 4},
+				{path: "server/impl.go", fqn: "server/impl.go:server.SayHello", line: 10},
+				{path: "client/fake.go", fqn: "client/fake.go:fakeGreeter.SayHello", line: 7},
+			},
+			registers: []string{"server/main.go"},
+			want:      "server/impl.go:server.SayHello",
+		},
 		{
 			name: "go",
 			lang: "go",
@@ -124,6 +141,11 @@ func TestGRPCBindsWithCommittedStubs(t *testing.T) {
 					if err := w.AddReference(ctx, fid, Reference{Name: ty.extends, Kind: "reference.extends", Line: ty.extendsLine}); err != nil {
 						t.Fatal(err)
 					}
+				}
+			}
+			for _, p := range tc.registers {
+				if err := w.AddReference(ctx, file(p, tc.lang), Reference{Name: "RegisterGreeterServer", Kind: "reference.call", Line: 20}); err != nil {
+					t.Fatal(err)
 				}
 			}
 			want := int64(0)

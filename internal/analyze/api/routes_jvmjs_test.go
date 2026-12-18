@@ -108,6 +108,20 @@ fun other(m: Map<String, String>) {
 	if len(routes) != 5 {
 		t.Errorf("got %v", signatures(routes))
 	}
+	// A Ktor handler is the trailing lambda: each route carries its span so
+	// what the lambda calls is attributed to the route.
+	spans := map[string][2]int{}
+	for _, r := range routes {
+		spans[r.Signature()] = [2]int{r.InlineStart, r.InlineEnd}
+	}
+	for sig, want := range map[string][2]int{
+		"GET /health": {7, 7}, "GET /users": {9, 9}, "POST /users/{id}": {10, 12},
+		"DELETE /users/{id}": {14, 14}, "GET /orders": {21, 21},
+	} {
+		if spans[sig] != want {
+			t.Errorf("%s handler span = %v, want %v", sig, spans[sig], want)
+		}
+	}
 }
 
 func TestKtorRequiresImport(t *testing.T) {

@@ -252,12 +252,21 @@ const Shared = "14"
 // yields no routes from the urlconf alone (MountPythonRouters derives them
 // from the class), and class bases written over several lines are read.
 //
+// typescript 8, tsx 7, javascript 6, go 7, c_sharp 7, kotlin 5, rust 4: route
+// readers read call expressions (api/callscan.go): an HTTP client request is
+// no route, a route handler written as a function literal gets a symbol of its
+// own, and wrapped Axum, Actix builder, minimal-API Map, Fastify plugin, chi
+// With and koa-router del routes are read.
+// typescript 9, tsx 8, javascript 7, rust 5: Express and Koa in-file mounts
+// are read as calls, Apollo cache typePolicies are no resolvers, and a Rust
+// builder route keeps its handler's module path.
+//
 // caddy 1, disassembly 1, jq 1, nim 1: these four grammars are no longer part
 // of GraphLume (internal/grammarset), so a file an earlier build recorded
 // under one of them is read again once and keeps no rows from that grammar.
-var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 3, "python": 6, "typescript": 7, "c_sharp": 6, "tsx": 6,
-	"javascript": 5, "rust": 3, "cpp": 6, "cuda": 1, "hlsl": 1, "php": 4, "scala": 3, "crystal": 1, "apex": 2, "d": 1, "ruby": 4,
-	"kotlin": 4, "c": 5, "lua": 1, "dart": 1, "elixir": 1, "haskell": 3, "objc": 5,
+var perLanguage = map[string]int{"gomod": 1, "go": 7, "java": 3, "python": 6, "typescript": 9, "c_sharp": 7, "tsx": 8,
+	"javascript": 7, "rust": 5, "cpp": 6, "cuda": 1, "hlsl": 1, "php": 4, "scala": 3, "crystal": 1, "apex": 2, "d": 1, "ruby": 4,
+	"kotlin": 5, "c": 5, "lua": 1, "dart": 1, "elixir": 1, "haskell": 3, "objc": 5,
 	"caddy": 1, "disassembly": 1, "jq": 1, "nim": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
