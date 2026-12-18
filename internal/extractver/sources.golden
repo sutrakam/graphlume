@@ -1,6 +1,7 @@
-f721379fb6696e4ad2a4aafe203fdfe2c04d45262b3427b172412386e24117a3
+afcd44f61e0e51bc475fb88854627bad3fef40b43858abca9921e6b297b317f2
 shared 14
 apex 2
+astro 1
 c 5
 c_sharp 6
 caddy 1
@@ -27,5 +28,7 @@ python 4
 ruby 3
 rust 3
 scala 3
+svelte 1
 tsx 8
 typescript 9
+vue 1

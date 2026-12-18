@@ -560,6 +560,16 @@ func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, op
 	if _, err := bindDeployChain(ctx, reg, runID); err != nil {
 		return fmt.Errorf("bind deploy chain: %w", err)
 	}
+	// Angular templates call their component's members and render other
+	// components by selector, from a file the class's parser never read.
+	if _, err := bindAngularTemplates(ctx, reg, runID); err != nil {
+		return fmt.Errorf("bind angular templates: %w", err)
+	}
+	// A Vue component registered globally (app.component) is rendered by
+	// templates that never import it.
+	if _, err := bindVueGlobalComponents(ctx, reg, runID); err != nil {
+		return fmt.Errorf("bind vue global components: %w", err)
+	}
 
 	merged, err := reg.UnifyEventSymbols(ctx, runID)
 	if err != nil {

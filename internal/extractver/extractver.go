@@ -242,10 +242,14 @@ const Shared = "14"
 // caddy 1, disassembly 1, jq 1, nim 1: these four grammars are no longer part
 // of GraphLume (internal/grammarset), so a file an earlier build recorded
 // under one of them is read again once and keeps no rows from that grammar.
+// vue 1, svelte 1, astro 1: a template's event handlers, bindings and
+// interpolations are calls of the script's functions, and an index.svelte or
+// index.vue defines the component its directory names (parse/sfc_template.go,
+// parse/sfc.go).
 var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 3, "python": 4, "typescript": 9, "c_sharp": 6, "tsx": 8,
 	"javascript": 7, "rust": 3, "cpp": 6, "cuda": 1, "hlsl": 1, "php": 3, "scala": 3, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
 	"kotlin": 4, "c": 5, "lua": 1, "dart": 2, "elixir": 1, "haskell": 3, "objc": 5,
-	"caddy": 1, "disassembly": 1, "jq": 1, "nim": 1}
+	"caddy": 1, "disassembly": 1, "jq": 1, "nim": 1, "vue": 1, "svelte": 1, "astro": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {

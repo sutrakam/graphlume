@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"fmt"
+	"strings"
 )
 
 // Reads for the deploy-chain pass (pipeline.bindDeployChain).
@@ -72,6 +73,34 @@ func (r *Registry) UnitSymbols(ctx context.Context, runID int64) (map[string]int
 		if _, dup := out[UnitKey(p, n)]; !dup {
 			out[UnitKey(p, n)] = id
 		}
+	}
+	return out, rows.Err()
+}
+
+// FilesReferencing lists, sorted, the files of the given languages that hold
+// a reference spelled name (an `@Component(...)` decorator is a reference to
+// Component).
+func (r *Registry) FilesReferencing(ctx context.Context, runID int64, name string, languages []string) ([]string, error) {
+	args := []any{runID, name}
+	for _, l := range languages {
+		args = append(args, l)
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT DISTINCT f.path
+		  FROM symbol_references sr JOIN files f ON f.id = sr.file_id
+		 WHERE sr.index_run_id = ? AND sr.name = ? AND f.language IN (?`+strings.Repeat(",?", len(languages)-1)+`)
+		 ORDER BY f.path`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("registry: files referencing %s: %w", name, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
 	}
 	return out, rows.Err()
 }

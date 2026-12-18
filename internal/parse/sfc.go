@@ -170,6 +170,7 @@ func (p *sfcParser) Parse(ctx context.Context, path string, src []byte) (*Result
 	res.Symbols = dropShadowedBindings(res.Symbols)
 	refs, bindings := templateComponents(src, blocks, res.Imports)
 	res.References = append(res.References, refs...)
+	res.References = append(res.References, templateCalls(p.language, src, blocks, scriptNames(res.Symbols, res.Imports))...)
 	res.Imports = append(res.Imports, bindings...)
 	return res, nil
 }
@@ -455,13 +456,28 @@ func mergeShifted(res, sub *Result, shift blockShift) {
 // naming a symbol after them would be wrong.
 var componentName = relazy.New(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 
+// componentStem is the name of the component a file defines: its stem, or,
+// for `ArticleList/index.svelte`, its directory. That component is imported by
+// its directory (`$lib/ArticleList`) and rendered as `<ArticleList>`, never as
+// `index`.
+func componentStem(path string) string {
+	path = filepath.ToSlash(path)
+	base := filepath.Base(path)
+	stem := strings.TrimSuffix(base, filepath.Ext(base))
+	if stem == "index" {
+		if dir := filepath.Base(filepath.Dir(path)); componentName.MatchString(dir) {
+			return dir
+		}
+	}
+	return stem
+}
+
 // componentSymbol is the symbol for the component a file defines.
 func componentSymbol(path string, src []byte) (model.Symbol, bool) {
 	if len(bytes.TrimSpace(src)) == 0 {
 		return model.Symbol{}, false
 	}
-	base := filepath.Base(path)
-	stem := strings.TrimSuffix(base, filepath.Ext(base))
+	stem := componentStem(path)
 	if !componentName.MatchString(stem) {
 		return model.Symbol{}, false
 	}
@@ -595,7 +611,7 @@ func templateComponents(src []byte, blocks [][]int, imports []Import) ([]Referen
 		bound[a] = a
 		ext := filepath.Ext(imp.Path)
 		if ext == ".vue" || ext == ".svelte" || ext == ".astro" {
-			stem := strings.TrimSuffix(filepath.Base(imp.Path), ext)
+			stem := componentStem(imp.Path)
 			if componentName.MatchString(stem) && stem != a {
 				bound[a] = stem
 				// The import states the component under its own name too, so the
