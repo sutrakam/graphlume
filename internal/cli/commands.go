@@ -239,6 +239,17 @@ func statusRun(cmd *cobra.Command, g *Global, render func(*cobra.Command, *Globa
 			return err
 		}
 
+		// Every reader refuses an index this machine did not build (no
+		// stamp, another machine's key, or one git tracks); status said
+		// READY for it, with counts no other command would show.
+		if trustGated(ctx, dbPath) {
+			if v, why, terr := assessIndex(ctx, db, dbPath); terr == nil && v == trustForeign {
+				st.IndexStatus = "untrusted"
+				st.CountsUnavailable = "not read: not built on this machine"
+				return render(cmd, g, st, (&untrustedIndexError{Path: dbPath, Why: why}).Error()+".")
+			}
+		}
+
 		if free, err := store.ReadFreeSpace(ctx, db); err == nil {
 			st.Storage = &storageStatus{
 				AutoVacuum:  free.AutoVacuum,
@@ -3111,7 +3122,7 @@ func checkStatusStale(ctx context.Context, g *Global, st statusReport, spec stri
 		return &ExitCodeError{Code: 1, Err: fmt.Errorf("index is stale: %s", why)}
 	}
 	switch st.IndexStatus {
-	case "absent", "empty", "outdated", "newer":
+	case "absent", "empty", "outdated", "newer", "untrusted":
 		return stale("index is " + st.IndexStatus)
 	}
 	if head := headRevision(ctx, g.Config().RepoRoot); head != "" && st.GitRevision != head {

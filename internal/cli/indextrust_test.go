@@ -247,3 +247,25 @@ func TestExportDropsTheStamp(t *testing.T) {
 		t.Fatalf("the exported index carries a stamp (%v)", st)
 	}
 }
+
+// CLI end-to-end S1: with the machine key replaced, every reader refused the
+// index, while status printed READY with its counts.
+func TestStatusReportsAnIndexReadersRefuse(t *testing.T) {
+	skipWithoutGitOrSh(t)
+	asMachine(t, t.TempDir())
+	root := indexedRepo(t)
+	asMachine(t, t.TempDir()) // another machine's key
+	if _, err := run(t, root, "symbol", "Save"); err == nil || !strings.Contains(err.Error(), "not built on this machine") {
+		t.Fatalf("symbol on another machine's index = %v; the case needs readers to refuse it", err)
+	}
+	out, err := run(t, root, "status")
+	if err != nil {
+		t.Fatalf("status: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "READY") || !strings.Contains(out, "UNTRUSTED") || !strings.Contains(out, "not built on this machine") {
+		t.Errorf("status does not say readers refuse the index:\n%s", out)
+	}
+	if _, err := run(t, root, "status", "--fail-if-stale"); err == nil {
+		t.Error("status --fail-if-stale passed an index every reader refuses")
+	}
+}
