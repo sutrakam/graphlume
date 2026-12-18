@@ -24,11 +24,18 @@ const maxScanBytes = 4 << 20
 // statementsIn returns every SQL statement found in a file, with the line it
 // starts on.
 func statementsIn(path string, src []byte) []located {
+	lower := strings.ToLower(path)
+	if strings.HasSuffix(lower, ".csv") {
+		// Only the path is read: a seed of any size declares its table.
+		return dbtSeedStatement(path)
+	}
 	if len(src) == 0 || len(src) > maxScanBytes {
 		return nil
 	}
-	lower := strings.ToLower(path)
 	if strings.HasSuffix(lower, ".sql") {
+		if isDBTSQL(string(src)) {
+			return dbtStatements(path, string(src))
+		}
 		return sqlFileStatements(string(src))
 	}
 	if strings.HasSuffix(lower, ".xml") {
