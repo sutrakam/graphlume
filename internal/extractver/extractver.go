@@ -242,8 +242,20 @@ const Shared = "14"
 // caddy 1, disassembly 1, jq 1, nim 1: these four grammars are no longer part
 // of GraphLume (internal/grammarset), so a file an earlier build recorded
 // under one of them is read again once and keeps no rows from that grammar.
-var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 3, "python": 4, "typescript": 7, "c_sharp": 6, "tsx": 6,
-	"javascript": 5, "rust": 3, "cpp": 6, "cuda": 1, "hlsl": 1, "php": 3, "scala": 3, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
+//
+// python 5: a call written in a decorator, in a parameter's default value or
+// annotation, or in a return annotation is flagged as part of the definition's
+// header, so its caller is the scope the definition is written in
+// (parse/pyscope.go).
+//
+// typescript 8, tsx 7, javascript 6: no row the parser writes changed. A
+// compiler-proven edge now starts from the innermost indexed definition that
+// holds it (a nested function, an arrow bound to a name, a method of a local
+// class), and an index made before holds the same call twice, from the outer
+// function at exact and from the inner one at high. Reading the files again
+// is what removes the outer one (resolve/scipimport).
+var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 3, "python": 5, "typescript": 8, "c_sharp": 6, "tsx": 7,
+	"javascript": 6, "rust": 3, "cpp": 6, "cuda": 1, "hlsl": 1, "php": 3, "scala": 3, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
 	"kotlin": 4, "c": 5, "lua": 1, "dart": 1, "elixir": 1, "haskell": 3, "objc": 5,
 	"caddy": 1, "disassembly": 1, "jq": 1, "nim": 1}
 

@@ -23,14 +23,14 @@ internal/registry/contradicted.go:132 idx_refs_file_line
 internal/registry/depcalls.go:29 idx_symbols_file
 internal/registry/depcalls.go:37 idx_refs_file_line
 internal/registry/each.go:80 idx_refs_run_receiver
-internal/registry/filecaller.go:234 idx_edges_src
+internal/registry/filecaller.go:244 idx_edges_src
 internal/registry/guided.go:115 idx_symbols_file_name
 internal/registry/hierarchy.go:52 idx_refs_name_binding
 internal/registry/languages.go:104 idx_symbols_name
 internal/registry/questionsignals.go:29 idx_refs_name_binding
 internal/registry/questionsignals.go:58 idx_edges_dst
 internal/registry/questionsignals.go:58 idx_edges_src
-internal/registry/references.go:250 idx_refs_bound_sites
+internal/registry/references.go:254 idx_refs_bound_sites
 internal/registry/reresolve.go:330 idx_refs_run_receiver
 internal/registry/reresolve.go:339 idx_refs_run_receiver
 internal/registry/runstats.go:281 idx_edges_dst

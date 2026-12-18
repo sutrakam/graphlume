@@ -1191,6 +1191,9 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 					if py.indirect[at] {
 						r.Kind += IndirectCallSuffix
 					}
+					if isCallTag(tag.Kind) {
+						r.Header = py.headers[at]
+					}
 				} else if shapes != nil && isCallTag(tag.Kind) {
 					shape, ok := shapes.calls[tag.NameRange.StartByte]
 					switch {

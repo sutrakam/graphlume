@@ -1861,6 +1861,7 @@ func writeIncrementalReferences(
 			Reassigns:       ref.Reassigns,
 			Block:           ref.Block,
 			ReceiverGeneric: ref.ReceiverGeneric,
+			Header:          ref.Header,
 			TypeArgs:        ref.TypeArgs,
 		})
 	}
