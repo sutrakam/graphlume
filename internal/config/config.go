@@ -33,6 +33,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
@@ -1687,13 +1688,28 @@ func applyUserShared(cfg *Config, uc UserConfig) {
 	}
 }
 
+// printableName is a repository's project.name with control characters
+// (newlines, carriage returns, escape sequences, line and paragraph
+// separators) removed and the ends trimmed. The name is printed at the start
+// of status and index lines, and a hostile .graphlume.yml forged whole lines
+// there ("evil\e[31m\nINJECTED LINE\r").
+func printableName(name string) string {
+	clean := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || unicode.Is(unicode.Bidi_Control, r) {
+			return -1
+		}
+		return r
+	}, name)
+	return strings.TrimSpace(clean)
+}
+
 // applyRepo merges untrusted repository settings.
 //
 // Note what is absent: nothing here touches Accuracy, ProvisionPolicy or
 // IndexerRunner. That omission is the security control.
 func applyRepo(cfg *Config, rc RepoConfig) {
-	if rc.Project.Name != "" {
-		cfg.ProjectName = rc.Project.Name
+	if name := printableName(rc.Project.Name); name != "" {
+		cfg.ProjectName = name
 	}
 	if len(rc.Index.Include) > 0 {
 		cfg.Include = rc.Index.Include

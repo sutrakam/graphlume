@@ -460,3 +460,31 @@ func TestJavaNetworkIsOffByDefaultAndUserOnly(t *testing.T) {
 		t.Fatal("SECURITY: repo config gave the container build a network")
 	}
 }
+
+// CLI end-to-end IN-D7: project.name from the repository's .graphlume.yml
+// is printed at the start of status and index lines; a newline, carriage
+// return or escape sequence in it forged whole lines there.
+func TestRepoProjectNameLosesControlCharacters(t *testing.T) {
+	for in, want := range map[string]string{
+		"evil\x1b[31m\nINJECTED LINE\r": "evil[31mINJECTED LINE",
+		"plain-name":                    "plain-name",
+		"a\u2028b\u202ec":               "abc",
+	} {
+		cfg := Defaults()
+		cfg.ProjectName = "dir"
+		var rc RepoConfig
+		rc.Project.Name = in
+		applyRepo(&cfg, rc)
+		if cfg.ProjectName != want {
+			t.Errorf("project.name %q became %q, want %q", in, cfg.ProjectName, want)
+		}
+	}
+	cfg := Defaults()
+	cfg.ProjectName = "dir"
+	var rc RepoConfig
+	rc.Project.Name = "\n\r\x1b"
+	applyRepo(&cfg, rc)
+	if cfg.ProjectName != "dir" {
+		t.Errorf("a name of control characters only replaced the default: %q", cfg.ProjectName)
+	}
+}
