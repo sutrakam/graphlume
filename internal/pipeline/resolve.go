@@ -449,6 +449,13 @@ func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, op
 		opts.OnHandlers(handlers)
 	}
 
+	// FastAPI dependencies have no call site: the routes and functions they
+	// run for are linked here, where a router's dependencies can be seen from
+	// the routes another file declares on it.
+	if _, err := LinkPythonDependencies(ctx, reg, runID); err != nil {
+		return fmt.Errorf("link python dependencies: %w", err)
+	}
+
 	// OpenAPI operations and ADRs link to the code once handlers are bound:
 	// an operation is linked through the route that serves it to that
 	// route's handler, which the pass above may only now have found.

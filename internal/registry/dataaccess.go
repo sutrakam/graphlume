@@ -502,7 +502,7 @@ func (r *Registry) EndpointReport(ctx context.Context, runID int64) ([]Endpoint,
 		if owner, ok := strings.CutPrefix(fqn, e.HandlerPath+":"); ok && e.HandlerPath != "" && strings.HasSuffix(owner, e.Handler) {
 			e.HandlerOwner = owner
 		}
-		if e.Detail == "middleware" && e.Handler != "" {
+		if isGuardDetail(e.Detail) && e.Handler != "" {
 			guards[e.SymbolID] = append(guards[e.SymbolID], e.Handler)
 			if _, ok := primary[e.SymbolID]; !ok {
 				held = append(held, e)

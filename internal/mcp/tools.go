@@ -1416,6 +1416,10 @@ func (s *Server) getSymbol(ctx context.Context, req *sdk.CallToolRequest, args s
 	for _, sym := range shown {
 		resp.Items = append(resp.Items, s.docItems(ctx, runID, sym, docFloor(args.MinConfidence, minConf))...)
 	}
+	ran := map[string]bool{}
+	for _, sym := range shown {
+		resp.Items = append(resp.Items, s.runsWithItems(ctx, runID, sym, minConf, ran)...)
+	}
 	resp.Notes = append(resp.Notes, s.llmNotes(ctx, runID, shown)...)
 	if rest := len(syms) - len(shown); rest > 0 {
 		resp.markTruncated(fmt.Sprintf("%d more definition(s) named %q are not shown; pass path to narrow, "+
