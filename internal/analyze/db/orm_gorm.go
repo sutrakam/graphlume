@@ -271,6 +271,11 @@ func gormTables(c chain, overrides gormOverrides, vars pyVars) ([]string, bool) 
 				continue
 			}
 			if ty, ok := vars.at(t.text, c.line); ok {
+				if ty == "DB" {
+					// The gorm handle itself (`d *gorm.DB` handed to an
+					// application function called AutoMigrate): no entity.
+					continue
+				}
 				if m, ok := overrides.table[ty]; ok {
 					return []string{m}, false
 				}

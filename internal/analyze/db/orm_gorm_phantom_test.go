@@ -5,7 +5,8 @@ import "testing"
 // TestGORMDestinationIsAWholeArgument: the table of `Find(&a)` is a's type.
 // A field of the same variable passed as a condition (`Where(a.ID)`) and a
 // function DECLARED with a gorm parameter (`func AutoMigrate(db *gorm.DB)`)
-// name no table: they were read as tables `ids` and `dbs`.
+// name no table, and neither does a gorm handle passed to an application
+// function of that name: they were read as tables `ids` and `dbs`.
 func TestGORMDestinationIsAWholeArgument(t *testing.T) {
 	src := `package store
 
@@ -29,6 +30,12 @@ func (as *ArticleStore) Reload(a *Article) error {
 
 func (as *ArticleStore) One(c *Article) error {
 	return as.db.Where(c.ID).First(c).Error
+}
+
+var d *gorm.DB
+
+func setup() {
+	db.AutoMigrate(d)
 }
 `
 	got := map[string]bool{}
