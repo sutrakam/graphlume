@@ -76,3 +76,21 @@ func TestANamespaceMemberIsNeverAnObjectLiteralMethod(t *testing.T) {
 		t.Fatalf("z.array(): %+v, want the exported function (21)", outs[1])
 	}
 }
+
+// CommonJS exports an object literal: `module.exports = { cjsAlpha() {} }`
+// and `const { cjsAlpha } = require('./lib/bag')`. With no declaration of the
+// name in the module, its object-literal method is the export.
+func TestACommonJSObjectLiteralMethodIsTheExportWhenAlone(t *testing.T) {
+	caller := "js/app.js"
+	bag := "js/lib/bag.js"
+	idx := map[string][]registry.SymbolIndexEntry{"cjsAlpha": {def(30, "method", bag, "cjsAlpha", 2)}}
+	fr := registry.FileRefs{
+		FileID: 1, Path: caller, Language: "javascript",
+		Imports: []registry.Import{{Path: "./lib/bag", Alias: ".cjsAlpha", Line: 8}},
+		Refs:    []registry.Reference{callRef(1, "cjsAlpha", model.ReceiverBare, "", 17)},
+	}
+	_, outs, _ := resolveOne(t, New(idx, Options{Layout: NewLayout([]string{caller, bag}, nil)}), fr)
+	if outs[1].SymbolID != 30 {
+		t.Fatalf("cjsAlpha(): %+v, want the exported object-literal method (30)", outs[1])
+	}
+}

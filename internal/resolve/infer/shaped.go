@@ -1753,11 +1753,21 @@ func bindInModule(c call, m module, among []registry.SymbolIndexEntry, ruleDefin
 	var defined, beneath []registry.SymbolIndexEntry
 	// An ECMAScript module exports declarations; a method written in an
 	// object literal (`Object.assign(inst, { array() {} })`) is indexed at
-	// the file's top level but is no export of it.
-	es := esLanguage(c.spec.Name)
+	// the file's top level but is no export of it while a declaration of
+	// the name is there. Alone, it may be one: CommonJS exports an object
+	// literal (`module.exports = { cjsAlpha() {} }`).
+	skipMethods := false
+	if esLanguage(c.spec.Name) {
+		for _, s := range among {
+			if isModuleLevel(s) && s.Kind != "method" && isCallableKind(s.Kind) {
+				skipMethods = true
+				break
+			}
+		}
+	}
 	var exported []registry.SymbolIndexEntry
 	for _, s := range among {
-		if !isModuleLevel(s) || (es && s.Kind == "method") {
+		if !isModuleLevel(s) || (skipMethods && s.Kind == "method") {
 			continue
 		}
 		exported = append(exported, s)
