@@ -20,6 +20,7 @@ import (
 	"github.com/sutrakam/graphlume/internal/pipeline"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/store"
 	"github.com/sutrakam/graphlume/pkg/model"
 
 	"github.com/spf13/cobra"
@@ -310,6 +311,13 @@ func tryIncremental(cmd *cobra.Command, g *Global, workers int, showDigest, reha
 	incSpin.Stop()
 	if err != nil {
 		return false, fmt.Errorf("incremental update failed: %w", err)
+	}
+	// An update with little or nothing to change reads only a few tables, so
+	// a damaged page elsewhere went unseen and the index was reported current
+	// while resolve then failed on it. Every table's first page is read
+	// before the index is called up to date.
+	if err := store.ProbeTables(ctx, db.DB, dbPath); err != nil {
+		return false, err
 	}
 
 	report := incrementalReport{
