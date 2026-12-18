@@ -27,33 +27,37 @@ import (
 // every commit. The limit samples enough rows to get selectivity approximately
 // right, which is all the planner needs — the difference between "this index
 // matches 1% of rows" and "99%" is what drives the decision, not precision.
+//
+// It runs on the writer connection, as every other write does. ANALYZE and
+// PRAGMA optimize write sqlite_stat1; on a connection of the reader pool
+// they were a second writer in the process, which no write pass, queue or
+// write count knew of and which could only wait out the write lock at
+// SQLite's busy handler. The writer is one connection, so the analysis
+// limit set by the first statement is the one the next two run under.
 func (r *Registry) Analyze(ctx context.Context) error {
-	// Run analysis on a dedicated connection so analysis_limit, ANALYZE, and optimize
-	// all execute on the exact same connection without being split across pool connections.
-	conn, err := r.db.Conn(ctx)
-	if err != nil {
-		return fmt.Errorf("registry: conn for analyze: %w", err)
-	}
-	defer func() { _ = conn.Close() }()
-
 	// 400 is SQLite's own documented recommendation for bounded ANALYZE.
-	if _, err := conn.ExecContext(ctx, `PRAGMA analysis_limit=400`); err != nil {
+	if _, err := r.db.ExecWrite(ctx, `PRAGMA analysis_limit=400`); err != nil {
 		return fmt.Errorf("registry: set analysis limit: %w", err)
 	}
-	if _, err := conn.ExecContext(ctx, `ANALYZE`); err != nil {
+	if _, err := r.db.ExecWrite(ctx, `ANALYZE`); err != nil {
 		return fmt.Errorf("registry: analyze: %w", err)
 	}
 	// Statistics live in sqlite_stat1, and a connection reads them when it
-	// loads the schema. ANALYZE reloads them on THIS connection only; other
-	// pooled connections keep the reading they loaded until their schema is
-	// reloaded (`ANALYZE sqlite_schema` on a connection forces that). PRAGMA
-	// optimize below lets SQLite re-analyze tables whose statistics it judges
-	// stale; it does not refresh other connections, so the reader pool's idle
-	// connections are closed afterwards (store.DB.RecycleIdle).
-	if _, err := conn.ExecContext(ctx, `PRAGMA optimize`); err != nil {
+	// loads the schema. ANALYZE reloads them on the connection it ran on
+	// only; other pooled connections keep the reading they loaded until
+	// their schema is reloaded (`ANALYZE sqlite_schema` on a connection
+	// forces that). PRAGMA optimize below lets SQLite re-analyze tables
+	// whose statistics it judges stale; it does not refresh other
+	// connections, so the reader pool's idle connections are closed
+	// afterwards (store.DB.RecycleIdle).
+	if _, err := r.db.ExecWrite(ctx, `PRAGMA optimize`); err != nil {
 		return fmt.Errorf("registry: optimize: %w", err)
 	}
-	r.db.RecycleIdle()
+	// An in-memory store lives only while a connection is open, so it is not
+	// recycled; it has one connection and nothing stale to drop.
+	if r.db.Path() != "" {
+		r.db.RecycleIdle()
+	}
 	return nil
 }
 
