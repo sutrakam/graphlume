@@ -1644,48 +1644,7 @@ func readBalancedParen(lines []string, from int, maxLookahead int) (string, int)
 
 // ---------------------------------------------------------------- C# Minimal APIs
 
-var (
-	csharpGroupDecl = relazy.New(`\b(?:var|RouteGroupBuilder)\s+(\w+)\s*=\s*(\w+)\.MapGroup\s*\(\s*"([^"]*)"\s*\)`)
-	csharpMapVerb   = relazy.New(`\b(\w+)\s*\.\s*Map(Get|Post|Put|Patch|Delete)\s*\(\s*"([^"]*)"\s*(?:,\s*([\w.]+))?`)
-)
-
-func extractCSharpMinimal(lines []string) []Route {
-	var out []Route
-	groupPrefixes := make(map[string]string)
-
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "//") {
-			continue
-		}
-		if gm := csharpGroupDecl.FindStringSubmatch(trimmed); gm != nil {
-			varName := gm[1]
-			parentVar := gm[2]
-			prefix := gm[3]
-			parentPrefix := groupPrefixes[parentVar]
-			groupPrefixes[varName] = joinRoutePath(parentPrefix, prefix)
-			continue
-		}
-		if m := csharpMapVerb.FindStringSubmatch(trimmed); m != nil {
-			varName := m[1]
-			verb := strings.ToUpper(m[2])
-			routePath := m[3]
-			if pfx, ok := groupPrefixes[varName]; ok && pfx != "" {
-				routePath = joinRoutePath(pfx, routePath)
-			}
-			handler := lastIdent(m[4])
-			out = append(out, Route{
-				Method:     verb,
-				Path:       routePath,
-				Handler:    handler,
-				Framework:  FrameworkCSharpMinimal,
-				Line:       i + 1,
-				Confidence: model.ConfidenceHigh,
-			})
-		}
-	}
-	return out
-}
+// extractCSharpMinimal is in routes_csharp_minimal.go.
 
 // ---------------------------------------------------------------- Rust (Actix & Axum)
 
