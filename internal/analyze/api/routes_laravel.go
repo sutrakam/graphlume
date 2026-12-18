@@ -478,7 +478,18 @@ var (
 	symfonyMethods  = relazy.New(`\bmethods\s*:\s*(\[[^\]]*\]|['"]\w+['"])`)
 	phpClassDecl    = relazy.New(`^\s*(?:(?:abstract|final|readonly)\s+)*class\s+(\w+)`)
 	phpFunctionDecl = relazy.New(`\bfunction\s+(\w+)\s*\(`)
+	// {id:post} maps the parameter to an entity (Symfony 7.1), {id<\d+>} is
+	// an inline requirement and {page?1} a default: the URL holds {id}.
+	symfonyParam = relazy.New(`\{(\w+)(?::[\w.]+)?(?:<[^>]*>)?(?:\?[^}]*)?\}`)
 )
+
+// symfonyPath is a route path with each parameter as the URL spells it.
+func symfonyPath(p string) string {
+	if !strings.Contains(p, "{") {
+		return p
+	}
+	return symfonyParam.ReplaceAllString(p, "{$1}")
+}
 
 func extractSymfony(lines []string) []Route {
 	var out []Route
@@ -529,7 +540,7 @@ func extractSymfony(lines []string) []Route {
 		}
 		for _, method := range methods {
 			out = append(out, Route{
-				Method: method, Path: webJoin(classPrefix, p), Handler: handler,
+				Method: method, Path: symfonyPath(webJoin(classPrefix, p)), Handler: handler,
 				HandlerRecv: className, Framework: FrameworkSymfony, Line: i + 1,
 				Confidence: model.ConfidenceHigh,
 			})
