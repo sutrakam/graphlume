@@ -25,7 +25,7 @@ var eloquentMethods = ormMethods{
 
 func eloquentStatements(src string) []ORMStatement {
 	if !strings.Contains(src, `Illuminate\Database\Eloquent`) {
-		return nil
+		return eloquentImportedSites(src, nil)
 	}
 	lines := strings.Split(src, "\n")
 	var ents []ormEntity
@@ -42,5 +42,10 @@ func eloquentStatements(src string) []ORMStatement {
 		}
 		ents = append(ents, e)
 	}
-	return append(ormDeclarations("eloquent", ents), ormSites("eloquent", lines, ents, eloquentMethods)...)
+	local := map[string]bool{}
+	for _, e := range ents {
+		local[e.receiver] = true
+	}
+	out := append(ormDeclarations("eloquent", ents), ormSites("eloquent", lines, ents, eloquentMethods)...)
+	return append(out, eloquentImportedSites(src, local)...)
 }
