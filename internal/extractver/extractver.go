@@ -79,7 +79,16 @@ import (
 // redacted before it is cut, so a credential the limit cuts through is
 // replaced whole. Rows written before can hold the first bytes of one, in
 // any language, and only reading the file again removes them.
-const Shared = "14"
+//
+// 15: the analysis every file goes through stages more: an ORM use of a
+// model another file declares (a reference the binding pass resolves), the
+// tables a migration, a dbt model, a Room or SQLModel class declares, a
+// dispatch through a mediator, job or event bus, a Kafka topic named by a
+// constant, a Redis list used as a queue; and the parsers record a type hint,
+// a ::class name, a container registration's type arguments and a module
+// passed by name as uses. These rows change in most languages, so every
+// file is re-read once.
+const Shared = "15"
 
 // perLanguage is each language's own version; a language not listed is 0.
 // Keys are the language names files are stored with (model.File.Language).
