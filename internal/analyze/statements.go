@@ -402,7 +402,7 @@ var jpqlMarkers = []string{"@Query", "@NamedQuery", "createQuery"}
 // as it is. A name no file declares as an entity (a path such as `o.pets`,
 // which is a field) binds to nothing and is not reported.
 func jpqlEntityRefs(src string, stmts []located) []located {
-	if len(stmts) == 0 {
+	if len(stmts) == 0 || !usesJPQL(src) {
 		return stmts
 	}
 	type span struct{ from, to int }
@@ -461,6 +461,18 @@ func jpqlEntityRefs(src string, stmts []located) []located {
 		}
 	}
 	return stmts
+}
+
+// usesJPQL reports a file whose @Query and createQuery strings are JPQL: one
+// that imports Spring Data or the persistence API. Android Room spells its
+// DAO queries with the same annotation name, and those are SQL.
+func usesJPQL(src string) bool {
+	if strings.Contains(src, "androidx.room") {
+		return false
+	}
+	return strings.Contains(src, "org.springframework.data") ||
+		strings.Contains(src, "jakarta.persistence") || strings.Contains(src, "javax.persistence") ||
+		strings.Contains(src, "org.hibernate")
 }
 
 // jpqlCloseParen returns the offset of the parenthesis closing the one at
