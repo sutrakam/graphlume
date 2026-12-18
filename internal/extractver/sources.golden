@@ -1,4 +1,4 @@
-afcd44f61e0e51bc475fb88854627bad3fef40b43858abca9921e6b297b317f2
+c8f48f83fb3f5668e07a1a3423c0523fe4e83ea19ff58a6d94d086a52390b292
 shared 14
 apex 2
 astro 1
@@ -17,7 +17,7 @@ gomod 1
 haskell 3
 hlsl 1
 java 3
-javascript 7
+javascript 8
 jq 1
 kotlin 4
 lua 1
@@ -29,6 +29,6 @@ ruby 3
 rust 3
 scala 3
 svelte 1
-tsx 8
-typescript 9
+tsx 9
+typescript 10
 vue 1

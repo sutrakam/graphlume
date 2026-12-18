@@ -1148,7 +1148,7 @@ func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 			Line:       sym.StartLine,
 			Confidence: sym.Confidence,
 			Source:     sym.Source,
-			Why:        s.deployWhy(ctx, runID, sym),
+			Why:        s.rowWhy(ctx, runID, sym),
 			Excerpt:    withDoc(sym.Signature, sym.Doc),
 		})
 	}
@@ -1407,7 +1407,7 @@ func (s *Server) getSymbol(ctx context.Context, req *sdk.CallToolRequest, args s
 			Line:       sym.StartLine,
 			Confidence: sym.Confidence,
 			Source:     sym.Source,
-			Why:        joinWhy("definition", s.deployWhy(ctx, runID, sym)),
+			Why:        joinWhy("definition", s.rowWhy(ctx, runID, sym)),
 			// The tool's own description promises "a bounded source excerpt",
 			// and it was returning none — an agent that followed the
 			// description read the location, found no source, and opened the

@@ -865,7 +865,7 @@ WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4,?5)) SELECT e.
   SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
 
 ### graph.(*Graph).readFileEdges
-WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4,?5,?6)) SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.src_id IN (SELECT id FROM cs) UNION ALL SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.dst_id IN (SELECT id FROM cs) AND e.src_id NOT IN (SELECT id FROM cs)
+WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4,?5,?6,?7)) SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.src_id IN (SELECT id FROM cs) UNION ALL SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.dst_id IN (SELECT id FROM cs) AND e.src_id NOT IN (SELECT id FROM cs)
   COMPOUND QUERY
   LEFT-MOST SUBQUERY
   SEARCH ss USING INTEGER PRIMARY KEY (rowid=?)
@@ -2069,6 +2069,13 @@ SELECT DISTINCT e.evidence_file FROM symbols ev JOIN files f ON f.id = ev.file_i
 SELECT s.id, s.name, s.fqn, f.path, s.start_line FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? AND (f.path LIKE '%.js' OR f.path LIKE '%.ts' OR f.path LIKE '%.mjs' OR f.path LIKE '%.cjs' OR f.path LIKE '%.jsx' OR f.path LIKE '%.tsx' OR f.path LIKE '%.mts' OR f.path LIKE '%.cts') ORDER BY f.path, s.start_line, s.id
   SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).FieldResolvers
+SELECT f.id, f.fqn, m.id, m.fqn, mf.path, m.start_line FROM symbols f JOIN symbols m ON m.index_run_id = f.index_run_id AND m.name = f.name AND m.kind = 'method' JOIN files mf ON mf.id = m.file_id WHERE f.index_run_id = ? AND f.kind = 'field' AND f.doc = ? ORDER BY f.id, m.id
+  SEARCH m USING INDEX idx_symbols_fqn (index_run_id=?)
+  SEARCH mf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH f USING INDEX idx_symbols_name (index_run_id=? AND name=?)
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).FileByPath

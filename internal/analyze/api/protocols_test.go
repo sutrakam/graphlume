@@ -45,15 +45,21 @@ const resolvers = {
     placeOrder: async (_, args) => place(args),
   },
 };
-`, "QUERY /graphql/orders -> ", "QUERY /graphql/order -> order", "MUTATION /graphql/placeOrder -> ")
-	// An arrow or function expression has no name of its own: its handler is
-	// undetermined, never a same-named definition somewhere else. One-line
-	// maps, maps inline in the server's options, and entries naming their
-	// resolver are read too.
-	expectRoutes(t, "src/b2.js", "const resolvers = {\n  Query: { pong: () => 'x', pang: (_, {id}) => id },\n  Mutation: { pung: (_, {name}) => name },\n};\n",
-		"QUERY /graphql/pong -> ", "QUERY /graphql/pang -> ", "MUTATION /graphql/pung -> ")
+`, "QUERY /graphql/orders -> orders", "QUERY /graphql/order -> order", "MUTATION /graphql/placeOrder -> placeOrder")
+	// An arrow or function expression is the method the parser defines under
+	// the field's name, owned by the root type: the handler is that method,
+	// never a same-named definition of another type. One-line maps, maps
+	// inline in the server's options, and entries naming their resolver are
+	// read too.
+	expectRoutes(t, "src/b2.js", "const resolvers = {\n  Query: { pong: () => 'x', pang: (_, {id}) => id },\n  Mutation: { pung: async function (_, {name}) { return name } },\n};\n",
+		"QUERY /graphql/pong -> pong", "QUERY /graphql/pang -> pang", "MUTATION /graphql/pung -> pung")
+	for _, r := range Extract("src/b2.js", []byte("const resolvers = {\n  Query: { pong: () => 'x', named: resolveNamed },\n};\n")) {
+		if want := map[string]string{"pong": "Query", "resolveNamed": ""}[r.Handler]; r.HandlerRecv != want {
+			t.Errorf("%s -> %s is a method of %q, want %q", r.Signature(), r.Handler, r.HandlerRecv, want)
+		}
+	}
 	expectRoutes(t, "src/b3.js", "const server = new ApolloServer({ typeDefs, resolvers: { Query: { inl: () => 'x', named: resolveNamed } } })\n",
-		"QUERY /graphql/inl -> ", "QUERY /graphql/named -> resolveNamed")
+		"QUERY /graphql/inl -> inl", "QUERY /graphql/named -> resolveNamed")
 	expectRoutes(t, "src/cats.resolver.ts", "@Resolver()\nexport class CatsResolver {\n  @Query(() => String) getCat() { return 'c'; }\n  @Query(() => [String])\n  listCats() { return []; }\n}\n",
 		"QUERY /graphql/getCat -> getCat", "QUERY /graphql/listCats -> listCats")
 	expectRoutes(t, "src/main/java/a/UserController.java", `

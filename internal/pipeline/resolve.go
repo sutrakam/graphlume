@@ -570,6 +570,15 @@ func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, op
 	if _, err := bindVueGlobalComponents(ctx, reg, runID); err != nil {
 		return fmt.Errorf("bind vue global components: %w", err)
 	}
+	// A GraphQL schema field is implemented by the resolver of its
+	// Type.field.
+	if _, err := bindGraphQLFields(ctx, reg, runID); err != nil {
+		return fmt.Errorf("bind graphql fields: %w", err)
+	}
+	// An RTK Query hook runs the endpoint it is named after.
+	if _, err := bindRTKHooks(ctx, reg, runID); err != nil {
+		return fmt.Errorf("bind rtk hooks: %w", err)
+	}
 
 	merged, err := reg.UnifyEventSymbols(ctx, runID)
 	if err != nil {

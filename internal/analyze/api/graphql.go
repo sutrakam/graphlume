@@ -60,11 +60,15 @@ func opVerb(kind string) string { return strings.ToUpper(kind) }
 var (
 	gqlJSIdent      = relazy.New(`^(?:async\s+)?([A-Za-z_$][\w$]*)\s*`)
 	gqlJSHandlerRef = relazy.New(`^[A-Za-z_$][\w$.]*$`)
+	gqlJSFuncValue  = relazy.New(`^(?:async\b\s*)?(?:function\b|\(|[A-Za-z_$][\w$]*\s*=>)`)
 )
 
 type jsResolverEntry struct {
 	kind, field, handler string
-	line                 int
+	// recv is the type the handler is a method of: the root type, for the
+	// resolver the parser defines from an arrow or function expression.
+	recv string
+	line int
 }
 
 // jsResolverMapEntries reads Apollo-style resolver maps from the whole
@@ -72,10 +76,9 @@ type jsResolverEntry struct {
 // line or many, standalone or inline in `resolvers: { Query: { ... } }`.
 //
 // The handler is what the entry runs: a method shorthand's own name (a
-// definition in this file), or the function an entry names. An arrow or
-// function expression has no name of its own, so its handler is left
-// undetermined; naming it after the field bound it to a same-named method
-// in another file.
+// definition in this file), the function an entry names, or, for an arrow or
+// function expression, the field's name, which the parser gives that
+// expression as a method of the root type in this file.
 func jsResolverMapEntries(src string) []jsResolverEntry {
 	var out []jsResolverEntry
 	for _, m := range gqlJSRootMap.FindAllStringSubmatchIndex(src, -1) {
@@ -96,7 +99,7 @@ func jsResolverMapEntries(src string) []jsResolverEntry {
 			}
 			field := im[1]
 			rest := strings.TrimSpace(t[len(im[0]):])
-			handler := ""
+			handler, recv := "", ""
 			switch {
 			case strings.HasPrefix(rest, "("):
 				handler = field // method shorthand: field(parent, args) { ... }
@@ -104,12 +107,17 @@ func jsResolverMapEntries(src string) []jsResolverEntry {
 				v := strings.TrimSpace(rest[1:])
 				if vm := gqlJSHandlerRef.FindString(v); vm != "" && v != "async" && v != "function" {
 					handler = lastIdent(vm)
+				} else if gqlJSFuncValue.MatchString(v) {
+					// An arrow or function expression is the resolver the
+					// parser defines under the field's name, owned by the type
+					// (parse/lang_javascript.go, refineResolverPair).
+					handler, recv = field, kind
 				}
 			default:
 				return
 			}
 			line := strings.Count(src[:m[1]+off+lead], "\n") + 1
-			out = append(out, jsResolverEntry{kind: kind, field: field, handler: handler, line: line})
+			out = append(out, jsResolverEntry{kind: kind, field: field, handler: handler, recv: recv, line: line})
 		}
 		for i := 0; i < len(body) && depth > 0; i++ {
 			c := body[i]
@@ -202,6 +210,9 @@ func extractGraphQLResolvers(lang string, lines []string) []Route {
 		}
 		for _, e := range jsResolverMapEntries(strings.Join(lines, "\n")) {
 			add(e.kind, e.field, e.handler, e.line)
+			if e.recv != "" {
+				out[len(out)-1].HandlerRecv = e.recv
+			}
 		}
 	case "java":
 		for i, line := range lines {
@@ -268,38 +279,7 @@ var (
 // tag or call, or a .graphql/.gql file — so a SQL `query {` or an unrelated
 // `mutation` word in code is not read as one.
 func extractGraphQLOperations(lang string, src string) []Call {
-	var regions []struct {
-		text   string
-		offset int
-	}
-	if lang == "graphql" {
-		regions = append(regions, struct {
-			text   string
-			offset int
-		}{src, 0})
-	} else {
-		for _, tag := range []string{"gql`", "graphql`", "gql(", "graphql(", "gql(\"\"\"", "GraphQLRequest(", "Document("} {
-			for from := 0; ; {
-				i := strings.Index(src[from:], tag)
-				if i < 0 {
-					break
-				}
-				start := from + i + len(tag)
-				end := strings.IndexAny(src[start:], "`")
-				if strings.HasSuffix(tag, "(") || strings.HasSuffix(tag, `"""`) {
-					end = closingQuoteOrParen(src[start:])
-				}
-				if end < 0 {
-					break
-				}
-				regions = append(regions, struct {
-					text   string
-					offset int
-				}{src[start : start+end], start})
-				from = start + end
-			}
-		}
-	}
+	regions := gqlRegions(lang, src)
 	var out []Call
 	for _, r := range regions {
 		for _, m := range gqlOperation.FindAllStringSubmatchIndex(r.text, -1) {
