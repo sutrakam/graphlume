@@ -259,6 +259,12 @@ var callsNeverReachVariables = map[string]bool{"java": true, "ruby": true}
 // factory returning a function it declares is an everyday shape.
 var returnedCallLanguages = map[string]bool{"javascript": true, "typescript": true, "tsx": true}
 
+// producerOnlyLanguages record, on a call made on a local, the call the local
+// was assigned from, with no return type read for it: in Ruby the resolver
+// reads that `f = File.open(path)` holds a core File, whatever each_line the
+// repository defines (infer/shaped.go producedByBuiltin).
+var producerOnlyLanguages = map[string]bool{"ruby": true}
+
 // callConstructsLanguages are the languages that construct an object by
 // calling its type with no keyword: `val q = Queue()`.
 var callConstructsLanguages = map[string]bool{
@@ -298,7 +304,7 @@ func (p *genericParser) analyzeShapes(tree *ts.Tree, src []byte, tags []ts.Tag) 
 	for _, tag := range tags {
 		w.want[tag.NameRange.StartByte] = struct{}{}
 	}
-	if returnsTypes(w.language) || returnedCallLanguages[w.language] {
+	if returnsTypes(w.language) || returnedCallLanguages[w.language] || producerOnlyLanguages[w.language] {
 		w.callEnds = make(map[uint32]uint32, len(tags))
 		for _, tag := range tags {
 			if isCallTag(tag.Kind) {

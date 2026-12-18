@@ -1,4 +1,4 @@
-cef1731d70302f0c048a3c9496d3529483468dfd0bac5831798af255960ae5a4
+dacaefb0e92bff3a12f573f6ac30f34297c648c0bde43ab69b79c6d70b04a436
 shared 14
 apex 2
 bash 1
@@ -26,7 +26,7 @@ nim 1
 objc 5
 php 3
 python 4
-ruby 3
+ruby 4
 rust 3
 scala 4
 tsx 6

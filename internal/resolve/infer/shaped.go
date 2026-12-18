@@ -420,6 +420,9 @@ func (r *Resolver) resolveShaped(c call, stats *Stats) decision {
 		if d, ok := r.callReturned(c, stats); ok {
 			return d
 		}
+		if c.producedByBuiltin() {
+			return externalCall
+		}
 		c.producerStatesType = rustReturnWins(c)
 		return r.memberByName(c, model.ConfidenceHigh, stats)
 	default:
@@ -3291,6 +3294,34 @@ func (c call) overloadedInAnotherExtension(t typeRef, group []registry.SymbolInd
 		if !in[s.ID] && s.Name == c.ref.Name && isCallableKind(s.Kind) && ownerQual(s) == t.qual {
 			return true
 		}
+	}
+	return false
+}
+
+// producedByBuiltin reports, for Ruby, whether the local the call is made on
+// was assigned from a call on a class the language defines and the repository
+// does not reopen with this member: `f = File.open(path); f.each_line {...}`
+// is a call on a core File (or whatever its block returns), not on the one
+// repository class with an each_line. Measured on a Ruby fixture, where it was
+// bound to that class at medium. A repository definition of the member on a
+// type of the builtin's name (`class File; def each_line`) keeps the name rules.
+func (c call) producedByBuiltin() bool {
+	if c.spec.Name != "ruby" || c.ref.ValueLine == 0 {
+		return false
+	}
+	for _, p := range c.fr.Refs {
+		if p.Line != c.ref.ValueLine || p.Col != c.ref.ValueCol {
+			continue
+		}
+		if p.ReceiverKind != model.ReceiverName || !c.spec.isBuiltinType(p.Receiver) {
+			return false
+		}
+		for _, s := range c.cands {
+			if ownerName := lastQualSegment(ownerQual(s)); ownerName == p.Receiver {
+				return false
+			}
+		}
+		return true
 	}
 	return false
 }

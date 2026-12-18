@@ -161,6 +161,9 @@ const Shared = "14"
 // ruby 3: the name of a method defined inside another is not a bare call,
 // and an attribute declared in a block no class or module encloses is not a
 // method of the file (parse/lang_ruby_bare.go).
+// ruby 4: a call on a local records the call the local was assigned from,
+// `Time.now` with no arguments included (parse/shape.go producerOnlyLanguages,
+// parse/returns.go producerOf).
 //
 // gomod 1: a requirement a replace directive points at a directory on disk is
 // not a dependency node (analyze/deps/manifest.go).
@@ -260,7 +263,7 @@ const Shared = "14"
 // of GraphLume (internal/grammarset), so a file an earlier build recorded
 // under one of them is read again once and keeps no rows from that grammar.
 var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 4, "python": 4, "typescript": 7, "c_sharp": 7, "tsx": 6,
-	"javascript": 5, "rust": 3, "cpp": 7, "cuda": 1, "hlsl": 1, "php": 3, "scala": 4, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
+	"javascript": 5, "rust": 3, "cpp": 7, "cuda": 1, "hlsl": 1, "php": 3, "scala": 4, "crystal": 1, "apex": 2, "d": 1, "ruby": 4,
 	"kotlin": 5, "c": 5, "lua": 2, "bash": 1, "dart": 1, "elixir": 1, "haskell": 3, "objc": 5, "zig": 1, "julia": 1,
 	"caddy": 1, "disassembly": 1, "jq": 1, "nim": 1}
 

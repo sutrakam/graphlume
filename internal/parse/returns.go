@@ -411,27 +411,34 @@ func (w *shWalker) producerOf(value *ts.Node) uint32 {
 			}
 		}
 	}
-	if args == nil || args.StartByte() <= n.StartByte() {
+	end := uint32(0)
+	switch {
+	case args != nil && args.StartByte() > n.StartByte():
+		end = args.StartByte()
+	case args == nil && producerOnlyLanguages[w.language] && n.ChildByFieldName("block", w.lang) == nil:
+		// Ruby calls with no parentheses and no arguments: `Time.now`.
+		end = n.EndByte()
+	default:
 		return 0
 	}
-	callee := w.src[n.StartByte():args.StartByte()]
+	callee := w.src[n.StartByte():end]
 	if strings.ContainsAny(string(callee), "()") && !chainLanguages[w.language] {
 		// A receiver that is itself a call, or a parenthesised expression.
 		return 0
 	}
 	// The last call name that starts before the arguments.
-	i := sort.Search(len(w.callStarts), func(i int) bool { return w.callStarts[i] >= args.StartByte() }) - 1
+	i := sort.Search(len(w.callStarts), func(i int) bool { return w.callStarts[i] >= end }) - 1
 	if i < 0 || w.callStarts[i] < n.StartByte() {
 		return 0
 	}
 	best := w.callStarts[i]
 	bestEnd := w.callEnds[best]
-	if bestEnd > args.StartByte() {
+	if bestEnd > end {
 		return 0
 	}
 	// The name must be the callee's last word: what follows it is at most a
 	// type argument list, never a further member.
-	rest := strings.TrimSpace(string(w.src[bestEnd:args.StartByte()]))
+	rest := strings.TrimSpace(string(w.src[bestEnd:end]))
 	if rest != "" && !strings.HasPrefix(rest, "<") && !strings.HasPrefix(rest, "::<") {
 		return 0
 	}
