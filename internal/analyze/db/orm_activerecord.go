@@ -24,9 +24,9 @@ var arMethods = ormMethods{
 	both: methodSet("find_or_create_by", "first_or_create"),
 }
 
-func activeRecordStatements(src string) []ORMStatement {
+func activeRecordStatements(path, src string) []ORMStatement {
 	if !ormGated(src, "ApplicationRecord", "ActiveRecord::Base") {
-		return nil
+		return railsConstantSites(path, src, nil)
 	}
 	lines := strings.Split(src, "\n")
 	var ents []ormEntity
@@ -43,5 +43,10 @@ func activeRecordStatements(src string) []ORMStatement {
 		}
 		ents = append(ents, e)
 	}
-	return append(ormDeclarations("activerecord", ents), ormSites("activerecord", lines, ents, arMethods)...)
+	local := map[string]bool{}
+	for _, e := range ents {
+		local[e.receiver] = true
+	}
+	out := append(ormDeclarations("activerecord", ents), ormSites("activerecord", lines, ents, arMethods)...)
+	return append(out, railsConstantSites(path, src, local)...)
 }
