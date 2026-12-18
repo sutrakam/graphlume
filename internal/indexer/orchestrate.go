@@ -702,11 +702,11 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 			// still run the repository's build scripts and plugins in it, so
 			// it needs the same yes as the native build, and a layer that
 			// forbids repository builds forbids this one too.
-			step.Reason = buildBlockReason(plan, cfg, "indexing Java runs the repository's own Maven or Gradle build, in a container here, "+
+			step.Reason = buildBlockReason(plan, cfg, "indexing Java runs the repository's own "+javaBuildName(p)+" build, in a container here, "+
 				"which still executes code from the repository",
 				"`graphlume init` asks once for this repository, or resolve with --allow-repo-build")
 		} else {
-			step.Reason = buildBlockReason(plan, cfg, "indexing Java runs the repository's own Maven or Gradle build, which executes "+
+			step.Reason = buildBlockReason(plan, cfg, "indexing Java runs the repository's own "+javaBuildName(p)+" build, which executes "+
 				"arbitrary code from the repository",
 				"`graphlume init` asks once for this repository, or resolve with --allow-repo-build")
 		}
@@ -812,6 +812,18 @@ func missingToolsReason(missing []Tool, runner string) string {
 			return reason + ": scip-dotnet needs the .NET SDK first (" + dotnetSDKHint + "), then " +
 				"`dotnet tool install --global scip-dotnet`"
 		}
+		if t == ToolSbt {
+			return reason + ": this is an sbt build (build.sbt), and scip-java indexes it by running sbt " +
+				"on a JDK; Gradle and Maven are not used. Install sbt (https://www.scala-sbt.org/download) " +
+				"and run graphlume init --all again"
+		}
+		if t == ToolBazel {
+			return reason + ": this is a Bazel build (MODULE.bazel or WORKSPACE), and scip-java indexes it " +
+				"by running bazel; Gradle and Maven are not used. Install Bazel (https://bazel.build/install) " +
+				"and run graphlume init --all again"
+		}
+	}
+	for _, t := range missing {
 		if t == ToolJava || t == ToolMaven || t == ToolGradle {
 			return reason + " (looked on PATH and where JDKs, Maven and Gradle are usually installed): " +
 				"install it and run graphlume init --all again, or run Java in a container " +

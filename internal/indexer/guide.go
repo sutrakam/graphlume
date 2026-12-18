@@ -1254,6 +1254,8 @@ func toolLabel(t Tool) string {
 		return "Maven (mvn)"
 	case ToolGradle:
 		return "Gradle"
+	case ToolBazel:
+		return "Bazel"
 	}
 	return string(t)
 }
