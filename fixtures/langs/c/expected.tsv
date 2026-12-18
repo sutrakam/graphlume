@@ -2,10 +2,11 @@
 # written behind an attribute macro (function). A struct that is only named
 # (`struct pending;`, `typedef struct wire wire_t;`) is not a definition; a function-pointer
 # typedef is recorded under its own name, never its return type. A function-like #define is a
-# function named by the macro (object-like ones are not recorded). A function written as a macro
+# function named by the macro; an object-like one that has a value is a constant (one with none, an include guard, is not recorded). A function written as a macro
 # call and a block is recorded under what the macro defines: NAME(f, ...) is f, SYSCALL_DEFINEn(f, ...)
-# is sys_f, COMPAT_SYSCALL_DEFINEn(f, ...) is compat_sys_f, TEST_F(suite, case) is suite_case. File-level variables,
-# enums and unions are not listed; see KNOWN_GAPS.md.
+# is sys_f, COMPAT_SYSCALL_DEFINEn(f, ...) is compat_sys_f, TEST_F(suite, case) is suite_case. An enum or a union
+# with a body is class and an enumerator constant. A file-level variable is variable, or constant when it is const; a
+# prototype, an `extern` declaration and a typedef are not variables. See KNOWN_GAPS.md.
 types.c	6	class	wire_t
 types.c	7	class	counter_t
 types.c	9	class	point
@@ -14,10 +15,14 @@ types.c	19	class	entry_t
 types.c	19	class	entry
 types.c	24	class	compare_fn
 types.c	25	class	lookup_fn
+types.c	27	variable	total
+types.c	28	constant	limit
 types.c	30	function	add
 types.c	35	function	dup_name
 types.c	40	function	name_table
 types.c	45	function	run
+macros.c	1	constant	LIB_EXPORT
+macros.c	2	constant	LIB_INLINE
 macros.c	3	function	NO_SANITIZE
 macros.c	5	function	bump
 macros.c	10	function	read_at
@@ -28,7 +33,10 @@ conditional.c	7	function	checked_add
 conditional.c	25	function	sum_table
 kernel_style.c	5	function	BIT_OF
 kernel_style.c	6	function	clamp_to
+kernel_style.c	8	constant	PLAIN_LIMIT
 kernel_style.c	10	function	scan_table
+kernel_style.c	23	variable	counter
+kernel_style.c	24	variable	table
 kernel_style.c	26	class	packed_hdr
 kernel_style.c	31	function	start_up
 kernel_style.c	36	function	map_regs

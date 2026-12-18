@@ -248,12 +248,20 @@ const Shared = "14"
 // inherit, extends, implements, adopted protocols, `@behaviour`, a class
 // context), so the declaration extends or implements what it names
 // (parse/inheritance_resolved.go).
+// c_sharp 7, rust 4, java 4, typescript 8, tsx 7, vue 1, svelte 1, astro 1,
+// kotlin 5, php 4, scala 4, c 6, cpp 7, swift 2: enum members are constants
+// (they had no symbol, or the catch-all kind function in Kotlin, PHP and
+// Scala); C# fields and delegates, a Rust `mod name;`, C and C++ object-like
+// macros with a value, enumerators, unions and C enums, C file-level variables
+// and constants, C++ function-like macros and namespace-level constants are
+// definitions; a Swift name in backticks is stored without them
+// (parse/symbol_kinds.go, parse/lang_swift.go).
 // caddy 1, disassembly 1, jq 1, nim 1: these four grammars are no longer part
 // of GraphLume (internal/grammarset), so a file an earlier build recorded
 // under one of them is read again once and keeps no rows from that grammar.
-var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 3, "python": 4, "typescript": 7, "c_sharp": 6, "tsx": 6,
-	"javascript": 5, "rust": 3, "cpp": 6, "cuda": 2, "hlsl": 2, "php": 3, "scala": 3, "crystal": 2, "apex": 2, "d": 2, "ruby": 3,
-	"kotlin": 4, "c": 5, "lua": 1, "dart": 2, "swift": 1, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "julia": 1, "matlab": 1, "ocaml": 1, "powershell": 1, "elixir": 2, "haskell": 4, "objc": 6,
+var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 4, "python": 4, "typescript": 8, "c_sharp": 7, "tsx": 7,
+	"javascript": 5, "rust": 4, "cpp": 7, "cuda": 2, "hlsl": 2, "php": 4, "scala": 4, "crystal": 2, "apex": 2, "d": 2, "ruby": 3,
+	"kotlin": 5, "c": 6, "lua": 1, "dart": 2, "swift": 2, "vue": 1, "svelte": 1, "astro": 1, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "julia": 1, "matlab": 1, "ocaml": 1, "powershell": 1, "elixir": 2, "haskell": 4, "objc": 6,
 	"caddy": 1, "disassembly": 1, "jq": 1, "nim": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.

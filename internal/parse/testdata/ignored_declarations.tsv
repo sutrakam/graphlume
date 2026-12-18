@@ -11,10 +11,7 @@ c	parameter_declaration	a parameter: local to its function, not a definition
 c_sharp	accessor_declaration	a get/set accessor: part of the property it belongs to
 c_sharp	catch_declaration	the exception variable of a catch clause: a local
 c_sharp	conversion_operator_declaration	not listed by the C# fixture rule: a conversion operator is named only by the type it converts to
-c_sharp	delegate_declaration	not a definition by the C# fixture rule (expected.tsv header)
-c_sharp	enum_member_declaration	an enum member: not listed
 c_sharp	extension_declaration	a C# 14 extension block has no name (its receiver_parameter names a type and a parameter); its members are extracted, qualified under the static class that declares them, the name C# calls them by
-c_sharp	field_declaration	a field: this language's fixture does not list fields (fixtures/langs/README.md leaves fields to each language)
 c_sharp	indexer_declaration	not a definition by the C# fixture rule: an indexer has no name
 cmake	block_def	a block() scope, declares nothing
 cpp	attribute_declaration	an attribute list ([[...]]) on a declaration, not a declaration
@@ -29,8 +26,6 @@ cpp	module_declaration	a module header: names the file's module, read as an impo
 cpp	namespace_alias_definition	names a namespace declared elsewhere (fixtures/langs/cpp/KNOWN_GAPS.md)
 cpp	optional_parameter_declaration	a parameter: local to its function, not a definition
 cpp	optional_type_parameter_declaration	a generic type parameter: local to its declaration, not a definition
-cpp	preproc_def	an object-like macro: not recorded (the C fixture records the same rule)
-cpp	preproc_function_def	not recorded: C records a function-like macro as a function, this grammar does not; whether to is a policy decision left open (most macros in these languages are not an API)
 cpp	private_module_fragment_declaration	a C++20 module fragment marker, declares nothing
 cpp	static_assert_declaration	a compile-time assertion, declares nothing
 cpp	template_declaration	a wrapper: the templated function or class inside it is extracted
@@ -45,8 +40,8 @@ cuda	namespace_alias_definition	names a namespace declared elsewhere, as in C++
 cuda	optional_parameter_declaration	a parameter: local to its function, not a definition
 cuda	optional_type_parameter_declaration	a generic type parameter: local to its declaration, not a definition
 cuda	parameter_declaration	a parameter: local to its function, not a definition
-cuda	preproc_def	an object-like macro: not recorded (the C fixture records the same rule)
-cuda	preproc_function_def	not recorded: C records a function-like macro as a function, this grammar does not; whether to is a policy decision left open (most macros in these languages are not an API)
+cuda	preproc_def	an object-like macro: not recorded for this grammar (C and C++ record one that has a value as a constant)
+cuda	preproc_function_def	not recorded: C and C++ record a function-like macro as a function, this grammar does not; whether to is a policy decision left open (most macros in these languages are not an API)
 cuda	static_assert_declaration	a compile-time assertion, declares nothing
 cuda	template_declaration	a wrapper: the templated function or class inside it is extracted
 cuda	template_template_parameter_declaration	a generic type parameter: local to its declaration, not a definition
@@ -68,16 +63,16 @@ dart	pattern_variable_declaration	a pattern binding: local
 dart	representation_declaration	the representation field of an extension type: part of the type, which is extracted
 erlang	ssr_definition	a parse-transform (SSR) template construct, declares nothing
 fortran	cray_pointer_declaration	a Cray pointer statement: a variable attribute, not a definition
-fortran	preproc_def	an object-like macro: not recorded (the C fixture records the same rule)
-fortran	preproc_function_def	not recorded: C records a function-like macro as a function, this grammar does not; whether to is a policy decision left open (most macros in these languages are not an API)
+fortran	preproc_def	an object-like macro: not recorded for this grammar (C and C++ record one that has a value as a constant)
+fortran	preproc_function_def	not recorded: C and C++ record a function-like macro as a function, this grammar does not; whether to is a policy decision left open (most macros in these languages are not an API)
 fsharp	compiler_directive_decl	a compiler directive (#nowarn ...), declares nothing
 fsharp	fsi_directive_decl	an F# Interactive directive (#r, #load), declares nothing
 fsharp	type_declaration	a type with no body (`[<Measure>] type m`): the name the v0.59 grammar reads for it runs on over the line break after it, so its span depends on the line endings
 glsl	attribute_declaration	an attribute list ([[...]]) on a declaration, not a declaration
 glsl	field_declaration	a field: this language's fixture does not list fields (fixtures/langs/README.md leaves fields to each language)
 glsl	parameter_declaration	a parameter: local to its function, not a definition
-glsl	preproc_def	an object-like macro: not recorded (the C fixture records the same rule)
-glsl	preproc_function_def	not recorded: C records a function-like macro as a function, this grammar does not; whether to is a policy decision left open (most macros in these languages are not an API)
+glsl	preproc_def	an object-like macro: not recorded for this grammar (C and C++ record one that has a value as a constant)
+glsl	preproc_function_def	not recorded: C and C++ record a function-like macro as a function, this grammar does not; whether to is a policy decision left open (most macros in these languages are not an API)
 go	import_declaration	an import: the import query reads its path from the nodes inside it
 go	parameter_declaration	a parameter: local to its function, not a definition
 go	short_var_declaration	a local variable (:=)
@@ -109,8 +104,8 @@ hlsl	namespace_alias_definition	names a namespace declared elsewhere, as in C++
 hlsl	optional_parameter_declaration	a parameter: local to its function, not a definition
 hlsl	optional_type_parameter_declaration	a generic type parameter: local to its declaration, not a definition
 hlsl	parameter_declaration	a parameter: local to its function, not a definition
-hlsl	preproc_def	an object-like macro: not recorded (the C fixture records the same rule)
-hlsl	preproc_function_def	not recorded: C records a function-like macro as a function, this grammar does not; whether to is a policy decision left open (most macros in these languages are not an API)
+hlsl	preproc_def	an object-like macro: not recorded for this grammar (C and C++ record one that has a value as a constant)
+hlsl	preproc_function_def	not recorded: C and C++ record a function-like macro as a function, this grammar does not; whether to is a policy decision left open (most macros in these languages are not an API)
 hlsl	private_module_fragment_declaration	a C++20 module fragment marker, declares nothing
 hlsl	static_assert_declaration	a compile-time assertion, declares nothing
 hlsl	template_declaration	a wrapper: the templated function or class inside it is extracted
@@ -132,8 +127,8 @@ objc	compatibility_alias_declaration	the bundled grammar reads `@compatibility_a
 objc	field_declaration	a field: this language's fixture does not list fields (fixtures/langs/README.md leaves fields to each language)
 objc	implementation_definition	a member inside @implementation: methods in it are extracted by their own node
 objc	parameter_declaration	a parameter: local to its function, not a definition
-objc	preproc_def	an object-like macro: not recorded (the C fixture records the same rule)
-objc	preproc_function_def	not recorded: C records a function-like macro as a function, this grammar does not; whether to is a policy decision left open (most macros in these languages are not an API)
+objc	preproc_def	an object-like macro: not recorded for this grammar (C and C++ record one that has a value as a constant)
+objc	preproc_function_def	not recorded: C and C++ record a function-like macro as a function, this grammar does not; whether to is a policy decision left open (most macros in these languages are not an API)
 objc	property_attributes_declaration	the attribute list of a @property, part of it
 objc	protocol_forward_declaration	@protocol P; names a protocol defined elsewhere
 objc	qualified_protocol_interface_declaration	a protocol conformance list, declares nothing

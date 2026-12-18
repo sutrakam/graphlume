@@ -95,7 +95,7 @@ TEST(first_case)
 int (paren)(void) { return 0; }
 static int value = (limit);
 `)
-	wantList(t, "symbols", symbolNames(res), []string{"helper", "first_case", "paren"})
+	wantList(t, "symbols", symbolNames(res), []string{"helper", "first_case", "paren", "value"})
 	for _, s := range res.Symbols {
 		if s.Name == "first_case" && (s.Range.Start.Line != 3 || s.Range.End.Line != 6) {
 			t.Errorf("first_case spans %+v, want lines 3-6", s.Range)

@@ -1315,7 +1315,7 @@ func wordSet(s string) map[string]bool {
 // macro and the error in the declaration after it.
 func troubleAtCandidates(root *ts.Node, src []byte, cands []macroCandidate, tags []ts.Tag, names map[string]bool) bool {
 	for _, t := range tags {
-		if len(t.Kind) > len("definition") && t.Kind[:len("definition")] == "definition" && t.Kind != cMacroDefinitionTag && names[t.Name] {
+		if len(t.Kind) > len("definition") && isDefinitionTag(t.Kind) && t.Kind != cMacroDefinitionTag && names[t.Name] {
 			return true
 		}
 	}
@@ -1565,7 +1565,19 @@ func errorBytes(root *ts.Node) int {
 	return total
 }
 
-func isDefinitionTag(kind string) bool { return strings.HasPrefix(kind, "definition") }
+func isDefinitionTag(kind string) bool {
+	return strings.HasPrefix(kind, "definition") && !strings.HasSuffix(kind, cDeclTagSuffix)
+}
+
+// cDeclTagSuffix ends the capture of a C or C++ declaration the mask guards
+// do not weigh: an object-like macro, an enumerator, an enum or a union, a
+// file-level variable or constant, and in C++ a function-like macro
+// (symbol_kinds.go). The guards compare the definitions a masked parse yields
+// with the plain one's and refuse a mask that renames or loses one. They were
+// tuned on functions and types; a `#define` line the mask blanks, or a
+// variable an unreadable branch happens to yield, would turn a mask that
+// helps into one refused, so these are recorded and not counted.
+const cDeclTagSuffix = ".cdecl"
 
 // cMacroDefinitionTag is the capture of a function-like `#define` in C. It is a
 // definition like any other, except to the guard's test for a definition named

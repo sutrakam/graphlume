@@ -210,8 +210,14 @@ func TestParseKeepsThePlainResultWhenTheMaskCannotHelp(t *testing.T) {
 		}
 		for _, s := range res.Symbols {
 			switch s.Name {
-			case "FILE", "BOOL", "WINAPI", "DO_THING", "RED_VAL":
+			case "FILE", "BOOL", "WINAPI", "DO_THING":
 				t.Errorf("%s: unexpected symbol %s", name, s.Name)
+			case "RED_VAL":
+				// An enumerator is a constant; read as anything else, a mask
+				// took it for a macro.
+				if s.Kind != model.KindConstant {
+					t.Errorf("%s: RED_VAL is a %s, want the enumerator (constant)", name, s.Kind)
+				}
 			}
 		}
 	}

@@ -2339,7 +2339,7 @@ func kindSpecificity(k model.EntityKind) int {
 // so the context engine's containerKinds gate (class/interface) would match nothing
 // in Go and no method would be attributed to the type that owns it.
 func kindFromTag(tagKind string) model.EntityKind {
-	k := strings.TrimPrefix(tagKind, "definition.")
+	k := strings.TrimSuffix(strings.TrimPrefix(tagKind, "definition."), cDeclTagSuffix)
 	switch k {
 	case "class", "struct", "type", "typedef", "enum", "union":
 		return model.KindClass

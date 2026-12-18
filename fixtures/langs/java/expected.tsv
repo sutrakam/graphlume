@@ -1,5 +1,5 @@
 # Java: classes, interfaces, enums, records, annotation types, methods,
-# constructors and fields. An enum's constants are not extracted. A `new`
+# constructors and fields. An enum's constants are constants. A `new`
 # expression and an anonymous class are not definitions; the anonymous class's
 # own method is. An element of an annotation type is a method, and a constant of an interface a field
 # (Annotations.java).
@@ -13,6 +13,8 @@ Sample.java	22	method	depth
 Sample.java	27	interface	Visitor
 Sample.java	28	method	visit
 Sample.java	31	class	Mode
+Sample.java	32	constant	FAST
+Sample.java	33	constant	SLOW
 Sample.java	36	class	Point
 Sample.java	39	interface	Marker
 Uses.java	3	class	Uses
