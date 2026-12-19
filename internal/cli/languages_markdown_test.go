@@ -28,6 +28,7 @@ func TestTheLanguagesReferenceMatches(t *testing.T) {
 
 func TestLanguageRowsCoverEveryLanguageOnce(t *testing.T) {
 	parallelTest(t)
+	const scipJavaCell = "scip-java (runs the repository's build; --allow-repo-build)"
 	rep := buildLanguageReport()
 	rows := languageRows(rep)
 	if len(rows) != rep.Total {
@@ -41,7 +42,11 @@ func TestLanguageRowsCoverEveryLanguageOnce(t *testing.T) {
 		by[r.Language] = r
 	}
 	for lang, want := range map[string]string{
-		"go": "go/types", "kotlin": "scip-java", "c": "scip-clang", "vue": "scip-typescript",
+		// scip-java proves Java, Kotlin and Scala only by running the
+		// repository's build, and the cell says so
+		// (TestTheLanguageReportSaysWhichProofsNeedTheRepositorysBuild).
+		"go": "go/types", "kotlin": scipJavaCell, "java": scipJavaCell, "scala": scipJavaCell,
+		"c": "scip-clang", "vue": "scip-typescript",
 		"c_sharp": "scip-dotnet", "rust": "rust-analyzer", "ruby": "scip-ruby", "python": "scip-python",
 		"php": "none (heuristic only)",
 	} {
