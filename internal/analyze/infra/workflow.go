@@ -20,6 +20,11 @@ const (
 	opDockerBuild    = "docker-build"
 	opKubectlApply   = "kubectl-apply"
 	opTerraformApply = "terraform-apply"
+	// OpRunScript is a step that runs a script file of the repository
+	// (`bash scripts/test.sh`, `./deploy.sh`, `python tools/gen.py`).
+	OpRunScript = "run-script"
+	// OpUses is a local action or reusable workflow (`uses: ./.github/...`).
+	OpUses = "uses"
 )
 
 func parseWorkflow(file string, src []byte) File {
@@ -88,6 +93,9 @@ func parseWorkflow(file string, src []byte) File {
 				u.DependsOn = append(u.DependsOn, name)
 			}
 		}
+		if p, ok := localUses(text(w.field(j.val, "uses"))); ok {
+			u.Ops = append(u.Ops, Op{Verb: OpUses, Path: p, Line: j.line})
+		}
 		jobDir := w.str(w.path(j.val, "defaults", "run", "working-directory"))
 		if jobDir == "" {
 			jobDir = defaultDir
@@ -99,6 +107,9 @@ func parseWorkflow(file string, src []byte) File {
 			dir := w.str(w.field(st, "working-directory"))
 			if dir == "" {
 				dir = jobDir
+			}
+			if p, ok := localUses(text(w.field(st, "uses"))); ok {
+				u.Ops = append(u.Ops, Op{Verb: OpUses, Path: p, Line: st.Line})
 			}
 			if uses := text(w.field(st, "uses")); strings.HasPrefix(uses, "docker/build-push-action") {
 				with := w.field(st, "with")
@@ -140,6 +151,7 @@ func scanRun(script, dir string, line int) []Op {
 	var out []Op
 	for i, ln := range strings.Split(script, "\n") {
 		ln = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(ln), "\\"))
+		out = append(out, scriptRuns(ln, dir, line+i)...)
 		toks := strings.Fields(ln)
 		for len(toks) > 0 && (toks[0] == "sudo" || strings.Contains(toks[0], "=") && !strings.HasPrefix(toks[0], "-")) {
 			toks = toks[1:]
@@ -204,6 +216,96 @@ func scanRun(script, dir string, line int) []Op {
 		}
 	}
 	return out
+}
+
+// localUses is the repository path a `uses: ./path` names; a remote action
+// (`owner/repo@ref`, `docker://...`) is not in the repository.
+func localUses(uses string) (string, bool) {
+	uses = strings.TrimSpace(uses)
+	if !strings.HasPrefix(uses, "./") || strings.Contains(uses, "$") {
+		return "", false
+	}
+	p := path.Clean(uses)
+	if p == "." || strings.HasPrefix(p, "../") {
+		return "", false
+	}
+	return p, true
+}
+
+// scriptRuns finds the script files one line of a run block executes, each
+// joined to the step's working directory. A segment chained with && or ;
+// after `cd dir` runs in dir. A script is a token with a script extension, or
+// one starting "./", once the launchers in front of it are dropped (sudo,
+// env assignments, `uv run`, `poetry run`, npx, time, exec, source, and an
+// interpreter: bash, sh, python, node...). `bash -c '...'` and a command
+// run inside a container (`docker compose run svc bash x.sh`) are not read:
+// the path there is the container's, not the repository's.
+func scriptRuns(ln, dir string, at int) []Op {
+	var out []Op
+	for _, seg := range splitShell(ln) {
+		toks := strings.Fields(seg)
+		if len(toks) == 2 && toks[0] == "cd" {
+			if d := cleanOpPath(dir, toks[1]); d != "" {
+				dir = d
+			}
+			continue
+		}
+		t, ok := scriptToken(toks)
+		if !ok {
+			continue
+		}
+		if p := cleanOpPath(dir, t); p != "" && !strings.HasPrefix(p, "../") && !strings.HasPrefix(p, "/") {
+			out = append(out, Op{Verb: OpRunScript, Path: p, Line: at})
+		}
+	}
+	return out
+}
+
+func splitShell(ln string) []string {
+	return strings.FieldsFunc(strings.NewReplacer("&&", ";", "||", ";", "|", ";").Replace(ln), func(r rune) bool { return r == ';' })
+}
+
+var scriptExts = []string{".sh", ".bash", ".py", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".ps1"}
+
+var launchers = map[string]bool{
+	"sudo": true, "npx": true, "bunx": true, "time": true, "exec": true, "source": true, ".": true,
+	"bash": true, "sh": true, "zsh": true, "python": true, "python3": true, "node": true, "ruby": true,
+	"perl": true, "pwsh": true, "tsx": true, "ts-node": true,
+}
+
+// runners are tools whose "run" subcommand launches what follows.
+var runners = map[string]bool{"uv": true, "poetry": true, "pipenv": true, "pdm": true, "hatch": true, "bun": true, "deno": true}
+
+func scriptToken(toks []string) (string, bool) {
+	interp := false
+	for len(toks) > 0 {
+		t := toks[0]
+		switch {
+		case strings.Contains(t, "=") && !strings.HasPrefix(t, "-"):
+			toks = toks[1:]
+		case runners[t] && len(toks) > 1 && toks[1] == "run":
+			toks = toks[2:]
+		case launchers[t]:
+			interp = interp || (t != "sudo" && t != "time" && t != "exec")
+			toks = toks[1:]
+		case interp && t == "-c":
+			return "", false
+		case interp && strings.HasPrefix(t, "-"):
+			toks = toks[1:]
+		default:
+			t = strings.Trim(t, `"'`)
+			if strings.ContainsAny(t, "$`*?") {
+				return "", false
+			}
+			for _, e := range scriptExts {
+				if strings.HasSuffix(t, e) && len(t) > len(e) {
+					return t, true
+				}
+			}
+			return t, !interp && strings.HasPrefix(t, "./") && len(t) > 2
+		}
+	}
+	return "", false
 }
 
 func hasTok(toks []string, want string) bool {

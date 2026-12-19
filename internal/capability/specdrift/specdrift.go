@@ -35,7 +35,9 @@ func LiveRoutes(endpoints []registry.Endpoint) []openapi.Route {
 			continue
 		}
 		method, p, ok := strings.Cut(e.Signature, " ")
-		if !ok {
+		if !ok || method == "PAGE" {
+			// A client-side page route (api.UIRouteMethod) is no HTTP
+			// operation an OpenAPI spec could describe.
 			continue
 		}
 		seen[e.SymbolID] = true

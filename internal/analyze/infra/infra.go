@@ -227,6 +227,9 @@ type Unit struct {
 	// service does this code run in" directly, rather than by inference.
 	BuildContext string `json:"build_context,omitempty"`
 	Dockerfile   string `json:"dockerfile,omitempty"`
+	// Target is the Dockerfile stage a compose build stops at (build.target);
+	// "" builds the last stage.
+	Target string `json:"target,omitempty"`
 
 	// Final marks the last stage of a multi-stage Dockerfile — the one that
 	// becomes the image unless a build overrides --target. The earlier stages
@@ -249,7 +252,9 @@ type Unit struct {
 // Op is one deployment-relevant command a CI job runs. Only the verb and the
 // paths or image it names are kept; the command line itself is not.
 type Op struct {
-	// Verb is "docker-build", "kubectl-apply" or "terraform-apply".
+	// Verb is "docker-build", "kubectl-apply", "terraform-apply", "run-script"
+	// (Path is the script a step runs) or "uses" (Path is a local action or
+	// reusable workflow, `uses: ./...`).
 	Verb  string `json:"verb"`
 	Path  string `json:"path,omitempty"`  // directory or file applied
 	File  string `json:"file,omitempty"`  // Dockerfile path

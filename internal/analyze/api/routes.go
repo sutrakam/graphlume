@@ -86,6 +86,12 @@ const (
 	FrameworkVapor         Framework = "vapor"
 	FrameworkHapi          Framework = "hapi"
 	FrameworkGrape         Framework = "grape"
+
+	// Client-side routers: their routes are pages (UIRouteMethod), not HTTP.
+	FrameworkVueRouter       Framework = "vue-router"
+	FrameworkAngularRouter   Framework = "angular-router"
+	FrameworkReactRouter     Framework = "react-router"
+	FrameworkReactNavigation Framework = "react-navigation"
 )
 
 // Route is one discovered HTTP endpoint.
@@ -172,6 +178,7 @@ func SupportedFrameworks() []Framework {
 		FrameworkNodeHTTP, FrameworkHono, FrameworkExpo,
 		FrameworkSinatra, FrameworkPlay, FrameworkKoa, FrameworkVapor, FrameworkHapi, FrameworkGrape,
 		FrameworkGRPC, FrameworkGraphQL, FrameworkWebSocket, FrameworkMCP,
+		FrameworkVueRouter, FrameworkAngularRouter, FrameworkReactRouter, FrameworkReactNavigation,
 	}
 }
 
@@ -225,6 +232,11 @@ func FrameworkLanguages() map[Framework][]string {
 		FrameworkGraphQL:       js,
 		FrameworkWebSocket:     {"java", "javascript", "kotlin", "python", "tsx", "typescript"},
 		FrameworkMCP:           {"go", "javascript", "python", "tsx", "typescript"},
+		// A router's table sits in a script; a .vue file's <script> block counts.
+		FrameworkVueRouter:       {"javascript", "typescript", "vue"},
+		FrameworkAngularRouter:   {"typescript"},
+		FrameworkReactRouter:     js,
+		FrameworkReactNavigation: js,
 	}
 }
 
@@ -325,6 +337,7 @@ func Extract(path string, src []byte) []Route {
 		routes = append(routes, extra...)
 		routes = append(routes, extractNext(path, lines)...)
 		routes = append(routes, extractFSConv(path, lines)...)
+		routes = append(routes, extractUIRoutes(path, string(src))...)
 		return withPath(append(routes, extractTRPC(lines)...))
 	}
 	return nil
@@ -351,7 +364,7 @@ func extractNext(path string, lines []string) []Route {
 	base := segs[len(segs)-1]
 
 	if nextRouteFile.MatchString(base) {
-		app := lastIndexOf(segs[:len(segs)-1], "app")
+		app := nextAppRoot(segs[:len(segs)-1])
 		if app < 0 {
 			return nil
 		}
@@ -417,6 +430,18 @@ func nextURL(dirs []string) string {
 		}
 	}
 	return "/" + strings.Join(parts, "/")
+}
+
+// nextAppRoot returns the index of the directory that is the app router's
+// root: the outermost "app". A project whose root segment is itself called
+// app (src/app/app/users) keeps the inner one as a URL segment.
+func nextAppRoot(dirs []string) int {
+	for i, d := range dirs {
+		if d == "app" {
+			return i
+		}
+	}
+	return -1
 }
 
 func lastIndexOf(segs []string, want string) int {

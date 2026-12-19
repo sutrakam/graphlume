@@ -101,6 +101,14 @@ const scriptDefinitions = `
 (variable_declarator
   value: (object (pair key: (property_identifier) @name value: [(function_expression) (arrow_function)]) @definition.function))
 
+(pair
+  key: (property_identifier)
+  value: (object (pair key: (property_identifier) @name value: [(function_expression) (arrow_function)]) @definition.method))
+
+(pair
+  key: (property_identifier) @name
+  value: (call_expression function: (member_expression object: (identifier) property: (property_identifier)))) @definition.function
+
 (program
   (export_statement
     (lexical_declaration
@@ -149,6 +157,20 @@ const scriptDestructured = `
 // non-null assertion.
 const tsNonNullCalls = `(call_expression function: (non_null_expression (member_expression property: (property_identifier) @name))) @reference.call
 (call_expression function: (non_null_expression (identifier) @name)) @reference.call
+`
+
+// tsTypeReferences make a type written in a type position a use of that type
+// (reference.type, bound only to a class, interface or type alias): an
+// Angular constructor parameter `private articles: ArticlesService`, a field
+// or variable's declared type, a return type. `inject(ArticlesService)`, the
+// function form of the same injection, names the type as its token.
+const tsTypeReferences = `
+(type_annotation (type_identifier) @name @reference.type)
+(type_annotation (generic_type name: (type_identifier) @name) @reference.type)
+(call_expression
+  function: (identifier) @_inject
+  arguments: (arguments . (identifier) @name @reference.type)
+  (#eq? @_inject "inject"))
 `
 
 const scriptNewReferences = `
@@ -861,6 +883,19 @@ func (r *scriptRefiner) refineDestructured(decl *ts.Node, tag ts.Tag, exported b
 		root = r.field(root, "object")
 	}
 	first := r.identifier(root)
+	kind := "definition.constant"
+	if r.typ(decl) == "variable_declaration" || (decl.ChildCount() > 0 && r.typ(decl.Child(0)) == "let") {
+		kind = "definition.variable"
+	}
+	if exported && value != nil {
+		// `export const { useGetPostQuery } = apiSlice`, `export const {
+		// selectById: selectUserById } = adapter.getSelectors()`: other files
+		// import the name, so it is a definition whatever it is read from.
+		// It is no alias of a global: it holds what this file built.
+		if first == "" || first == "require" || r.top[first] || r.imported[first] {
+			return definitionFix{kind: kind}
+		}
+	}
 	if first == "" || first == "require" || r.top[first] || r.imported[first] {
 		return drop
 	}
@@ -871,10 +906,6 @@ func (r *scriptRefiner) refineDestructured(decl *ts.Node, tag ts.Tag, exported b
 		if !r.called[tag.Name] {
 			return drop
 		}
-	}
-	kind := "definition.constant"
-	if r.typ(decl) == "variable_declaration" || (decl.ChildCount() > 0 && r.typ(decl.Child(0)) == "let") {
-		kind = "definition.variable"
 	}
 	return definitionFix{kind: kind, flags: model.SymbolFlagAlias}
 }
@@ -1001,6 +1032,12 @@ func (r *scriptRefiner) refinePair(sn scriptNode) definitionFix {
 	if len(sn.path) < 3 {
 		return definitionFix{drop: true}
 	}
+	if r.typ(r.field(sn.n, "value")) == "call_expression" {
+		return r.refineEndpointPair(sn)
+	}
+	if len(sn.path) >= 4 && r.typ(sn.path[len(sn.path)-3]) == "pair" {
+		return r.refineResolverPair(sn)
+	}
 	object := sn.path[len(sn.path)-2]
 	assign := sn.path[len(sn.path)-3]
 	if r.typ(object) == "object" && r.typ(assign) == "variable_declarator" {
@@ -1019,6 +1056,84 @@ func (r *scriptRefiner) refinePair(sn scriptNode) definitionFix {
 		return definitionFix{drop: true}
 	}
 	return definitionFix{kind: "definition.function"}
+}
+
+// gqlRootTypes are the keys that make an object literal a GraphQL resolver
+// map.
+var gqlRootTypes = map[string]bool{"Query": true, "Mutation": true, "Subscription": true}
+
+// refineResolverPair decides a function-valued entry of an object that is
+// itself the value of an entry: in a GraphQL resolver map,
+//
+//	{ Query: { launch: (_, { id }) => ... }, Launch: { isBooked: async () => ... } }
+//
+// each entry is the resolver of a field, a method named after the field and
+// owned by the type (Query.launch, Launch.isBooked), wherever the map is
+// written. An object is a resolver map when one of its keys is Query,
+// Mutation or Subscription; the other capitalized keys beside it are the
+// object types it resolves. Any other nested literal (`{ a: { b: () => 1 } }`)
+// defines nothing.
+func (r *scriptRefiner) refineResolverPair(sn scriptNode) definitionFix {
+	drop := definitionFix{drop: true}
+	n := len(sn.path)
+	typePair, outer := sn.path[n-3], sn.path[n-4]
+	typeName := r.text(r.field(typePair, "key"))
+	if typeName == "" || typeName[0] < 'A' || typeName[0] > 'Z' || r.typ(outer) != "object" {
+		return drop
+	}
+	if gqlRootTypes[typeName] {
+		return definitionFix{kind: "definition.method", owner: typeName}
+	}
+	for _, kid := range outer.Children() {
+		if kid != nil && r.typ(kid) == "pair" && gqlRootTypes[r.text(r.field(kid, "key"))] {
+			return definitionFix{kind: "definition.method", owner: typeName}
+		}
+	}
+	return drop
+}
+
+// rtkEndpointBuilders are the methods of an RTK Query endpoint builder.
+var rtkEndpointBuilders = map[string]bool{"query": true, "mutation": true, "infiniteQuery": true}
+
+// refineEndpointPair decides an entry whose value is a call: an RTK Query
+// endpoint, `getPost: builder.query({ query: (id) => ... })`, written in the
+// object the `endpoints: (builder) => ({ ... })` option returns, is a function
+// named after the endpoint, which the generated hooks (useGetPostQuery) run.
+// Any other call-valued entry defines nothing.
+func (r *scriptRefiner) refineEndpointPair(sn scriptNode) definitionFix {
+	drop := definitionFix{drop: true}
+	fn := r.field(r.field(sn.n, "value"), "function")
+	builder := r.text(r.field(fn, "object"))
+	if !rtkEndpointBuilders[r.text(r.field(fn, "property"))] || builder == "" {
+		return drop
+	}
+	// Up from the entry: the object, then (through parentheses or a return)
+	// the arrow or function whose parameter is the builder, the value of an
+	// `endpoints` entry.
+	for i := len(sn.path) - 2; i >= 1; i-- {
+		n := sn.path[i]
+		switch r.typ(n) {
+		case "arrow_function", "function_expression":
+			param := r.field(n, "parameter")
+			if param == nil {
+				param = r.field(n, "parameters")
+			}
+			holder := sn.path[i-1]
+			if r.typ(holder) != "pair" || r.text(r.field(holder, "key")) != "endpoints" {
+				return drop
+			}
+			for _, id := range strings.FieldsFunc(r.text(param), func(c rune) bool { return c == '(' || c == ')' || c == ',' || c == ' ' }) {
+				if id == builder {
+					return definitionFix{kind: "definition.function"}
+				}
+			}
+			return drop
+		case "object", "parenthesized_expression", "return_statement", "statement_block":
+		default:
+			return drop
+		}
+	}
+	return drop
 }
 
 // refineConstantPair decides a function-valued entry of an object literal that

@@ -4,8 +4,8 @@ import "testing"
 
 func TestNextPagesAndActions(t *testing.T) {
 	page := "export default function Page() { return null }\n"
-	wantRoutes(t, Extract("app/shop/(promo)/[id]/page.tsx", []byte(page)), "GET /shop/{id}")
-	wantRoutes(t, Extract("app/page.tsx", []byte(page)), "GET /")
+	wantRoutes(t, Extract("app/shop/(promo)/[id]/page.tsx", []byte(page)), "PAGE /shop/{id}")
+	wantRoutes(t, Extract("app/page.tsx", []byte(page)), "PAGE /")
 	// A page outside an app/ tree is not a route.
 	wantRoutes(t, Extract("src/page.tsx", []byte(page)))
 
@@ -26,7 +26,7 @@ func TestSvelteKitRoutes(t *testing.T) {
 	wantRoutes(t, Extract("src/routes/(app)/blog/[...rest]/+server.js", []byte("export const GET = () => 1;\n")),
 		"GET /blog/{rest*}")
 	wantRoutes(t, Extract("src/routes/docs/[[lang]]/+page.ts", []byte("export const load = () => ({});\n")),
-		"GET /docs/{lang?}")
+		"PAGE /docs/{lang?}")
 	wantRoutes(t, Extract("src/lib/+server.ts", []byte(srv)))
 }
 

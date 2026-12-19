@@ -38,7 +38,7 @@ import (
 // ---------------------------------------------------------------- endpoints
 
 type apiEndpointArgs struct {
-	Method string `json:"method,omitempty" jsonschema:"Filter to one method, e.g. GET; or to one protocol's routes: RPC (gRPC), QUERY/MUTATION/SUBSCRIPTION (GraphQL), WS (WebSocket), TOOL (MCP). Case-insensitive."`
+	Method string `json:"method,omitempty" jsonschema:"Filter to one method, e.g. GET; or to one protocol's routes: RPC (gRPC), QUERY/MUTATION/SUBSCRIPTION (GraphQL), WS (WebSocket), TOOL (MCP), PAGE (client-side page routes). Case-insensitive."`
 	Query  string `json:"query,omitempty" jsonschema:"Keep only endpoints whose method and path, or handler name, contain this text, e.g. '/orders'. Case-insensitive."`
 	Within string `json:"within,omitempty" jsonschema:"Keep only endpoints declared in this file or under this directory, e.g. 'services/billing/'."`
 	pageArg
@@ -122,24 +122,48 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 		live = filtered
 	}
 
+	pages := 0
+	for _, e := range live {
+		if api.IsUIRouteSignature(e.Signature) {
+			pages++
+		}
+	}
+	summary := fmt.Sprintf("%d endpoint(s). Discovery covers %s.", len(live), strings.Join(frameworkNames(), ", "))
+	if pages > 0 {
+		summary = fmt.Sprintf("%d endpoint(s): %d served over HTTP or another protocol, %d client-side page route(s) (kind ui_route, method PAGE: a page the app shows, not a request it answers). Discovery covers %s.",
+			len(live), len(live)-pages, pages, strings.Join(frameworkNames(), ", "))
+	}
 	resp := &Response{
 		IndexRevision: runID,
 		IndexStatus:   status,
-		Summary: fmt.Sprintf("%d endpoint(s). Discovery covers %s.",
-			len(live), strings.Join(frameworkNames(), ", ")),
+		Summary:       summary,
 	}
 
 	unhandled := 0
 	items := make([]Item, 0, len(live))
 	for _, e := range live {
-		why := "handler: " + e.HandlerOwner
+		page := api.IsUIRouteSignature(e.Signature)
+		kind, why := "endpoint", "handler: "+e.HandlerOwner
+		if page {
+			kind, why = "ui_route", "shows: "+e.HandlerOwner
+			if strings.HasPrefix(e.HandlerOwner, "(top level of ") {
+				// A page that is a whole file (a SvelteKit +page.svelte) is
+				// named by its file.
+				why = "shows: the file " + e.HandlerPath
+			}
+		}
 		if e.HandlerPath != "" && e.HandlerPath != e.FilePath {
 			why += " (" + e.HandlerPath + ")"
 		}
-		if mw := middlewareNotInGuards(e.Middleware, e.Guards); len(mw) > 0 {
+		if mw := middlewareNotInGuards(e.Middleware, e.Guards); len(mw) > 0 && page {
+			why += " · wrapped by: " + strings.Join(mw, ", ")
+		} else if len(mw) > 0 {
 			why += " · runs first: " + strings.Join(mw, ", ")
 		}
-		if e.Handler == "" {
+		if e.Handler == "" && page {
+			why = "component not bound: " + uiUnboundWhy(e.Written)
+			unhandled++
+		} else if e.Handler == "" {
 			why = unboundWhy(e.Written)
 			unhandled++
 		}
@@ -150,7 +174,7 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 			why += " · not in the OpenAPI spec"
 		}
 		items = append(items, Item{
-			Kind: "endpoint",
+			Kind: kind,
 			Name: e.Signature,
 			Path: e.FilePath,
 			Line: e.Line,
@@ -221,6 +245,19 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 				"standing up a server for a test, not this service's API surface.", testFixtures))
 	}
 	return s.reply(ctx, req, resp)
+}
+
+// uiUnboundWhy says why a page route has no component bound.
+func uiUnboundWhy(written string) string {
+	switch {
+	case strings.HasPrefix(written, api.UIChildrenPrefix):
+		return "the route lazily loads the child route table in " + strings.TrimPrefix(written, api.UIChildrenPrefix) + "; its routes are listed with this path as their prefix"
+	case strings.HasPrefix(written, api.UIImportPrefix):
+		return "the route lazily imports " + strings.TrimPrefix(written, api.UIImportPrefix) + ", which the index did not find as one file"
+	case written == "":
+		return "the router's syntax did not name a component"
+	}
+	return "the route names " + written + ", which the index did not follow to one definition"
 }
 
 // unboundWhy says why a route has no handler bound, from what the route's line

@@ -6121,7 +6121,7 @@ $ graphlume api
 METHOD & PATH           HANDLER         DECLARED AT
 POST /payment/callback  handleCallback  …/controller/CallbackController.java:21
 
-1 endpoint(s). Discovery covers spring, go-http, go-router, fastapi, flask, django, express, nest, nextjs, sveltekit, nuxt, remix, trpc, csharp-minimal, rust-actix, rust-rocket, rust-axum, aspnet-mvc, rails, laravel, symfony, phoenix, jax-rs, micronaut, ktor, fastify, node-http, hono, expo, sinatra, play, koa, vapor, hapi, grape, grpc, graphql, websocket, mcp.
+1 endpoint(s). Discovery covers spring, go-http, go-router, fastapi, flask, django, express, nest, nextjs, sveltekit, nuxt, remix, trpc, csharp-minimal, rust-actix, rust-rocket, rust-axum, aspnet-mvc, rails, laravel, symfony, phoenix, jax-rs, micronaut, ktor, fastify, node-http, hono, expo, sinatra, play, koa, vapor, hapi, grape, grpc, graphql, websocket, mcp, vue-router, angular-router, react-router, react-navigation.
 5 further route(s) are declared in test files and are not counted above — they
 are fixtures, not this service's API.
 ```

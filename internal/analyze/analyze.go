@@ -280,6 +280,27 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 		})
 	}
 
+	// A GraphQL schema's fields, in SDL: each is a field of its type, joined
+	// to the resolver of the same Type.field once the run is read (see
+	// api.SchemaFields).
+	if !testCode {
+		for _, f := range api.SchemaFields(path, src) {
+			at := model.Position{Line: f.Line}
+			res.Symbols = append(res.Symbols, model.Symbol{
+				ID:         placeholderID(len(res.Symbols)),
+				Kind:       model.KindField,
+				Name:       f.Field,
+				FQN:        model.DefaultFQN(path, f.Type+"."+f.Field),
+				Range:      model.Range{Start: at, End: at},
+				Signature:  f.Returns,
+				Exported:   true,
+				Confidence: model.ConfidenceHigh,
+				Source:     model.SourceSourceCode,
+				Doc:        api.SchemaFieldDoc,
+			})
+		}
+	}
+
 	// Built after the routes are read: a statement inside an inline handler
 	// is attributed to that handler, the narrowest definition holding it.
 	enclosing := newEnclosureIndex(path, append(append([]model.Symbol(nil), symbols...), inlineSymbols...))

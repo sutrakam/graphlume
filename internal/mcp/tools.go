@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sutrakam/graphlume/internal/analyze/api"
 	"github.com/sutrakam/graphlume/internal/capability"
 	"github.com/sutrakam/graphlume/internal/config"
 	"github.com/sutrakam/graphlume/internal/diffmini"
@@ -502,7 +503,8 @@ func toolDescriptions() map[string]string {
 			"Express member call — never from a string that merely looks like a path, which is what " +
 			"keeps a log message mentioning 'GET /users' out of the result. Pass method to filter to " +
 			"one HTTP verb, query to match part of a path or handler name, within to keep one folder; " +
-			"the answer is paged (limit, offset, next_offset) and states the total. An OpenAPI spec's operations no route serves are listed as spec_operation. NOT covered: GraphQL schemas, gRPC service definitions " +
+			"the answer is paged (limit, offset, next_offset) and states the total. An OpenAPI spec's operations no route serves are listed as spec_operation. " +
+			"Client-side page routes (vue-router, Angular Router, React Router, React Navigation, Next.js and SvelteKit pages) are listed apart as ui_route, method PAGE, with the component each shows. NOT covered: GraphQL schemas, gRPC service definitions " +
 			"and API-gateway configuration — a service defined entirely in those reports no endpoints " +
 			"here, which is a coverage limit, not a finding about the code. Prefer this over grepping " +
 			"route decorators by hand.",
@@ -906,7 +908,7 @@ func (s *Server) getProjectOverview(ctx context.Context, req *sdk.CallToolReques
 		liveCount := 0
 		var samples []string
 		for _, e := range eps {
-			if !capability.IsTestPath(e.FilePath) {
+			if !capability.IsTestPath(e.FilePath) && !api.IsUIRouteSignature(e.Signature) {
 				liveCount++
 				if len(samples) < 4 {
 					samples = append(samples, e.Signature)
@@ -1146,6 +1148,7 @@ func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 			Line:       sym.StartLine,
 			Confidence: sym.Confidence,
 			Source:     sym.Source,
+			Why:        s.rowWhy(ctx, runID, sym),
 			Excerpt:    withDoc(sym.Signature, sym.Doc),
 		})
 	}
@@ -1404,7 +1407,7 @@ func (s *Server) getSymbol(ctx context.Context, req *sdk.CallToolRequest, args s
 			Line:       sym.StartLine,
 			Confidence: sym.Confidence,
 			Source:     sym.Source,
-			Why:        "definition",
+			Why:        joinWhy("definition", s.rowWhy(ctx, runID, sym)),
 			// The tool's own description promises "a bounded source excerpt",
 			// and it was returning none — an agent that followed the
 			// description read the location, found no source, and opened the

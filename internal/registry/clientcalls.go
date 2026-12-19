@@ -375,6 +375,11 @@ func (r *Registry) endpointRoutes(ctx context.Context, runID int64) ([]routeCand
 		if err := rows.Scan(&id, &name, &file, &hash, &fileID); err != nil {
 			return nil, err
 		}
+		if strings.HasPrefix(name, "PAGE ") {
+			// A client-side page route is shown by the app, not requested
+			// from a server: no client call is a request to it.
+			continue
+		}
 		method, path := splitSignature(name)
 		out = append(out, routeCandidate{
 			id:     id,

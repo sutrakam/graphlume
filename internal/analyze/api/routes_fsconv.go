@@ -20,8 +20,10 @@ var (
 	exportedAsync  = relazy.New(`^export\s+async\s+function\s+(\w+)\s*\(`)
 	exportedAction = relazy.New(`^export\s+const\s+(\w+)\s*(?::[^=]+)?=\s*async\b`)
 
-	svelteServerFile = relazy.New(`^\+server\.(?:ts|js)$`)
-	sveltePageFile   = relazy.New(`^\+page\.(?:ts|js)$`)
+	svelteServerFile    = relazy.New(`^\+server\.(?:ts|js)$`)
+	sveltePageFile      = relazy.New(`^\+page(?:\.server)?\.(?:ts|js)$`)
+	sveltePageComponent = relazy.New(`^\+page\.svelte$`)
+	svelteLoadExport    = relazy.New(`^export\s+(?:async\s+)?(?:function\s+load\b|const\s+load\b)`)
 
 	nuxtFile    = relazy.New(`^(.*?)(?:\.(get|post|put|patch|delete))?\.(?:ts|js|mjs)$`)
 	nuxtDefault = relazy.New(`^export\s+default\b`)
@@ -38,13 +40,15 @@ func extractFSConv(path string, lines []string) []Route {
 	var out []Route
 
 	// Next.js page and server actions.
-	if app := lastIndexOf(dirs, "app"); app >= 0 {
-		if nextPageFile.MatchString(base) {
-			if i := firstLineMatching(lines, nextDefault); i >= 0 {
-				out = append(out, Route{Method: "GET", Path: nextURL(dirs[app+1:]), Handler: "default",
-					Framework: FrameworkNext, Line: i + 1, Confidence: model.ConfidenceHigh})
-			}
+	if app := nextAppRoot(dirs); app >= 0 && nextPageFile.MatchString(base) {
+		// A page is a page of the application, shown by the router; the
+		// whole-run pass attaches the layouts that wrap it.
+		if i := firstLineMatching(lines, nextDefault); i >= 0 {
+			out = append(out, Route{Method: UIRouteMethod, Path: nextURL(dirs[app+1:]), Handler: nextDefaultName(lines[i]),
+				Framework: FrameworkNext, Line: i + 1, Confidence: model.ConfidenceHigh})
 		}
+	}
+	if app := lastIndexOf(dirs, "app"); app >= 0 {
 		if remixFile.MatchString(base) {
 			if app+1 < len(dirs) && dirs[app+1] == "routes" {
 				out = append(out, extractRemix(dirs[app+2:], base, lines)...)
@@ -86,7 +90,14 @@ func extractFSConv(path string, lines []string) []Route {
 					Framework: FrameworkSvelteKit, Line: i + 1, Confidence: model.ConfidenceHigh})
 			}
 		case sveltePageFile.MatchString(base):
-			out = append(out, Route{Method: "GET", Path: svelteURL(dirs[rt+1:]), Handler: "load",
+			// +page.js / +page.server.js load the page's data; the page is
+			// the same URL, so it is reported under the same route.
+			line := max(firstLineMatching(lines, svelteLoadExport), 0)
+			out = append(out, Route{Method: UIRouteMethod, Path: svelteURL(dirs[rt+1:]), Handler: "load",
+				Framework: FrameworkSvelteKit, Line: line + 1, Confidence: model.ConfidenceHigh})
+		case sveltePageComponent.MatchString(base):
+			out = append(out, Route{Method: UIRouteMethod, Path: svelteURL(dirs[rt+1:]),
+				Handler:   UIImportPrefix + stripScriptExt(strings.Join(segs, "/")),
 				Framework: FrameworkSvelteKit, Line: 1, Confidence: model.ConfidenceHigh})
 		}
 	}
@@ -108,6 +119,17 @@ func extractFSConv(path string, lines []string) []Route {
 		}
 	}
 	return out
+}
+
+// nextDefaultName is the name of a page's default export, or "default" when
+// the export is anonymous.
+func nextDefaultName(line string) string {
+	if m := nextDefault.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
+		if n := m[1] + m[2]; n != "" {
+			return n
+		}
+	}
+	return "default"
 }
 
 func firstLineMatching(lines []string, re *relazy.Regexp) int {

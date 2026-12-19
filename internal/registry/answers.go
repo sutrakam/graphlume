@@ -110,6 +110,20 @@ func (r *Registry) SymbolCandidatesByFQN(ctx context.Context, runID int64, fqn s
 	return r.symbolCandidates(ctx, runID, "s.fqn", fqn, "", limit)
 }
 
+// FileSymbolCandidates is the top-level node of each file named name, by its
+// whole path or its last segments (`generate-client.sh`,
+// `scripts/generate-client.sh`): what a CI step, a Dockerfile command or a
+// file's own top-level code is recorded against. A file has one only when an
+// edge starts or ends at it.
+func (r *Registry) FileSymbolCandidates(ctx context.Context, runID int64, name string, limit int) ([]SymbolCandidate, int, error) {
+	name = strings.TrimPrefix(strings.TrimSpace(name), "./")
+	if name == "" {
+		return nil, 0, nil
+	}
+	where := `s.index_run_id = ? AND s.kind = 'file' AND (f.path = ? OR substr(f.path, -length(?) - 1) = '/' || ?)`
+	return r.symbolCandidatesWhere(ctx, name, where, []any{runID, name, name, name}, limit)
+}
+
 func (r *Registry) symbolCandidates(ctx context.Context, runID int64, column, value, pathPart string, limit int) ([]SymbolCandidate, int, error) {
 	where := `s.index_run_id = ? AND s.kind <> 'file' AND ` + column + ` = ?`
 	args := []any{runID, value}

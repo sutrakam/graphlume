@@ -521,6 +521,9 @@ func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, op
 	if opts.OnHandlers != nil {
 		opts.OnHandlers(handlers)
 	}
+	if _, err := BindUIRoutes(ctx, reg, runID); err != nil {
+		return fmt.Errorf("bind ui routes: %w", err)
+	}
 
 	// FastAPI dependencies have no call site: the routes and functions they
 	// run for are linked here, where a router's dependencies can be seen from
@@ -577,6 +580,35 @@ func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, op
 	}
 	if opts.OnInfraUnits != nil {
 		opts.OnInfraUnits(unitsBound)
+	}
+	// The deploy chain (compose service -> Dockerfile stage -> entry file, CI
+	// job -> script) is cross-file for the same reason, and reads the
+	// manifests the run indexed.
+	if _, err := bindDeployChain(ctx, reg, runID); err != nil {
+		return fmt.Errorf("bind deploy chain: %w", err)
+	}
+	// Angular templates call their component's members and render other
+	// components by selector, from a file the class's parser never read.
+	if _, err := bindAngularTemplates(ctx, reg, runID); err != nil {
+		return fmt.Errorf("bind angular templates: %w", err)
+	}
+	// A Vue component registered globally (app.component) is rendered by
+	// templates that never import it.
+	if _, err := bindVueGlobalComponents(ctx, reg, runID); err != nil {
+		return fmt.Errorf("bind vue global components: %w", err)
+	}
+	// A GraphQL schema field is implemented by the resolver of its
+	// Type.field.
+	if _, err := bindGraphQLFields(ctx, reg, runID); err != nil {
+		return fmt.Errorf("bind graphql fields: %w", err)
+	}
+	// An RTK Query hook runs the endpoint it is named after.
+	if _, err := bindRTKHooks(ctx, reg, runID); err != nil {
+		return fmt.Errorf("bind rtk hooks: %w", err)
+	}
+	// An AndroidManifest instantiates the classes it declares.
+	if _, err := bindAndroidManifests(ctx, reg, runID); err != nil {
+		return fmt.Errorf("bind android manifests: %w", err)
 	}
 
 	merged, err := reg.UnifyEventSymbols(ctx, runID)
