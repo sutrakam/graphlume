@@ -20,7 +20,8 @@ type FileText struct {
 // Found through the full-text index, so the cost follows the number of such
 // files (a handful) rather than the size of the repository. The tokenizer
 // splits on '_', so the phrase "include router" is include_router; a file that
-// merely says the words is filtered out by the caller's own parse.
+// merely says the words is filtered out by the caller's own parse. A
+// sub-application mount (app.mount) is looked for in files that name FastAPI.
 func (r *Registry) PythonMountFiles(ctx context.Context, runID int64) ([]FileText, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len)
@@ -31,7 +32,7 @@ func (r *Registry) PythonMountFiles(ctx context.Context, runID int64) ([]FileTex
 		 WHERE files_fts MATCH ?
 		   AND f.index_run_id = ?
 		 ORDER BY f.path`,
-		`content : "include router" OR content : "register blueprint" OR (content : "urlpatterns" AND content : "include")`, runID)
+		`content : "include router" OR content : "register blueprint" OR (content : "urlpatterns" AND content : "include") OR (content : "mount" AND content : "FastAPI")`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: python mount files: %w", err)
 	}

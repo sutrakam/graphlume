@@ -1,0 +1,12 @@
+ANY /articles/{article_slug}/comments/{comment_pk} -> CommentsDestroyAPIView [medium] conduit/apps/articles/urls.py:19
+ANY /articles/{article_slug}/favorite -> ArticlesFavoriteAPIView [medium] conduit/apps/articles/urls.py:16
+ANY /tags -> TagListAPIView [medium] conduit/apps/articles/urls.py:22
+ANY /user -> UserRetrieveUpdateAPIView [medium] conduit/apps/authentication/urls.py:8
+ANY /users -> RegistrationAPIView [medium] conduit/apps/authentication/urls.py:9
+ANY /users/login -> LoginAPIView [medium] conduit/apps/authentication/urls.py:10
+# absent
+ANY /users/logout
+ANY /^users/login/?$
+DELETE /articles/{pk}
+PATCH /articles/{pk}
+GET /articles/{pk}

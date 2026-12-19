@@ -71,9 +71,10 @@ type PyImport struct {
 }
 
 var (
-	pyMountStart = relazy.New(`\b(\w+)\.(?:include_router|register_blueprint)\s*\(`)
+	pyAppMountStart = relazy.New(`^\w+\.mount\s*\(`)
+	pyMountStart    = relazy.New(`\b(\w+)\.(?:include_router|register_blueprint)\s*\(`)
 	// path("api/", include("app.urls")): Django's mount, by dotted module.
-	pyDjangoInclude = relazy.New(`^(?:re_)?path\s*\(\s*r?["']([^"']*)["']\s*,\s*include\s*\(\s*["']([\w.]+)["']`)
+	pyDjangoInclude = relazy.New(`^((?:re_)?path|url)\s*\(\s*r?["']([^"']*)["']\s*,\s*include\s*\(\s*["']([\w.]+)["']`)
 	pyMountChild    = relazy.New(`(?:include_router|register_blueprint)\s*\(\s*(?:router\s*=\s*|blueprint\s*=\s*)?([A-Za-z_][\w.]*)`)
 	pyMountPrefix   = relazy.New(`\b(?:url_)?prefix\s*=\s*(?:"([^"]*)"|'([^']*)')`)
 	pyFromImport    = relazy.New(`^from\s+(\.*[\w.]*)\s+import\s+(.+)$`)
@@ -117,12 +118,19 @@ func pythonRoutersOf(lines []string) (out PyRouters) {
 		}
 		if m := pyDjangoInclude.FindStringSubmatch(t); m != nil {
 			out.Mounts = append(out.Mounts, PyMount{
-				Parent: DjangoURLPatterns, Module: m[2], Prefix: strings.TrimPrefix(m[1], "^"), Line: i + 1,
+				Parent: DjangoURLPatterns, Module: m[3], Prefix: djangoRoutePath(m[2], m[1] != "path"), Line: i + 1,
 			})
 			continue
 		}
-		if djangoPath.MatchString(t) || drfRegister.MatchString(t) {
+		if djangoCallStart.MatchString(t) || drfRegister.MatchString(t) {
 			out.Receivers[i+1] = DjangoURLPatterns
+			continue
+		}
+		if pyAppMountStart.MatchString(t) {
+			call, _ := readBalancedParen(lines, i, 10)
+			if am := pyAppMount.FindStringSubmatch(call); am != nil {
+				out.Mounts = append(out.Mounts, PyMount{Parent: am[1], Child: am[3], Prefix: am[2], Line: i + 1})
+			}
 			continue
 		}
 		m := pyMountStart.FindStringSubmatch(t)

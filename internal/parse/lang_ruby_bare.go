@@ -52,6 +52,7 @@ func rubyBareCalls(root *ts.Node, lang *ts.Language, src []byte, tags []ts.Tag) 
 		}
 	}
 	w.find(root)
+	w.sinatraRoutes(root)
 	if len(w.out) == 0 {
 		return tags
 	}

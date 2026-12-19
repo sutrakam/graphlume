@@ -852,11 +852,12 @@ var (
 	pyDecoratorStart  = relazy.New(`^@\s*([\w.]+)\.\s*(get|post|put|patch|delete|route|api_route)\s*\(`)
 	pyRouterDecl      = relazy.New(`\b(\w+)\s*=\s*(?:fastapi\.)?APIRouter\([^)]*\bprefix\s*=\s*['"]([^'"]*)['"]`)
 	pyBlueprintDecl   = relazy.New(`\b(\w+)\s*=\s*(?:flask\.)?Blueprint\([^)]*\burl_prefix\s*=\s*['"]([^'"]*)['"]`)
-	pyRouterCallStart = relazy.New(`\b(?:APIRouter|Blueprint|include_router|register_blueprint)\s*\(`)
+	pyRouterCallStart = relazy.New(`\b(?:APIRouter|Blueprint|include_router|register_blueprint|mount)\s*\(`)
 	pyIncludeRouter   = relazy.New(`\b(\w+)\.(?:include_router|register_blueprint)\(\s*(\w+)[^)]*\b(?:url_)?prefix\s*=\s*['"]([^'"]*)['"]`)
-	pyMethodsArg      = relazy.New(`methods\s*=\s*\[([^\]]*)\]`)
-	pyFuncDecl        = relazy.New(`^\s*(?:async\s+)?def\s+(\w+)\s*\(`)
-	pyDepends         = relazy.New(`Depends\(\s*([\w.]+)\s*\)`)
+	// methods= takes any iterable: a list, a tuple (`('POST',)`) or a set.
+	pyMethodsArg = relazy.New(`methods\s*=\s*(?:\[([^\]]*)\]|\(([^)]*)\)|\{([^}]*)\})`)
+	pyFuncDecl   = relazy.New(`^\s*(?:async\s+)?def\s+(\w+)\s*\(`)
+	pyDepends    = relazy.New(`Depends\(\s*([\w.]+)\s*\)`)
 	// Python spells a string with either quote, and Flask code commonly uses
 	// single ones: @app.route('/x') was read as having no path at all.
 	pyQuoted = relazy.New(`"([^"]*)"|'([^']*)'`)
@@ -877,6 +878,12 @@ func pyFirstQuoted(s string) (string, bool) {
 // pyRouterPrefixes is the prefix every router variable in one file carries:
 // its own APIRouter(prefix=) or Blueprint(url_prefix=), and the prefix of any
 // include_router or register_blueprint in the same file that mounts it.
+// pyAppMount is `app.mount("/p", child)` with the child a variable: a
+// StaticFiles(...) or other application built in place is not a router of
+// this file, and a path that does not start with "/" (a requests session's
+// `mount("https://", adapter)`) is not a route prefix.
+var pyAppMount = relazy.New(`^(\w+)\.mount\s*\(\s*(?:path\s*=\s*)?["'](/[^"']*)["']\s*,\s*(?:app\s*=\s*)?([A-Za-z_][\w.]*)\s*[,)]`)
+
 func pyRouterPrefixes(lines []string) map[string]string {
 	routerPrefixes := make(map[string]string)
 	for i, l := range lines {
@@ -898,8 +905,24 @@ func pyRouterPrefixes(lines []string) map[string]string {
 			pfx := im[3]
 			routerPrefixes[child] = joinRoutePath(joinRoutePath(routerPrefixes[parent], pfx), routerPrefixes[child])
 		}
+		if im := pyAppMount.FindStringSubmatch(t); im != nil {
+			// app.mount("/subapi", subapi): a FastAPI or Starlette
+			// sub-application serves its routes below the path.
+			parent, pfx, child := im[1], im[2], im[3]
+			routerPrefixes[child] = joinRoutePath(joinRoutePath(routerPrefixes[parent], pfx), routerPrefixes[child])
+		}
 	}
 	return routerPrefixes
+}
+
+// pyMethodsList returns the items of a methods= argument, whichever kind of
+// iterable spells it.
+func pyMethodsList(s string) (string, bool) {
+	mm := pyMethodsArg.FindStringSubmatch(s)
+	if mm == nil {
+		return "", false
+	}
+	return mm[1] + mm[2] + mm[3], true
 }
 
 func extractPython(lines []string) []Route {
@@ -1059,8 +1082,8 @@ func pyScanRoutes(code []string, from, to int, names, routerPrefixes map[string]
 				framework = FrameworkFlask
 			}
 			verb = "GET"
-			if mm := pyMethodsArg.FindStringSubmatch(fullDec); mm != nil {
-				for _, v := range strings.Split(mm[1], ",") {
+			if list, ok := pyMethodsList(fullDec); ok {
+				for _, v := range strings.Split(list, ",") {
 					v = strings.ToUpper(strings.Trim(strings.TrimSpace(v), `"'`))
 					if httpMethods[v] {
 						out = append(out, Route{
@@ -1128,9 +1151,9 @@ func pyAddAPIRouteAt(code []string, i int, receiver string, names, routerPrefixe
 		confidence = model.ConfidenceMedium
 	}
 	methods := []string{"GET"}
-	if mm := pyMethodsArg.FindStringSubmatch(call); mm != nil {
+	if list, ok := pyMethodsList(call); ok {
 		methods = nil
-		for _, v := range splitTopLevelArgs(mm[1] + ")") {
+		for _, v := range splitTopLevelArgs(list + ")") {
 			// methods=[method] in a loop over (method, path, handler) rows.
 			if s, dyn, ok := pyStringExpr(v, names); ok && !dyn {
 				v = s
@@ -1199,7 +1222,10 @@ var (
 	// urlconf itself (csrf_exempt, login_required, cache_page(60)(...)), so the
 	// second group must capture through any nesting of call-wrappers rather
 	// than stopping at the first identifier.
-	djangoPath = relazy.New(`^(?:re_)?path\s*\(\s*r?["']([^"']*)["']\s*,\s*((?:\w+(?:\([^()]*\))?\s*\(\s*)*[\w.]+)`)
+	// url(r"^users/?$", views.f) is the regex spelling every Django before
+	// 2.0 used (django.conf.urls.url), and re_path's ancestor.
+	djangoCallStart = relazy.New(`^(?:(?:re_)?path|url)\s*\(`)
+	djangoPath      = relazy.New(`^((?:re_)?path|url)\s*\(\s*r?["']([^"']*)["']\s*,\s*((?:\w+(?:\([^()]*\))?\s*\(\s*)*[\w.]+)`)
 	// djangoInner picks out the innermost dotted name at the end of a
 	// (possibly decorator-wrapped) second argument, e.g. "views.f" out of
 	// "csrf_exempt(views.f" or "cache_page(60)(views.f".
@@ -1209,6 +1235,10 @@ var (
 // isDjangoURLConf: Django registers routes in a module conventionally named
 // urls.py. `path` is also pathlib's constructor and an ordinary word, so the
 // extractor runs only where Django itself looks.
+// IsDjangoURLConf reports whether a file is a Django urlconf: urls.py, or a
+// module named *_urls.py.
+func IsDjangoURLConf(p string) bool { return isDjangoURLConf(p) }
+
 func isDjangoURLConf(p string) bool {
 	base := p
 	if i := strings.LastIndexAny(p, `/\`); i >= 0 {
@@ -1237,17 +1267,21 @@ func extractDjango(lines []string) []Route {
 		if strings.HasPrefix(trimmed, "#") {
 			continue
 		}
+		if djangoCallStart.MatchString(trimmed) {
+			// An entry written over several lines, the view on the next.
+			trimmed, _ = readBalancedParen(lines, i, 10)
+		}
 		m := djangoPath.FindStringSubmatch(trimmed)
-		if m == nil || strings.HasPrefix(m[2], "include") || strings.HasSuffix(m[2], ".urls") {
+		if m == nil || strings.HasPrefix(m[3], "include") || strings.HasSuffix(m[3], ".urls") {
 			continue
 		}
-		p := strings.TrimSuffix(strings.TrimPrefix(m[1], "^"), "$")
+		p := djangoRoutePath(m[2], m[1] != "path")
 		// Unwrap call-wrapping decorators before naming the handler: the
 		// innermost dotted name is the view, and the wrapper around it
 		// (csrf_exempt, login_required, cache_page(60)) is not the endpoint's
 		// handler — naming it would be exactly the invented-handler failure
 		// this package's own rule for handlerAfter refuses to commit.
-		inner := m[2]
+		inner := m[3]
 		if im := djangoInner.FindStringSubmatch(inner); im != nil {
 			inner = im[1]
 		}
@@ -1262,6 +1296,22 @@ func extractDjango(lines []string) []Route {
 		})
 	}
 	return out
+}
+
+// djangoNamedGroup is a regex route's named parameter, (?P<slug>[-\w]+).
+var djangoNamedGroup = relazy.New(`\(\?P<(\w+)>(?:[^()]|\([^()]*\))*\)`)
+
+// djangoRoutePath reads the path of a urlconf entry. A regex route (url(),
+// re_path()) is anchored (^, $), may end in an optional slash (/?), and names
+// its parameters with (?P<name>...): the URL is users/login, and
+// profiles/{username}.
+func djangoRoutePath(p string, regex bool) string {
+	p = strings.TrimSuffix(strings.TrimPrefix(p, "^"), "$")
+	if regex {
+		p = strings.TrimSuffix(p, "/?")
+		p = djangoNamedGroup.ReplaceAllString(p, "{$1}")
+	}
+	return p
 }
 
 // ---------------------------------------------------------------- Express

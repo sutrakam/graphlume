@@ -275,9 +275,6 @@ const Shared = "15"
 // `std.` path, types the calls made on it, and a decl literal (`= try
 // .initCapacity(...)`) is a call on the declared type (parse/shape.go
 // declareZig).
-// caddy 1, disassembly 1, jq 1, nim 1: these four grammars are no longer part
-// of GraphLume (internal/grammarset), so a file an earlier build recorded
-// under one of them is read again once and keeps no rows from that grammar.
 //
 // python 5: a call written in a decorator, in a parameter's default value or
 // annotation, or in a return annotation is flagged as part of the definition's
@@ -341,13 +338,27 @@ const Shared = "15"
 // zig 1: a struct, enum, union or opaque type declared in a function body is a
 // class with its members (parse/lang_zig.go).
 // dart 4: a mixin's members are qualified by it (parse/shape.go).
-// caddy 1, disassembly 1, jq 1, nim 1: these four grammars are no longer part
-// of GraphLume (internal/grammarset), so a file an earlier build recorded
-// under one of them is read again once and keeps no rows from that grammar.
 //
 // elixir 4: a clause head with a default argument records the range of counts
 // it takes (parse/lang_elixir_arity.go elixirParamRange) instead of none.
-var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 5, "python": 5, "typescript": 9, "c_sharp": 8, "tsx": 8,
+//
+// ruby 4, php 4, python 5: routes read from the syntax tree and the URL the
+// application serves. A Sinatra route block is a function symbol and its bare
+// helper names are calls (parse/lang_ruby_sinatra.go); Rails routes files are
+// interpreted (scope, singular resources, param:, devise_for); Laravel
+// Route::resource reads its controller and options array, Symfony parameters
+// drop their entity mapping; Django url() entries are routes, Flask methods=
+// takes a tuple or a set, FastAPI app.mount prefixes a sub-application
+// (analyze/api).
+//
+// python 6: a DRF viewset whose class is in another file than its urlconf
+// yields no routes from the urlconf alone (MountPythonRouters derives them
+// from the class), and class bases written over several lines are read.
+//
+// caddy 1, disassembly 1, jq 1, nim 1: these four grammars are no longer part
+// of GraphLume (internal/grammarset), so a file an earlier build recorded
+// under one of them is read again once and keeps no rows from that grammar.
+var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 5, "python": 6, "typescript": 9, "c_sharp": 8, "tsx": 8,
 	"javascript": 6, "rust": 4, "cpp": 7, "cuda": 2, "hlsl": 2, "php": 4, "scala": 4, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
 	"kotlin": 6, "c": 6, "lua": 2, "dart": 4, "elixir": 4, "haskell": 5, "objc": 8, "bash": 2, "zig": 1, "julia": 1, "swift": 2,
 	"vue": 1, "svelte": 1, "astro": 1, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "matlab": 1, "ocaml": 1,
