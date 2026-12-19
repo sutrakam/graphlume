@@ -66,16 +66,26 @@ const insertFileCallerSQL = `
 // same line), and one running maximum answers every reference: work
 // proportional to the rows, not to references times symbols. The result is
 // the one the SQL gave; see TestEnsureFileCallersMatchesTheQuery.
+//
+// A route's endpoint is not a definition and holds no line: a call on its
+// line, outside every definition, is the file's own (registry.CallerAt).
+//
+// A call written in a definition's header (model.HeaderPart) is made by the
+// scope around the definition, which is the file's own code when the
+// definition is at the top level, although a definition's lines hold it (a
+// default value) or an analyser's symbol stands on its line (the endpoint of
+// a route decorator). A file with one gets a caller without asking which;
+// PruneFileCallers removes the caller no edge came to start at.
 func (r *Registry) EnsureFileCallers(ctx context.Context, runID int64) (int, error) {
 	pending := `symbol_references WHERE index_run_id = ? AND resolution = 'pending' AND start_line > 0`
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT file_id, start_line, 0 AS ref, MAX(end_line, start_line)
 		  FROM symbols
-		 WHERE index_run_id = ? AND kind <> 'file'
+		 WHERE index_run_id = ? AND kind NOT IN ('file', 'endpoint')
 		   AND file_id IN (SELECT file_id FROM `+pending+`)
 		UNION
-		SELECT file_id, start_line, 1, 0 FROM `+pending+`
-		ORDER BY 1, 2, 3`, runID, runID, runID)
+		SELECT file_id, start_line, CASE WHEN flags & ? <> 0 THEN 2 ELSE 1 END, 0 FROM `+pending+`
+		ORDER BY 1, 2, 3`, runID, runID, model.ReferenceFlagDecorator|model.ReferenceFlagSignature, runID)
 	if err != nil {
 		return 0, fmt.Errorf("registry: create file callers: %w", err)
 	}
@@ -95,7 +105,7 @@ func (r *Registry) EnsureFileCallers(ctx context.Context, runID int64) (int, err
 		case flagged:
 		case isRef == 0:
 			reach = max(reach, end)
-		case reach < line:
+		case reach < line || isRef == 2:
 			flagged = true
 			need = append(need, f)
 		}

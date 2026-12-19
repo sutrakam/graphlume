@@ -566,7 +566,55 @@ const (
 	// ReferenceFlagReceiverGeneric marks a call on a receiver written with
 	// type arguments: C#'s `Policy<int>.Handle()`. Read for C#.
 	ReferenceFlagReceiverGeneric = 2
+	// ReferenceFlagDecorator and ReferenceFlagSignature mark a call written in
+	// a definition's header: HeaderDecorator and HeaderSignature. Read for
+	// Python. At most one of the two is set.
+	ReferenceFlagDecorator = 4
+	ReferenceFlagSignature = 8
 )
+
+// HeaderPart says which part of a definition's header a call is written in,
+// in a language that runs the header where the definition is written and not
+// as part of what it defines. Python evaluates a decorator expression, a
+// parameter's default value and an annotation when the `def` statement runs:
+// in the function, class body or module that holds the statement. The caller
+// of a call written there is that scope, not the function being defined.
+type HeaderPart uint8
+
+const (
+	// HeaderNone is every other reference, and every language with no such
+	// rule.
+	HeaderNone HeaderPart = iota
+	// HeaderDecorator is a call in a decorator above a `def` or a `class`:
+	// outside the definition's own span.
+	HeaderDecorator
+	// HeaderSignature is a call in a parameter's default value or annotation,
+	// or in the return annotation: inside the definition's span, before its
+	// body.
+	HeaderSignature
+)
+
+// HeaderPartOfFlags reads the header part from symbol_references.flags.
+func HeaderPartOfFlags(flags int) HeaderPart {
+	switch {
+	case flags&ReferenceFlagDecorator != 0:
+		return HeaderDecorator
+	case flags&ReferenceFlagSignature != 0:
+		return HeaderSignature
+	}
+	return HeaderNone
+}
+
+// Flags is the bit of symbol_references.flags that records p.
+func (p HeaderPart) Flags() int {
+	switch p {
+	case HeaderDecorator:
+		return ReferenceFlagDecorator
+	case HeaderSignature:
+		return ReferenceFlagSignature
+	}
+	return 0
+}
 
 // The bits of symbols.flags (migration 0001).
 const (

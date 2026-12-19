@@ -178,6 +178,13 @@ type pyFacts struct {
 	// `json.dumps()` were itself a call.
 	notCalls map[pySite]bool
 
+	// headers holds the calls written in a definition's header: in a
+	// decorator, or in a function's parameters or return annotation. Python
+	// runs those where the `def` or `class` statement is, not in what it
+	// defines, so the caller is the scope around the definition. A call absent
+	// from the map is in a body, a class's base list or the module.
+	headers map[pySite]model.HeaderPart
+
 	// members are the names imported from a module by `from M import N`.
 	members []Import
 }
@@ -233,6 +240,9 @@ type pyWalker struct {
 	// a subclass of it (pyscope_attrs.go).
 	moduleReturns map[string]string
 	classAttrsOf  map[string]map[string]string
+	// header is the part of a definition's header the walk is inside, or
+	// HeaderNone (pyFacts.headers).
+	header model.HeaderPart
 }
 
 // scopeAnalysis walks one language's syntax tree for its scope-dependent facts.
@@ -288,6 +298,7 @@ func analyzePython(lang *ts.Language, tree *ts.Tree, src []byte) (facts *pyFacts
 			producers: make(map[pySite]pySite, 16),
 			indirect:  make(map[pySite]bool, 8),
 			notCalls:  make(map[pySite]bool, 32),
+			headers:   make(map[pySite]model.HeaderPart, 8),
 			kinds:     make(map[pySite]string, 64),
 		},
 	}
@@ -346,6 +357,10 @@ func (w *pyWalker) visit(n *ts.Node, scope *pyScope, depth int) {
 			w.visit(kid, inner, depth+1)
 		}
 		return
+	case "decorator":
+		// `@app.get("/items")` runs when the definition below it is made, in
+		// this scope. A lambda among its arguments is still written here.
+		defer w.inHeader(model.HeaderDecorator)()
 	case "call":
 		w.recordCall(n, scope)
 	case "import_from_statement":
@@ -384,14 +399,33 @@ func (w *pyWalker) visitDefinition(n *ts.Node, scope *pyScope, depth int, kind p
 	}
 
 	// Everything that is not the body — base classes, decorators' arguments,
-	// default values, annotations — is evaluated in the ENCLOSING scope.
+	// default values, annotations — is evaluated in the ENCLOSING scope. A
+	// function's own are inside its span, so each call among them is marked;
+	// a class's base list is left with the class, as its body is.
+	leave := func() {}
+	if kind == pyFunction {
+		leave = w.inHeader(model.HeaderSignature)
+	}
 	for _, c := range n.Children() {
 		if c == nil || c == body {
 			continue
 		}
 		w.visit(c, scope, depth+1)
 	}
+	leave()
+	// The body is not a header, whatever the definition is written in (a
+	// lambda in a decorator's arguments cannot hold a `def`, but nothing
+	// here depends on that).
+	defer w.inHeader(model.HeaderNone)()
 	w.visit(body, inner, depth+1)
+}
+
+// inHeader marks the walk as inside part of a definition's header and
+// returns what restores the mark it replaced.
+func (w *pyWalker) inHeader(part model.HeaderPart) func() {
+	prev := w.header
+	w.header = part
+	return func() { w.header = prev }
 }
 
 // collectClassAttributes collects type-annotated or constructed attributes
@@ -669,7 +703,11 @@ func (w *pyWalker) recordCall(call *ts.Node, scope *pyScope) {
 	case "identifier":
 		// A bare call. `callback()` where callback is a parameter names no
 		// definition; `helper()` where helper is a nested def does.
-		if name := w.text(fn); w.isLocalValue(name, scope) {
+		name := w.text(fn)
+		if w.header != model.HeaderNone {
+			w.facts.headers[siteOf(call, name)] = w.header
+		}
+		if w.isLocalValue(name, scope) {
 			w.facts.indirect[siteOf(call, name)] = true
 		}
 		return
@@ -683,6 +721,9 @@ func (w *pyWalker) recordCall(call *ts.Node, scope *pyScope) {
 		return
 	}
 	site := siteOf(call, w.text(attr))
+	if w.header != model.HeaderNone {
+		w.facts.headers[site] = w.header
+	}
 
 	recv, kind := OpaqueReceiver, model.ReceiverExpr
 	switch w.typeOf(object) {

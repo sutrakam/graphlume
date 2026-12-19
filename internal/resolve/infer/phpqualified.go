@@ -200,7 +200,7 @@ func (r *Resolver) deferNamedAncestor(c call, hint string, stats *Stats) bool {
 		line:     c.ref.Line,
 		col:      c.ref.Col,
 	}
-	d.srcID, d.hasSrc = callerAt(c.fr, c.ref.Line, c.ref.Col)
+	d.srcID, d.hasSrc = callerOfRef(c.fr, c.ref)
 	r.park(d)
 	stats.Deferred++
 	return true

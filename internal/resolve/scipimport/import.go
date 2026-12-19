@@ -32,6 +32,7 @@ package scipimport
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -83,6 +84,21 @@ type ImportResult struct {
 	// their source was found by mapping, not named by the compiler
 	// (provenOnlyIfDirect), whatever engine.edge_correctness says.
 	Mapped int
+	// Narrowed counts edges whose source the compiler placed in a definition
+	// and the index places in a definition written inside that one (a nested
+	// function, an arrow bound to a name, a method of a local class): the
+	// source is the inner one, as the resolver reads the same line.
+	Narrowed int
+	// HeaderCalls counts calls written in a definition's header (a Python
+	// decorator, default value or annotation) whose source became the scope
+	// the definition is written in (registry.HeaderScope).
+	HeaderCalls int
+	// Repositioned counts edges whose source the compiler's symbol joined to
+	// a definition whose lines do not hold the use, replaced by the
+	// definition that holds it. Twins counts targets replaced by the
+	// same-named definition written in the scope of the use.
+	Repositioned int
+	Twins        int
 	// MatchedByName counts edges stored as high rather than exact because a
 	// source or target definition matched no indexed symbol on its line and
 	// was joined by its name, unique in the file (provenOnlyIfDirect).
@@ -165,6 +181,14 @@ func (r ImportResult) Summary() string {
 		fmt.Fprintf(&b, "         %d relation(s) the compiler placed outside any definition the "+
 			"index holds were attached to the enclosing definition or to the file's top level\n",
 			r.Reattributed)
+	}
+	if r.Narrowed > 0 {
+		fmt.Fprintf(&b, "         %d relation(s) start from a definition written inside the one "+
+			"the compiler named (a nested function, a method of a local class)\n", r.Narrowed)
+	}
+	if r.HeaderCalls > 0 {
+		fmt.Fprintf(&b, "         %d call(s) in a decorator, a default value or an annotation "+
+			"start from the scope the definition is written in\n", r.HeaderCalls)
 	}
 	if r.MatchedByName > 0 {
 		fmt.Fprintf(&b, "         %d edge(s) stored as high, not exact: a definition at one end "+
@@ -572,7 +596,10 @@ type tables struct {
 	// not an indexed definition: the file it is in, and where each indexed
 	// definition of that file starts and ends.
 	fileIDs map[string]int64
-	spans   map[string][]defSpan
+	spans   map[string][]registry.EnclosingSymbol
+	// headers are the calls the parser recorded in a definition's header, by
+	// file and line (headerCall).
+	headers map[string]map[int][]headerCall
 	known   []string
 	table   *symbolTable
 	calls   *scip.CallSiteSet
@@ -581,32 +608,48 @@ type tables struct {
 	symbols int
 }
 
-// defSpan is one indexed definition's extent, for finding what encloses a line.
-type defSpan struct {
-	id         int64
-	start, end int
+// headerCall is one call the parser recorded in a definition's header: where
+// its callee expression starts, the name called, and which part of the header.
+type headerCall struct {
+	col  int
+	name string
+	part model.HeaderPart
 }
 
-// enclosingDef finds the innermost indexed definition of path whose span holds
-// line, the way the resolver does (infer.enclosing): spans are ordered by start
-// line then by end line descending, so the last match is the innermost, and a
-// span of no recorded end covers only its own line.
-func (t *tables) enclosingDef(path string, line int) (int64, bool) {
-	var best int64
-	var found bool
-	for _, s := range t.spans[path] {
-		if s.start > line {
-			break
-		}
-		end := s.end
-		if end == 0 {
-			end = s.start
-		}
-		if line <= end {
-			best, found = s.id, true
+// enclosingDef finds the innermost indexed definition of path that holds the
+// position, as the resolver does and by the same rule (registry.EnclosingAt
+// over the file's symbols in registry.FileSymbols order), so the two agree on
+// the caller of a line.
+func (t *tables) enclosingDef(path string, line, col int) (int64, bool) {
+	return registry.EnclosingAt(t.spans[path], line, col)
+}
+
+// headerPart says whether the call of name the compiler resolved at the
+// position is one the parser recorded in a definition's header. The parser's
+// column is where the callee expression starts, at or before the name the
+// compiler resolved (`fastapi.Depends` starts at `fastapi`), so of the calls
+// of that name on the line the nearest one at or before the position answers;
+// calls of the name that are not in a header are among them, and answer none.
+func (t *tables) headerPart(path string, line, col int, name string) model.HeaderPart {
+	in := t.headers[path][line]
+	if len(in) == 0 || t.calls == nil {
+		return model.HeaderNone
+	}
+	at, found := -1, false
+	for _, c := range t.calls.CallColumns(path, line, name) {
+		if c <= col && c >= at {
+			at, found = c, true
 		}
 	}
-	return best, found
+	if !found {
+		return model.HeaderNone
+	}
+	for _, h := range in {
+		if h.col == at && h.name == name {
+			return h.part
+		}
+	}
+	return model.HeaderNone
 }
 
 // SharedTables lets the importers of one run read the repository's tables once.
@@ -644,7 +687,7 @@ func (imp *Importer) loadTables(ctx context.Context, mode runMode) (*tables, err
 		return nil, fmt.Errorf(mode.label+": read indexed symbols: %w", err)
 	}
 	tb := &tables{known: known, table: newSymbolTable(syms, pathOf), symbols: len(syms),
-		fileIDs: make(map[string]int64, len(files)), spans: make(map[string][]defSpan, len(files))}
+		fileIDs: make(map[string]int64, len(files)), spans: make(map[string][]registry.EnclosingSymbol, len(files))}
 	for _, f := range files {
 		tb.fileIDs[f.Path] = f.ID
 	}
@@ -653,16 +696,13 @@ func (imp *Importer) loadTables(ctx context.Context, mode runMode) (*tables, err
 			continue
 		}
 		path := pathOf[syms[i].FileID]
-		tb.spans[path] = append(tb.spans[path], defSpan{
-			id: syms[i].ID, start: syms[i].Range.Start.Line, end: syms[i].Range.End.Line})
+		tb.spans[path] = append(tb.spans[path], registry.EnclosingSymbol{
+			ID: syms[i].ID, Name: syms[i].Name, FQN: syms[i].FQN, Kind: string(syms[i].Kind),
+			StartLine: syms[i].Range.Start.Line, StartCol: syms[i].Range.Start.Col,
+			EndLine: syms[i].Range.End.Line, EndCol: syms[i].Range.End.Col})
 	}
 	for _, sp := range tb.spans {
-		sort.SliceStable(sp, func(i, j int) bool {
-			if sp[i].start != sp[j].start {
-				return sp[i].start < sp[j].start
-			}
-			return sp[i].end > sp[j].end
-		})
+		registry.SortEnclosing(sp)
 	}
 
 	// The parser's half of the CALLS join, read once for the whole import.
@@ -676,6 +716,17 @@ func (imp *Importer) loadTables(ctx context.Context, mode runMode) (*tables, err
 		tb.calls = scip.NewCallSiteSet(len(sites))
 		for _, cs := range sites {
 			tb.calls.AddAt(cs.Path, cs.Line, cs.Col, cs.Name, cs.Receiver)
+			if cs.Header == model.HeaderNone {
+				continue
+			}
+			if tb.headers == nil {
+				tb.headers = map[string]map[int][]headerCall{}
+			}
+			if tb.headers[cs.Path] == nil {
+				tb.headers[cs.Path] = map[int][]headerCall{}
+			}
+			tb.headers[cs.Path][cs.Line] = append(tb.headers[cs.Path][cs.Line],
+				headerCall{col: cs.Col, name: cs.Name, part: cs.Header})
 		}
 	}
 
@@ -860,6 +911,7 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 	}
 
 	// Pass 2: resolve relations against the completed table and write edges.
+	twins := shared.twins()
 	shared.settle(fqnToID)
 	var pending []model.Edge
 
@@ -981,7 +1033,7 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 					rest = append(rest, r)
 					continue
 				}
-				src, encl := tb.enclosingDef(f.Path, r.Evidence.Range.Start.Line)
+				src, encl := tb.enclosingDef(f.Path, r.Evidence.Range.Start.Line, r.Evidence.Range.Start.Col)
 				ok := encl
 				if !ok {
 					id, err := imp.fileCaller(ctx, tb, f.Path)
@@ -1028,6 +1080,11 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 			}
 			res.Promote.Add(ps)
 			scip.InstantiateTypes(edges, func(id int64) model.EntityKind { return kindOf[id] })
+			// After promotion, which decides what is a call, and before anything
+			// reads an edge's source.
+			if err := imp.placeSources(ctx, tb, f.Path, edges, twins, &res); err != nil {
+				return err
+			}
 		}
 		if restoreDst != nil {
 			// After promotion, which has to see the line's edges whole: keep the
@@ -1117,6 +1174,120 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 
 	sort.Strings(res.UnmatchedSymbols)
 	return res, nil
+}
+
+// placeSources settles which symbol each edge of one file starts from, where
+// the compiler's extents and the index's definitions divide the file
+// differently. It changes the source only; the target, the kind and the
+// confidence are what the import made them.
+//
+// NARROWING. A compiler index records an extent for the definitions it can
+// name from outside the file. scip-typescript gives none to a function
+// declared inside another, an arrow bound to a local `const`, or a method of a
+// class declared in a function, so a call written in one of those arrives
+// placed in the outer function. The index holds the inner definition, the
+// resolver attributes the same line to it, and the two edges for one call
+// (outer at exact, inner at high) used to sit side by side. The source becomes
+// the innermost indexed definition written inside the one the compiler named
+// (registry.NestedIn). The compiler's own placement is not contradicted: the
+// inner definition is inside it. An anonymous callback has no symbol and stays
+// with the definition around it.
+//
+// HEADERS. scip-python's extent of a function starts at its first decorator,
+// so `@app.get("/items")` and `= Depends(get_db)` arrive placed in the
+// function they are written on. Python runs both where the `def` statement
+// is. A call the parser recorded in a header starts from the scope the
+// definition is written in (registry.HeaderScope), or from the file's own
+// code. Only calls move: a type named in a signature is still the function's.
+//
+// Neither is a guess about what the compiler meant, which is what lowers a
+// mapped edge to high (provenOnlyIfDirect): the compiler proved which
+// definition is called at this position, placed the position in a definition
+// this index matched, and the parser read where in that definition it is
+// written. An edge that was exact stays exact; one already stored lower
+// stays lower.
+//
+// POSITION, NOT NAME. A compiler names two definitions of one file alike when
+// their qualified names are alike: two test functions `index`, each with a
+// nested `generate`; two `#[cfg]` twins `imp`. The import joins a symbol
+// string to one indexed definition, so every use placed in, or bound to,
+// either twin arrived at the last. A source whose lines do not hold the use
+// is replaced by the definition that does hold it, and a target that has
+// twins by the twin written in the scope the use is in (registry.TwinInScope).
+func (imp *Importer) placeSources(ctx context.Context, tb *tables, path string, edges []model.Edge, twins map[int64][]int64, res *ImportResult) error {
+	syms := tb.spans[path]
+	if len(syms) == 0 {
+		return nil
+	}
+	for i := range edges {
+		e := &edges[i]
+		if e.Kind == model.EdgeImports || e.Evidence.FilePath != path {
+			continue
+		}
+		line, col := e.Evidence.Range.Start.Line, e.Evidence.Range.Start.Col
+		if group := twins[e.DstID]; len(group) > 1 {
+			if dst, ok := registry.TwinInScope(syms, group, line, col); ok && dst != e.DstID {
+				e.DstID = dst
+				res.Twins++
+			}
+		}
+		if e.Kind == model.EdgeCalls || e.Kind == model.EdgeInstantiates {
+			if part := tb.headerPart(path, line, col, tb.nameOf[e.DstID]); part != model.HeaderNone {
+				src, ok := registry.HeaderScope(syms, line, col, part)
+				if !ok {
+					id, err := imp.fileCaller(ctx, tb, path)
+					if err != nil {
+						return err
+					}
+					src, ok = id, id != 0
+				}
+				if ok && src != e.SrcID {
+					e.SrcID = src
+					res.HeaderCalls++
+				}
+				continue
+			}
+		}
+		if inside, known := registry.HoldsLine(syms, e.SrcID, line); known && !inside {
+			// The compiler's symbol named a definition whose lines do not hold
+			// the use: one of two same-named definitions the compiler names
+			// alike, or an extent wider than the index's (a decorator above
+			// the definition). The position says who the source is.
+			src, ok := registry.CallerAt(syms, line, col)
+			if !ok {
+				id, err := imp.fileCaller(ctx, tb, path)
+				if err != nil {
+					return err
+				}
+				src, ok = id, id != 0
+			}
+			if ok && src != e.SrcID {
+				e.SrcID = src
+				res.Repositioned++
+			}
+			continue
+		}
+		if inner, ok := registry.NestedIn(syms, e.SrcID, line, col); ok {
+			e.SrcID = inner
+			res.Narrowed++
+			continue
+		}
+		if (e.Kind == model.EdgeCalls || e.Kind == model.EdgeInstantiates) && registry.IsStandIn(syms, e.SrcID) {
+			// The endpoint an analyser put on the line is not code that runs.
+			src, ok := registry.CallerAt(syms, line, col)
+			if !ok {
+				id, err := imp.fileCaller(ctx, tb, path)
+				if err != nil {
+					return err
+				}
+				src, ok = id, id != 0
+			}
+			if ok {
+				e.SrcID = src
+			}
+		}
+	}
+	return nil
 }
 
 // fileCaller returns the synthetic caller of a file, creating it on first use.
@@ -1349,6 +1520,32 @@ func (s *sharedSymbols) note(fqn string, id int64, path string, fqnToID map[stri
 		}
 	}
 	s.byFQN[fqn] = append(defs, sharedDef{id, path})
+}
+
+// twins are the definitions of ONE file the compiler names with one symbol
+// string, keyed by each of their ids. Read before settle, which drops them.
+func (s *sharedSymbols) twins() map[int64][]int64 {
+	var out map[int64][]int64
+	for _, defs := range s.byFQN {
+		byPath := map[string][]int64{}
+		for _, d := range defs {
+			if !slices.Contains(byPath[d.path], d.id) {
+				byPath[d.path] = append(byPath[d.path], d.id)
+			}
+		}
+		for _, ids := range byPath {
+			if len(ids) < 2 {
+				continue
+			}
+			if out == nil {
+				out = map[int64][]int64{}
+			}
+			for _, id := range ids {
+				out[id] = ids
+			}
+		}
+	}
+	return out
 }
 
 // settle drops the single-definition entries and, for a string with several

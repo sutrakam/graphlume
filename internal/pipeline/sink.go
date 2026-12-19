@@ -279,6 +279,7 @@ func (s *RegistrySink) writeFileRows(ctx context.Context, facts FileFacts) error
 			Reassigns:       ref.Reassigns,
 			Block:           ref.Block,
 			ReceiverGeneric: ref.ReceiverGeneric,
+			Header:          ref.Header,
 			TypeArgs:        ref.TypeArgs,
 		}); err != nil {
 			return fmt.Errorf("add reference %s in %s: %w", ref.Name, f.Path, err)

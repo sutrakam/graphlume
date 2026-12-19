@@ -54,6 +54,10 @@ type Reference struct {
 	// arguments (C# `Policy<int>.Handle()`). See parse.Reference.
 	ReceiverGeneric bool
 
+	// Header says the call is written in a definition's header, which runs in
+	// the scope the definition is written in. See model.HeaderPart.
+	Header model.HeaderPart
+
 	// TypeArgs is the canonical generic argument list written with the type
 	// this reference names; "" is unknown. See parse.Reference.TypeArgs and
 	// migration 0045.
@@ -68,7 +72,7 @@ func (r Reference) flags() int {
 	if r.ReceiverGeneric {
 		f |= model.ReferenceFlagReceiverGeneric
 	}
-	return f
+	return f | r.Header.Flags()
 }
 
 // Import is a dependency declared by a file.
@@ -496,6 +500,7 @@ func (r *Registry) refsForFile(ctx context.Context, fileID int64) ([]Reference, 
 		}
 		ref.Block = flags&model.ReferenceFlagBlock != 0
 		ref.ReceiverGeneric = flags&model.ReferenceFlagReceiverGeneric != 0
+		ref.Header = model.HeaderPartOfFlags(flags)
 		ref.ArgCount = model.Arity(argCount)
 		ref.Reassigns = reassigns == 1
 		out = append(out, ref)
@@ -1236,6 +1241,9 @@ type ParsedCallSite struct {
 	// `svc` AND a bare call named `svc` at the same column, and only the
 	// receiver column says which of the two is the callee.
 	Receiver string
+	// Header says the call is written in a definition's header, which runs
+	// in the scope the definition is written in (model.HeaderPart).
+	Header model.HeaderPart
 }
 
 // ParsedCallSites returns every distinct position in a run where the parser
@@ -1261,11 +1269,12 @@ type ParsedCallSite struct {
 // either extreme.
 func (r *Registry) ParsedCallSites(ctx context.Context, runID int64) ([]ParsedCallSite, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT DISTINCT f.path, sr.start_line, sr.start_col, sr.name, sr.receiver
+		SELECT DISTINCT f.path, sr.start_line, sr.start_col, sr.name, sr.receiver, sr.flags & ?
 		  FROM symbol_references sr
 		  JOIN files f ON f.id = sr.file_id
 		 WHERE sr.index_run_id = ? AND sr.kind LIKE '%call%' AND sr.start_line > 0
-		 ORDER BY f.path, sr.start_line, sr.start_col, sr.name, sr.receiver`, runID)
+		 ORDER BY f.path, sr.start_line, sr.start_col, sr.name, sr.receiver, 6`,
+		model.ReferenceFlagDecorator|model.ReferenceFlagSignature, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: parsed call sites for run %d: %w", runID, err)
 	}
@@ -1274,9 +1283,11 @@ func (r *Registry) ParsedCallSites(ctx context.Context, runID int64) ([]ParsedCa
 	var out []ParsedCallSite
 	for rows.Next() {
 		var cs ParsedCallSite
-		if err := rows.Scan(&cs.Path, &cs.Line, &cs.Col, &cs.Name, &cs.Receiver); err != nil {
+		var header int
+		if err := rows.Scan(&cs.Path, &cs.Line, &cs.Col, &cs.Name, &cs.Receiver, &header); err != nil {
 			return nil, fmt.Errorf("registry: parsed call sites for run %d: scan: %w", runID, err)
 		}
+		cs.Header = model.HeaderPartOfFlags(header)
 		out = append(out, cs)
 	}
 	return out, rows.Err()

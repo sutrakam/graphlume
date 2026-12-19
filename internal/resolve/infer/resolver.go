@@ -711,7 +711,7 @@ func (r *Resolver) ResolveFile(
 		// attributed to the file's synthetic caller, which `resolve` creates
 		// for exactly those files; a file without one yields no edge, and the
 		// resolution is still recorded.
-		src, ok := callerAt(fr, ref.Line, ref.Col)
+		src, ok := callerOfRef(fr, ref)
 		if kind := edgeKindFor(ref.Kind); kind == model.EdgeExtends || kind == model.EdgeImplements {
 			// A supertype belongs to the type whose header names it, which on
 			// a one-line class is not the last method on the line.
@@ -2677,42 +2677,10 @@ func enclosing(symbols []registry.EnclosingSymbol, line int) (int64, bool) {
 }
 
 // enclosingAt is enclosing for a position: where two or more definitions sit
-// whole on the position's line (`void Local() { int Add() => 1; Add(); }`, two
-// functions side by side in minified code), the line cannot tell them apart
-// and the columns do. Of those whose columns hold the position, the one that
-// starts furthest right is the answer, whatever order they arrive in. A line
-// with fewer than two such definitions, a position none of them holds, and a
-// line whose last symbol records no columns (one an analyser made to stand
-// for the line) are answered as enclosing answers them.
+// whole on the position's line, the columns tell them apart. The rule is
+// registry.EnclosingAt, which the importer of compiler facts asks too.
 func enclosingAt(symbols []registry.EnclosingSymbol, line, col int) (int64, bool) {
-	var best int64
-	var inCol registry.EnclosingSymbol
-	var found, held, bestOnLine bool
-	onLine := 0
-	for _, s := range symbols {
-		if s.StartLine > line {
-			break
-		}
-		end := s.EndLine
-		if end == 0 {
-			end = s.StartLine
-		}
-		if line > end {
-			continue
-		}
-		best, found = s.ID, true
-		bestOnLine = s.StartLine == line && s.EndLine == line && s.EndCol > 0 && s.Kind != registry.FileCallerKind
-		if bestOnLine {
-			onLine++
-			if s.StartCol <= col && col <= s.EndCol && (!held || s.StartCol >= inCol.StartCol) {
-				inCol, held = s, true
-			}
-		}
-	}
-	if bestOnLine && onLine >= 2 && held {
-		return inCol.ID, true
-	}
-	return best, found
+	return registry.EnclosingAt(symbols, line, col)
 }
 
 // headerOwner finds the symbol whose span contains a position, by line and
@@ -2786,6 +2754,26 @@ func callerOf(fr registry.FileRefs, line int) (int64, bool) {
 // the caller on a line several definitions share (enclosingAt).
 func callerAt(fr registry.FileRefs, line, col int) (int64, bool) {
 	id, ok := enclosingAt(fr.Symbols, line, col)
+	return callerFrom(fr, id, ok)
+}
+
+// callerOfRef is callerAt for a reference, which may say more than where it
+// is: a call written in a definition's header (a Python decorator, a default
+// value, an annotation) is made by the scope the definition is written in,
+// when the definition is made, and not by the function it defines
+// (registry.HeaderScope).
+func callerOfRef(fr registry.FileRefs, ref registry.Reference) (int64, bool) {
+	if ref.Header == model.HeaderNone {
+		id, ok := enclosingAt(fr.Symbols, ref.Line, ref.Col)
+		if ok && edgeKindFor(ref.Kind) == model.EdgeCalls && registry.IsStandIn(fr.Symbols, id) {
+			// The endpoint an analyser put on a route's line is not code, and
+			// no call starts from it: `app.get('/x', handler)` is called by
+			// the function it is written in.
+			id, ok = registry.CallerAt(fr.Symbols, ref.Line, ref.Col)
+		}
+		return callerFrom(fr, id, ok)
+	}
+	id, ok := registry.HeaderScope(fr.Symbols, ref.Line, ref.Col, ref.Header)
 	return callerFrom(fr, id, ok)
 }
 

@@ -122,6 +122,12 @@ type Reference struct {
 	// Policy. Read for C# only; false elsewhere means "not read".
 	ReceiverGeneric bool
 
+	// Header says the call is written in a definition's header (a decorator,
+	// a parameter default, an annotation), which Python runs in the scope the
+	// definition is written in. Read for Python only; HeaderNone elsewhere
+	// means "not read". See model.HeaderPart.
+	Header model.HeaderPart
+
 	// TypeArgs is the generic argument list written with the type this
 	// reference names, canonical ("Order,int"): the arguments of a supertype
 	// clause (`implements Repo<Order>`), or of the stated type of a call's
