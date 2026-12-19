@@ -228,7 +228,9 @@ type CallTraits struct {
 	// repository declares exactly once is then that type, not a guess from a
 	// unique name, and is bound at `high` where every other language gives that
 	// evidence `low`. It speaks only of a type: a function of a unique name keeps
-	// the weaker tier. Set for Apex alone.
+	// the weaker tier. Erlang's modules are the same: a module is named by its
+	// file, the runtime loads one module of a name, and the module is what a
+	// `-behaviour(m)` names.
 	TypesAreGlobal bool
 
 	// Imports says how the import table binds names.
@@ -579,7 +581,7 @@ var callTraitsByLanguage = map[string]CallTraits{
 	"powershell": {Measured: ruleTiers{UniqueTypeName: model.ConfidenceLow}},
 	"elixir":     {ExternalRoots: []string{"Kernel", "Enum", "Map", "MapSet", "List", "String", "Keyword", "Tuple", "Integer", "Float", "Atom", "Regex", "Range", "Stream", "IO", "File", "Path", "System", "Process", "Task", "Agent", "GenServer", "Supervisor", "DynamicSupervisor", "Application", "Logger", "Code", "Module", "Macro", "Access", "Date", "DateTime", "Time", "NaiveDateTime", "Calendar", "URI", "Base", "Bitwise", "Inspect", "Node", "Port", "Registry", "Version", "Record", "Exception", "ExUnit", "Mix", "Ecto", "Phoenix", "Plug", "Jason"}},
 	"r":          {ExternalRoots: []string{"base", "stats", "utils", "methods", "graphics", "grDevices", "datasets", "tools", "parallel", "compiler", "grid", "splines", "stats4"}},
-	"erlang":     {ExternalRoots: []string{"erlang", "lists", "io", "io_lib", "maps", "string", "binary", "proplists", "gen_server", "gen_statem", "gen_event", "gen_fsm", "supervisor", "application", "ets", "dets", "mnesia", "file", "filename", "os", "timer", "calendar", "crypto", "rand", "random", "sets", "ordsets", "gb_trees", "gb_sets", "dict", "orddict", "queue", "array", "digraph", "logger", "code", "net_kernel", "rpc", "inet", "gen_tcp", "gen_udp", "ssl", "unicode", "re", "sys", "proc_lib", "init", "eunit", "ct", "math", "base64", "zlib", "erl_scan", "erl_parse", "epp", "persistent_term", "atomics", "counters", "cowboy", "ranch", "lager", "jsx", "jiffy", "meck"}},
+	"erlang":     {TypesAreGlobal: true, ExternalRoots: []string{"erlang", "lists", "io", "io_lib", "maps", "string", "binary", "proplists", "gen_server", "gen_statem", "gen_event", "gen_fsm", "supervisor", "application", "ets", "dets", "mnesia", "file", "filename", "os", "timer", "calendar", "crypto", "rand", "random", "sets", "ordsets", "gb_trees", "gb_sets", "dict", "orddict", "queue", "array", "digraph", "logger", "code", "net_kernel", "rpc", "inet", "gen_tcp", "gen_udp", "ssl", "unicode", "re", "sys", "proc_lib", "init", "eunit", "ct", "math", "base64", "zlib", "erl_scan", "erl_parse", "epp", "persistent_term", "atomics", "counters", "cowboy", "ranch", "lager", "jsx", "jiffy", "meck"}},
 	"clojure":    {ExternalRoots: []string{"clojure", "java", "javax", "cljs", "js", "goog", "Math", "System", "String", "Integer", "Long", "Double", "Thread", "Character", "Boolean", "Object", "Class", "Runtime", "StringBuilder", "Pattern", "UUID", "Instant", "LocalDate", "Duration", "File", "Files", "Paths"}},
 	"julia":      {CallConstructs: true, ExternalRoots: []string{"Base", "Core", "Main", "LinearAlgebra", "Statistics", "Random", "Dates", "Test", "Printf", "Distributed", "SparseArrays", "Pkg", "Markdown", "Logging", "Libdl", "Sockets", "Serialization", "Unicode", "UUIDs", "REPL", "InteractiveUtils", "Mmap", "Downloads", "TOML", "DelimitedFiles", "Profile", "SHA", "Base64", "Threads", "JSON", "JSON3", "DataFrames", "CSV", "Plots", "HTTP"}},
 	"haskell":    {CallConstructs: true, ExternalRoots: []string{"Prelude", "Data", "Control", "System", "Text", "GHC", "Numeric", "Foreign", "Debug", "Test", "Network", "Type", "Unsafe", "Language", "Hedgehog"}},

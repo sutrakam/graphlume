@@ -35,8 +35,9 @@ import (
 // of an error set are not recorded.
 //
 // The fields of a file that is itself a struct are written at file level and
-// are recorded as fields. Declarations inside a function body are locals and
-// are not recorded.
+// are recorded as fields. A struct, enum, union or opaque type declared inside
+// a function body is a `class` with its members; the function's other
+// declarations are locals and are not recorded.
 func init() {
 	var q strings.Builder
 	q.WriteString(`
@@ -59,7 +60,9 @@ func init() {
 	// container written as the type of a local variable (`var state: enum {
 	// a, b } = .a;`) is a local and its members are not recorded.
 	contexts := []string{}
-	for _, p := range []string{"source_file", "struct_declaration", "enum_declaration", "union_declaration"} {
+	// A type declared inside a function body (`const Local = struct { ... };` in
+	// a block) is a type all the same, and its members are members.
+	for _, p := range []string{"source_file", "struct_declaration", "enum_declaration", "union_declaration", "block"} {
 		contexts = append(contexts, "("+p+" (variable_declaration . (identifier) %s))")
 	}
 	contexts = append(contexts, "(return_expression %s)", "(return_expression (field_expression %s))")
@@ -96,6 +99,8 @@ func init() {
 		q.WriteString("(" + p + ` (variable_declaration . (identifier) @name) @definition.variable` + "\n")
 		q.WriteString("  (#match? @definition.variable \"" + varRx + "\"))\n")
 	}
+	// A function-local type; the function's other locals are not recorded.
+	q.WriteString(`(block (variable_declaration . (identifier) @name [(struct_declaration) (enum_declaration) (union_declaration) (opaque_declaration)]) @definition.class)` + "\n")
 	registerDefinitions("zig", q.String(), true)
 	registerNameFix("zig", zigName)
 	registerImportFix("zig", zigImport)

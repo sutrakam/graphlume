@@ -38,6 +38,8 @@ func init() {
   (#any-of? @_c "setClass" "setRefClass" "R6Class"))
 (program (binary_operator operator: ["<-" "=" "<<-"] rhs: (call function: (identifier) @_c arguments: (arguments . (argument value: (string (string_content) @name))))) @definition.class
   (#any-of? @_c "setClass" "setRefClass" "R6Class"))
+(program (binary_operator operator: ["<-" "=" "<<-"] rhs: (call function: (namespace_operator (identifier) @_ns (identifier) @_c) arguments: (arguments . (argument value: (string (string_content) @name))))) @definition.class
+  (#eq? @_ns "R6") (#eq? @_c "R6Class"))
 
 ; setGeneric("name", ...) is a generic function; setMethod("name", signature, ...) a method
 (program (call function: (identifier) @_c arguments: (arguments . (argument value: (string (string_content) @name)))) @definition.function

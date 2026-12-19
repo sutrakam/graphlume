@@ -28,6 +28,9 @@ func TestGDScriptResolution(t *testing.T) {
 	got := langEdges(t, gdscriptFixture())
 	high, low := model.ConfidenceHigh, model.ConfidenceLow
 	wants := []want{
+		// `extends Base` names the class the script extends: a supertype
+		// edge between the two class_name declarations.
+		{"scripts/player.gd:Player", "scripts/base.gd:Base", model.ConfidenceLow},
 		// The script's own members, and an inner class's.
 		{"scripts/player.gd:Player._ready", "scripts/player.gd:Player.helper", high},
 		{"scripts/player.gd:Player.Inventory.add", "scripts/player.gd:Player.Inventory.clear", high},

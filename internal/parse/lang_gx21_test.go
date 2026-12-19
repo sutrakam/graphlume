@@ -70,7 +70,7 @@ total <- area(1)
 	}
 }
 
-// TestObjCMessages: a message send is a call named by its first selector part;
+// TestObjCMessages: a message send is a call named by its whole selector;
 // classes and methods are definitions.
 func TestObjCMessages(t *testing.T) {
 	src := `@interface Shape : NSObject
@@ -84,7 +84,7 @@ void run(Shape *s) { [s scaleBy:2 animated:YES]; }
 `
 	res := parseScript(t, "objc", "Shape.m", src)
 	got := gx21Calls(res)
-	for _, want := range []string{"scaleBy", "log"} {
+	for _, want := range []string{"scaleBy:animated:", "log:"} {
 		if !got[want] {
 			t.Errorf("no message reference to %s; got %v", want, got)
 		}
@@ -93,7 +93,7 @@ void run(Shape *s) { [s scaleBy:2 animated:YES]; }
 	for _, s := range res.Symbols {
 		kinds[s.Name] = string(s.Kind)
 	}
-	if kinds["Shape"] != "class" || kinds["scaleBy"] != "method" {
+	if kinds["Shape"] != "class" || kinds["scaleBy:animated:"] != "method" {
 		t.Errorf("symbols: %v", kinds)
 	}
 }

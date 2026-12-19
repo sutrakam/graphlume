@@ -1,8 +1,8 @@
 # Scala: traits (listed as interfaces), classes, case classes, enums (listed as
 # classes), objects (listed as variables: a singleton value, so a companion
 # does not compete with its class), and defs (listed as functions: a member is
-# a function whose qualified name carries its type). An enum case is listed as
-# a function, the catch-all kind for a kind the query does not name. A call, a
+# a function whose qualified name carries its type). An enum case is a
+# constant. A call, a
 # `new` and an import are not definitions. A type alias (also an abstract type
 # member) is a type_alias, and an operator def (`def /`) a function. A def local
 # to a block, and a def of an anonymous class, are not definitions. A `val` or `var` in the body of a
@@ -19,8 +19,8 @@ Sample.scala	18	variable	Circle
 Sample.scala	19	function	apply
 Sample.scala	21	function	unit
 Sample.scala	24	class	Suit
-Sample.scala	25	function	Hearts
-Sample.scala	25	function	Spades
+Sample.scala	25	constant	Hearts
+Sample.scala	25	constant	Spades
 Sample.scala	28	variable	Main
 Sample.scala	29	function	main
 Sample.scala	35	class	Path

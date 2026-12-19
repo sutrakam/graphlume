@@ -1466,7 +1466,7 @@ type arityDialect struct {
 	// custom, when set, counts the node itself in place of every rule above,
 	// for a language whose parameters and arguments sit in no list node of
 	// their own (Objective-C's selector parts). ok false is unknown.
-	custom func(n *ts.Node, lang *ts.Language) (count int, ok bool)
+	custom func(n *ts.Node, lang *ts.Language, src []byte) (count int, ok bool)
 }
 
 // arityDialects is keyed by the same language names as the queries above. A

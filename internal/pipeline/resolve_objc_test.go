@@ -21,21 +21,21 @@ func TestObjCResolution(t *testing.T) {
 	got := langEdges(t, objcFixture())
 	high, med := model.ConfidenceHigh, model.ConfidenceMedium
 	wants := []want{
-		{"Shop/Cart.m:Cart.addItem", "Shop/Cart.m:Cart.recalc", high},
-		{"Shop/Cart.m:Cart.addItem", "Shop/Cart.m:helper", high},
-		{"Shop/Cart.m:Cart.addItem", "Shop/Models/Item.h:Item.initWithName", high},
+		{"Shop/Cart.m:Cart.addItem:quantity:", "Shop/Cart.m:Cart.recalc", high},
+		{"Shop/Cart.m:Cart.addItem:quantity:", "Shop/Cart.m:helper", high},
+		{"Shop/Cart.m:Cart.addItem:quantity:", "Shop/Models/Item.h:Item.initWithName:", high},
 		// The message also reaches the method Item's @implementation defines.
-		{"Shop/Cart.m:Cart.addItem", "Shop/Models/Item.m:Item.initWithName", high},
-		{"Shop/Cart.m:Cart.addItem", "Shop/Store/Store.m:Store.saveItem", high},
-		{"Shop/Pricing/Pricing.m:Pricing.discountFor", "Shop/Models/Item.m:Item.price", med},
+		{"Shop/Cart.m:Cart.addItem:quantity:", "Shop/Models/Item.m:Item.initWithName:", high},
+		{"Shop/Cart.m:Cart.addItem:quantity:", "Shop/Store/Store.m:Store.saveItem:", high},
+		{"Shop/Pricing/Pricing.m:Pricing.discountFor:", "Shop/Models/Item.m:Item.price", med},
 		{"ShopTests/CartTests.m:CartTests.testAdd", "Shop/Cart.m:Cart.recalc", high},
 		{"ShopTests/CartTests.m:CartTests.testAdd", "Shop/Cart.m:Cart.sharedCart", high},
-		{"Shop/Cart.m:Cart.addItem", "Shop/Pricing/Pricing.h:Pricing.discountFor", high},
-		{"Shop/Cart.m:Cart.addItem", "Shop/Pricing/Pricing.m:taxRate", high},
-		{"Shop/Cart.m:Cart.addItem", "Shop/Store/Store.h:Store.saveItem", high},
+		{"Shop/Cart.m:Cart.addItem:quantity:", "Shop/Pricing/Pricing.h:Pricing.discountFor:", high},
+		{"Shop/Cart.m:Cart.addItem:quantity:", "Shop/Pricing/Pricing.m:taxRate", high},
+		{"Shop/Cart.m:Cart.addItem:quantity:", "Shop/Store/Store.h:Store.saveItem:", high},
 		// Item.h reaches Pricing.m only through Pricing.h: a type found by its
 		// name alone is a preference.
-		{"Shop/Pricing/Pricing.m:Pricing.discountFor", "Shop/Models/Item.h:Item.price", med},
+		{"Shop/Pricing/Pricing.m:Pricing.discountFor:", "Shop/Models/Item.h:Item.price", med},
 		{"ShopTests/CartTests.m:CartTests.testAdd", "Shop/Cart.h:Cart.recalc", high},
 		{"ShopTests/CartTests.m:CartTests.testAdd", "Shop/Cart.h:Cart.sharedCart", high},
 	}
@@ -44,8 +44,8 @@ func TestObjCResolution(t *testing.T) {
 		{Src: "Shop/Cart.m", Dst: "Shop/Store/Cache"},
 	}
 	scoreEdges(t, got, wants, forbid, nil,
-		want{Src: "Shop/Cart.m:Cart.addItem", Dst: "Shop/Events/Events.h:Events.postNotificationName"},
-		want{Src: "Shop/Cart.m:Cart.addItem", Dst: "Shop/Events/Events.m:Events.postNotificationName"})
+		want{Src: "Shop/Cart.m:Cart.addItem:quantity:", Dst: "Shop/Events/Events.h:Events.postNotificationName:object:"},
+		want{Src: "Shop/Cart.m:Cart.addItem:quantity:", Dst: "Shop/Events/Events.m:Events.postNotificationName:object:"})
 }
 
 func objcFixture() map[string]string {
@@ -196,7 +196,7 @@ static double helper(double x) { return x; }
 // imports the framework's public headers in turn. A message to one of the
 // framework's classes reaches its declaration and its @implementation: the
 // class method, not the instance method of the same name, and of the methods
-// that share a first selector part, the one the message's parts match. A
+// that share a first keyword, the one whose whole selector the message spells. A
 // category on a Foundation class adds methods to that class.
 func TestObjCFrameworkUmbrella(t *testing.T) {
 	got := langEdges(t, map[string]string{
@@ -271,17 +271,17 @@ func TestObjCFrameworkUmbrella(t *testing.T) {
 	})
 	high := model.ConfidenceHigh
 	wants := []want{
-		{"KitTests/WidgetTests.m:WidgetTests.testNamed", "Kit/include/Widget.h:Widget.widgetNamed", high},
-		{"KitTests/WidgetTests.m:WidgetTests.testNamed", "Kit/Widget.m:Widget.widgetNamed", high},
+		{"KitTests/WidgetTests.m:WidgetTests.testNamed", "Kit/include/Widget.h:Widget.widgetNamed:", high},
+		{"KitTests/WidgetTests.m:WidgetTests.testNamed", "Kit/Widget.m:Widget.widgetNamed:", high},
 		// sized: and sized:height: share the name; the selector's parts choose.
-		{"KitTests/WidgetTests.m:WidgetTests.testSized", "Kit/include/Widget.h:Widget.sized", high},
-		{"KitTests/WidgetTests.m:WidgetTests.testSized", "Kit/Widget.m:Widget.sized", high},
+		{"KitTests/WidgetTests.m:WidgetTests.testSized", "Kit/include/Widget.h:Widget.sized:height:", high},
+		{"KitTests/WidgetTests.m:WidgetTests.testSized", "Kit/Widget.m:Widget.sized:height:", high},
 		// A category the framework adds to a Foundation class: its methods
 		// are the class's, for the class and for a value of it.
 		{"KitTests/WidgetTests.m:WidgetTests.testCategory", "Kit/include/NSArray+Kit.h:NSArray.kit_empty", high},
 		{"KitTests/WidgetTests.m:WidgetTests.testCategory", "Kit/NSArray+Kit.m:NSArray.kit_empty", high},
-		{"KitTests/WidgetTests.m:WidgetTests.testCategory", "Kit/include/NSArray+Kit.h:NSArray.kit_without", high},
-		{"KitTests/WidgetTests.m:WidgetTests.testCategory", "Kit/NSArray+Kit.m:NSArray.kit_without", high},
+		{"KitTests/WidgetTests.m:WidgetTests.testCategory", "Kit/include/NSArray+Kit.h:NSArray.kit_without:", high},
+		{"KitTests/WidgetTests.m:WidgetTests.testCategory", "Kit/NSArray+Kit.m:NSArray.kit_without:", high},
 	}
 	scoreEdges(t, got, wants, nil, nil)
 }
@@ -430,8 +430,8 @@ func TestObjCHeaderInOtherDirectory(t *testing.T) {
 	})
 	high := model.ConfidenceHigh
 	wants := []want{
-		{"KitTests/AdapterTests.m:AdapterTests.testAdapter", "Kit/include/Adapter.h:Adapter.adapterForClass", high},
-		{"KitTests/AdapterTests.m:AdapterTests.testAdapter", "Kit/Adapter.m:Adapter.adapterForClass", high},
+		{"KitTests/AdapterTests.m:AdapterTests.testAdapter", "Kit/include/Adapter.h:Adapter.adapterForClass:", high},
+		{"KitTests/AdapterTests.m:AdapterTests.testAdapter", "Kit/Adapter.m:Adapter.adapterForClass:", high},
 	}
 	scoreEdges(t, got, wants, nil, nil)
 }
@@ -468,7 +468,7 @@ func TestObjCOwnClass(t *testing.T) {
 	})
 	high := model.ConfidenceHigh
 	wants := []want{
-		{"Lib/Adapter.m:Adapter.adapterNamed", "Lib/Adapter.m:Adapter.initWithName", high},
+		{"Lib/Adapter.m:Adapter.adapterNamed:", "Lib/Adapter.m:Adapter.initWithName:", high},
 		{"Lib/Adapter.m:Adapter.reset", "Lib/Adapter.m:Adapter.shared", high},
 	}
 	scoreEdges(t, got, wants, nil, nil)

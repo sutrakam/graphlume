@@ -1,19 +1,21 @@
 # C: known gaps
 
-## File-level variables, enums and unions
+## File-level variables
 
-`static counter_t total;`, `enum color { RED, GREEN };` and `union U { ... };`
-are not extracted. The definition query predates this fixture and names
-functions, structs and typedefs only; the fixture records that rather than
-widening it in a change about macros.
+A variable whose declarator is the name, a pointer to it or an array of it is
+extracted (`static counter_t total;`, `int *p = 0;`, `int table[4];`). One
+behind a function pointer or a nested declarator (`void (*hook)(int);`,
+`int *(*table)[4];`) is not, and neither is one declared through a macro
+(`DEFINE_LOCK(table_lock);`): the text names no variable.
 
 ## Macros
 
 A function-like `#define` is a function by kind and by name
-(`#define BIT_OF(n) ...` is `BIT_OF`). An object-like one (`#define LIMIT 64`,
-`#define cpu_alias __cpu_alias`) is not recorded: there are too many of them to
-be definitions a person searches for, and a call through an alias
-(`cpu_alias(x)`) therefore binds to nothing.
+(`#define BIT_OF(n) ...` is `BIT_OF`). An object-like one that has a value
+(`#define LIMIT 64`, `#define cpu_alias __cpu_alias`) is a constant, so it can
+be found by name; a call through an alias (`cpu_alias(x)`) still binds to
+nothing, because a constant is not called. One with no value (`#define
+GUARD_H`) is not recorded.
 
 A function that exists only after the preprocessor has run is not extracted:
 `ATOMIC_OP(add)` that expands to `atomic_add()`, or the `scan_` + key function a

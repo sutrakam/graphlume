@@ -299,6 +299,11 @@ func findMacroCandidates(src []byte, language string) []macroCandidate {
 		for _, c := range s.trailingMacros(i) {
 			add(c)
 		}
+		if s.objc {
+			if c, ok := s.objcTrailingMacro(i); ok {
+				add(c)
+			}
+		}
 	}
 	if language == "c" {
 		out = append(out, findCCandidates(src, toks)...)
@@ -676,6 +681,46 @@ func (s *candScan) trailingMacros(i int) []macroCandidate {
 		return nil
 	}
 	return found
+}
+
+// objcTrailingMacro handles an availability annotation written at the end of
+// an Objective-C declaration, after a name or a closing parenthesis and right
+// before the `;` or the `{` that ends it:
+//
+//	@property (nonatomic, strong) NSURLSessionTaskMetrics *metrics AF_API_AVAILABLE(ios(10));
+//	typedef void (^Block)(NSURLSessionTaskMetrics *m) AF_API_AVAILABLE(ios(10));
+//	- (void)setBlock:(void (^)(id))block AF_API_AVAILABLE(ios(10)) {
+//
+// The grammar knows the platform's own API_AVAILABLE but not a project's copy
+// of it, and reads the rest of the class as an error. Only a macro with an
+// argument list is taken, and only in a declaration that begins with `-`, `+`,
+// `@property` or `typedef`.
+func (s *candScan) objcTrailingMacro(i int) (macroCandidate, bool) {
+	if i == 0 || !s.punct(i+1, '(') || (s.word(i-1) == "" && !s.punct(i-1, ')')) {
+		return macroCandidate{}, false
+	}
+	c, next, ok := s.macroAt(i)
+	if !ok || !s.punct(next, ';') && !s.punct(next, '{') {
+		return macroCandidate{}, false
+	}
+	j := i - 1
+	for ; j >= 0 && i-j < 400; j-- {
+		t := s.toks[j]
+		if t.kind == ctDir || t.kind == ctPunct && (t.c == ';' || t.c == '{' || t.c == '}') {
+			break
+		}
+	}
+	if j < 0 || i-j >= 400 {
+		j = -1
+	}
+	first := j + 1
+	switch {
+	case s.punct(first, '-'), s.punct(first, '+'), s.word(first) == "typedef":
+	case s.punct(first, '@') && s.word(first+1) == "property":
+	default:
+		return macroCandidate{}, false
+	}
+	return c, true
 }
 
 // operatorBefore reports whether the parameter list that opens at token open
@@ -1315,7 +1360,7 @@ func wordSet(s string) map[string]bool {
 // macro and the error in the declaration after it.
 func troubleAtCandidates(root *ts.Node, src []byte, cands []macroCandidate, tags []ts.Tag, names map[string]bool) bool {
 	for _, t := range tags {
-		if len(t.Kind) > len("definition") && t.Kind[:len("definition")] == "definition" && t.Kind != cMacroDefinitionTag && names[t.Name] {
+		if len(t.Kind) > len("definition") && isDefinitionTag(t.Kind) && t.Kind != cMacroDefinitionTag && names[t.Name] {
 			return true
 		}
 	}
@@ -1565,7 +1610,19 @@ func errorBytes(root *ts.Node) int {
 	return total
 }
 
-func isDefinitionTag(kind string) bool { return strings.HasPrefix(kind, "definition") }
+func isDefinitionTag(kind string) bool {
+	return strings.HasPrefix(kind, "definition") && !strings.HasSuffix(kind, cDeclTagSuffix)
+}
+
+// cDeclTagSuffix ends the capture of a C or C++ declaration the mask guards
+// do not weigh: an object-like macro, an enumerator, an enum or a union, a
+// file-level variable or constant, and in C++ a function-like macro
+// (symbol_kinds.go). The guards compare the definitions a masked parse yields
+// with the plain one's and refuse a mask that renames or loses one. They were
+// tuned on functions and types; a `#define` line the mask blanks, or a
+// variable an unreadable branch happens to yield, would turn a mask that
+// helps into one refused, so these are recorded and not counted.
+const cDeclTagSuffix = ".cdecl"
 
 // cMacroDefinitionTag is the capture of a function-like `#define` in C. It is a
 // definition like any other, except to the guard's test for a definition named

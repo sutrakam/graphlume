@@ -281,3 +281,8 @@ func dartCombinators(clause string) []string {
 	}
 	return out
 }
+
+// isDartMixin reports a `mixin Name { ... }` declaration, whose members the
+// scope walk names under it (shape.go). The node type is compared here, where
+// it is Dart's: D has a mixin_declaration of its own, which is no scope.
+func isDartMixin(typ string) bool { return typ == "mixin_declaration" }

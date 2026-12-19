@@ -79,7 +79,14 @@ import (
 // redacted before it is cut, so a credential the limit cuts through is
 // replaced whole. Rows written before can hold the first bytes of one, in
 // any language, and only reading the file again removes them.
-const Shared = "14"
+//
+// 15: the SQL analyser no longer reports a common table expression's name, a
+// table function, the argument after FROM in EXTRACT, SUBSTRING, TRIM and
+// OVERLAY, the operand of IS DISTINCT FROM, DUAL, or a word inside a
+// dollar-quoted or escape string or a MySQL `#` comment as a table. SQL is
+// read from string literals in every language, so rows written before can
+// hold such a table anywhere, and only reading the file again removes it.
+const Shared = "15"
 
 // perLanguage is each language's own version; a language not listed is 0.
 // Keys are the language names files are stored with (model.File.Language).
@@ -274,9 +281,65 @@ const Shared = "14"
 // class), and an index made before holds the same call twice, from the outer
 // function at exact and from the inner one at high. Reading the files again
 // is what removes the outer one (resolve/scipimport).
-var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 4, "python": 5, "typescript": 8, "c_sharp": 7, "tsx": 7,
-	"javascript": 6, "rust": 3, "cpp": 7, "cuda": 1, "hlsl": 1, "php": 3, "scala": 4, "crystal": 1, "apex": 2, "d": 1, "ruby": 4,
-	"kotlin": 5, "c": 5, "lua": 2, "dart": 1, "elixir": 1, "haskell": 3, "objc": 5, "bash": 1, "zig": 1, "julia": 1,
+//
+// swift 1, dart 2: the supertypes a declaration lists are references, so a
+// class, struct, enum, actor, protocol, extension, mixin or extension type
+// extends or implements what it names (parse/inheritance_more.go).
+// cuda 2, hlsl 2, crystal 2, d 2, fortran 1, fsharp 1, gdscript 1, graphql 1,
+// julia 1, matlab 1, objc 6, ocaml 1, powershell 1, elixir 2, haskell 4: the
+// supertypes a declaration lists are references (base clauses, `<`, `<:`,
+// inherit, extends, implements, adopted protocols, `@behaviour`, a class
+// context), so the declaration extends or implements what it names
+// (parse/inheritance_resolved.go).
+// c_sharp 7, rust 4, java 4, typescript 8, tsx 7, vue 1, svelte 1, astro 1,
+// kotlin 5, php 4, scala 4, c 6, cpp 7, swift 2: enum members are constants
+// (they had no symbol, or the catch-all kind function in Kotlin, PHP and
+// Scala); C# fields and delegates, a Rust `mod name;`, C and C++ object-like
+// macros with a value, enumerators, unions and C enums, C file-level variables
+// and constants, C++ function-like macros and namespace-level constants are
+// definitions; a Swift name in backticks is stored without them
+// (parse/symbol_kinds.go, parse/lang_swift.go).
+// dart 3: a member of an extension type is qualified by it (parse/shape.go).
+// bash 1: `\. file` is an import, as `. file` is (parse/queries.go).
+// objc 7: a definition named after a statement keyword (`if`, `while`) is
+// never recorded, so a conditional mask whose parse read one is no longer
+// refused for it (parse/generic.go, parse/keywords.go); an availability macro
+// at the end of a property, method or typedef is masked (parse/cmacro.go).
+// objc 8: a method and a message are named by the whole selector,
+// `URLSession:task:didCompleteWithError:`, not its first part
+// (parse/lang_objc.go).
+// bash 2: a case pattern with a glob in front of a single-quoted space
+// (`--only=*' '*)`) is masked, so the script after it is read
+// (parse/mask_bash.go).
+// elixir 3: a function carries its arity and a call the arity it passes (a pipe
+// one more); a capture `&f/1` is a reference, not a call; `defimpl` implements
+// its protocol and `use Mod` is a reference to Mod (parse/lang_elixir_arity.go,
+// parse/lang_elixir.go, parse/inheritance_resolved.go).
+// perl 1, r 1, haskell 5, erlang 1, clojure 1: Perl `use parent`, `use
+// base`, `use Mojo::Base` and `@ISA`, R `setClass(contains=)` and R6
+// `inherit=`, a Haskell instance for a named type, an Erlang `-behaviour` and a
+// Clojure record's or type's protocols are supertype references; an R6 class
+// made with `R6::R6Class` is a class (parse/lang_perl_parents.go,
+// parse/lang_erlang.go, parse/inheritance_resolved.go, parse/lang_r.go).
+// perl 2: an attribute declared with `has` is an accessor method of its package
+// (parse/lang_perl_has.go).
+// java 5, kotlin 6, c_sharp 8, python 5, typescript 9, tsx 8, javascript 6:
+// an annotation or attribute is a type reference, a method or callable
+// reference is a capture, and a decorator without parentheses is a call
+// (parse/lang_decorator_refs.go, parse/pyscope.go).
+// lua 2: `M.f = function` inside a file-level do or if block, and `M["f"] =
+// function`, are functions (parse/lang_lua.go).
+// zig 1: a struct, enum, union or opaque type declared in a function body is a
+// class with its members (parse/lang_zig.go).
+// dart 4: a mixin's members are qualified by it (parse/shape.go).
+// caddy 1, disassembly 1, jq 1, nim 1: these four grammars are no longer part
+// of GraphLume (internal/grammarset), so a file an earlier build recorded
+// under one of them is read again once and keeps no rows from that grammar.
+var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 5, "python": 5, "typescript": 9, "c_sharp": 8, "tsx": 8,
+	"javascript": 6, "rust": 4, "cpp": 7, "cuda": 2, "hlsl": 2, "php": 4, "scala": 4, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
+	"kotlin": 6, "c": 6, "lua": 2, "dart": 4, "elixir": 3, "haskell": 5, "objc": 8, "bash": 2, "zig": 1, "julia": 1, "swift": 2,
+	"vue": 1, "svelte": 1, "astro": 1, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "matlab": 1, "ocaml": 1,
+	"powershell": 1, "perl": 2, "r": 1, "erlang": 1, "clojure": 1,
 	"caddy": 1, "disassembly": 1, "jq": 1, "nim": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
