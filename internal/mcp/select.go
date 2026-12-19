@@ -31,6 +31,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/sutrakam/graphlume/internal/analyze/events"
 	"github.com/sutrakam/graphlume/internal/registry"
 )
 
@@ -265,6 +266,21 @@ func (s *Server) selectSymbol(ctx context.Context, req *sdk.CallToolRequest, q s
 	// `Mailer#deliver` name a member by its owner. Tried last, so a definition
 	// whose own name contains a dot is still found by that name first.
 	qualified := false
+	// An in-process dispatch node is named by the type as one dispatching
+	// file spells it (`Add.Command`), and every file spelling it so shares
+	// the node, whichever `Add` it means. The types that spelling names are
+	// what was asked for: they are looked up as owner and member, and the
+	// node answers only when no type does.
+	if total > 0 && total == len(all) && allDispatchNodes(all) {
+		types, n, terr := s.deps.Registry.SymbolCandidatesQualified(ctx, runID, name, maxSelectRows)
+		if terr != nil {
+			sc, r, _ := failFrom(terr, "symbol lookup failed: %v", terr)
+			return selection{}, sc, r
+		}
+		if n > 0 {
+			all, total, qualified = types, n, true
+		}
+	}
 	if total == 0 {
 		all, total, err = s.deps.Registry.SymbolCandidatesQualified(ctx, runID, name, maxSelectRows)
 		if err != nil {
@@ -763,6 +779,38 @@ func (s *Server) declarationLine(ctx context.Context, runID int64, c registry.Sy
 // declarationScanLines is how far past a definition's first line
 // declarationLine looks for the line that names it.
 const declarationScanLines = 6
+
+// allDispatchNodes is true when every candidate is the event node of an
+// in-process dispatch broker (MediatR, Laravel jobs, Celery tasks...): a type
+// name as a dispatching file spelled it, not a definition.
+func allDispatchNodes(list []registry.SymbolCandidate) bool {
+	if len(list) == 0 {
+		return false
+	}
+	for _, c := range list {
+		if c.Kind != "event" || !isDispatchEventFQN(c.FQN) {
+			return false
+		}
+	}
+	return true
+}
+
+func isDispatchEventFQN(fqn string) bool {
+	rest, ok := strings.CutPrefix(fqn, "event:")
+	if !ok {
+		return false
+	}
+	broker, _, ok := strings.Cut(rest, ":")
+	if !ok {
+		return false
+	}
+	for _, b := range events.DispatchBrokers() {
+		if string(b.Broker) == broker {
+			return true
+		}
+	}
+	return false
+}
 
 // looksLikeFileName is a name with an extension and no space or call syntax:
 // `tests-start.sh`, `backend/app/main.py`.
