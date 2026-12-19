@@ -234,6 +234,12 @@ default* below.
 - `install` keeps the `env`, other members and extra `serve` arguments a user added to GraphLume's entry, and leaves a read-only config alone as a manual step; `clean --agents` removes a config left with nothing in it rather than writing `{}`; `agent --write` refuses a flag as its value and a path outside the project; `hooks install --binary` refuses a program that is not there.
 - `workspace list --json` writes `schema_version` once (the registry's is `registry_schema_version`); `completion` and `licenses --notice` refuse `--json` and `audit report --json` prints JSON; the 34 commands that take no arguments refuse a stray one (exit 2).
 - A file's search text over 1 MiB is stored as several full-text rows of at most 1 MiB, so SQLite's memory while indexing it is bounded (a 10 MB file of distinct identifiers peaked at 729 MB, now 245 MB); each file is still one search result, and in such a file the words of an AND query must fall within one 1 MiB piece.
+- `references Add.Command` in a C# project with two `Add.Command` types answers AMBIGUOUS with both types; it answered for a MediatR dispatch node that both controllers' dispatches share, and listed the other feature's controller as a publisher.
+- A gRPC interceptor runs only on its own program's server: a proto service that several example programs register no longer lists their interceptors as one chain on the route; with the handler bound, only its package's server applies, and otherwise each server's interceptors are listed apart.
+- A Go flag is declared where `flag.Bool("routes", ...)` defines it and read where its value is used (`if *routes {`); the defining line was reported as the read and the key as declared nowhere. A `config` key listing names the first read site.
+- A Flask `app.config['K'] = v` declares K and is no read of it, and a key read only through Flask config, Django settings or a flag is not claimed "not declared anywhere" when the scan did not see the code that sets it.
+- A Kafka producer whose topic is another Go package's name (`Topic: kafka.Topic`, with that package's default `"orders"`) produces to that topic; the topic reported 0 producers.
+- A call of a name destructured from a call's result (`const { updateUser } = useUserStore(); updateUser(u)`) binds, at medium, to that name's function in the producer's file, so a Pinia store's action has its callers again.
 
 ### Self-hosting and security documentation
 
