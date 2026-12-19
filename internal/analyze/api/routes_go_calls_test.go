@@ -65,3 +65,31 @@ func main() {
 		t.Errorf("GET /articles = %+v, want listArticles with middleware paginate; routes %v", list, routeFacts(got))
 	}
 }
+
+// gin: a group made for one path (`testAuth := r.Group("/api/ping")`) with a
+// route on "/" whose handler is a func literal. The route's path joins to
+// "/api/ping", which does not end in the literal's "/", so the literal was
+// not matched to it: the route lost its handler ("no handler recorded")
+// where it had been named an inline handler (gin-gonic realworld hello.go:56).
+func TestGinRootRouteOfAGroupKeepsItsInlineHandler(t *testing.T) {
+	src := `package main
+
+func main() {
+	r := gin.Default()
+	testAuth := r.Group("/api/ping")
+
+	testAuth.GET("/", func(c *gin.Context) {
+		c.JSON(200, gin.H{
+			"message": "pong",
+		})
+	})
+}
+`
+	got := Extract("hello.go", []byte(src))
+	if len(got) != 1 {
+		t.Fatalf("routes %v, want one", routeFacts(got))
+	}
+	if got[0].Handler != "" || got[0].InlineStart != 7 || got[0].InlineEnd != 11 {
+		t.Errorf("GET %s = %+v, want an inline handler spanning 7-11", got[0].Path, got[0])
+	}
+}

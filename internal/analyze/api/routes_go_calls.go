@@ -93,10 +93,20 @@ func goInlineHandlers(lines []string, routes []Route) []Route {
 		}
 		routes[k].Handler = ""
 		for p, span := range spans {
-			if p.line == routes[k].Line && (strings.HasSuffix(routes[k].Path, p.path) || strings.HasSuffix(p.path, routes[k].Path)) {
+			if p.line == routes[k].Line && sameRouteTail(routes[k].Path, p.path) {
 				routes[k].setInline(span)
 			}
 		}
 	}
 	return routes
+}
+
+// sameRouteTail reports whether a route's path, its group's prefix joined on,
+// ends with the path the route call wrote, or the other way round. A trailing
+// slash is not part of the comparison: gin's `g.GET("/", h)` on a group made
+// for "/api/ping" is the route /api/ping, which does not end in "/", and its
+// func literal handler went unmatched.
+func sameRouteTail(route, written string) bool {
+	r, w := strings.TrimSuffix(route, "/"), strings.TrimSuffix(written, "/")
+	return w == "" || strings.HasSuffix(r, w) || strings.HasSuffix(w, r)
 }

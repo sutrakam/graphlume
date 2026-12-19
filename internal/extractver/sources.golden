@@ -1,4 +1,4 @@
-73f5b0884d58b43a1823be4bd875e65c1c9385475317fba064a8748cb7cdfaeb
+04166a006fc959d95d0fa2c2e440f42b179f2b19455154086744df6f617f0d38
 shared 15
 apex 2
 astro 1
@@ -18,7 +18,7 @@ erlang 1
 fortran 1
 fsharp 1
 gdscript 1
-go 8
+go 9
 gomod 1
 graphql 1
 haskell 5
