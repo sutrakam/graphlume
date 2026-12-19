@@ -188,8 +188,9 @@ type Walker struct {
 	trackedSourceDirs map[string]bool
 
 	// gitExcludes are git's exclude files outside the tree (core.excludesFile,
-	// then .git/info/exclude), read at the start of every walk.
-	gitExcludes []string
+	// then .git/info/exclude), read at the start of every walk. It waits for
+	// the git runs NewWalker started (startGitExcludeFiles).
+	gitExcludes func() []string
 
 	// detector decides each file's language. It carries the repository's
 	// index.language_overrides, which is why it belongs to the walker rather
@@ -319,6 +320,11 @@ func NewWalker(root string, cfg config.Config, opts ...Option) (*Walker, error) 
 		}
 		w.exclude = append(w.exclude, excludePattern{p: p, buildDefault: isBuild})
 	}
+	// git's exclude files outside the tree (gitexclude.go): their names are
+	// asked once, in the background while the walker is set up, and their
+	// rules read on every walk.
+	w.gitExcludes = startGitExcludeFiles(w.root)
+
 	if hasBuildDefault {
 		dirs, err := loadTrackedSourceDirs(w.root)
 		if err != nil {
@@ -326,10 +332,6 @@ func NewWalker(root string, cfg config.Config, opts ...Option) (*Walker, error) 
 		}
 		w.trackedSourceDirs = dirs
 	}
-
-	// git's exclude files outside the tree (gitexclude.go): their names are
-	// asked once, their rules read on every walk.
-	w.gitExcludes = gitExcludeFiles(w.root)
 
 	if err := langdetect.CheckLanguages(cfg.Languages); err != nil {
 		return nil, fmt.Errorf("walker: %w", err)
@@ -517,7 +519,7 @@ func (w *Walker) WalkStreamTrusting(ctx context.Context, trust *Trust, fn func(D
 		st.sem = make(chan struct{}, n)
 	}
 
-	st.walkDir(w.root, "", gitExcludeRules(w.gitExcludes))
+	st.walkDir(w.root, "", gitExcludeRules(w.gitExcludeFiles()))
 	st.wg.Wait()
 
 	if err := st.firstErr(); err != nil {
@@ -553,7 +555,7 @@ func (w *Walker) WalkTrusting(ctx context.Context, trust *Trust) ([]Discovered, 
 		st.sem = make(chan struct{}, n)
 	}
 
-	st.walkDir(w.root, "", gitExcludeRules(w.gitExcludes))
+	st.walkDir(w.root, "", gitExcludeRules(w.gitExcludeFiles()))
 	st.wg.Wait()
 
 	if err := st.firstErr(); err != nil {

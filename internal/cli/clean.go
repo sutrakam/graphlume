@@ -692,7 +692,7 @@ func cleanAgentConfigs(home, root string, dryRun bool) ([]string, error) {
 		var write func([]byte) error
 		if !dryRun {
 			write = func(unmerged []byte) error {
-				if err := writeUnmerged(c, unmerged); err != nil {
+				if err := writeUnmerged(home, root, c, unmerged); err != nil {
 					writeErr = fmt.Errorf("write %s: %w", c.Path, err)
 					return writeErr
 				}
@@ -741,10 +741,7 @@ func cleanAgentConfigs(home, root string, dryRun bool) ([]string, error) {
 				if dryRun {
 					return nil
 				}
-				if emptyConfigDocument(b) {
-					return removeIfPresent(c.Hook.Path)
-				}
-				return writeFileAtomic(c.Hook.Path, b)
+				return removeEmptiedConfig(home, root, c.Hook.Path, b)
 			})
 		if err == nil && changed {
 			actions = append(actions, fmt.Sprintf("%s hook (%s)", c.Name, c.Hook.Path))

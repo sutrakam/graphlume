@@ -1,10 +1,17 @@
 package fs
 
 import (
+	"context"
+	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
+
+	"github.com/sutrakam/graphlume/internal/gitexec"
 )
 
 // # git's own exclude files
@@ -22,23 +29,43 @@ import (
 // two paths are asked of git once per Walker; the files are read on every
 // walk, so an edit to one is seen by the next index. Reading either is best
 // effort: a missing or unreadable file is no rules, as a missing .gitignore is.
+//
+// Asking costs two git runs, which a no-change update felt (+0.10 s on
+// gitleaks): they run side by side, in the background from NewWalker until
+// the walk needs them, and an unset core.excludesFile (git's exit status 1)
+// is final rather than tried again.
+
+// startGitExcludeFiles asks git for gitExcludeFiles(root) in the background
+// and returns the function that waits for the answer.
+func startGitExcludeFiles(root string) func() []string {
+	ch := make(chan []string, 1)
+	go func() { ch <- gitExcludeFiles(root) }()
+	return sync.OnceValue(func() []string { return <-ch })
+}
 
 // gitExcludeFiles names git's exclude files for the repository at root, in
 // increasing precedence. It is empty when root is not the top of a git work
 // tree (gitList's rule) or git is not on PATH.
 func gitExcludeFiles(root string) []string {
+	if _, err := os.Lstat(filepath.Join(root, ".git")); err != nil {
+		return nil
+	}
+	var configured string
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		configured = gitConfigPath(root, "core.excludesFile")
+	}()
 	out, ok, err := gitList(root, "rev-parse", "--git-path", "info/exclude")
+	<-done
 	if err != nil || !ok {
 		return nil
 	}
 	info := strings.TrimSpace(string(out))
 	var files []string
 	global := defaultGlobalExcludes()
-	if out, ok, err := gitList(root, "config", "--path", "--get", "core.excludesFile"); err == nil && ok {
-		// Exit 1 (unset) is not ok, and leaves the default.
-		if p := strings.TrimSpace(string(out)); p != "" {
-			global = absFrom(root, p)
-		}
+	if configured != "" {
+		global = absFrom(root, configured)
 	}
 	if global != "" {
 		files = append(files, global)
@@ -47,6 +74,36 @@ func gitExcludeFiles(root string) []string {
 		files = append(files, absFrom(root, info))
 	}
 	return files
+}
+
+// gitExcludeFiles waits for the names NewWalker asked for; a Walker not made
+// by NewWalker has none.
+func (w *Walker) gitExcludeFiles() []string {
+	if w.gitExcludes == nil {
+		return nil
+	}
+	return w.gitExcludes()
+}
+
+// gitConfigPath is git's value of the path setting key in root, or "" when
+// it is unset or git cannot say. Exit status 1 is git's "unset", the same on
+// every run, so it is not tried again; any other failure is, once.
+func gitConfigPath(root, key string) string {
+	for attempt := 0; attempt < 2; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), gitListTimeout)
+		cmd := gitexec.Command(ctx, root, "config", "--path", "--get", key)
+		cmd.WaitDelay = 2 * time.Second
+		out, err := cmd.Output()
+		cancel()
+		if err == nil {
+			return strings.TrimSpace(string(out))
+		}
+		var exit *exec.ExitError
+		if errors.Is(err, exec.ErrNotFound) || (errors.As(err, &exit) && exit.ExitCode() == 1) {
+			return ""
+		}
+	}
+	return ""
 }
 
 // defaultGlobalExcludes is the file git reads when core.excludesFile is unset.

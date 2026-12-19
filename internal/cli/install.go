@@ -462,7 +462,10 @@ func installClients(home, root string, spec agentServerSpec, createAll, dryRun, 
 		case string(existing) == string(merged):
 			action = "unchanged"
 		}
-		hook, err := installClientHook(c, dryRun)
+		if action == "created" && !dryRun {
+			recordCreatedConfig(home, root, c.Path)
+		}
+		hook, err := installClientHook(home, root, c, dryRun)
 		if err != nil {
 			return results, err
 		}

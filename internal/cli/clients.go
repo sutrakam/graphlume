@@ -795,7 +795,7 @@ var hookPayloadDiffers = map[string]bool{"Cursor": true, "Gemini CLI": true, "Wi
 
 // installClientHook adds the client's hook. It returns what was done, "" for
 // a client with no hook or one already in place. Dry-run writes nothing.
-func installClientHook(c mcpClient, dryRun bool) (string, error) {
+func installClientHook(home, root string, c mcpClient, dryRun bool) (string, error) {
 	if c.Hook == nil {
 		return "", nil
 	}
@@ -816,6 +816,9 @@ func installClientHook(c mcpClient, dryRun bool) (string, error) {
 	}
 	if before != nil && string(before) == string(after) {
 		return "", nil
+	}
+	if before == nil && !dryRun {
+		recordCreatedConfig(home, root, c.Hook.Path)
 	}
 	if dryRun {
 		return "would add the pre-tool hook (" + c.Hook.Matcher + ") to " + c.Hook.Path, nil
@@ -846,14 +849,14 @@ func unmergeContinueYAML(existing []byte, name string) ([]byte, bool, error) {
 
 // writeUnmerged stores the result of unmergeClientConfig: the file is
 // rewritten, or deleted for a client whose file only holds GraphLume.
-func writeUnmerged(c mcpClient, unmerged []byte) error {
-	// A config left with nothing in it once GraphLume's entry is out held
-	// only that entry, as one 'install --create' made does: it goes, rather
-	// than staying behind as "{}" (CLI end-to-end C2).
-	if c.Format == fmtContinueYAML || emptyConfigDocument(unmerged) {
+func writeUnmerged(home, root string, c mcpClient, unmerged []byte) error {
+	// A config left with nothing in it once GraphLume's entry is out goes,
+	// rather than staying behind as "{}", when install created it; the
+	// user's own file is kept (createdconfigs.go, CLI end-to-end C2).
+	if c.Format == fmtContinueYAML {
 		return removeIfPresent(c.Path)
 	}
-	return writeFileAtomic(c.Path, unmerged)
+	return removeEmptiedConfig(home, root, c.Path, unmerged)
 }
 
 // emptyConfigDocument reports a config with nothing in it: blank, or a JSON
