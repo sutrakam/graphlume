@@ -21,11 +21,13 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"strings"
 	"unicode"
 
 	"github.com/sutrakam/graphlume/internal/analyze"
 	"github.com/sutrakam/graphlume/internal/analyze/api"
+	cfgscan "github.com/sutrakam/graphlume/internal/analyze/config"
 	"github.com/sutrakam/graphlume/internal/capability"
 	"github.com/sutrakam/graphlume/internal/capability/specdrift"
 	"github.com/sutrakam/graphlume/internal/config"
@@ -549,7 +551,25 @@ func (s *Server) getConfigKey(ctx context.Context, req *sdk.CallToolRequest, arg
 		return s.reply(ctx, req, resp)
 	}
 
+	readers, err := s.deps.Registry.ConfigReaders(ctx, runID, found.Name, maxConfigReaderRows+1)
+	if err != nil {
+		return failFrom(err, "config readers: %v", err)
+	}
+	// A key only code-declared mechanisms read (Flask config, Django
+	// settings, a flag) is set by the application's own code: no declaration
+	// found means the scan did not see the one setting it, not that the key
+	// is missing from the deployment.
+	inCode := !found.Declared && len(readers) > 0
+	for _, rd := range readers {
+		if !cfgscan.DeclaredInCode(strings.TrimSuffix(rd.Mechanism, " derived")) {
+			inCode = false
+		}
+	}
+
 	where := "not declared anywhere in this repository"
+	if inCode {
+		where = "no declaration of it found; it is set by the application's code, in a form this scan did not read"
+	}
 	if found.Declared {
 		where = fmt.Sprintf("declared at %s:%d", found.FilePath, found.Line)
 		if n := len(found.Declarations); n > 1 {
@@ -572,10 +592,6 @@ func (s *Server) getConfigKey(ctx context.Context, req *sdk.CallToolRequest, arg
 			Why: "also declared here",
 		})
 	}
-	readers, err := s.deps.Registry.ConfigReaders(ctx, runID, found.Name, maxConfigReaderRows+1)
-	if err != nil {
-		return failFrom(err, "config readers: %v", err)
-	}
 	if len(readers) > maxConfigReaderRows {
 		readers = readers[:maxConfigReaderRows]
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
@@ -596,11 +612,18 @@ func (s *Server) getConfigKey(ctx context.Context, req *sdk.CallToolRequest, arg
 		})
 	}
 
-	if !found.Declared {
+	switch {
+	case inCode:
+		resp.Notes = append(resp.Notes,
+			"SET IN CODE, DECLARATION NOT SEEN: every read is of a setting the application's own code "+
+				"sets (Flask config, Django settings, a command-line flag). A setting made through "+
+				"from_object, update() or another module is not read by this scan, so this is no "+
+				"evidence the key is missing.")
+	case !found.Declared:
 		resp.Notes = append(resp.Notes,
 			"READ BUT NOT DECLARED: a service that needs this key and finds nothing declaring "+
 				"it fails at start-up.")
-	} else if found.Readers == 0 {
+	case found.Readers == 0:
 		resp.Notes = append(resp.Notes,
 			"Declared and never read by any code this scan recognises — either dead "+
 				"configuration or a lookup this scan cannot see.")
@@ -657,6 +680,9 @@ func (s *Server) listConfigKeys(ctx context.Context, req *sdk.CallToolRequest, a
 			why = fmt.Sprintf("%s: declared in %s:%d, read by no code this scan recognises", st, k.FilePath, k.Line)
 		default:
 			why = fmt.Sprintf("%s: %d read(s); declared in %s:%d", st, k.Readers, k.FilePath, k.Line)
+			if k.ReadPath != "" {
+				why = fmt.Sprintf("%s: %d read(s), first at %s:%d; declared in %s:%d", st, k.Readers, k.ReadPath, k.ReadLine, k.FilePath, k.Line)
+			}
 			if k.ReadBy != "" && k.Readers == 0 {
 				why = fmt.Sprintf("%s: declared in %s:%d, read by %s rather than by code", st, k.FilePath, k.Line, k.ReadBy)
 			}
@@ -875,10 +901,37 @@ func guardsText(gs []registry.RouteGuard) string {
 		return ""
 	}
 	parts := make([]string, 0, len(gs))
+	// Server-scoped guards belong to one of several programs serving the
+	// route: each server's run as a chain of their own, never after another's.
+	var servers []string
+	byServer := map[string][]string{}
 	for _, g := range gs {
+		if g.Scope == registry.GuardScopeServer {
+			dir := path.Dir(g.FilePath)
+			if _, seen := byServer[dir]; !seen {
+				servers = append(servers, dir)
+			}
+			byServer[dir] = append(byServer[dir], g.Name)
+			continue
+		}
 		parts = append(parts, g.Name)
 	}
-	return "guards, in order: " + strings.Join(parts, ", ")
+	out := ""
+	if len(parts) > 0 {
+		out = "guards, in order: " + strings.Join(parts, ", ")
+	}
+	if len(servers) > 0 {
+		chains := make([]string, 0, len(servers))
+		for _, dir := range servers {
+			chains = append(chains, strings.Join(byServer[dir], ", ")+" ["+dir+"]")
+		}
+		if out != "" {
+			out += "; "
+		}
+		out += fmt.Sprintf("guards of %d servers that serve it, each running only its own: %s",
+			len(servers), strings.Join(chains, " | "))
+	}
+	return out
 }
 
 // maxGuardItemRoutes is how many routes an endpoints answer may match and
@@ -893,7 +946,22 @@ const maxInlineCalleeItems = 10
 // its scope and where it is.
 func guardItems(e registry.Endpoint) []Item {
 	out := make([]Item, 0, len(e.Guards))
+	nth := map[string]int{}
 	for _, g := range e.Guards {
+		if g.Scope == registry.GuardScopeServer {
+			dir := path.Dir(g.FilePath)
+			nth[dir]++
+			out = append(out, Item{
+				Kind:       "guard",
+				Name:       g.Name,
+				Path:       g.FilePath,
+				Line:       g.Line,
+				Confidence: string(g.Confidence),
+				Why: fmt.Sprintf("runs before %s only on the server in %s (server, #%d in that server's order): %s",
+					e.Signature, dir, nth[dir], g.Written),
+			})
+			continue
+		}
 		out = append(out, Item{
 			Kind:       "guard",
 			Name:       g.Name,

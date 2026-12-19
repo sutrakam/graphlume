@@ -198,6 +198,11 @@ type Stats struct {
 	// nested function the call that initialised it returns (returnedfunc.go).
 	ReturnedFunction int64
 
+	// DestructuredMember counts calls of a name destructured from a call's
+	// result, bound to the function of that name its producer's file
+	// declares (destructured.go).
+	DestructuredMember int64
+
 	ByConfidence map[model.Confidence]int64
 }
 
@@ -967,6 +972,16 @@ func (r *Resolver) ResolveFile(
 		// definition, and the parser said so. It is a call site, and it is
 		// bound to nothing.
 		if strings.HasSuffix(ref.Kind, indirectCallSuffix) {
+			if best, ok := r.callOfDestructuredMember(ref, produced, typesNamed); ok && best.confidence.AtLeast(r.opts.MinConfidence) {
+				stats.DestructuredMember++
+				bind(ref, best)
+				return
+			}
+			if strings.HasSuffix(ref.Kind, destructuredCallSuffix) {
+				// A member of a call's result is not what the call returns.
+				unresolved(ref, false)
+				return
+			}
 			if best, ok := r.callOfReturnedFunction(ref, produced, typesNamed); ok && best.confidence.AtLeast(r.opts.MinConfidence) {
 				stats.ReturnedFunction++
 				bind(ref, best)

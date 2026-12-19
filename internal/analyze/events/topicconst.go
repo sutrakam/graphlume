@@ -180,3 +180,56 @@ func kafkaConstantTopics(lines []string, lowerLines []string) []EventBinding {
 	}
 	return out
 }
+
+// FileConstants is fileConstants for a caller outside the package: each name
+// the file gives one string value, by a literal, an environment default or a
+// same-file helper returning a literal.
+func FileConstants(src string) map[string]string {
+	return fileConstants(strings.Split(src, "\n"))
+}
+
+// QualifiedTopicSite is a Kafka producer or consumer whose topic is a name
+// another Go package gives (`Topic: kafka.Topic`): the file cannot say which
+// topic that is, so the run-wide pass (pipeline.BindConstantTopics) follows
+// the qualifier to the package and reads the name's value there.
+type QualifiedTopicSite struct {
+	Line      int
+	Qualifier string // the package's local name, kafka
+	Name      string // the name the package gives the topic, Topic
+	Direction Direction
+}
+
+var reTopicFieldQualified = relazy.New(`\bTopic\s*:\s*([A-Za-z_]\w*)\.([A-Z]\w*)\s*[,})]`)
+
+// GoQualifiedTopicSites lists the Kafka sites of one Go file whose topic is
+// a qualified name, in a producer or consumer context read as
+// kafkaConstantTopics reads it (the nearest line above naming a producer,
+// writer, consumer or reader).
+func GoQualifiedTopicSites(src string) []QualifiedTopicSite {
+	if !strings.Contains(src, "Topic") {
+		return nil
+	}
+	var out []QualifiedTopicSite
+	ctx := ""
+	for i, l := range strings.Split(src, "\n") {
+		low := strings.ToLower(l)
+		if strings.Contains(low, "producer") || strings.Contains(low, "writer") {
+			ctx = "producer"
+		} else if strings.Contains(low, "consumer") || strings.Contains(low, "reader") {
+			ctx = "consumer"
+		}
+		if ctx == "" || !strings.Contains(l, "Topic") {
+			continue
+		}
+		m := reTopicFieldQualified.FindStringSubmatch(l)
+		if m == nil {
+			continue
+		}
+		dir := DirectionPublish
+		if ctx == "consumer" {
+			dir = DirectionConsume
+		}
+		out = append(out, QualifiedTopicSite{Line: i + 1, Qualifier: m[1], Name: m[2], Direction: dir})
+	}
+	return out
+}

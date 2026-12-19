@@ -22,6 +22,9 @@ func BindDeclared(ctx context.Context, reg *registry.Registry, runID int64, root
 	if _, err := BindDispatch(ctx, reg, runID); err != nil {
 		return registry.DeclaredStats{}, err
 	}
+	if _, err := BindConstantTopics(ctx, reg, runID); err != nil {
+		return registry.DeclaredStats{}, err
+	}
 	if root == "" {
 		return registry.DeclaredStats{}, nil
 	}

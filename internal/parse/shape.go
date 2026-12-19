@@ -88,6 +88,12 @@ type callShape struct {
 	// none. See producerOf.
 	from uint32
 
+	// member is true for an indirect call of a name destructured from a
+	// call's result (`const { save } = useStore(); save()`): from names that
+	// call, and the callee is the member of its result named like the local.
+	// See DestructuredCallSuffix.
+	member bool
+
 	// reassigns is true for a call on a local value that is the whole right
 	// side of an assignment back to that value (`x = x.f(a)`), where the value
 	// still carries the call it was initialised from (from != 0). The resolver
@@ -142,6 +148,11 @@ type shBinding struct {
 	// disagree. argsSeen marks that one declaration has set it.
 	args     string
 	argsSeen bool
+
+	// member is true when the name was destructured, under its own name,
+	// from the result of the call from names (`const { save } = use()`):
+	// it holds the member save of what that call returns, not the result.
+	member bool
 }
 
 type shScope struct {
@@ -1420,6 +1431,9 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 			}
 		}
 	}
+	// destructured is 1 for an object pattern, 2 for one that takes exactly
+	// one member under its own name (`const { save } = ...`).
+	destructured := 0
 	for i := 0; i < n.ChildCount(); i++ {
 		c := n.Child(i)
 		if c == nil || !c.IsNamed() {
@@ -1427,6 +1441,13 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 		}
 		switch n.FieldNameForChild(i, w.lang) {
 		case "name", "pattern", "declarator", "left":
+			if returnedCallLanguages[w.language] && c.Type(w.lang) == "object_pattern" {
+				destructured = 1
+				if c.NamedChildCount() == 1 && c.NamedChild(0) != nil &&
+					c.NamedChild(0).Type(w.lang) == "shorthand_property_identifier_pattern" {
+					destructured = 2
+				}
+			}
 			// The Swift grammar gives a parameter's TYPE the field `name` as well as
 			// its name: `item: Item` declares `item` and, read by field alone, `Item`.
 			// A local called `Item` made every `Item(...)` in the function an
@@ -1486,6 +1507,18 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 		// Only a local: a field may be assigned again by any method.
 		from = w.producerOf(value)
 	}
+	member := false
+	if destructured > 0 {
+		// A destructured name holds a member of the call's result, never the
+		// result. `const { save } = useStore()` at the top of a module (a
+		// Vue <script setup>, a component file) is read like a local: a
+		// const is assigned once.
+		from = 0
+		if destructured == 2 && typ == "" && value != nil && !isField {
+			from = w.producerOf(value)
+			member = from != 0
+		}
+	}
 	for _, name := range names {
 		if _, done := w.declared[name.at]; done {
 			continue
@@ -1493,6 +1526,12 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 		w.declared[name.at] = struct{}{}
 		if len(names) == 1 {
 			w.bindFrom(target, name.text, typ, from)
+			if member {
+				if b, ok := w.scopes[target].decls[name.text]; ok && b.from == from {
+					b.member = true
+					w.scopes[target].decls[name.text] = b
+				}
+			}
 		} else {
 			// `let (a, b) = pair()`: neither name holds what the call returns.
 			w.bind(target, name.text, typ)
@@ -2100,6 +2139,12 @@ func (w *shWalker) typedShape(shape callShape, scope int, name string) callShape
 	case model.ReceiverBare:
 		// `callback()` where callback is a parameter names no definition —
 		// in a language where a variable can be called at all.
+		if b, found, _ := w.lookupBinding(scope, name); found && b.member && b.from != 0 {
+			// `const { save } = useStore(); save()`: the member save of what
+			// useStore returns (infer/destructured.go).
+			shape.indirect, shape.member, shape.from = true, true, b.from
+			break
+		}
 		if b, found, local := w.lookupBinding(scope, name); found && local && !callsNeverReachVariables[w.language] {
 			shape.indirect = true
 			if returnedCallLanguages[w.language] {
@@ -2124,7 +2169,7 @@ func (w *shWalker) typedShape(shape callShape, scope int, name string) callShape
 			// the resolver may know (returned.go). A field does not: another
 			// method may assign it.
 			sh := callShape{kind: model.ReceiverValue, receiver: shape.receiver}
-			if local {
+			if local && !b.member {
 				sh.from = b.from
 			}
 			return sh

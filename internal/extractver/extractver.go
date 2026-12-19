@@ -378,6 +378,12 @@ const Shared = "15"
 //
 // go 8: a route no longer carries the r.Use middleware of every router of
 // its file; the route guard pass reads which routes a Use covers.
+// go 9: flag.Bool("name", ...) declares the configuration key name, and the
+// key is read where the flag's value is used, not on the defining line
+// (analyze/config/usage.go).
+// python 7: a Flask module's `app.config['K'] = v` declares the
+// configuration key K where it is set and is no read of it
+// (analyze/config/usage.go).
 //
 // typescript 10, tsx 9, javascript 8: an entry of a GraphQL resolver map is
 // a method of its type (Launch.isBooked), the handler of a root field's
@@ -395,6 +401,13 @@ const Shared = "15"
 // of GraphLume (internal/grammarset), so a file an earlier build recorded
 // under one of them is read again once and keeps no rows from that grammar.
 //
+// typescript 11, tsx 10, javascript 9, vue 2, svelte 2, astro 2: a call of
+// a name destructured under its own name from a call's result (`const {
+// updateUser } = useUserStore(); updateUser(u)`) carries that call and the
+// kind suffix .destructured, at the top of a module as in a function
+// (parse/shape.go); the resolver binds it to the producer file's function
+// of that name (infer/destructured.go).
+//
 // swift 3: a call records the count of arguments it passes (parse/arity_langs.go),
 // read to choose among the Objective-C selectors a Swift name imports.
 //
@@ -405,10 +418,13 @@ const Shared = "15"
 // lua 3: a local taken from a required module's table at the top of the file
 // (`local P = test_env.P`) is a member row of that module's import
 // (parse/lang_lua_fields.go), which a bare call of the local binds through.
-var perLanguage = map[string]int{"gomod": 1, "go": 9, "java": 5, "python": 6, "typescript": 10, "c_sharp": 8, "tsx": 9,
-	"javascript": 8, "rust": 5, "cpp": 7, "cuda": 2, "hlsl": 2, "php": 4, "scala": 4, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
+//
+// go 10: both go 9 changes together, the gin one-path group handler above and
+// the flag declared at its definition and read at its use (analyze/config/usage.go).
+var perLanguage = map[string]int{"gomod": 1, "go": 10, "java": 5, "python": 7, "typescript": 11, "c_sharp": 8, "tsx": 10,
+	"javascript": 9, "rust": 5, "cpp": 7, "cuda": 2, "hlsl": 2, "php": 4, "scala": 4, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
 	"kotlin": 6, "c": 6, "lua": 3, "dart": 4, "elixir": 4, "haskell": 5, "objc": 8, "bash": 2, "zig": 1, "julia": 1, "swift": 3,
-	"vue": 1, "svelte": 1, "astro": 1, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "matlab": 1, "ocaml": 1,
+	"vue": 2, "svelte": 2, "astro": 2, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "matlab": 1, "ocaml": 1,
 	"powershell": 1, "perl": 2, "r": 1, "erlang": 1, "clojure": 1, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1, "markdown": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.

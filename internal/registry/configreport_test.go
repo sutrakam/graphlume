@@ -109,6 +109,11 @@ func TestConfigReportGroupsDeclarationsByKey(t *testing.T) {
 	if topic.Readers != 2 {
 		t.Errorf("KAFKA_TOPIC readers = %d, want 2 (bound reads lost)", topic.Readers)
 	}
+	// The first read site rides with a declared key, so a listing can cite
+	// where it is read and not only where it is declared.
+	if topic.ReadPath != "consumer/main.kt" || topic.ReadLine != 29 {
+		t.Errorf("KAFKA_TOPIC first read = %s:%d, want consumer/main.kt:29", topic.ReadPath, topic.ReadLine)
+	}
 	if len(topic.Declarations) != 3 || topic.FilePath != "a/compose.env" || topic.Line != 3 {
 		t.Errorf("declarations = %+v, first %s:%d; want all three, first a/compose.env:3",
 			topic.Declarations, topic.FilePath, topic.Line)
@@ -119,6 +124,9 @@ func TestConfigReportGroupsDeclarationsByKey(t *testing.T) {
 	missing := byName["MISSING_KEY"]
 	if missing.Declared || missing.Readers != 3 {
 		t.Fatalf("MISSING_KEY = %+v, want undeclared with 3 reads", missing)
+	}
+	if missing.ReadPath != "svc/app.py" || missing.ReadLine != 9 {
+		t.Errorf("MISSING_KEY first read = %s:%d, want svc/app.py:9", missing.ReadPath, missing.ReadLine)
 	}
 	if missing.FilePath != "svc/app.py" || missing.Line != 9 {
 		t.Errorf("MISSING_KEY site = %s:%d, want svc/app.py:9", missing.FilePath, missing.Line)
