@@ -178,6 +178,7 @@ func TestObjectOnlyCommandsSkipTheDriverListing(t *testing.T) {
 		{[]string{"rev-parse", "--git-path", "hooks"}, false},
 		{[]string{"-c", "log.showSignature=false", "--no-pager", "rev-parse", "HEAD"}, false},
 		{[]string{"merge-base", "a", "b"}, false},
+		{[]string{"config", "--path", "--get", "core.excludesFile"}, false},
 		{[]string{"cat-file", "--batch"}, false},
 		{[]string{"cat-file", "--batch", "--filters"}, true},
 		{[]string{"cat-file", "--textconv", "HEAD:a"}, true},

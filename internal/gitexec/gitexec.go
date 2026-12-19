@@ -81,8 +81,8 @@ func globalOptions(dir string) []string {
 // file, so no filter driver can run for them: they answer from the
 // repository's layout, config and object store. For these, Command skips the
 // separate git run that lists the drivers, which doubled the cost of every
-// such query.
-var objectOnly = map[string]bool{"rev-parse": true, "merge-base": true, "cat-file": true}
+// such query. config reads and writes only config files.
+var objectOnly = map[string]bool{"rev-parse": true, "merge-base": true, "cat-file": true, "config": true}
 
 // readsHooksPath are the subcommands that may be asked where the hooks live
 // (rev-parse --git-path hooks, config core.hooksPath) and never run a hook,
