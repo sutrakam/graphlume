@@ -8,7 +8,6 @@ import (
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
-
 func TestElixirRecordsArityAndCaptures(t *testing.T) {
 	res := parse(t, "cart.ex", `defmodule Shop.Cart do
   use Shop.Worker, retries: 3

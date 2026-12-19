@@ -82,11 +82,11 @@ func TestResolvedTierHeritageEdges(t *testing.T) {
 		},
 		"perl": {
 			files: map[string]string{"lib/A.pm": "package BaseB;\nsub new { 1 }\npackage MixM;\nsub mix { 1 }\npackage ClsC;\nuse parent -norequire, 'BaseB';\nour @ISA = ('MixM');\nsub run { 1 }\npackage ClsD;\nuse Mojo::Base 'BaseB', -signatures;\n1;\n"},
-			want: []string{"EXTENDS lib/A.pm:ClsC -> lib/A.pm:BaseB", "EXTENDS lib/A.pm:ClsC -> lib/A.pm:MixM", "EXTENDS lib/A.pm:ClsD -> lib/A.pm:BaseB"},
+			want:  []string{"EXTENDS lib/A.pm:ClsC -> lib/A.pm:BaseB", "EXTENDS lib/A.pm:ClsC -> lib/A.pm:MixM", "EXTENDS lib/A.pm:ClsD -> lib/A.pm:BaseB"},
 		},
 		"r": {
 			files: map[string]string{"R/a.R": "setClass(\"BaseB\", representation(x = \"numeric\"))\nsetClass(\"ClsC\", contains = \"BaseB\")\nsetClass(\"ClsD\", contains = c(\"BaseB\"))\nGenG <- R6Class(\"GenG\", public = list())\nSubS <- R6::R6Class(\"SubS\", inherit = GenG)\n"},
-			want: []string{"EXTENDS R/a.R:ClsC -> R/a.R:BaseB", "EXTENDS R/a.R:ClsD -> R/a.R:BaseB", "EXTENDS R/a.R:SubS -> R/a.R:GenG"},
+			want:  []string{"EXTENDS R/a.R:ClsC -> R/a.R:BaseB", "EXTENDS R/a.R:ClsD -> R/a.R:BaseB", "EXTENDS R/a.R:SubS -> R/a.R:GenG"},
 		},
 		"clojure": {
 			files: map[string]string{"src/a/core.clj": "(ns a.core)\n(defprotocol Greet (hello [this]))\n(defrecord Person [name] Greet (hello [this] name))\n"},

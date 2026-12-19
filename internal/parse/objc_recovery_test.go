@@ -4,7 +4,6 @@ import (
 	"testing"
 )
 
-
 // afSessionExcerpt is cut from AFNetworking's AFURLSessionManager.m (MIT
 // licence): a conditional group inside an @interface and one that splits an
 // `if` in a method, and an availability macro the grammar does not know at

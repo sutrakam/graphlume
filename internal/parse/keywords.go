@@ -23,7 +23,7 @@ import "strings"
 // JavaScript, TypeScript, Ruby and the languages not listed have no set; the
 // guard is a no-op for them.
 var keywordNames = map[string]map[string]bool{
-	"c": keywordSet("if else for while do switch case return goto break continue default sizeof"),
+	"c":    keywordSet("if else for while do switch case return goto break continue default sizeof"),
 	"objc": keywordSet("if else for while do switch case return goto break continue default sizeof"),
 	"cpp": keywordSet("if else for while do switch case return goto break continue default sizeof " +
 		"try catch throw new delete namespace template typename"),
