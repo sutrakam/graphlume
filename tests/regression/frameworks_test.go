@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -16,6 +17,14 @@ import (
 type frameworkFixture struct {
 	path string
 	src  string
+}
+
+// pageExpectation is what a client-side router's fixture must yield: every
+// PAGE route ("PAGE <path> -> <component>") and nothing else of its
+// framework, and a negative, a file at the same path that yields none.
+type pageExpectation struct {
+	pages    []string
+	negative string
 }
 
 // frameworkFixtures holds one generated fixture per framework the docs claim
@@ -62,6 +71,33 @@ var frameworkFixtures = map[api.Framework]frameworkFixture{
 	api.FrameworkVapor:         {"Sources/App/routes.swift", "import Vapor\n\nfunc routes(_ app: Application) throws {\n    app.get(\"health\") { req in \"ok\" }\n}\n"},
 	api.FrameworkHapi:          {"server.js", "const Hapi = require('@hapi/hapi');\nconst server = Hapi.server({ port: 3000 });\nserver.route({ method: 'GET', path: '/health', handler: health });\n"},
 	api.FrameworkGrape:         {"app/api/health.rb", "class Health < Grape::API\n  get :health do\n    'ok'\n  end\nend\n"},
+	// Client-side routers: a route table maps a URL (a screen name on
+	// mobile) to a component; pageExpectations says what each must yield.
+	api.FrameworkVueRouter:       {"src/router/index.ts", "import { createRouter, createWebHistory } from 'vue-router'\nimport Home from '../views/Home.vue'\nimport User from '../views/User.vue'\n\nconst routes = [\n  { path: '/', component: Home },\n  { path: '/users/:id', component: User },\n]\n\nexport default createRouter({ history: createWebHistory(), routes })\n"},
+	api.FrameworkAngularRouter:   {"src/app/app.routes.ts", "import { Routes } from '@angular/router';\nimport { HomeComponent } from './home/home.component';\nimport { UserComponent } from './user/user.component';\n\nexport const routes: Routes = [\n  { path: '', component: HomeComponent },\n  { path: 'users/:id', component: UserComponent },\n];\n"},
+	api.FrameworkReactRouter:     {"src/App.tsx", "import { BrowserRouter, Routes, Route } from 'react-router-dom';\nimport Home from './pages/Home';\nimport User from './pages/User';\n\nexport default function App() {\n  return (\n    <BrowserRouter>\n      <Routes>\n        <Route path=\"/\" element={<Home />} />\n        <Route path=\"/users/:id\" element={<User />} />\n      </Routes>\n    </BrowserRouter>\n  );\n}\n"},
+	api.FrameworkReactNavigation: {"src/navigation/RootNavigator.tsx", "import { createNativeStackNavigator } from '@react-navigation/native-stack';\nimport HomeScreen from '../screens/HomeScreen';\nimport UserScreen from '../screens/UserScreen';\n\nconst Stack = createNativeStackNavigator();\n\nexport function RootNavigator() {\n  return (\n    <Stack.Navigator>\n      <Stack.Screen name=\"Home\" component={HomeScreen} />\n      <Stack.Screen name=\"User\" component={UserScreen} />\n    </Stack.Navigator>\n  );\n}\n"},
+}
+
+// pageExpectations: the negative is the same table in a file that does not
+// import the router, which is then only an array of objects or JSX.
+var pageExpectations = map[api.Framework]pageExpectation{
+	api.FrameworkVueRouter: {
+		pages:    []string{"PAGE / -> Home", "PAGE /users/:id -> User"},
+		negative: "import Home from '../views/Home.vue'\n\nexport const links = [\n  { path: '/', component: Home },\n]\n",
+	},
+	api.FrameworkAngularRouter: {
+		pages:    []string{"PAGE / -> HomeComponent", "PAGE /users/:id -> UserComponent"},
+		negative: "import { HomeComponent } from './home/home.component';\n\nexport const links = [\n  { path: '', component: HomeComponent },\n];\n",
+	},
+	api.FrameworkReactRouter: {
+		pages:    []string{"PAGE / -> Home", "PAGE /users/:id -> User"},
+		negative: "import Home from './pages/Home';\n\nexport default function App() {\n  return <Route path=\"/\" element={<Home />} />;\n}\n",
+	},
+	api.FrameworkReactNavigation: {
+		pages:    []string{"PAGE Home -> HomeScreen", "PAGE User -> UserScreen"},
+		negative: "import HomeScreen from '../screens/HomeScreen';\n\nexport function RootNavigator() {\n  return <Stack.Screen name=\"Home\" component={HomeScreen} />;\n}\n",
+	},
 }
 
 var discoveryClaim = regexp.MustCompile(`Discovery covers ([a-z0-9, -]+)\.`)
@@ -123,7 +159,26 @@ func TestEveryClaimedFrameworkHasFixture(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, r := range api.Extract(fx.path, body) {
+			routes := api.Extract(fx.path, body)
+			if exp, ok := pageExpectations[fw]; ok {
+				var got []string
+				for _, r := range routes {
+					if r.Framework == fw {
+						got = append(got, r.Signature()+" -> "+r.Handler)
+					}
+				}
+				want := slices.Sorted(slices.Values(exp.pages))
+				slices.Sort(got)
+				if !slices.Equal(got, want) {
+					t.Errorf("fixture %s routes:\n got  %q\n want %q", fx.path, got, want)
+				}
+				for _, r := range api.Extract(fx.path, []byte(exp.negative)) {
+					if r.Framework == fw {
+						t.Errorf("negative fixture %s yields a %s route: %s -> %s", fx.path, fw, r.Signature(), r.Handler)
+					}
+				}
+			}
+			for _, r := range routes {
 				if r.Framework == fw {
 					return
 				}
