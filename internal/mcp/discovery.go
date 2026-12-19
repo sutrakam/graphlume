@@ -184,6 +184,15 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 		})
 		if len(live) <= maxGuardItemRoutes {
 			items = append(items, guardItems(e)...)
+			// A handler written in place has no name to look up, so what it
+			// calls is listed with the route (inlinehandler.go).
+			if isInlineHandler(e) {
+				calls, _, err := s.inlineCalleeItems(ctx, runID, []registry.Endpoint{e}, nil, "", maxInlineCalleeItems)
+				if err != nil {
+					resp.Notes = append(resp.Notes, fmt.Sprintf("inline handler callees unavailable: %v", err))
+				}
+				items = append(items, calls...)
+			}
 		}
 	}
 	specOnly := 0
@@ -875,6 +884,10 @@ func guardsText(gs []registry.RouteGuard) string {
 // maxGuardItemRoutes is how many routes an endpoints answer may match and
 // still list each route's guards as items.
 const maxGuardItemRoutes = 5
+
+// maxInlineCalleeItems is how many calls of one inline handler a route answer
+// lists.
+const maxInlineCalleeItems = 10
 
 // guardItems lists a route's guards as items: the declaration as written,
 // its scope and where it is.
