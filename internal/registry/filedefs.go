@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -97,12 +98,20 @@ func (r *Registry) FilesHoldingWords(ctx context.Context, runID int64, sets [][]
 	if expr.Len() == 0 {
 		return ids, true, nil
 	}
+	// The expression matches row by row: a file of several rows is judged
+	// as a whole, so a word in one piece and its partner in another still
+	// keep the file (the caller concludes absence from what is left out).
+	whole, err := r.chunkedFilesHolding(ctx, runID, sets)
+	if err != nil {
+		return nil, false, fmt.Errorf("registry: files holding words: %w", err)
+	}
+	for id := range whole {
+		ids[id] = struct{}{}
+	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT m.file_id
-		  FROM files_fts
-		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  JOIN files f ON f.id = m.file_id
-		 WHERE files_fts MATCH ? AND f.index_run_id = ?`, expr.String(), runID)
+		SELECT f.id
+		  FROM files f
+		 WHERE f.id IN (`+ftsMatchedFiles+`) AND f.index_run_id = ?`, expr.String(), runID)
 	if err != nil {
 		return nil, false, fmt.Errorf("registry: files holding words: %w", err)
 	}
@@ -118,4 +127,104 @@ func (r *Registry) FilesHoldingWords(ctx context.Context, runID int64, sets [][]
 		return nil, false, fmt.Errorf("registry: files holding words: %w", err)
 	}
 	return ids, true, nil
+}
+
+// chunkedFilesHolding returns the run's files stored as several files_fts rows
+// (FTSChunkBytes) whose text, taken whole, holds every word of at least one of
+// sets. A full-text query that needs all its words matches one row at a time,
+// so it cannot see such a file whole; each word is looked up on its own here
+// and the sets are judged per file. A word is matched as FilesHoldingWords
+// matches it, a phrase when it has a space; one with no letter or digit is
+// held by no file. Nil when the run has no such file, which is the usual case.
+func (r *Registry) chunkedFilesHolding(ctx context.Context, runID int64, sets [][]string) (map[int64]struct{}, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT m.file_id
+		  FROM files_fts_map m
+		  JOIN files f ON f.id = m.file_id
+		 WHERE f.index_run_id = ?
+		 GROUP BY m.file_id
+		HAVING count(*) > 1`, runID)
+	if err != nil {
+		return nil, err
+	}
+	var chunked []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		chunked = append(chunked, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if len(chunked) == 0 {
+		return nil, nil
+	}
+	idsJSON, err := json.Marshal(chunked)
+	if err != nil {
+		return nil, err
+	}
+	holds := map[string]map[int64]bool{}
+	for _, set := range sets {
+		for _, w := range set {
+			if _, done := holds[w]; done {
+				continue
+			}
+			holds[w] = map[int64]bool{}
+			if strings.IndexFunc(w, func(c rune) bool { return unicode.IsLetter(c) || unicode.IsDigit(c) }) < 0 {
+				continue
+			}
+			wr, err := r.db.QueryContext(ctx, `
+				SELECT DISTINCT m.file_id
+				  FROM files_fts
+				  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
+				 WHERE files_fts MATCH ? AND m.file_id IN (SELECT value FROM json_each(?))`,
+				`content : "`+strings.ReplaceAll(w, `"`, `""`)+`"`, string(idsJSON))
+			if err != nil {
+				return nil, err
+			}
+			for wr.Next() {
+				var id int64
+				if err := wr.Scan(&id); err != nil {
+					_ = wr.Close()
+					return nil, err
+				}
+				holds[w][id] = true
+			}
+			if err := wr.Close(); err != nil {
+				return nil, err
+			}
+		}
+	}
+	out := map[int64]struct{}{}
+	for _, id := range chunked {
+		for _, set := range sets {
+			all := len(set) > 0
+			for _, w := range set {
+				all = all && holds[w][id]
+			}
+			if all {
+				out[id] = struct{}{}
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+// chunkedFilesHoldingJSON is chunkedFilesHolding as a JSON array of ids, for
+// a statement that reads f.id IN (SELECT value FROM json_each(?)).
+func (r *Registry) chunkedFilesHoldingJSON(ctx context.Context, runID int64, sets [][]string) (string, error) {
+	held, err := r.chunkedFilesHolding(ctx, runID, sets)
+	if err != nil {
+		return "", err
+	}
+	ids := make([]int64, 0, len(held))
+	for id := range held {
+		ids = append(ids, id)
+	}
+	b, err := json.Marshal(ids)
+	return string(b), err
 }

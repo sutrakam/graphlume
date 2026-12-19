@@ -29,10 +29,8 @@ func (r *Registry) GoModFiles(ctx context.Context, runID int64) ([]FileText, err
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len)
 		  FROM files f
-		  JOIN files_fts_map m ON m.file_id = f.id
-		  JOIN files_fts       ON files_fts.rowid = m.fts_rowid
-		  JOIN file_blobs fb ON fb.file_id = m.file_id
-		 WHERE f.index_run_id = ?
+		  JOIN file_blobs fb ON fb.file_id = f.id
+		 WHERE f.index_run_id = ? AND `+fileHasFTS+`
 		   AND (f.path = 'go.mod' OR f.path LIKE '%/go.mod')
 		 ORDER BY f.path`, runID)
 	if err != nil {
@@ -243,10 +241,8 @@ func (r *Registry) GoPackageName(ctx context.Context, runID int64, dir string) (
 	err := r.db.QueryRowContext(ctx, `
 		SELECT gl_file_blob(fb.zstd, fb.raw_len)
 		  FROM files f
-		  JOIN files_fts_map m ON m.file_id = f.id
-		  JOIN files_fts       ON files_fts.rowid = m.fts_rowid
-		  JOIN file_blobs fb ON fb.file_id = m.file_id
-		 WHERE f.index_run_id = ?
+		  JOIN file_blobs fb ON fb.file_id = f.id
+		 WHERE f.index_run_id = ? AND `+fileHasFTS+`
 		   AND f.path LIKE '%.go' AND f.path NOT LIKE '%\_test.go' ESCAPE '\'
 		   AND `+inDir+`
 		 ORDER BY f.path
@@ -387,10 +383,8 @@ func (r *Registry) GoPackageFiles(ctx context.Context, runID int64, dir string) 
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len)
 		  FROM files f
-		  JOIN files_fts_map m ON m.file_id = f.id
-		  JOIN files_fts       ON files_fts.rowid = m.fts_rowid
-		  JOIN file_blobs fb ON fb.file_id = m.file_id
-		 WHERE f.index_run_id = ?
+		  JOIN file_blobs fb ON fb.file_id = f.id
+		 WHERE f.index_run_id = ? AND `+fileHasFTS+`
 		   AND f.path LIKE '%.go' AND f.path NOT LIKE '%\_test.go' ESCAPE '\'
 		   AND `+inDir+`
 		 ORDER BY f.path`, args...)

@@ -24,10 +24,8 @@ func (r *Registry) UnparsedFilesNaming(ctx context.Context, runID int64, name st
 	}
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT f.path, f.language, f.size_bytes, f.parse_status, COALESCE(f.parse_error, '')
-		  FROM files_fts
-		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  JOIN files f         ON f.id = m.file_id
-		 WHERE files_fts MATCH ? AND f.index_run_id = ? AND f.parse_status = ?
+		  FROM files f
+		 WHERE f.id IN (`+ftsMatchedFiles+`) AND f.index_run_id = ? AND f.parse_status = ?
 		 ORDER BY f.path
 		 LIMIT 200`, phrase, runID, model.ParseStatusSkipped)
 	if err != nil {

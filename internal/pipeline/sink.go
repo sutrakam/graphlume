@@ -347,7 +347,13 @@ func hasSearchText(facts FileFacts) bool {
 // suppressed wholesale rather than pattern-matched line by line.
 func newSearchText(facts FileFacts) *searchText {
 	text, findings := security.RedactFile(facts.File.Path, string(facts.Content))
-	return &searchText{text: text, expanded: search.ExpandIdentifiers(text), secrets: len(findings)}
+	// A text the index stores as several rows has each piece expanded on its
+	// own when it is written; expanding the whole here would only be dropped.
+	expanded := ""
+	if len(text) <= registry.FTSChunkBytes {
+		expanded = search.ExpandIdentifiers(text)
+	}
+	return &searchText{text: text, expanded: expanded, secrets: len(findings)}
 }
 
 // PrepareFile redacts the file's text and expands its identifiers for the

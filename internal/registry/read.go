@@ -543,19 +543,24 @@ type FileMatch struct {
 // reader is supposed to see yet.
 //
 // The query is matched against both `content` and `expanded`, so a bare word
-// finds identifiers that merely contain it.
+// finds identifiers that merely contain it. A file stored as several rows
+// (FTSChunkBytes) is one hit, scored by its best row.
 func (r *Registry) SearchFiles(ctx context.Context, query string, limit int) ([]FileMatch, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT f.id, f.path, bm25(files_fts)
-		  FROM files_fts
-		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  JOIN files f         ON f.id = m.file_id
-		  JOIN index_runs r    ON r.id = f.index_run_id AND r.committed = 1
-		 WHERE files_fts MATCH ?
-		 ORDER BY bm25(files_fts), f.path
+		WITH hits AS MATERIALIZED (
+		    SELECT m.file_id, bm25(files_fts) AS score
+		      FROM files_fts
+		      JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
+		     WHERE files_fts MATCH ?)
+		SELECT f.id, f.path, min(h.score) AS score
+		  FROM hits h
+		  JOIN files f      ON f.id = h.file_id
+		  JOIN index_runs r ON r.id = f.index_run_id AND r.committed = 1
+		 GROUP BY f.id
+		 ORDER BY score, f.path
 		 LIMIT ?`, query, limit)
 	if err != nil {
 		return nil, fmt.Errorf("registry: search: %w", err)

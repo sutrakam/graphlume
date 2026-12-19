@@ -564,11 +564,10 @@ func (r *Registry) backfillDefinitionSlice(ctx context.Context, runID, after int
 	defer func() { _ = stmt.Close() }()
 
 	trows, err := tx.QueryContext(ctx, `
-		SELECT m.file_id, gl_file_blob(fb.zstd, fb.raw_len)
-		  FROM files_fts_map m
-		  JOIN files_fts       ON files_fts.rowid = m.fts_rowid
-		  JOIN file_blobs fb ON fb.file_id = m.file_id
-		 WHERE m.file_id IN (SELECT value FROM json_each(?))`, slice)
+		SELECT f.id, gl_file_blob(fb.zstd, fb.raw_len)
+		  FROM files f
+		  JOIN file_blobs fb ON fb.file_id = f.id
+		 WHERE f.id IN (SELECT value FROM json_each(?)) AND `+fileHasFTS, slice)
 	if err != nil {
 		return 0, 0, false, fmt.Errorf("registry: backfill definitions: files: %w", err)
 	}
