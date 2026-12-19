@@ -183,10 +183,10 @@ func TestMergeMCPConfigKeepsWhatTheUserAddedToTheEntry(t *testing.T) {
 
 // CLI end-to-end C3: install wrote through a 0444 config file.
 func TestInstallLeavesAReadOnlyConfigAlone(t *testing.T) {
+	parallelTest(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("permission bits")
 	}
-	parallelTest(t)
 	home, root := t.TempDir(), t.TempDir()
 	path := filepath.Join(root, ".mcp.json")
 	const body = `{"mcpServers":{}}`

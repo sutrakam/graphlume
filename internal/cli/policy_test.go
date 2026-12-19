@@ -42,16 +42,19 @@ func exitCode(t *testing.T, root string, args ...string) (string, int) {
 	return out + "\n" + err.Error(), 1
 }
 
-// blastRepo: svc/repo.go changes at HEAD and svc/payment.go depends on it, so
-// the diff has dependants. Indexed at HEAD.
+// blastRepo: svc/repo.go changes at HEAD, Save's body among it, and
+// svc/payment.go calls Save, so the diff has dependants. Indexed at HEAD.
+// (Only the definitions a diff's lines touch are seeds: a new method alone
+// has no dependants.)
 func blastRepo(t *testing.T) policyRepo {
 	t.Helper()
 	r := newImpactRepo(t)
 	r.write(t, "svc/repo.go", repoGo)
 	r.write(t, "svc/payment.go", paymentGo)
 	r.commit(t, "add the service", "svc/repo.go", "svc/payment.go")
-	r.write(t, "svc/repo.go", repoGo+"\nfunc (r *Repo) Delete(id string) error { return nil }\n")
-	r.commit(t, "add Delete", "svc/repo.go")
+	r.write(t, "svc/repo.go", strings.Replace(repoGo, "{ return nil }", "{ _ = id; return nil }", 1)+
+		"\nfunc (r *Repo) Delete(id string) error { return nil }\n")
+	r.commit(t, "change Save, add Delete", "svc/repo.go")
 	r.index(t)
 	return policyRepo{r}
 }

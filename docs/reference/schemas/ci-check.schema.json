@@ -1718,6 +1718,12 @@
           },
           "type": "array"
         },
+        "untouched_definition_files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "vendored_files": {
           "items": {
             "type": "string"
