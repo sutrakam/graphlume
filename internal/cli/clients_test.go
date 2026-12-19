@@ -655,3 +655,41 @@ func TestCleanAgentsRemovesTheFileInstallCreated(t *testing.T) {
 		t.Errorf("the config with other servers was not kept as it was: %v\n%s", err, b)
 	}
 }
+
+// Re-measurement regression of C2: removing an emptied config deleted an
+// empty ~/.gemini/settings.json the user made before install, since after
+// install it holds what a created one holds. Only a file install created is
+// removed; the user's own stays, without GraphLume's entry.
+func TestCleanAgentsKeepsTheUsersEmptyConfig(t *testing.T) {
+	home, root := isolateHome(t), t.TempDir()
+	mine := filepath.Join(home, ".gemini", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(mine), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mine, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// install --create: the Gemini file is the user's, Windsurf's is new.
+	if _, err := installClients(home, root, testSpec, true, false, false, []string{"gemini", "windsurf"}); err != nil {
+		t.Fatal(err)
+	}
+	created := filepath.Join(home, ".codeium", "windsurf", "mcp_config.json")
+	for _, p := range []string{mine, created} {
+		if b, err := os.ReadFile(p); err != nil || !strings.Contains(string(b), "graphlume") {
+			t.Fatalf("install did not register in %s: %v %q", p, err, b)
+		}
+	}
+	if _, err := cleanAgentConfigs(home, root, false); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(mine)
+	if err != nil {
+		t.Fatalf("clean --agents deleted the user's own %s: %v", mine, err)
+	}
+	if strings.Contains(string(b), "graphlume") {
+		t.Errorf("GraphLume's entry is still in %s: %q", mine, b)
+	}
+	if b, err := os.ReadFile(created); err == nil {
+		t.Errorf("clean left the file install created behind: %s %q", created, b)
+	}
+}
