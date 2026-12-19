@@ -2387,3 +2387,36 @@ func TestBashEscapedDotSourcesAFile(t *testing.T) {
 		}
 	}
 }
+
+// A local taken from a required module's table at the top of the file is a
+// member row of that module: luarocks' specs write `local P = test_env.P` and
+// then call `P(...)`. A local inside a function and a field of a table that
+// no require bound are not rows (the require inside the function is a row of
+// its own, as TestLuaImports has it, and its field is not).
+func TestLuaLocalTakenFromARequiredModuleIsAMemberRow(t *testing.T) {
+	res := parse(t, "spec/unit/dir_spec.lua", `local test_env = require("spec.util.test_env")
+local P = test_env.P
+local run = test_env.run_luarocks
+local insert = table.insert
+local cfg = config.cfg
+
+local function f()
+  local V = test_env.V
+  local u = require("x.y")
+  local w = u.w
+end
+`)
+	want := map[string]bool{"spec.util.test_env test_env": true, "spec.util.test_env .P": true, "spec.util.test_env .run=run_luarocks": true, "x.y u": true}
+	got := map[string]bool{}
+	for _, imp := range res.Imports {
+		got[imp.Path+" "+imp.Alias] = true
+	}
+	for k := range want {
+		if !got[k] {
+			t.Errorf("missing row %q; got %v", k, got)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("rows = %v, want exactly %v", got, want)
+	}
+}

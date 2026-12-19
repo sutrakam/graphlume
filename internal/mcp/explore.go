@@ -179,6 +179,22 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 		}
 	}
 
+	// Calls the inline handlers of routes declared here make: the literal is
+	// the route's handler and holds its calls (inlinehandler.go).
+	var inlineEndpoints []registry.Endpoint
+	endpointsList, endpointsErr := s.endpointReport(ctx, runID)
+	if endpointsErr == nil {
+		for _, ep := range endpointsList {
+			if declaredInlineIn(ep, target.SymbolHit) {
+				inlineEndpoints = append(inlineEndpoints, ep)
+			}
+		}
+	}
+	inlineCallees, inlineTotal, inlineErr := s.inlineCalleeItems(ctx, runID, inlineEndpoints, &target.SymbolHit, minConf, limit)
+	if inlineErr != nil {
+		sectionNotes = append(sectionNotes, fmt.Sprintf("inline handler callees unavailable: %v", inlineErr))
+	}
+
 	// Downstream callees.
 	for _, e := range calleeEdges {
 		resp.Items = append(resp.Items, Item{
@@ -190,6 +206,17 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 			Source:     e.Source,
 			Why:        fmt.Sprintf("called by %s (%s)", target.Name, e.Confidence),
 		})
+	}
+	resp.Items = append(resp.Items, inlineCallees...)
+	if inlineTotal > 0 {
+		resp.Summary = strings.TrimSuffix(resp.Summary, " recorded.") + fmt.Sprintf(
+			" recorded, and %d more in the inline handlers of the routes it declares.", inlineTotal)
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"%d further call(s) are made by the inline handlers of %d route(s) %s declares; each is the route's handler, so the calls are recorded from it (listed as callee rows naming the route).",
+			inlineTotal, len(inlineEndpoints), target.Name))
+		if inlineTotal > len(inlineCallees) {
+			resp.markTruncated(fmt.Sprintf("showing %d of %d inline handler call(s)", len(inlineCallees), inlineTotal))
+		}
 	}
 	if calleeErr == nil && calleeTotal > len(calleeEdges) {
 		resp.markTruncated(fmt.Sprintf("showing %d of %d callee(s)", len(calleeEdges), calleeTotal))
@@ -224,25 +251,33 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 	// framework is told about it, usually not where the handler is, so the
 	// edge from the route is what says so; the file and line only identify a
 	// route declared inside the definition itself (an inline handler).
-	served := 0
-	if endpoints, err := s.endpointReport(ctx, runID); err != nil {
+	served, handled := 0, 0
+	if err := endpointsErr; err != nil {
 		resp.Notes = append(resp.Notes, fmt.Sprintf("endpoints unavailable: %v", err))
 	} else {
-		for _, ep := range endpoints {
+		for _, ep := range endpointsList {
 			inline := ep.HandlerID == 0 && ep.FilePath == target.FilePath && ep.Line >= target.StartLine && ep.Line <= target.EndLine
-			if ep.HandlerID != target.ID && !inline {
+			literal := declaredInlineIn(ep, target.SymbolHit)
+			if ep.HandlerID != target.ID && !inline && !literal {
 				continue
 			}
 			served++
+			if !literal {
+				handled++
+			}
 			if served > limit {
 				continue
+			}
+			why := fmt.Sprintf("HTTP endpoint handled by %s", target.Name)
+			if literal {
+				why = fmt.Sprintf("HTTP endpoint declared in %s, handled by its %s", target.Name, ep.Handler)
 			}
 			resp.Items = append(resp.Items, Item{
 				Kind: "endpoint",
 				Name: ep.Signature,
 				Path: ep.FilePath,
 				Line: ep.Line,
-				Why:  fmt.Sprintf("HTTP endpoint handled by %s", target.Name),
+				Why:  why,
 			})
 		}
 	}
@@ -302,10 +337,10 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 
 	resp.Notes = append(resp.Notes, fmt.Sprintf("Centrality: %s.", centralityDesc))
 
-	if callerTotal == 0 && served > 0 {
+	if callerTotal == 0 && handled > 0 {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
 			"No code calls %s: %d route(s) serve it. The framework calls a handler, so its callers are the routes listed, not call edges.",
-			target.Name, served))
+			target.Name, handled))
 	} else if callerTotal == 0 && configReaders > 0 {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
 			"%s is a configuration key: code reads it rather than calls it, so its readers are the config_reader rows, not call edges.",

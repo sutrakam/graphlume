@@ -201,6 +201,23 @@ func (s *Server) findCallees(ctx context.Context, req *sdk.CallToolRequest, args
 		Page:  page,
 	}
 	resp.Items = page.takeAnchor(resp.Items)
+	// The calls of the inline handlers of routes declared here, on the first
+	// page, after the definition's own (inlinehandler.go).
+	if offset == 0 {
+		if endpoints, err := s.endpointReport(ctx, sel.RunID); err == nil {
+			calls, n, err := s.inlineCalleeItems(ctx, sel.RunID, endpoints, &sel.Target.SymbolHit, minConf, limit)
+			if err != nil {
+				resp.Notes = append(resp.Notes, fmt.Sprintf("inline handler callees unavailable: %v", err))
+			}
+			if n > 0 {
+				resp.Items = append(resp.Items, calls...)
+				resp.Summary += fmt.Sprintf(" The inline handlers of routes it declares make %d more, listed after its own as callee rows naming the route.", n)
+				if n > len(calls) {
+					resp.markTruncated(fmt.Sprintf("showing %d of %d inline handler call(s)", len(calls), n))
+				}
+			}
+		}
+	}
 	s.gate(ctx, resp, sel, "callee lookup", aboutCallees)
 	// The gap here has a different shape from callers', so it gets its
 	// own sentence: a call into a library has no definition in this index and

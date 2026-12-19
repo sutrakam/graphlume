@@ -169,7 +169,7 @@ func GoGuards(src []byte) GoGuardFile {
 					open := strings.Index(raw[m[0]:], "(") + m[0]
 					args, end := SplitCallArgs(text, offsets[i]+open)
 					if len(args) > 1 {
-						gv := GoRouterVar{Root: v.Root, Prefix: joinRoutePath(v.Prefix, raw[m[6]:m[7]])}
+						gv := GoRouterVar{Root: v.Root, Prefix: joinRoutePath(v.Prefix, raw[m[6]:m[7]]), Chain: v.derive(raw[m[2]:m[3]])}
 						out.Uses[fnKey] = append(out.Uses[fnKey], GoRouterUse{Line: i + 1, Var: gv, Args: args[1:],
 							Written: oneLine(text[offsets[i]+m[0] : max(end, offsets[i]+open+1)])})
 					}

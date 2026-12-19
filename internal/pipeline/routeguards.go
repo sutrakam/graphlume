@@ -711,13 +711,7 @@ func (l *guardLinker) goGuards() error {
 		return api.GuardGlobal
 	}
 
-	covers := func(on, v api.GoRouterVar) bool {
-		if on.Root != v.Root {
-			return false
-		}
-		a, b := strings.TrimSuffix(on.Prefix, "/"), strings.TrimSuffix(v.Prefix, "/")
-		return a == "" || a == b || strings.HasPrefix(b, a+"/")
-	}
+	covers := func(on, v api.GoRouterVar) bool { return on.Under(v) }
 
 	var guardsAt func(file, fn string, v api.GoRouterVar, line int, depth int) []use
 	guardsAt = func(file, fn string, v api.GoRouterVar, line int, depth int) []use {

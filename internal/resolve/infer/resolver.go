@@ -1969,7 +1969,17 @@ type importSet struct {
 	// reaches and include it, by path without extension. Only for a language
 	// with LanguageSpec.HeaderPairs. See headerImplementers.
 	implementers map[string]bool
+
+	// luaFields maps a Lua local taken from a required module's table
+	// (`local P = test_env.P`) to that module's path and the field's name.
+	// Kept apart from members, which the rules for imported names read: the
+	// local may hold a function or any other value, and only a bare call of
+	// it is bound through it (luaFieldCall).
+	luaFields map[string]luaField
 }
+
+// luaField is one Lua local taken from a required module's table.
+type luaField struct{ path, field string }
 
 // renameSeparator joins the local name and the exported name in a member
 // import's alias: ".local=exported". internal/parse writes it.
@@ -2054,6 +2064,20 @@ func buildImportSet(spec LanguageSpec, imports []registry.Import) importSet {
 		if isMember {
 			// ".local=exported": the member was imported under another name.
 			member, exported, _ = strings.Cut(member, renameSeparator)
+		}
+		if isMember && spec.Name == "lua" {
+			if member != "" {
+				if exported == "" {
+					exported = member
+				}
+				if s.luaFields == nil {
+					s.luaFields = map[string]luaField{}
+				}
+				if _, dup := s.luaFields[member]; !dup {
+					s.luaFields[member] = luaField{path: imp.Path, field: exported}
+				}
+			}
+			continue
 		}
 		p := strings.Trim(imp.Path, "./")
 		if isMember {

@@ -1,4 +1,4 @@
-3322e846150c569ee8788549b65ed98fafd3708de9320baa4c404e566efa5b13
+04166a006fc959d95d0fa2c2e440f42b179f2b19455154086744df6f617f0d38
 shared 15
 apex 2
 astro 1
@@ -18,7 +18,7 @@ erlang 1
 fortran 1
 fsharp 1
 gdscript 1
-go 8
+go 9
 gomod 1
 graphql 1
 haskell 5
@@ -28,7 +28,7 @@ javascript 8
 jq 1
 julia 1
 kotlin 6
-lua 2
+lua 3
 markdown 1
 matlab 1
 nim 1

@@ -1,9 +1,11 @@
 package api
 
 import (
-	"github.com/sutrakam/graphlume/internal/relazy"
 	"path"
+	"strconv"
 	"strings"
+
+	"github.com/sutrakam/graphlume/internal/relazy"
 )
 
 // Go routers built in one function and filled in another.
@@ -60,6 +62,36 @@ type GoRouterFunc struct {
 type GoRouterVar struct {
 	Root   string
 	Prefix string
+	// Chain names the groups the expression was derived through after Root,
+	// outermost first, joined with "/": "v1" for `v1 := r.Group("/api")`,
+	// "v1/admin" for `admin := v1.Group("/admin")`, and a closure's router
+	// by its parameter and line ("r@12"). Middleware a group is given runs
+	// for the routes of that group and of groups derived from it, not for
+	// every route whose path happens to start with its prefix: gin's
+	// `testAuth := r.Group("/api/ping")` is not under `v1 := r.Group("/api")`,
+	// and v1.Use(auth) does not run for it.
+	Chain string
+}
+
+// derive is the chain of a group named name made from v.
+func (v GoRouterVar) derive(name string) string {
+	if v.Chain == "" {
+		return name
+	}
+	return v.Chain + "/" + name
+}
+
+// Under reports whether middleware attached to on runs for a route
+// registered on v: the same root, a prefix of v's, and v derived from on.
+func (on GoRouterVar) Under(v GoRouterVar) bool {
+	if on.Root != v.Root {
+		return false
+	}
+	a, b := strings.TrimSuffix(on.Prefix, "/"), strings.TrimSuffix(v.Prefix, "/")
+	if a != "" && a != b && !strings.HasPrefix(b, a+"/") {
+		return false
+	}
+	return on.Chain == "" || on.Chain == v.Chain || strings.HasPrefix(v.Chain, on.Chain+"/")
 }
 
 // GoRouteSite is where a route is registered.
@@ -197,7 +229,8 @@ func walkGoRouterScopes(lines []string, hook func(i int, fn string, resolve func
 		if m := findIf(strings.Contains(line, "func") && (strings.Contains(line, "Route") || strings.Contains(line, "Group")), goClosure, line); m != nil {
 			if parent, ok := resolve(m[1]); ok {
 				closures = append(closures, scope{name: m[3],
-					v: GoRouterVar{Root: parent.Root, Prefix: joinRoutePath(parent.Prefix, m[2])}, depth: depth})
+					v: GoRouterVar{Root: parent.Root, Prefix: joinRoutePath(parent.Prefix, m[2]),
+						Chain: parent.derive(m[3] + "@" + strconv.Itoa(i+1))}, depth: depth})
 			}
 		}
 		if m := findIf(strings.Contains(line, "New") || strings.Contains(line, "Default"), goNewRouter, line); m != nil {
@@ -211,12 +244,12 @@ func walkGoRouterScopes(lines []string, hook func(i int, fn string, resolve func
 				vars[m[2]] = GoRouterVar{Root: m[2]}
 			}
 			if parent, ok := resolve(m[2]); ok {
-				vars[m[1]] = GoRouterVar{Root: parent.Root, Prefix: joinRoutePath(parent.Prefix, m[3])}
+				vars[m[1]] = GoRouterVar{Root: parent.Root, Prefix: joinRoutePath(parent.Prefix, m[3]), Chain: parent.derive(m[1])}
 			}
 		}
 		if m := findIf(strings.Contains(line, "Subrouter"), goSubrouter, line); m != nil {
 			if parent, ok := resolve(m[2]); ok {
-				vars[m[1]] = GoRouterVar{Root: parent.Root, Prefix: joinRoutePath(parent.Prefix, m[3])}
+				vars[m[1]] = GoRouterVar{Root: parent.Root, Prefix: joinRoutePath(parent.Prefix, m[3]), Chain: parent.derive(m[1])}
 			}
 		}
 		if hook != nil {
@@ -233,12 +266,12 @@ func walkGoRouterScopes(lines []string, hook func(i int, fn string, resolve func
 		if m := findIf(hasQuote && strings.Contains(line, "Mount"), goMountCall, line); m != nil {
 			if v, ok := resolve(m[1]); ok {
 				fn.Calls = append(fn.Calls, GoRouterCall{Qual: m[3], Func: m[4], Mounted: true,
-					Arg: GoRouterVar{Root: v.Root, Prefix: joinRoutePath(v.Prefix, m[2])}, Line: i + 1})
+					Arg: GoRouterVar{Root: v.Root, Prefix: joinRoutePath(v.Prefix, m[2]), Chain: v.Chain}, Line: i + 1})
 			}
 		} else if m := findIf(hasQuote && strings.Contains(line, "Route"), goRouteFunc, line); m != nil && m[4] != "func" {
 			if v, ok := resolve(m[1]); ok {
 				fn.Calls = append(fn.Calls, GoRouterCall{Qual: m[3], Func: m[4],
-					Arg: GoRouterVar{Root: v.Root, Prefix: joinRoutePath(v.Prefix, m[2])}, Line: i + 1})
+					Arg: GoRouterVar{Root: v.Root, Prefix: joinRoutePath(v.Prefix, m[2]), Chain: v.Chain}, Line: i + 1})
 			}
 		} else if len(vars) > 0 || len(closures) > 0 || (fn != nil && fn.Param != "") {
 			// A call passes a router on only if its argument resolves to one,
@@ -255,7 +288,7 @@ func walkGoRouterScopes(lines []string, hook func(i int, fn string, resolve func
 					continue
 				}
 				fn.Calls = append(fn.Calls, GoRouterCall{Qual: qual, Func: callee,
-					Arg: GoRouterVar{Root: v.Root, Prefix: joinRoutePath(v.Prefix, m[4])}, Line: i + 1})
+					Arg: GoRouterVar{Root: v.Root, Prefix: joinRoutePath(v.Prefix, m[4]), Chain: v.Chain}, Line: i + 1})
 			}
 		}
 		if m := goReturnIdent.FindStringSubmatch(line); m != nil {

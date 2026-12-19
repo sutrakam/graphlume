@@ -70,6 +70,10 @@ func (p *genericParser) importedBindings(tree *ts.Tree, src []byte) (out []Impor
 	if tree != nil && p.entry.Name == "solidity" {
 		return p.solidityBindings(tree, src)
 	}
+	if tree != nil && p.entry.Name == "lua" && tree.RootNode() != nil {
+		defer recoverPanic()
+		return p.luaFieldBindings(tree.RootNode(), src)
+	}
 	if tree == nil || !importBindingLanguages[p.entry.Name] {
 		return nil
 	}
