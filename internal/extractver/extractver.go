@@ -355,11 +355,19 @@ const Shared = "15"
 // yields no routes from the urlconf alone (MountPythonRouters derives them
 // from the class), and class bases written over several lines are read.
 //
+// typescript 8, tsx 7, javascript 6, go 7, c_sharp 7, kotlin 5, rust 4: route
+// readers read call expressions (api/callscan.go): an HTTP client request is
+// no route, a route handler written as a function literal gets a symbol of its
+// own, and wrapped Axum, Actix builder, minimal-API Map, Fastify plugin, chi
+// With and koa-router del routes are read.
+// typescript 9, tsx 8, javascript 7, rust 5: Express and Koa in-file mounts
+// are read as calls, Apollo cache typePolicies are no resolvers, and a Rust
+// builder route keeps its handler's module path.
 // caddy 1, disassembly 1, jq 1, nim 1: these four grammars are no longer part
 // of GraphLume (internal/grammarset), so a file an earlier build recorded
 // under one of them is read again once and keeps no rows from that grammar.
-var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 5, "python": 6, "typescript": 9, "c_sharp": 8, "tsx": 8,
-	"javascript": 6, "rust": 4, "cpp": 7, "cuda": 2, "hlsl": 2, "php": 4, "scala": 4, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
+var perLanguage = map[string]int{"gomod": 1, "go": 7, "java": 5, "python": 6, "typescript": 9, "c_sharp": 8, "tsx": 8,
+	"javascript": 7, "rust": 5, "cpp": 7, "cuda": 2, "hlsl": 2, "php": 4, "scala": 4, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
 	"kotlin": 6, "c": 6, "lua": 2, "dart": 4, "elixir": 4, "haskell": 5, "objc": 8, "bash": 2, "zig": 1, "julia": 1, "swift": 2,
 	"vue": 1, "svelte": 1, "astro": 1, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "matlab": 1, "ocaml": 1,
 	"powershell": 1, "perl": 2, "r": 1, "erlang": 1, "clojure": 1,

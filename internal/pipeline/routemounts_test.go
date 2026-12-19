@@ -290,6 +290,17 @@ func TestExpressMountShapes(t *testing.T) {
 			"app.js":          "const { usersRouter } = require('./routes/users');\nconst app = express();\napp.use('/users', usersRouter);\n",
 			"routes/users.js": "const express = require('express');\nconst usersRouter = express.Router();\nusersRouter.get('/:id', getUser);\nmodule.exports = { usersRouter };\n",
 		}, "GET /users/:id"},
+		{"routers chained on a router made in place, exported as the default", map[string]string{
+			"src/main.ts":                            "import express from 'express';\nimport routes from './app/routes/routes';\nconst app = express();\napp.use(cors());\napp.use(routes);\n",
+			"src/app/routes/routes.ts":               "import { Router } from 'express';\nimport tagsController from './tag/tag.controller';\nimport authController from './auth/auth.controller';\nconst api = Router()\n  .use(tagsController)\n  .use(authController);\n\nexport default Router().use('/api', api);\n",
+			"src/app/routes/tag/tag.controller.ts":   "import { Router } from 'express';\nconst router = Router();\nrouter.get('/tags', getTags);\nexport default router;\n",
+			"src/app/routes/auth/auth.controller.ts": "import { Router } from 'express';\nconst router = Router();\nrouter.get('/user', me);\nexport default router;\n",
+		}, "GET /api/tags"},
+		{"koa-router: use(router) and routes() mounts", map[string]string{
+			"src/lib/app.js":            "const Koa = require('koa');\nconst app = new Koa();\nconst routes = require('../routes');\napp.use(routes.routes());\napp.use(routes.allowedMethods());\nmodule.exports = app;\n",
+			"src/routes/index.js":       "const Router = require('koa-router');\nconst router = new Router();\nconst api = new Router();\nconst tags = require('./tags-router');\napi.use(tags);\nrouter.use('/api', api.routes());\nmodule.exports = router;\n",
+			"src/routes/tags-router.js": "const Router = require('koa-router');\nconst ctrl = require('../controllers').tags;\nconst router = new Router();\nrouter.get('/tags', ctrl.get);\nmodule.exports = router.routes();\n",
+		}, "GET /api/tags"},
 		{"served under two prefixes: left as declared", map[string]string{
 			"app.js":          "const users = require('./routes/users');\nconst app = express();\napp.use('/v1', users);\napp.use('/v2', users);\n",
 			"routes/users.js": expressUsersJS,

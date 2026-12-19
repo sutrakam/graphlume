@@ -92,6 +92,7 @@ var (
 	goRouterFuncDecl = relazy.New(`^func\s*(?:\(\s*\w*\s*\*?\s*(\w+)(?:\[[^\]]*\])?\s*\)\s*)?(\w+)\s*\(([^)]*)\)`)
 	goRouterType     = relazy.New(`^\*?(?:gin\.(?:RouterGroup|Engine|IRouter|IRoutes)|chi\.(?:Router|Mux)|echo\.(?:Group|Echo)|fiber\.(?:Router|App)|mux\.Router)\b`)
 	goNewRouter      = relazy.New(`\b(\w+)\s*:?=\s*(?:gin\.(?:Default|New)|chi\.NewRouter|chi\.NewMux|echo\.New|fiber\.New|mux\.NewRouter)\s*\(`)
+	goWrapperNew     = relazy.New(`^(\w+)\s*:?=\s*\w+\s*\.\s*New\w*\s*\(\s*\)`)
 	goGroupVar       = relazy.New(`\b(\w+)\s*:?=\s*(\w+)\s*\.\s*Group\s*\(\s*"([^"]*)"`)
 	goSubrouter      = relazy.New(`\b(\w+)\s*:?=\s*(\w+)\s*\.\s*PathPrefix\s*\(\s*"([^"]*)"\s*\)\s*\.\s*Subrouter\s*\(`)
 	goClosure        = relazy.New(`\b(\w+)\s*\.\s*(?:Route|Group)\s*\(\s*(?:"([^"]*)"\s*,\s*)?func\s*\(\s*(\w+)\s`)
@@ -110,6 +111,11 @@ func GoRouters(src []byte) GoRouterFile {
 	inImports := false
 	var fn *GoRouterFunc
 	var vars map[string]GoRouterVar
+	// Variables the function initialises from a constructor call of another
+	// package (`r := router.New()`): an application's own wrapper around
+	// echo.New or gin.Default. Such a variable is taken for a router once
+	// it is grouped with a literal prefix, `r.Group("/api")`.
+	var made map[string]bool
 	type scope struct {
 		name  string
 		v     GoRouterVar
@@ -165,6 +171,7 @@ func GoRouters(src []byte) GoRouterFile {
 				fn = &GoRouterFunc{Recv: m[1], Name: m[2], Param: routerParam(m[3])}
 				out.Funcs[fn.Key()] = fn
 				vars = map[string]GoRouterVar{}
+				made = map[string]bool{}
 				closures = nil
 				depth = 0
 			}
@@ -189,7 +196,13 @@ func GoRouters(src []byte) GoRouterFile {
 		if m := findIf(strings.Contains(line, "New") || strings.Contains(line, "Default"), goNewRouter, line); m != nil {
 			vars[m[1]] = GoRouterVar{Root: m[1]}
 		}
+		if m := findIf(strings.Contains(line, "New"), goWrapperNew, line); m != nil {
+			made[m[1]] = true
+		}
 		if m := findIf(hasQuote && strings.Contains(line, "Group"), goGroupVar, line); m != nil {
+			if _, ok := resolve(m[2]); !ok && made[m[2]] {
+				vars[m[2]] = GoRouterVar{Root: m[2]}
+			}
 			if parent, ok := resolve(m[2]); ok {
 				vars[m[1]] = GoRouterVar{Root: parent.Root, Prefix: joinRoutePath(parent.Prefix, m[3])}
 			}
@@ -198,6 +211,9 @@ func GoRouters(src []byte) GoRouterFile {
 			if parent, ok := resolve(m[2]); ok {
 				vars[m[1]] = GoRouterVar{Root: parent.Root, Prefix: joinRoutePath(parent.Prefix, m[3])}
 			}
+		}
+		if stripped, _ := goStripWith(line); stripped != line {
+			line = stripped
 		}
 		if m := findIf(hasQuote, goRouterVerb, line); m != nil {
 			if v, ok := resolve(m[1]); ok {

@@ -83,6 +83,11 @@ func jsResolverMapEntries(src string) []jsResolverEntry {
 		if inString(src[lineStart:m[1]], m[0]-lineStart) {
 			continue
 		}
+		if enclosingObjectKey(src, m[0]) == "typePolicies" {
+			// Apollo Client's cache: `typePolicies: { Query: { fields: ... } }`
+			// configures how the client caches a type, it resolves nothing.
+			continue
+		}
 		kind := src[m[2]:m[3]]
 		body := src[m[1]:] // just after the map's '{'
 		depth, start := 1, 0
@@ -410,4 +415,31 @@ func lowerFirst(s string) string {
 	r := []rune(s)
 	r[0] = unicode.ToLower(r[0])
 	return string(r)
+}
+
+// enclosingObjectKey is the property name whose object literal holds offset
+// at: `typePolicies` for a Query written inside `typePolicies: { ... }`, ""
+// when the innermost brace is not a property's value. Braces in strings and
+// comments are not told apart; a stray one only makes the answer "".
+func enclosingObjectKey(src string, at int) string {
+	depth := 0
+	for i := at - 1; i >= 0; i-- {
+		switch src[i] {
+		case '}':
+			depth++
+		case '{':
+			if depth > 0 {
+				depth--
+				continue
+			}
+			k := strings.TrimRight(src[:i], " \t\r\n")
+			if !strings.HasSuffix(k, ":") {
+				return ""
+			}
+			k = strings.TrimRight(strings.TrimSuffix(k, ":"), " \t\r\n")
+			k = strings.Trim(k[max(0, len(k)-64):], "'\"")
+			return lastPathIdent(k)
+		}
+	}
+	return ""
 }

@@ -28,6 +28,7 @@ package analyze
 import (
 	"github.com/sutrakam/graphlume/internal/capability"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/analyze/api"
@@ -190,8 +191,6 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 	}
 	res.Symbols = append(res.Symbols, specAndDecisionNodes(path, src, len(res.Symbols))...)
 
-	enclosing := newEnclosureIndex(path, symbols)
-
 	// Test code registers routes and reads configuration for its own fixtures.
 	// Neither is served or deployed, so a route or setting that exists only in a
 	// test file is not an endpoint or a requirement of this service.
@@ -203,9 +202,39 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 	// later router's route is qualified by its router. The same route declared
 	// twice on one router is one endpoint, collapsed by FQN below.
 	routerOf := map[string]string{}
+	// A handler written as a function literal gets a function symbol of its
+	// own, once per literal: two routes may share one literal.
+	inline := map[[2]int]string{}
+	var inlineSymbols []model.Symbol
 	for _, route := range api.Extract(path, src) {
 		if testCode {
 			break
+		}
+		if route.Handler == "" && route.InlineStart > 0 && route.InlineEnd >= route.InlineStart {
+			span := [2]int{route.InlineStart, route.InlineEnd}
+			name, seen := inline[span]
+			if !seen {
+				name = api.InlineHandlerName(route.InlineStart)
+				for _, other := range inline {
+					if other == name {
+						name = api.InlineHandlerName(route.InlineStart) + " to " + strconv.Itoa(route.InlineEnd)
+					}
+				}
+				inline[span] = name
+				sym := model.Symbol{
+					ID:         placeholderID(len(res.Symbols)),
+					Kind:       model.KindFunction,
+					Name:       name,
+					FQN:        model.DefaultFQN(path, name),
+					Range:      model.Range{Start: model.Position{Line: route.InlineStart}, End: model.Position{Line: route.InlineEnd}},
+					Confidence: route.Confidence,
+					Source:     model.SourceSourceCode,
+					Doc:        "A route handler written as a function literal in the route call; it has no name in the source.",
+				}
+				res.Symbols = append(res.Symbols, sym)
+				inlineSymbols = append(inlineSymbols, sym)
+			}
+			route.Handler = name
 		}
 		sig := route.Signature()
 		fqn := endpointFQN(path, sig)
@@ -250,6 +279,10 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 			Middlewares:     route.Middlewares,
 		})
 	}
+
+	// Built after the routes are read: a statement inside an inline handler
+	// is attributed to that handler, the narrowest definition holding it.
+	enclosing := newEnclosureIndex(path, append(append([]model.Symbol(nil), symbols...), inlineSymbols...))
 
 	for _, stmt := range statementsIn(path, src) {
 		for _, table := range stmt.Tables {

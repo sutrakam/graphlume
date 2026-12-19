@@ -40,6 +40,7 @@ package api
 
 import (
 	"github.com/sutrakam/graphlume/internal/relazy"
+	"strconv"
 	"strings"
 
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -132,6 +133,19 @@ type Route struct {
 	// only when the code runs: a loop over a table that is not a literal, a
 	// function argument. The path is reported as written.
 	Runtime bool
+	// InlineStart and InlineEnd are the 1-based lines of a handler written as
+	// a function literal in the route call itself (an arrow function, a
+	// lambda, a closure, a trailing block). Such a handler has no name; the
+	// analysis gives it a symbol of its own spanning these lines, so what the
+	// literal calls and reads is attributed to the route's handler and not to
+	// the enclosing function. Zero when the handler is named.
+	InlineStart, InlineEnd int
+}
+
+// InlineHandlerName is the name of the symbol that stands for a handler
+// written as a function literal starting on a line.
+func InlineHandlerName(line int) string {
+	return "(inline handler line " + strconv.Itoa(line) + ")"
 }
 
 // Signature renders a route the way a person writes it in a ticket.
@@ -749,6 +763,7 @@ func extractGo(lines []string) []Route {
 		// Every registration on the line: echo's `e.GET(..); e.DELETE(..)`
 		// is two routes.
 		registered := false
+		trimmed, withMws := goStripWith(trimmed)
 		for _, m := range goRouterVerb.FindAllStringSubmatch(trimmed, -1) {
 			verb := strings.ToUpper(m[2])
 			routePath := m[3]
@@ -774,6 +789,7 @@ func extractGo(lines []string) []Route {
 			if active, ok := routerMiddlewares[m[1]]; ok {
 				mws = append([]string{}, active...)
 			}
+			mws = append(mws, withMws...)
 			recv, sel := goHandlerReceiver(lines, i, m[4])
 			out = append(out, Route{
 				Method: verb, Path: routePath, Handler: lastIdent(m[4]),
@@ -842,7 +858,7 @@ func extractGo(lines []string) []Route {
 			out = append(out, r)
 		}
 	}
-	return out
+	return goInlineHandlers(lines, out)
 }
 
 // ---------------------------------------------------------------- Python
@@ -1318,7 +1334,6 @@ func djangoRoutePath(p string, regex bool) string {
 
 var (
 	expressRouteStart = relazy.New(`\b([a-zA-Z_$][\w$]*)\s*\.\s*(get|post|put|patch|delete|all)\s*\(`)
-	expressPath       = relazy.New(`\b[a-zA-Z_$][\w$]*\s*\.\s*(?:get|post|put|patch|delete|all)\s*\(\s*['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `]\s*,`)
 	expressIdent      = relazy.New(`^[a-zA-Z_$][\w.$]*$`)
 	expressUse        = relazy.New(`\b([a-zA-Z_$][\w$]*)\s*\.\s*use\s*\(\s*(?:['"` + "`" + `][^'"` + "`" + `]*['"` + "`" + `]\s*,\s*)?([a-zA-Z_$][\w$]*)\s*\)`)
 )
@@ -1336,97 +1351,6 @@ var expressClientReceivers = map[string]bool{
 	"axios": true, "http": true, "https": true, "got": true, "superagent": true,
 	"request": true, "ky": true, "fetch": true, "$http": true, "httpClient": true,
 	"HttpClient": true, "needle": true, "undici": true,
-}
-
-// expressClientDecl finds a variable bound to an HTTP client instance:
-// `const api = axios.create(...)`, `const c = got.extend(...)`.
-var expressClientDecl = relazy.New(`\b([a-zA-Z_$][\w$]*)\s*=\s*(?:await\s+)?(?:axios|got|ky|superagent)\s*\.\s*(?:create|extend|agent)\s*\(`)
-
-func extractExpress(lines []string) []Route {
-	var out []Route
-	// Mounts within the file, with any middleware between the path and the
-	// router: app.use('/api', auth, api).
-	src := strings.Join(lines, "\n")
-	mountPrefixes := ExpressRouters([]byte(src)).Prefixes
-	var appMiddlewares []string
-	clients := map[string]bool{}
-	for _, m := range expressClientDecl.FindAllStringSubmatch(src, -1) {
-		clients[m[1]] = true
-	}
-
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "*") {
-			continue
-		}
-		if um := expressUse.FindStringSubmatch(trimmed); um != nil {
-			mw := um[2]
-			if mw != "" && !expressNoiseReceivers[mw] && expressIdent.MatchString(mw) {
-				appMiddlewares = append(appMiddlewares, lastIdent(mw))
-			}
-		}
-		sm := expressRouteStart.FindStringSubmatch(trimmed)
-		if sm == nil {
-			continue
-		}
-		receiver := sm[1]
-		if expressNoiseReceivers[receiver] || expressClientReceivers[receiver] || clients[receiver] {
-			continue
-		}
-		verb := strings.ToUpper(sm[2])
-		if verb == "ALL" {
-			verb = "" // every method; reported as ANY
-		} else if !httpMethods[verb] {
-			continue
-		}
-
-		fullCall, _ := readBalancedParen(lines, i, 25)
-		pm := expressPath.FindStringSubmatch(fullCall)
-		if pm == nil {
-			continue
-		}
-		path := pm[1]
-		if strings.Contains(path, "://") {
-			continue // a URL is something this code requests, never a route it serves
-		}
-		if pfx, ok := mountPrefixes[receiver]; ok && pfx != "" {
-			path = joinRoutePath(pfx, path)
-		}
-		handler, routeMws := expressHandlerAndMiddlewares(fullCall[len(pm[0]):])
-		mws := append(append([]string{}, appMiddlewares...), routeMws...)
-
-		out = append(out, Route{
-			Method: verb, Path: path, Handler: handler,
-			Middlewares: mws,
-			Framework:   FrameworkExpress, Line: i + 1,
-			Confidence: model.ConfidenceHigh,
-		})
-	}
-	return out
-}
-
-func expressHandlerAndMiddlewares(rest string) (string, []string) {
-	rest = strings.TrimSpace(rest)
-	if idx := strings.LastIndex(rest, ")"); idx >= 0 {
-		rest = rest[:idx]
-	}
-	parts := strings.Split(rest, ",")
-	var idents []string
-	for _, p := range parts {
-		part := strings.TrimSpace(p)
-		if part != "" && expressIdent.MatchString(part) {
-			idents = append(idents, lastIdent(part))
-		}
-	}
-	if len(idents) == 0 {
-		return "", nil
-	}
-	handler := idents[len(idents)-1]
-	var mws []string
-	if len(idents) > 1 {
-		mws = idents[:len(idents)-1]
-	}
-	return handler, mws
 }
 
 // ---------------------------------------------------------------- NestJS
@@ -1772,48 +1696,7 @@ func readBalancedParen(lines []string, from int, maxLookahead int) (string, int)
 
 // ---------------------------------------------------------------- C# Minimal APIs
 
-var (
-	csharpGroupDecl = relazy.New(`\b(?:var|RouteGroupBuilder)\s+(\w+)\s*=\s*(\w+)\.MapGroup\s*\(\s*"([^"]*)"\s*\)`)
-	csharpMapVerb   = relazy.New(`\b(\w+)\s*\.\s*Map(Get|Post|Put|Patch|Delete)\s*\(\s*"([^"]*)"\s*(?:,\s*([\w.]+))?`)
-)
-
-func extractCSharpMinimal(lines []string) []Route {
-	var out []Route
-	groupPrefixes := make(map[string]string)
-
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "//") {
-			continue
-		}
-		if gm := csharpGroupDecl.FindStringSubmatch(trimmed); gm != nil {
-			varName := gm[1]
-			parentVar := gm[2]
-			prefix := gm[3]
-			parentPrefix := groupPrefixes[parentVar]
-			groupPrefixes[varName] = joinRoutePath(parentPrefix, prefix)
-			continue
-		}
-		if m := csharpMapVerb.FindStringSubmatch(trimmed); m != nil {
-			varName := m[1]
-			verb := strings.ToUpper(m[2])
-			routePath := m[3]
-			if pfx, ok := groupPrefixes[varName]; ok && pfx != "" {
-				routePath = joinRoutePath(pfx, routePath)
-			}
-			handler := lastIdent(m[4])
-			out = append(out, Route{
-				Method:     verb,
-				Path:       routePath,
-				Handler:    handler,
-				Framework:  FrameworkCSharpMinimal,
-				Line:       i + 1,
-				Confidence: model.ConfidenceHigh,
-			})
-		}
-	}
-	return out
-}
+// extractCSharpMinimal is in routes_csharp_minimal.go.
 
 // ---------------------------------------------------------------- Rust (Actix & Axum)
 
@@ -1824,8 +1707,6 @@ var (
 	rustActixAttr = relazy.New(`^#\[\s*((?:\w+::)*)(get|post|put|patch|delete)\s*\(\s*"([^"]*)"`)
 	rustUseRocket = relazy.New(`^\s*(?:pub\s+)?use\s+(?:::)?rocket\b|^\s*#\[macro_use\]\s*extern\s+crate\s+rocket\b`)
 	rustUseActix  = relazy.New(`^\s*(?:pub\s+)?use\s+(?:::)?actix_web\b`)
-	rustAxumRoute = relazy.New(`\.route\s*\(\s*"([^"]*)"\s*,\s*`)
-	rustAxumVerb  = relazy.New(`(get|post|put|patch|delete)\s*\(\s*(\w+)`)
 	rustFnDecl    = relazy.New(`(?:pub\s+)?(?:async\s+)?fn\s+(\w+)\s*\(`)
 )
 
@@ -1868,32 +1749,11 @@ func extractRust(lines []string) []Route {
 			})
 			continue
 		}
-		// Axum route: .route("/path", get(handler).post(handler2)). Each
-		// .route( on the line is read to its own closing paren: one-line
-		// chains `.route("/a", get(a)).route("/b", post(b))` are two routes,
-		// and reading the line whole gave /a both handlers.
-		for _, loc := range rustAxumRoute.FindAllStringSubmatchIndex(trimmed, -1) {
-			routePath := trimmed[loc[2]:loc[3]]
-			var rest strings.Builder
-			rest.WriteString(trimmed[loc[0]:])
-			for j := i + 1; j < len(lines) && j < i+10; j++ {
-				rest.WriteString(" ")
-				rest.WriteString(lines[j])
-			}
-			call := balancedSegment(rest.String())
-			for _, vm := range rustAxumVerb.FindAllStringSubmatch(call, -1) {
-				out = append(out, Route{
-					Method:     strings.ToUpper(vm[1]),
-					Path:       routePath,
-					Handler:    vm[2],
-					Framework:  FrameworkRustAxum,
-					Line:       i + 1,
-					Confidence: model.ConfidenceHigh,
-				})
-			}
-		}
 	}
-	return out
+	// Builder routes (Axum's .route("/x", get(h)), Actix's
+	// web::scope("/p").route("/x", web::get().to(h))) are read as call
+	// expressions in routes_rust_builder.go.
+	return append(out, extractRustBuilder(lines, actix)...)
 }
 
 // balancedSegment returns s up to and including the paren that closes its
