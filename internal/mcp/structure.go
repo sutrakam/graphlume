@@ -654,11 +654,24 @@ func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, ar
 		paths   [][]int64
 		summary RouteSummary
 		stubs   map[int64]string
+		// stronger is the confidence every hop of the listed routes holds
+		// when they were preferred to shorter, weaker ones; empty otherwise.
+		stronger string
+		// longerLegs says a waypoint leg took a longer, stronger route.
+		longerLegs bool
 	)
 	if len(waypoints) == 0 {
-		set, err := s.deps.Graph.PathsCounted(ctx, from.Target.ID, to.Target.ID, routePool, depth, kinds, minConf, excludeFunc)
+		// The strongest routes, not merely the shortest: a one-hop name
+		// match must not stand in for a longer chain a compiler proved.
+		set, err := s.deps.Graph.PathsStrongest(ctx, from.Target.ID, to.Target.ID, routePool, depth, kinds, minConf, excludeFunc)
 		if err != nil {
 			return failFrom(err, "path search failed: %v", err)
+		}
+		if w := set.Weaker; set.Floor != "" && w != nil && len(w.Paths) > 0 {
+			stronger = string(set.Floor)
+			summary.Shorter = &ShorterRoutes{Hops: len(w.Paths[0]) - 1, Routes: w.Total, Confidence: string(w.Strongest)}
+		} else if set.Floor != "" {
+			stronger = string(set.Floor)
 		}
 		var ranked []rankedRoute
 		ranked, stubs = s.rankRoutes(ctx, from.RunID, set.Paths)
@@ -674,7 +687,7 @@ func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, ar
 		summary.Routes, summary.Capped = set.Total, set.Capped
 	} else {
 		var err error
-		paths, err = s.deps.Graph.PathsThrough(ctx, from.Target.ID, waypoints, to.Target.ID, maxTracedPaths, depth, kinds, minConf, excludeFunc)
+		paths, longerLegs, err = s.deps.Graph.PathsThroughStrongest(ctx, from.Target.ID, waypoints, to.Target.ID, maxTracedPaths, depth, kinds, minConf, excludeFunc)
 		if err != nil {
 			return failFrom(err, "path search failed: %v", err)
 		}
@@ -711,9 +724,20 @@ func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, ar
 		}
 	} else {
 		hops := len(paths[0]) - 1
-		resp.Summary = fmt.Sprintf("%d shortest route(s) from %s (%s:%d) to %s (%s:%d), %d hop(s) each.",
-			len(paths), from.Target.Name, from.Target.FilePath, from.Target.StartLine,
+		word := "shortest"
+		switch {
+		case stronger != "":
+			word = "strongest"
+		case longerLegs:
+			word = "strongest-leg"
+		}
+		resp.Summary = fmt.Sprintf("%d %s route(s) from %s (%s:%d) to %s (%s:%d), %d hop(s) each.",
+			len(paths), word, from.Target.Name, from.Target.FilePath, from.Target.StartLine,
 			to.Target.Name, to.Target.FilePath, to.Target.StartLine, hops)
+		if sh := summary.Shorter; sh != nil {
+			resp.Summary += fmt.Sprintf(" Every hop is %s or better. A shorter route of %d hop(s) also exists at %s confidence and is not listed.",
+				stronger, sh.Hops, sh.Confidence)
+		}
 		if summary.Routes > len(paths) {
 			resp.Summary += fmt.Sprintf(" %d tied in all; the cleanest and strongest are listed.", summary.Routes)
 		} else if summary.Routes > 1 {
@@ -735,10 +759,30 @@ func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, ar
 		if summary.Confidence != "" {
 			resp.Notes = append(resp.Notes, fmt.Sprintf("Route confidence is %s: the weakest hop of the strongest tied route.", summary.Confidence))
 		}
-		resp.Notes = append(resp.Notes,
-			"Only SHORTEST routes are shown. Longer routes between the same two symbols may exist "+
-				"and are not listed. A route is as trustworthy as its weakest hop: read the "+
-				"confidence on each one.")
+		switch {
+		case summary.Shorter != nil:
+			sh := summary.Shorter
+			resp.Notes = append(resp.Notes, fmt.Sprintf(
+				"These are the shortest routes whose every hop is %s or better, preferred to %d shorter route(s) of %d hop(s) "+
+					"that pass through a %s-confidence hop. To see the shorter ones, call trace again with max_depth=%d. "+
+					"A route is as trustworthy as its weakest hop: read the confidence on each one.",
+				stronger, sh.Routes, sh.Hops, sh.Confidence, sh.Hops))
+		case stronger != "":
+			resp.Notes = append(resp.Notes, fmt.Sprintf(
+				"These are the shortest routes whose every hop is %s or better. The search for shorter routes at any "+
+					"confidence reached its limit, so a shorter, weaker one may exist. "+
+					"A route is as trustworthy as its weakest hop: read the confidence on each one.", stronger))
+		case longerLegs:
+			resp.Notes = append(resp.Notes,
+				"Between two of the stops a longer route was preferred because every hop of it is stronger than any "+
+					"shortest route's weakest hop. Shorter, weaker routes exist and are not listed. "+
+					"A route is as trustworthy as its weakest hop: read the confidence on each one.")
+		default:
+			resp.Notes = append(resp.Notes,
+				"Only SHORTEST routes are shown. Longer routes between the same two symbols may exist "+
+					"and are not listed. A route is as trustworthy as its weakest hop: read the "+
+					"confidence on each one.")
+		}
 	}
 	for _, n := range []string{from.note(fromQ), to.note(toQ)} {
 		if n != "" {

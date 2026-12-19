@@ -54,6 +54,8 @@ func decidePreToolRecord(ctx context.Context, g *Global, in hookrouter.Input, ha
 			closeIndex()
 		}
 	}()
+	session := &hookSessionLedger{root: root}
+	defer session.close()
 	r := hookrouter.Router{
 		Root: root, Config: cfg, Binary: hookBinary(),
 		Rules: func() hookrouter.Rules { return hookRules(home, root, in.CWD) },
@@ -70,7 +72,7 @@ func decidePreToolRecord(ctx context.Context, g *Global, in hookrouter.Input, ha
 		},
 		SemanticDiff: semanticDiffAvailable(g),
 		PrecheckRead: true,
-		Ledger:       func(context.Context) hookrouter.SessionLedger { return hookSessionLedger{root: root} },
+		Ledger:       func(context.Context) hookrouter.SessionLedger { return session },
 	}
 	out, row, record := r.Dispatch(ctx, in)
 	if out != nil {

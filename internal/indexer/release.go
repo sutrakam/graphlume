@@ -2,10 +2,10 @@ package indexer
 
 import (
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"github.com/sutrakam/graphlume/internal/security"
 )
 
@@ -35,15 +35,15 @@ func requiredRelease(dir string) int {
 	return best
 }
 
-var releasePatterns = []*regexp.Regexp{
+var releasePatterns = []*relazy.Regexp{
 	// Maven: <maven.compiler.release>, <maven.compiler.source>,
 	// <maven.compiler.target>, and the Spring Boot convention <java.version>.
-	regexp.MustCompile(`(?i)<(?:maven\.compiler\.(?:release|source|target)|java\.version)>\s*(?:1\.)?(\d+)\s*</`),
+	relazy.New(`(?i)<(?:maven\.compiler\.(?:release|source|target)|java\.version)>\s*(?:1\.)?(\d+)\s*</`),
 	// Gradle: sourceCompatibility = '21', JavaVersion.VERSION_21,
 	// languageVersion = JavaLanguageVersion.of(21).
-	regexp.MustCompile(`(?i)(?:source|target)Compatibility\s*=?\s*['"]?(?:1\.)?(\d+)`),
-	regexp.MustCompile(`JavaVersion\.VERSION_(?:1_)?(\d+)`),
-	regexp.MustCompile(`JavaLanguageVersion\.of\(\s*(\d+)\s*\)`),
+	relazy.New(`(?i)(?:source|target)Compatibility\s*=?\s*['"]?(?:1\.)?(\d+)`),
+	relazy.New(`JavaVersion\.VERSION_(?:1_)?(\d+)`),
+	relazy.New(`JavaLanguageVersion\.of\(\s*(\d+)\s*\)`),
 }
 
 func scanRelease(text string) int {

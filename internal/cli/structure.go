@@ -418,7 +418,7 @@ func newPathCmd(g *Global) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "path <from> <to>",
 		Short: "Show how one symbol reaches another, hop by hop",
-		Long: `Finds the shortest chains of calls and references from one symbol to another.
+		Long: `Finds the chains of calls and references from one symbol to another.
 
   graphlume path handleCallback saveTransaction
   graphlume path Execute openReadOnly --max-depth 8
@@ -426,7 +426,12 @@ func newPathCmd(g *Global) *cobra.Command {
 Each hop is printed with the file and line that evidences it and the confidence
 of that one relationship. A route is as trustworthy as its weakest hop.
 
-Only SHORTEST routes are shown. "No route found" is not proof of independence:
+The shortest routes are shown, unless a longer route is stronger on every hop
+(a chain the compiler proved behind a one-hop name match): then the shortest of
+those stronger routes are shown, and the shorter, weaker ones are counted with
+their confidence. --max-depth set to the shorter length lists them.
+
+"No route found" is not proof of independence:
 a route passes only through relationships the index bound, so one unresolved
 call, an interface dispatch or a callback anywhere along the way breaks it.`,
 		Args: cobra.ExactArgs(2),
@@ -455,9 +460,17 @@ call, an interface dispatch or a callback anywhere along the way breaks it.`,
 			// The trace tool's choice among same-named definitions.
 			from, to := preferKinds(fromAll, preferCallable), preferKinds(toAll, preferCallable)
 
-			routes, err := graph.NewForRun(s.db, s.runID).Paths(ctx, from.ID, to.ID, maxPaths, maxDepth)
+			// The strongest routes, as the trace tool lists them: a short
+			// route through a guess does not stand in for a longer proven one.
+			set, err := graph.NewForRun(s.db, s.runID).PathsStrongest(ctx, from.ID, to.ID, maxPaths, maxDepth, nil, "", nil)
 			if err != nil {
 				return fmt.Errorf("path search: %w", err)
+			}
+			routes := set.Paths
+			// shorter describes the weaker, shorter routes passed over.
+			var shorter map[string]any
+			if w := set.Weaker; set.Floor != "" && w != nil && len(w.Paths) > 0 {
+				shorter = map[string]any{"hops": len(w.Paths[0]) - 1, "routes": w.Total, "confidence": string(w.Strongest)}
 			}
 
 			type hop struct {
@@ -496,13 +509,17 @@ call, an interface dispatch or a callback anywhere along the way breaks it.`,
 				return writeDiagram(cmd.OutOrStdout(), diagram, from.Name+" to "+to.Name, edges)
 			}
 			if g.JSON {
-				return emitJSON(cmd.OutOrStdout(), map[string]any{
+				doc := map[string]any{
 					"index_revision": s.runID,
 					"from":           map[string]any{"name": from.Name, "path": from.FilePath, "line": from.StartLine},
 					"to":             map[string]any{"name": to.Name, "path": to.FilePath, "line": to.StartLine},
 					"max_depth":      maxDepth,
 					"routes":         rendered,
-				})
+				}
+				if shorter != nil {
+					doc["shorter_weaker"] = shorter
+				}
+				return emitJSON(cmd.OutOrStdout(), doc)
 			}
 
 			out := cmd.OutOrStdout()
@@ -526,7 +543,15 @@ call, an interface dispatch or a callback anywhere along the way breaks it.`,
 				_ = tw.Flush()
 				fmt.Fprintln(out)
 			}
-			if len(rendered) > 0 {
+			switch {
+			case shorter != nil:
+				fmt.Fprintln(out, wrapText(fmt.Sprintf("These are the shortest routes whose every hop is %s or better. "+
+					"%d shorter route(s) of %d hop(s) also exist at %s confidence and are not shown; --max-depth %d lists them.",
+					set.Floor, shorter["routes"], shorter["hops"], shorter["confidence"], shorter["hops"]), 100))
+			case set.Floor != "":
+				fmt.Fprintln(out, wrapText(fmt.Sprintf("These are the shortest routes whose every hop is %s or better; "+
+					"a shorter, weaker one may exist.", set.Floor), 100))
+			case len(rendered) > 0:
 				fmt.Fprintln(out, "Only shortest routes are shown; longer ones may exist.")
 			}
 			reportAmbiguity(out, fromAll, from.Name)
@@ -820,11 +845,14 @@ To find the tests for everything a change touches, use 'graphlume impact'.`,
 				}
 			}
 			if dispatched > 0 {
-				fmt.Fprintf(out, "\n%d test(s) to run; %d reached through a recorded call edge, %d through a method %s implements, the rest by convention.\n",
+				fmt.Fprintf(out, "\n%d test(s) to run; %d reached through a recorded call edge of medium confidence or better, %d through a method %s implements, the rest by a weaker link or by convention.\n",
 					len(runnable), countProven(runnable), dispatched, rep.Target.Name)
 			} else {
-				fmt.Fprintf(out, "\n%d test(s) to run; %d reached through a recorded call edge, the rest by convention.\n",
+				fmt.Fprintf(out, "\n%d test(s) to run; %d reached through a recorded call edge of medium confidence or better, the rest by a weaker link or by convention.\n",
 					len(runnable), countProven(runnable))
+			}
+			if weak := countWeakOnly(runnable); weak > 0 {
+				fmt.Fprintf(out, "%d of them rest only on low-confidence evidence (a call bound by name alone, a loose name match or the sibling file): candidates, not coverage.\n", weak)
 			}
 			if len(helpers) > 0 {
 				names := make([]string, 0, len(helpers))
@@ -974,7 +1002,18 @@ func splitRunnableCLI(all []tests.TestHit) (runnable, helpers []tests.TestHit) {
 func countProven(hits []tests.TestHit) int {
 	n := 0
 	for _, t := range hits {
-		if t.Strongest == tests.SignalGraph {
+		if t.Proven() {
+			n++
+		}
+	}
+	return n
+}
+
+// countWeakOnly counts the tests no signal supports above low confidence.
+func countWeakOnly(hits []tests.TestHit) int {
+	n := 0
+	for _, t := range hits {
+		if t.WeakOnly() {
 			n++
 		}
 	}

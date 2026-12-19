@@ -2,11 +2,11 @@ package indexer
 
 import (
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
 
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"github.com/sutrakam/graphlume/internal/security"
 )
 
@@ -63,7 +63,7 @@ import (
 // goDirectivePattern matches the `go` line of a go.mod. Anchored to the start of
 // a line so a `go 1.99` inside a comment or a require block cannot match, and
 // the version is captured as separate digit groups so nothing else can be.
-var goDirectivePattern = regexp.MustCompile(`(?m)^go\s+(\d{1,3})\.(\d{1,3})(?:\.(\d{1,3}))?\s*$`)
+var goDirectivePattern = relazy.New(`(?m)^go\s+(\d{1,3})\.(\d{1,3})(?:\.(\d{1,3}))?\s*$`)
 
 // goVersion is a parsed Go release.
 type goVersion struct{ major, minor, patch int }
@@ -102,7 +102,7 @@ func (v goVersion) newer(other goVersion) bool {
 // parseGoVersion reads "go1.25.13" or "go1.26". It rejects anything else,
 // including the "devel ..." and "go1.25.13 X:nocoverageredesign" forms
 // runtime.Version() can return on a non-release build.
-var goVersionPattern = regexp.MustCompile(`^go(\d{1,3})\.(\d{1,3})(?:\.(\d{1,3}))?$`)
+var goVersionPattern = relazy.New(`^go(\d{1,3})\.(\d{1,3})(?:\.(\d{1,3}))?$`)
 
 func parseGoVersion(s string) (goVersion, bool) {
 	return fromMatch(goVersionPattern.FindStringSubmatch(s))

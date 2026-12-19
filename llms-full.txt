@@ -6619,7 +6619,12 @@ SARIF run; without a `policy:` block the output is unchanged. When the policy ha
 an `architecture:` rule, its severity decides whether architecture violations
 fail the build, so `severity: warning` there stops `--fail-on violations` from
 failing on them. A violation that rests on a `low` edge never fails the build
-and is never a SARIF `error`: it is in the report, as a warning or a note.
+and is never a SARIF `error`: it is in the report, as a warning or a note. That
+holds for every rule and for `min_confidence: low`, which widens what a rule
+reports and not what fails: a `forbid_edge` dependency, a package cycle or a
+deprecated call recorded only by a `low` edge is a warning, and
+`max_out_degree` and `max_blast_radius` fail only when the bound is exceeded by
+`medium` or better edges alone.
 
 `--format json` (or `--json` without `--format`) prints one document:
 `impact`, the diff's whole blast radius (`base_rev`, `head_rev`,
@@ -8571,7 +8576,11 @@ links is not partitioned; narrow it with `--path`. Agent tool:
 ### `path <from> <to>`
 
 Shows the shortest routes from one symbol to another, each hop with its file,
-line and confidence.
+line and confidence. When a longer route is stronger on every hop than any
+shortest one (a chain the compiler proved behind a one-hop name match), the
+shortest of those stronger routes are shown instead, and the answer says how
+many shorter, weaker routes exist, how long they are and at what confidence
+(`shorter_weaker` in `--json`); `--max-depth` set to that length lists them.
 
 ```bash
 graphlume path handleCallback saveTransaction --max-depth 8

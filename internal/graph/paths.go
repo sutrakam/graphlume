@@ -148,6 +148,17 @@ type RouteSet struct {
 	// the node cap was reached on the level the target was found on, so a tied
 	// route may have gone unseen.
 	Capped bool
+	// Strongest is the weakest hop of the strongest route in the set: no
+	// route this short holds a higher confidence on every hop. Empty when the
+	// set has no route, or from and to are the same symbol.
+	Strongest model.Confidence
+	// Floor is set by PathsStrongest alone, and only when the listed routes
+	// are longer than the shortest ones: every hop of every listed route is
+	// at least this confidence, which no shorter route manages.
+	Floor model.Confidence
+	// Weaker is set with Floor: the shorter routes the search passed over,
+	// each with a hop below Floor.
+	Weaker *RouteSet
 }
 
 // MaxRouteCount is where counting tied routes stops.
@@ -164,6 +175,69 @@ func (g *Graph) PathsCounted(ctx context.Context, from, to int64, maxPaths, maxD
 		maxDepth = DefaultMaxDepth
 	}
 	return g.shortestRoutes(ctx, from, to, maxPaths, maxDepth, kinds, minConf, exclude)
+}
+
+// PathsStrongest is PathsCounted that prefers proof to brevity. The shortest
+// routes are the answer when one of them is as strong as any route can be
+// within maxDepth. When a longer route holds a higher confidence on every hop
+// (a chain of compiler-proven calls behind a one-hop name match), the
+// shortest of those stronger routes are returned instead, with Floor naming
+// the confidence they hold and Weaker the shorter routes passed over, so a
+// caller can say both exist.
+//
+// It costs one search when the shortest routes are already exact or nothing
+// is reachable, and at most one more per confidence tier above the shortest
+// routes' own. Each extra search crosses fewer edges than the first.
+//
+// A stronger search that reaches its node cap is skipped: the shortest routes
+// are still a true answer. When the first search itself is truncated, a route
+// a stronger search finds is returned without Weaker, since nothing is known
+// about shorter ones.
+func (g *Graph) PathsStrongest(ctx context.Context, from, to int64, maxPaths, maxDepth int, kinds []model.EdgeKind, minConf model.Confidence, exclude func(id int64) bool) (RouteSet, error) {
+	if maxPaths <= 0 {
+		maxPaths = DefaultMaxPaths
+	}
+	if maxDepth <= 0 {
+		maxDepth = DefaultMaxDepth
+	}
+	return g.strongestRoutes(ctx, from, to, maxPaths, maxDepth, kinds, minConf, exclude)
+}
+
+func (g *Graph) strongestRoutes(ctx context.Context, from, to int64, maxPaths, maxDepth int, kinds []model.EdgeKind, minConf model.Confidence, exclude func(id int64) bool) (RouteSet, error) {
+	base, baseErr := g.shortestRoutes(ctx, from, to, maxPaths, maxDepth, kinds, minConf, exclude)
+	if baseErr != nil && !errors.Is(baseErr, ErrPathsTruncated) {
+		return RouteSet{}, baseErr
+	}
+	if baseErr == nil && (len(base.Paths) == 0 || from == to) {
+		// Unreachable at the weakest floor is unreachable at every floor.
+		return base, nil
+	}
+	have := base.Strongest.Rank()
+	if minConf.Rank() > have {
+		have = minConf.Rank()
+	}
+	for _, f := range floorOrder {
+		if f.Rank() <= have {
+			break
+		}
+		strong, err := g.shortestRoutes(ctx, from, to, maxPaths, maxDepth, kinds, f, exclude)
+		if errors.Is(err, ErrPathsTruncated) {
+			continue
+		}
+		if err != nil {
+			return RouteSet{}, err
+		}
+		if len(strong.Paths) == 0 {
+			continue
+		}
+		strong.Floor = f
+		if baseErr == nil {
+			weaker := base
+			strong.Weaker = &weaker
+		}
+		return strong, nil
+	}
+	return base, baseErr
 }
 
 func (g *Graph) shortestRoutes(ctx context.Context, from, to int64, maxPaths, maxDepth int, kinds []model.EdgeKind, minConf model.Confidence, exclude func(id int64) bool) (RouteSet, error) {
@@ -203,6 +277,10 @@ func (g *Graph) shortestRoutes(ctx context.Context, from, to int64, maxPaths, ma
 
 	depthOf := map[int64]int{from: 0}
 	preds := make(map[int64][]int64)
+	// strength is, per discovered node, the best weakest-hop rank over its
+	// shortest routes. The search is level-synchronous, so a node's value is
+	// final before any hop out of it is read.
+	strength := map[int64]int{from: model.ConfidenceExact.Rank()}
 	frontier := []int64{from}
 	found := false
 	capped := false
@@ -214,9 +292,13 @@ func (g *Graph) shortestRoutes(ctx context.Context, from, to int64, maxPaths, ma
 			if exclude != nil && exclude(h.to) {
 				return nil
 			}
+			via := min(strength[h.from], max(h.conf.Rank(), model.ConfidenceLow.Rank()))
 			if d, ok := depthOf[h.to]; ok {
 				if d == depth {
 					preds[h.to] = append(preds[h.to], h.from)
+					if via > strength[h.to] {
+						strength[h.to] = via
+					}
 				}
 				return nil
 			}
@@ -228,6 +310,7 @@ func (g *Graph) shortestRoutes(ctx context.Context, from, to int64, maxPaths, ma
 				return nil
 			}
 			depthOf[h.to] = depth
+			strength[h.to] = via
 			preds[h.to] = append(preds[h.to], h.from)
 			next = append(next, h.to)
 			if h.to == to {
@@ -269,10 +352,22 @@ func (g *Graph) shortestRoutes(ctx context.Context, from, to int64, maxPaths, ma
 	}
 	total := countPaths(preds, from, to, MaxRouteCount)
 	return RouteSet{
-		Paths:  enumeratePaths(preds, from, to, maxPaths),
-		Total:  total,
-		Capped: capped || total >= MaxRouteCount,
+		Paths:     enumeratePaths(preds, from, to, maxPaths),
+		Total:     total,
+		Capped:    capped || total >= MaxRouteCount,
+		Strongest: confidenceOfRank(strength[to]),
 	}, nil
+}
+
+// confidenceOfRank is the confidence with the given rank, low for anything
+// below it: an edge of unknown confidence is believed no more than a guess.
+func confidenceOfRank(rank int) model.Confidence {
+	for _, c := range floorOrder {
+		if c.Rank() == rank {
+			return c
+		}
+	}
+	return model.ConfidenceLow
 }
 
 func enumeratePaths(preds map[int64][]int64, from, to int64, maxPaths int) [][]int64 {
@@ -369,6 +464,59 @@ func (g *Graph) PathsThrough(
 	minConf model.Confidence,
 	exclude func(id int64) bool,
 ) ([][]int64, error) {
+	if maxPaths <= 0 {
+		maxPaths = DefaultMaxPaths
+	}
+	if maxDepth <= 0 {
+		maxDepth = DefaultMaxDepth
+	}
+	shortest := func(ctx context.Context, a, b int64) (RouteSet, error) {
+		return g.shortestRoutes(ctx, a, b, maxPaths, maxDepth, kinds, minConf, exclude)
+	}
+	return g.pathsThrough(ctx, from, waypoints, to, maxPaths, maxDepth, shortest)
+}
+
+// PathsThroughStrongest is PathsThrough with each leg searched as
+// PathsStrongest searches: a leg takes a longer route when that route holds a
+// higher confidence on every hop than any shortest one. stronger reports that
+// some leg did, so the routes are not the shortest that exist. When the
+// stronger legs cannot be joined (they revisit a symbol, or no longer fit
+// maxDepth), the shortest legs are the answer, as PathsThrough gives it.
+func (g *Graph) PathsThroughStrongest(
+	ctx context.Context,
+	from int64, waypoints []int64, to int64,
+	maxPaths, maxDepth int,
+	kinds []model.EdgeKind,
+	minConf model.Confidence,
+	exclude func(id int64) bool,
+) (paths [][]int64, stronger bool, err error) {
+	if maxPaths <= 0 {
+		maxPaths = DefaultMaxPaths
+	}
+	if maxDepth <= 0 {
+		maxDepth = DefaultMaxDepth
+	}
+	strongest := func(ctx context.Context, a, b int64) (RouteSet, error) {
+		set, err := g.strongestRoutes(ctx, a, b, maxPaths, maxDepth, kinds, minConf, exclude)
+		if set.Floor != "" {
+			stronger = true
+		}
+		return set, err
+	}
+	paths, err = g.pathsThrough(ctx, from, waypoints, to, maxPaths, maxDepth, strongest)
+	if err != nil || len(paths) > 0 || !stronger {
+		return paths, stronger && len(paths) > 0, err
+	}
+	paths, err = g.PathsThrough(ctx, from, waypoints, to, maxPaths, maxDepth, kinds, minConf, exclude)
+	return paths, false, err
+}
+
+func (g *Graph) pathsThrough(
+	ctx context.Context,
+	from int64, waypoints []int64, to int64,
+	maxPaths, maxDepth int,
+	legRoutes func(ctx context.Context, a, b int64) (RouteSet, error),
+) ([][]int64, error) {
 	if len(waypoints) > MaxWaypoints {
 		return nil, fmt.Errorf("graph: %d waypoints, at most %d", len(waypoints), MaxWaypoints)
 	}
@@ -384,7 +532,8 @@ func (g *Graph) PathsThrough(
 		if stops[i] == stops[i-1] {
 			continue
 		}
-		leg, err := g.PathsMatchingVia(ctx, stops[i-1], 0, stops[i], maxPaths, maxDepth, kinds, minConf, exclude)
+		set, err := legRoutes(ctx, stops[i-1], stops[i])
+		leg := set.Paths
 		if err != nil || len(leg) == 0 {
 			return nil, err
 		}

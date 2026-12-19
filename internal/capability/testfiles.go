@@ -378,9 +378,9 @@ func dedupeStrings(in []string) []string {
 // runs, as opposed to a helper that lives in a test file.
 //
 // Only Go is told apart, because only Go fixes it by convention: the runner
-// runs a top-level TestXxx, BenchmarkXxx, FuzzXxx or ExampleXxx of a _test.go
-// file and nothing else, so syntheticRepo or seedChain in a _test.go file is a
-// helper. Elsewhere a test is often named freely (a JUnit method annotated
+// runs a top-level TestXxx, BenchmarkXxx, FuzzXxx or ExampleXxx function of a
+// _test.go file and nothing else, so syntheticRepo or seedChain in a _test.go
+// file is a helper, and so is a struct named TestServer. Elsewhere a test is often named freely (a JUnit method annotated
 // @Test, an `it(...)` block), so every test-code symbol counts as runnable
 // rather than dropping real tests on a guess.
 func IsRunnableTest(kind, name, filePath string) bool {
@@ -397,6 +397,12 @@ func IsRunnableTest(kind, name, filePath string) bool {
 		return false
 	}
 	if strings.HasSuffix(filePath, "_test.go") {
+		// go test runs functions. A type declared in a test file is not one,
+		// whatever it is called: `type TestServer struct` is a fixture. A
+		// method keeps its place for suites that run TestXxx methods.
+		if k := model.EntityKind(kind); k != model.KindFunction && k != model.KindMethod {
+			return false
+		}
 		for _, p := range []string{"Test", "Benchmark", "Fuzz", "Example"} {
 			if strings.HasPrefix(name, p) && startsWord(strings.TrimPrefix(name, p)) {
 				return true

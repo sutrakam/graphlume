@@ -635,18 +635,49 @@ func (e *SymbolIndexEntry) setFlags(flags int) {
 // one map lookup per row and is the difference between the index holding the
 // distinct strings and holding one per symbol.
 func (r *Registry) LoadSymbolIndex(ctx context.Context, runID int64) (map[string][]SymbolIndexEntry, error) {
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT s.id, s.name, s.fqn, s.kind, s.file_id, f.path, s.exported, s.param_count,
-		       f.language, s.return_type, s.flags, COALESCE(instr(CASE WHEN instr(s.signature, ':') > 0 THEN substr(s.signature, 1, instr(s.signature, ':') - 1) ELSE s.signature END, s.name || '<') > 0, 0)
-		  FROM symbols s
-		  JOIN files f ON f.id = s.file_id
+	rows, err := r.db.QueryContext(ctx, symbolIndexSelect+`
 		 WHERE s.index_run_id = ?`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: load symbol index: %w", err)
 	}
-	defer rows.Close()
-
 	index := make(map[string][]SymbolIndexEntry, 4096)
+	if err := scanSymbolIndex(rows, index); err != nil {
+		return nil, err
+	}
+	return index, nil
+}
+
+// LoadSymbolIndexFiles is LoadSymbolIndex for the symbols of some files: the
+// same entries, keyed the same way. A reader that holds the run's index and
+// knows which files changed (ChangedFilesSince) reads these rows and keeps
+// the rest, in place of reading every symbol of the run again.
+func (r *Registry) LoadSymbolIndexFiles(ctx context.Context, runID int64, fileIDs []int64) (map[string][]SymbolIndexEntry, error) {
+	index := make(map[string][]SymbolIndexEntry, 64)
+	for start := 0; start < len(fileIDs); start += idChunk {
+		chunk := fileIDs[start:min(start+idChunk, len(fileIDs))]
+		rows, err := r.db.QueryContext(ctx, symbolIndexSelect+`
+			 WHERE s.index_run_id = ? AND s.file_id IN (`+placeholders(len(chunk))+`)`, runArgs(runID, chunk)...)
+		if err != nil {
+			return nil, fmt.Errorf("registry: load symbol index of files: %w", err)
+		}
+		if err := scanSymbolIndex(rows, index); err != nil {
+			return nil, err
+		}
+	}
+	return index, nil
+}
+
+// symbolIndexSelect reads the columns of a SymbolIndexEntry.
+const symbolIndexSelect = `
+		SELECT s.id, s.name, s.fqn, s.kind, s.file_id, f.path, s.exported, s.param_count,
+		       f.language, s.return_type, s.flags, COALESCE(instr(CASE WHEN instr(s.signature, ':') > 0 THEN substr(s.signature, 1, instr(s.signature, ':') - 1) ELSE s.signature END, s.name || '<') > 0, 0)
+		  FROM symbols s
+		  JOIN files f ON f.id = s.file_id`
+
+// scanSymbolIndex adds the rows of a symbolIndexSelect query to index and
+// closes rows.
+func scanSymbolIndex(rows *sql.Rows, index map[string][]SymbolIndexEntry) error {
+	defer rows.Close()
 	paths := make(map[string]string, 4096)
 	kinds := make(map[string]string, 32)
 	intern := func(pool map[string]string, s string) string {
@@ -661,7 +692,7 @@ func (r *Registry) LoadSymbolIndex(ctx context.Context, runID int64) (map[string
 		var exported, paramCount, flags int
 		if err := rows.Scan(&e.ID, &e.Name, &e.FQN, &e.Kind, &e.FileID, &e.FilePath,
 			&exported, &paramCount, &e.Language, &e.ReturnType, &flags, &e.Generic); err != nil {
-			return nil, err
+			return err
 		}
 		e.Exported = exported == 1
 		e.setFlags(flags)
@@ -679,7 +710,7 @@ func (r *Registry) LoadSymbolIndex(ctx context.Context, runID int64) (map[string
 		}
 		index[e.Name] = []SymbolIndexEntry{e}
 	}
-	return index, rows.Err()
+	return rows.Err()
 }
 
 // markChunk is how many outcomes go into one UPDATE statement.

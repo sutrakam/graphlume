@@ -644,7 +644,7 @@ TestCapture_Idempotent   services/checkout-api/internal/payments/service_test.go
 TestCaptureRoute_201     services/checkout-api/internal/api/capture_test.go       unit  graph               exact
 TestRetryWorker_Backoff  services/checkout-api/internal/worker/retry_test.go      unit  interface_dispatch  medium
 
-4 test(s) to run; 3 reached through a recorded call edge, 1 through a method Capture implements, the rest by convention.
+4 test(s) to run; 3 reached through a recorded call edge of medium confidence or better, 1 through a method Capture implements, the rest by a weaker link or by convention.
 11 helper(s) in test files also reach it and are not run on their own: memStore, newMemStore, Create, Update, Get, LookupKey, InsertKey, countingDB, … 3 more.
 
 Run:

@@ -181,9 +181,11 @@ func preToolFromInput(ctx context.Context, g *Global, in hookrouter.Input, deadl
 			recDone := make(chan struct{})
 			go func() {
 				defer close(recDone)
-				rctx, rcancel := context.WithTimeout(context.Background(), wait)
-				defer rcancel()
-				hookledger.Record(rctx, res.root, res.row)
+				// Spooled, not written to hooks.db: this process is started
+				// before every tool call, and opening and closing the ledger
+				// cost more than the decision (hookledger/spool.go). The next
+				// reader of the ledger moves the row in.
+				hookledger.Spool(res.root, res.row)
 			}()
 			select {
 			case <-recDone:

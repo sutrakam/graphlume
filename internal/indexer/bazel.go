@@ -2,9 +2,10 @@ package indexer
 
 import (
 	"path"
-	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/sutrakam/graphlume/internal/relazy"
 )
 
 // isBazelProject reports whether the project carries a Bazel workspace marker.
@@ -25,9 +26,9 @@ type BuildEdge struct {
 }
 
 var (
-	buildRuleStart = regexp.MustCompile(`(?m)^[A-Za-z_][A-Za-z0-9_]*\(`)
-	buildAttr      = regexp.MustCompile(`(?s)\b(srcs|deps)\s*=\s*\[(.*?)\]`)
-	buildString    = regexp.MustCompile(`"([^"\n]*)"`)
+	buildRuleStart = relazy.New(`(?m)^[A-Za-z_][A-Za-z0-9_]*\(`)
+	buildAttr      = relazy.New(`(?s)\b(srcs|deps)\s*=\s*\[(.*?)\]`)
+	buildString    = relazy.New(`"([^"\n]*)"`)
 )
 
 // MaxBuildFileBytes is the most of one BUILD or BUILD.bazel file a caller

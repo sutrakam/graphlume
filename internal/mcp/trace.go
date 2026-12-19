@@ -163,6 +163,20 @@ type RouteSummary struct {
 	Confidence string `json:"confidence,omitempty"`
 	// Capped says a search limit was reached, so Routes may undercount.
 	Capped bool `json:"capped,omitempty"`
+	// Shorter is set when the listed routes are not the shortest: shorter
+	// ones exist, each with a weaker hop than any listed route has.
+	Shorter *ShorterRoutes `json:"shorter_weaker,omitempty"`
+}
+
+// ShorterRoutes describes the shorter, weaker routes a trace passed over for
+// a stronger one.
+type ShorterRoutes struct {
+	// Hops is the length of those routes.
+	Hops int `json:"hops"`
+	// Routes is how many tie at that length, counted up to a limit.
+	Routes int `json:"routes"`
+	// Confidence is the weakest hop of the strongest of them.
+	Confidence string `json:"confidence"`
 }
 
 // routePool is how many tied routes are read and ranked; Routes may be larger.
