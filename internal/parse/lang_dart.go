@@ -55,12 +55,9 @@ func init() {
 (new_expression (type_identifier) @name @reference.call)
 (const_object_expression (type_identifier) @name @reference.call)
 
-; Inheritance: "extends B with M implements I". A mixin is reached like an interface,
-; so it is recorded as one. A type test ("event is X", Bloc's mapEventToState) and a type
+; Inheritance ("extends B with M implements I") is read by inheritanceQueries
+; (inheritance_more.go). A type test ("event is X", Bloc's mapEventToState) and a type
 ; argument ("on<X>(...)", "List<X>") name a type: reference.type binds only to a type.
-(superclass (type_identifier) @name @reference.extends)
-(mixins (type_identifier) @name @reference.implementation)
-(interfaces (type_identifier) @name @reference.implementation)
 (type_test (type_identifier) @name @reference.type)
 (type_arguments (type_identifier) @name @reference.type)
 

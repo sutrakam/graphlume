@@ -93,7 +93,7 @@ func TestDartInheritanceAndTypeUses(t *testing.T) {
 	}
 	for name, kind := range map[string]string{
 		"Base":                       "reference.extends",
-		"Cached":                     "reference.implementation",
+		"Cached":                     "reference.inherit",
 		"NumberTriviaRepository":     "reference.implementation",
 		"GetTriviaForConcreteNumber": "reference.type",
 		"GetTriviaForRandomNumber":   "reference.type",
