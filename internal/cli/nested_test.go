@@ -29,7 +29,125 @@ func servicesRepo(t *testing.T) (root string) {
 	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("ignored/\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// One repository: the services are folders of it, not projects of
+	// their own.
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o750); err != nil {
+		t.Fatal(err)
+	}
 	return root
+}
+
+// indexOwn gives folder an index of its own.
+func indexOwn(t *testing.T, folder string) {
+	t.Helper()
+	if out, err := run(t, folder, "init", "--index"); err != nil {
+		t.Fatalf("init %s: %v\n%s", folder, err, out)
+	}
+	if !exists(filepath.Join(folder, IndexDir, IndexFile)) {
+		t.Fatalf("%s has no index after init --index", folder)
+	}
+}
+
+// A folder that holds several repositories, indexed after them: every one of
+// them keeps its index, whether the folder is a repository itself or not,
+// on a full rebuild and on an update, from index and from init. Indexing the
+// parent with --full removed every .graphlume below it.
+func TestParentIndexKeepsOtherProjectsIndexes(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		parentGit bool
+		args      []string
+	}{
+		{"index --full, parent not a repository", false, []string{"index", "--full"}},
+		{"index, parent not a repository", false, []string{"index"}},
+		{"init --index, parent not a repository", false, []string{"init", "--index"}},
+		{"index --full, parent a repository", true, []string{"index", "--full"}},
+		{"index, parent a repository", true, []string{"index"}},
+		{"init --index, parent a repository", true, []string{"init", "--index"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := servicesRepo(t)
+			if !tc.parentGit {
+				if err := os.Remove(filepath.Join(root, ".git")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// svc-a is a repository of its own, svc-b a linked one (.git is
+			// a file, as in a submodule or a work tree).
+			if err := os.Mkdir(filepath.Join(root, "svc-a", ".git"), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "svc-b", ".git"), []byte("gitdir: ../elsewhere\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			indexOwn(t, filepath.Join(root, "svc-a"))
+			indexOwn(t, filepath.Join(root, "svc-b"))
+
+			for _, args := range [][]string{{"init"}, tc.args, {"index"}} {
+				out, err := run(t, root, args...)
+				if err != nil {
+					t.Fatalf("%v in the parent: %v\n%s", args, err, out)
+				}
+				for _, svc := range []string{"svc-a", "svc-b"} {
+					if !exists(filepath.Join(root, svc, IndexDir, IndexFile)) {
+						t.Fatalf("%v in the parent removed the index of %s, a project of its own:\n%s", args, svc, out)
+					}
+				}
+				if strings.Contains(out, "Removed the index") {
+					t.Fatalf("%v reported a removal:\n%s", args, out)
+				}
+			}
+			if !exists(filepath.Join(root, IndexDir, IndexFile)) {
+				t.Fatal("the parent has no index")
+			}
+		})
+	}
+}
+
+// A parent that is not a repository leaves a plain sub-folder's index too:
+// nothing says the folders below it are one project.
+func TestParentOutsideGitKeepsEveryNestedIndex(t *testing.T) {
+	root := servicesRepo(t)
+	if err := os.Remove(filepath.Join(root, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	indexOwn(t, filepath.Join(root, "svc-a"))
+	if out, err := run(t, root, "init", "--index"); err != nil {
+		t.Fatalf("init parent: %v\n%s", err, out)
+	}
+	if out, err := run(t, root, "index", "--full"); err != nil {
+		t.Fatalf("index --full: %v\n%s", err, out)
+	}
+	if !exists(filepath.Join(root, "svc-a", IndexDir, IndexFile)) {
+		t.Fatal("svc-a's index was removed by a parent that is not a repository")
+	}
+}
+
+func TestOwnProject(t *testing.T) {
+	root := t.TempDir()
+	child := filepath.Join(root, "a", "b")
+	if err := os.MkdirAll(child, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if ownProject(root, child) == "" {
+		t.Error("a sub-folder of a folder outside git is not taken as its own project")
+	}
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if why := ownProject(root, child); why != "" {
+		t.Errorf("a sub-folder of the parent's repository is its own project: %s", why)
+	}
+	if why := ownProject(filepath.Join(root, "a"), child); why != "" {
+		t.Errorf("a parent below the repository root: %s", why)
+	}
+	// A repository between the parent and the folder makes it another project.
+	if err := os.Mkdir(filepath.Join(root, "a", ".git"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if ownProject(root, child) == "" {
+		t.Error("a folder inside a nested repository is not taken as another project")
+	}
 }
 
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }

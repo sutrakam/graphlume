@@ -80,6 +80,10 @@ type WritePass struct {
 type passHub struct {
 	mu  sync.Mutex
 	cur *WritePass
+	// closedChanges is the rows changed on writer connections that have
+	// since been closed (WriteCount); a connection that could not say adds
+	// one, so the count still moves.
+	closedChanges atomic.Int64
 }
 
 // current is the open pass, or nil.
@@ -265,6 +269,37 @@ func (d *DB) ExecWrite(ctx context.Context, query string, args ...any) (sql.Resu
 	return res, err
 }
 
+// WriteCount is how many rows this process has changed through the store's
+// writer connection since the store was opened: SQLite's total_changes(),
+// carried across a replaced connection. It counts the rows triggers change
+// and those of a transaction that was rolled back, so it can say that
+// writes happened which left nothing behind, never the reverse: two equal
+// counts mean that nothing was written on the writer between them. It says
+// nothing of another process's writes.
+//
+// ok is false on a store without a separate writer connection (in memory,
+// single-connection), where there is no one connection to ask, and when the
+// count cannot be read.
+//
+// It waits for a write transaction open on the writer, as a write does. A
+// goroutine that holds one must not call it.
+func (d *DB) WriteCount(ctx context.Context) (n int64, ok bool) {
+	if d.hub == nil || d.writer == nil {
+		return 0, false
+	}
+	err := d.onWriterConn(ctx, func(c *passConn) error {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		var err error
+		n, err = c.totalChanges(ctx)
+		return err
+	})
+	if err != nil {
+		return 0, false
+	}
+	return n + d.hub.closedChanges.Load(), true
+}
+
 // ScanWrite runs a one-row query on the writer connection and scans it into
 // dest, waiting for an open pass as ExecWrite does.
 func (d *DB) ScanWrite(ctx context.Context, query string, args []any, dest ...any) error {
@@ -428,7 +463,40 @@ func (c *passConn) Close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.pass = nil
+	if c.writer {
+		// What this connection changed stays in the store's write count
+		// (DB.WriteCount) when a new connection takes its place.
+		if n, err := c.totalChanges(context.Background()); err == nil {
+			c.hub.closedChanges.Add(n)
+		} else {
+			c.hub.closedChanges.Add(1)
+		}
+	}
 	return c.base.Close()
+}
+
+// totalChanges is SQLite's total_changes() on this connection: every row an
+// INSERT, UPDATE or DELETE has changed on it, those of triggers and of
+// transactions later rolled back included. Hold mu.
+func (c *passConn) totalChanges(ctx context.Context) (int64, error) {
+	q, ok := c.base.(driver.QueryerContext)
+	if !ok {
+		return 0, errNotSupported
+	}
+	rows, err := q.QueryContext(ctx, "SELECT total_changes()", nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	dest := make([]driver.Value, 1)
+	if err := rows.Next(dest); err != nil {
+		return 0, err
+	}
+	n, ok := dest[0].(int64)
+	if !ok {
+		return 0, fmt.Errorf("store: total_changes() is a %T", dest[0])
+	}
+	return n, nil
 }
 
 // Unwrap is the driver's own connection (sqlite.Limit reaches through).

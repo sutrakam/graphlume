@@ -13,7 +13,7 @@ import (
 // index is written and published, are properties of the machine and of the
 // operator, never of a cloned repository: .graphlume.yml has no such key.
 //
-// Every field is off by default for one release.
+// Every field but Publish is off by default for one release.
 type StorageUserConfig struct {
 	// OFDLocking switches SQLite's database-file locks to Linux Open File
 	// Description locks, which a stray close(2) elsewhere in the process
@@ -24,10 +24,12 @@ type StorageUserConfig struct {
 	// Linux, FreeBSD, illumos and NetBSD; elsewhere reported and ignored.
 	Fdatasync bool `yaml:"fdatasync,omitempty"`
 
-	// Publish is "atomic" (default: the old revision is deleted in the
-	// publishing transaction) or "flip": publishing only flips which
-	// revision is current, and the old one is deleted afterwards in short
-	// transactions.
+	// Publish is "flip" (default): publishing only flips which revision is
+	// current, and the old one is deleted afterwards in short transactions,
+	// so the publishing transaction does not grow with the revision it
+	// replaces. "atomic" deletes the old revision in the publishing
+	// transaction, which then holds the write lock for as long as that
+	// takes. See PublishFlip.
 	Publish string `yaml:"publish,omitempty"`
 
 	// BatchMaxAge, a Go duration such as "250ms", makes a write batch commit
@@ -55,6 +57,10 @@ type StorageUserConfig struct {
 	// where SQLite's locks and shared memory are reliable.
 	AllowNetworkFS bool `yaml:"allow_network_fs,omitempty"`
 }
+
+// PublishFlip reports whether a new revision is published by a flip, the
+// revision it replaces being removed afterwards: every setting but "atomic".
+func (s StorageUserConfig) PublishFlip() bool { return s.Publish != "atomic" }
 
 // BatchMaxAgeDuration is BatchMaxAge as a duration; 0 when unset or invalid
 // (Validate reports an invalid one).

@@ -75,3 +75,43 @@ func TestLockWithinWaitsThenGivesUp(t *testing.T) {
 	}
 	_ = b.Unlock()
 }
+
+// Held follows the locks this process holds: true from TryLock to Unlock,
+// by any spelling of the path, and untouched by a second Unlock or by a try
+// that found the lock taken.
+func TestHeldFollowsThisProcessLocks(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "reindex.lock")
+	if Held(path) {
+		t.Fatal("a lock nobody took reads as held")
+	}
+	l, err := TryLock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !Held(path) || !Held(filepath.Join(dir, ".", "reindex.lock")) {
+		t.Fatal("the lock this process took does not read as held")
+	}
+	if _, err := TryLock(path); !errors.Is(err, ErrLocked) {
+		t.Fatalf("a second try: %v, want ErrLocked", err)
+	}
+	if !Held(path) {
+		t.Fatal("a refused second try cleared the first lock's record")
+	}
+	if err := l.Unlock(); err != nil {
+		t.Fatal(err)
+	}
+	if Held(path) {
+		t.Fatal("the lock reads as held after Unlock")
+	}
+	_ = l.Unlock()
+	l2, err := TryLock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l2.Unlock() }()
+	_ = l.Unlock()
+	if !Held(path) {
+		t.Fatal("unlocking a released lock again cleared the record of the lock taken since")
+	}
+}

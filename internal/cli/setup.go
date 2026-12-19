@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -131,7 +130,7 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 			unlockSetup()
 			return err
 		}
-		applied, err = store.Migrate(ctx, db.DB, time.Now().Unix)
+		applied, err = migrateOpened(ctx, db, primary)
 		if err != nil {
 			_ = db.Close()
 			unlockSetup()

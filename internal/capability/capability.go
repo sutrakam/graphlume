@@ -139,8 +139,8 @@ func (d Deps) Validate() error {
 // Freshen tells the cache which state of the index it is serving. The cache
 // is keyed by run ID, and an incremental update rewrites the current run in
 // place without a new ID, so a long-lived caller (the MCP server) passes a
-// stamp that changes with every update — the run's timestamps and counts — and
-// the cache drops what it holds when the stamp moves. A zero Deps has no cache
+// stamp that changes with every update — the run's write position and counts —
+// and the cache drops what it holds when the stamp moves. A zero Deps has no cache
 // and ignores it.
 func (d Deps) Freshen(stamp string) {
 	if d.cache != nil {

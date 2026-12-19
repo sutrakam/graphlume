@@ -1012,7 +1012,14 @@ func (s *Server) readCurrentRun(ctx context.Context) (int64, string, error) {
 		return 0, "absent", fmt.Errorf("read the committed index: %w", err)
 	}
 	var exactShare float64
-	stamp := fmt.Sprintf("%d/%d/%d/%d/%d", run.ID, run.StartedUnix, run.FinishedUnix, run.SymbolsFound, run.EdgesFound)
+	stamp := fmt.Sprintf("%d/%d/%d", run.ID, run.SymbolsFound, run.EdgesFound)
+	// The run's times stand in for its write position only when that
+	// cannot be read. Every pass that finishes stamps them, one that found
+	// nothing to change included (the watcher, a hook, the edit check), and
+	// such a pass leaves the mutation sequence alone so that nothing is
+	// loaded again; with the times in the stamp it dropped the symbol index
+	// all the same.
+	positioned := false
 	if s.deps.Registry != nil {
 		if rs, err := s.deps.Registry.ResolutionStats(ctx, run.ID); err == nil {
 			if rs.Resolved > 0 {
@@ -1029,7 +1036,11 @@ func (s *Server) readCurrentRun(ctx context.Context) (int64, string, error) {
 		// would otherwise drop the index on every step.
 		if fp, err := s.deps.Registry.CatalogueFingerprint(ctx, run.ID); err == nil {
 			stamp += fmt.Sprintf("/%d/%d/%d/%d/%d/%d", fp.MutationSeq, fp.Writes, fp.Files, fp.Symbols, fp.MaxFileID, fp.MaxSymbolID)
+			positioned = true
 		}
+	}
+	if !positioned {
+		stamp += fmt.Sprintf("/t%d/%d", run.StartedUnix, run.FinishedUnix)
 	}
 	// An incremental update (watch, a git hook's index pass, resolve)
 	// rewrites this run in place under the same ID. The capability cache is

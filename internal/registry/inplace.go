@@ -161,6 +161,69 @@ func (r *Registry) MarkMutated(ctx context.Context, runID int64) {
 		   AND seq < (SELECT mutation_seq FROM index_runs WHERE id = ?1) - ?2`, runID, ChangeLogKeep)
 }
 
+// WriteMark is a point in this process's writes to the index, taken with
+// Registry.WriteMark before a pass and handed to MarkMutatedSince after it.
+type WriteMark struct {
+	changes int64 // store.DB.WriteCount
+	writes  int64 // graph_change_count.writes of the committed run
+	ok      bool
+}
+
+// WriteMark marks where this process's writes stand now.
+func (r *Registry) WriteMark(ctx context.Context) WriteMark {
+	var m WriteMark
+	if m.changes, m.ok = r.db.WriteCount(ctx); !m.ok {
+		return m
+	}
+	var err error
+	if m.writes, err = r.committedWrites(ctx); err != nil {
+		m.ok = false
+	}
+	return m
+}
+
+// committedWrites is the committed run's count of symbols and files writes
+// (migration 0044), 0 when it has none.
+func (r *Registry) committedWrites(ctx context.Context) (int64, error) {
+	var n int64
+	err := r.db.QueryRowContext(ctx, `
+		SELECT COALESCE((SELECT c.writes FROM graph_change_count c
+		                   JOIN index_runs r ON r.id = c.index_run_id WHERE r.committed = 1), 0)`).Scan(&n)
+	return n, err
+}
+
+// MarkMutatedSince is MarkMutated for a pass that may have had nothing to
+// do: it moves runID's mutation sequence unless this process changed no row
+// of the index since mark, and reports whether it moved it.
+//
+// Every reader that keeps a view of the run keys it on the sequence (the CSR
+// adjacency, the context catalogue, the symbol index, the MCP server's
+// answer etags and per-state memos), so a pass that found the working tree
+// unchanged and moved the sequence anyway made each of them load again:
+// `index` on an up-to-date project moved it twice, and so did every pass of
+// the watcher, a git hook and serve's edit check that found nothing.
+//
+// "Changed no row" is the writer connection's own count (store.WriteCount),
+// which includes what triggers wrote and what was rolled back, so a pass
+// that wrote anything at all still moves the sequence, as does one on a
+// store that cannot count (in memory) or whose mark could not be read. The
+// run's count of symbols and files writes is compared as well: it moves with
+// a write that reached the run by any other connection.
+//
+// Take mark before the pass reads anything it acts on, and call this before
+// stamping the run's times (MarkUpdated), which a pass does whether or not
+// it changed anything.
+func (r *Registry) MarkMutatedSince(ctx context.Context, runID int64, mark WriteMark) bool {
+	ctx = context.WithoutCancel(ctx)
+	if mark.ok {
+		if now := r.WriteMark(ctx); now.ok && now.changes == mark.changes && now.writes == mark.writes {
+			return false
+		}
+	}
+	r.MarkMutated(ctx, runID)
+	return true
+}
+
 // BeginPass opens one write transaction that the registry's writes under the
 // returned context join, and whose reads see what it has written: an
 // incremental pass published whole. The caller must already hold the index

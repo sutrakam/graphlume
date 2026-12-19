@@ -81,3 +81,21 @@ func TestStorageFileTextValues(t *testing.T) {
 		t.Fatal("storage.file_text zstd accepted")
 	}
 }
+
+// A new revision is published by a flip unless the user asks for the atomic
+// publish: with no setting, the publishing transaction must not grow with
+// the revision it replaces.
+func TestStoragePublishDefaultsToFlip(t *testing.T) {
+	for publish, want := range map[string]bool{"": true, "flip": true, "atomic": false} {
+		s := StorageUserConfig{Publish: publish}
+		if err := s.Validate(); err != nil {
+			t.Errorf("storage.publish %q: %v", publish, err)
+		}
+		if got := s.PublishFlip(); got != want {
+			t.Errorf("storage.publish %q: PublishFlip = %v, want %v", publish, got, want)
+		}
+	}
+	if err := (StorageUserConfig{Publish: "swap"}).Validate(); err == nil {
+		t.Error("storage.publish \"swap\" was accepted")
+	}
+}

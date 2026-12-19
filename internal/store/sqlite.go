@@ -240,7 +240,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 		// write transaction runs on it, so the measurement connector (crash
 		// points, transaction statistics) has to see it.
 		hub := &passHub{}
-		w, obs, err := openSQL(dsn+"&_txlock=immediate", path, nil, wantFor(opts, true), hub.connector(true))
+		w, obs, err := openSQL(dsn+"&_txlock=immediate", path, nil, wantFor(opts, true).withDatabase(), hub.connector(true))
 		if err != nil {
 			return nil, fmt.Errorf("open sqlite writer: %w", err)
 		}
@@ -293,7 +293,11 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 		// pool's do.
 		dsn += "&_txlock=immediate"
 	}
-	db, obs, err := openSQL(dsn, path, nil, wantFor(opts, path != "" && !opts.ReadOnly), nil)
+	want := wantFor(opts, path != "" && !opts.ReadOnly)
+	if want.wal {
+		want = want.withDatabase()
+	}
+	db, obs, err := openSQL(dsn, path, nil, want, nil)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
@@ -447,13 +451,11 @@ func buildDSN(opts Options) (dsn, path string) {
 
 	path = opts.Path
 	if !opts.ReadOnly {
-		// Before journal_mode: switching a new file to WAL writes its first
-		// page, and from then on auto_vacuum can no longer be chosen. See
-		// newDatabasePragma.
-		params = append(params, "_pragma="+newDatabasePragma)
-		// WAL is a database-level setting, but issuing it per connection is
-		// harmless and guarantees it regardless of which connection opens first.
-		params = append(params, "_pragma=journal_mode(WAL)")
+		// The two database-level settings, auto_vacuum (newDatabasePragma)
+		// and journal_mode=WAL, are not here: the driver runs DSN pragmas
+		// without the caller's context, and they are applied, under it and
+		// only when the file does not have them yet, as each connection is
+		// created (applyDatabasePragmas).
 		params = append(params, "_pragma=journal_size_limit("+itoa(JournalSizeLimitBytes)+")")
 	} else {
 		params = append(params, "mode=ro")
@@ -645,8 +647,9 @@ func readOnlyLocation(path string) bool {
 // incrementally (see Compact). SQLite records the mode when the file is first
 // written, so the setting has effect only on a new, empty database and is a
 // no-op on one that already holds tables: an index created with another mode
-// keeps it, and Compact leaves such an index alone.
-const newDatabasePragma = "auto_vacuum(INCREMENTAL)"
+// keeps it (until a VACUUM on the connection rebuilds the file in this one),
+// and Compact leaves such an index alone.
+const newDatabasePragma = "auto_vacuum = INCREMENTAL"
 
 // JournalSizeLimitBytes is PRAGMA journal_size_limit on every writable
 // connection: 64 MiB.

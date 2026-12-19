@@ -332,7 +332,7 @@ func newInitCmd(g *Global) *cobra.Command {
 				releaseInit()
 				return err
 			}
-			applied, err := store.Migrate(ctx, db.DB, time.Now().Unix)
+			applied, err := migrateOpened(ctx, db, primary)
 			if err != nil {
 				_ = db.Close()
 				releaseInit()

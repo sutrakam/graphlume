@@ -1,2 +1,4 @@
 internal/registry/answers.go:665 idx_edges_evidence
 internal/registry/answers.go:665 idx_refs_name_binding
+internal/registry/reresolve.go:632 idx_edges_evidence
+internal/registry/reresolve.go:636 idx_edges_evidence_path

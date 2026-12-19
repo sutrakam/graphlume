@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
+	"github.com/sutrakam/graphlume/internal/lockfile"
 	"github.com/sutrakam/graphlume/internal/store"
 )
 
@@ -78,4 +80,62 @@ func pruneOldPreCopies(dbPath, keep string) {
 		}
 		_ = os.Remove(m)
 	}
+}
+
+// migrateOpened brings the index db, open at dbPath, to this build's schema,
+// for every command that upgrades it on the way to something else
+// (openWritable, init, setup). It does what `graphlume migrate` does: when
+// migrations are pending on an index that already has a schema it takes the
+// index lock (unless this process holds it), checks the disk has room, and
+// copies the index to index.db.pre-v<N> first. The copies of earlier
+// upgrades are removed once this one has succeeded.
+//
+// A command run after an upgrade of the binary used to migrate the index
+// with no lock and no copy: a migration that rewrites a table ran beside an
+// indexer or a watcher writing the same index, and one that failed part-way
+// or lost data left nothing to go back to.
+//
+// A new, empty database has nothing to copy and no other writer, and is
+// migrated as it is.
+func migrateOpened(ctx stdctx.Context, db *store.DB, dbPath string) ([]int, error) {
+	pending := func() (int, bool) {
+		if dbPath == "" {
+			return 0, false
+		}
+		before, err := store.SchemaVersion(ctx, db.DB)
+		if err != nil || before <= 0 {
+			return 0, false
+		}
+		latest, err := store.LatestVersion()
+		return before, err == nil && before < latest
+	}
+	if _, ok := pending(); !ok {
+		return store.Migrate(ctx, db.Writer(), time.Now().Unix)
+	}
+	if !lockfile.Held(filepath.Join(filepath.Dir(dbPath), "reindex.lock")) {
+		unlock, err := lockIndex(ctx, dbPath)
+		if err != nil {
+			return nil, fmt.Errorf("upgrade the index schema: %w", err)
+		}
+		defer unlock()
+	}
+	// Read again under the lock: another run may have upgraded it while
+	// this one waited.
+	before, ok := pending()
+	if !ok {
+		return store.Migrate(ctx, db.Writer(), time.Now().Unix)
+	}
+	if err := checkMigrateSpace(dbPath); err != nil {
+		return nil, err
+	}
+	keep, err := backupBeforeMigrate(ctx, db, dbPath, before)
+	if err != nil {
+		return nil, err
+	}
+	applied, err := store.Migrate(ctx, db.Writer(), time.Now().Unix)
+	if err != nil {
+		return nil, fmt.Errorf("%w (the index as it was is kept at %s)", err, keep)
+	}
+	pruneOldPreCopies(dbPath, keep)
+	return applied, nil
 }

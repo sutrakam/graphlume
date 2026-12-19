@@ -10,6 +10,8 @@ package lockfile
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"sync"
 	"time"
 )
 
@@ -37,4 +39,45 @@ func Within(ctx context.Context, path string, d time.Duration) (*Lock, error) {
 		case <-time.After(pollEvery):
 		}
 	}
+}
+
+// The locks this process holds, by absolute path. The OS lock excludes a
+// second open of the file in the same process as it does another process,
+// so code that needs a lock its caller may already hold asks Held first
+// instead of waiting on itself.
+var (
+	heldMu sync.Mutex
+	held   = map[string]int{}
+)
+
+func heldKey(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return filepath.Clean(path)
+}
+
+func noteHeld(path string) {
+	heldMu.Lock()
+	held[heldKey(path)]++
+	heldMu.Unlock()
+}
+
+func noteReleased(path string) {
+	k := heldKey(path)
+	heldMu.Lock()
+	if held[k] > 1 {
+		held[k]--
+	} else {
+		delete(held, k)
+	}
+	heldMu.Unlock()
+}
+
+// Held reports whether this process holds the lock at path, taken by any of
+// this package's functions and not yet released.
+func Held(path string) bool {
+	heldMu.Lock()
+	defer heldMu.Unlock()
+	return held[heldKey(path)] > 0
 }

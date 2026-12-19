@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/sutrakam/graphlume/pkg/model"
 )
@@ -42,5 +43,39 @@ func TestAnalyzeLeavesFTSSegmentsAlone(t *testing.T) {
 	}
 	if after := ftsDataRows(t, r); after >= before {
 		t.Fatalf("OptimizeFTS did not merge segments (%d rows, was %d)", after, before)
+	}
+}
+
+// Analyze writes the planner's statistics, so it runs on the writer
+// connection: called under a write pass it joins the pass. On a connection of
+// the reader pool it was a second writer, and waited on the pass's write lock
+// until its deadline.
+func TestAnalyzeRunsOnTheWriterConnection(t *testing.T) {
+	ctx := context.Background()
+	r, db := newDiskRegistry(t)
+	publishFiles(t, r, 5, "alpha")
+	if _, err := db.ExecWrite(ctx, `DELETE FROM sqlite_stat1`); err != nil {
+		t.Fatal(err)
+	}
+
+	passCtx, pass, err := db.BeginPass(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = pass.Rollback(ctx) }()
+	// The pass holds the write lock from here.
+	if _, err := db.ExecWrite(passCtx, `UPDATE index_runs SET id = id`); err != nil {
+		t.Fatal(err)
+	}
+	callCtx, cancel := context.WithTimeout(passCtx, 3*time.Second)
+	defer cancel()
+	if err := r.Analyze(callCtx); err != nil {
+		t.Fatalf("Analyze under a write pass: %v", err)
+	}
+	if err := pass.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := mustCount(t, db, `SELECT count(*) FROM sqlite_stat1`); n == 0 {
+		t.Error("Analyze left no statistics")
 	}
 }
