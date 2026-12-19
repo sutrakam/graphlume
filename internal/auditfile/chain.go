@@ -18,8 +18,10 @@ package auditfile
 // live log leave nothing after them to notice, so after every write the writer
 // also records the hash of the last line it wrote in a head file beside the
 // log (<log>.head), signed like a seal. Verify checks that the chain ends at
-// that line. A log written before the head file existed has none, and its
-// tail is covered once the log rotates, by the seal.
+// that line. The chain and the head file came in the same release, and the
+// writer records the head after every write, so a chained log without one
+// had it removed: its end cannot be checked, which verify reports as a
+// problem rather than as intact.
 
 import (
 	"bufio"
@@ -307,7 +309,7 @@ type VerifyReport struct {
 	// when it is gone: removed by retention, or deleted.
 	StartsAfter string `json:"starts_after,omitempty"`
 	// HeadChecked says the log's end was checked against the head file the
-	// writer keeps; false for a log written before it existed.
+	// writer keeps; false for a log with no chained line.
 	HeadChecked bool           `json:"head_checked"`
 	Problems    []ChainProblem `json:"problems,omitempty"`
 }
@@ -369,11 +371,16 @@ func Verify(path string, key []byte) (VerifyReport, error) {
 }
 
 // head checks that the chain ends at the line the writer last recorded in
-// the head file. A log with no head file (written before it existed) is not
-// checked; HeadChecked says whether it was.
+// the head file; HeadChecked says whether it was. A log with no chained line
+// has no head file to check. A chained one without it is a problem: removing
+// the head file would otherwise hide lines removed from the log's end.
 func (v *verifier) head(path string) error {
 	b, err := os.ReadFile(filepath.Clean(path + headSuffix))
 	if errors.Is(err, os.ErrNotExist) {
+		if v.started {
+			name := filepath.Base(path)
+			v.problem(name, 0, "", name+headSuffix+" is missing, so where the log ends cannot be checked: lines may have been removed from its end")
+		}
 		return nil
 	}
 	if err != nil {

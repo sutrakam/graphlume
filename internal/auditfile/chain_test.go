@@ -297,6 +297,29 @@ func TestAuditTruncatedTailDetected(t *testing.T) {
 	}
 }
 
+// Re-measurement regression of CFG-4: with audit.jsonl.head removed, a log
+// whose last lines were removed verified as ok, since a missing head file
+// was read as a log written before it existed. The chain and the head file
+// came together and the writer records the head after every write, so a
+// chained log without one is a problem.
+func TestAuditTruncatedTailWithoutHeadFileDetected(t *testing.T) {
+	path := writeChained(t, 31)
+	lines := linesOf(t, path)
+	writeLines(t, path, lines[:len(lines)-1])
+	if err := os.Remove(path + headSuffix); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range [][]byte{chainTestKey, nil} {
+		rep := verifyT(t, path, key)
+		if rep.Status() != ChainBroken || rep.HeadChecked {
+			t.Fatalf("truncated log without its head file: status %s, head checked %v, problems %+v", rep.Status(), rep.HeadChecked, rep.Problems)
+		}
+		if !strings.Contains(fmt.Sprint(rep.Problems), "audit.jsonl.head is missing") {
+			t.Errorf("problems %+v do not name the missing head file", rep.Problems)
+		}
+	}
+}
+
 func TestAuditUnchainedLineAfterChainDetected(t *testing.T) {
 	path := writeChained(t, 31)
 	lines := linesOf(t, path)
