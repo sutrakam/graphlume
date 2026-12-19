@@ -89,6 +89,12 @@ const memberAliasPrefix = "."
 // marked reference is still a call wherever calls are counted.
 const IndirectCallSuffix = ".indirect"
 
+// DestructuredCallSuffix comes before IndirectCallSuffix on the kind of an
+// indirect call of a name destructured from a call's result (`const { save }
+// = useStore(); save()`): the reference's Value is that call, and the callee
+// is the member of its result named like the local.
+const DestructuredCallSuffix = ".destructured"
+
 // pySuper is the receiver recorded for `super().method()`.
 //
 // The receiver query captures only an identifier receiver and `super()` is a

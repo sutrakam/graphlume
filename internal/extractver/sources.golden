@@ -1,7 +1,7 @@
-a379dfa2bbbe40bcd6b912158a90e6f85e03deb40e9f4408135ff761023876a2
+32c8e82d33b29490abac6dd36cae51ced45a6866942dec3c598aae4971ccad82
 shared 15
 apex 2
-astro 1
+astro 2
 bash 2
 c 6
 c_sharp 8
@@ -24,7 +24,7 @@ graphql 1
 haskell 5
 hlsl 2
 java 5
-javascript 8
+javascript 9
 jq 1
 julia 1
 kotlin 6
@@ -42,9 +42,9 @@ r 1
 ruby 4
 rust 5
 scala 4
-svelte 1
+svelte 2
 swift 3
-tsx 9
-typescript 10
-vue 1
+tsx 10
+typescript 11
+vue 2
 zig 1

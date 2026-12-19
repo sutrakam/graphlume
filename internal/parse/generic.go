@@ -1236,6 +1236,9 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 					default:
 						r.Receiver, r.ReceiverKind = shape.receiver, shape.kind
 						r.TypeArgs = shape.typeArgs
+						if shape.member {
+							r.Kind += DestructuredCallSuffix
+						}
 						if shape.indirect {
 							r.Kind += IndirectCallSuffix
 						}
