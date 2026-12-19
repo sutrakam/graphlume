@@ -357,7 +357,7 @@ func TestReadGuard(t *testing.T) {
 		// The Read runs, narrowed to the lines before the first definition, so
 		// Claude Code counts the file as read; the outline comes with it.
 		if out.Hook.Decision != "" || out.Hook.Input["offset"] != 1 || out.Hook.Input["limit"] != 11 || row.Route != hookledger.RouteRead ||
-			!row.Rewritten || row.Raw != int64(c.file.Bytes)*int64(c.file.Lines-11)/int64(c.file.Lines) || row.Compressed != int64(len(out.Hook.Context)) {
+			!row.Rewritten || row.Raw != keptOut(c.file, 11) || row.Raw <= 0 || row.Raw >= int64(c.file.Bytes) || row.Compressed != int64(len(out.Hook.Context)) {
 			t.Errorf("%s: %+v %+v", c.name, out, row)
 		}
 		for _, want := range []string{"12-80  function  func Charge(amount int) error", "82-90  method  Refund", "offset", "limit",
@@ -465,6 +465,7 @@ func grepFor(pattern string, kv ...any) Input {
 func TestGrepGuard(t *testing.T) {
 	ix := &fakeIndex{syms: map[string][]hookindex.Symbol{"ChargeCard": {{Name: "ChargeCard", Kind: "function", Path: "billing/charge.go",
 		Start: 4, End: 9, TotalCallers: 3, Callers: []hookindex.Caller{{Name: "RefundCard", Path: "billing/refund.go", Line: 7, Confidence: "exact"}}}}}}
+	// denied is "answered": the search runs with the answer added (TOK F5).
 	for _, c := range []struct {
 		name   string
 		in     Input
@@ -475,7 +476,7 @@ func TestGrepGuard(t *testing.T) {
 		{"at the root", grepFor("ChargeCard", "path", "."), true},
 		{"not a symbol", grepFor("NothingCalledThis"), false},
 		{"a regex", grepFor("Charge.*"), false},
-		{"the documented way out", grepFor(`\bChargeCard\b`), false},
+		{"between word boundaries", grepFor(`\bChargeCard\b`), false},
 		{"two words", grepFor("func ChargeCard"), false},
 		{"alternation", grepFor("ChargeCard|RefundCard"), false},
 		{"qualified", grepFor("billing.ChargeCard"), false},
@@ -497,9 +498,9 @@ func TestGrepGuard(t *testing.T) {
 		if out == nil {
 			continue
 		}
-		for _, want := range []string{"billing/charge.go:4", "called at billing/refund.go:7 by RefundCard [exact]", "and 2 more callers", `\bChargeCard\b`, "unresolved, not unused"} {
-			if out.Hook.Decision != "deny" || row.Route != hookledger.RouteGrep || !strings.Contains(out.Hook.Reason, want) {
-				t.Errorf("%s: lacks %q:\n%s", c.name, want, out.Hook.Reason)
+		for _, want := range []string{"billing/charge.go:4", "called at billing/refund.go:7 by RefundCard [exact]", "and 2 more callers", "runs as asked", "unresolved, not unused"} {
+			if out.Hook.Decision != "" || out.Hook.Input != nil || row.Route != hookledger.RouteGrep || !strings.Contains(out.Hook.Context, want) {
+				t.Errorf("%s: lacks %q:\n%+v", c.name, want, out.Hook)
 			}
 		}
 	}
@@ -670,12 +671,12 @@ func TestHookEvidenceNeutralised(t *testing.T) {
 		t.Fatal("grep was not answered")
 	}
 	for _, tok := range tokens {
-		if strings.Contains(out.Hook.Reason, tok) {
-			t.Errorf("grep answer kept %q:\n%s", tok, out.Hook.Reason)
+		if strings.Contains(out.Hook.Context, tok) {
+			t.Errorf("grep answer kept %q:\n%s", tok, out.Hook.Context)
 		}
 	}
-	if !strings.Contains(out.Hook.Reason, "billing/refund.go:7") {
-		t.Errorf("the answer lost its rows:\n%s", out.Hook.Reason)
+	if !strings.Contains(out.Hook.Context, "billing/refund.go:7") {
+		t.Errorf("the answer lost its rows:\n%s", out.Hook.Context)
 	}
 }
 
@@ -687,6 +688,62 @@ func TestRouterNeverWrapsGL(t *testing.T) {
 	for _, cmd := range []string{"gl status", "/opt/homebrew/bin/gl hook wrap -- go test", "graphlume status"} {
 		if got, _ := routed(t, r, bash(cmd)); got != "" {
 			t.Errorf("%q routed to %q", cmd, got)
+		}
+	}
+}
+
+// A hook that passes only part of a Bash input (the resident hook of an
+// earlier install) gets no rewritten command: the input handed back would
+// replace the whole input and drop the call's timeout and run_in_background.
+func TestBashIsNotRewrittenFromAPartialInput(t *testing.T) {
+	r := router(t, &fakeIndex{}, Rules{})
+	whole := bash("go test ./...")
+	if got, _ := routed(t, r, whole); got == "" {
+		t.Fatal("the whole input was not wrapped")
+	}
+	partial := whole
+	partial.Partial = true
+	if got, route := routed(t, r, partial); got != "" || route != hookledger.RoutePassthrough {
+		t.Errorf("a partial input was rewritten to %q (route %s)", got, route)
+	}
+}
+
+// TOK F6: what the Read guard says it kept out is never more than the Read
+// would have returned. Claude Code's Read returns the first 2,000 lines of a
+// file, and only a short refusal for a file over 256 KB or one whose first
+// lines pass 25,000 tokens; the row used to hold the whole of any file up to
+// 4 MB, less the head.
+func TestReadGuardCreditsNoMoreThanTheReadWouldReturn(t *testing.T) {
+	file := func(lines, bytes int) *hookindex.File {
+		f := longFile(lines)
+		f.Bytes = bytes
+		return f
+	}
+	for _, c := range []struct {
+		name string
+		file *hookindex.File
+		// returned is what the whole-file Read would have put in the context.
+		returned int64
+	}{
+		{"short of every limit", file(900, 36_000), 36_000},
+		{"more than 2,000 lines", file(10_000, 200_000), 40_000},
+		{"over the size Claude Code reads", file(9_000, 300_000), 0},
+		{"first 2,000 lines over the token limit", file(3_000, 240_000), 0},
+		{"as large as the hook reads", file(90_000, hookindex.MaxFileBytes), 0},
+	} {
+		r := router(t, &fakeIndex{files: map[string]*hookindex.File{"big.go": c.file}}, Rules{})
+		out, row, _ := r.Dispatch(context.Background(), read())
+		if out == nil || out.Hook.Input == nil {
+			t.Fatalf("%s: the Read was not narrowed: %+v", c.name, out)
+		}
+		if got := hookledger.ReadReturn(int64(c.file.Bytes), c.file.Lines); got != c.returned {
+			t.Errorf("%s: ReadReturn = %d, want %d", c.name, got, c.returned)
+		}
+		if row.Raw < 0 || row.Raw > c.returned {
+			t.Errorf("%s: the row says %d bytes were kept out; the Read would have returned %d", c.name, row.Raw, c.returned)
+		}
+		if c.returned > 0 && row.Raw == 0 {
+			t.Errorf("%s: nothing credited though the Read would have returned %d bytes", c.name, c.returned)
 		}
 	}
 }

@@ -223,10 +223,12 @@ func (e *Executor) Run(ctx context.Context, inst Installed, p Project, repoRoot,
 	var runErr error
 	fetched := true
 	if cmd.fetch != nil {
-		// The pinned package is fetched by a container that does not see
-		// the repository. Without it there is nothing to run on the
-		// repository, so a failed fetch is the result of this run.
-		res, fetched, runErr = e.fetchNodePackage(ctx, inst, p, cmd.fetch)
+		// What the indexer needs from the network (the pinned Node package,
+		// the JDKs scip-java's container runs the build on) is fetched by a
+		// container that does not see the repository. Without it there is
+		// nothing to run on the repository, so a failed fetch is the result
+		// of this run.
+		res, fetched, runErr = e.fetchTool(ctx, inst, p, cmd.fetch)
 	}
 	if fetched {
 		res, runErr = e.Runner.Run(ctx, cmd)
@@ -596,6 +598,18 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 //   - No --privileged, no docker socket, no --network host.
 //   - --network=none unless the user config asks for a network
 //     (java_network): a build nobody has read does not get to reach out.
+//   - The JDKs the image's scip-java script runs the build on are not in the
+//     image: it asks coursier for them. They are fetched once by a container
+//     that has the network and nothing of the repository (Command.fetch,
+//     javaToolsFetch) into a cache directory of GraphLume's own, which this
+//     container gets read-only, with coursier told to use only its cache. So
+//     a build with no dependencies to download works with no network on a
+//     cold machine. What the repository's build itself downloads (its
+//     dependencies and plugins, the distribution a Gradle or Maven wrapper
+//     names, a JVM its lsif-java.json names) is chosen by repository
+//     content, cannot be fetched without reading it, and stays behind
+//     java_network, under which the container fetches its JDK itself as
+//     it always did.
 //   - The container runs as the invoking uid so the .scip file is readable
 //     afterwards and is not left root-owned in the user's temp directory.
 func (e *Executor) dockerJavaCommand(inst Installed, p Project, rel, repoRoot, outDir, indexPath string) (Command, error) {
@@ -672,6 +686,9 @@ func (e *Executor) dockerJavaCommand(inst Installed, p Project, rel, repoRoot, o
 			args = append(args, "-e", "MAVEN_ARGS=-o")
 		}
 	}
+	// containerHome is the home the container's user is given, "" when it
+	// keeps the image's own.
+	containerHome := ""
 	if uid := currentUser(); uid != "" {
 		args = append(args, "-u", uid)
 		// A numeric uid has no passwd entry inside the image, so HOME resolves
@@ -701,6 +718,7 @@ func (e *Executor) dockerJavaCommand(inst Installed, p Project, rel, repoRoot, o
 			home = "/jvm-home"
 		}
 		args = append(args, "-e", "HOME="+home)
+		containerHome = home
 
 		// HOME is not what a JVM reads. Its `user.home` property comes from
 		// the passwd entry for the running uid, and a numeric uid the image
@@ -734,11 +752,165 @@ func (e *Executor) dockerJavaCommand(inst Installed, p Project, rel, repoRoot, o
 			}
 		}
 	}
+	// The JDKs, from GraphLume's own cache, for a build that has no network.
+	// Three builds keep coursier as the image has it: one the user gave a
+	// network (java_network: it may fetch what it needs, as before, and a
+	// container that has both a network and the repository must not be able
+	// to write the cache every later build trusts); one whose repository
+	// names a JVM of its own (lsif-java.json: which JDK is then repository
+	// content); and one whose persistent home an earlier online run already
+	// put a JDK in, which goes on using it.
+	var fetch *toolFetch
+	projectDir := repoRoot
+	if rel != "" {
+		projectDir = filepath.Join(repoRoot, filepath.FromSlash(rel))
+	}
+	_, namesJVM := os.Stat(filepath.Join(projectDir, "lsif-java.json"))
+	homeHasJDK := containerHome == "/jvm-home" && coursierHoldsJDK(filepath.Join(JVMHomeDir(), filepath.FromSlash(coursierCacheRel)))
+	if offline && namesJVM != nil && !homeHasJDK {
+		tools := JVMToolsDir()
+		if tools == "" || safefile.MkdirPrivate(tools) != nil {
+			// No user cache directory: beside the output, for this run only.
+			tools = filepath.Join(outDir, "jvm-tools")
+		}
+		hostCache := filepath.Join(tools, filepath.FromSlash(coursierCacheRel))
+		// Made here, by this user: docker would make a missing mount source
+		// or target as root.
+		hostHome := outDir
+		if containerHome == "/jvm-home" {
+			hostHome = JVMHomeDir()
+		}
+		dirs := []string{hostCache}
+		if containerHome != "" {
+			// The mount's target is inside another mount of the host.
+			dirs = append(dirs, filepath.Join(hostHome, filepath.FromSlash(coursierCacheRel)))
+		}
+		for _, dir := range dirs {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				if cleanup != nil {
+					cleanup()
+				}
+				return Command{}, errs.Wrap(errs.KindInternal, "indexer.Run", fmt.Errorf("creating the JDK cache directory: %w", err))
+			}
+		}
+		target := cmpOrString(containerHome, "/root") + "/" + coursierCacheRel
+		args = append(args, "-v", hostCache+":"+target+":ro")
+		args = append(args, coursierEnv(target)...)
+		// Only what is in the cache: no index refresh over a network that
+		// is not there, and nothing written to a read-only mount.
+		args = append(args, "-e", "COURSIER_MODE=offline")
+		fetch = e.javaToolsFetch(docker, inst.Image, tools)
+	}
+
 	args = append(args, inst.Image)
 	args = append(args, inst.DockerEntryOr("scip-java")...)
 	args = append(args, javaArgsWith(p, outMount+"/"+filepath.Base(indexPath), outMount+"/"+slugFor(p)+"-targetroot", offline)...)
 
-	return Command{Path: docker, Args: args, Env: os.Environ(), cleanup: cleanup}, nil
+	cmd := Command{Path: docker, Args: args, Env: os.Environ(), cleanup: cleanup}
+	if fetch != nil && !fetch.done() {
+		cmd.fetch = fetch
+	}
+	return cmd, nil
+}
+
+// dockerJavaJVMs are the JVM releases the scip-java image's script
+// (scip-java-docker-script.sh, v0.14.1) asks coursier for, in its order: it
+// runs the build on the first, and on the next when that fails. Read from the
+// script at the pinned tag, 2026-12-19; a new image pin is the time to read
+// it again.
+var dockerJavaJVMs = []string{"21", "17"}
+
+// coursierJVMIndex is the JVM index that script names. The fetch names the
+// same one, so what it caches is what the script looks up.
+const coursierJVMIndex = "https://github.com/coursier/jvm-index/blob/master/index.json"
+
+// coursierCacheRel is coursier's cache directory under a home directory.
+const coursierCacheRel = ".cache/coursier"
+
+// jvmToolsMount is where GraphLume's JDK cache directory is mounted in the
+// container that fills it.
+const jvmToolsMount = "/jvm-tools"
+
+// coursierEnv names coursier's three caches under dir, which is also where
+// it keeps them by default under the home the container is given: the
+// artifact cache (the JVM index), the archive cache (a JDK, unpacked) and the
+// JVM cache earlier releases used.
+func coursierEnv(dir string) []string {
+	return []string{
+		"-e", "COURSIER_CACHE=" + dir + "/v1",
+		"-e", "COURSIER_ARCHIVE_CACHE=" + dir + "/arc",
+		"-e", "COURSIER_JVM_CACHE=" + dir + "/jvm",
+	}
+}
+
+// JVMToolsDir is the directory the JDKs of the containerised Java build are
+// kept in, beside the toolchain directory, or "" when there is no user cache
+// directory. It is written only by the fetch container, which never sees a
+// repository, and read by every build container.
+func JVMToolsDir() string {
+	tc := ToolchainsDir()
+	if tc == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(tc), "jvm-tools")
+}
+
+// javaToolsFetch is the fetch of dockerJavaJVMs into tools: one container
+// for each release, running the image's own coursier as its script would.
+// Each has the network and GraphLume's JDK cache directory, and nothing of
+// the repository: no mount of it, and a working directory that Executor.Run
+// empties first, so no lsif-java.json and no build file is there to read.
+func (e *Executor) javaToolsFetch(docker, image, tools string) *toolFetch {
+	cache := jvmToolsMount + "/" + coursierCacheRel
+	f := &toolFetch{
+		what:  "the JDKs (" + strings.Join(dockerJavaJVMs, ", ") + ") the containerised Java build runs on",
+		ref:   "jdk " + strings.Join(dockerJavaJVMs, ","),
+		host:  urlHost(coursierJVMIndex, ""),
+		cache: tools,
+		dir:   filepath.Join(tools, "fetch"),
+		present: func() bool {
+			return coursierHoldsJDK(filepath.Join(tools, filepath.FromSlash(coursierCacheRel)))
+		},
+		missing: "coursier reported success but left no JDK in " + tools,
+		marker:  filepath.Join(tools, ".graphlume-jdk-"+nodeToolName(image+" "+strings.Join(dockerJavaJVMs, " "))),
+	}
+	for _, jvm := range dockerJavaJVMs {
+		args := []string{
+			"run", "--rm",
+			"-v", tools + ":" + jvmToolsMount,
+			"-w", jvmToolsMount + "/fetch",
+			"--cap-drop=ALL", "--security-opt=no-new-privileges",
+		}
+		args = append(args, e.containerLimits()...)
+		if uid := currentUser(); uid != "" {
+			args = append(args, "-u", uid)
+		}
+		args = append(args, "-e", "HOME="+jvmToolsMount, "-e", "JDK_JAVA_OPTIONS=-Duser.home="+jvmToolsMount)
+		args = append(args, coursierEnv(cache)...)
+		args = append(args, image, "coursier", "java", "--jvm", jvm, "--env", "--jvm-index", coursierJVMIndex)
+		f.cmds = append(f.cmds, Command{Path: docker, Args: args, Env: os.Environ()})
+	}
+	return f
+}
+
+// coursierHoldsJDK reports whether the coursier cache directory dir holds a
+// JDK coursier unpacked: an entry under one of the two caches it keeps them
+// in.
+func coursierHoldsJDK(dir string) bool {
+	for _, sub := range []string{"arc", "jvm"} {
+		if m, _ := filepath.Glob(filepath.Join(dir, sub, "*")); len(m) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// cmpOrString is a, or b when a is empty.
+func cmpOrString(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }
 
 // pathWithin reports whether p is dir or below it.
@@ -837,10 +1009,19 @@ func (e *Executor) dockerNodeCommand(inst Installed, p Project, rel, repoRoot, o
 	}
 	tool := nodeToolName(spec)
 	toolMount := nodeCacheMount + "/tools/" + tool
-	fetch := &nodeFetch{
-		spec:      spec,
-		dir:       filepath.Join(cache, "tools", tool),
-		installed: filepath.Join(cache, "tools", tool, "node_modules", filepath.FromSlash(pin.NPMPackage), "package.json"),
+	installed := filepath.Join(cache, "tools", tool, "node_modules", filepath.FromSlash(pin.NPMPackage), "package.json")
+	fetch := &toolFetch{
+		what:  "the indexer package " + spec,
+		ref:   spec,
+		host:  urlHost(nodeRegistry, ""),
+		cache: cache,
+		dir:   filepath.Join(cache, "tools", tool),
+		present: func() bool {
+			_, err := os.Stat(installed)
+			return err == nil
+		},
+		installed: installed,
+		missing:   "npm install " + spec + " reported success but did not install the package",
 		marker:    filepath.Join(cache, nodeWarmedMarker([]string{"npx", "-y", spec})),
 	}
 
@@ -904,8 +1085,9 @@ func (e *Executor) dockerNodeCommand(inst Installed, p Project, rel, repoRoot, o
 	env := os.Environ()
 	cmd := Command{Path: docker, Args: args, Env: env}
 	if !fetch.done() {
-		fetch.cmd = e.nodeFetchCommand(docker, inst.Image, cache, toolMount, spec)
-		fetch.cmd.Env = env
+		c := e.nodeFetchCommand(docker, inst.Image, cache, toolMount, spec)
+		c.Env = env
+		fetch.cmds = []Command{c}
 		cmd.fetch = fetch
 	}
 	return cmd, nil
@@ -916,31 +1098,36 @@ func (e *Executor) dockerNodeCommand(inst Installed, p Project, rel, repoRoot, o
 // ranks above every configuration file.
 const nodeRegistry = "https://registry.npmjs.org/"
 
-// nodeFetch is the one-time fetch of a pinned Node indexer package into
-// GraphLume's cache directory, by a container that does not see the
+// toolFetch is the one-time fetch of what an indexer container needs from the
+// network (a pinned Node indexer package, the JDKs scip-java builds on) into
+// a cache directory of GraphLume's own, by containers that do not see the
 // repository.
-type nodeFetch struct {
-	// cmd is the container that installs the package.
-	cmd Command
-	// spec is the pinned package, name@version.
-	spec string
-	// dir is the host directory the package is installed under. It is
-	// emptied before the fetch.
+type toolFetch struct {
+	// cmds are the containers that fetch, run in order.
+	cmds []Command
+	// what names the thing fetched in a message ("the indexer package
+	// name@version"); ref is its short name in the download ledger, host
+	// where it comes from, and cache the host directory it is kept in.
+	what, ref, host, cache string
+	// dir is a host directory emptied before the fetch: its working
+	// directory, where nothing an earlier run left can configure it.
 	dir string
-	// installed is a file of the installed package: proof on the host that
-	// the fetch produced it.
+	// present reports what the fetch leaves behind: proof on the host that
+	// it produced it (installed, when that is one file). missing is what to
+	// say when it reports success and present is still false.
+	present   func() bool
 	installed string
+	missing   string
 	// marker records one successful fetch of this exact pin.
 	marker string
 }
 
 // done reports whether this exact pin was fetched before and is still there.
-func (f *nodeFetch) done() bool {
+func (f *toolFetch) done() bool {
 	if _, err := os.Stat(f.marker); err != nil {
 		return false
 	}
-	_, err := os.Stat(f.installed)
-	return err == nil
+	return f.present()
 }
 
 // nodeFetchCommand builds the container that installs spec under toolMount.
@@ -973,48 +1160,81 @@ func (e *Executor) nodeFetchCommand(docker, image, cache, toolMount, spec string
 	return Command{Path: docker, Args: args}
 }
 
-// nodeFetchMu keeps two projects of one language from installing the same
-// package into the same directory at once.
-var nodeFetchMu sync.Mutex
+// toolFetchMu keeps two projects of one language from fetching the same
+// thing into the same directory at once.
+var toolFetchMu sync.Mutex
 
-// fetchNodePackage runs f and reports whether the package is now installed.
-// When it is not, the result and error are the fetch's, and are what the
-// index run reports.
-func (e *Executor) fetchNodePackage(ctx context.Context, inst Installed, p Project, f *nodeFetch) (Result, bool, error) {
-	nodeFetchMu.Lock()
-	defer nodeFetchMu.Unlock()
+// fetchTool runs f and reports whether what it fetches is now there. When it
+// is not, the result and error are the fetch's, and are what the index run
+// reports.
+func (e *Executor) fetchTool(ctx context.Context, inst Installed, p Project, f *toolFetch) (Result, bool, error) {
+	toolFetchMu.Lock()
+	defer toolFetchMu.Unlock()
 	if f.done() {
 		// Another project's run fetched it while this one waited.
 		return Result{}, true, nil
+	}
+	// The fetch is a download like any other: GRAPHLUME_OFFLINE and
+	// allow_network_downloads: false forbid it, and then no container with a
+	// network starts. Checked before anything of an earlier fetch is removed.
+	if err := e.fetchForbidden(f); err != nil {
+		return Result{}, false, err
 	}
 	_ = os.Remove(f.marker)
 	// An empty directory: no .npmrc and no node_modules from anything that
 	// ran before, and nothing left of a fetch that stopped half way.
 	if err := os.RemoveAll(f.dir); err != nil {
-		return Result{}, false, errs.Wrap(errs.KindInternal, "indexer.Run", fmt.Errorf("emptying the indexer package directory: %w", err))
+		return Result{}, false, errs.Wrap(errs.KindInternal, "indexer.Run", fmt.Errorf("emptying the fetch directory: %w", err))
 	}
 	if err := os.MkdirAll(f.dir, 0o700); err != nil {
-		return Result{}, false, errs.Wrap(errs.KindInternal, "indexer.Run", fmt.Errorf("creating the indexer package directory: %w", err))
+		return Result{}, false, errs.Wrap(errs.KindInternal, "indexer.Run", fmt.Errorf("creating the fetch directory: %w", err))
 	}
-	if err := recordFetch("indexer.Run", ToolDocker, urlHost(nodeRegistry, ""), f.spec); err != nil {
+	if err := recordFetch("indexer.Run", ToolDocker, f.host, f.ref); err != nil {
 		return Result{}, false, err
 	}
-	cmd := f.cmd
-	cmd.Timeout = e.timeout()
-	res, runErr := e.Runner.Run(ctx, cmd)
-	recordErr(e.Audit, ActionProvision, AuditRecord{
-		Indexer: inst.Indexer, Language: p.Language, Tool: ToolDocker, Result: res,
-	}, runErr)
-	if runErr != nil || res.ExitCode != 0 {
-		return res, false, runErr
+	var res Result
+	for _, cmd := range f.cmds {
+		cmd.Timeout = e.timeout()
+		var runErr error
+		res, runErr = e.Runner.Run(ctx, cmd)
+		recordErr(e.Audit, ActionProvision, AuditRecord{
+			Indexer: inst.Indexer, Language: p.Language, Tool: ToolDocker, Result: res,
+		}, runErr)
+		if runErr != nil || res.ExitCode != 0 {
+			return res, false, runErr
+		}
 	}
-	if _, err := os.Stat(f.installed); err != nil {
-		return res, false, errs.New(errs.KindUnsupported, "indexer.Run",
-			"npm install "+f.spec+" reported success but did not install the package")
+	if !f.present() {
+		return res, false, errs.New(errs.KindUnsupported, "indexer.Run", f.missing)
 	}
-	// The pinned package is installed: the next run needs no fetch.
+	// It is there: the next run needs no fetch.
 	_ = os.WriteFile(f.marker, nil, 0o600)
 	return res, true, nil
+}
+
+// fetchForbidden is the reason f may not be fetched now, nil when it may: the
+// environment's offline switch, or a restriction (allow_network_downloads:
+// false) from any layer. It says that the thing is not cached and how the
+// fetch is allowed.
+func (e *Executor) fetchForbidden(f *toolFetch) error {
+	if download.Offline() {
+		return errs.Wrap(errs.KindUnsupported, "indexer.Run",
+			fmt.Errorf("%w: %s is not in GraphLume's cache (%s) and will not be fetched; "+
+				"unset %s for one run to fetch it, after which runs need no network",
+				download.ErrOffline, f.what, f.cache, download.OfflineEnv))
+	}
+	if by := e.Restrictions.DownloadsForbiddenBy; by != "" {
+		return errs.Wrap(errs.KindUnsupported, "indexer.Run",
+			fmt.Errorf("%w: %s sets %s: false, so %s is not in GraphLume's cache (%s) and will not be fetched; "+
+				"allow downloads for one run to fetch it, after which runs need no network",
+				security.ErrRestricted, by, security.KeyAllowNetworkDownloads, f.what, f.cache))
+	}
+	if e.NoDownloads {
+		return errs.Wrap(errs.KindUnsupported, "indexer.Run",
+			fmt.Errorf("%w: %s is not in GraphLume's cache (%s) and will not be fetched",
+				download.ErrOffline, f.what, f.cache))
+	}
+	return nil
 }
 
 // nodeCacheMount is where GraphLume's cache directory is mounted in a Node

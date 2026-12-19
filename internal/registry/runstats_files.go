@@ -143,10 +143,11 @@ func scanFileFigures(ctx context.Context, q queryer, parallel bool, runID int64,
 			}
 		}
 		run(func() error {
-			w, wargs := where("s.file_id", chunk)
-			rows, err := q.QueryContext(ctx, `SELECT s.file_id, COUNT(*) FROM symbols s
-			                                   WHERE s.index_run_id = ? AND s.kind IN (`+codeKinds+`)`+w+`
-			                                   GROUP BY s.file_id`, append([]any{runID}, wargs...)...)
+			query, args := fileDefinitionsSQL, []any{runID}
+			if scoped {
+				query, args = scopedFileDefinitionsSQL(len(chunk)), append(args, int64Args(chunk)...)
+			}
+			rows, err := q.QueryContext(ctx, query, args...)
 			if err != nil {
 				return fmt.Errorf("registry: file figures: %w", err)
 			}
@@ -161,13 +162,11 @@ func scanFileFigures(ctx context.Context, q queryer, parallel bool, runID int64,
 			return rows.Err()
 		})
 		run(func() error {
-			w, wargs := where("s.file_id", chunk)
-			rows, err := q.QueryContext(ctx, `SELECT s.file_id,
-			                                         CASE WHEN e.kind IN ('IMPLEMENTS','EXTENDS') THEN 1 ELSE 0 END,
-			                                         COUNT(*)
-			                                    FROM edges_v e JOIN symbols s ON s.id = e.src_id
-			                                   WHERE e.index_run_id = ? AND e.kind NOT IN ('CONTAINS', 'DOCUMENTS')`+w+`
-			                                   GROUP BY 1, 2`, append([]any{runID}, wargs...)...)
+			query, args := fileEdgesSQL, []any{runID}
+			if scoped {
+				query, args = scopedFileEdgesSQL(len(chunk)), append(args, int64Args(chunk)...)
+			}
+			rows, err := q.QueryContext(ctx, query, args...)
 			if err != nil {
 				return fmt.Errorf("registry: file figures: %w", err)
 			}
@@ -189,10 +188,7 @@ func scanFileFigures(ctx context.Context, q queryer, parallel bool, runID int64,
 		run(func() error {
 			query, args := languageRefsSQL, []any{runID}
 			if scoped {
-				w, wargs := where("file_id", chunk)
-				query = `SELECT file_id, resolution, COUNT(*), SUM(resolution_source = 'compiler')
-				           FROM symbol_references WHERE index_run_id = ?` + w + ` GROUP BY file_id, resolution`
-				args = append(args, wargs...)
+				query, args = scopedFileRefsSQL(len(chunk)), append(args, int64Args(chunk)...)
 			}
 			rows, err := q.QueryContext(ctx, query, args...)
 			if err != nil {
@@ -230,6 +226,53 @@ func scanFileFigures(ctx context.Context, q queryer, parallel bool, runID int64,
 		}
 	}
 	return out, nil
+}
+
+// fileDefinitionsSQL counts the definitions of every file of a run.
+const fileDefinitionsSQL = `SELECT s.file_id, COUNT(*) FROM symbols s
+	 WHERE s.index_run_id = ? AND s.kind IN (` + codeKinds + `)
+	 GROUP BY s.file_id`
+
+// fileEdgesSQL counts the relationships of every file of a run: one pass over
+// the run's edges.
+const fileEdgesSQL = `SELECT s.file_id,
+	       CASE WHEN e.kind IN ('IMPLEMENTS','EXTENDS') THEN 1 ELSE 0 END,
+	       COUNT(*)
+	  FROM edges_v e JOIN symbols s ON s.id = e.src_id
+	 WHERE e.index_run_id = ? AND e.kind NOT IN ('CONTAINS', 'DOCUMENTS')
+	 GROUP BY 1, 2`
+
+// scopedFileEdgesSQL and scopedFileRefsSQL count the figures of n named files.
+// A reader recounts the files an update left dirty on every answer that
+// states the run's figures, until the figures are stored again: a serve over
+// a read-only index does so on every call. Left to itself the planner read
+// every edge and every reference of the run and kept those of the named
+// files (on a 3,300-file index, 30 ms in C SQLite, three times per explore
+// call). An index whose statistics are not loaded did the same for the
+// definitions, through idx_symbols_name. INDEXED BY and CROSS JOIN start each
+// count from the named files.
+func scopedFileDefinitionsSQL(n int) string {
+	return `SELECT s.file_id, COUNT(*) FROM symbols s INDEXED BY idx_symbols_file
+	 WHERE s.index_run_id = ? AND s.kind IN (` + codeKinds + `)
+	   AND s.file_id IN (` + placeholders(n) + `)
+	 GROUP BY s.file_id`
+}
+
+func scopedFileEdgesSQL(n int) string {
+	return `SELECT s.file_id,
+	       CASE WHEN e.kind IN ('IMPLEMENTS','EXTENDS') THEN 1 ELSE 0 END,
+	       COUNT(*)
+	  FROM symbols s CROSS JOIN edges_v e
+	 WHERE e.index_run_id = ? AND e.src_id = s.id AND e.kind NOT IN ('CONTAINS', 'DOCUMENTS')
+	   AND s.file_id IN (` + placeholders(n) + `)
+	 GROUP BY 1, 2`
+}
+
+func scopedFileRefsSQL(n int) string {
+	return `SELECT file_id, resolution, COUNT(*), SUM(resolution_source = 'compiler')
+	  FROM symbol_references INDEXED BY idx_refs_file_line
+	 WHERE index_run_id = ? AND file_id IN (` + placeholders(n) + `)
+	 GROUP BY file_id, resolution`
 }
 
 func int64Args(ids []int64) []any {

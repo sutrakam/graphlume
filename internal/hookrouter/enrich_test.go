@@ -49,10 +49,13 @@ func TestHookEnrichAddsContext(t *testing.T) {
 			t.Errorf("%s: an enriched call saves nothing, raw=%d", name, row.Raw)
 		}
 	}
-	// The default mode is unchanged.
+	// The default mode adds the same to a Grep, and narrows a Read.
 	r := router(t, chargeIndex(), Rules{})
-	if out, _, _ := r.Dispatch(context.Background(), grepFor("ChargeCard")); out == nil || out.Hook.Decision != "deny" {
-		t.Errorf("deny mode changed: %+v", out)
+	if out, _, _ := r.Dispatch(context.Background(), grepFor("ChargeCard")); out == nil || out.Hook.Decision != "" || out.Hook.Context == "" {
+		t.Errorf("the default mode's Grep: %+v", out)
+	}
+	if out, _, _ := r.Dispatch(context.Background(), read()); out == nil || out.Hook.Decision != "" || out.Hook.Input == nil {
+		t.Errorf("the default mode's Read: %+v", out)
 	}
 	// Nothing indexed under the name: nothing is added.
 	if out, _, _ := enrichRouter(t, chargeIndex()).Dispatch(context.Background(), globFor("**/Nothing*.go")); out != nil {

@@ -24,16 +24,9 @@ func openAuditLog(g *Global, cfg config.Config, auditPath string, gate *auditGat
 			closers[i]()
 		}
 	}
-	if auditPath == "" {
-		auditPath = strings.TrimSpace(os.Getenv(auditLogEnv))
-	}
+	auditPath = auditLogPath(cfg, auditPath)
 	if auditPath == "" {
 		return nil, nil, nil
-	}
-	if !filepath.IsAbs(auditPath) && cfg.RepoRoot != "" {
-		// A relative path is the project's: a committed .mcp.json names
-		// .graphlume/audit.jsonl, whatever directory the agent starts in.
-		auditPath = filepath.Join(cfg.RepoRoot, auditPath)
 	}
 	aopts := auditOptions(cfg)
 	if key, err := auditChainKey(); err == nil {
@@ -129,6 +122,20 @@ func openAuditLog(g *Global, cfg config.Config, auditPath string, gate *auditGat
 	}
 
 	return audit, cleanup, nil
+}
+
+// auditLogPath is the file the audit log is kept in: auditPath (the flag),
+// else GRAPHLUME_AUDIT_LOG; empty when no log is kept.
+func auditLogPath(cfg config.Config, auditPath string) string {
+	if auditPath == "" {
+		auditPath = strings.TrimSpace(os.Getenv(auditLogEnv))
+	}
+	if auditPath != "" && !filepath.IsAbs(auditPath) && cfg.RepoRoot != "" {
+		// A relative path is the project's: a committed .mcp.json names
+		// .graphlume/audit.jsonl, whatever directory the agent starts in.
+		auditPath = filepath.Join(cfg.RepoRoot, auditPath)
+	}
+	return auditPath
 }
 
 // auditExportEnv names a JSON-lines file every audit line is also appended

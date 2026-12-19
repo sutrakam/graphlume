@@ -55,3 +55,22 @@ func TestGraphLumeTool(t *testing.T) {
 		}
 	}
 }
+
+// What a Read returned is counted in file bytes, as the Read guard's saving
+// is: not in the bytes of the JSON that carried it.
+func TestReadResponseBytes(t *testing.T) {
+	const content = `package p\n\tfunc \"quoted\"() {}\n` // 30 bytes of file, 36 as JSON
+	for name, c := range map[string]struct {
+		raw  string
+		want int
+	}{
+		"a file object": {`{"type":"text","file":{"filePath":"/r/a.go","content":"` + content + `","numLines":2,"startLine":1,"totalLines":2}}`, 30},
+		"one string":    {`"` + content + `"`, 30},
+		"another shape": {`[{"type":"text","text":"abc"}]`, 30},
+		"nothing":       {``, 0},
+	} {
+		if got := ReadResponseBytes(json.RawMessage(c.raw)); got != int64(c.want) {
+			t.Errorf("%s: %d bytes, want %d", name, got, c.want)
+		}
+	}
+}

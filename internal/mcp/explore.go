@@ -173,7 +173,9 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 	}
 	if callerErr == nil && callerTotal > len(callerEdges) {
 		resp.markTruncated(fmt.Sprintf("showing %d of %d caller(s)", len(callerEdges), callerTotal))
-		resp.Notes = append(resp.Notes, fmt.Sprintf("callers lists all %d caller(s) of %s.", callerTotal, target.Name))
+		if hint := s.callHint("callers", fmt.Sprintf("for all %d caller(s) of %s", callerTotal, target.Name)); hint != "" {
+			resp.Notes = append(resp.Notes, hint)
+		}
 	}
 
 	// Downstream callees.
@@ -190,7 +192,9 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 	}
 	if calleeErr == nil && calleeTotal > len(calleeEdges) {
 		resp.markTruncated(fmt.Sprintf("showing %d of %d callee(s)", len(calleeEdges), calleeTotal))
-		resp.Notes = append(resp.Notes, fmt.Sprintf("callees lists all %d callee(s) of %s.", calleeTotal, target.Name))
+		if hint := s.callHint("callees", fmt.Sprintf("for all %d callee(s) of %s", calleeTotal, target.Name)); hint != "" {
+			resp.Notes = append(resp.Notes, hint)
+		}
 	}
 
 	// 4. Impact / blast-radius summary if graph is present.

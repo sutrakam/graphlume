@@ -771,7 +771,7 @@ the call through.
 |---|---|
 | `Bash`, a noisy command | `updatedInput.command` runs it under `graphlume hook wrap --`; every other key of the input is kept. Noisy is `wrap_commands` in `.graphlume/pipeline.toml`, and `git diff` unless it prints a summary (`--stat`, `--name-only`, …) |
 | `Read` of a whole indexed file over `read_guard_min_lines` (250) | narrowed (`updatedInput`) to the lines before the first definition, at most 40, with the file's outline added as context: each definition's kind, signature and line range, under one line saying the Read was shortened and that `offset=1 limit=<lines>` reads all of it. The Read runs, so Claude Code counts the file as read and a later `Edit` of it is accepted; a whole-file `Write` is refused once, until the file has been read in full; the same `Write` asked a second time goes through with a note that the file was only read in part. The file is the same file whether a call names it by a relative or an absolute path. When the session's last GraphLume answer named a place in that file, the outline opens with that definition's range as `offset` and `limit`. A second whole-file `Read` of the same file in the same session goes through. A `Read` with `offset`, `limit` or `pages` always goes through, and so does any `Read` of Markdown (AGENTS.md, CLAUDE.md, skills), JSON, YAML, TOML, text, a notebook, a PDF or a picture |
-| `Grep` of the whole project for one exact indexed identifier | denied, with its definitions and callers as `file:line` and confidence. The pattern `\bName\b` searches the text instead |
+| `Grep` of the whole project for one exact indexed identifier | runs as asked, with its definitions and callers as `file:line` and confidence added as context. It is never denied: a deny cost a second tool call whenever the agent wanted the text itself. Nothing is added for a regular expression, `-i`, `multiline`, a `glob` or `type` filter, a `count`, or a search of part of the project |
 | `Bash`, a `grep` or `rg` for one exact indexed identifier, inside the project | runs as written, with the identifier's definitions, callers count and callers as `file:line` added as context in either `hook_mode`. Nothing is added for a regular expression, more than one pattern or a pattern file, `-i` or `-v`, a path outside the project, a pipe or list, or past the decision bound |
 
 With `read_rewrite = "targeted"` in `.graphlume/pipeline.toml` (experimental, off by
@@ -784,11 +784,15 @@ whole-file `Read` then goes through. Until the file has been read in full, a
 whole-file `Write` of it is refused, so a file seen only in part is not
 overwritten.
 
-With `hook_mode = "enrich"` in `.graphlume/pipeline.toml` (default `"deny"`), the
-hook denies nothing: a `Grep` for an indexed name, a `Glob` whose last part starts
-with one, and a whole-file `Read` of a long indexed file all run, with the
-definitions (and for a `Grep`, callers) added as context under a SOURCE EVIDENCE
-heading. Added context is cut at 4 KB, and the decision has a 2 s deadline, past
+The hook denies two things only, in either `hook_mode`, and neither is an
+answer from the index: a whole-file `Write` of a file the session read only in
+part (once), and a `Read` under `.graphlume/tee` of anything but a redacted log.
+
+With `hook_mode = "enrich"` in `.graphlume/pipeline.toml` (default `"deny"`, a
+name kept from when a `Grep` was answered with a deny), a whole-file `Read` of a
+long indexed file is not narrowed either: it runs as asked with the outline
+added, and a `Glob` whose last part starts with an indexed name gets that
+name's definitions. Context is added under a SOURCE EVIDENCE heading. Added context is cut at 4 KB, and the decision has a 2 s deadline, past
 which the call goes through untouched. On the 3rd, 6th, 12th, 24th ... search
 (`Grep`, `Glob`, or a read-only `grep`, `rg` or `find` in `Bash`) since the
 session's last GraphLume call, the added context opens with a reminder; a
@@ -923,13 +927,17 @@ prompts or contents. Nothing is stored or sent.
 ### `gain`
 
 `graphlume gain [--days 7] [--json]` adds up `.graphlume/hooks.db`. Wrapped
-commands are measured (what they printed, what was shown). The Read guard is an
-upper bound (the parts read afterwards are not subtracted), the Grep guard an
-estimate of what the search would have printed: the matching files, or the
-matching lines when the search asked for them. A Grep answer the same session
-followed with the search as text (`\bName\b`, or the name with a `glob`, `type`
-or `count`) is not an event and saves nothing: its answer is counted as shown
-and it is reported as `searched_anyway`. Each line carries its basis. A source can be negative: a short failure
+commands are measured (what they printed, what was shown). The Read guard's
+figure is what the Read would have returned (at most a file's first 2,000 lines,
+and nothing of a file Claude Code refuses for its size) less the lines read and
+the outline; with the PostToolUse recorder registered it is net of what the
+session read of that file afterwards, up to what was kept out of that file, and
+an upper bound otherwise. The Grep guard adds its answer to a search that runs,
+so it keeps nothing out and its line is the size of what it added, as a cost. A
+row from an earlier build, which denied the search, is an estimate of what the
+search would have printed (the matching files, or the lines when it asked for
+them), and nothing when the same session followed it with the search as text
+(`searched_anyway`). Each line carries its basis. A source can be negative: a short failure
 shown with its code is longer than it was. Rows are kept 90 days. GraphLume's MCP
 answers are listed, from `.graphlume/audit.jsonl`, and not added.
 

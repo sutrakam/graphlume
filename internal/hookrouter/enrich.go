@@ -12,13 +12,18 @@ import (
 	"github.com/sutrakam/graphlume/internal/untrusted"
 )
 
-// Hook modes (pipeline.toml hook_mode).
+// Hook modes (pipeline.toml hook_mode). Neither denies a call for what the
+// index knows: the only denies are the guards that keep a session from acting
+// on what it has not seen (the Write interlock) or must not see (teeRead).
 const (
-	// ModeDeny: an answer replaces the call, as a deny with the answer as its
-	// reason. The default.
+	// ModeDeny, the default: a whole-file Read of a long indexed file runs
+	// narrowed to its first lines, with its outline. The name is the one the
+	// setting has had since a Grep was answered with a deny; it is kept so
+	// that a pipeline.toml written then still loads.
 	ModeDeny = "deny"
-	// ModeEnrich: the call runs and the answer is added to what the agent
-	// sees. Nothing is denied.
+	// ModeEnrich: every call runs as asked, and the answer is added to what
+	// the agent sees. A Read is not narrowed, and a Glob for an indexed name
+	// is answered too.
 	ModeEnrich = "enrich"
 )
 
@@ -41,13 +46,9 @@ func (r *Router) enrichTimeout() time.Duration {
 	return EnrichDeadline
 }
 
-// answer is text as the hook gives it: a deny in the default mode, context
-// added to the call in enrich mode.
-func (r *Router) answer(text string) *Output {
-	if r.enriching() {
-		return &Output{Specific{Event: Event, Context: text}}
-	}
-	return deny(text)
+// added is text as context added to a call that runs.
+func added(text string) *Output {
+	return &Output{Specific{Event: Event, Context: text}}
 }
 
 // SearchCounter is the optional part of a SessionLedger that counts the
@@ -140,7 +141,7 @@ func (r *Router) glob(ctx context.Context, in Input, pattern string) *Output {
 	if n := total - len(syms); n > 0 {
 		fmt.Fprintf(&b, "and %d more definitions of this name\n", n)
 	}
-	return r.answer(b.String())
+	return added(b.String())
 }
 
 // Access is how a Bash command touches the repository.

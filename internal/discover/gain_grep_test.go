@@ -68,3 +68,17 @@ func TestGrepAnswerFollowedByItsSearchIsACost(t *testing.T) {
 		t.Fatalf("grep guard = %+v, total saved %d", g.Grep, g.TotalSaved)
 	}
 }
+
+// TOK F5: the Grep guard no longer denies, so its rows keep nothing out
+// (Raw 0) and the line is the context it added, as a cost: never a saving.
+func TestGrepAnswerAddedToASearchIsACostNotASaving(t *testing.T) {
+	t0 := time.Date(2026, 12, 2, 10, 0, 0, 0, time.Local)
+	rows := []hookledger.Row{
+		{Session: "s", Time: t0, Tool: "Grep", Hash: hookledger.Hash("ChargeCard"), Route: hookledger.RouteGrep, Compressed: 900},
+		{Session: "s", Time: t0.Add(time.Second), Tool: "Grep", Hash: hookledger.Hash("RefundCard"), Route: hookledger.RouteGrep, Compressed: 700},
+	}
+	g := Sum(rows, 7, t0.Add(-time.Hour))
+	if g.Grep.Raw != 0 || g.Grep.Compressed != 1600 || g.Grep.Saved != -400 || g.TotalSaved != -400 {
+		t.Fatalf("grep = %+v, total saved %d: want nothing kept out and 1,600 bytes shown", g.Grep, g.TotalSaved)
+	}
+}

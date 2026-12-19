@@ -97,7 +97,7 @@ func postTool(ctx context.Context, g *Global, stdin io.Reader, now time.Time) (a
 			return nil
 		}
 		hookledger.RecordRead(ctx, root, hookledger.ReadRow{Session: in.SessionID, Time: now,
-			Hash: hookledger.FileKey(cmpOr(in.CWD, root), p), Bytes: int64(len(in.ToolResponse)), Ranged: hookrouter.Ranged(in.ToolInput)})
+			Hash: hookledger.FileKey(cmpOr(in.CWD, root), p), Bytes: hookrouter.ReadResponseBytes(in.ToolResponse), Ranged: hookrouter.Ranged(in.ToolInput)})
 		return readCoverageAnswer(ctx, root, in)
 	}
 	return nil

@@ -105,8 +105,8 @@ func TestPreToolEndToEnd(t *testing.T) {
 		t.Error("a short file's Read was denied")
 	}
 	a, ok = preToolUse(t, root, "Grep", map[string]any{"pattern": "ChargeCard"})
-	if !ok || a.Hook.Decision != "deny" || !strings.Contains(a.Hook.Reason, "billing/charge.go:4") ||
-		!strings.Contains(a.Hook.Reason, "called at billing/refund.go:3 by RefundCard") {
+	if !ok || a.Hook.Decision != "" || a.Hook.Input != nil || !strings.Contains(a.Hook.Context, "billing/charge.go:4") ||
+		!strings.Contains(a.Hook.Context, "called at billing/refund.go:3 by RefundCard") {
 		t.Errorf("Grep: %+v", a)
 	}
 	if _, ok := preToolUse(t, root, "Grep", map[string]any{"pattern": "ChargeC.*"}); ok {

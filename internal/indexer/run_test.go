@@ -62,7 +62,7 @@ func TestNodeRunnerArgsAreConfined(t *testing.T) {
 				}
 			}
 			if cmd.fetch != nil {
-				t.Errorf("a warmed run still fetches: %v", cmd.fetch.cmd.Args)
+				t.Errorf("a warmed run still fetches: %v", cmd.fetch.cmds[0].Args)
 			}
 		})
 	}
@@ -79,7 +79,7 @@ func TestNodeRunnerFirstRunFillsTheCacheOnline(t *testing.T) {
 	if cmd.fetch == nil {
 		t.Fatal("nothing fetches the pinned package before the first run")
 	}
-	fetch := cmd.fetch.cmd.Args
+	fetch := cmd.fetch.cmds[0].Args
 	if slices.Contains(fetch, "--network=none") {
 		t.Fatalf("the fetch has no network: %v", fetch)
 	}

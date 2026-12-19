@@ -137,9 +137,9 @@ func TestExploreImpactMatchesImpactTool(t *testing.T) {
 	}
 }
 
-func TestExploreMarksListTruncation(t *testing.T) {
-	parallelTest(t)
-	fs := newFullServer(t, func(ctx context.Context, reg *registry.Registry, runID int64) {
+// seedHub indexes Hub with 15 callers, more than explore lists by default.
+func seedHub(t *testing.T) func(ctx context.Context, reg *registry.Registry, runID int64) {
+	return func(ctx context.Context, reg *registry.Registry, runID int64) {
 		w, err := reg.NewWriter(ctx, runID)
 		if err != nil {
 			t.Fatal(err)
@@ -173,7 +173,12 @@ func TestExploreMarksListTruncation(t *testing.T) {
 		_ = w.Flush(ctx)
 		_ = w.Close()
 		_, _ = reg.AddResolvedEdges(ctx, runID, edges)
-	}, withProfile(config.MCPFull))
+	}
+}
+
+func TestExploreMarksListTruncation(t *testing.T) {
+	parallelTest(t)
+	fs := newFullServer(t, seedHub(t), withProfile(config.MCPFull))
 
 	_, res := answer(t, fs.sess, "explore", map[string]any{"name": "Hub"})
 	if res.IsError {
@@ -188,13 +193,13 @@ func TestExploreMarksListTruncation(t *testing.T) {
 	}
 	found := false
 	for _, n := range got.Notes {
-		if strings.Contains(n, "callers lists all 15") {
+		if strings.Contains(n, "Call 'callers' for all 15 caller(s) of Hub") {
 			found = true
 			break
 		}
 	}
 	if !found {
-		t.Errorf("Notes = %v, want note containing 'callers lists all 15'", got.Notes)
+		t.Errorf(`Notes = %v, want note containing "Call 'callers' for all 15 caller(s) of Hub"`, got.Notes)
 	}
 }
 
@@ -213,6 +218,35 @@ func TestExploreNoPortalNote(t *testing.T) {
 	for _, banned := range []string{"graphlume ui", "portal"} {
 		if strings.Contains(strings.ToLower(string(raw)), banned) {
 			t.Errorf("explore answer mentions %q: %s", banned, raw)
+		}
+	}
+}
+
+// TestExploreNamesAToolTheAgentCanCall: when explore shows only some of a
+// symbol's callers or callees it says where the rest are. It said "callers
+// lists all N caller(s)", which on the compact profile names a tool that
+// does not exist there (callers is an action of graphlume), and reads as if
+// this answer listed them all.
+func TestExploreNamesAToolTheAgentCanCall(t *testing.T) {
+	parallelTest(t)
+	for profile, want := range map[config.MCPProfile]string{
+		config.MCPFull:    "Call 'callers' for all 15 caller(s) of Hub.",
+		config.MCPCompact: `Call graphlume {action: "callers"} for all 15 caller(s) of Hub.`,
+	} {
+		fs := newFullServer(t, seedHub(t), withProfile(profile))
+		tool, args := "explore", map[string]any{"name": "Hub"}
+		if profile == config.MCPCompact {
+			tool, args = "graphlume", map[string]any{"action": "explore", "name": "Hub"}
+		}
+		got := resultText(callTool(t, fs.sess, tool, args))
+		if !strings.Contains(got, "of 15 caller(s)") {
+			t.Fatalf("%s: the fixture no longer cuts the callers short:\n%s", profile, got)
+		}
+		if !strings.Contains(got, want) {
+			t.Errorf("%s: the answer does not say %q:\n%s", profile, want, got)
+		}
+		if strings.Contains(got, "callers lists all") {
+			t.Errorf("%s: the answer reads as if it listed every caller:\n%s", profile, got)
 		}
 	}
 }

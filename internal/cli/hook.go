@@ -91,8 +91,10 @@ func newHookPreToolCmd(g *Global) *cobra.Command {
         the file is accepted. A Read with offset or limit, and a Read of
         Markdown, JSON, YAML, a notebook, a PDF or a picture, always goes
         through.
-  Grep  A search of the whole project for one exact indexed identifier is
-        answered with its definitions and callers.
+  Grep  A search of the whole project for one exact indexed identifier runs
+        as asked, with its definitions and callers added as context.
+  Write A whole-file Write of a file this session read only through a
+        narrowed Read is denied once; asked again, it goes through.
 
 It exits 0 and prints nothing to let a call through, which is also what it does
 on any error. Each decision is recorded in .graphlume/hooks.db as a hash, a

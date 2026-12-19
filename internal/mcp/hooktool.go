@@ -9,6 +9,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/sutrakam/graphlume/internal/claudeconfig"
 	"github.com/sutrakam/graphlume/internal/hookrouter"
 )
 
@@ -19,10 +20,21 @@ const hookToolName = "hook_pre_tool"
 // from stdin.
 type HookInput = hookrouter.Input
 
+// hookStrings, hookNumbers and hookBools are the tool-input keys the hook
+// passes, by the type JSON decoding of the command hook's stdin gives them.
+var (
+	hookStrings = []string{"file_path", "pattern", "path", "command", "pages", "glob", "type", "output_mode", "description"}
+	hookNumbers = []string{"offset", "limit", "timeout"}
+	hookBools   = []string{"multiline", "run_in_background", "dangerouslyDisableSandbox"}
+)
+
 // hookInputFrom maps the hook's flat input (each value a ${...} substitution)
 // to the command hook's input. A value still reading ${...} (the field was
-// absent) or empty is dropped; offset and limit become numbers, as JSON
+// absent) or empty is dropped; numbers and booleans get the types JSON
 // decoding of the command hook's stdin gives.
+//
+// An entry written before claudeconfig.HookMCPKeys passes only some keys of a
+// Bash input, so its input is Partial and no command is rewritten for it.
 func hookInputFrom(args map[string]any) HookInput {
 	str := func(k string) string {
 		s, _ := args[k].(string)
@@ -31,17 +43,23 @@ func hookInputFrom(args map[string]any) HookInput {
 		}
 		return s
 	}
-	in := HookInput{ToolName: str("tool_name"), CWD: str("cwd"), SessionID: str("session_id"), ToolInput: map[string]any{}}
-	for _, k := range []string{"file_path", "pattern", "path", "command"} {
+	in := HookInput{ToolName: str("tool_name"), CWD: str("cwd"), SessionID: str("session_id"), ToolInput: map[string]any{},
+		Partial: str("keys") != claudeconfig.HookMCPKeys}
+	for _, k := range hookStrings {
 		if v := str(k); v != "" {
 			in.ToolInput[k] = v
 		}
 	}
-	for _, k := range []string{"offset", "limit"} {
+	for _, k := range hookNumbers {
 		if v := str(k); v != "" {
 			if f, err := strconv.ParseFloat(v, 64); err == nil {
 				in.ToolInput[k] = f
 			}
+		}
+	}
+	for _, k := range hookBools {
+		if b, err := strconv.ParseBool(str(k)); err == nil {
+			in.ToolInput[k] = b
 		}
 	}
 	return in
@@ -71,8 +89,10 @@ func (s *Server) registerHookTool() {
 	}
 	logic := hookToolHandler(s.deps.HookPreTool)
 	props := map[string]any{}
-	for _, k := range []string{"tool_name", "cwd", "session_id", "file_path", "pattern", "path", "command", "offset", "limit"} {
-		props[k] = map[string]any{"type": "string"}
+	for _, keys := range [][]string{{"tool_name", "cwd", "session_id", "keys"}, hookStrings, hookNumbers, hookBools} {
+		for _, k := range keys {
+			props[k] = map[string]any{"type": "string"}
+		}
 	}
 	t := &sdk.Tool{
 		Name:        hookToolName,

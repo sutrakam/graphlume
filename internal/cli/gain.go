@@ -24,14 +24,19 @@ func newGainCmd(g *Global) *cobra.Command {
 		Use:   "gain",
 		Short: "Show what the Claude Code hook kept out of the context, from the local ledger",
 		Long: `Adds up .graphlume/hooks.db: the output of wrapped commands before and after,
-and what the Read and Grep guards answered in place of a file or a search.
+what the Read guard answered in place of a file, and what the Grep guard
+added to a search.
 
-The wrapped commands are measured. The Read guard's figure is net of what the
-session read of the same file afterwards when the PostToolUse recorder is
-registered ('init --claude'), and an upper bound otherwise; the Grep guard's is
-an estimate of what the search would have printed (the matching files, or the
-lines when it asked for lines), and an answer the session followed with the
-same search as text counts as shown, with nothing saved; each line says which. Tokens are bytes / 4. GraphLume's MCP answers, when an audit log
+The wrapped commands are measured. The Read guard's figure is what the Read
+would have returned (at most a file's first 2,000 lines, and nothing of a file
+Claude Code refuses for its size) less the lines read and the outline. It is
+net of what the session read of the same file afterwards, up to what was kept
+out of that file, when the PostToolUse recorder is registered
+('init --claude'), and an upper bound otherwise. The Grep guard adds its
+answer to a search that runs, so it keeps nothing out and its line is what it
+added; a row from a build that denied the search is an estimate of what the
+search would have printed, and nothing when the search followed. Each line
+says which. Tokens are bytes / 4. GraphLume's MCP answers, when an audit log
 records them, are listed but not added: what an agent would otherwise have read is
 not known. The prompt cache is not here either: its figures are Claude Code's, and
 'graphlume statusline' shows them without storing them.

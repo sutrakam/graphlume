@@ -93,3 +93,27 @@ func TestHookToolFollowsTheScope(t *testing.T) {
 		t.Error("a scope naming hook_pre_tool does not offer it")
 	}
 }
+
+// The resident hook hands a rewritten Bash input back whole: Claude Code
+// replaces the input with the one returned. So the entry passes every key a
+// Bash call can have, typed as the command hook's stdin gives them, and an
+// entry from before that (no keys marker) is partial.
+func TestHookInputCarriesTheWholeBashInput(t *testing.T) {
+	parallelTest(t)
+	in := hookInputFrom(map[string]any{
+		"tool_name": "Bash", "keys": "2", "command": "go test ./...", "description": "run the tests",
+		"timeout": "600000", "run_in_background": "true", "dangerouslyDisableSandbox": "${tool_input.dangerouslyDisableSandbox}",
+	})
+	if in.Partial {
+		t.Error("an input with the keys marker is partial")
+	}
+	if in.ToolInput["run_in_background"] != true || in.ToolInput["timeout"] != float64(600000) || in.ToolInput["description"] != "run the tests" {
+		t.Errorf("tool input %v", in.ToolInput)
+	}
+	if _, ok := in.ToolInput["dangerouslyDisableSandbox"]; ok {
+		t.Error("an absent boolean was kept")
+	}
+	if old := hookInputFrom(map[string]any{"tool_name": "Bash", "command": "go test ./..."}); !old.Partial {
+		t.Error("an input without the keys marker is not partial")
+	}
+}

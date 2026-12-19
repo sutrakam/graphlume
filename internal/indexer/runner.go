@@ -103,9 +103,10 @@ type Command struct {
 	cleanup func()
 
 	// fetch, when set, is run by Executor.Run before this command: it puts
-	// the pinned Node indexer package where this command runs it from
-	// (dockerNodeCommand). This command is not started if it fails.
-	fetch *nodeFetch
+	// what this command needs from the network where it reads it from (the
+	// pinned Node indexer package, dockerNodeCommand; the JDKs of the Java
+	// build, dockerJavaCommand). This command is not started if it fails.
+	fetch *toolFetch
 }
 
 // Argv returns the full argument vector, for audit records and error messages.
