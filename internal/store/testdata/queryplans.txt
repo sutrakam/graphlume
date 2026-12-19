@@ -5,7 +5,7 @@
 # re-plan only with: go test ./internal/store -run TestEveryIndexIsUsed -update
 # Sites starting "fk " are not captured: they are the child lookup SQLite runs
 # for each foreign key when a parent row is deleted.
-# source-fingerprint: d4b36623511bba74
+# source-fingerprint: a0a70a5fb6fbd0a4
 
 ### captest.BuildSynthetic
 SELECT count(*) FROM edges_v WHERE index_run_id = ?
@@ -297,6 +297,18 @@ SELECT 1 FROM "resolve_owed" WHERE "index_run_id" = ?
 ### fk resolve_queue(index_run_id) -> index_runs
 SELECT 1 FROM "resolve_queue" WHERE "index_run_id" = ?
   SEARCH resolve_queue USING PRIMARY KEY (index_run_id=?)
+
+### fk route_guards(endpoint_id) -> symbols
+SELECT 1 FROM "route_guards" WHERE "endpoint_id" = ?
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_endpoint (endpoint_id=?)
+
+### fk route_guards(guard_id) -> symbols
+SELECT 1 FROM "route_guards" WHERE "guard_id" = ?
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_guard (guard_id=?)
+
+### fk route_guards(index_run_id) -> index_runs
+SELECT 1 FROM "route_guards" WHERE "index_run_id" = ?
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_run (index_run_id=?)
 
 ### fk run_file_stats(index_run_id) -> index_runs
 SELECT 1 FROM "run_file_stats" WHERE "index_run_id" = ?
@@ -889,31 +901,6 @@ WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4,?5,?6)) SELECT
   CORRELATED SCALAR SUBQUERY 8
   SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
 
-### graph.(*Graph).readFileEdges
-WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4,?5,?6,?7)) SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.src_id IN (SELECT id FROM cs) UNION ALL SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.dst_id IN (SELECT id FROM cs) AND e.src_id NOT IN (SELECT id FROM cs)
-  COMPOUND QUERY
-  LEFT-MOST SUBQUERY
-  SEARCH ss USING INTEGER PRIMARY KEY (rowid=?)
-  LIST SUBQUERY 2
-  SEARCH symbols USING COVERING INDEX idx_symbols_file (file_id=?)
-  REUSE LIST SUBQUERY 2
-  SEARCH e USING INDEX idx_edges_src (src_id=?)
-  SEARCH ds USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 12
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  UNION ALL
-  SEARCH ds USING INTEGER PRIMARY KEY (rowid=?)
-  LIST SUBQUERY 4
-  SEARCH symbols USING COVERING INDEX idx_symbols_file (file_id=?)
-  REUSE LIST SUBQUERY 4
-  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
-  LIST SUBQUERY 5
-  SEARCH symbols USING COVERING INDEX idx_symbols_file (file_id=?)
-  CREATE BLOOM FILTER
-  SEARCH ss USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 8
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-
 ### graph.loadNodeFiles
 SELECT id, file_id FROM symbols WHERE index_run_id = ?
   SEARCH symbols USING COVERING INDEX sqlite_autoindex_symbols_1 (index_run_id=?)
@@ -1162,9 +1149,26 @@ DELETE FROM edges WHERE index_run_id = ? AND source_id IN (SELECT id FROM edge_s
   SEARCH edge_sources USING COVERING INDEX sqlite_autoindex_edge_sources_1 (name=?)
   CREATE BLOOM FILTER
 
+### registry.(*Registry).BindDispatch
+SELECT e.id, e.src_id, e.dst_id, e.evidence_line FROM edges e WHERE e.index_run_id = ?1 AND e.src_id IN (SELECT value FROM json_each(?2)) AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name = 'CALLS') AND e.detail LIKE 'dispatch: %'
+  SEARCH e USING INDEX idx_edges_src (src_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 1
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  LIST SUBQUERY 2
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+
+### registry.(*Registry).BindDispatch
+SELECT ev.fqn, ev.name, k.name, e.src_id, f.path, e.evidence_line FROM symbols ev JOIN edges e ON e.dst_id = ev.id AND e.index_run_id = ev.index_run_id JOIN edge_kinds k ON k.id = e.kind_id JOIN symbols src ON src.id = e.src_id JOIN files f ON f.id = src.file_id WHERE ev.index_run_id = ? AND ev.kind = 'event' AND ev.fqn >= 'event:' AND ev.fqn < 'event;' AND k.name IN ('PUBLISHES', 'CONSUMES') ORDER BY f.path, e.evidence_line, e.src_id
+  SEARCH e USING COVERING INDEX edges_identity (index_run_id=?)
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH ev USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
 ### registry.(*Registry).BindEndpointHandlers
-SELECT e.id, e.name, e.signature, ef.path, e.start_line FROM symbols e JOIN files ef ON ef.id = e.file_id WHERE e.index_run_id = ? AND e.kind = ? AND COALESCE(e.signature, '') <> '' AND NOT EXISTS (SELECT 1 FROM edges_v x WHERE x.src_id = e.id AND x.kind = ?) ORDER BY ef.path, e.start_line, e.id
-  SEARCH e USING INDEX idx_symbols_fqn (index_run_id=?)
+SELECT e.id, e.name, e.signature, ef.path, e.start_line, COALESCE(e.confidence, '') FROM symbols e JOIN files ef ON ef.id = e.file_id WHERE e.index_run_id = ? AND e.kind = ? AND e.kind IN ('endpoint', 'event', 'table', 'package') AND COALESCE(e.signature, '') <> '' AND NOT EXISTS (SELECT 1 FROM edges_v x WHERE x.src_id = e.id AND x.kind = ?) ORDER BY ef.path, e.start_line, e.id
+  SEARCH e USING INDEX idx_symbols_rare_kinds (index_run_id=? AND kind=?)
   CORRELATED SCALAR SUBQUERY 1
   SEARCH e USING COVERING INDEX idx_edges_src (src_id=?)
   CORRELATED SCALAR SUBQUERY 4
@@ -1184,10 +1188,31 @@ SELECT EXISTS (SELECT 1 FROM index_runs WHERE committed = 1)
   SCALAR SUBQUERY 1
   SEARCH index_runs USING COVERING INDEX idx_index_runs_current (committed=?)
 
+### registry.(*Registry).CSharpEndpoints
+SELECT s.id, s.name, s.fqn, f.path, s.start_line, COALESCE(s.signature, '') FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? AND f.path LIKE '%.cs' ORDER BY f.path, s.start_line, s.id
+  SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).CSharpFilesMatching
+SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN file_blobs fb ON fb.file_id = f.id WHERE f.id IN (SELECT m.file_id FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid WHERE files_fts MATCH ?) AND f.index_run_id = ? AND f.path LIKE '%.cs' ORDER BY f.path
+  SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
+  LIST SUBQUERY 1
+  SCAN files_fts VIRTUAL TABLE INDEX 0:M3
+  SEARCH m USING INTEGER PRIMARY KEY (rowid=?)
+  CREATE BLOOM FILTER
+  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
+
 ### registry.(*Registry).CatalogueFingerprint
 SELECT r.committed = 1, COALESCE(r.mutation_seq, 0), COALESCE(c.writes, 0), COALESCE(c.vector_writes, 0) FROM index_runs r LEFT JOIN graph_change_count c ON c.index_run_id = r.id WHERE r.id = ?
   SEARCH r USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH c USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+
+### registry.(*Registry).ChainManifests
+SELECT DISTINCT f.path FROM infra_units u JOIN files f ON f.id = u.file_id WHERE u.index_run_id = ? AND u.format IN ('dockerfile', 'compose', 'workflow', 'gitlab-ci') ORDER BY f.path
+  SEARCH u USING INDEX idx_infra_units_run (index_run_id=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR DISTINCT
 
 ### registry.(*Registry).ChangedFilesSince
 SELECT DISTINCT file_id FROM graph_change_log WHERE index_run_id = ? AND seq >= ? ORDER BY file_id
@@ -1312,6 +1337,16 @@ SELECT s.start_line, s.end_line, COALESCE(s.signature, '') FROM symbols s JOIN f
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
 
+### registry.(*Registry).ConfigReaders
+SELECT u.key_name, u.mechanism, f.path, u.start_line, COALESCE(src.name, ''), u.bound_symbol_id IS NOT NULL FROM config_usages u JOIN files f ON f.id = u.file_id LEFT JOIN symbols src ON src.id = u.src_symbol_id WHERE u.index_run_id = ? AND (u.bound_symbol_id IN (SELECT s.id FROM symbols s WHERE s.index_run_id = ? AND s.kind = ? AND s.name = ? COLLATE NOCASE) OR (u.bound_symbol_id IS NULL AND u.key_name = ? COLLATE NOCASE)) ORDER BY f.path, u.start_line, u.id LIMIT ?
+  SEARCH u USING INDEX idx_cfguse_binding (index_run_id=?)
+  LIST SUBQUERY 1
+  SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
+  CREATE BLOOM FILTER
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  USE TEMP B-TREE FOR ORDER BY
+
 ### registry.(*Registry).ConfigReport
 SELECT s.id, s.name, f.path, s.start_line FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? ORDER BY f.path, s.start_line
   SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
@@ -1319,7 +1354,7 @@ SELECT s.id, s.name, f.path, s.start_line FROM symbols s JOIN files f ON f.id = 
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).ConfigReport
-SELECT u.key_name, COUNT(*), COALESCE(u.bound_symbol_id, 0), COALESCE(MAX(f.path), ''), MAX(u.start_line) FROM config_usages u JOIN files f ON f.id = u.file_id WHERE u.index_run_id = ? GROUP BY u.key_name, u.bound_symbol_id
+SELECT u.key_name, COUNT(*), COALESCE(u.bound_symbol_id, 0), MIN(f.path || char(0) || printf('%010d', u.start_line)) FROM config_usages u JOIN files f ON f.id = u.file_id WHERE u.index_run_id = ? GROUP BY u.key_name, u.bound_symbol_id
   SEARCH u USING INDEX idx_cfguse_run_key (index_run_id=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR GROUP BY
@@ -1378,6 +1413,12 @@ SELECT f.id, f.path, f.content_hash, s.id, s.kind, s.name, s.fqn, s.start_line, 
 ### registry.(*Registry).DefinitionsMatching
 SELECT rowid FROM defs_fts WHERE defs_fts MATCH ? AND rowid IN (?)
   SCAN defs_fts VIRTUAL TABLE INDEX 0:=M1
+
+### registry.(*Registry).DefinitionsNamed
+SELECT s.id, s.name, s.fqn, s.kind, f.path, s.start_line, s.end_line FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind IN (?) AND s.name IN (?) ORDER BY f.path, s.start_line, s.id
+  SEARCH s USING INDEX idx_symbols_name (index_run_id=? AND name=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).DeleteEdges
 DELETE FROM edges WHERE id = ?
@@ -2032,8 +2073,8 @@ SELECT e.symbol_id, e.text_hash, e.scale, e.vec_int8, e.vec_bin FROM symbol_embe
   SEARCH e USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).EndpointReport
-SELECT e.id, e.name, ef.path, e.start_line, COALESCE(h.name, ''), COALESCE(h.id, 0), COALESCE(hf.path, ''), COALESCE(edge.detail, ''), COALESCE(h.fqn, ''), COALESCE(edge.confidence, ''), COALESCE(e.signature, '') FROM symbols e JOIN files ef ON ef.id = e.file_id LEFT JOIN edges_v edge ON edge.src_id = e.id AND edge.kind = ? LEFT JOIN symbols h ON h.id = edge.dst_id LEFT JOIN files hf ON hf.id = h.file_id WHERE e.index_run_id = ? AND e.kind = ? ORDER BY ef.path, e.start_line
-  SEARCH e USING INDEX idx_symbols_fqn (index_run_id=?)
+SELECT e.id, e.name, ef.path, e.start_line, COALESCE(h.name, ''), COALESCE(h.id, 0), COALESCE(hf.path, ''), COALESCE(edge.detail, ''), COALESCE(h.fqn, ''), COALESCE(edge.confidence, ''), COALESCE(e.signature, '') FROM symbols e JOIN files ef ON ef.id = e.file_id LEFT JOIN edges_v edge ON edge.src_id = e.id AND edge.kind = ? LEFT JOIN symbols h ON h.id = edge.dst_id LEFT JOIN files hf ON hf.id = h.file_id WHERE e.index_run_id = ? AND e.kind = ? AND e.kind IN ('endpoint', 'event', 'table', 'package') ORDER BY ef.path, e.start_line
+  SEARCH e USING INDEX idx_symbols_rare_kinds (index_run_id=? AND kind=?)
   SEARCH ef USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH e USING INDEX idx_edges_src (src_id=?) LEFT-JOIN
   CORRELATED SCALAR SUBQUERY 3
@@ -2045,6 +2086,8 @@ SELECT e.id, e.name, ef.path, e.start_line, COALESCE(h.name, ''), COALESCE(h.id,
 ### registry.(*Registry).EnsureFileCallers
 INSERT OR IGNORE INTO symbols (index_run_id, file_id, kind, name, fqn, start_line, start_col, end_line, end_col, signature, doc, exported, confidence, source) SELECT f.index_run_id, f.id, 'file', '(top level of ' || f.path || ')', f.path || ':(top level of ' || f.path || ')', 1, 0, 1, 0, '', '', 0, 'high', 'source_code' FROM files f WHERE f.index_run_id = ? AND f.id IN (?) ORDER BY f.id
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_guard (guard_id=?)
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_endpoint (endpoint_id=?)
   SEARCH edges USING COVERING INDEX idx_edges_dst (dst_id=?)
   SEARCH edges USING COVERING INDEX idx_edges_src (src_id=?)
   SEARCH edge_withdrawals USING INDEX idx_edge_withdrawals_dst (dst_id=?)
@@ -2085,9 +2128,16 @@ SELECT DISTINCT e.evidence_file FROM symbols ev JOIN files f ON f.id = ev.file_i
   USE TEMP B-TREE FOR DISTINCT
 
 ### registry.(*Registry).ExpressEndpoints
-SELECT s.id, s.name, s.fqn, f.path, s.start_line FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? AND (f.path LIKE '%.js' OR f.path LIKE '%.ts' OR f.path LIKE '%.mjs' OR f.path LIKE '%.cjs' OR f.path LIKE '%.jsx' OR f.path LIKE '%.tsx' OR f.path LIKE '%.mts' OR f.path LIKE '%.cts') ORDER BY f.path, s.start_line, s.id
-  SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
+SELECT s.id, s.name, s.fqn, f.path, s.start_line FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package') AND (f.path LIKE '%.js' OR f.path LIKE '%.ts' OR f.path LIKE '%.mjs' OR f.path LIKE '%.cjs' OR f.path LIKE '%.jsx' OR f.path LIKE '%.tsx' OR f.path LIKE '%.mts' OR f.path LIKE '%.cts') ORDER BY f.path, s.start_line, s.id
+  SEARCH s USING INDEX idx_symbols_rare_kinds (index_run_id=? AND kind=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).FieldResolvers
+SELECT f.id, f.fqn, m.id, m.fqn, mf.path, m.start_line FROM symbols f JOIN symbols m ON m.index_run_id = f.index_run_id AND m.name = f.name AND m.kind = 'method' JOIN files mf ON mf.id = m.file_id WHERE f.index_run_id = ? AND f.kind = 'field' AND f.doc = ? ORDER BY f.id, m.id
+  SEARCH m USING INDEX idx_symbols_fqn (index_run_id=?)
+  SEARCH mf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH f USING INDEX idx_symbols_name (index_run_id=? AND name=?)
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).FileByPath
@@ -2168,6 +2218,23 @@ SELECT id, path, language, content_hash, size_bytes, mod_time_unix, parse_status
 SELECT path FROM files WHERE index_run_id = ? AND (path = ? OR path LIKE ? ESCAPE '\') ORDER BY path
   SEARCH files USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
 
+### registry.(*Registry).FilesHoldingWords
+SELECT f.id FROM files f WHERE f.id IN (SELECT m.file_id FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid WHERE files_fts MATCH ?) AND f.index_run_id = ?
+  SEARCH f USING COVERING INDEX idx_files_lang (index_run_id=?)
+  LIST SUBQUERY 1
+  SCAN files_fts VIRTUAL TABLE INDEX 0:M3
+  SEARCH m USING INTEGER PRIMARY KEY (rowid=?)
+  CREATE BLOOM FILTER
+
+### registry.(*Registry).FilesMatchingSuffix
+SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN file_blobs fb ON fb.file_id = f.id WHERE f.id IN (SELECT m.file_id FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid WHERE files_fts MATCH ?) AND f.index_run_id = ? AND (f.path LIKE ?) ORDER BY f.path
+  SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
+  LIST SUBQUERY 1
+  SCAN files_fts VIRTUAL TABLE INDEX 0:M3
+  SEARCH m USING INTEGER PRIMARY KEY (rowid=?)
+  CREATE BLOOM FILTER
+  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
+
 ### registry.(*Registry).FilesReachedFrom
 SELECT DISTINCT dst_file_id FROM file_edges WHERE index_run_id = ?1 AND src_file_id IN (SELECT value FROM json_each(?2)) AND kind IN ('CALLS','INSTANTIATES','IMPLEMENTS','EXTENDS','READS','WRITES','PUBLISHES','CONSUMES','DEPENDS_ON','EXPOSES','CONFIGURED_BY') AND confidence IN ('exact')
   SEARCH file_edges USING COVERING INDEX idx_file_edges_src_fk (src_file_id=? AND index_run_id=?)
@@ -2180,6 +2247,12 @@ SELECT DISTINCT dst_file_id FROM file_edges WHERE index_run_id = ?1 AND src_file
   SEARCH file_edges USING COVERING INDEX idx_file_edges_src_fk (src_file_id=? AND index_run_id=?)
   LIST SUBQUERY 1
   SCAN json_each VIRTUAL TABLE INDEX 1:
+  USE TEMP B-TREE FOR DISTINCT
+
+### registry.(*Registry).FilesReferencing
+SELECT DISTINCT f.path FROM symbol_references sr JOIN files f ON f.id = sr.file_id WHERE sr.index_run_id = ? AND sr.name = ? AND f.language IN (?) ORDER BY f.path
+  SEARCH sr USING INDEX idx_refs_name_binding (index_run_id=? AND name=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR DISTINCT
 
 ### registry.(*Registry).FilesWithoutText
@@ -2221,8 +2294,8 @@ SELECT id, target_kind, target_key, title, body, severity, status, proposed_by, 
   SEARCH invariants USING INDEX sqlite_autoindex_invariants_1 (id=?)
 
 ### registry.(*Registry).GoEndpoints
-SELECT s.id, s.name, s.fqn, f.path, s.start_line FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? AND f.path LIKE '%.go' ORDER BY f.path, s.start_line, s.id
-  SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
+SELECT s.id, s.name, s.fqn, f.path, s.start_line FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package') AND f.path LIKE '%.go' ORDER BY f.path, s.start_line, s.id
+  SEARCH s USING INDEX idx_symbols_rare_kinds (index_run_id=? AND kind=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
 
@@ -2252,47 +2325,57 @@ SELECT r.id, r.file_id, f.path, r.start_line, r.start_col, r.name, r.receiver, r
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).GoModFiles
-SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN files_fts_map m ON m.file_id = f.id JOIN files_fts ON files_fts.rowid = m.fts_rowid JOIN file_blobs fb ON fb.file_id = m.file_id WHERE f.index_run_id = ? AND (f.path = 'go.mod' OR f.path LIKE '%/go.mod') ORDER BY f.path
+SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN file_blobs fb ON fb.file_id = f.id WHERE f.index_run_id = ? AND EXISTS (SELECT 1 FROM files_fts_map m JOIN files_fts ON files_fts.rowid = m.fts_rowid WHERE m.file_id = f.id) AND (f.path = 'go.mod' OR f.path LIKE '%/go.mod') ORDER BY f.path
   SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
-  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 1
   SEARCH m USING COVERING INDEX idx_files_fts_map_file (file_id=?)
   SCAN files_fts VIRTUAL TABLE INDEX 0:=
+  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).GoPackageFiles
-SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN files_fts_map m ON m.file_id = f.id JOIN files_fts ON files_fts.rowid = m.fts_rowid JOIN file_blobs fb ON fb.file_id = m.file_id WHERE f.index_run_id = ? AND f.path LIKE '%.go' AND f.path NOT LIKE '%\_test.go' ESCAPE '\' AND f.path LIKE ? ESCAPE '\' AND f.path NOT LIKE ? ESCAPE '\' ORDER BY f.path
+SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN file_blobs fb ON fb.file_id = f.id WHERE f.index_run_id = ? AND EXISTS (SELECT 1 FROM files_fts_map m JOIN files_fts ON files_fts.rowid = m.fts_rowid WHERE m.file_id = f.id) AND f.path LIKE '%.go' AND f.path NOT LIKE '%\_test.go' ESCAPE '\' AND f.path LIKE ? ESCAPE '\' AND f.path NOT LIKE ? ESCAPE '\' ORDER BY f.path
   SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
-  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 1
   SEARCH m USING COVERING INDEX idx_files_fts_map_file (file_id=?)
   SCAN files_fts VIRTUAL TABLE INDEX 0:=
+  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).GoPackageFiles
-SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN files_fts_map m ON m.file_id = f.id JOIN files_fts ON files_fts.rowid = m.fts_rowid JOIN file_blobs fb ON fb.file_id = m.file_id WHERE f.index_run_id = ? AND f.path LIKE '%.go' AND f.path NOT LIKE '%\_test.go' ESCAPE '\' AND f.path NOT LIKE '%/%' ORDER BY f.path
+SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN file_blobs fb ON fb.file_id = f.id WHERE f.index_run_id = ? AND EXISTS (SELECT 1 FROM files_fts_map m JOIN files_fts ON files_fts.rowid = m.fts_rowid WHERE m.file_id = f.id) AND f.path LIKE '%.go' AND f.path NOT LIKE '%\_test.go' ESCAPE '\' AND f.path NOT LIKE '%/%' ORDER BY f.path
   SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
-  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 1
   SEARCH m USING COVERING INDEX idx_files_fts_map_file (file_id=?)
   SCAN files_fts VIRTUAL TABLE INDEX 0:=
+  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).GoPackageName
-SELECT gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN files_fts_map m ON m.file_id = f.id JOIN files_fts ON files_fts.rowid = m.fts_rowid JOIN file_blobs fb ON fb.file_id = m.file_id WHERE f.index_run_id = ? AND f.path LIKE '%.go' AND f.path NOT LIKE '%\_test.go' ESCAPE '\' AND f.path LIKE ? ESCAPE '\' AND f.path NOT LIKE ? ESCAPE '\' ORDER BY f.path LIMIT 1
+SELECT gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN file_blobs fb ON fb.file_id = f.id WHERE f.index_run_id = ? AND EXISTS (SELECT 1 FROM files_fts_map m JOIN files_fts ON files_fts.rowid = m.fts_rowid WHERE m.file_id = f.id) AND f.path LIKE '%.go' AND f.path NOT LIKE '%\_test.go' ESCAPE '\' AND f.path LIKE ? ESCAPE '\' AND f.path NOT LIKE ? ESCAPE '\' ORDER BY f.path LIMIT 1
   SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
-  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 1
   SEARCH m USING COVERING INDEX idx_files_fts_map_file (file_id=?)
   SCAN files_fts VIRTUAL TABLE INDEX 0:=
+  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).GoPackageName
-SELECT gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN files_fts_map m ON m.file_id = f.id JOIN files_fts ON files_fts.rowid = m.fts_rowid JOIN file_blobs fb ON fb.file_id = m.file_id WHERE f.index_run_id = ? AND f.path LIKE '%.go' AND f.path NOT LIKE '%\_test.go' ESCAPE '\' AND f.path NOT LIKE '%/%' ORDER BY f.path LIMIT 1
+SELECT gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN file_blobs fb ON fb.file_id = f.id WHERE f.index_run_id = ? AND EXISTS (SELECT 1 FROM files_fts_map m JOIN files_fts ON files_fts.rowid = m.fts_rowid WHERE m.file_id = f.id) AND f.path LIKE '%.go' AND f.path NOT LIKE '%\_test.go' ESCAPE '\' AND f.path NOT LIKE '%/%' ORDER BY f.path LIMIT 1
   SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
-  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 1
   SEARCH m USING COVERING INDEX idx_files_fts_map_file (file_id=?)
   SCAN files_fts VIRTUAL TABLE INDEX 0:=
+  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).GoRouterFiles
-SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid JOIN file_blobs fb ON fb.file_id = m.file_id JOIN files f ON f.id = m.file_id WHERE files_fts MATCH ? AND f.index_run_id = ? AND (f.path LIKE '%.go' OR f.path = 'go.mod' OR f.path LIKE '%/go.mod') ORDER BY f.path
+SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN file_blobs fb ON fb.file_id = f.id WHERE f.id IN (SELECT m.file_id FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid WHERE files_fts MATCH ?) AND f.index_run_id = ? AND (f.path LIKE '%.go' OR f.path = 'go.mod' OR f.path LIKE '%/go.mod') ORDER BY f.path
+  SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
+  LIST SUBQUERY 1
   SCAN files_fts VIRTUAL TABLE INDEX 0:M3
   SEARCH m USING INTEGER PRIMARY KEY (rowid=?)
+  CREATE BLOOM FILTER
   SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).GuardsOfEndpoint
+SELECT endpoint_id, ord, scope, name, written, file_path, line, confidence, COALESCE(guard_id, 0) FROM route_guards WHERE endpoint_id = ? ORDER BY ord
+  SEARCH route_guards USING INDEX idx_route_guards_endpoint (endpoint_id=?)
 
 ### registry.(*Registry).HasDefinitionIndex
 SELECT EXISTS (SELECT 1 FROM defs_fts WHERE rowid > ?1), EXISTS (SELECT 1 FROM defs_fts WHERE rowid = ?1)
@@ -2330,11 +2413,13 @@ SELECT s.id, s.name, s.fqn, s.kind, f.path, d.in_degree FROM (SELECT dst_id, COU
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).IdentifierMentions
-SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid JOIN file_blobs fb ON fb.file_id = m.file_id JOIN files f ON f.id = m.file_id WHERE files_fts MATCH ? AND f.index_run_id = ? LIMIT ?
+SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN file_blobs fb ON fb.file_id = f.id WHERE f.id IN (SELECT m.file_id FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid WHERE files_fts MATCH ?) AND f.index_run_id = ? LIMIT ?
+  SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
+  LIST SUBQUERY 1
   SCAN files_fts VIRTUAL TABLE INDEX 0:M3
   SEARCH m USING INTEGER PRIMARY KEY (rowid=?)
+  CREATE BLOOM FILTER
   SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).ImportCoverage
 SELECT s.id, f.path, s.start_line, s.end_line FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind IN ('function','method','class') AND s.start_line > 0 AND s.end_line >= s.start_line
@@ -2578,6 +2663,15 @@ SELECT s.name, s.kind, f.path, s.start_line FROM symbols s JOIN files f ON f.id 
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
 
+### registry.(*Registry).JSFilesMatching
+SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN file_blobs fb ON fb.file_id = f.id WHERE f.id IN (SELECT m.file_id FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid WHERE files_fts MATCH ?) AND f.index_run_id = ? AND (f.path LIKE '%.js' OR f.path LIKE '%.ts' OR f.path LIKE '%.mjs' OR f.path LIKE '%.cjs' OR f.path LIKE '%.jsx' OR f.path LIKE '%.tsx' OR f.path LIKE '%.mts' OR f.path LIKE '%.cts') ORDER BY f.path
+  SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
+  LIST SUBQUERY 1
+  SCAN files_fts VIRTUAL TABLE INDEX 0:M3
+  SEARCH m USING INTEGER PRIMARY KEY (rowid=?)
+  CREATE BLOOM FILTER
+  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
+
 ### registry.(*Registry).LLMNotesFor
 SELECT symbol_key, kind, text, model, written_at, digest FROM llm_notes n WHERE symbol_key = ? AND id = (SELECT id FROM llm_notes m WHERE m.symbol_key = n.symbol_key AND m.kind = n.kind ORDER BY written_at DESC, id DESC LIMIT 1) ORDER BY kind DESC
   SEARCH n USING PRIMARY KEY (symbol_key=?)
@@ -2615,6 +2709,11 @@ SELECT id, target_kind, target_key, title, body, severity, status, proposed_by, 
 SELECT s.id, s.name, s.fqn, s.kind, s.file_id, f.path, s.exported, s.param_count, f.language, s.return_type, s.flags, COALESCE(instr(CASE WHEN instr(s.signature, ':') > 0 THEN substr(s.signature, 1, instr(s.signature, ':') - 1) ELSE s.signature END, s.name || '<') > 0, 0) FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ?
   SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).LoadSymbolIndexFiles
+SELECT s.id, s.name, s.fqn, s.kind, s.file_id, f.path, s.exported, s.param_count, f.language, s.return_type, s.flags, COALESCE(instr(CASE WHEN instr(s.signature, ':') > 0 THEN substr(s.signature, 1, instr(s.signature, ':') - 1) ELSE s.signature END, s.name || '<') > 0, 0) FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.file_id IN (?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH s USING INDEX idx_symbols_file (file_id=?)
 
 ### registry.(*Registry).MarkMutated
 DELETE FROM graph_change_log WHERE index_run_id = ?1 AND seq < (SELECT mutation_seq FROM index_runs WHERE id = ?1) - ?2
@@ -2724,10 +2823,28 @@ SELECT COUNT(*) FROM symbols s JOIN edges_v e ON e.dst_id = s.id AND e.index_run
   SEARCH s USING COVERING INDEX idx_symbols_fqn (index_run_id=? AND fqn=? AND rowid=?)
 
 ### registry.(*Registry).OwnPackages
-SELECT s.name, f.path FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = 'package' AND s.fqn = 'rpackage:' || s.name ORDER BY f.path, s.name
+SELECT s.name, f.path FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = 'package' AND s.kind IN ('endpoint', 'event', 'table', 'package') AND s.fqn = 'rpackage:' || s.name ORDER BY f.path, s.name
+  SEARCH s USING INDEX idx_symbols_rare_kinds (index_run_id=? AND kind=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).PHPEndpoints
+SELECT s.id, s.name, s.fqn, f.path, s.start_line, COALESCE(s.confidence, '') FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? AND f.path LIKE '%.php' ORDER BY f.path, s.start_line, s.id
   SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).PHPMountFiles
+SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN file_blobs fb ON fb.file_id = f.id WHERE (f.id IN (SELECT m.file_id FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid WHERE files_fts MATCH ?) OR f.id IN (SELECT value FROM json_each(?))) AND f.index_run_id = ? AND (f.path LIKE '%.php' OR f.path LIKE '%.yaml' OR f.path LIKE '%.yml') ORDER BY f.path
+  SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
+  LIST SUBQUERY 1
+  SCAN files_fts VIRTUAL TABLE INDEX 0:M3
+  SEARCH m USING INTEGER PRIMARY KEY (rowid=?)
+  CREATE BLOOM FILTER
+  LIST SUBQUERY 2
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  CREATE BLOOM FILTER
+  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).ParseSummary
 SELECT path, language, size_bytes, parse_status, COALESCE(parse_error,''), content_hash FROM files WHERE index_run_id = ?
@@ -2768,6 +2885,8 @@ DELETE FROM symbols WHERE index_run_id = ? AND kind = 'file' AND NOT EXISTS (SEL
   SEARCH e USING COVERING INDEX idx_edges_src (src_id=?)
   CORRELATED SCALAR SUBQUERY 2
   SEARCH e USING COVERING INDEX idx_edges_dst (dst_id=?)
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_guard (guard_id=?)
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_endpoint (endpoint_id=?)
   SEARCH edges USING COVERING INDEX idx_edges_dst (dst_id=?)
   SEARCH edges USING COVERING INDEX idx_edges_src (src_id=?)
   SEARCH edge_withdrawals USING INDEX idx_edge_withdrawals_dst (dst_id=?)
@@ -2797,6 +2916,8 @@ DELETE FROM symbols WHERE index_run_id = ?1 AND kind = 'file' AND file_id IN (SE
   SEARCH e USING COVERING INDEX idx_edges_src (src_id=?)
   CORRELATED SCALAR SUBQUERY 4
   SEARCH e USING COVERING INDEX idx_edges_dst (dst_id=?)
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_guard (guard_id=?)
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_endpoint (endpoint_id=?)
   SEARCH edges USING COVERING INDEX idx_edges_dst (dst_id=?)
   SEARCH edges USING COVERING INDEX idx_edges_src (src_id=?)
   SEARCH edge_withdrawals USING INDEX idx_edge_withdrawals_dst (dst_id=?)
@@ -2822,26 +2943,31 @@ UPDATE symbol_references SET resolution = 'unresolved', resolved_symbol_id = NUL
   CREATE BLOOM FILTER
 
 ### registry.(*Registry).PythonEndpoints
-SELECT s.id, s.name, s.fqn, f.path, s.start_line, COALESCE(s.signature, ''), COALESCE(s.doc, ''), s.confidence FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? AND f.path LIKE '%.py' ORDER BY f.path, s.start_line, s.id
-  SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
+SELECT s.id, s.name, s.fqn, f.path, s.start_line, COALESCE(s.signature, ''), COALESCE(s.doc, ''), s.confidence FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package') AND f.path LIKE '%.py' ORDER BY f.path, s.start_line, s.id
+  SEARCH s USING INDEX idx_symbols_rare_kinds (index_run_id=? AND kind=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).PythonFilesMatching
-SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid JOIN file_blobs fb ON fb.file_id = m.file_id JOIN files f ON f.id = m.file_id WHERE files_fts MATCH ? AND f.index_run_id = ? AND f.path LIKE '%.py' ORDER BY f.path
+SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN file_blobs fb ON fb.file_id = f.id WHERE f.id IN (SELECT m.file_id FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid WHERE files_fts MATCH ?) AND f.index_run_id = ? AND f.path LIKE '%.py' ORDER BY f.path
+  SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
+  LIST SUBQUERY 1
   SCAN files_fts VIRTUAL TABLE INDEX 0:M3
   SEARCH m USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  CREATE BLOOM FILTER
   SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
-  USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).PythonMountFiles
-SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid JOIN file_blobs fb ON fb.file_id = m.file_id JOIN files f ON f.id = m.file_id WHERE files_fts MATCH ? AND f.index_run_id = ? ORDER BY f.path
+SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN file_blobs fb ON fb.file_id = f.id WHERE (f.id IN (SELECT m.file_id FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid WHERE files_fts MATCH ?) OR f.id IN (SELECT value FROM json_each(?))) AND f.index_run_id = ? ORDER BY f.path
+  SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
+  LIST SUBQUERY 1
   SCAN files_fts VIRTUAL TABLE INDEX 0:M3
   SEARCH m USING INTEGER PRIMARY KEY (rowid=?)
+  CREATE BLOOM FILTER
+  LIST SUBQUERY 2
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  CREATE BLOOM FILTER
   SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-  USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).QueuedChanges
 SELECT path, names FROM resolve_queue WHERE index_run_id = ? AND reason = 'changed' ORDER BY path
@@ -2991,8 +3117,10 @@ DELETE FROM edges WHERE index_run_id = ? AND detail LIKE ?
   SEARCH edges USING INDEX edges_identity (index_run_id=?)
 
 ### registry.(*Registry).ReplaceDerivedEndpoints
-DELETE FROM symbols WHERE index_run_id = ? AND kind = ? AND instr(fqn, ?) > 0
-  SEARCH symbols USING INDEX idx_symbols_fqn (index_run_id=?)
+DELETE FROM symbols WHERE index_run_id = ? AND kind = ? AND kind IN ('endpoint', 'event', 'table', 'package') AND instr(fqn, ?) > 0
+  SEARCH symbols USING INDEX idx_symbols_rare_kinds (index_run_id=? AND kind=?)
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_guard (guard_id=?)
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_endpoint (endpoint_id=?)
   SEARCH edges USING COVERING INDEX idx_edges_dst (dst_id=?)
   SEARCH edges USING COVERING INDEX idx_edges_src (src_id=?)
   SEARCH edge_withdrawals USING INDEX idx_edge_withdrawals_dst (dst_id=?)
@@ -3011,9 +3139,17 @@ DELETE FROM symbols WHERE index_run_id = ? AND kind = ? AND instr(fqn, ?) > 0
   SEARCH symbol_references USING COVERING INDEX idx_refs_resolved_fk (resolved_symbol_id=?)
 
 ### registry.(*Registry).ReplaceDerivedEndpoints
-SELECT count(*) FROM symbol_embeddings e JOIN symbols s ON s.id = e.symbol_id WHERE s.index_run_id = ? AND s.kind = ? AND instr(s.fqn, ?) > 0
-  SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
+SELECT count(*) FROM symbol_embeddings e JOIN symbols s ON s.id = e.symbol_id WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package') AND instr(s.fqn, ?) > 0
+  SEARCH s USING INDEX idx_symbols_rare_kinds (index_run_id=? AND kind=?)
   SEARCH e USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).ReplaceRouteGuards
+DELETE FROM route_guards WHERE index_run_id = ?
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_run (index_run_id=?)
+
+### registry.(*Registry).ResetHeuristicResolutions
+UPDATE symbol_references SET resolution = 'pending', resolved_symbol_id = NULL, resolution_source = '', prior_resolution = '', external = 0 WHERE index_run_id = ? AND resolution <> 'pending' AND resolution_source <> 'compiler'
+  SEARCH symbol_references USING INDEX idx_refs_name_binding (index_run_id=?)
 
 ### registry.(*Registry).ResolutionPrecision
 SELECT (SELECT COUNT(*) FROM edges_v e WHERE e.index_run_id = ?1 AND e.kind IN ('CALLS', 'INSTANTIATES') AND (CASE WHEN e.prior_source <> '' THEN e.prior_source ELSE e.source END) = 'source_code') + (SELECT COUNT(*) FROM edge_withdrawals w WHERE w.index_run_id = ?1 AND w.kind IN ('CALLS', 'INSTANTIATES') AND w.source = 'source_code' AND w.reason NOT LIKE 'declared-disputed%')
@@ -3108,6 +3244,11 @@ INSERT OR IGNORE INTO resolve_queue(index_run_id, path, reason, names, enqueued_
 UPDATE index_runs SET producer_version = ?, mutation_seq = mutation_seq + 1 WHERE id = ?
   SEARCH index_runs USING INTEGER PRIMARY KEY (rowid=?)
 
+### registry.(*Registry).RouteGuards
+SELECT endpoint_id, ord, scope, name, written, file_path, line, confidence, COALESCE(guard_id, 0) FROM route_guards WHERE index_run_id = ? ORDER BY endpoint_id, ord
+  SEARCH route_guards USING INDEX idx_route_guards_run (index_run_id=?)
+  USE TEMP B-TREE FOR ORDER BY
+
 ### registry.(*Registry).Run
 SELECT id, status, committed, started_unix, COALESCE(finished_unix,0), COALESCE(git_revision,''), accuracy_mode, files_indexed, symbols_found, edges_found, parse_failures, COALESCE(registry_digest,''), COALESCE(error,''), files_discovered, index_state, files_unaccounted, producer_version, COALESCE(recovered_panics, 0) FROM index_runs WHERE id = ?
   SEARCH index_runs USING INTEGER PRIMARY KEY (rowid=?)
@@ -3122,6 +3263,10 @@ SELECT DISTINCT s.name, f.path FROM symbols s NOT INDEXED JOIN files f ON f.id =
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR DISTINCT
 
+### registry.(*Registry).RunFilePaths
+SELECT id, path FROM files WHERE index_run_id = ?
+  SEARCH files USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
+
 ### registry.(*Registry).RunLayout
 SELECT DISTINCT name FROM symbols NOT INDEXED WHERE index_run_id = ? AND kind = 'dependency' ORDER BY name
   SCAN symbols
@@ -3132,7 +3277,7 @@ SELECT path FROM files WHERE index_run_id = ? ORDER BY path
   SEARCH files USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
 
 ### registry.(*Registry).RunsWith
-SELECT d.name, d.kind, f.path, d.start_line, e.confidence, e.source, COALESCE(e.detail, ''), '', 0, 0 FROM edges_v e JOIN symbols d ON d.id = e.dst_id JOIN files f ON f.id = d.file_id WHERE e.index_run_id = ?1 AND e.src_id = ?2 AND e.detail LIKE ?3 AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?4 UNION ALL SELECT d.name, d.kind, f.path, d.start_line, e.confidence, e.source, COALESCE(e.detail, ''), ep.name, 0, 0 FROM edges_v h JOIN symbols ep ON ep.id = h.src_id AND ep.kind = ?5 JOIN edges_v e ON e.src_id = ep.id AND e.kind = ?6 AND e.index_run_id = ?1 AND (e.detail LIKE ?3 OR e.detail = 'middleware') JOIN symbols d ON d.id = e.dst_id JOIN files f ON f.id = d.file_id WHERE h.index_run_id = ?1 AND h.dst_id = ?2 AND h.kind = ?6 AND COALESCE(h.detail, '') NOT LIKE ?3 AND COALESCE(h.detail, '') <> 'middleware' AND d.id <> ?2 AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?4 UNION ALL SELECT d.name, d.kind, f.path, d.start_line, e.confidence, e.source, COALESCE(e.detail, ''), '', 1, 0 FROM edges_v e JOIN symbols me ON me.id = e.src_id AND me.kind IN (?7, ?8) JOIN symbols d ON d.id = e.dst_id JOIN files f ON f.id = d.file_id WHERE e.index_run_id = ?1 AND e.src_id = ?2 AND e.kind = ?9 AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?4 UNION ALL SELECT c.name, c.kind, f.path, c.start_line, e.confidence, e.source, COALESCE(e.detail, ''), d.name, 1, 1 FROM edges_v e JOIN symbols me ON me.id = e.src_id AND me.kind IN (?7, ?8) JOIN symbols d ON d.id = e.dst_id JOIN symbols c ON c.index_run_id = ?1 AND c.fqn = d.fqn || '.__call__' JOIN files f ON f.id = c.file_id WHERE e.index_run_id = ?1 AND e.src_id = ?2 AND e.kind = ?9 AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?4 LIMIT ?10
+SELECT d.name, d.kind, f.path, d.start_line, e.confidence, e.source, COALESCE(e.detail, ''), '', 0, 0 FROM edges_v e JOIN symbols d ON d.id = e.dst_id JOIN files f ON f.id = d.file_id WHERE e.index_run_id = ?1 AND e.src_id = ?2 AND e.detail LIKE ?3 AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?4 UNION ALL SELECT d.name, d.kind, f.path, d.start_line, e.confidence, e.source, COALESCE(e.detail, ''), ep.name, 0, 0 FROM edges_v h JOIN symbols ep ON ep.id = h.src_id AND ep.kind = ?5 JOIN edges_v e ON e.src_id = ep.id AND e.kind = ?6 AND e.index_run_id = ?1 AND (e.detail LIKE ?3 OR e.detail LIKE 'middleware%') JOIN symbols d ON d.id = e.dst_id JOIN files f ON f.id = d.file_id WHERE h.index_run_id = ?1 AND h.dst_id = ?2 AND h.kind = ?6 AND COALESCE(h.detail, '') NOT LIKE ?3 AND COALESCE(h.detail, '') NOT LIKE 'middleware%' AND d.id <> ?2 AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?4 UNION ALL SELECT d.name, d.kind, f.path, d.start_line, e.confidence, e.source, COALESCE(e.detail, ''), '', 1, 0 FROM edges_v e JOIN symbols me ON me.id = e.src_id AND me.kind IN (?7, ?8) JOIN symbols d ON d.id = e.dst_id JOIN files f ON f.id = d.file_id WHERE e.index_run_id = ?1 AND e.src_id = ?2 AND e.kind = ?9 AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?4 UNION ALL SELECT c.name, c.kind, f.path, c.start_line, e.confidence, e.source, COALESCE(e.detail, ''), d.name, 1, 1 FROM edges_v e JOIN symbols me ON me.id = e.src_id AND me.kind IN (?7, ?8) JOIN symbols d ON d.id = e.dst_id JOIN symbols c ON c.index_run_id = ?1 AND c.fqn = d.fqn || '.__call__' JOIN files f ON f.id = c.file_id WHERE e.index_run_id = ?1 AND e.src_id = ?2 AND e.kind = ?9 AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?4 LIMIT ?10
   COMPOUND QUERY
   LEFT-MOST SUBQUERY
   SEARCH e USING INDEX edges_identity (index_run_id=? AND src_id=?)
@@ -3173,8 +3318,8 @@ SELECT d.name, d.kind, f.path, d.start_line, e.confidence, e.source, COALESCE(e.
   SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).RuntimeRoutes
-SELECT s.id, s.name, s.fqn, f.path, s.start_line FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? AND s.doc = ? ORDER BY f.path, s.start_line, s.id
-  SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
+SELECT s.id, s.name, s.fqn, f.path, s.start_line FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package') AND s.doc = ? ORDER BY f.path, s.start_line, s.id
+  SEARCH s USING INDEX idx_symbols_rare_kinds (index_run_id=? AND kind=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
 
@@ -3192,11 +3337,15 @@ SELECT s.id, s.file_id, bm25(defs_fts) FROM defs_fts JOIN symbols s ON s.id = de
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).SearchFiles
-SELECT f.id, f.path, bm25(files_fts) FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid JOIN files f ON f.id = m.file_id JOIN index_runs r ON r.id = f.index_run_id AND r.committed = 1 WHERE files_fts MATCH ? ORDER BY bm25(files_fts), f.path LIMIT ?
-  SEARCH r USING COVERING INDEX idx_index_runs_current (committed=?)
+WITH hits AS MATERIALIZED ( SELECT m.file_id, bm25(files_fts) AS score FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid WHERE files_fts MATCH ?) SELECT f.id, f.path, min(h.score) AS score FROM hits h JOIN files f ON f.id = h.file_id JOIN index_runs r ON r.id = f.index_run_id AND r.committed = 1 GROUP BY f.id ORDER BY score, f.path LIMIT ?
+  MATERIALIZE hits
   SCAN files_fts VIRTUAL TABLE INDEX 0:M3
   SEARCH m USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH r USING COVERING INDEX idx_index_runs_current (committed=?)
+  SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
+  BLOOM FILTER ON h (file_id=?)
+  SEARCH h USING AUTOMATIC COVERING INDEX (file_id=?)
+  USE TEMP B-TREE FOR GROUP BY
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).SeedPlannerStats
@@ -3220,7 +3369,7 @@ UPDATE index_runs SET git_revision = ? WHERE id = ?
   SEARCH index_runs USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).StampProducer
-UPDATE index_runs SET producer_version = ? WHERE id = ?
+UPDATE index_runs SET producer_version = ?1 WHERE id = ?2 AND producer_version IS NOT ?1
   SEARCH index_runs USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).StoredFileHashes
@@ -3565,6 +3714,13 @@ SELECT s.id, s.kind, s.name, s.fqn, f.path, f.language, s.start_line, s.end_line
   SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
   CREATE BLOOM FILTER
 
+### registry.(*Registry).TableAccessSites
+SELECT a.table_name, a.access, a.verb, f.path, a.start_line, COALESCE(s.name, ''), a.certain FROM table_accesses a JOIN files f ON f.id = a.file_id LEFT JOIN symbols s ON s.id = a.src_symbol_id WHERE a.index_run_id = ? AND a.table_name = ? ORDER BY f.path, a.start_line, a.id LIMIT ?
+  SEARCH a USING INDEX idx_access_run_table (index_run_id=? AND table_name=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH s USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  USE TEMP B-TREE FOR ORDER BY
+
 ### registry.(*Registry).TableColumns
 SELECT f.path, c.table_name, c.column_name, c.data_type, c.origin, c.operation, c.framework, c.confidence, c.caveat, c.start_line FROM schema_columns c JOIN files f ON f.id = c.file_id WHERE c.index_run_id = ? AND c.table_name = ? ORDER BY c.column_name, f.path, c.start_line, c.id
   SEARCH c USING INDEX idx_schema_columns_table (index_run_id=? AND table_name=?)
@@ -3627,6 +3783,16 @@ SELECT r.start_line, r.name, r.type_args, f.language, r.receiver FROM symbol_ref
   SEARCH r USING INDEX idx_refs_name_binding (index_run_id=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
 
+### registry.(*Registry).UIRouteEndpoints
+SELECT s.id, s.name, s.fqn, f.path, s.start_line, COALESCE(s.signature, ''), s.confidence, EXISTS (SELECT 1 FROM edges_v x WHERE x.src_id = s.id AND x.kind = ? AND COALESCE(x.detail, '') <> ?) FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? AND s.name LIKE 'PAGE %' ORDER BY f.path, s.start_line, s.id
+  SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH e USING INDEX idx_edges_src (src_id=?)
+  CORRELATED SCALAR SUBQUERY 4
+  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
 ### registry.(*Registry).UnboundCallSitesWithin
 SELECT s.id, sr.name, sr.receiver, f.path, sr.start_line FROM symbols s JOIN symbol_references sr ON sr.file_id = s.file_id JOIN files f ON f.id = s.file_id WHERE +s.index_run_id = ? AND sr.index_run_id = ? AND s.id IN (?) AND sr.kind LIKE '%call%' AND sr.resolution IN ('ambiguous', 'pending') AND sr.start_line BETWEEN s.start_line AND MAX(s.end_line, s.start_line) ORDER BY s.id, sr.start_line, sr.start_col, sr.id LIMIT ?
   SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
@@ -3659,17 +3825,17 @@ SELECT DISTINCT e.signature FROM symbols e NOT INDEXED WHERE e.index_run_id = ? 
   USE TEMP B-TREE FOR DISTINCT
 
 ### registry.(*Registry).UndeclaredConfigReads
-SELECT u.key_name, COUNT(*), COALESCE(MAX(f.path), ''), MAX(u.start_line) FROM config_usages u JOIN files f ON f.id = u.file_id WHERE u.index_run_id = ? AND u.bound_symbol_id IS NULL AND NOT EXISTS (SELECT 1 FROM symbols s WHERE s.index_run_id = u.index_run_id AND s.name = u.key_name AND s.kind = ?) GROUP BY u.key_name ORDER BY u.key_name LIMIT ?
+SELECT u.key_name, COUNT(*), MIN(f.path || char(0) || printf('%010d', u.start_line)) FROM config_usages u JOIN files f ON f.id = u.file_id WHERE u.index_run_id = ? AND u.bound_symbol_id IS NULL AND NOT EXISTS (SELECT 1 FROM symbols s WHERE s.index_run_id = u.index_run_id AND s.name = u.key_name AND s.kind = ?) GROUP BY u.key_name ORDER BY u.key_name LIMIT ?
   SEARCH u USING INDEX idx_cfguse_run_key (index_run_id=?)
   CORRELATED SCALAR SUBQUERY 1
   SEARCH s USING INDEX idx_symbols_name (index_run_id=? AND name=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).UnifyEventSymbols
-SELECT s.id, s.fqn FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? ORDER BY s.fqn, f.path, s.start_line, s.id
-  SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
+SELECT s.id, s.fqn FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package') ORDER BY +s.fqn, f.path, s.start_line, s.id
+  SEARCH s USING INDEX idx_symbols_rare_kinds (index_run_id=? AND kind=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-  USE TEMP B-TREE FOR LAST 3 TERMS OF ORDER BY
+  USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).UnitsForConfigKey
 SELECT f.path, u.name, u.unit_type, u.format, u.image, u.start_line, u.build_context, k.from_source, k.secret FROM infra_keys k JOIN infra_units u ON u.id = k.unit_id JOIN files f ON f.id = u.file_id WHERE k.index_run_id = ? AND (k.name = ? OR LOWER(k.name) = LOWER(?)) ORDER BY f.path, u.start_line, u.name, k.from_source, k.id
@@ -3683,11 +3849,12 @@ SELECT path, language, size_bytes, parse_status, COALESCE(parse_error,'') FROM f
   SEARCH files USING INDEX idx_files_lang (index_run_id=?)
 
 ### registry.(*Registry).UnparsedFilesNaming
-SELECT f.path, f.language, f.size_bytes, f.parse_status, COALESCE(f.parse_error, '') FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid JOIN files f ON f.id = m.file_id WHERE files_fts MATCH ? AND f.index_run_id = ? AND f.parse_status = ? ORDER BY f.path LIMIT 200
+SELECT f.path, f.language, f.size_bytes, f.parse_status, COALESCE(f.parse_error, '') FROM files f WHERE f.id IN (SELECT m.file_id FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid WHERE files_fts MATCH ?) AND f.index_run_id = ? AND f.parse_status = ? ORDER BY f.path LIMIT 200
+  SEARCH f USING INDEX sqlite_autoindex_files_1 (index_run_id=?)
+  LIST SUBQUERY 1
   SCAN files_fts VIRTUAL TABLE INDEX 0:M3
   SEARCH m USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-  USE TEMP B-TREE FOR ORDER BY
+  CREATE BLOOM FILTER
 
 ### registry.(*Registry).UnreferencedSymbolsIn
 SELECT s.id, s.kind, s.name, s.fqn, f.path, f.language, s.start_line, s.end_line, s.exported, f.parse_status <> 'ok', EXISTS (SELECT 1 FROM symbol_references sr INDEXED BY idx_refs_name_binding WHERE sr.index_run_id = s.index_run_id AND sr.name = s.name AND sr.resolution IN ('pending','ambiguous','unresolved')), EXISTS (SELECT 1 FROM edges o INDEXED BY idx_edges_src WHERE o.index_run_id = s.index_run_id AND o.src_id = s.id AND o.kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('IMPLEMENTS','EXTENDS'))), EXISTS (SELECT 1 FROM edges c INDEXED BY idx_edges_src WHERE c.index_run_id = s.index_run_id AND c.src_id = s.id AND c.kind_id = (SELECT id FROM edge_kinds WHERE name = 'CONSUMES') AND EXISTS (SELECT 1 FROM symbols t WHERE t.id = c.dst_id AND t.kind = 'event')) FROM files f CROSS JOIN symbols s INDEXED BY idx_symbols_file ON s.file_id = f.id WHERE f.index_run_id = ? AND s.index_run_id = ? AND substr(f.path, 1, length(?)) = ? AND s.id > ? AND s.kind IN (?) AND NOT EXISTS (SELECT 1 FROM edges e INDEXED BY idx_edges_dst WHERE e.index_run_id = s.index_run_id AND e.dst_id = s.id AND e.kind_id NOT IN (SELECT id FROM edge_kinds WHERE name IN ('CONTAINS', 'DOCUMENTS')) AND e.src_id <> s.id) ORDER BY s.id LIMIT ?
@@ -3971,11 +4138,13 @@ SELECT f.id FROM files f WHERE f.index_run_id = ?1 AND f.id > ?2 AND EXISTS (SEL
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).backfillDefinitionSlice
-SELECT m.file_id, gl_file_blob(fb.zstd, fb.raw_len) FROM files_fts_map m JOIN files_fts ON files_fts.rowid = m.fts_rowid JOIN file_blobs fb ON fb.file_id = m.file_id WHERE m.file_id IN (SELECT value FROM json_each(?))
+SELECT f.id, gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN file_blobs fb ON fb.file_id = f.id WHERE f.id IN (SELECT value FROM json_each(?)) AND EXISTS (SELECT 1 FROM files_fts_map m JOIN files_fts ON files_fts.rowid = m.fts_rowid WHERE m.file_id = f.id)
   SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
   LIST SUBQUERY 1
   SCAN json_each VIRTUAL TABLE INDEX 1:
   REUSE LIST SUBQUERY 1
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
   SEARCH m USING COVERING INDEX idx_files_fts_map_file (file_id=?)
   SCAN files_fts VIRTUAL TABLE INDEX 0:=
 
@@ -4004,6 +4173,10 @@ SELECT id, file_id, method, path, COALESCE(src_symbol_id, 0), start_line, dynami
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).bindConfigUsages
+SELECT id, key_name, mechanism, COALESCE(src_symbol_id, 0), start_line, file_id FROM config_usages WHERE index_run_id = ?
+  SEARCH config_usages USING INDEX idx_cfguse_binding (index_run_id=?)
+
+### registry.(*Registry).bindConfigUsages
 SELECT id, key_name, mechanism, COALESCE(src_symbol_id, 0), start_line, file_id FROM config_usages WHERE index_run_id = ? AND file_id IN (SELECT value FROM json_each(?))
   SEARCH config_usages USING INDEX idx_cfguse_binding (index_run_id=?)
   LIST SUBQUERY 1
@@ -4016,6 +4189,21 @@ SELECT id, table_name, access, verb, COALESCE(src_symbol_id, 0), start_line, cer
   LIST SUBQUERY 1
   SCAN json_each VIRTUAL TABLE INDEX 1:
   CREATE BLOOM FILTER
+
+### registry.(*Registry).chunkedFilesHolding
+SELECT DISTINCT m.file_id FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid WHERE files_fts MATCH ? AND m.file_id IN (SELECT value FROM json_each(?))
+  SCAN files_fts VIRTUAL TABLE INDEX 0:M3
+  SEARCH m USING INTEGER PRIMARY KEY (rowid=?)
+  LIST SUBQUERY 1
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  CREATE BLOOM FILTER
+  USE TEMP B-TREE FOR DISTINCT
+
+### registry.(*Registry).chunkedFilesHolding
+SELECT m.file_id FROM files_fts_map m JOIN files f ON f.id = m.file_id WHERE f.index_run_id = ? GROUP BY m.file_id HAVING count(*) > 1
+  SEARCH f USING COVERING INDEX idx_files_lang (index_run_id=?)
+  SEARCH m USING COVERING INDEX idx_files_fts_map_file (file_id=?)
+  USE TEMP B-TREE FOR GROUP BY
 
 ### registry.(*Registry).computeResolutionStats
 SELECT COUNT(*) FROM symbol_references WHERE index_run_id = ? AND resolution_source = 'compiler'
@@ -4420,14 +4608,14 @@ SELECT e.id, e.src_id, e.dst_id, (SELECT name FROM edge_kinds WHERE id = e.kind_
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).endpointLocations
-SELECT s.id, f.path FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? ORDER BY f.path, s.fqn, s.start_line, s.id
-  SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
+SELECT s.id, f.path FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package') ORDER BY f.path, s.fqn, s.start_line, s.id
+  SEARCH s USING INDEX idx_symbols_rare_kinds (index_run_id=? AND kind=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).endpointRoutes
-SELECT s.id, s.name, f.path FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? ORDER BY f.path, s.start_line, s.name, s.id
-  SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
+SELECT s.id, s.name, f.path, COALESCE(f.content_hash, ''), s.file_id FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package') ORDER BY f.path, s.start_line, s.name, s.id
+  SEARCH s USING INDEX idx_symbols_rare_kinds (index_run_id=? AND kind=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
 
@@ -4530,29 +4718,40 @@ SELECT r.file_id, r.start_line, r.name, r.id, r.start_col, r.resolution, r.resol
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).mentionFiles
-SELECT f.path, f.language, gl_file_blob(fb.zstd, fb.raw_len) FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid JOIN file_blobs fb ON fb.file_id = m.file_id JOIN files f ON f.id = m.file_id WHERE files_fts MATCH ? AND f.index_run_id = ? AND f.language IN (?) LIMIT ?
+SELECT f.path, f.language, gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN file_blobs fb ON fb.file_id = f.id WHERE f.id IN (SELECT m.file_id FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid WHERE files_fts MATCH ?) AND f.index_run_id = ? AND f.language IN (?) LIMIT ?
+  SEARCH f USING INDEX idx_files_lang (index_run_id=? AND language=? AND rowid=?)
+  LIST SUBQUERY 1
   SCAN files_fts VIRTUAL TABLE INDEX 0:M3
   SEARCH m USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).ormModels
-SELECT lower(s.name), f.path, lower(ta.table_name), s.start_line FROM table_accesses ta JOIN files f ON f.id = ta.file_id JOIN symbols s ON s.file_id = ta.file_id AND s.index_run_id = ta.index_run_id AND s.kind = 'class' AND ta.start_line BETWEEN s.start_line AND s.end_line WHERE ta.index_run_id = ? AND ta.verb = 'sqlalchemy.__tablename__' ORDER BY f.path, ta.start_line, s.start_line DESC
+SELECT ta.verb, s.kind, s.name, f.path, lower(ta.table_name), ta.certain, s.start_line, ta.start_line FROM table_accesses ta JOIN files f ON f.id = ta.file_id JOIN symbols s ON s.file_id = ta.file_id AND s.index_run_id = ta.index_run_id AND ta.start_line BETWEEN s.start_line AND s.end_line AND s.kind IN ('class','interface','struct','object','package','module','namespace','record','trait','field','property','variable','constant') WHERE ta.index_run_id = ? AND (ta.access = 'DDL' OR ta.verb GLOB 'jpa.*Repository') AND ta.verb GLOB '*.*' ORDER BY f.path, ta.start_line, s.start_line DESC, s.id
   SEARCH ta USING INDEX idx_access_src (index_run_id=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH s USING INDEX idx_symbols_file (file_id=?)
   USE TEMP B-TREE FOR ORDER BY
 
-### registry.(*Registry).preferServiceImplementers
-SELECT r.name, tf.path FROM symbols t JOIN files tf ON tf.id = t.file_id JOIN symbol_references r ON r.file_id = t.file_id AND r.index_run_id = t.index_run_id WHERE t.index_run_id = ? AND t.name = ? AND t.kind IN (?) AND r.start_line BETWEEN t.start_line AND t.end_line AND (r.kind LIKE '%extend%' OR r.kind LIKE '%inherit%' OR r.kind LIKE '%implementation%')
-  SEARCH t USING INDEX idx_symbols_name (index_run_id=? AND name=?)
-  SEARCH tf USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH r USING INDEX idx_refs_file_line (file_id=? AND start_line>? AND start_line<?)
+### registry.(*Registry).packageImporters
+SELECT DISTINCT lower(f.path) FROM file_imports i JOIN files f ON f.id = i.file_id WHERE i.index_run_id = ? AND i.path = ?
+  SEARCH i USING INDEX idx_imports_path (index_run_id=? AND path=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR DISTINCT
+
+### registry.(*Registry).preferRegisteredServers
+SELECT DISTINCT f.path FROM symbol_references r JOIN files f ON f.id = r.file_id WHERE r.index_run_id = ? AND r.name IN (?)
+  SEARCH r USING INDEX idx_refs_name_binding (index_run_id=? AND name=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR DISTINCT
 
 ### registry.(*Registry).prismaModels
 SELECT s.name, lower(ta.table_name) FROM table_accesses ta JOIN symbols s ON s.file_id = ta.file_id AND s.index_run_id = ta.index_run_id AND s.kind = 'class' AND ta.start_line BETWEEN s.start_line AND s.end_line WHERE ta.index_run_id = ? AND ta.verb = ?
   SEARCH ta USING INDEX idx_access_src (index_run_id=?)
   SEARCH s USING INDEX idx_symbols_file (file_id=?)
+
+### registry.(*Registry).protoServiceHashes
+SELECT file_id, name, COALESCE(CAST(body_hash AS TEXT), '') FROM symbols WHERE index_run_id = ? AND kind = ? AND name IN (?)
+  SEARCH symbols USING INDEX idx_symbols_name (index_run_id=? AND name=?)
 
 ### registry.(*Registry).readAgentNotes
 SELECT id, symbol_key, digest, text, session, created_at, COALESCE(confirmed_at, 0) FROM agent_notes WHERE symbol_key = ? ORDER BY symbol_key, created_at, id
@@ -4906,6 +5105,11 @@ SELECT COUNT(*) FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_ru
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).symbolCandidatesWhere
+SELECT COUNT(*) FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = 'file' AND (f.path = ? OR substr(f.path, -length(?) - 1) = '/' || ?)
+  SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).symbolCandidatesWhere
 SELECT COUNT(*) FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.name = ? AND (s.fqn = ? OR substr(s.fqn, -?) = ? OR substr(s.fqn, -?) = ?)
   SEARCH s USING INDEX idx_symbols_name (index_run_id=? AND name=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
@@ -4952,6 +5156,18 @@ SELECT s.id, s.name, s.fqn, s.kind, f.path, s.start_line, s.end_line, s.confiden
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).symbolCandidatesWhere
+SELECT s.id, s.name, s.fqn, s.kind, f.path, s.start_line, s.end_line, s.confidence, s.source, s.exported, f.language, s.param_count, COALESCE((SELECT o.name FROM symbols o WHERE o.file_id = s.file_id AND o.id <> s.id AND o.kind IN ('class','interface','type_alias') AND o.start_line <= s.start_line AND o.end_line >= s.end_line AND (o.start_line < s.start_line OR o.end_line > s.end_line) ORDER BY (o.end_line - o.start_line), o.id LIMIT 1), ''), COALESCE((SELECT o.kind FROM symbols o WHERE o.file_id = s.file_id AND o.id <> s.id AND o.kind IN ('class','interface','type_alias') AND o.start_line <= s.start_line AND o.end_line >= s.end_line AND (o.start_line < s.start_line OR o.end_line > s.end_line) ORDER BY (o.end_line - o.start_line), o.id LIMIT 1), '') FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = 'file' AND (f.path = ? OR substr(f.path, -length(?) - 1) = '/' || ?) ORDER BY (CASE WHEN f.path GLOB '*_test.go' OR f.path GLOB '*_test.py' OR f.path GLOB '*_test.rb' OR f.path GLOB '*_test.rs' OR f.path GLOB '*_test.ts' OR f.path GLOB '*_test.js' OR f.path GLOB '*_spec.rb' OR f.path GLOB '*.test.ts' OR f.path GLOB '*.test.tsx' OR f.path GLOB '*.test.js' OR f.path GLOB '*.test.jsx' OR f.path GLOB '*.test.mjs' OR f.path GLOB '*.spec.ts' OR f.path GLOB '*.spec.tsx' OR f.path GLOB '*.spec.js' OR f.path GLOB '*.spec.jsx' OR f.path GLOB '*.spec.mjs' OR f.path GLOB '*Test.java' OR f.path GLOB '*Tests.java' OR f.path GLOB '*IT.java' OR f.path GLOB '*Test.kt' OR f.path GLOB '*Tests.kt' OR f.path GLOB '*Test.cs' OR f.path GLOB '*Tests.cs' OR f.path GLOB '*Test.php' OR (lower(f.path) GLOB 'test_*' AND lower(f.path) NOT GLOB '*/*') OR (lower(f.path) GLOB '*/test_*' AND lower(f.path) NOT GLOB '*/test_*/*') OR (lower(f.path) GLOB 'mock_*' AND lower(f.path) NOT GLOB '*/*') OR (lower(f.path) GLOB '*/mock_*' AND lower(f.path) NOT GLOB '*/mock_*/*') OR (lower(f.path) GLOB 'fake_*' AND lower(f.path) NOT GLOB '*/*') OR (lower(f.path) GLOB '*/fake_*' AND lower(f.path) NOT GLOB '*/fake_*/*') OR (lower(f.path) GLOB '*_mock.*' AND lower(f.path) NOT GLOB '*_mock.*/*') OR (lower(f.path) GLOB '*_mocks.*' AND lower(f.path) NOT GLOB '*_mocks.*/*') OR (lower(f.path) GLOB '*_fake.*' AND lower(f.path) NOT GLOB '*_fake.*/*') OR lower(f.path) GLOB '__tests__/*' OR lower(f.path) GLOB '*/__tests__/*' OR lower(f.path) GLOB '__test__/*' OR lower(f.path) GLOB '*/__test__/*' OR lower(f.path) GLOB 'testdata/*' OR lower(f.path) GLOB '*/testdata/*' OR lower(f.path) GLOB 'tests/*' OR lower(f.path) GLOB '*/tests/*' OR lower(f.path) GLOB 'test/*' OR lower(f.path) GLOB '*/test/*' OR lower(f.path) GLOB 'e2e/*' OR lower(f.path) GLOB '*/e2e/*' OR lower(f.path) GLOB 'integration-tests/*' OR lower(f.path) GLOB '*/integration-tests/*' OR lower(f.path) GLOB 'acceptance/*' OR lower(f.path) GLOB '*/acceptance/*' OR lower(f.path) GLOB 'benches/*' OR lower(f.path) GLOB '*/benches/*' OR lower(f.path) GLOB 'fixtures/*' OR lower(f.path) GLOB '*/fixtures/*' OR lower(f.path) GLOB 'fixture/*' OR lower(f.path) GLOB '*/fixture/*' OR lower(f.path) GLOB 'mocks/*' OR lower(f.path) GLOB '*/mocks/*' OR lower(f.path) GLOB 'mock/*' OR lower(f.path) GLOB '*/mock/*' OR lower(f.path) GLOB 'fakes/*' OR lower(f.path) GLOB '*/fakes/*' OR lower(f.path) GLOB 'stubs/*' OR lower(f.path) GLOB '*/stubs/*' OR s.fqn GLOB '*:[fF]ake[A-Z]*' OR s.fqn GLOB '*:[mM]ock[A-Z]*' OR s.fqn GLOB '*:[sS]tub[A-Z]*' THEN 1 ELSE 0 END), f.path, s.start_line, s.id LIMIT ?
+  SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH o USING INDEX idx_symbols_file (file_id=?)
+  USE TEMP B-TREE FOR ORDER BY
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH o USING INDEX idx_symbols_file (file_id=?)
+  USE TEMP B-TREE FOR ORDER BY
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).symbolCandidatesWhere
 SELECT s.id, s.name, s.fqn, s.kind, f.path, s.start_line, s.end_line, s.confidence, s.source, s.exported, f.language, s.param_count, COALESCE((SELECT o.name FROM symbols o WHERE o.file_id = s.file_id AND o.id <> s.id AND o.kind IN ('class','interface','type_alias') AND o.start_line <= s.start_line AND o.end_line >= s.end_line AND (o.start_line < s.start_line OR o.end_line > s.end_line) ORDER BY (o.end_line - o.start_line), o.id LIMIT 1), ''), COALESCE((SELECT o.kind FROM symbols o WHERE o.file_id = s.file_id AND o.id <> s.id AND o.kind IN ('class','interface','type_alias') AND o.start_line <= s.start_line AND o.end_line >= s.end_line AND (o.start_line < s.start_line OR o.end_line > s.end_line) ORDER BY (o.end_line - o.start_line), o.id LIMIT 1), '') FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.name = ? AND (s.fqn = ? OR substr(s.fqn, -?) = ? OR substr(s.fqn, -?) = ?) ORDER BY (CASE WHEN f.path GLOB '*_test.go' OR f.path GLOB '*_test.py' OR f.path GLOB '*_test.rb' OR f.path GLOB '*_test.rs' OR f.path GLOB '*_test.ts' OR f.path GLOB '*_test.js' OR f.path GLOB '*_spec.rb' OR f.path GLOB '*.test.ts' OR f.path GLOB '*.test.tsx' OR f.path GLOB '*.test.js' OR f.path GLOB '*.test.jsx' OR f.path GLOB '*.test.mjs' OR f.path GLOB '*.spec.ts' OR f.path GLOB '*.spec.tsx' OR f.path GLOB '*.spec.js' OR f.path GLOB '*.spec.jsx' OR f.path GLOB '*.spec.mjs' OR f.path GLOB '*Test.java' OR f.path GLOB '*Tests.java' OR f.path GLOB '*IT.java' OR f.path GLOB '*Test.kt' OR f.path GLOB '*Tests.kt' OR f.path GLOB '*Test.cs' OR f.path GLOB '*Tests.cs' OR f.path GLOB '*Test.php' OR (lower(f.path) GLOB 'test_*' AND lower(f.path) NOT GLOB '*/*') OR (lower(f.path) GLOB '*/test_*' AND lower(f.path) NOT GLOB '*/test_*/*') OR (lower(f.path) GLOB 'mock_*' AND lower(f.path) NOT GLOB '*/*') OR (lower(f.path) GLOB '*/mock_*' AND lower(f.path) NOT GLOB '*/mock_*/*') OR (lower(f.path) GLOB 'fake_*' AND lower(f.path) NOT GLOB '*/*') OR (lower(f.path) GLOB '*/fake_*' AND lower(f.path) NOT GLOB '*/fake_*/*') OR (lower(f.path) GLOB '*_mock.*' AND lower(f.path) NOT GLOB '*_mock.*/*') OR (lower(f.path) GLOB '*_mocks.*' AND lower(f.path) NOT GLOB '*_mocks.*/*') OR (lower(f.path) GLOB '*_fake.*' AND lower(f.path) NOT GLOB '*_fake.*/*') OR lower(f.path) GLOB '__tests__/*' OR lower(f.path) GLOB '*/__tests__/*' OR lower(f.path) GLOB '__test__/*' OR lower(f.path) GLOB '*/__test__/*' OR lower(f.path) GLOB 'testdata/*' OR lower(f.path) GLOB '*/testdata/*' OR lower(f.path) GLOB 'tests/*' OR lower(f.path) GLOB '*/tests/*' OR lower(f.path) GLOB 'test/*' OR lower(f.path) GLOB '*/test/*' OR lower(f.path) GLOB 'e2e/*' OR lower(f.path) GLOB '*/e2e/*' OR lower(f.path) GLOB 'integration-tests/*' OR lower(f.path) GLOB '*/integration-tests/*' OR lower(f.path) GLOB 'acceptance/*' OR lower(f.path) GLOB '*/acceptance/*' OR lower(f.path) GLOB 'benches/*' OR lower(f.path) GLOB '*/benches/*' OR lower(f.path) GLOB 'fixtures/*' OR lower(f.path) GLOB '*/fixtures/*' OR lower(f.path) GLOB 'fixture/*' OR lower(f.path) GLOB '*/fixture/*' OR lower(f.path) GLOB 'mocks/*' OR lower(f.path) GLOB '*/mocks/*' OR lower(f.path) GLOB 'mock/*' OR lower(f.path) GLOB '*/mock/*' OR lower(f.path) GLOB 'fakes/*' OR lower(f.path) GLOB '*/fakes/*' OR lower(f.path) GLOB 'stubs/*' OR lower(f.path) GLOB '*/stubs/*' OR s.fqn GLOB '*:[fF]ake[A-Z]*' OR s.fqn GLOB '*:[mM]ock[A-Z]*' OR s.fqn GLOB '*:[sS]tub[A-Z]*' THEN 1 ELSE 0 END), f.path, s.start_line, s.id LIMIT ?
   SEARCH s USING INDEX idx_symbols_name (index_run_id=? AND name=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
@@ -4987,10 +5203,16 @@ SELECT s.id, s.name FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.inde
   USE TEMP B-TREE FOR LAST 4 TERMS OF ORDER BY
 
 ### registry.(*Registry).tableSymbols
-SELECT s.id, s.name FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? ORDER BY f.path, s.start_line, s.id
-  SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
+SELECT s.id, s.name FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package') ORDER BY f.path, s.start_line, s.id
+  SEARCH s USING INDEX idx_symbols_rare_kinds (index_run_id=? AND kind=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).typeImplements
+SELECT r.name, tf.path FROM symbols t JOIN files tf ON tf.id = t.file_id JOIN symbol_references r ON r.file_id = t.file_id AND r.index_run_id = t.index_run_id WHERE t.index_run_id = ? AND t.name = ? AND t.kind IN (?) AND r.start_line BETWEEN t.start_line AND t.end_line AND (r.kind LIKE '%extend%' OR r.kind LIKE '%inherit%' OR r.kind LIKE '%implementation%')
+  SEARCH t USING INDEX idx_symbols_name (index_run_id=? AND name=?)
+  SEARCH tf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH r USING INDEX idx_refs_file_line (file_id=? AND start_line>? AND start_line<?)
 
 ### registry.(*Registry).unboundCallsBetween
 SELECT f.path, f.language, r.start_line, r.name, r.receiver, r.receiver_kind FROM files f CROSS JOIN symbol_references r INDEXED BY idx_refs_file_line ON r.file_id = f.id WHERE f.index_run_id = ? AND f.path = ? AND r.index_run_id = ? AND r.start_line BETWEEN ? AND ? AND r.kind LIKE 'reference.call%' AND r.resolution <> 'resolved' ORDER BY r.start_line, r.start_col, r.id LIMIT ?
@@ -5025,6 +5247,10 @@ SELECT sr.id, sr.name, sr.kind, sr.receiver, f.path, sr.start_line, sr.start_col
 ### registry.(*Registry).writeBindings
 UPDATE client_calls SET bound_symbol_id = ?, binding = ? WHERE id = ?
   SEARCH client_calls USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).writeBindings
+UPDATE config_usages SET bound_symbol_id = ?, binding = ? WHERE id = ?
+  SEARCH config_usages USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Writer).NoteParseClock
 SELECT path FROM parse_clock_stops
@@ -5138,18 +5364,16 @@ DELETE FROM symbol_coverage WHERE index_run_id = ?
   SEARCH symbol_coverage USING COVERING INDEX idx_symbol_coverage_run (index_run_id=?)
 
 ### registry.countRun
-SELECT (SELECT count(*) FROM files WHERE index_run_id = ?), (SELECT count(*) FROM symbols WHERE index_run_id = ? AND kind NOT IN ('file', 'heading')), (SELECT count(*) FROM edges_v WHERE index_run_id = ?), (SELECT count(*) FROM files WHERE index_run_id = ? AND (parse_status = 'failed' OR (parse_status = 'partial' AND (parse_error LIKE 'budget_exceeded%' OR parse_error LIKE 'stopped_early%')))), (SELECT count(*) FROM symbols WHERE index_run_id = ? AND kind = 'heading')
-  SCAN CONSTANT ROW
+SELECT (SELECT count(*) FROM files WHERE index_run_id = ?1), s.n - s.headings, (SELECT count(*) FROM edges_v WHERE index_run_id = ?1), (SELECT count(*) FROM files WHERE index_run_id = ?1 AND (parse_status = 'failed' OR (parse_status = 'partial' AND (parse_error LIKE 'budget_exceeded%' OR parse_error LIKE 'stopped_early%')))), s.headings FROM (SELECT count(*) AS n, COALESCE(sum(kind = 'heading'), 0) AS headings FROM symbols WHERE index_run_id = ?1 AND kind <> 'file') s
+  CO-ROUTINE s
+  SEARCH symbols USING COVERING INDEX idx_symbols_fold (index_run_id=?)
+  SCAN s
   SCALAR SUBQUERY 1
   SEARCH files USING COVERING INDEX idx_files_lang (index_run_id=?)
   SCALAR SUBQUERY 2
-  SEARCH symbols USING INDEX idx_symbols_fqn (index_run_id=?)
-  SCALAR SUBQUERY 3
   SEARCH e USING COVERING INDEX edges_identity (index_run_id=?)
-  SCALAR SUBQUERY 4
+  SCALAR SUBQUERY 3
   SEARCH files USING INDEX idx_files_lang (index_run_id=?)
-  SCALAR SUBQUERY 5
-  SEARCH symbols USING INDEX idx_symbols_fqn (index_run_id=?)
 
 ### registry.coveragePaths
 SELECT path, content_hash FROM files WHERE index_run_id = ?
@@ -5228,6 +5452,7 @@ DELETE FROM files_fts WHERE rowid IN ( SELECT m.fts_rowid FROM files_fts_map m J
 ### registry.deleteRunRows
 DELETE FROM index_runs WHERE id = ?
   SEARCH index_runs USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_run (index_run_id=?)
   SEARCH graph_vector_change USING PRIMARY KEY (index_run_id=?)
   SEARCH graph_change_count USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH graph_change_log USING PRIMARY KEY (index_run_id=?)
@@ -5471,10 +5696,6 @@ SELECT id, name, kind, COALESCE(doc, ''), start_line, end_line, start_col, end_c
   SCAN json_each VIRTUAL TABLE INDEX 1:
   CREATE BLOOM FILTER
 
-### registry.filePathsFrom
-SELECT id, path FROM files WHERE index_run_id = ?
-  SEARCH files USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
-
 ### registry.fileVectorCount
 SELECT count(*) FROM symbol_embeddings e JOIN symbols s ON s.id = e.symbol_id JOIN files f ON f.id = s.file_id WHERE f.index_run_id = ? AND f.path = ?
   SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=? AND path=?)
@@ -5619,6 +5840,8 @@ DELETE FROM symbols WHERE id IN (SELECT value FROM json_each(?))
   SEARCH symbols USING INTEGER PRIMARY KEY (rowid=?)
   LIST SUBQUERY 1
   SCAN json_each VIRTUAL TABLE INDEX 1:
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_guard (guard_id=?)
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_endpoint (endpoint_id=?)
   SEARCH edges USING COVERING INDEX idx_edges_dst (dst_id=?)
   SEARCH edges USING COVERING INDEX idx_edges_src (src_id=?)
   SEARCH edge_withdrawals USING INDEX idx_edge_withdrawals_dst (dst_id=?)
@@ -5910,6 +6133,15 @@ SELECT COALESCE(sf0.path,''), COALESCE(s0.fqn,''), COALESCE(CAST(s0.start_line A
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.oracleScan
+SELECT COALESCE(sf0.path,''), COALESCE(s0.fqn,''), COALESCE(CAST(s0.start_line AS TEXT),''), COALESCE(CAST(s0.start_col AS TEXT),''), COALESCE(CAST(t.ord AS TEXT),''), COALESCE(CAST(t.scope AS TEXT),''), COALESCE(CAST(t.name AS TEXT),''), COALESCE(CAST(t.written AS TEXT),''), COALESCE(CAST(t.file_path AS TEXT),''), COALESCE(CAST(t.line AS TEXT),''), COALESCE(CAST(t.confidence AS TEXT),''), COALESCE(sf8.path,''), COALESCE(s8.fqn,''), COALESCE(CAST(s8.start_line AS TEXT),''), COALESCE(CAST(s8.start_col AS TEXT),'') FROM route_guards t LEFT JOIN symbols s0 ON s0.id = t.endpoint_id LEFT JOIN files sf0 ON sf0.id = s0.file_id LEFT JOIN symbols s8 ON s8.id = t.guard_id LEFT JOIN files sf8 ON sf8.id = s8.file_id WHERE t.index_run_id = ?1 ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+  SEARCH t USING INDEX idx_route_guards_run (index_run_id=?)
+  SEARCH s0 USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  SEARCH sf0 USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  SEARCH s8 USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  SEARCH sf8 USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.oracleScan
 SELECT COALESCE(sf0.path,''), COALESCE(s0.fqn,''), COALESCE(CAST(s0.start_line AS TEXT),''), COALESCE(CAST(s0.start_col AS TEXT),''), COALESCE(sf1.path,''), COALESCE(s1.fqn,''), COALESCE(CAST(s1.start_line AS TEXT),''), COALESCE(CAST(s1.start_col AS TEXT),''), COALESCE(CAST(t.kind AS TEXT),''), COALESCE(CAST(t.confidence AS TEXT),''), COALESCE(CAST(t.evidence_file AS TEXT),''), COALESCE(CAST(t.evidence_line AS TEXT),''), COALESCE(CAST(t.evidence_col AS TEXT),''), COALESCE(CAST(t.source AS TEXT),''), COALESCE(CAST(t.detail AS TEXT),'') FROM edges_v t LEFT JOIN symbols s0 ON s0.id = t.src_id LEFT JOIN files sf0 ON sf0.id = s0.file_id LEFT JOIN symbols s1 ON s1.id = t.dst_id LEFT JOIN files sf1 ON sf1.id = s1.file_id WHERE t.index_run_id = ?1 ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
   SEARCH e USING INDEX edges_identity (index_run_id=?)
   SEARCH s0 USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
@@ -6047,6 +6279,50 @@ INSERT INTO file_symbols (file_id, index_run_id, n) SELECT file_id, index_run_id
 INSERT OR REPLACE INTO compiler_coverage (index_run_id, file_id, tool) SELECT ?, id, ? FROM files WHERE index_run_id = ? AND path = ?
   SEARCH files USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=? AND path=?)
 
+### registry.resetFilesTx
+UPDATE symbol_references SET resolution = 'pending', resolved_symbol_id = NULL, resolution_source = '', prior_resolution = '', external = 0 WHERE file_id = ? AND resolution <> 'pending' AND resolution_source <> 'compiler'
+  SEARCH symbol_references USING INDEX idx_refs_file_line (file_id=?)
+
+### registry.resetResolutions
+DELETE FROM edges WHERE id IN ( SELECT e.id FROM files f CROSS JOIN edges e INDEXED BY idx_edges_evidence ON e.evidence_file_id = f.id WHERE f.index_run_id = ? AND e.index_run_id = f.index_run_id AND e.source_id <> 1 AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('CALLS','INSTANTIATES','EXTENDS','IMPLEMENTS','REFERENCES','DOCUMENTS')) AND EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.resolved_symbol_id = e.dst_id AND sr.resolution = 'resolved' AND sr.resolution_source <> 'compiler') UNION ALL SELECT e.id FROM files f CROSS JOIN edges e INDEXED BY idx_edges_evidence_path ON e.evidence_path = f.path AND e.index_run_id = f.index_run_id WHERE f.index_run_id = ? AND e.source_id <> 1 AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('CALLS','INSTANTIATES','EXTENDS','IMPLEMENTS','REFERENCES','DOCUMENTS')) AND EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.resolved_symbol_id = e.dst_id AND sr.resolution = 'resolved' AND sr.resolution_source <> 'compiler'))
+  SEARCH edges USING INTEGER PRIMARY KEY (rowid=?)
+  LIST SUBQUERY 6
+  COMPOUND QUERY
+  LEFT-MOST SUBQUERY
+  SEARCH f USING COVERING INDEX idx_files_lang (index_run_id=?)
+  SEARCH e USING INDEX idx_edges_evidence (evidence_file_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CREATE BLOOM FILTER
+  SEARCH sr EXISTS USING INDEX idx_refs_bound_sites (resolved_symbol_id=? AND file_id=? AND start_line=?)
+  UNION ALL
+  SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
+  SEARCH e USING INDEX idx_edges_evidence_path (evidence_path=? AND index_run_id=?)
+  LIST SUBQUERY 4
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CREATE BLOOM FILTER
+  SEARCH sr EXISTS USING INDEX idx_refs_bound_sites (resolved_symbol_id=? AND file_id=? AND start_line=?)
+
+### registry.resetResolutions
+DELETE FROM edges WHERE id IN ( SELECT e.id FROM files f CROSS JOIN edges e INDEXED BY idx_edges_evidence ON e.evidence_file_id = f.id WHERE f.index_run_id = ? AND f.id IN (?) AND e.index_run_id = f.index_run_id AND e.source_id <> 1 AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('CALLS','INSTANTIATES','EXTENDS','IMPLEMENTS','REFERENCES','DOCUMENTS')) AND EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.resolved_symbol_id = e.dst_id AND sr.resolution = 'resolved' AND sr.resolution_source <> 'compiler') UNION ALL SELECT e.id FROM files f CROSS JOIN edges e INDEXED BY idx_edges_evidence_path ON e.evidence_path = f.path AND e.index_run_id = f.index_run_id WHERE f.index_run_id = ? AND f.id IN (?) AND e.source_id <> 1 AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('CALLS','INSTANTIATES','EXTENDS','IMPLEMENTS','REFERENCES','DOCUMENTS')) AND EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.resolved_symbol_id = e.dst_id AND sr.resolution = 'resolved' AND sr.resolution_source <> 'compiler'))
+  SEARCH edges USING INTEGER PRIMARY KEY (rowid=?)
+  LIST SUBQUERY 6
+  COMPOUND QUERY
+  LEFT-MOST SUBQUERY
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX idx_edges_evidence (evidence_file_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CREATE BLOOM FILTER
+  SEARCH sr EXISTS USING INDEX idx_refs_bound_sites (resolved_symbol_id=? AND file_id=? AND start_line=?)
+  UNION ALL
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX idx_edges_evidence_path (evidence_path=? AND index_run_id=?)
+  LIST SUBQUERY 4
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CREATE BLOOM FILTER
+  SEARCH sr EXISTS USING INDEX idx_refs_bound_sites (resolved_symbol_id=? AND file_id=? AND start_line=?)
+
 ### registry.restoreDisputedTx
 DELETE FROM edge_withdrawals WHERE index_run_id = ? AND reason LIKE ?
   SEARCH edge_withdrawals USING PRIMARY KEY (index_run_id=?)
@@ -6071,10 +6347,6 @@ UPDATE symbol_references SET resolution = CASE WHEN prior_resolution <> '' THEN 
   SEARCH c USING INDEX idx_edges_compiler (index_run_id=? AND evidence_file_id=? AND evidence_line=?)
 
 ### registry.rewriteStoredFileTextTx
-DELETE FROM files_fts WHERE rowid = ?
-  SCAN files_fts VIRTUAL TABLE INDEX 0:=
-
-### registry.rewriteStoredFileTextTx
 SELECT 1 FROM defs_fts LIMIT 1
   SCAN defs_fts VIRTUAL TABLE INDEX 0:
 
@@ -6087,23 +6359,13 @@ SELECT id, language FROM files WHERE index_run_id = ? AND id IN (?)
   SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.scanFileFigures.func4
-SELECT s.file_id, COUNT(*) FROM symbols s WHERE s.index_run_id = ? AND s.kind IN ('function','method','class','interface','type_alias') AND s.file_id IN (?) GROUP BY s.file_id
+SELECT s.file_id, COUNT(*) FROM symbols s INDEXED BY idx_symbols_file WHERE s.index_run_id = ? AND s.kind IN ('function','method','class','interface','type_alias') AND s.file_id IN (?) GROUP BY s.file_id
   SEARCH s USING INDEX idx_symbols_file (file_id=?)
 
 ### registry.scanFileFigures.func4
 SELECT s.file_id, COUNT(*) FROM symbols s WHERE s.index_run_id = ? AND s.kind IN ('function','method','class','interface','type_alias') GROUP BY s.file_id
   SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
   USE TEMP B-TREE FOR GROUP BY
-
-### registry.scanFileFigures.func5
-SELECT s.file_id, CASE WHEN e.kind IN ('IMPLEMENTS','EXTENDS') THEN 1 ELSE 0 END, COUNT(*) FROM edges_v e JOIN symbols s ON s.id = e.src_id WHERE e.index_run_id = ? AND e.kind NOT IN ('CONTAINS', 'DOCUMENTS') AND s.file_id IN (?) GROUP BY 1, 2
-  SEARCH e USING COVERING INDEX edges_identity (index_run_id=?)
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH s USING COVERING INDEX idx_symbols_file (file_id=? AND rowid=?)
-  USE TEMP B-TREE FOR GROUP BY
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.scanFileFigures.func5
 SELECT s.file_id, CASE WHEN e.kind IN ('IMPLEMENTS','EXTENDS') THEN 1 ELSE 0 END, COUNT(*) FROM edges_v e JOIN symbols s ON s.id = e.src_id WHERE e.index_run_id = ? AND e.kind NOT IN ('CONTAINS', 'DOCUMENTS') GROUP BY 1, 2
@@ -6115,21 +6377,34 @@ SELECT s.file_id, CASE WHEN e.kind IN ('IMPLEMENTS','EXTENDS') THEN 1 ELSE 0 END
   CORRELATED SCALAR SUBQUERY 3
   SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
 
+### registry.scanFileFigures.func5
+SELECT s.file_id, CASE WHEN e.kind IN ('IMPLEMENTS','EXTENDS') THEN 1 ELSE 0 END, COUNT(*) FROM symbols s CROSS JOIN edges_v e WHERE e.index_run_id = ? AND e.src_id = s.id AND e.kind NOT IN ('CONTAINS', 'DOCUMENTS') AND s.file_id IN (?) GROUP BY 1, 2
+  SEARCH s USING COVERING INDEX idx_symbols_file (file_id=?)
+  SEARCH e USING COVERING INDEX edges_identity (index_run_id=? AND src_id=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR GROUP BY
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.scanFileFigures.func6
+SELECT file_id, resolution, COUNT(*), SUM(resolution_source = 'compiler') FROM symbol_references INDEXED BY idx_refs_file_line WHERE index_run_id = ? AND file_id IN (?) GROUP BY file_id, resolution
+  SEARCH symbol_references USING INDEX idx_refs_file_line (file_id=?)
+  USE TEMP B-TREE FOR GROUP BY
+
 ### registry.scanFileFigures.func6
 SELECT file_id, resolution, COUNT(*), SUM(resolution_source = 'compiler') FROM symbol_references NOT INDEXED WHERE index_run_id = ? GROUP BY file_id, resolution
   SCAN symbol_references
   USE TEMP B-TREE FOR GROUP BY
 
-### registry.scanFileFigures.func6
-SELECT file_id, resolution, COUNT(*), SUM(resolution_source = 'compiler') FROM symbol_references WHERE index_run_id = ? AND file_id IN (?) GROUP BY file_id, resolution
-  SEARCH symbol_references USING INDEX idx_refs_file_line (file_id=?)
-  USE TEMP B-TREE FOR GROUP BY
-
 ### registry.storedFileTexts
-SELECT m.file_id, m.fts_rowid, f.path, gl_file_blob(fb.zstd, fb.raw_len), fb.sha256 FROM files_fts_map m JOIN files f ON f.id = m.file_id JOIN file_blobs fb ON fb.file_id = m.file_id ORDER BY m.fts_rowid
-  SCAN m
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+SELECT f.id, f.path, gl_file_blob(fb.zstd, fb.raw_len), fb.sha256 FROM files f JOIN file_blobs fb ON fb.file_id = f.id WHERE EXISTS (SELECT 1 FROM files_fts_map m WHERE m.file_id = f.id) ORDER BY (SELECT min(m.fts_rowid) FROM files_fts_map m WHERE m.file_id = f.id)
+  SCAN f USING COVERING INDEX sqlite_autoindex_files_1
   SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH m EXISTS USING COVERING INDEX idx_files_fts_map_file (file_id=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH m USING COVERING INDEX idx_files_fts_map_file (file_id=?)
+  USE TEMP B-TREE FOR ORDER BY
 
 ### registry.storedTextIsCurrent
 SELECT content_hash, EXISTS (SELECT 1 FROM files_fts_map WHERE file_id = ?1) FROM files WHERE id = ?1
@@ -6260,6 +6535,10 @@ DELETE FROM resolve_queue WHERE index_run_id = ? AND reason = ? AND path = ?
 ### registry.writeQueueTx
 SELECT path FROM resolve_queue WHERE index_run_id = ? AND reason = 'selected'
   SEARCH resolve_queue USING PRIMARY KEY (index_run_id=? AND reason=?)
+
+### store.(*DB).Close
+SELECT total_changes()
+  SCAN CONSTANT ROW
 
 ### store.(*DB).Snapshot
 SELECT 1 FROM sqlite_master LIMIT 1
