@@ -165,6 +165,68 @@ func Update(c *gin.Context) {}
 	wantGuards(t, got, "POST /api/users/login")
 }
 
+// gin-gonic realworld hello.go: `testAuth := r.Group("/api/ping")` hangs off
+// r, not off `v1 := r.Group("/api")`, so v1.Use(AuthMiddleware) does not run
+// for GET /api/ping although its path starts with /api. It was listed as two
+// high guards of that route; only gin.Default()'s Logger and Recovery run.
+// The route's func literal handler is bound, not "no handler recorded".
+func TestRouteGuardsGinGroupUseCoversOnlyGroupsDerivedFromIt(t *testing.T) {
+	got := routeGuards(t, map[string]string{
+		"go.mod": "module example.com/app\n\ngo 1.22\n",
+		"main.go": `package main
+
+import (
+	"github.com/gin-gonic/gin"
+	"example.com/app/users"
+)
+
+func main() {
+	r := gin.Default()
+	v1 := r.Group("/api")
+	v1.Use(users.AuthMiddleware(true))
+	users.Register(v1.Group("/user"))
+	admin := v1.Group("/admin")
+	admin.GET("/stats", users.Stats)
+
+	testAuth := r.Group("/api/ping")
+	testAuth.GET("/", func(c *gin.Context) {
+		c.JSON(200, gin.H{"message": "pong"})
+	})
+	r.Run()
+}
+`,
+		"users/routers.go": `package users
+
+import "github.com/gin-gonic/gin"
+
+func Register(router *gin.RouterGroup) {
+	router.PUT("", Update)
+}
+
+func AuthMiddleware(auto401 bool) gin.HandlerFunc {
+	return nil
+}
+
+func Update(c *gin.Context) {}
+func Stats(c *gin.Context)  {}
+`,
+	})
+	wantGuards(t, got, "GET /api/ping",
+		"global Logger@main.go:9 [high] -> -",
+		"global Recovery@main.go:9 [high] -> -",
+	)
+	wantGuards(t, got, "GET /api/admin/stats",
+		"global Logger@main.go:9 [high] -> -",
+		"global Recovery@main.go:9 [high] -> -",
+		"group AuthMiddleware@main.go:11 [high] -> AuthMiddleware",
+	)
+	wantGuards(t, got, "PUT /api/user",
+		"global Logger@main.go:9 [medium] -> -",
+		"global Recovery@main.go:9 [medium] -> -",
+		"group AuthMiddleware@main.go:11 [medium] -> AuthMiddleware",
+	)
+}
+
 // chi: r.Use inside a Route closure covers that closure's routes only, a
 // sub-router's own Use covers its own routes, and r.With covers one route.
 func TestRouteGuardsChiClosuresAndSubRouters(t *testing.T) {

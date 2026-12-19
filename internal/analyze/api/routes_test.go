@@ -1164,10 +1164,10 @@ func main() {
 	for _, c := range f.Funcs["main"].Calls {
 		calls[c.Qual+"."+c.Func] = c.Arg
 	}
-	if v := calls["users.RegisterRoutes"]; v != (GoRouterVar{Root: "r", Prefix: "/api/users"}) {
+	if v := calls["users.RegisterRoutes"]; v != (GoRouterVar{Root: "r", Prefix: "/api/users", Chain: "api"}) {
 		t.Errorf("users.RegisterRoutes arg = %+v", v)
 	}
-	if v := calls["orders.Register"]; v != (GoRouterVar{Root: "r", Prefix: "/api"}) {
+	if v := calls["orders.Register"]; v != (GoRouterVar{Root: "r", Prefix: "/api", Chain: "api"}) {
 		t.Errorf("orders.Register arg = %+v", v)
 	}
 	if _, ok := calls["r.Use"]; ok {
@@ -1189,7 +1189,7 @@ func RegisterRoutes(rg *gin.RouterGroup) {
 	if s := u.Routes[4]; s.Func != "RegisterRoutes" || s.Var != (GoRouterVar{Root: "rg"}) {
 		t.Errorf("site of line 4 = %+v", s)
 	}
-	if s := u.Routes[6]; s.Var != (GoRouterVar{Root: "rg", Prefix: "/admin"}) {
+	if s := u.Routes[6]; s.Var != (GoRouterVar{Root: "rg", Prefix: "/admin", Chain: "admin"}) {
 		t.Errorf("site of line 6 = %+v", s)
 	}
 

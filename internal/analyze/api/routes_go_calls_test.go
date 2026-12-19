@@ -23,7 +23,7 @@ func main() {
 			got = append(got, c.Arg)
 		}
 	}
-	if len(got) != 1 || got[0] != (GoRouterVar{Root: "r", Prefix: "/api"}) {
+	if len(got) != 1 || got[0] != (GoRouterVar{Root: "r", Prefix: "/api", Chain: "v1"}) {
 		t.Fatalf("h.Register args = %+v, want one under /api", got)
 	}
 }
