@@ -1151,6 +1151,13 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 		}
 	}
 
+	if c.spec.Name == "lua" && len(local) == 0 {
+		// `local P = test_env.P` at the top of the file, and no definition of
+		// P in it.
+		if d, ok := r.luaFieldCall(c); ok {
+			return d
+		}
+	}
 	if d, ok := r.importedBare(c, reach); ok {
 		return r.bareExtensionByName(c, d, stats)
 	}
@@ -1278,6 +1285,55 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 		return r.bareBeyondType(c, reach, stats)
 	}
 	return c.capBareExtension(r.bareByName(c, reach, stats))
+}
+
+// ruleLuaField is the reason a bare Lua call of a local taken from a required
+// module's table carries.
+const ruleLuaField = "the field of the required module the local is taken from"
+
+// luaFieldCall binds a bare Lua call of a local the file took from a required
+// module's table at its top (`local P = test_env.P`, recorded by the parser as
+// a member row of the module) to the module's definition of that field: a
+// function declared on the table (`function test_env.write_file`), or the one
+// local function of the name (`local function P`), which the module hands out
+// through its table (`test_env.P = P`). That assignment is not recorded, so a
+// local function is medium. A local of the calling file's own of the name
+// comes first. luarocks: 53 calls of P and V in its specs lost their edge to
+// spec/util/test_env.lua once a bare call stopped reaching another file's
+// local function; every one was correct.
+func (r *Resolver) luaFieldCall(c call) (decision, bool) {
+	f, ok := c.imports.luaFields[c.ref.Name]
+	if !ok {
+		return decision{}, false
+	}
+	m := r.moduleOf(c.spec, c.fr.Path, f.path)
+	if m.where == presenceExternal {
+		return externalCall, true
+	}
+	if m.contains == nil {
+		return decision{}, false
+	}
+	var onTable, local []registry.SymbolIndexEntry
+	for _, s := range c.symbols[f.field] {
+		if s.Language != "lua" || !isCallableKind(s.Kind) || !isModuleLevel(s) || !m.contains(s) {
+			continue
+		}
+		if _, isLocal := localScope(s); isLocal {
+			continue
+		}
+		if s.Private {
+			local = append(local, s)
+		} else {
+			onTable = append(onTable, s)
+		}
+	}
+	switch {
+	case len(onTable) == 1:
+		return bound(candidate{onTable[0], model.ConfidenceHigh, ruleLuaField}), true
+	case len(onTable) == 0 && len(local) == 1:
+		return bound(candidate{local[0], model.ConfidenceMedium, ruleLuaField + ", a local function the module's table holds"}), true
+	}
+	return decision{}, false
 }
 
 // shadowsLibraryMethod reports whether a name defined as a function in the

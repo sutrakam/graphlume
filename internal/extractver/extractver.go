@@ -397,9 +397,13 @@ const Shared = "15"
 //
 // swift 3: a call records the count of arguments it passes (parse/arity_langs.go),
 // read to choose among the Objective-C selectors a Swift name imports.
+//
+// lua 3: a local taken from a required module's table at the top of the file
+// (`local P = test_env.P`) is a member row of that module's import
+// (parse/lang_lua_fields.go), which a bare call of the local binds through.
 var perLanguage = map[string]int{"gomod": 1, "go": 8, "java": 5, "python": 6, "typescript": 10, "c_sharp": 8, "tsx": 9,
 	"javascript": 8, "rust": 5, "cpp": 7, "cuda": 2, "hlsl": 2, "php": 4, "scala": 4, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
-	"kotlin": 6, "c": 6, "lua": 2, "dart": 4, "elixir": 4, "haskell": 5, "objc": 8, "bash": 2, "zig": 1, "julia": 1, "swift": 3,
+	"kotlin": 6, "c": 6, "lua": 3, "dart": 4, "elixir": 4, "haskell": 5, "objc": 8, "bash": 2, "zig": 1, "julia": 1, "swift": 3,
 	"vue": 1, "svelte": 1, "astro": 1, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "matlab": 1, "ocaml": 1,
 	"powershell": 1, "perl": 2, "r": 1, "erlang": 1, "clojure": 1, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1, "markdown": 1}
 
