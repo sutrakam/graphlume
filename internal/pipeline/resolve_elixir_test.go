@@ -258,3 +258,40 @@ end
 		}
 	}
 }
+
+// TestElixirDefaultArgumentHeadTakesTheCallsItAllows: `def opt(a, b \\ 1)` is
+// opt/1 and opt/2. A call passing one or two reaches it, at high, and not the
+// opt/3 beside it; a call passing three reaches opt/3.
+func TestElixirDefaultArgumentHeadTakesTheCallsItAllows(t *testing.T) {
+	got := langEdges(t, map[string]string{
+		"lib/shop/opts.ex": `defmodule Shop.Opts do
+  def opt(a, b \\ 1), do: a + b
+  def opt(a, b, c), do: a + b + c
+
+  def one(x), do: opt(x)
+  def two(x), do: opt(x, 2)
+  def three(x), do: opt(x, 2, 3)
+end
+`,
+	})
+	want := map[string]int{"lib/shop/opts.ex:Shop.Opts.one": 2, "lib/shop/opts.ex:Shop.Opts.two": 2, "lib/shop/opts.ex:Shop.Opts.three": 3}
+	seen := map[string]bool{}
+	for _, e := range got {
+		line, ok := want[e.Src]
+		if !ok || e.Kind != model.EdgeCalls || e.Dst != "lib/shop/opts.ex:Shop.Opts.opt" {
+			continue
+		}
+		seen[e.Src] = true
+		if e.DstLine != line {
+			t.Errorf("%s calls the opt on line %d, want line %d: %+v", e.Src, e.DstLine, line, e)
+		}
+		if e.Confidence != model.ConfidenceHigh {
+			t.Errorf("%s: %s, want high: %+v", e.Src, e.Confidence, e)
+		}
+	}
+	for src := range want {
+		if !seen[src] {
+			t.Errorf("%s has no call to opt: %v", src, got)
+		}
+	}
+}

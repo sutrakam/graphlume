@@ -2118,6 +2118,13 @@ func (d arityDialect) countParams(list *ts.Node, lang *ts.Language, src []byte) 
 	if list == nil {
 		return model.ArityUnknown
 	}
+	if d.customParams != nil {
+		min, max, ok := d.customParams(list, lang, src)
+		if !ok {
+			return model.ArityUnknown
+		}
+		return model.RangeArity(min, max)
+	}
 	if d.custom != nil {
 		return d.count(list, lang, src)
 	}

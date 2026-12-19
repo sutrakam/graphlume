@@ -36,7 +36,7 @@ end
 			defs = append(defs, strconv.Itoa(s.Range.Start.Line)+" "+s.Name+"/"+arityText(s.ParamCount))
 		}
 	}
-	wantList(t, "functions", defs, []string{"3 total/1", "4 total/2", "5 none/0", "6 opt/?", "8 run/1", "18 print/1"})
+	wantList(t, "functions", defs, []string{"3 total/1", "4 total/2", "5 none/0", "6 opt/1-2", "8 run/1", "18 print/1"})
 	var refs []string
 	for _, r := range res.References {
 		if r.Name == "total" || r.Kind == "reference.use" || r.Kind == "reference.implementation" {

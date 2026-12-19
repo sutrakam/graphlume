@@ -335,9 +335,12 @@ const Shared = "15"
 // caddy 1, disassembly 1, jq 1, nim 1: these four grammars are no longer part
 // of GraphLume (internal/grammarset), so a file an earlier build recorded
 // under one of them is read again once and keeps no rows from that grammar.
+//
+// elixir 4: a clause head with a default argument records the range of counts
+// it takes (parse/lang_elixir_arity.go elixirParamRange) instead of none.
 var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 5, "python": 5, "typescript": 9, "c_sharp": 8, "tsx": 8,
 	"javascript": 6, "rust": 4, "cpp": 7, "cuda": 2, "hlsl": 2, "php": 4, "scala": 4, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
-	"kotlin": 6, "c": 6, "lua": 2, "dart": 4, "elixir": 3, "haskell": 5, "objc": 8, "bash": 2, "zig": 1, "julia": 1, "swift": 2,
+	"kotlin": 6, "c": 6, "lua": 2, "dart": 4, "elixir": 4, "haskell": 5, "objc": 8, "bash": 2, "zig": 1, "julia": 1, "swift": 2,
 	"vue": 1, "svelte": 1, "astro": 1, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "matlab": 1, "ocaml": 1,
 	"powershell": 1, "perl": 2, "r": 1, "erlang": 1, "clojure": 1,
 	"caddy": 1, "disassembly": 1, "jq": 1, "nim": 1}

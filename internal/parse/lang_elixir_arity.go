@@ -11,8 +11,8 @@ import (
 // recorded on both sides:
 //
 //   - a clause head `def f(a, b)` takes two, `def f, do: 1` none; a head with a
-//     default (`def f(a, b \\ 1)`) is callable at two arities and is not
-//     counted;
+//     default (`def f(a, b \\ 1)`) is callable at one or two, and records that
+//     range (model.RangeArity);
 //   - a call passes what it lists, a keyword list counting as one, and one more
 //     when it is the right side of a pipe (`list |> f(1)` is `f(list, 1)`);
 //   - a capture `&f/2` and `&Mod.f/2` names the arity it captures.
@@ -37,7 +37,7 @@ func init() {
 (unary_operator (binary_operator (identifier) @name (integer) @args))
 (unary_operator (binary_operator (call (dot right: (identifier) @name)) (integer) @args))
 `
-	arityDialects["elixir"] = arityDialect{custom: elixirArity}
+	arityDialects["elixir"] = arityDialect{custom: elixirArity, customParams: elixirParamRange}
 	treeTagAdders["elixir"] = elixirCaptures
 }
 
@@ -85,6 +85,27 @@ func elixirArity(n *ts.Node, lang *ts.Language, src []byte) (int, bool) {
 		}
 	}
 	return total, true
+}
+
+// elixirParamRange counts a clause head as the fewest and most arguments a
+// call passes: a parameter with a default (`b \\ 1`) counts toward the most
+// only. Elixir defines one function per arity from such a head, so `f/1` and
+// `f/2` are both this definition.
+func elixirParamRange(n *ts.Node, lang *ts.Language, src []byte) (min, max int, ok bool) {
+	if n.Type(lang) != "arguments" {
+		c, ok := elixirArity(n, lang, src)
+		return c, c, ok
+	}
+	for _, kid := range n.Children() {
+		if kid == nil || !kid.IsNamed() || kid.IsExtra() {
+			continue
+		}
+		max++
+		if !(kid.Type(lang) == "binary_operator" && operatorOf(kid, lang) == `\\`) {
+			min++
+		}
+	}
+	return min, max, true
 }
 
 // operatorOf is the operator token of a binary or unary operator node.

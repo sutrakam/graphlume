@@ -1467,6 +1467,10 @@ type arityDialect struct {
 	// for a language whose parameters and arguments sit in no list node of
 	// their own (Objective-C's selector parts). ok false is unknown.
 	custom func(n *ts.Node, lang *ts.Language, src []byte) (count int, ok bool)
+	// customParams, when set beside custom, counts a PARAMETER list as the
+	// fewest and most arguments it takes, for a custom language whose
+	// parameters can have defaults (Elixir's `b \\ 1`).
+	customParams func(n *ts.Node, lang *ts.Language, src []byte) (min, max int, ok bool)
 }
 
 // arityDialects is keyed by the same language names as the queries above. A
