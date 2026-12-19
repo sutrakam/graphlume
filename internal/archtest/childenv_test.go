@@ -39,6 +39,7 @@ var osEnvironAllow = allowList{
 	"internal/indexer.probeCommand":                          "toolchain version probes with GOTOOLCHAIN=local, GOPROXY=off and RUSTUP_AUTO_INSTALL=0; no repository content",
 	"internal/indexer.Executor.dockerJavaCommand":            "the docker CLI, which needs DOCKER_HOST, DOCKER_CONFIG and its credential helpers; the container gets only the -e values the argv lists",
 	"internal/indexer.Executor.dockerNodeCommand":            "as internal/indexer.Executor.dockerJavaCommand",
+	"internal/indexer.Executor.javaToolsFetch":               "the docker CLI fetching a JDK into GraphLume's own tools directory, in a container that mounts no repository; it needs DOCKER_HOST, DOCKER_CONFIG and its credential helpers, and the container gets only the -e values the argv lists",
 	"internal/indexer.Provisioner.credentialHelperPreflight": "a docker credential helper listing; it needs the user's keychain environment and runs no repository content",
 	"internal/indexer.Provisioner.dockerPull":                "docker pull of a pinned indexer image, which may need registry credentials; no repository content",
 	"internal/indexer.Provisioner.npmInstall":                "npm installing pinned indexer tarballs with --ignore-scripts, which may need a private registry token; no repository content",
