@@ -454,6 +454,10 @@ type typeRef struct {
 	// false when all that is known is that one type in the repository has the
 	// name.
 	strong bool
+
+	// module is true when the definition identified is a package (a module
+	// or namespace), not a class, interface or alias.
+	module bool
 }
 
 // enclosingType is the type the call is written in.
@@ -476,8 +480,17 @@ func (c call) enclosingType() (typeRef, bool) {
 // identified or not — a caller needs it to tell "defined nowhere here" from
 // "defined several times, and nothing chooses".
 func (r *Resolver) typeNamed(c call, name string) (t typeRef, found, known bool) {
+	return r.typeNamedOf(c, name, false)
+}
+
+// typeNamedOf is typeNamed; with noModules a package of the name is not a
+// candidate, so a module neither identifies the name nor makes it ambiguous.
+func (r *Resolver) typeNamedOf(c call, name string, noModules bool) (t typeRef, found, known bool) {
 	var types []registry.SymbolIndexEntry
 	for _, s := range c.symbols[name] {
+		if noModules && s.Kind == string(model.KindPackage) {
+			continue
+		}
 		if isTypeKind(s.Kind) && c.spec.canBind(s, model.EdgeReferences) && (c.spec.Name != "kotlin" || !kotlinSetUnreachable(c.fr.Path, s)) {
 			types = append(types, s)
 		}
@@ -507,7 +520,8 @@ func (r *Resolver) typeNamed(c call, name string) (t typeRef, found, known bool)
 			}
 		}
 		qual, _ := strings.CutPrefix(first.FQN, first.FilePath+":")
-		return typeRef{name: name, fileID: first.FileID, filePath: first.FilePath, qual: qual, strong: strong}, true
+		return typeRef{name: name, fileID: first.FileID, filePath: first.FilePath, qual: qual, strong: strong,
+			module: first.Kind == string(model.KindPackage)}, true
 	}
 
 	var local, sameDir []registry.SymbolIndexEntry
@@ -2367,7 +2381,9 @@ func (r *Resolver) callOnTypeOrValue(c call, name string, stats *Stats) decision
 	if d, ok := r.callInObject(c, []string{name}); ok {
 		return d
 	}
-	t, found, known := r.typeNamed(c, name)
+	// A Rust module is reached with `::`, never with `.`: `stats.add_matches()`
+	// is a call on the value stats, whatever `mod stats;` the crate declares.
+	t, found, known := r.typeNamedOf(c, name, c.spec.Name == "rust" && c.ref.ReceiverKind == model.ReceiverName)
 	if c.spec.Name == "c_sharp" && c.ref.ReceiverKind == model.ReceiverName {
 		// `Policy.Handle()` and `Policy<int>.Handle()` (csharp_partial.go).
 		c.cands = c.withoutTwinMembers(name)
@@ -2636,7 +2652,23 @@ func (r *Resolver) callScoped(c call, stats *Stats) decision {
 	}
 
 	// A type: `Status::OK()`, `SearcherBuilder::new()`, `Rack::Mutex.new`.
-	if t, found, known := r.typeNamed(c, last); found || known {
+	t, found, known := r.typeNamed(c, last)
+	if c.spec.Name == "rust" && (t.module || (known && !found)) {
+		// A Rust module the crate declares: an inline `mod name { ... }`
+		// holds its functions, and binds them here. A `mod name;` has its
+		// body in name.rs or name/mod.rs, which the file rule below reads, so
+		// the declaration neither answers the call nor makes the name
+		// ambiguous. ripgrep: `version::generate_digits()` and
+		// `crate::messages::set_messages()` went unbound once `mod version;`
+		// and `mod messages;` were definitions.
+		if found {
+			if d, ok := c.bindMember(t, ruleNamedType); ok && d.verdict == verdictBound {
+				return d
+			}
+		}
+		t, found, known = r.typeNamedOf(c, last, true)
+	}
+	if found || known {
 		if !found {
 			return ambiguousCall
 		}
