@@ -146,3 +146,54 @@ func TestTheGuardIsQuietAfterItResetsALargeLog(t *testing.T) {
 		t.Errorf("the guard ran %d checkpoints during 50 small writes after the log was reset", n)
 	}
 }
+
+// The backstop is the ceiling for when the guard is backing off, so the
+// guard's hold-off must not silence it. When the two shared one hold-off,
+// a guard RESTART that four short readers defeated let every commit append
+// for the whole backoff, and the soak's log peaked at 108-143 MB.
+func TestTheBackstopResetsTheLogWhileTheGuardHoldsOff(t *testing.T) {
+	if testing.Short() {
+		t.Skip("writes past the 64 MiB limit")
+	}
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "held.db")
+	db, err := Open(ctx, Options{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	db.guard.stop()
+	if _, err := db.ExecWrite(ctx, `CREATE TABLE t(id INTEGER PRIMARY KEY, b BLOB)`); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginWrite(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob := strings.Repeat("x", 1<<20)
+	for i := 0; i < walWriterLimitBytes/(1<<20)+4; i++ {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO t(b) VALUES (?)`, blob); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(path + "-wal"); err != nil || fi.Size() < walWriterLimitBytes {
+		t.Fatalf("setup: the log did not pass the writer's limit (%v)", err)
+	}
+	db.guard.note(false) // the guard's last RESTART was defeated
+	tx, err = db.BeginWrite(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO t(b) VALUES (zeroblob(10))`); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(path + "-wal"); err != nil || fi.Size() >= walWriterLimitBytes {
+		t.Fatalf("-wal is %d bytes after a write past the limit while the guard held off (%v)", fi.Size(), err)
+	}
+}

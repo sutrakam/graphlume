@@ -84,27 +84,58 @@ type walGuard struct {
 	// TRUNCATE (short busy wait) is not turned away by the guard's own RESTART.
 	mu sync.Mutex
 	// defeats counts the checkpoints in a row that readers defeated, the
-	// guard's and BeginWrite's backstop's alike, and holdUntil (Unix
-	// nanoseconds) is when either may try again: a checkpoint holds the
-	// write lock for walGuardBusy while it waits, whoever runs it.
-	defeats   atomic.Int64
-	holdUntil atomic.Int64
+	// guard's and BeginWrite's backstop's alike, and sets how long the next
+	// waits (walGuardPause): a checkpoint holds the write lock for
+	// walGuardBusy while it waits, whoever runs it. guardUntil and
+	// backstopUntil (Unix nanoseconds) are when each may try again. A
+	// backstop defeat holds both off; a guard defeat holds off only the
+	// guard. The backstop is the hard ceiling for when the guard is backing
+	// off: with the guard's hold-off silencing it too, four short readers
+	// that defeated one guard RESTART let every commit append for up to
+	// walGuardMaxBackoff (the soak's log peaked at 108-143 MB, over its
+	// 68 MiB bound). Short readers rarely defeat the backstop's own
+	// two-second wait; a reader that holds its snapshot does, and then the
+	// backstop holds off on the shared count.
+	defeats       atomic.Int64
+	guardUntil    atomic.Int64
+	backstopUntil atomic.Int64
 	// checkpoints counts the checkpoints the guard and the backstop ran.
 	checkpoints atomic.Int64
 }
 
-// note records how a checkpoint ended: a defeat holds the next one off for
-// walGuardPause, a success clears that.
+// note records how one of the guard's checkpoints ended: a defeat holds the
+// guard's next one off for walGuardPause; a success, the log reset, clears
+// every hold-off.
 func (g *walGuard) note(ok bool) {
 	if ok {
 		g.defeats.Store(0)
-		g.holdUntil.Store(0)
+		g.guardUntil.Store(0)
+		g.backstopUntil.Store(0)
 		return
 	}
-	g.holdUntil.Store(time.Now().Add(walGuardPause(int(g.defeats.Add(1)))).UnixNano())
+	g.guardUntil.Store(g.pauseEnd())
 }
 
-func (g *walGuard) heldOff() bool { return time.Now().UnixNano() < g.holdUntil.Load() }
+// noteBackstop is note for the backstop's checkpoint: a defeat holds both off.
+func (g *walGuard) noteBackstop(ok bool) {
+	if !ok {
+		end := g.pauseEnd()
+		g.backstopUntil.Store(end)
+		g.guardUntil.Store(end)
+		return
+	}
+	g.note(true)
+}
+
+func (g *walGuard) pauseEnd() int64 {
+	return time.Now().Add(walGuardPause(int(g.defeats.Add(1)))).UnixNano()
+}
+
+func (g *walGuard) heldOff() bool { return time.Now().UnixNano() < g.guardUntil.Load() }
+
+func (g *walGuard) backstopHeldOff() bool {
+	return time.Now().UnixNano() < g.backstopUntil.Load()
+}
 
 // startWALGuard sets d.guard and then starts it. The guard's goroutine reads
 // d.guard (checkpointWAL serialises on it), so the field is written before the
@@ -191,7 +222,7 @@ func (g *walGuard) restart() bool {
 //
 // That wait is walGuardBusy, and a reader that holds its snapshot (a long
 // query, an open cursor) defeats every RESTART for as long as it lives, so
-// after a defeat the backstop holds off as the guard does (walGuardPause):
+// after a defeat of its own the backstop holds off (walGuardPause):
 // without that, every write past the limit waited two seconds for a
 // checkpoint that could not succeed (30 writes, 61 s).
 func (g *walGuard) beforeWrite() {
@@ -201,14 +232,14 @@ func (g *walGuard) beforeWrite() {
 	if fi, err := os.Stat(g.db.path + "-wal"); err != nil || fi.Size() < walWriterLimitBytes {
 		return
 	}
-	if g.heldOff() || !g.mu.TryLock() {
+	if g.backstopHeldOff() || !g.mu.TryLock() {
 		return
 	}
 	defer g.mu.Unlock()
-	if g.heldOff() {
+	if g.backstopHeldOff() {
 		return
 	}
-	g.note(g.restartLocked())
+	g.noteBackstop(g.restartLocked())
 }
 
 // restartLocked checkpoints the whole log and truncates the file.
