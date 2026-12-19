@@ -155,11 +155,12 @@ var usageCases = []struct {
 		[]wantUsage{{"DATABASE_URL", 3, "env", false}}},
 
 	// ---- Go
+	// A flag.T("name") call declares the key (CodeDeclarations); the read is
+	// where the value is used: *addr, a use of the BoolVar target.
 	{"go flags", "cmd/main.go",
-		"var addr = flag.String(\"listen-addr\", \":8080\", \"\")\nfunc init() {\n\tflag.StringVar(&dsn, \"dsn\", \"\", \"\")\n\tflag.BoolVar(&v, \"verbose\", false, \"\")\n\tn := flag.Int(\"workers\", 4, \"\")\n\tp := pflag.StringP(\"port\", \"p\", \"\", \"\")\n\td := flag.Duration(\"timeout\", 0, \"\")\n\tviper.BindEnv(\"db.host\")\n}",
-		[]wantUsage{{"listen-addr", 1, "flag", false}, {"dsn", 3, "flag", false}, {"verbose", 4, "flag", false},
-			{"workers", 5, "flag", false}, {"port", 6, "flag", false}, {"timeout", 7, "flag", false},
-			{"db.host", 8, "viper", false}}},
+		"var addr = flag.String(\"listen-addr\", \":8080\", \"\")\nfunc init() {\n\tflag.StringVar(&dsn, \"dsn\", \"\", \"\")\n\tflag.BoolVar(&v, \"verbose\", false, \"\")\n\tn := flag.Int(\"workers\", 4, \"\")\n\tp := pflag.StringP(\"port\", \"p\", \"\", \"\")\n\td := flag.Duration(\"timeout\", 0, \"\")\n\tviper.BindEnv(\"db.host\")\n}\nfunc main() {\n\tflag.Parse()\n\tif *n > 0 && v {\n\t\tserve(*addr, dsn) // not *p\n\t}\n}",
+		[]wantUsage{{"db.host", 8, "viper", false}, {"listen-addr", 13, "flag", false}, {"dsn", 13, "flag", false},
+			{"verbose", 12, "flag", false}, {"workers", 12, "flag", false}}},
 	{"go env tags", "internal/config/config.go",
 		"type Config struct {\n\tPort string `env:\"PORT,required\"`\n\tDSN  string `envconfig:\"DATABASE_DSN\" json:\"dsn\"`\n\tName string `mapstructure:\"name\"`\n}",
 		[]wantUsage{{"PORT", 2, "env-tag", false}, {"DATABASE_DSN", 3, "env-tag", false}}},
@@ -303,5 +304,29 @@ func TestUsagesAreLinearOnLongLines(t *testing.T) {
 	long := strings.Repeat(`get("A", os.Getenv(k), ${x `, 40000)
 	for _, path := range []string{"a.go", "a.py", "a.ts", "a.cs", "a.rb", "a.rs", "a.php", "a.ex", "a.kt", "a.yml"} {
 		_ = Usages(path, []byte("func get(k string) string { return os.Getenv(k) }\n"+long))
+	}
+}
+
+// A Go flag is declared where flag.Bool("routes", ...) defines it, and read
+// where its value is used (`if *routes {`), not on the defining line (chi's
+// _examples/rest cited the declaration as the read and the key as declared
+// nowhere).
+func TestGoFlagDeclaredAtDefinitionReadAtUse(t *testing.T) {
+	src := "package main\n\nvar routes = flag.Bool(\"routes\", false, \"Generate router documentation\")\n\n// flag.Bool(\"commented\", false, \"\")\nfunc main() {\n\tflag.Parse()\n\tr := chi.NewRouter()\n\tif *routes {\n\t\tfmt.Println(r)\n\t}\n}\n"
+	got := CodeDeclarations("_examples/rest/main.go", []byte(src))
+	if len(got) != 1 || got[0] != (Key{Name: "routes", Line: 3}) {
+		t.Errorf("declarations = %+v, want routes at line 3 only", got)
+	}
+	uses := Usages("_examples/rest/main.go", []byte(src))
+	if len(uses) != 1 || uses[0].Name != "routes" || uses[0].Line != 9 || uses[0].Mechanism != "flag" {
+		t.Errorf("reads = %+v, want routes read at line 9 only", uses)
+	}
+	// A flag whose value nothing uses is declared and read nowhere.
+	unused := "package main\n\nvar routes = flag.Bool(\"routes\", false, \"\")\n\nfunc main() { flag.Parse() }\n"
+	if uses := Usages("main.go", []byte(unused)); len(uses) != 0 {
+		t.Errorf("an unused flag was reported read: %+v", uses)
+	}
+	if k := CodeDeclarations("main.py", []byte(src)); k != nil {
+		t.Errorf("a Python file declared Go flags: %+v", k)
 	}
 }

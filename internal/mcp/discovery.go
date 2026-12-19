@@ -649,6 +649,9 @@ func (s *Server) listConfigKeys(ctx context.Context, req *sdk.CallToolRequest, a
 			why = fmt.Sprintf("%s: declared in %s:%d, read by no code this scan recognises", st, k.FilePath, k.Line)
 		default:
 			why = fmt.Sprintf("%s: %d read(s); declared in %s:%d", st, k.Readers, k.FilePath, k.Line)
+			if k.ReadPath != "" {
+				why = fmt.Sprintf("%s: %d read(s), first at %s:%d; declared in %s:%d", st, k.Readers, k.ReadPath, k.ReadLine, k.FilePath, k.Line)
+			}
 			if k.ReadBy != "" && k.Readers == 0 {
 				why = fmt.Sprintf("%s: declared in %s:%d, read by %s rather than by code", st, k.FilePath, k.Line, k.ReadBy)
 			}

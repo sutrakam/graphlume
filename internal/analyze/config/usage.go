@@ -132,10 +132,8 @@ var usagePatterns = []usagePattern{
 	// ---- Go
 	{mechanism: "env", langs: lGo, hint: "os.", re: rx(`os\.(?:Getenv|LookupEnv)\(\s*"([^"]+)"`)},
 	{mechanism: "viper", langs: lGo, hint: "viper.", re: rx(`viper\.\w+\(\s*"([^"]+)"`)},
-	{mechanism: "flag", langs: lGo, hint: "flag.",
-		re: rx(`\bp?flag\.(?:String|Bool|Int|Int64|Uint|Uint64|Float64|Duration)P?\(\s*"([^"]+)"`)},
-	{mechanism: "flag", langs: lGo, hint: "flag.",
-		re: rx(`\bp?flag\.\w+VarP?\(\s*[^,"]+,\s*"([^"]+)"`)},
+	// A flag is declared by flag.Bool("name", ...) and read where the value
+	// it returns is used: goFlagUsages, and CodeDeclarations for the key.
 	{mechanism: "env-tag", langs: lGo, hint: `:"`, re: rx(`\b(?:env|envconfig):"([^",]+)`)},
 
 	// ---- Java / Kotlin / Spring. `\\?` is Kotlin's escaped `\${`.
@@ -426,6 +424,8 @@ func Usages(path string, src []byte) []Usage {
 	}
 
 	switch {
+	case l&lGo != 0:
+		goFlagUsages(scan, lines, text)
 	case l&lRust != 0:
 		rustUsages(scan, lines, text)
 	case l&lPython != 0:
@@ -997,7 +997,13 @@ var pySettingDecl = rx(`^\s*([A-Z][A-Z0-9_]+)\s*(?::[^=]+)?=(?:[^=]|$)`)
 // `app.config["NAME"]` read. As everywhere in this package, the name is taken
 // and the text after the `=` is never looked at.
 func CodeDeclarations(path string, src []byte) []Key {
-	if len(src) == 0 || len(src) > maxConfigBytes || !strings.HasSuffix(path, ".py") {
+	if len(src) == 0 || len(src) > maxConfigBytes {
+		return nil
+	}
+	if strings.HasSuffix(path, ".go") {
+		return goFlagDeclarations(string(src))
+	}
+	if !strings.HasSuffix(path, ".py") {
 		return nil
 	}
 	base := path[strings.LastIndex(path, "/")+1:]
@@ -1019,4 +1025,85 @@ func CodeDeclarations(path string, src []byte) []Key {
 		out = append(out, Key{Name: name, Line: i + 1, Secret: IsSecretName(name)})
 	}
 	return out
+}
+
+// ---------------------------------------------------------------- Go flags
+
+var (
+	// goFlagValue is `routes := flag.Bool("routes", ...)` or, in a var block,
+	// `routes = flag.Bool(...)`: the flag's value is *routes.
+	goFlagValue = rx(`^\s*(?:var\s+)?(\w+)\s*(?::=|=)\s*p?flag\.(?:String|Bool|Int|Int64|Uint|Uint64|Float64|Duration)P?\(\s*"([^"]+)"`)
+	// goFlagDecl is any flag.T("name", ...) call, assigned or not.
+	goFlagDecl = rx(`\bp?flag\.(?:String|Bool|Int|Int64|Uint|Uint64|Float64|Duration)P?\(\s*"([^"]+)"`)
+	// goFlagVar is flag.TVar(&target, "name", ...): the value is target.
+	goFlagVar = rx(`\bp?flag\.\w+VarP?\(\s*&?\s*([\w.]+)\s*,\s*"([^"]+)"`)
+)
+
+// goFlagDeclarations lists the flags a Go file defines: flag.Bool("routes",
+// ...) declares the key routes, with its default, where it is written.
+func goFlagDeclarations(text string) []Key {
+	if !strings.Contains(text, "flag.") {
+		return nil
+	}
+	var out []Key
+	seen := map[string]bool{}
+	for i, line := range strings.Split(text, "\n") {
+		line = stripComment(line, lGo)
+		if !strings.Contains(line, "flag.") {
+			continue
+		}
+		var names []string
+		for _, m := range goFlagDecl.FindAllStringSubmatch(line, -1) {
+			names = append(names, m[1])
+		}
+		for _, m := range goFlagVar.FindAllStringSubmatch(line, -1) {
+			names = append(names, m[2])
+		}
+		for _, n := range names {
+			name, ok := cleanKey(n)
+			if !ok || seen[name] || len(out) >= maxKeys || !plausibleUsageKey(name, false) {
+				continue
+			}
+			seen[name] = true
+			out = append(out, Key{Name: name, Line: i + 1, Secret: IsSecretName(name)})
+		}
+	}
+	return out
+}
+
+// goFlagUsages records where a flag's value is read: `if *routes {` for a
+// flag whose pointer a variable holds, a use of the target of
+// flag.BoolVar(&verbose, ...). The flag.Bool line itself declares the key; it
+// reads nothing. One file at a time, as everywhere in this package.
+func goFlagUsages(scan *usageScan, lines []string, text string) {
+	if !strings.Contains(text, "flag.") {
+		return
+	}
+	type target struct {
+		key  string
+		re   *regexp.Regexp
+		decl int
+	}
+	var targets []target
+	for i, line := range lines {
+		if !strings.Contains(line, "flag.") {
+			continue
+		}
+		if m := goFlagValue.FindStringSubmatch(line); m != nil && m[1] != "_" {
+			targets = append(targets, target{key: m[2], re: rx(`\*\s*` + regexp.QuoteMeta(m[1]) + `\b`), decl: i})
+		}
+		for _, m := range goFlagVar.FindAllStringSubmatch(line, -1) {
+			targets = append(targets, target{key: m[2], re: rx(`(?:^|[^\w.&])` + regexp.QuoteMeta(m[1]) + `\b`), decl: i})
+		}
+	}
+	for _, t := range targets {
+		for i, line := range lines {
+			if i == t.decl || strings.Contains(line, "flag.") && strings.Contains(line, `"`+t.key+`"`) {
+				continue
+			}
+			if t.re.MatchString(line) {
+				scan.add(t.key, i+1, "flag", false, false)
+			}
+		}
+	}
 }

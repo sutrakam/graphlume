@@ -378,6 +378,9 @@ const Shared = "15"
 //
 // go 8: a route no longer carries the r.Use middleware of every router of
 // its file; the route guard pass reads which routes a Use covers.
+// go 9: flag.Bool("name", ...) declares the configuration key name, and the
+// key is read where the flag's value is used, not on the defining line
+// (analyze/config/usage.go).
 //
 // typescript 10, tsx 9, javascript 8: an entry of a GraphQL resolver map is
 // a method of its type (Launch.isBooked), the handler of a root field's
@@ -397,7 +400,7 @@ const Shared = "15"
 //
 // swift 3: a call records the count of arguments it passes (parse/arity_langs.go),
 // read to choose among the Objective-C selectors a Swift name imports.
-var perLanguage = map[string]int{"gomod": 1, "go": 8, "java": 5, "python": 6, "typescript": 10, "c_sharp": 8, "tsx": 9,
+var perLanguage = map[string]int{"gomod": 1, "go": 9, "java": 5, "python": 6, "typescript": 10, "c_sharp": 8, "tsx": 9,
 	"javascript": 8, "rust": 5, "cpp": 7, "cuda": 2, "hlsl": 2, "php": 4, "scala": 4, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
 	"kotlin": 6, "c": 6, "lua": 2, "dart": 4, "elixir": 4, "haskell": 5, "objc": 8, "bash": 2, "zig": 1, "julia": 1, "swift": 3,
 	"vue": 1, "svelte": 1, "astro": 1, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "matlab": 1, "ocaml": 1,

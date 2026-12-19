@@ -233,11 +233,22 @@ type ConfigKeyUsage struct {
 	// an ordinary key. A key with a ReadBy must never be reported as "declared
 	// and never read": no source line will ever read it, by design.
 	ReadBy string `json:"read_by,omitempty"`
+	// ReadPath and ReadLine are the first code site that reads the key, in
+	// path and line order; empty when nothing reads it.
+	ReadPath string `json:"read_path,omitempty"`
+	ReadLine int    `json:"read_line,omitempty"`
 	// Declarations is every place the key is declared, first in repository
 	// order (FilePath and Line repeat the first). One name declared in a .env,
 	// a Deployment and a compose file is one key with three declarations, and
 	// a read bound to any of them is a read of this key.
 	Declarations []ConfigSite `json:"declarations,omitempty"`
+}
+
+// firstRead keeps the earlier of the key's first read site and path:line.
+func (u *ConfigKeyUsage) firstRead(path string, line int) {
+	if u.ReadPath == "" || path < u.ReadPath || path == u.ReadPath && line < u.ReadLine {
+		u.ReadPath, u.ReadLine = path, line
+	}
 }
 
 // ConfigSite is one place a configuration key is declared.
@@ -350,9 +361,11 @@ func (r *Registry) ConfigReport(ctx context.Context, runID int64) ([]ConfigKeyUs
 		if err := useRows.Scan(&key, &count, &boundID, &first); err != nil {
 			return nil, err
 		}
+		path, line := splitSite(first)
 		if boundID > 0 {
 			if u, ok := byID[boundID]; ok {
 				u.Readers += count
+				u.firstRead(path, line)
 				continue
 			}
 		}
@@ -361,12 +374,12 @@ func (r *Registry) ConfigReport(ctx context.Context, runID int64) ([]ConfigKeyUs
 		// finding that catches a deployment about to fail at start-up.
 		if existing, ok := out[key]; ok {
 			existing.Readers += count
+			existing.firstRead(path, line)
 			continue
 		}
-		path, line := splitSite(first)
 		out[key] = &ConfigKeyUsage{
 			Name: key, FilePath: path, Line: line, Readers: count,
-			Secret: isSecret(key), Declared: false,
+			Secret: isSecret(key), Declared: false, ReadPath: path, ReadLine: line,
 		}
 	}
 	if err := useRows.Err(); err != nil {
