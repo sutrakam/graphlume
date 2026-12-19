@@ -1301,8 +1301,11 @@ func setup(r *gin.Engine) {
 	if len(goRoutes) != 1 {
 		t.Fatalf("go: got %d routes, want 1", len(goRoutes))
 	}
-	if len(goRoutes[0].Middlewares) != 2 || goRoutes[0].Middlewares[0] != "AuthMiddleware" || goRoutes[0].Middlewares[1] != "LoggerMiddleware" {
-		t.Errorf("go middlewares = %v, want [AuthMiddleware, LoggerMiddleware]", goRoutes[0].Middlewares)
+	// r.Use is not the route's own: which routes it covers depends on the
+	// router scope and the order, which the route guard pass reads
+	// (pipeline.LinkRouteGuards). The route carries only r.With(mw).
+	if len(goRoutes[0].Middlewares) != 0 {
+		t.Errorf("go middlewares = %v, want none from r.Use", goRoutes[0].Middlewares)
 	}
 
 	pySrc := `from fastapi import FastAPI, Depends
