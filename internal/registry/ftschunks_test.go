@@ -171,3 +171,77 @@ func TestALongFileIsSeveralRowsAndOneAnswer(t *testing.T) {
 		t.Errorf("%d files_fts rows map to no file after the rewrite", orphans)
 	}
 }
+
+// The text readers the route passes use (PHP mounts, ASP.NET conventions, the
+// route guard pass) return a long file once, though several of its files_fts
+// rows match, and the PHP mount finder judges its words across pieces.
+func TestRouteTextReadersAnswerALongFileOnce(t *testing.T) {
+	ctx := context.Background()
+	r, _ := newTestRegistry(t)
+	run, err := r.BeginRun(ctx, "fast", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := r.NewWriter(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := func(first, last, line string) string {
+		var b strings.Builder
+		b.WriteString(first + "\n")
+		for i := 0; b.Len() < 2*FTSChunkBytes+100; i++ {
+			fmt.Fprintf(&b, line+"\n", i)
+		}
+		b.WriteString(last + "\n")
+		return b.String()
+	}
+	files := map[string]string{
+		"routes/web.php":  long("$r->resource('a');", "$r->group(['prefix' => 'x']);", "// withRouting %d"),
+		"src/Startup.cs":  long("// conventions", "// conventions", "// conventions %d"),
+		"app/settings.py": long("MIDDLEWARE = []", "MIDDLEWARE += []", "# MIDDLEWARE %d"),
+	}
+	for path, text := range files {
+		id, err := w.AddFile(ctx, &model.File{Path: path, Language: "text", ContentHash: path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := w.IndexFileText(ctx, id, path, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.CommitRun(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	once := func(name string, got []FileText, err error, want string) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(got) != 1 || got[0].Path != want || got[0].Content != files[want] {
+			paths := make([]string, len(got))
+			for i, f := range got {
+				paths[i] = f.Path
+			}
+			t.Errorf("%s: %v, want %s once with its whole text", name, paths, want)
+		}
+	}
+	php, err := r.PHPMountFiles(ctx, run.ID)
+	once("PHPMountFiles", php, err, "routes/web.php")
+	cs, err := r.CSharpFilesMatching(ctx, run.ID, `content : "conventions"`)
+	once("CSharpFilesMatching", cs, err, "src/Startup.cs")
+	py, err := r.FilesMatchingSuffix(ctx, run.ID, `content : "MIDDLEWARE"`, []string{".py"})
+	once("FilesMatchingSuffix", py, err, "app/settings.py")
+
+	// resource and prefix sit only in the first and the last piece of the
+	// PHP file, withRouting in every piece: the file is found by the pair too.
+	only, err := r.chunkedFilesHolding(ctx, run.ID, [][]string{{"resource", "prefix"}})
+	if err != nil || len(only) != 1 {
+		t.Errorf("the pair across pieces: %v %v, want the PHP file", only, err)
+	}
+}

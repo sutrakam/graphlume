@@ -570,15 +570,14 @@ func (r *Registry) CSharpEndpoints(ctx context.Context, runID int64) ([]Endpoint
 }
 
 // CSharpFilesMatching returns the run's C# files whose text matches an FTS
-// query, with their content, sorted by path.
+// query, with their content, sorted by path, each once however many of its
+// files_fts rows match.
 func (r *Registry) CSharpFilesMatching(ctx context.Context, runID int64, query string) ([]FileText, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len)
-		  FROM files_fts
-		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  JOIN file_blobs fb ON fb.file_id = m.file_id
-		  JOIN files f         ON f.id = m.file_id
-		 WHERE files_fts MATCH ?
+		  FROM files f
+		  JOIN file_blobs fb ON fb.file_id = f.id
+		 WHERE f.id IN (`+ftsMatchedFiles+`)
 		   AND f.index_run_id = ?
 		   AND f.path LIKE '%.cs'
 		 ORDER BY f.path`, query, runID)

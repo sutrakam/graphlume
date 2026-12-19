@@ -68,7 +68,9 @@ func (r *Registry) DefinitionsNamed(ctx context.Context, runID int64, names []st
 
 // FilesMatchingSuffix returns the indexed files the full-text query matches
 // whose path ends with one of suffixes (".py", "/settings.py"), with their
-// text. The cost follows the number of matching files.
+// text. The cost follows the number of matching files. A long file stored as
+// several files_fts rows (FTSChunkBytes) is returned once when any of its rows
+// matches; a query whose words must all match is judged one row at a time.
 func (r *Registry) FilesMatchingSuffix(ctx context.Context, runID int64, query string, suffixes []string) ([]FileText, error) {
 	if len(suffixes) == 0 {
 		return nil, nil
@@ -81,11 +83,9 @@ func (r *Registry) FilesMatchingSuffix(ctx context.Context, runID int64, query s
 	}
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len)
-		  FROM files_fts
-		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  JOIN file_blobs fb ON fb.file_id = m.file_id
-		  JOIN files f         ON f.id = m.file_id
-		 WHERE files_fts MATCH ?
+		  FROM files f
+		  JOIN file_blobs fb ON fb.file_id = f.id
+		 WHERE f.id IN (`+ftsMatchedFiles+`)
 		   AND f.index_run_id = ?
 		   AND (`+strings.Join(conds, " OR ")+`)
 		 ORDER BY f.path`, args...)
