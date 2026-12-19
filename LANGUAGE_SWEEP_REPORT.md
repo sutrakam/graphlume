@@ -1,7 +1,10 @@
 # Language sweep: tree-sitter index and compiler path on public projects
 
-Group 1 of the sweep: Go, TypeScript, JavaScript, Python, Java, Kotlin. The
-other groups' tables are merged in separately.
+Sections 1 to 8: group 1 of the sweep (Go, TypeScript, JavaScript, Python,
+Java, Kotlin) at `d2f9720c`. Section 9: groups 2 and 3 (Rust, C, C++, C#,
+Swift, Scala, Objective-C, Zig; Ruby, PHP, Dart, Elixir, Lua, Bash, Haskell,
+OCaml, R, Perl, Julia) at the same commit. Section 10: all 26 repositories
+re-run on the final merged binary (`7cd69aa0`), before against after.
 
 Every figure below is marked **[MEASURED LOCALLY]** by this statement: each
 one was read from a run made on the machine described in section 1, with the
@@ -546,3 +549,555 @@ python3 scripts/bench-competitive/langsweep.py table --group g1
 Data: `$LANGSWEEP_ROOT/results-g1/` (`<repo>.json`, `<repo>.log`,
 `<repo>.resolve.json`, `<repo>.sample.txt`), working copies with their
 indexes under `$LANGSWEEP_ROOT/work/g1/<repo>-{ts,cc,cbm}`.
+
+## 9. Groups 2 and 3 at `d2f9720c` [MEASURED LOCALLY]
+
+Folded in from the two group notes (`/tmp/graphlume-competitive-bench/langsweep/notes-g2.md`, `notes-g3.md`).
+Both groups ran before `langsweep.py` existed, with their own runners (`g2/run.py`, `g3_runner.py`) and the same
+binary, seed (20261218), caps and isolation. Their C step uses a narrower definition than section 2 (truth = `exact`
+edges only); section 10 recomputes both groups with `langsweep.py`'s definition, before and after.
+
+### 9.1 Group 2: Rust, C, C++, C#, Swift, Scala, Objective-C, Zig
+
+REPOS (git clone --depth 1 https://github.com/<repo>)
+
+| lang | repo | sha | tracked files | lang files | lang lines (non-blank) | tier |
+|---|---|---|---|---|---|---|
+| rust | BurntSushi/ripgrep | 3e85c6c148fd | 231 | 105 | 58530 (52966) | typed |
+| c | redis/redis | 41eb2cb372fb | 1963 | 848 | 433598 (384295) | resolved |
+| cpp | fmtlib/fmt | 1c82ecb4c2d6 | 148 | 74 | 72560 (63331) | typed |
+| csharp | Humanizr/Humanizer | 2af006adb52d | 2772 | 737 | 155613 (141431) | typed |
+| swift | Alamofire/Alamofire | e2b7fd322870 | 573 | 102 | 46025 (38741) | resolved (heuristic only) |
+| scala | scala/scala-parser-combinators | 5089919984e0 | 67 | 53 | 4746 (4114) | typed |
+| objc | AFNetworking/AFNetworking | d9f589cc2c1f | 211 | 80 | 15470 (12378) | resolved |
+| zig | zigtools/zls | ceb8d3f6a070 | 115 | 91 | 58143 (51739) | resolved |
+
+A1. TREE-SITTER INDEX, cold, `graphlume index --full -q` (whole repo, all languages in it)
+
+| lang | wall s | peak RSS MB | load1 before | lang files ok/partial/on disk | files indexed/discovered | parse_failures | panics | lang lines per s |
+|---|---|---|---|---|---|---|---|---|
+| rust | 5.64 | 201 | 22.3 | 105/0/105 | 229/229 | 0 | 0 | 10377 |
+| c | 22.32 | 1069 | 21.0 | 674/170/848 | 1963/1963 | 0 | 0 | 19426 |
+| cpp | 5.11 | 615 | 18.0 | 40/32/74 | 148/148 | 0 | 0 | 14199 |
+| csharp | 31.35 | 1146 | 16.6 | 731/6/737 | 2759/2759 | 0 | 0 | 4963 |
+| swift | 8.64 | 490 | 17.5 | 96/6/102 | 568/568 | 0 | 0 | 5326 |
+| scala | 1.52 | 151 | 18.1 | 55/0/53 | 67/67 | 0 | 0 | 3122 |
+| objc | 3.32 | 289 | 17.3 | 73/7/80 | 210/210 | 0 | 0 | 4659 |
+| zig | 2.82 | 273 | 16.5 | 83/8/91 | 114/114 | 0 | 0 | 20618 |
+
+A2. SYMBOLS BY KIND (files of the language only)
+
+| rust | class 383, constant 89, file 9, function 3072, interface 7, package 42, type_alias 48 |
+|---|---|
+| c | class 1587, file 54, function 15191 |
+| cpp | class 1244, file 9, function 3996, interface 1, method 800, package 200, type_alias 490 |
+| csharp | class 1098, field 2235, file 154, function 182, interface 22, method 5479, package 495 |
+| swift | class 606, constant 253, field 1051, function 13, interface 28, method 2115, type_alias 46 |
+| scala | class 67, field 80, function 364, interface 20, type_alias 21, variable 42 |
+| objc | class 148, constant 14, field 237, file 1, function 58, interface 6, method 852, type_alias 17, variable 1 |
+| zig | class 321, constant 998, field 952, file 10, function 1335, method 414, type_alias 71, variable 25 |
+
+A3. REFERENCES (files of the language only)
+
+| lang | total | bound | ambiguous | unresolved | unresolved % | of unresolved, marked external |
+|---|---|---|---|---|---|---|
+| rust | 21790 | 9093 | 2894 | 9803 | 45.0% | 5204 |
+| c | 107659 | 76504 | 5763 | 25392 | 23.6% | 0 |
+| cpp | 20344 | 6805 | 1378 | 12161 | 59.8% | 1811 |
+| csharp | 27850 | 11471 | 1491 | 14888 | 53.5% | 1773 |
+| swift | 10373 | 5967 | 2101 | 2305 | 22.2% | 472 |
+| scala | 1293 | 546 | 39 | 708 | 54.8% | 176 |
+| objc | 3717 | 1133 | 66 | 2518 | 67.7% | 485 |
+| zig | 12866 | 3951 | 2186 | 6729 | 52.3% | 1955 |
+
+A4. EDGES BY KIND AND CONFIDENCE (source symbol in a file of the language) high/medium/low
+
+| rust | CALLS 8621 (6417/1932/272) ; IMPLEMENTS 128 (9/109/10) ; INSTANTIATES 295 (290/4/1) |
+|---|---|
+| c | CALLS 74926 (58948/6737/9241) |
+| cpp | CALLS 5821 (3478/95/2248) ; EXTENDS 149 (141/2/6) ; INSTANTIATES 754 (675/5/74) |
+| csharp | CALLS 10525 (8421/457/1647) ; EXTENDS 87 (5/71/11) ; IMPLEMENTS 61 (0/34/27) ; INSTANTIATES 738 (738/0/0) |
+| swift | CALLS 3967 (2592/337/1038) ; INSTANTIATES 1992 (1212/269/511) |
+| scala | CALLS 282 (184/7/91) ; EXTENDS 81 (28/18/35) ; INSTANTIATES 176 (148/28/0) |
+| objc | CALLS 1382 (1159/69/154) ; EXTENDS 31 (9/22/0) ; INSTANTIATES 1 (1/0/0) |
+| zig | CALLS 3940 (3037/197/706) |
+
+B. COMPILER PATH, `graphlume resolve --foreground -q` on a second fresh copy after index (no --allow-repo-build)
+
+| lang | wall s | peak RSS MB (tree) | load1 | compiler files covered | CALLS exact after | of which raised from high/medium/low | new exact CALLS | CALLS after exact/high/medium/low |
+|---|---|---|---|---|---|---|---|---|
+| rust | 23.92 | 1381 | 13.7 | {'rust-analyzer': 102} | 7441 | 5536/699/154 | 1052 | 7441/1266/800/103 |
+| c | 2.49 | 184 | 12.3 | none | 0 | 0/0/0 | 0 | 0/58948/6737/9241 |
+| cpp | 0.78 | 82 | 12.8 | none | 0 | 0/0/0 | 0 | 0/3478/95/2248 |
+| csharp | 39.42 | 496 | 19.4 | none | 0 | 0/0/0 | 0 | 0/8421/457/1647 |
+| swift | 0.44 | 86 | 21.7 | none | 0 | 0/0/0 | 0 | 0/2592/337/1038 |
+| scala | 0.44 | 80 | 21.2 | none | 0 | 0/0/0 | 0 | 0/184/7/91 |
+| objc | 0.28 | 64 | 21.1 | none | 0 | 0/0/0 | 0 | 0/1159/69/154 |
+| zig | 0.40 | 69 | 20.7 | none | 0 | 0/0/0 | 0 | 0/3037/197/706 |
+
+E. codebase-memory-mcp cold index, same repos (`codebase-memory-mcp cli --quiet index_repository`), cache and daemon wiped before each
+
+| lang | cbm wall s | cbm peak RSS MB (process tree) | load1 | cbm CALLS edges from lang files | graphlume wall s | graphlume RSS MB | graphlume CALLS edges |
+|---|---|---|---|---|---|---|---|
+| rust | 19.32 | 116 | 22.7 | 6012 | 5.64 | 201 | 8621 |
+| c | 50.48 | 693 | 23.6 | 35339 | 22.32 | 1069 | 74926 |
+| cpp | 26.62 | 258 | 24.6 | 5552 | 5.11 | 615 | 5821 |
+| csharp | 61.61 | 370 | 28.1 | 5803 | 31.35 | 1146 | 10525 |
+| swift | 15.28 | 174 | 24.5 | 8129 | 8.64 | 490 | 3967 |
+| scala | 13.18 | 68 | 24.9 | 609 | 1.52 | 151 | 282 |
+| objc | 19.87 | 104 | 24.7 | 820 | 3.32 | 289 | 1382 |
+| zig | 10.61 | 110 | 25.2 | 4920 | 2.82 | 273 | 3940 |
+
+Notes on A:
+- 0 parse failures, 0 panics, 0 unaccounted files in all 8 repos. "partial" = tree-sitter error nodes, definitions in those regions may be lost:
+  C 170/844 files (20%), C++ 32/72 (44%), ObjC 7/80, Zig 8/91, Swift 6/102, C# 6/737, Rust 0, Scala 0.
+- Language detection: fmt include/fmt/base.h and fmt-c.h indexed as C (base.h is an 8-line stub, harmless); redis: 4 .h files indexed as C++.
+- Scala "55 ok / 53 on disk": the 2 extra are .sbt files.
+- cbm RSS is the sampled process-tree sum (its CLI alone reports 6-9 MB by rusage, ObjC 89 MB); a detached daemon would be missed, so treat cbm RSS as a lower bound.
+- GraphLume was faster than cbm on all 8 repos (1.9x to 8.7x wall) and used more memory on all 8 (1.5x to 3.1x).
+- Call-edge counts are not comparable one to one: GraphLume files constructor calls under INSTANTIATES (Swift 1992, Scala 176, C++ 754, C# 738).
+
+#### B. Compiler path: what ran
+- Rust: rust-analyzer 1.99.1 ran without build consent (toolchain bin dir put on PATH; cargo offline, sandbox CARGO_HOME stayed at 60 KB, so no crate was fetched). 101 files covered; 7441 exact CALLS (5536 raised from high, 699 from medium, 154 from low, 1052 new); 82 heuristic calls withdrawn as proven false. A second rust-analyzer run on fuzz/ took 15.1 s and imported nothing.
+- C (redis): none. Only deps/hiredis (CMake) is planned, as "cpp scip-clang blocked: no compile_commands.json"; the Makefile-built src/ tree is not planned at all. scip-clang is not installed either.
+- C++ (fmt): none. scip-clang blocked: no compile_commands.json, and it needs --allow-repo-build.
+- C# (Humanizer): none. "blocked: needs dotnet" (dotnet and scip-dotnet absent). resolve still took 39.4 s (scip-typescript on website/ ran 2.7 s; the rest is the resolve pass itself).
+- Swift: none exists ("heuristic only"). ObjC: scip-clang blocked, no compile_commands.json. Zig: "No indexable projects detected".
+- Scala: none. The sbt project (build.sbt, no gradle file) is reported as "java scip-java blocked: needs gradle".
+
+#### C. Heuristic vs compiler (Rust only; no other language produced exact edges)
+Definition: site = (evidence file, evidence line, callee name); edge = site + (callee file, callee start line).
+C = exact CALLS edges in the resolved copy; H = CALLS edges of the separate index-only copy; Hc = H on sites present in C.
+precision = |Hc & C| / |Hc| ; recall = |Hc & C| / |C|. Line granularity; two same-named calls on one line are one site.
+- H 8621, C 7441, Hc 6431, agree 6400 -> precision 99.52%, recall 86.01%.
+- precision by tier: high 5547/5564 (99.69%), medium 699/703 (99.43%), low 154/164 (93.90%).
+- 1041 compiler edges the heuristic did not have (1010 with no heuristic edge at the site): mostly method calls on a call result or inside assert!(), e.g. crates/ignore/src/walk.rs:1830 state.is_quit(), crates/ignore/src/overrides.rs:71 self.0.num_whitelists().
+- 2190 heuristic edges are on sites the compiler has no exact edge for (1761 of them in files it read): unverified, mostly macro calls.
+- 31 false positives on covered sites, e.g. crates/globset/src/lib.rs:530 debug! bound to the cfg twin at :151, compiler says :156; crates/ignore/src/walk.rs:285 metadata_internal bound to :289, compiler :299 (#[cfg] twins).
+- Callers agree on 6389 of 6400.
+- Compiler-path defect: 3 exact edges carry a caller whose range does not contain the evidence line: crates/ignore/src/pathutil.rs:22 and :59 (two edges) are attributed to `imp` at 149-166; the calls sit in other nested `imp` fns (#[cfg] twins at :21 and :58). The heuristic index has 0 such edges in any of the 8 languages.
+
+#### D. Manual spot check, 25 random heuristic call edges per language
+
+| lang | correct | wrong callee | wrong caller | not a call | cannot judge |
+|---|---|---|---|---|---|
+| rust | 25 | 0 | 0 | 0 | 0 |
+| c | 25 | 0 | 0 | 0 | 0 |
+| cpp | 21 | 2 | 0 | 0 | 2 |
+| csharp | 21 | 4 | 0 | 0 | 0 |
+| swift | 24 | 1 | 0 | 0 | 0 |
+| scala | 21 | 4 | 0 | 0 | 0 |
+| objc | 24 | 1 | 0 | 0 | 0 |
+| zig | 21 | 4 | 0 | 0 | 0 |
+
+Every non-correct edge (confidence in brackets):
+- cpp test/os-test.cc:198 [low] open_buffered_file() bound to same-file open_buffered_file(int& fd) at :397; the zero-argument call is test/util.cc:14 (FILE** fp defaulted).
+- cpp test/format-test.cc:444 [low] string_view("source") (a constructor) bound to a conversion operator `operator fmt::string_view` in test/core-test.cc:914.
+- cpp include/fmt/chrono.h:1718 [low] to_nonnegative_int: two enable_if overloads (:1005, :1013), first taken; cannot judge.
+- cpp include/fmt/format.h:1819 [low] reserve(...) inside decltype of a type alias, 4 overloads; cannot judge.
+- cpp side finding, edge correct but reason wrong: include/fmt/format.h:3443 write_int is [high] "declared on the enclosing type (size_padding)"; write_int (:3352) is a free function after that struct closes at :3348.
+- csharp tests/Humanizer.Tests/TimeSpanHumanizeTests.cs:934 [low] Humanize(3, true, ...) bound to the overload at TimeSpanHumanizeExtensions.cs:23; the bool second argument selects :54.
+- csharp src/Humanizer/Localisation/WordsToNumber/SuffixScaleWordsToNumberConverter.cs:260 [low] TryParseCompound(words[..tensIndex], ...) on a ReadOnlySpan bound to the string overload :156; it is the span overload :174.
+- csharp src/Humanizer/NumberToTimeSpanExtensions.cs:171 [low] Seconds((double)seconds) bound to Seconds(this byte) :144; it is Seconds(this double) :249.
+- csharp src/Humanizer/NumberToTimeSpanExtensions.cs:619 [low] Weeks((double)input) bound to itself (:618, a false recursion); it is Weeks(this double) :728.
+- swift Tests/ProtectedTests.swift:59 [low] protected.write("\(i)") bound to the closure overload Source/Core/Protected.swift:113-114; it is write(_ value:) :121.
+- scala RegexParsersTest.scala:45, :47, :73, :97 [low] parseAll(p, "string") bound to parseAll(p, in: Reader[Char]) RegexParsers.scala:185; a String argument selects the CharSequence overload :193.
+- objc AFNetworking/AFHTTPSessionManager.m:349 [low] initWithBaseURL:sessionConfiguration: bound to initWithBaseURL: (AFHTTPSessionManager.h:114); the two-keyword selector is :126. Methods are named by first keyword only.
+- zig src/bsp.zig:92 and src/features/code_actions.zig:250 [low] std.ArrayList `.initCapacity(...)` bound to Stack.initCapacity src/analysis.zig:5357.
+- zig src/diff.zig:49 [low] eds.appendAssumeCapacity (eds is std.ArrayList, declared :37) bound to Completions.appendAssumeCapacity src/features/completions.zig:69.
+- zig src/features/selection_range.zig:54 [MEDIUM] stack.pop() (stack is a std.ArrayList, declared :32) bound to Stack.pop src/analysis.zig:5378, reason "receiver is named after the type that declares it".
+
+Definitions: 10 seeded picks per language (g2/defs.py), by-name follow-up where the symbol starts on an attribute line, plus hand probes.
+- rust 9/10. Missing: crates/pcre2/src/lib.rs:16 `mod matcher;` (out-of-line module). Probe: enum variants have no symbol (crates/core/flags/lowargs.rs:127 HelpShort). Methods in impl blocks are kind `function` (0 `method` symbols in Rust files).
+- c 10/10. Probes missing: global variables (src/server.c:86 `struct redisServer server;`, src/server.c:599, src/server.h:238). Object-like #define: 0 of 4817 have a symbol; function-like: 2000 of 2030.
+- cpp 7/10. Missing: src/os.cc:50 `#define S_IRGRP 0`, test/module-test.cc:35 `#define FMT_POSIX(call) call`, test/test-assert.h:9 (include guard). Probes missing: include/fmt/core.h:553 `template <typename Char> class basic_string_view` has NO class symbol (its members are free `function` symbols, and `is_constant_evaluated` is recorded as spanning 544-574); core.h:689 enumerator `none`. Macros in C++ files: 0 of 664 function-like and 0 of 445 object-like have a symbol (FMT_ASSERT, FMT_THROW, FMT_STRING, FMT_COMPILE, FMT_ENABLE_IF all absent). class/struct with body: 907 of 991 lines have a symbol.
+- csharp 10/10. Probes missing: const and static readonly fields (src/Humanizer/Bytes/ByteSize.cs:42 MinValue, :45 BitsInByte; src/Humanizer/Inflections/InflectionUnicodeData.cs:276), 0 symbols of those names anywhere; only properties are `field`. Enum members: src/Humanizer/Plurality.cs has a symbol for the enum only.
+- swift 7/7 real definitions (3 picks were local `let`, not counted) and 6/6 probes (enum case, init, subscript, deinit, static let). Source/Core/Session.swift:32 is stored under the name "`default`" with the backticks (15 such names).
+- scala 6/6 real definitions (4 local vals not counted), 5/5 probes. `object` is kind `variable`. Local and anonymous-class defs are not indexed (341 of 383 `def` lines have a symbol; e.g. js/.../PositionCache.scala:23 put).
+- objc 10/10. Outside the sample: AFNetworking/AFURLSessionManager.m is "partial: 809 error nodes"; methods at :686 dataTasks, :700 invalidateSessionCancelingTasks, :1270 copyWithZone and `@implementation _AFURLSessionTaskSwizzling` :347 have no symbol, and there are bogus symbols `function if` at :668 and :670 (6 `if` functions in ObjC files) and `function NSStringFromSelector` at :666 (a call). Method lines with a symbol: 852 of 876.
+- zig 5/5 real definitions (4 locals not counted; src/main.zig:6 `const tracy = @import("tracy")` has no symbol, import aliases are skipped), 5/5 probes. Function-local types missing (tests/analysis/capture.zig:128).
+
+#### E. Like-for-like accuracy, same method on cbm's CALLS edges (25 each, same seed)
+
+| lang | GraphLume correct | cbm correct | cbm wrong callee | cbm wrong caller | cbm cannot judge |
+|---|---|---|---|---|---|
+| rust | 25 | 12 | 13 | 0 | 0 |
+| cpp | 21 | 13 | 10 | 1 | 1 |
+| csharp | 21 | 23 | 1 | 1 | 0 |
+
+cbm's Rust and C++ errors are name-suffix matches onto unrelated repo symbols for std calls: ripgrep crates/cli/src/lib.rs:192 File::from -> CommandError::from (process.rs:66); crates/cli/src/process.rs:226 drop(stdout) -> Drop::drop (:247); fmt gmock-gtest-all.cc:14297 std::string(...) -> `struct string` in test/format-test.cc:2770; test/format-test.cc:2118 fclose -> test::fclose. Two cbm targets are fields, not methods (ripgrep jsont.rs:140, util.rs:291).
+On C# cbm was better in this sample: its one wrong callee is TimeSpanHumanizeTests.cs:671 Humanize -> an explicit interface implementation (:1025); its wrong caller is a property initializer attributed to the file (ScaleLeadingCompoundWordsToNumberConverter.cs:384). GraphLume's 4 C# misses are all overload selection.
+Samples are 25 edges: +/- about 20 points at 95%, so only the Rust and C++ gaps are clear.
+
+#### Ranking, worst to best
+1. C++ - 44% of files partial; no macro is a symbol (0/664, 0/445); fmt's core class has no symbol (core.h:553); 59.8% of references unresolved; 39% of CALLS are low; 21/25; compiler path needs compile_commands.json and build consent.
+2. Objective-C - the main implementation file loses methods and gains bogus `if` symbols (AFURLSessionManager.m); selectors cut to the first keyword; protocol conformance makes no edge (AFURLRequestSerialization.h:96 `@interface AFHTTPRequestSerializer : NSObject <AFURLRequestSerialization>`: 0 IMPLEMENTS edges, 0 EXTENDS edges to any protocol); 67.7% unresolved; no compiler path.
+3. Zig - 4/25 wrong, one at medium: std-library receiver calls bound to a same-named repo method; 52.3% unresolved; no compiler indexer.
+4. Swift - CONFIRMED: 0 EXTENDS, 0 IMPLEMENTS edges and 0 inheritance references in the whole index, although 50 type declarations in Source/ have an inheritance clause, e.g. Source/Core/DataStreamRequest.swift:28 `public final class DataStreamRequest: Request, @unchecked Sendable` (no edge of any kind DataStreamRequest -> Request). 24/25; no compiler path exists.
+5. Scala - overloads resolved by position, not argument type (4/25, one pattern); sbt project misreported as gradle, so no compiler path; 54.8% unresolved.
+6. C# - overload selection (4/25, all low, one false self-recursion); const/static readonly fields and enum members not indexed; slowest index (31.4 s, 4963 lines/s, 1146 MB) and a 39.4 s resolve that proves nothing for C#; contradictory status text "syntax_errors: 0 error nodes and 0 missing tokens" on ByteSize.cs and NoMatchFoundException.cs; no dotnet on the machine.
+7. C - 25/25; 20% of files partial; object-like macros and globals not indexed; redis src/ is not planned for the compiler path.
+8. Rust - 25/25, 99.5% precision and 86.0% recall against rust-analyzer; defects: 3 exact edges with the wrong caller (pathutil.rs:22, :59), enum variants unindexed, a wasted 15.1 s fuzz/ run.
+
+
+### 9.2 Group 3: Ruby, PHP, Dart, Elixir, Lua, Bash, Haskell, OCaml, R, Perl, Julia
+
+#### HEADLINE
+
+```
+- No group-3 language has a compiler path on this machine. `resolve` produced 0 exact edges for every one of the 11 languages, so C (heuristic vs compiler agreement) is NOT MEASURABLE for this group.
+- Heuristic spot check (25 edges/language, seed 20261218): PHP, Bash, Haskell, R, Perl 25/25; Lua and OCaml 24/25; Ruby 23/25; Dart and Elixir 22/25; Julia 19/25.
+- Dart has no inheritance edges at all (confirmed). Bash misses the main function of nvm.sh and does not follow `\. file`. Julia and Elixir ignore arity / dispatch.
+- Against codebase-memory-mcp on the same three repos: Ruby 23 vs 14 correct, PHP 25 vs 20, Dart 22 vs 13.
+
+```
+
+#### MACHINE AND CAVEATS
+
+```
+- 14 cores, shared with two other sweep agents. Load average 15-26 during every timing (per-run `uptime` is in each JSON). All timings are single runs (Dart: 4 runs) and noisy.
+- Binary: /tmp/graphlume-competitive-bench/langsweep/bin/graphlume (built by the group-1 agent; prints "dev (commit none)", so I could not verify from the binary that it is d2f9720c). My own build attempt failed (GOPROXY=off against the read-only module cache: "module lookup disabled"), log in results-g3/build.log.
+- langsweep.py did not exist; I used my own runner (g3_runner.py), reusing bench.py's queries.
+- HOME for graphlume = langsweep/home-g3, for cbm = langsweep/home-cbm-g3. The rtk wrapper wrote its history.db into home-g3.
+
+```
+
+#### REPOS (git clone --depth 1; LOC = lines in tracked files with the listed extensions)
+
+```
+lang     repo                         SHA           tracked  lang files  LOC      tier
+Ruby     sinatra/sinatra              2e3f79139154  292      147 .rb     24,259   typed
+PHP      slimphp/Slim                 7b020de7d22e  145      125         16,885   typed (listed "heuristic only, no compiler-backed indexer")
+Dart     dart-lang/http               3dff6d3baae0  727      355         127,812  resolved (listed "heuristic only")
+Elixir   phoenixframework/phoenix     b962e71f36a1  513      207         53,887   resolved
+Lua      luarocks/luarocks            85bfe36c8124  513      162         35,772   resolved
+Bash     nvm-sh/nvm                   2c3c81460220  690      8 by ext (587 detected as bash) 9,389 by ext  resolved
+Bash     bats-core/bats-core          5b252c171df0  385      288         10,787   resolved
+Haskell  haskell/aeson                f8e9b7a11a00  1206     129         25,046   resolved
+OCaml    ocaml-ppx/ppxlib             2e01bbc0078d  492      291         96,477   resolved
+R        tidyverse/dplyr              819c99f7284b  469      195         39,340   resolved
+Perl     mojolicious/mojo             89ca62a64af9  409      274         74,054   resolved
+Julia    JuliaData/DataFrames.jl      f995e957e0b9  113      73          57,644   resolved
+All suggested repos cloned; none substituted.
+
+```
+
+#### A. TREE-SITTER PATH (`graphlume index --full -q`, cold, fresh copy; counts restricted to files of the language)
+
+```
+repo        wall s  RSS MB  load  files idx (ok/partial/skipped)  call refs  bound  ambig  unres  CALLS high/med/low   EXTENDS  IMPLEMENTS  INSTANTIATES
+sinatra     3.01    142     21.2  162 (162/0/0)                   15,253     28%    16%    56%    1446/532/2267        90       20          48
+Slim        3.23    159     20.7  125 (125/0/0)                   5,811      27%    9%     64%    1061/125/0           54       22          404
+http        22.16   796     21.3  355 (355/0/0)                   28,390     17%    12%    71%    2624/389/301         0        0           1443
+phoenix     5.11    382     22.0  207 (207/0/0)                   17,840     33%    0%     67%    3976/1319/591        0        0           0
+luarocks    4.85    289     19.4  192 (191/1/0)                   10,282     28%    1%     71%    2793/38/8            0        0           0
+nvm         5.33    644     18.9  587 (582/5/0)                   20,885     41%    17%    42%    8490/0/0             0        0           0
+bats-core   2.00    355     17.2  305 (286/10/9)                  4,877      15%    13%    72%    722/0/0              0        0           0
+aeson       4.53    458     15.8  130 (127/1/2 symlinks)          10,182     35%    0%     64%    3364/0/96            0        0           72
+ppxlib      8.63    465     15.1  295 (276/17/2)                  23,149     64%    12%    24%    14046/0/334          0        0           0
+dplyr       7.97    273     16.0  195 (195/0/0)                   22,547     27%    0%     73%    6017/0/60            0        0           8
+mojo        5.82    480     17.5  280 (265/15/0)                  46,750     8%     0%     92%    3492/0/0             0        0           0
+DataFrames  10.13   450     17.3  73 (71/2/0)                     36,627     8%     0%     92%    1915/0/801           0        0           57
+Symbols by kind are in each results-g3/<lang>-<repo>.json (A_stats.symbols_by_kind_lang).
+Dart re-runs (results-g3/rerun-dart-julia.txt): wall 34.16 / 45.88 / 24.20 s, RSS 407 / 396 / 403 MB, user CPU 4.6-4.9 s (first run 19.6 s), load 25-26. The self-reported "Duration" was 16.3-21.9 s, i.e. 3-24 s less than the measured wall. Julia re-run: 20.87 s wall, 190 MB.
+
+```
+
+#### Anomalies found in A
+
+```
+1. Dart: no inheritance edges. 0 EXTENDS, 0 IMPLEMENTS, and 0 extends/implements references extracted, against 209 class declarations that use extends/implements/with (e.g. pkgs/http/lib/retry.dart:17 `final class RetryClient extends BaseClient`, pkgs/http/lib/src/abortable.dart:40). CONFIRMED.
+2. Dart: 331 of the 844 edges graded high as "defined in the same file" point at a name defined more than once in that file. Members of `extension type` get no container in their name (673 of 4435 Dart methods), so they collide (bindings.dart:20484 `_$invoke` of HostnameVerifier).
+3. Bash, nvm.sh parses "partial" (19 error nodes): 15 of 169 functions have no symbol, including the main entry point `nvm()` (nvm.sh:5600) and nvm_iojs_prefix (nvm.sh:2419), nvm_version, nvm_resolve_alias, nvm_auto.
+4. Bash: `\. ../../../nvm.sh` (505 test files source nvm.sh this way) is not recorded as an import (10 bash import rows in the whole repo). Result: of 1,914 `nvm_*` call references under test/, 62 are bound, 1,812 are ambiguous; nvm_version_greater is defined in exactly one file yet its 15 test call sites are ambiguous. Only 15 of 8,490 bash call edges cross a file.
+5. Elixir: no function has a recorded arity (0 of 1,790), no reference is ever "ambiguous", and there are 0 EXTENDS/IMPLEMENTS edges against 32 `@behaviour`, 10 `defimpl`, 361 `use` lines.
+6. Julia: 92% of call references unresolved; 0 EXTENDS against 27 `<:` subtype declarations; 801 of 2,716 edges are low "several definitions of the name".
+7. Perl: 92% unresolved (object method calls are left unbound); 0 EXTENDS against 108 `use Mojo::Base 'Parent'` / `use parent` lines; `has attr` accessors have no symbol.
+8. Haskell: 904 `instance` declarations, 0 IMPLEMENTS edges, no symbol for an instance.
+9. OCaml: 858 method symbols against 1,275 `method` lines; class map_top_down (src/context_free.ml:704-1288) has no method symbols (`method! expression` at :837). 17 files parse partially.
+10. Lua: vendor/ (5 .lua + 2 .tl files, e.g. vendor/argparse.lua) is not discovered and not counted among skipped files (506 discovered of 513 tracked).
+11. Ruby: 369 edges are graded high on "the only method of this name in the file; which object receives the call is decided at run time". A 12-edge probe of that class found 1 wrong: lib/sinatra/base.rb:213, `status` inside Sinatra::Response#drop_body? (Rack::Response#status) bound to Sinatra::Helpers#status (:285).
+12. All Bash, Perl edges and 97-99% of Lua, Haskell, OCaml, R edges are graded high; there is no medium tier in those languages.
+
+```
+
+#### B. COMPILER PATH (`graphlume resolve --foreground -q`, no build consent, on a second copy)
+
+```
+repo        wall s  RSS MB  indexer for the language                                        exact edges of the language
+sinatra     0.37    69      scip-ruby (pinned 0.5.1): "not run: scip-ruby is not installed"   0
+Slim        0.44    62      none exists (PHP is "heuristic only")                           0
+http        1.27    93      none exists (Dart is "heuristic only"); scip-java/scip-clang for the embedded Android/C++ blocked  0
+phoenix     4.66    258     none for Elixir; scip-typescript 0.3.14 ran on the JS assets: 225 exact CALLS + 52 exact REFERENCES, all JavaScript  0
+luarocks    0.25    69      none for Lua; scip-clang blocked (no compile_commands.json)       0
+nvm         1.10    194     none for Bash; scip-typescript ran on a test fixture, index not imported  0
+bats-core   1.24    168     none for Bash; scip-python 0.6.6 ran on docs/source               0
+aeson       0.35    73      none                                                            0
+ppxlib      1.11    82      none                                                            0
+dplyr       0.40    68      none                                                            0
+mojo        0.47    81      none                                                            0
+DataFrames  0.29    71      none                                                            0
+Final edge counts by confidence equal the A table in every case (resolve reported "this pass found nothing new to bind").
+On PATH: scip-typescript, scip-python, ruby, php, perl. Absent: scip-ruby, ruby-lsp, phpactor, dart, elixir, lua, ghc, ocaml, Rscript, julia. `graphlume indexers pins` lists no indexer for PHP, Dart, Elixir, Lua, Bash, Haskell, OCaml, R, Perl or Julia.
+
+```
+
+#### C. HEURISTIC VS COMPILER: NOT MEASURED. No compiler-proven call edge exists for any group-3 language (B), so there is no reference set. The 277 exact edges in phoenix are JavaScript (group 1's language).
+
+```
+
+```
+
+#### D. MANUAL SPOT CHECK (GraphLume heuristic CALLS edges, 25 per repo, seed 20261218; judgments in results-g3/spotcheck-judgments.json)
+
+```
+repo        correct  wrong callee  wrong caller  not a call  cannot judge  sample confidence     defs found (10 sampled)
+Slim        25       0             0             0           0             25 high               10/10
+nvm         25       0             0             0           0             25 high               9/10
+bats-core   25       0             0             0           0             25 high               10/10
+aeson       25       0             0             0           0             25 high               6/10
+dplyr       25       0             0             0           0             25 high               10/10
+mojo        25       0             0             0           0             25 high               8/9
+luarocks    24       1             0             0           0             24 high, 1 med        7/10
+ppxlib      24       0             1             0           0             24 high, 1 low        5/5
+sinatra     23       2             0             0           0             6 high, 5 med, 14 low 10/10
+http        22       3             0             0           0             23 high, 1 med, 1 low 10/10
+phoenix     22       2             0             1           0             19 high, 3 med, 3 low 10/10
+DataFrames  19       5             0             0           1             19 high, 6 low        10/10
+
+```
+
+#### Every non-correct edge
+
+```
+- Dart, high: pkgs/http2/test/client_test.dart:329 `clientFun()` bound to the first of 18 same-named local functions (:53); the one in scope is :302.
+- Dart, high: pkgs/ok_http/lib/src/jni/bindings.dart:20489 `_$invokeMethod` in extension type HostnameVerifier bound to Call$Factory's at :6593 (69 same-named statics in the file).
+- Dart, high: pkgs/cupertino_http/lib/src/native_cupertino_bindings.dart:30673 `isA(object$)` bound to NSCondition.isA (:1111); own isA is :30686 (55 same-named).
+- Elixir, high: lib/phoenix/controller.ex:1092 `|> send_resp(status, body)` is Plug.Conn.send_resp/3; bound as recursion to local `defp send_resp/4` (:1089).
+- Elixir, medium: test/mix/tasks/phx.gen.schema_test.exs:256 `assert_file(migration, fn ...)` bound to assert_file/1 (installer/test/mix_helper.exs:97); the /2 clause is :118.
+- Elixir, high, not a call: lib/phoenix/logger.ex:147 `&__MODULE__.phoenix_channel_joined/4` is a function capture (target is right).
+- Julia, high: src/abstractdataframe/abstractdataframe.jl:836 `length(Set(col))` bound to Base.length(itr::PartitionIterator{<:AbstractDataFrame}) (:2986).
+- Julia, low: abstractdataframe.jl:1910 `size(df, 2)` bound to the one-argument method (:400); src/dataframerow/dataframerow.jl:286 `size(r, 1)` likewise (:352); test/tables.jl:8 `length(n.elements)` bound to the method being defined; src/groupeddataframe/groupeddataframe.jl:1021 `parent(key)` (GroupKey, :641) bound to the GroupedDataFrame method (:334).
+- Julia, low, cannot judge: src/dataframe/insertion.jl:114 (dispatch depends on runtime type).
+- Ruby, medium: sinatra-contrib/spec/respond_with_spec.rb:44 `format.json { }` is Format#method_missing (respond_with.rb:126); bound to Sinatra::JSON#json (json.rb:97).
+- Ruby, low: sinatra-contrib/spec/namespace_spec.rb:720 nested `namespace '/bar'` is the Sinatra::Namespace DSL; bound to the spec helper (:13).
+- Lua, medium: spec/build_spec.lua:468 `write_file` is the local alias of test_env.write_file (:6); bound to another file's `local function write_file` (spec/util/git_repo.lua:50).
+- OCaml, high, wrong caller: src/context_free.ml:887 attributed to class map_top_down; enclosing `method! expression` (:837) has no symbol.
+Over-confident wrong edges (wrong at high): Dart 3, Elixir 1 (+1 capture), Julia 1, OCaml 1 (caller). None in Ruby, PHP, Lua, Bash, Haskell, R, Perl samples.
+
+```
+
+#### Definitions missing (10 sampled per repo by definition keyword)
+
+```
+- Lua: spec/util/git_repo.lua:71 (`try = function()` table field); vendor/argparse.lua:414 and :1211 (vendor/ not indexed).
+- Bash: nvm.sh:2419 nvm_iojs_prefix.
+- Haskell: instance heads src/Data/Aeson/Types/FromJSON.hs:1820, :2128, :2447, :2653 (methods inside are symbols).
+- Perl: lib/Mojolicious/Command/Author/inflate.pm:8 `has usage` (one sampled line was POD, excluded).
+- OCaml: 5 of the 10 sampled lines were local let-bindings (my regex over-matched), excluded; 5/5 real definitions found.
+
+```
+
+#### E. COMPETITOR: codebase-memory-mcp 0.13.0 (`cli --quiet index_repository`, cold, own HOME, own daemon stopped and DB wiped before each run)
+
+```
+repo        cbm wall s  cbm RSS MB  load  cbm CALLS  | GraphLume wall s  RSS MB  CALLS (language files only)
+sinatra     2.95        71          21.7  2,128      | 3.01              142     4,245
+Slim        5.28        89          20.7  1,590      | 3.23              159     1,186
+http        9.19        177         20.7  2,485      | 22.16             796     3,314
+phoenix     7.06        101         20.3  3,163      | 5.11              382     5,886
+luarocks    12.56       90          21.3  2,978      | 4.85              289     2,839
+nvm         26.53       83          25.2  3,741      | 5.33              644     8,490
+bats-core   4.23        67          25.1  306        | 2.00              355     722
+aeson       537.62      106         22.3  1,758      | 4.53              458     3,460
+ppxlib      22.75       93          23.6  3,640      | 8.63              465     14,380
+dplyr       62.58       174         25.4  2,245      | 7.97              273     6,077
+mojo        94.89       91          25.3  1,983      | 5.82              480     3,492
+DataFrames  10.01       118         20.3  1,188      | 10.13             450     2,716
+cbm RSS is the larger of two 5 Hz samples (process tree; all cbm processes carrying my HOME), because the work happens in a daemon-spawned worker that /usr/bin/time does not see (its own figure was 5-8 MB). cbm CALLS counts cover every language in the repo and include constructor and route edges. cbm's daemon is one per OS account: runs collided with the other agents' cbm daemons ("active account daemon uses a different cache directory") and were retried; nvm succeeded on attempt 3, the first pass of bats-core, aeson, ppxlib, dplyr, mojo failed and was re-run. bench.py's cbm_project() replaces dots, which misses the DB for DataFrames.jl; fixed in my runner.
+GraphLume is faster on 9 of 12 repos (119x on aeson, 16x on mojo, 8x on dplyr), equal on 2 (sinatra, DataFrames), slower on Dart (22-46 s vs 9.2 s). GraphLume uses 1.6-7.8x more memory on every repo.
+
+```
+
+#### cbm spot check, same seed, 25 CALLS edges with a code target (Route pseudo-targets excluded: 326 sinatra, 33 Slim, 0 http)
+
+```
+repo     tool       correct  wrong callee  wrong caller  not a call
+sinatra  GraphLume  23       2             0             0
+sinatra  cbm        14       10            1             0
+Slim     GraphLume  25       0             0             0
+Slim     cbm        20       5             0             0
+http     GraphLume  22       3             0             0
+http     cbm        13       4             1             7
+cbm's errors: Ruby name-only binding (Kernel#warn, Array#compact, RSpec `it`/`context`, proc `.call` bound to repo methods); PHP prophecy stubs and one wrong `handle`; Dart static-constant and enum accesses, local variables and parameters recorded as calls. cbm's samples include constructor calls, which GraphLume files under INSTANTIATES, so the populations are not identical.
+
+```
+
+#### RANKING, WORST TO BEST (GraphLume, this group)
+
+```
+1. Dart: no inheritance graph (0 of 209 declarations); 3/25 wrong, all at high, all from picking the first of several same-named definitions in a file (331 such high edges); extension-type members unscoped; 71% unresolved; no compiler indexer exists; slowest and largest in the group and the only repo where cbm is faster.
+2. Bash: main function of nvm.sh missing (nvm.sh:5600) plus 14 others; `\. file` not followed, so tests are not linked to the script (15 cross-file edges of 8,490; 1,812 ambiguous). The 50/50 sample is almost entirely trivial same-file calls.
+3. Julia: 19/25; dispatch by arity and type ignored (abstractdataframe.jl:836 at high); 92% unresolved; no subtype edges.
+4. Elixir: 22/25; arity never recorded, so pipes and multi-arity clauses bind wrong (controller.ex:1092 at high); captures counted as calls; no behaviour/protocol edges.
+5. Ruby: 23/25; errors sit in medium/low, but a 369-edge class of run-time-dispatch bindings is graded high (base.rb:213 wrong); 53% of edges are low; scip-ruby not installed, so nothing is proven.
+6. Perl: 25/25 on what it binds, but binds 8% of call references; no inheritance edges (108 declarations); `has` attributes missing.
+7. Haskell: 25/25; no instance symbols or IMPLEMENTS edges (904 instances).
+8. OCaml: 24/25; object methods under-extracted (858 of 1,275), wrong caller at context_free.ml:887; 17 partial parses.
+9. Lua: 24/25; vendor/ silently excluded; table-field functions not symbols; cross-file local function bound (build_spec.lua:468).
+10. R: 25/25, 10/10 definitions.
+11. PHP: 25/25 all at high with typed-receiver evidence, 10/10 definitions, inheritance edges present.
+
+```
+
+## 10. Re-score on the final binary: before (`d2f9720c`) and after (`7cd69aa0`) [MEASURED LOCALLY]
+
+Run 2026-12-19 on the same machine, one language at a time, nothing else heavy
+running (1-minute load 6.0 to 9.3, mostly the endpoint scanner).
+
+- **After binary**: `integrate/v1.1.0` at `7cd69aa0` (every fix branch merged),
+  `CGO_ENABLED=0 go build -tags "$(scripts/grammar-tags.sh)" -o /tmp/graphlume-competitive-bench/final/bin/graphlume ./cmd/graphlume`.
+- **Runner**: this repository's `scripts/bench-competitive/langsweep.py`, steps
+  `ts,cc,agree`, with `LANGSWEEP_ROOT=/tmp/graphlume-competitive-bench/final/langsweep`
+  and one repository list for all three groups
+  (`final/langsweep/langsweep-repos.tsv`: the group 1 rows plus the group 2 and 3
+  repositories at the same commits). The Rust toolchain directory was put on
+  `PATH` as group 2 did, so rust-analyzer ran; scip-typescript and scip-python as
+  in section 1. Spot checks (D) and codebase-memory-mcp (E) were not re-run.
+- **Before**: the heuristic and resolved indexes the sweep left on disk
+  (`langsweep/work/g1`, `work-g2/{ts,rs}`, `work-g3/{hx,res}`), read with the same
+  queries as after by `final/langsweep/compare.py` (output `compare.json`), so both
+  columns are computed one way. Agreement (C) is `langsweep.py`'s `agreement()` on
+  both sides; for Rust this replaces group 2's narrower figure (99.52 % / 86.01 %).
+- **Error nodes**: the sum of the counts in `files.parse_error` ("N error nodes")
+  over files of the language. Partial files: `parse_status = 'partial'`.
+
+### 10.1 Tree-sitter index, files of the language only
+
+| group | repo | language | files | partial files b/a | error nodes b/a | symbols b/a | edges b/a | CALLS b/a | EXTENDS+IMPLEMENTS b/a | call refs resolved % b/a |
+|---|---|---|---|---|---|---|---|---|---|---|
+| g1 | gin | go | 98 | 1 / 1 | 4 / 4 | 2,401 / 2,401 | 4,405 / 4,405 | 3,121 / 3,121 | 15 / 15 | 38.9 / 38.9 |
+| g1 | zod | typescript,tsx | 519 | 0 / 0 | 0 / 0 | 5,275 / 5,443 | 8,467 / 18,983 | 7,420 / 16,297 | 610 / 610 | 13.6 / 30.1 |
+| g1 | express | javascript | 142 | 0 / 0 | 0 / 0 | 398 / 450 | 2,331 / 2,387 | 2,192 / 2,133 | 0 / 0 | 18.2 / 17.7 |
+| g1 | flask | python | 83 | 0 / 0 | 0 / 0 | 1,760 / 1,765 | 1,585 / 1,659 | 707 / 767 | 78 / 78 | 23.6 / 23.7 |
+| g1 | gson | java | 271 | 0 / 0 | 0 / 0 | 5,563 / 5,641 | 16,015 / 16,153 | 9,090 / 9,090 | 216 / 216 | 47.1 / 47.1 |
+| g1 | okio | kotlin | 327 | 0 / 0 | 0 / 0 | 3,846 / 3,846 | 9,380 / 9,386 | 7,830 / 7,829 | 124 / 124 | 39.0 / 39.0 |
+| g2 | ripgrep | rust | 105 | 0 / 0 | 0 / 0 | 3,650 / 4,003 | 9,044 / 9,021 | 8,621 / 8,598 | 128 / 128 | 41.4 / 41.3 |
+| g2 | redis | c | 844 | 170 / 170 | 1,612 / 1,612 | 16,832 / 23,081 | 74,926 / 74,935 | 74,926 / 74,935 | 0 / 0 | 71.1 / 71.1 |
+| g2 | fmt | cpp | 72 | 32 / 32 | 668 / 668 | 6,740 / 8,028 | 6,724 / 10,607 | 5,821 / 9,704 | 149 / 149 | 33.3 / 52.9 |
+| g2 | Humanizer | c_sharp | 737 | 6 / 6 | 10 / 10 | 9,665 / 10,830 | 11,411 / 13,674 | 10,525 / 10,571 | 148 / 148 | 40.9 / 41.1 |
+| g2 | Alamofire | swift | 102 | 6 / 6 | 3 / 3 | 4,112 / 4,112 | 5,959 / 5,999 | 3,967 / 3,968 | 0 / 39 | 57.5 / 57.5 |
+| g2 | scala-parser-combinators | scala | 55 | 0 / 0 | 0 / 0 | 594 / 594 | 539 / 539 | 282 / 282 | 81 / 81 | 38.5 / 38.5 |
+| g2 | AFNetworking | objc | 80 | 7 / 5 | 839 / 24 | 1,334 / 1,364 | 1,414 / 1,478 | 1,382 / 1,440 | 31 / 37 | 30.2 / 28.8 |
+| g2 | zls | zig | 91 | 8 / 8 | 17 / 17 | 4,126 / 4,218 | 3,940 / 3,848 | 3,940 / 3,848 | 0 / 0 | 30.7 / 30.0 |
+| g3 | sinatra | ruby | 162 | 0 / 0 | 0 / 0 | 1,392 / 1,753 | 4,403 / 4,480 | 4,245 / 4,317 | 110 / 110 | 28.4 / 28.6 |
+| g3 | Slim | php | 125 | 0 / 0 | 0 / 0 | 1,028 / 1,029 | 1,666 / 2,212 | 1,186 / 1,186 | 76 / 76 | 27.4 / 27.4 |
+| g3 | http | dart | 355 | 0 / 0 | 0 / 0 | 10,407 / 10,409 | 4,757 / 7,249 | 3,314 / 3,495 | 0 / 256 | 16.8 / 17.4 |
+| g3 | phoenix | elixir | 207 | 0 / 0 | 0 / 0 | 2,577 / 2,577 | 5,889 / 6,581 | 5,886 / 5,872 | 0 / 17 | 33.1 / 33.2 |
+| g3 | luarocks | lua | 192 | 1 / 1 | 2 / 2 | 1,225 / 1,228 | 2,839 / 2,799 | 2,839 / 2,799 | 0 / 0 | 27.9 / 27.4 |
+| g3 | nvm | bash | 587 | 5 / 5 | 24 / 5 | 5,511 / 5,542 | 8,490 / 10,956 | 8,490 / 10,956 | 0 / 0 | 41.0 / 52.9 |
+| g3 | bats-core | bash | 305 | 10 / 10 | 27 / 27 | 771 / 773 | 722 / 722 | 722 / 722 | 0 / 0 | 14.9 / 14.9 |
+| g3 | aeson | haskell | 130 | 1 / 1 | 6 / 6 | 2,830 / 2,830 | 3,532 / 3,665 | 3,460 / 3,460 | 0 / 133 | 35.2 / 35.2 |
+| g3 | ppxlib | ocaml | 295 | 17 / 17 | 200 / 200 | 10,665 / 10,665 | 14,380 / 14,389 | 14,380 / 14,380 | 0 / 9 | 63.8 / 63.8 |
+| g3 | dplyr | r | 195 | 0 / 0 | 0 / 0 | 953 / 953 | 6,085 / 6,087 | 6,077 / 6,077 | 0 / 0 | 27.3 / 27.3 |
+| g3 | mojo | perl | 280 | 15 / 15 | 20 / 20 | 1,737 / 2,052 | 3,492 / 4,129 | 3,492 / 4,026 | 0 / 103 | 7.5 / 8.7 |
+| g3 | DataFrames.jl | julia | 73 | 2 / 2 | 19 / 19 | 1,460 / 1,460 | 2,773 / 2,781 | 2,716 / 2,716 | 0 / 8 | 7.7 / 7.7 |
+
+What moved, and what it comes from (merged branch in brackets):
+
+- **TypeScript (zod)**: call edges 7,420 → 16,297 and resolved call references
+  13.6 % → 30.1 %: the namespace import through the package's own name is now
+  followed (`fix/callee-binding`, `f5aef660`, `73e1b001`). Agreement below.
+- **C++ (fmt)**: symbols +1,288, call edges 5,821 → 9,704, resolved calls
+  33.3 % → 52.9 %: macros, enum members and constants are definitions now
+  (`08670f29`).
+- **C (redis)**: symbols 16,832 → 23,081 (object-like macros, globals and enum
+  members, `08670f29`); call edges unchanged.
+- **Objective-C (AFNetworking)**: error nodes 839 → 24 and partial files 7 → 5
+  (`b0699388`); methods named by the whole selector (`320ef7aa`), which is why
+  resolved call references fell 30.2 % → 28.8 %: a call now has to match the whole
+  selector. EXTENDS+IMPLEMENTS 31 → 37.
+- **Bash (nvm)**: error nodes 24 → 5 (`45ddd1ef`), call edges 8,490 → 10,956,
+  resolved calls 41.0 % → 52.9 %: `\. file` is recorded as sourcing (`7166c421`).
+- **Inheritance where there was none**: Swift 0 → 39, Dart 0 → 256, Elixir 0 → 17,
+  Haskell 0 → 133, OCaml 0 → 9, Perl 0 → 103, Julia 0 → 8
+  (`79302463`, `66760bf9`, `eb21681e`, `7c3f04bd`, `b1c9aa25`).
+- **Perl (mojo)**: symbols 1,737 → 2,052 (`has` accessors, `d40a23c8`).
+- **Ruby (sinatra)**: symbols 1,392 → 1,753 (route blocks are handler symbols, `1fa7dd10`).
+- **Fewer call edges, by design**: express 2,192 → 2,133 (a bare call in an ES
+  module no longer binds to another module's function, `f8b4127a`, and the mocha
+  `before` binding of defect 6 is gone), luarocks 2,839 → 2,799 (`b3699de9`), zls
+  3,940 → 3,848 (`210b9f68`, a call on a local goes to its declared type),
+  ripgrep 8,621 → 8,598. These are not checked against a compiler (only ripgrep
+  is, below).
+
+### 10.2 Heuristic index against the compiler's call edges
+
+Same definitions as section 2. Only repositories where the compiler path
+produced call edges have a row; the rest are listed once.
+
+| repo | side | exact edges after resolve | truth (of which exact) | in both | recall % | precision (site) % | precision (file) % | caller agreement % (compared) | misses: wrong pick / unbound |
+|---|---|---|---|---|---|---|---|---|---|
+| gin | before | 6,369 | 3,643 (3,643) | 3,113 | 85.5 | 99.9 | 99.8 | 100.0 (3,113) | 0 / 530 |
+| gin | after | 6,369 | 3,643 (3,643) | 3,113 | 85.5 | 99.9 | 99.8 | 100.0 (3,113) | 0 / 530 |
+| zod | before | 12,195 | 19,074 (2,386) | 2,309 | 12.1 | 90.2 | 32.2 | 96.1 (2,025) | 246 / 16,519 |
+| zod | after | 12,273 | 11,707 (2,386) | 2,390 | 20.4 | 93.9 | 15.1 | 100.0 (2,124) | 147 / 9,170 |
+| express | before | 9 | 11 (4) | 4 | 36.4 | 100.0 | 3.9 | 100.0 (4) | 0 / 7 |
+| express | after | 11 | 11 (4) | 4 | 36.4 | 100.0 | 3.9 | 100.0 (4) | 0 / 7 |
+| flask | before | 2,637 | 916 (905) | 602 | 65.7 | 98.4 | 85.4 | 94.5 (602) | 9 / 305 |
+| flask | after | 2,640 | 1,017 (1,006) | 662 | 65.1 | 99.0 | 86.5 | 100.0 (662) | 6 / 349 |
+| ripgrep | before | 12,123 | 7,849 (7,441) | 6,789 | 86.5 | 98.8 | 80.1 | 99.8 (6,400) | 38 / 1,022 |
+| ripgrep | after | 13,536 | 8,163 (7,749) | 6,769 | 82.9 | 98.8 | 80.1 | 100.0 (6,380) | 35 / 1,359 |
+
+No compiler call edges in the language, before or after: gson (0 exact before / 0 after), okio (0 exact before / 0 after), redis (0 exact before / 0 after), fmt (0 exact before / 0 after), Humanizer (40 exact before / 40 after), Alamofire (0 exact before / 0 after), scala-parser-combinators (0 exact before / 0 after), AFNetworking (0 exact before / 0 after), zls (0 exact before / 0 after), sinatra (0 exact before / 0 after), Slim (0 exact before / 0 after), http (0 exact before / 0 after), phoenix (277 exact before / 277 after), luarocks (0 exact before / 0 after), nvm (0 exact before / 0 after), bats-core (0 exact before / 0 after), aeson (0 exact before / 0 after), ppxlib (0 exact before / 0 after), dplyr (0 exact before / 0 after), mojo (0 exact before / 0 after), DataFrames.jl (0 exact before / 0 after). The exact edges counted for Humanizer and phoenix are in other languages of those repositories (JavaScript, TypeScript).
+
+Reading these:
+
+- **Caller agreement is 100.0 % on every repository with truth** (gin 3,113,
+  zod 2,124, express 4, flask 662, ripgrep 6,380 edges compared). Before it was
+  96.1 % on zod, 94.5 % on flask and 99.8 % on ripgrep: defects 3 and 4 (a call
+  attributed to a class, a decorated function or the last of several nested
+  functions of one name) are gone on both paths (`b5968824`, and `48090fb1` for a
+  route's function-literal handler).
+- **zod**: recall 12.1 % → 20.4 % and precision (site) 90.2 % → 93.9 %; misses
+  that the heuristic did not bind at all 16,519 → 9,170. Truth itself shrank
+  from 19,074 to 11,707 edges while the `exact` part stayed 2,386: the
+  compiler-sourced `high` edges with the file as caller fell from 16,688 to 9,321,
+  because the compiler path now names the innermost enclosing definition. The
+  lower precision (file), 32.2 % → 15.1 %, is the heuristic binding about 8,900
+  more calls in files where the compiler proved few; it is a lower bound, not an
+  error rate (section 4 C).
+- **flask**: recall 65.7 % → 65.1 % on a larger truth (916 → 1,017); edges in
+  both 602 → 662, precision (site) 98.4 % → 99.0 %.
+- **ripgrep (regression, small)**: recall 86.5 % → 82.9 %. The compiler path
+  proves more (truth 7,849 → 8,163), and the heuristic index has 20 fewer of
+  the compiler's edges than before (6,789 → 6,769; heuristic call edges 8,621 →
+  8,598). Precision (site) is unchanged at 98.8 %. The 20 edges are listed in
+  `final/langsweep/ripgrep-lost.txt`.
+- No repository gained a row: Java, Kotlin, C, C++, C#, Swift, Scala,
+  Objective-C, Zig and all of group 3 still have no compiler call edges on this
+  machine without build consent.
+
+### 10.3 Timings of this run: not reported
+
+The binary this sweep ran was built exactly as the brief's command says,
+`CGO_ENABLED=0 go build ...` with no `GOARCH`. The installed Go is the
+darwin/amd64 build (section 1 of the competitive report, caveat 1), so that
+command produced an x86_64 binary that ran under Rosetta. Counts, edges and
+agreement do not depend on the architecture; wall time and memory do, so this
+run's timings (in `results-g*/<repo>.json`) are not comparable with section 4
+and are not reported. The competitive benchmark was re-run with an arm64 build.
+
+### 10.4 Reproduce
+
+```
+export LANGSWEEP_ROOT=/tmp/graphlume-competitive-bench/final/langsweep
+export LANGSWEEP_REPOS=$LANGSWEEP_ROOT/langsweep-repos.tsv
+export LANGSWEEP_GRAPHLUME=/tmp/graphlume-competitive-bench/final/bin/graphlume
+for g in g1 g2 g3; do python3 scripts/bench-competitive/langsweep.py run --group $g --steps ts,cc,agree; done
+python3 $LANGSWEEP_ROOT/compare.py > $LANGSWEEP_ROOT/compare.json
+```
+
+Data: `$LANGSWEEP_ROOT/results-g{1,2,3}/<repo>.json`, working copies under
+`$LANGSWEEP_ROOT/work/<group>/<repo>-{ts,cc}`, before/after figures in
+`compare.json`.

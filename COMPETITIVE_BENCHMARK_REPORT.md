@@ -2,6 +2,9 @@
 
 Measured 2026-12-18 on one machine. GraphLume at `8ca0b7f7` against five local
 code-graph MCP servers on five public repositories.
+GraphLume re-measured 2026-12-19 at `7cd69aa0` (branch `integrate/v1.1.0`):
+see "Re-measured on `integrate/v1.1.0`" below. Competitors were not re-run, and
+their figures are from 2026-12-18.
 
 Every number is tagged:
 
@@ -24,6 +27,129 @@ No vendor number appears in a measured table.
 | Response size | 3× codebase-memory-mcp and graphify over the same ten questions. |
 | `tools/list` size | Default profile is fourth of six (6,240 tokens). |
 | Licence | Apache-2.0. GitNexus is non-commercial, repowise AGPL. |
+
+## Re-measured on `integrate/v1.1.0` at `7cd69aa0` (2026-12-19) [MEASURED LOCALLY]
+
+GraphLume was re-measured on the merged branch with the same harness, repos,
+commits and caps as sections 1 to 4. Competitors were **not** re-run. Their
+figures in sections 2 to 7 are the 2026-12-18 measurements, unchanged. Each
+GraphLume cell ran **3 times**: median (min–max). The d2f9720c column is the
+branch point before the fix branches, built and run the same way on the same
+day. It is the before figure for this round: cold 3 runs, query and
+incremental 1 run.
+
+Conditions:
+
+- Apple M4 Pro, macOS 26.5.1. Binaries were built with `CGO_ENABLED=0 GOARCH=arm64`
+  and the grammar tags from `scripts/grammar-tags.sh`.
+- Load average 6 to 8 before every cell. Nothing else heavy ran.
+- Sandbox `BENCH_ROOT=/tmp/graphlume-competitive-bench/final/bench`, and
+  `final/bench-old` for d2f9720c.
+- Every one of the 90 GraphLume runs finished OK, with no TIMEOUT, OOM or ERROR.
+
+**A first round of this re-measurement was discarded.** The installed Go is
+the darwin/amd64 build (caveat 1), so a `go build` without `GOARCH=arm64`
+produces an x86_64 binary that runs under Rosetta. The first round used such
+a binary and measured cold `index` 20 to 40 % slower and the no-change update
+2.5× slower. Those effects came from the build, not the code. Its files are
+kept as `final/bench/*-amd64-invalid*` and are not used here.
+
+### Cold index: wall s / peak RSS MB / index MB
+
+| Tool | Repo | `7cd69aa0` | `d2f9720c` | 2026-12-18 (`8ca0b7f7`, 1 run) |
+|---|---|---|---|---|
+| `index` | gitleaks | 3.6 (3.5–3.6) / 142 / 4.3 | 3.4 (3.3–3.6) / 139 / 4.3 | 3.7 / 163 / 4.3 |
+| `index` | prometheus | 21.3 (20.9–21.8) / 866 / 79.6 | 20.8 (20.8–21.0) / 977 / 79.4 | 24.9 / 916 / 79.4 |
+| `index` | fastapi | 22.1 (21.0–22.1) / 580 / 58.4 | 21.8 (20.8–21.9) / 598 / 58.1 | 23.7 / 692 / 58.1 |
+| `index` | trpc | 15.9 (15.8–16.0) / 592 / 32.7 | 15.2 (15.1–16.2) / 610 / 31.5 | 19.4 / 622 / 31.5 |
+| `index` | otel-demo | 7.8 (7.8–8.1) / 552 / 22.8 | 7.3 (7.2–11.0) / 559 / 22.1 | 11.6 / 830 / 22.1 |
+| `index` + `resolve` | gitleaks | 4.9 (4.9–5.2) / 141 / 4.9 | 4.7 (4.6–4.8) / 143 / 4.9 | 4.9 / 160 / 4.9 |
+| `index` + `resolve` | prometheus | 39.0 (37.7–39.4) / 872 / 98.6 | 39.2 (38.9–43.4) / 959 / 98.2 | 225.5 / 897 / 98.2 |
+| `index` + `resolve` | fastapi | 26.0 (25.3–27.4) / 587 / 64.1 | 28.5 (28.2–47.7) / 625 / 63.7 | 88.2 / 1210 / 63.6 |
+| `index` + `resolve` | trpc | 23.8 (23.6–24.1) / 563 / 37.5 | 23.1 (23.1–40.3) / 649 / 36.4 | 211.7 / 1165 / 36.4 |
+| `index` + `resolve` | otel-demo | 11.3 (11.2–11.8) / 568 / 24.7 | 10.3 (9.8–14.5) / 553 / 23.6 | 18.3 / 994 / 23.6 |
+
+Against d2f9720c:
+
+- Cold `index` is within 0.2 to 0.7 s (+1 to +7 %), inside the spread of a
+  single machine at load 7.
+- Peak RSS is lower on prometheus (977 → 866 MB) and trpc `+resolve`
+  (649 → 563 MB).
+- The indexes grew 0.2 to 1.2 MB with the new route, guard and Dart/Swift rows.
+- The d2f9720c `+resolve` ranges include one slow outlier per repo (40 to 48 s);
+  the medians agree.
+- Against the 2026-12-18 table, `index` + `resolve` on prometheus and trpc
+  stays the 5 to 9× improvement listed under "Fixes applied". Cold index is
+  still 2 to 4× behind cbm (gap 3, not addressed).
+
+### Incremental update: wall s
+
+| Repo | Build | Cold | No change | A body | B signature | C 500 files | C peak RSS MB | C < cold |
+|---|---|---|---|---|---|---|---|---|
+| prometheus | `7cd69aa0` (3 runs) | 21.7 (20.3–21.7) | 0.42 (0.41–0.42) | 11.80 (11.09–12.10) | 6.54 (6.24–6.58) | 14.82 (13.82–15.95) | 895 | yes ×3 |
+| prometheus | `d2f9720c` (1 run) | 21.5 | 0.32 | 12.65 | 7.45 | 16.77 | 909 | yes |
+| prometheus | `8ca0b7f7` (2026-12-18) | 24.3 | 0.36 | 11.74 | 8.16 | TIMEOUT (>120 s) | 2076 | no |
+| trpc | `7cd69aa0` (3 runs) | 16.0 (15.9–16.3) | 0.39 (0.39–0.39) | 1.40 (1.35–1.41) | 1.53 (1.44–1.54) | 6.77 (6.66–6.79) | 492 | yes ×3 |
+| trpc | `d2f9720c` (1 run) | 15.5 | 0.29 | 1.19 | 1.32 | 7.68 | 533 | yes |
+| trpc | `8ca0b7f7` (2026-12-18) | 20.5 | 0.32 | 1.27 | 1.37 | TIMEOUT (>120 s) | 2039 | no |
+
+- The 500-file update beats a rebuild on both repositories in every run.
+  It is now faster than codegraph (53.2 / 29.1 s), GitNexus and graphify, and
+  still behind cbm (8.1 / 4.1 s, measured 2026-12-18).
+- **Regression: the no-change update is 0.10 s slower**: 0.32 → 0.42 s on
+  prometheus and 0.29 → 0.39 s on trpc. Bisected on gitleaks with three runs per
+  build (0.41–0.42 s before, 0.56–0.57 s after) to `aa097ea7` "fs: the walk
+  honours .git/info/exclude and core.excludesFile" on `fix/cli-e2e`. Every build
+  before it measures 0.41–0.43 s, and every build from it on measures 0.56–0.61 s.
+  It is still the fastest no-change update measured; the next best is cbm at 1.56 s.
+- trpc A and B are 0.2 s slower than d2f9720c's single run, and prometheus A,
+  B and C are 0.9 to 2.0 s faster. The d2f9720c side is one run, so neither is
+  settled.
+
+### Query latency: ms, 20 MCP calls per repo
+
+| Server | Repo | init | first | p50 | p95 | p99 | `callers` p50 | d2f9720c init / first / p50 / p95 / p99 (1 run) |
+|---|---|---|---|---|---|---|---|---|
+| minimal | gitleaks | 67 | 237 (234–237) | 5.4 (5.3–5.4) | 8 | 9 | 6.6 | 72 / 147 / 5.7 / 8 / 9 |
+| minimal | prometheus | 40 | 298 (292–307) | 9.5 (9.4–9.5) | 17 | 19 | 6.3 | 41 / 216 / 9.1 / 18 / 78 |
+| minimal | fastapi | 248 | 265 (263–268) | 7.8 (7.7–7.9) | 15 | 15 | 12.6 | 252 / 174 / 7.4 / 15 / 74 |
+| minimal | trpc | 170 | 253 (251–253) | 8.0 (7.8–8.1) | 17 | 18 | 13.4 | 165 / 165 / 7.5 / 17 / 36 |
+| minimal | otel-demo | 129 | 277 (269–281) | 15.3 (14.7–15.3) | 20 | 21 | 15.2 | 133 / 176 / 15.1 / 21 / 22 |
+| standard | gitleaks | 72 | 235 | 6.3 | 11 | 13 | 6.5 | – |
+| standard | prometheus | 51 | 284 | 9.9 | 23 | 25 | 7.1 | – |
+| standard | fastapi | 256 | 262 | 10.3 | 32 | 34 | 13.3 | – |
+| standard | trpc | 179 | 251 | 9.8 | 21 | 22 | 13.9 | – |
+| standard | otel-demo | 138 | 268 | 15.7 | 19 | 22 | 15.8 | – |
+
+- Warm p50 is 5 to 15 ms, against 25.8 to 46.1 ms on 2026-12-18. p95 is
+  at most 32 ms, against up to 532 ms.
+- `callers` p50 is 6 to 16 ms, against up to 530 ms. Gap 5 is closed at p95/p99.
+- GraphLume's p50 is now ahead of cbm (14 to 18 ms), GitNexus and repowise, and
+  behind graphify (1.6 to 2.0 ms).
+- The answer text is the same size within 0.3 % (36,426 / 62,157 / 65,373 /
+  68,427 / 86,807 B).
+- **Regression: the first tool call after `initialize` is about 90 ms slower**:
+  234 to 307 ms, against 147 to 216 ms at d2f9720c and 148 to 199 ms on
+  2026-12-18. Warm calls are unaffected. Not bisected.
+
+### Go call edges vs `go/types`, `index` + `resolve`
+
+Scored with `score.py` (default `--literal-caller enclosing`) against the
+2026-12-18 oracle files.
+
+| Repo | Module cache for `resolve` | tp / fp / fn | Precision | Recall | F1 |
+|---|---|---|---|---|---|
+| gitleaks | the oracle's (`/tmp/graphlume-competitive-bench/gomod`) | 1,690 / 11 / 0 | 0.9935 | 1.000 | 0.9968 |
+| prometheus | the oracle's | 28,968 / 140 / 7 | 0.9952 | 0.9997 | 0.9974 |
+| prometheus | the cold suite's sandbox `HOME` (empty: 105 packages with stubbed imports) | 28,968 / 315 / 7 | 0.9892 | 0.9997 | 0.9945 |
+| gitleaks, heuristic `index` only | – | 1,591 / 3 / 99 | 0.9981 | 0.9414 | 0.9689 |
+| prometheus, heuristic `index` only | – | 22,864 / 1,037 / 3,345 | 0.9566 | 0.8632 | 0.9075 |
+
+- Section 5 gave gitleaks 0.994 precision and prometheus 0.974. Prometheus with
+  its dependencies present is now 0.9952.
+- The cold suite does not set `GOMODCACHE`, so the timings above were taken
+  with an empty module cache on both sides (d2f9720c and `7cd69aa0`). That is
+  the 2026-12-18 condition too.
 
 ## Fixes applied after the benchmark [MEASURED LOCALLY]
 
