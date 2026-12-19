@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -674,7 +675,7 @@ func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, ar
 			stronger = string(set.Floor)
 		}
 		var ranked []rankedRoute
-		ranked, stubs = s.rankRoutes(ctx, from.RunID, set.Paths)
+		ranked, stubs = s.rankRoutes(ctx, from.RunID, set.Paths, kinds)
 		for i, r := range ranked {
 			if i >= maxTracedPaths {
 				break
@@ -695,7 +696,7 @@ func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, ar
 		// it has no count of the rest, so a full list may be a cut one.
 		summary.Routes, summary.Capped = len(paths), len(paths) >= maxTracedPaths
 		var ranked []rankedRoute
-		if ranked, stubs = s.rankRoutes(ctx, from.RunID, paths); len(ranked) > 0 {
+		if ranked, stubs = s.rankRoutes(ctx, from.RunID, paths, kinds); len(ranked) > 0 {
 			summary.Confidence = string(ranked[0].weakC)
 		}
 	}
@@ -745,7 +746,7 @@ func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, ar
 		}
 		for pi, p := range paths {
 			for hi := 0; hi+1 < len(p); hi++ {
-				it := s.hopItem(ctx, from.RunID, p[hi], p[hi+1], pi+1, hi+1, len(p)-1)
+				it := s.hopItem(ctx, from.RunID, p[hi], p[hi+1], pi+1, hi+1, len(p)-1, kinds)
 				if name, ok := stubs[p[hi+1]]; ok && hi+2 < len(p) {
 					it.Why += "; " + name + " has no source of its own (a stub), so this route ranks below clean ones"
 				}
@@ -753,6 +754,27 @@ func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, ar
 			}
 		}
 		resp.Route = &summary
+		if len(kinds) == 0 {
+			// The search follows every kind of edge, and a reference between
+			// two symbols is often proven where the call is not: trace answered
+			// with an exact reference and "proven" while the call was medium
+			// (E2E D13). Nothing is false, but the route is not a call chain.
+			other := map[string]int{}
+			for _, it := range resp.Items {
+				if it.Kind != "calls" && it.Kind != "implemented_by" && it.Kind != "hop" {
+					other[it.Kind]++
+				}
+			}
+			if len(other) > 0 {
+				var parts []string
+				for _, k := range slices.Sorted(maps.Keys(other)) {
+					parts = append(parts, fmt.Sprintf("%d %s", other[k], k))
+				}
+				resp.Notes = append(resp.Notes, fmt.Sprintf("Not every hop shown is a call (%s): a reference proves "+
+					"that one symbol names the other, not that it calls it, and its confidence says nothing about a "+
+					"call between the two. For a route made of calls alone, pass kinds=[\"CALLS\"].", strings.Join(parts, ", ")))
+			}
+		}
 		if summary.Capped {
 			resp.Notes = append(resp.Notes, "The search reached a limit (capped): there may be more tied routes than counted.")
 		}
@@ -796,9 +818,9 @@ func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, ar
 }
 
 // hopItem renders one step of a route, with the evidence for that step.
-func (s *Server) hopItem(ctx context.Context, runID, src, dst int64, pathNo, hopNo, hops int) Item {
+func (s *Server) hopItem(ctx context.Context, runID, src, dst int64, pathNo, hopNo, hops int, kinds []model.EdgeKind) Item {
 	where := fmt.Sprintf("route %d, hop %d of %d", pathNo, hopNo, hops)
-	e, ok, err := s.deps.Registry.EdgeBetween(ctx, runID, src, dst)
+	e, ok, err := s.hopEdge(ctx, runID, src, dst, kinds)
 	if err == nil && !ok {
 		// A step through an interface: the edge is the implementer's own
 		// IMPLEMENTS edge, read from the interface method to the code that runs.

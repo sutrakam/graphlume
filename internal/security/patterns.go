@@ -138,6 +138,21 @@ var detectors = []detector{
 		},
 	},
 
+	// The same "user:secret@host" shape with no scheme in front, as in an SQL
+	// seed ('admin:Sup3rS3cretPassw0rd@x') or a DSN written without one (E2E
+	// D14). Without "://" the shape alone is loose ("npm:lodash@4",
+	// "Contact:alice@example.com"), so the value must read as a password: 8 to
+	// 128 bytes holding both a letter and a digit. The literal ':' leads the
+	// pattern so the scan can jump between colons.
+	//
+	// Guard: a match contains '@'. Sound.
+	{
+		cat:    CategoryConnectionString,
+		re:     regexp.MustCompile(`:([^:@/\s"'<>()\[\]{},;=]{8,128})@[A-Za-z0-9]`),
+		guard:  func(t string, s signals) bool { return s.at },
+		accept: hasLetterAndDigit,
+	},
+
 	// Guard: every AWS key ID is a four-character prefix plus sixteen more
 	// [A-Z0-9], so any match implies a 20-byte run of upper-case alphanumerics.
 	// That run is rare in ordinary code (underscores and lower case break it),

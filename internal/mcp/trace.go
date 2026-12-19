@@ -194,7 +194,7 @@ type rankedRoute struct {
 // intermediate stubs (symbols with no source of their own), then a stronger
 // weakest hop, then the search's own order. It returns the routes in that
 // order, the confidence of the best, and the names of the stub nodes met.
-func (s *Server) rankRoutes(ctx context.Context, runID int64, paths [][]int64) ([]rankedRoute, map[int64]string) {
+func (s *Server) rankRoutes(ctx context.Context, runID int64, paths [][]int64, kinds []model.EdgeKind) ([]rankedRoute, map[int64]string) {
 	var ids []int64
 	seen := map[int64]bool{}
 	for _, p := range paths {
@@ -221,7 +221,7 @@ func (s *Server) rankRoutes(ctx context.Context, runID int64, paths [][]int64) (
 					r.stubs++
 				}
 			}
-			c, ok := s.hopConfidence(ctx, runID, p[hi], p[hi+1])
+			c, ok := s.hopConfidence(ctx, runID, p[hi], p[hi+1], kinds)
 			if ok && (r.weak == 0 || c.Rank() < r.weak) {
 				r.weak, r.weakC = c.Rank(), c
 			}
@@ -239,8 +239,8 @@ func (s *Server) rankRoutes(ctx context.Context, runID int64, paths [][]int64) (
 
 // hopConfidence is the confidence of the edge a route steps along, reading an
 // interface step from the implementer's own edge as hopItem does.
-func (s *Server) hopConfidence(ctx context.Context, runID, src, dst int64) (model.Confidence, bool) {
-	e, ok, err := s.deps.Registry.EdgeBetween(ctx, runID, src, dst)
+func (s *Server) hopConfidence(ctx context.Context, runID, src, dst int64, kinds []model.EdgeKind) (model.Confidence, bool) {
+	e, ok, err := s.hopEdge(ctx, runID, src, dst, kinds)
 	if err != nil {
 		return "", false
 	}
@@ -252,4 +252,39 @@ func (s *Server) hopConfidence(ctx context.Context, runID, src, dst int64) (mode
 		e = back
 	}
 	return model.Confidence(e.Confidence), true
+}
+
+// hopEdgeScan bounds the outgoing edges read to find a hop of given kinds.
+const hopEdgeScan = 1000
+
+// hopEdge is the edge a route steps along from src to dst: the strongest one
+// of the kinds the search followed. With no kinds that is the strongest of
+// any kind. A search limited to CALLS was rendered and graded from a
+// REFERENCES edge between the same two symbols, so a medium call read as an
+// exact, proven route (E2E D13).
+func (s *Server) hopEdge(ctx context.Context, runID, src, dst int64, kinds []model.EdgeKind) (registry.EdgeHit, bool, error) {
+	if len(kinds) == 0 {
+		return s.deps.Registry.EdgeBetween(ctx, runID, src, dst)
+	}
+	want := make([]string, len(kinds))
+	for i, k := range kinds {
+		want[i] = string(k)
+	}
+	out, _, err := s.deps.Registry.EdgePage(ctx, runID, src, false, hopEdgeScan, 0, registry.EdgeFilter{Kinds: want})
+	if err != nil {
+		return registry.EdgeHit{}, false, err
+	}
+	var best registry.EdgeHit
+	found := false
+	for _, e := range out {
+		if e.DstID == dst && (!found || model.Confidence(e.Confidence).Rank() > model.Confidence(best.Confidence).Rank()) {
+			best, found = e, true
+		}
+	}
+	if !found && len(out) == hopEdgeScan {
+		// A hub with more edges than were read: the strongest of any kind is
+		// a better answer than none.
+		return s.deps.Registry.EdgeBetween(ctx, runID, src, dst)
+	}
+	return best, found, nil
 }

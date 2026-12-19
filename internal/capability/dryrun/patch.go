@@ -109,26 +109,33 @@ func analyzePatch(
 		return nil, fmt.Errorf("in-memory parse failed: %w", err)
 	}
 
+	// A definition is matched by its qualified name. The bare name is a
+	// fallback only when one definition carries it on each side: methods of
+	// one name on different types (Sq.Area, Circ.Area) are different
+	// definitions and are never compared with each other.
 	newSymsByFQN := make(map[string]model.Symbol, len(parseRes.Symbols))
 	newSymsByName := make(map[string]model.Symbol, len(parseRes.Symbols))
-	newSignatures := make(map[string]string)
+	newNameCount := make(map[string]int, len(parseRes.Symbols))
 	// Signatures are read from the new content as the index holds the old:
 	// masked (security.RedactFile). A value changed in a .tf is then not a
 	// signature change, and no proposed value reaches the report.
 	served, _ := security.RedactFile(normPath, newContent)
 	contentLines := strings.Split(served, "\n")
 
+	sigByFQN := make(map[string]string, len(parseRes.Symbols))
+	sigByName := make(map[string]string, len(parseRes.Symbols))
 	for _, s := range parseRes.Symbols {
 		sig := s.Signature
 		if sig == "" {
 			sig = DeclarationSignature(contentLines, s.Range)
 		}
-		newSignatures[s.Name] = sig
 		if s.FQN != "" {
 			newSymsByFQN[s.FQN] = s
-			newSignatures[s.FQN] = sig
+			sigByFQN[s.FQN] = sig
 		}
 		newSymsByName[s.Name] = s
+		sigByName[s.Name] = sig
+		newNameCount[s.Name]++
 	}
 
 	defs, err := reg.DefinitionsInFiles(ctx, runID, []string{normPath})
@@ -155,10 +162,21 @@ func analyzePatch(
 	var pending []pendingCallers
 
 	// Check existing symbols against new AST
+	oldNameCount := make(map[string]int, len(existingSyms))
+	for _, oldSym := range existingSyms {
+		oldNameCount[oldSym.Name]++
+	}
 	for _, oldSym := range existingSyms {
 		newSym, exists := newSymsByFQN[oldSym.FQN]
-		if !exists {
-			newSym, exists = newSymsByName[oldSym.Name]
+		newSig := sigByFQN[oldSym.FQN]
+		if !exists && newNameCount[oldSym.Name] > 0 {
+			if newNameCount[oldSym.Name] > 1 || oldNameCount[oldSym.Name] > 1 {
+				// The name is still defined, but which definition this one
+				// became is not known: it is neither deleted nor compared.
+				continue
+			}
+			newSym, exists = newSymsByName[oldSym.Name], true
+			newSig = sigByName[oldSym.Name]
 		}
 
 		if !exists {
@@ -176,10 +194,6 @@ func analyzePatch(
 			}
 			pending = append(pending, pendingCallers{oldSym, "symbol deleted in proposed edit", callers})
 		} else {
-			newSig := newSignatures[newSym.Name]
-			if newSig == "" && newSym.FQN != "" {
-				newSig = newSignatures[newSym.FQN]
-			}
 			oldSig := oldSym.Signature
 			if oldSig == "" {
 				// Most parsers store no signature. Read the declaration
@@ -270,7 +284,8 @@ func analyzePatch(
 	safe := len(impactedCallers) == 0 && incomplete == ""
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "Speculative Dry-Run for %s (%s):\n", normPath, parser.Language())
+	// The verdict shares the first line, which is the answer's summary.
+	fmt.Fprintf(&b, "Speculative Dry-Run for %s (%s): ", normPath, parser.Language())
 	if safe {
 		fmt.Fprintf(&b, "✓ SAFE: 0 broken callers. %d symbol changes detected.\n", len(diffs))
 	} else if len(impactedCallers) == 0 {

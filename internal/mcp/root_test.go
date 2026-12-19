@@ -26,7 +26,7 @@ func (f fakeRootCaller) Call(_ context.Context, tool string, _ json.RawMessage) 
 
 // rootTestServer is a server over an empty committed index whose `root`
 // argument is routed by rr, with a real client connected.
-func rootTestServer(t *testing.T, rr *RootRouter) *sdk.ClientSession {
+func rootTestServer(t *testing.T, rr *RootRouter, tune ...func(*config.Config)) *sdk.ClientSession {
 	t.Helper()
 	ctx := context.Background()
 	db, err := store.OpenMemory(ctx)
@@ -44,6 +44,9 @@ func rootTestServer(t *testing.T, rr *RootRouter) *sdk.ClientSession {
 	}
 	cfg := config.Defaults()
 	cfg.ProjectName = "testproj"
+	for _, f := range tune {
+		f(&cfg)
+	}
 	srv, err := New(Deps{Registry: reg, Config: cfg, RootRouter: rr})
 	if err != nil {
 		t.Fatal(err)
@@ -169,5 +172,35 @@ func TestRootPoolEvictsByBudget(t *testing.T) {
 	}
 	if closed[multirepo.CanonicalPath(a)] != 1 || closed[multirepo.CanonicalPath(b)] != 0 {
 		t.Errorf("eviction closed %v; want only %s", closed, a)
+	}
+}
+
+// On a profile that advertises an output schema, the unknown-root answer is
+// not an error, so it carries structuredContent that the schema accepts
+// (E2E D3): a client that validates results otherwise rejects it.
+func TestUnknownRootAnswerCarriesStructuredContent(t *testing.T) {
+	parallelTest(t)
+	self := t.TempDir()
+	pool := multirepo.NewPool(multirepo.RuntimePoolConfig{}, func(_ context.Context, root string) (*multirepo.Runtime, error) {
+		return &multirepo.Runtime{Value: fakeRootCaller{root: root}}, nil
+	})
+	t.Cleanup(pool.Close)
+	sess := rootTestServer(t, &RootRouter{Self: self, Registered: func() []string { return []string{self} }, Pool: pool},
+		func(c *config.Config) { c.MCPProfile = config.MCPFull })
+	for _, tool := range []string{"symbol", "callers", "search"} {
+		res := callTool(t, sess, tool, map[string]any{"name": "x", "query": "x", "root": "/nonexistent/root"})
+		if res.IsError {
+			t.Fatalf("%s: unknown root is guidance, not an error:\n%s", tool, resultText(res))
+		}
+		raw, err := json.Marshal(res.StructuredContent)
+		if err != nil || res.StructuredContent == nil {
+			t.Fatalf("%s: no structuredContent:\n%s", tool, resultText(res))
+		}
+		var body struct {
+			Summary *string `json:"summary"`
+		}
+		if err := json.Unmarshal(raw, &body); err != nil || body.Summary == nil || !strings.HasPrefix(*body.Summary, "UNKNOWN") {
+			t.Errorf("%s: structuredContent lacks the summary the schema requires: %s", tool, raw)
+		}
 	}
 }

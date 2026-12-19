@@ -426,11 +426,16 @@ func contextBudget(args taskContextArgs, maxItems int) (devctx.Budget, string) {
 		files = args.Limit
 	}
 	if args.MaxTokens > 0 {
-		note := ""
-		if files > 0 {
-			note = fmt.Sprintf("max_tokens %d sized this pack; the item cap of %d (max_files or limit) was not applied. max_tokens wins when both are given.", args.MaxTokens, files)
+		var notes []string
+		// Said, not done silently: a caller who asked for 500 tokens and got
+		// a pack sized for 1000 had no way to tell (E2E D11).
+		if used := clampContextTokens(args.MaxTokens); used != args.MaxTokens {
+			notes = append(notes, fmt.Sprintf("max_tokens %d is outside the 1000 to 64000 this tool assembles for, so the pack was sized for %d.", args.MaxTokens, used))
 		}
-		return budgetForTokens(args.MaxTokens), note
+		if files > 0 {
+			notes = append(notes, fmt.Sprintf("max_tokens %d sized this pack; the item cap of %d (max_files or limit) was not applied. max_tokens wins when both are given.", args.MaxTokens, files))
+		}
+		return budgetForTokens(args.MaxTokens), strings.Join(notes, " ")
 	}
 	b := budgetForTokens(contextDefaultTokens)
 	if files > 0 {
@@ -446,13 +451,17 @@ func contextBudget(args taskContextArgs, maxItems int) (devctx.Budget, string) {
 // view, so the smallest the range allows.
 const contextDefaultTokens = 1000
 
+// clampContextTokens is a caller's token figure within the range a pack is
+// assembled for.
+func clampContextTokens(tokens int) int { return max(1000, min(tokens, 64000)) }
+
 // budgetForTokens is the pack budget for a caller's token figure. The token
 // ceiling is the figure itself, clamped; the item and file counts follow the
 // calibrated profile nearest to it, so a 32k pack can hold more than an 8k
 // one instead of the same items with longer excerpts. The graph walk is not
 // widened: depth multiplies the work, and a budget is about what is returned.
 func budgetForTokens(tokens int) devctx.Budget {
-	tokens = max(1000, min(tokens, 64000))
+	tokens = clampContextTokens(tokens)
 	b := devctx.DefaultBudget()
 	switch {
 	case tokens <= 4000:

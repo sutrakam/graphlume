@@ -349,7 +349,13 @@ func (s *Server) referencesFor(
 	if note := bindingNote(binding, total+constructions); note != "" {
 		resp.Notes = append(resp.Notes, note)
 	}
-	if note := sites.note(target.Name); note != "" {
+	proven := map[string]bool{}
+	for _, e := range incoming {
+		if e.Confidence == string(model.ConfidenceExact) {
+			proven[fmt.Sprintf("%s:%d", e.EvidenceFile, e.EvidenceLine)] = true
+		}
+	}
+	if note := sites.note(target.Name, proven); note != "" {
 		resp.Notes = append(resp.Notes, note)
 	}
 	if note := sel.note(q); note != "" {
@@ -548,6 +554,8 @@ type boundSiteSet struct {
 	// the source does not state. The resolver binds those on the member name
 	// alone, because nothing it can read says which type the receiver is.
 	onValue int
+	// onValueAt are the "path:line" sites onValue counts, one per site.
+	onValueAt []string
 	// impossible counts, per receiver, the calls made on an instance, a value,
 	// a stated type or an expression. See conflict.
 	impossible map[string]int
@@ -590,6 +598,7 @@ func (s *Server) boundSites(ctx context.Context, runID int64, target registry.Sy
 		switch b.ReceiverKind {
 		case model.ReceiverValue, model.ReceiverExpr:
 			set.onValue++
+			set.onValueAt = append(set.onValueAt, key)
 			set.impossible[spelling(b)]++
 		case model.ReceiverSelf, model.ReceiverSuper, model.ReceiverType:
 			set.impossible[spelling(b)]++
@@ -633,10 +642,21 @@ func withoutKey(m map[string]int, key string) map[string]int {
 // calls are spelled more than one way, or some of them were bound on the
 // member name alone. Silent otherwise: one spelling bound through its
 // qualifier is nothing to report.
-func (b boundSiteSet) note(name string) string {
+//
+// proven holds the "path:line" sites whose row the compiler proved (exact).
+// A call bound on the name alone and then proven is not one "most likely to
+// be a call to something else": saying so beside a row marked exact
+// contradicted it (E2E D12).
+func (b boundSiteSet) note(name string, proven map[string]bool) string {
 	quals := b.qualifiers()
 	oneSpelling := len(quals) == 0 || len(quals) == 1 && b.counts[""] == 0
-	if oneSpelling && b.onValue == 0 {
+	unproven := b.onValue
+	for _, k := range b.onValueAt {
+		if proven[k] {
+			unproven--
+		}
+	}
+	if oneSpelling && unproven == 0 {
 		return ""
 	}
 	var parts []string
@@ -655,11 +675,17 @@ func (b boundSiteSet) note(name string) string {
 		parts = append(parts, fmt.Sprintf("%s.%s ×%d", clip(q.name, 60), name, q.count))
 	}
 	out := "How the calls bound to this definition were made: " + strings.Join(parts, ", ") + "."
-	if b.onValue > 0 {
+	if unproven > 0 {
 		out += fmt.Sprintf(" %d of them were made on a value or an expression whose type the source does not "+
 			"state. Those were bound on the member NAME alone, because no other type in the repository "+
 			"declares a member of it; nothing showed that the receiver is this definition's type, so "+
-			"they are the rows most likely to be a call to something else.", b.onValue)
+			"they are the rows most likely to be a call to something else.", unproven)
+		if n := b.onValue - unproven; n > 0 {
+			out += fmt.Sprintf(" %d more made that way were proven by the compiler.", n)
+		}
+	} else if b.onValue > 0 {
+		out += fmt.Sprintf(" %d of them were made on a value or an expression whose type the source does not "+
+			"state, and the compiler proved each of them.", b.onValue)
 	} else {
 		out += " A qualified call is bound through what its qualifier names (an imported package, a " +
 			"module, a type, or a field of a stated type), so one definition is expected to be spelled " +

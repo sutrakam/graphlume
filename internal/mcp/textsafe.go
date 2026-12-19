@@ -47,6 +47,38 @@ func singleLine(s string) string {
 	return b.String()
 }
 
+// splitSummaryLines keeps Summary to its first line and makes each further
+// line a note, after the notes already there.
+//
+// A summary is one line. patch and preview_edit wrote a report of several
+// lines into it, and singleLine then printed it as one line with U+FFFD where
+// each break was, while structuredContent kept the breaks, so the text and
+// the structure disagreed (E2E D19). A note line is still a field through
+// singleLine, so a break inside a name cannot start a line.
+func (r *Response) splitSummaryLines() {
+	if !strings.ContainsAny(r.Summary, "\r\n") {
+		return
+	}
+	lines := reportLines(r.Summary)
+	if len(lines) == 0 {
+		r.Summary = ""
+		return
+	}
+	r.Summary = lines[0]
+	r.Notes = append(r.Notes, lines[1:]...)
+}
+
+// reportLines is a report's non-blank lines, trailing space trimmed.
+func reportLines(s string) []string {
+	var out []string
+	for _, l := range strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n") {
+		if l = strings.TrimRight(l, " \t\r"); strings.TrimSpace(l) != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
 // singleLineAll is singleLine of each element, as a new slice when any changes.
 func singleLineAll(ss []string) []string {
 	for i, s := range ss {

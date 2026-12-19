@@ -80,3 +80,42 @@ func TestFileStateNamesFilesChangedOnDisk(t *testing.T) {
 		t.Fatalf("lead = %q", lead)
 	}
 }
+
+// A not-found answer has no files to name, but while the index is known to be
+// behind the code it still opens with a marker: the name may be what was just
+// written (E2E D5). With the index caught up it opens bare.
+func TestEmptyUngradedAnswerSaysTheIndexIsBehind(t *testing.T) {
+	parallelTest(t)
+	ctx := context.Background()
+	db, err := store.OpenMemory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	reg := registry.New(db)
+	run, err := reg.BeginRun(ctx, "fast", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.CommitRun(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Defaults()
+	s := &Server{deps: Deps{Registry: reg, Config: cfg}}
+	miss := func(fresh string) *Response {
+		return &Response{IndexRevision: run.ID, Summary: `No symbol named "DirectSquare" in the index.`,
+			Provenance: &Provenance{Freshness: fresh}}
+	}
+
+	behind := miss(FreshnessBehind)
+	behind.unseenClause = s.unseenClause(withRefresh(ctx, RefreshOutcome{LastCheck: time.Now(), Pending: 1}), behind)
+	if lead := behind.lead(); !strings.HasPrefix(lead, leadIncomplete) || !strings.Contains(lead, "behind the working tree") {
+		t.Fatalf("a miss while the index is behind opens %q", lead)
+	}
+
+	current := miss(FreshnessCurrent)
+	current.unseenClause = s.unseenClause(withRefresh(ctx, RefreshOutcome{LastCheck: time.Now()}), current)
+	if current.unseenClause != "" {
+		t.Fatalf("a miss on a caught-up index got a marker: %q", current.unseenClause)
+	}
+}
