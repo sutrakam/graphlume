@@ -312,6 +312,11 @@ type Resolver struct {
 	guide  GuidedCandidates
 	gfiles *guidedFiles
 
+	// objcSelectors is the run's Objective-C selectors by the Swift names they
+	// import as, read on first use (swiftobjc.go).
+	objcSelectors       map[string][]string
+	objcSelectorsLoaded bool
+
 	// retrying is true while a reference is being looked at again over the
 	// candidates its source points to. Rules that exist only for that second
 	// look (pickNamedImport) and the refusal of uniqueness claims read it.
@@ -619,6 +624,9 @@ func (r *Resolver) ResolveFile(
 			return nil, nil, fmt.Errorf("spellings for %s: %w", fr.Path, err)
 		}
 	}
+	if err := r.bridgeSwiftObjC(ctx, spec, fr, symbols); err != nil {
+		return nil, nil, fmt.Errorf("swift and objective-c names for %s: %w", fr.Path, err)
+	}
 	if spec.ReExports {
 		// `show` and `hide`: a name an import does not let through is not
 		// among the candidates for the tiers to bind.
@@ -684,6 +692,13 @@ func (r *Resolver) ResolveFile(
 				best.confidence = weaker(best.confidence, model.ConfidenceMedium)
 				best.reason += " (an initialiser in an extension of a core type, which has its own)"
 			}
+		}
+		if bridgedAcrossSwiftObjC(spec, ref, best.entry) {
+			// Reached through the Swift and Objective-C name mapping
+			// (swiftobjc.go): the labels that would tell two selectors of one
+			// Swift name apart are not in the index.
+			best.confidence = weaker(best.confidence, model.ConfidenceMedium)
+			best.reason += " (the Objective-C selector " + objcSide(ref, best.entry) + " as Swift names it)"
 		}
 		if best.entry.AddsMethod && best.confidence == model.ConfidenceHigh {
 			// A Julia method on another module's function

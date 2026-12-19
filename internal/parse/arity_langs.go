@@ -348,3 +348,19 @@ func registerRustArity() {
 		},
 	}
 }
+
+// Swift: a call records how many arguments it passes, labelled or not, and a
+// single trailing closure is one more (`xs.reduce(0) { ... }` passes two).
+// Several trailing closures, and every Swift declaration, record no count:
+// the count is read only to choose among the Objective-C selectors a Swift
+// name imports (resolve/infer/swiftobjc.go), whose counts are their colons.
+func init() {
+	argCountQueries["swift"] = `
+(call_expression . (simple_identifier) @name (call_suffix) @args)
+(call_expression (navigation_expression (navigation_suffix (simple_identifier) @name .)) (call_suffix) @args)
+`
+	arityDialects["swift"] = arityDialect{
+		items:   map[string]bool{"value_argument": true, "lambda_literal": true, "annotated_lambda": true},
+		flatten: map[string]bool{"value_arguments": true},
+	}
+}
