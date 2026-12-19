@@ -83,7 +83,9 @@ func extractRustBuilder(lines []string, actixFile bool) []Route {
 				}
 				r := Route{Method: verb, Path: full, Framework: FrameworkRustActix, Line: line,
 					Confidence: model.ConfidenceHigh}
-				r.Handler, r.InlineStart, r.InlineEnd = rustBuilderHandler(v, m.Args[0])
+				var in inlineAt
+				r.Handler, in = rustBuilderHandler(v, m.Args[0])
+				r.setInline(in)
 				out = append(out, r)
 			case len(m.Args) == 1:
 				// Axum: get(handler).post(other), axum::routing::get(h).
@@ -97,7 +99,9 @@ func extractRustBuilder(lines []string, actixFile bool) []Route {
 				}
 				r := Route{Method: verb, Path: full, Framework: fw, Line: line,
 					Confidence: model.ConfidenceHigh}
-				r.Handler, r.InlineStart, r.InlineEnd = rustBuilderHandler(v, m.Args[0])
+				var in inlineAt
+				r.Handler, in = rustBuilderHandler(v, m.Args[0])
+				r.setInline(in)
 				out = append(out, r)
 			}
 		}
@@ -106,24 +110,23 @@ func extractRustBuilder(lines []string, actixFile bool) []Route {
 }
 
 // rustBuilderHandler names a handler argument, or gives a closure's span.
-func rustBuilderHandler(v *codeView, a scanArg) (string, int, int) {
+func rustBuilderHandler(v *codeView, a scanArg) (string, inlineAt) {
 	if v.funcLiteral(a) {
-		s, e := v.inlineSpan(a)
-		return "", s, e
+		return "", v.inlineSpanAt(a)
 	}
 	t := strings.TrimSpace(v.arg(a))
 	for _, r := range t {
 		if !(r == ':' || r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')) {
-			return "", 0, 0
+			return "", inlineAt{}
 		}
 	}
 	// A module path (`app::features::tag::controllers::index`) is kept whole:
 	// the handler binder maps the module to its file, where the bare name
 	// (every controller module has an index) would be ambiguous.
 	if strings.Contains(t, "::") {
-		return strings.TrimPrefix(t, "crate::"), 0, 0
+		return strings.TrimPrefix(t, "crate::"), inlineAt{}
 	}
-	return lastPathIdent(t), 0, 0
+	return lastPathIdent(t), inlineAt{}
 }
 
 // rustBuilderPrefix composes the prefixes a route call sits under: the

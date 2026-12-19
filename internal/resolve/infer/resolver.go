@@ -2803,6 +2803,12 @@ func callerOfRef(fr registry.FileRefs, ref registry.Reference) (int64, bool) {
 			// no call starts from it: `app.get('/x', handler)` is called by
 			// the function it is written in.
 			id, ok = registry.CallerAt(fr.Symbols, ref.Line, ref.Col)
+		} else if ok && registry.OutsideColumns(fr.Symbols, id, ref.Line, ref.Col) {
+			// On the definition's lines but outside its columns: written
+			// before a function literal on the line it starts, or after it on
+			// the line it ends. The innermost definition that holds the
+			// position by column is the caller, as the compiler import says.
+			id, ok = registry.CallerAt(fr.Symbols, ref.Line, ref.Col)
 		}
 		return callerFrom(fr, id, ok)
 	}

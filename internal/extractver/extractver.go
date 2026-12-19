@@ -103,6 +103,10 @@ import (
 // a ::class name, a container registration's type arguments and a module
 // passed by name as uses. These rows change in most languages, so every
 // file is re-read once.
+//
+// Also 15: a route handler written as a function literal records the
+// literal's columns, so its symbol holds the literal and not the route call
+// around it (analyze/api Route.InlineStartCol).
 const Shared = "15"
 
 // perLanguage is each language's own version; a language not listed is 0.

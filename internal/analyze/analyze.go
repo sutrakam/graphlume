@@ -222,11 +222,19 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 				}
 				inline[span] = name
 				sym := model.Symbol{
-					ID:         placeholderID(len(res.Symbols)),
-					Kind:       model.KindFunction,
-					Name:       name,
-					FQN:        model.DefaultFQN(path, name),
-					Range:      model.Range{Start: model.Position{Line: route.InlineStart}, End: model.Position{Line: route.InlineEnd}},
+					ID:   placeholderID(len(res.Symbols)),
+					Kind: model.KindFunction,
+					Name: name,
+					FQN:  model.DefaultFQN(path, name),
+					// With its columns the symbol is a written definition: the
+					// compiler import narrows a call in the literal to it, as
+					// the resolver does, so the two name one caller
+					// (registry.NestedIn). A call in the route call around the
+					// literal stays with the function that makes it.
+					Range: model.Range{
+						Start: model.Position{Line: route.InlineStart, Col: route.InlineStartCol},
+						End:   model.Position{Line: route.InlineEnd, Col: route.InlineEndCol},
+					},
 					Confidence: route.Confidence,
 					Source:     model.SourceSourceCode,
 					Doc:        "A route handler written as a function literal in the route call; it has no name in the source.",

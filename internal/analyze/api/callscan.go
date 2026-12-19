@@ -777,6 +777,28 @@ func (v *codeView) inlineSpan(a scanArg) (start, end int) {
 	return v.line(a.Start), v.line(a.End - 1)
 }
 
+// inlineAt is where a function-literal handler is written: its 1-based lines
+// and its 0-based byte columns, the end one past its last byte, as the parser
+// records a definition's extent.
+type inlineAt struct{ startLine, endLine, startCol, endCol int }
+
+// span is the extent of the bytes from start to end (exclusive).
+func (v *codeView) span(start, end int) inlineAt {
+	if end <= start {
+		return inlineAt{}
+	}
+	sl, el := v.line(start), v.line(end-1)
+	return inlineAt{startLine: sl, endLine: el, startCol: start - v.lines[sl-1], endCol: end - v.lines[el-1]}
+}
+
+// inlineSpanAt is inlineSpan with columns.
+func (v *codeView) inlineSpanAt(a scanArg) inlineAt { return v.span(a.Start, a.End) }
+
+// setInline records where a route's function-literal handler is written.
+func (r *Route) setInline(in inlineAt) {
+	r.InlineStart, r.InlineEnd, r.InlineStartCol, r.InlineEndCol = in.startLine, in.endLine, in.startCol, in.endCol
+}
+
 // chain returns the calls of the chain that ends at call i, first call first:
 // for `web::scope("/api").service(a).service(b)` asked at the last `.service`,
 // it is [scope, service(a), service(b)].

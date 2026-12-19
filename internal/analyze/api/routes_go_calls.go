@@ -72,7 +72,7 @@ func goInlineHandlers(lines []string, routes []Route) []Route {
 		line int
 		path string
 	}
-	spans := map[key][2]int{}
+	spans := map[key]inlineAt{}
 	for _, c := range v.allCalls() {
 		if len(c.Args) < 2 || c.RecvStart >= c.NameStart {
 			continue
@@ -85,8 +85,7 @@ func goInlineHandlers(lines []string, routes []Route) []Route {
 		if !ok {
 			continue
 		}
-		s, e := v.inlineSpan(last)
-		spans[key{v.line(c.NameStart), p}] = [2]int{s, e}
+		spans[key{v.line(c.NameStart), p}] = v.inlineSpanAt(last)
 	}
 	for k := range routes {
 		if routes[k].Handler != "func" {
@@ -95,7 +94,7 @@ func goInlineHandlers(lines []string, routes []Route) []Route {
 		routes[k].Handler = ""
 		for p, span := range spans {
 			if p.line == routes[k].Line && (strings.HasSuffix(routes[k].Path, p.path) || strings.HasSuffix(p.path, routes[k].Path)) {
-				routes[k].InlineStart, routes[k].InlineEnd = span[0], span[1]
+				routes[k].setInline(span)
 			}
 		}
 	}

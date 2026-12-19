@@ -1085,6 +1085,13 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 			if err := imp.placeSources(ctx, tb, f.Path, edges, twins, &res); err != nil {
 				return err
 			}
+		} else {
+			// Facts whose relation kinds are final (go/types) skip promotion,
+			// but a call the compiler places in the function around a literal
+			// the index holds as a definition of its own (a route's inline
+			// handler, which an analyser gives columns) is that definition's,
+			// as the resolver says: one call, one caller.
+			narrowSources(tb, f.Path, edges, &res)
 		}
 		if restoreDst != nil {
 			// After promotion, which has to see the line's edges whole: keep the
@@ -1214,6 +1221,26 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 // either twin arrived at the last. A source whose lines do not hold the use
 // is replaced by the definition that does hold it, and a target that has
 // twins by the twin written in the scope the use is in (registry.TwinInScope).
+// narrowSources moves the source of a call to the innermost written
+// definition inside the compiler's source that holds it (registry.NestedIn),
+// the NESTED rule of placeSources alone.
+func narrowSources(tb *tables, path string, edges []model.Edge, res *ImportResult) {
+	syms := tb.spans[path]
+	if len(syms) == 0 {
+		return
+	}
+	for i := range edges {
+		e := &edges[i]
+		if (e.Kind != model.EdgeCalls && e.Kind != model.EdgeInstantiates) || e.Evidence.FilePath != path {
+			continue
+		}
+		if inner, ok := registry.NestedIn(syms, e.SrcID, e.Evidence.Range.Start.Line, e.Evidence.Range.Start.Col); ok {
+			e.SrcID = inner
+			res.Narrowed++
+		}
+	}
+}
+
 func (imp *Importer) placeSources(ctx context.Context, tb *tables, path string, edges []model.Edge, twins map[int64][]int64, res *ImportResult) error {
 	syms := tb.spans[path]
 	if len(syms) == 0 {

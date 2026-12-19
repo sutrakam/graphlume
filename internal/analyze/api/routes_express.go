@@ -140,7 +140,9 @@ func expressRouteCalls(src string) []expressRouteCall {
 		}
 		r := Route{Method: verb, Path: path, Framework: FrameworkExpress, Line: v.line(c.NameStart),
 			Confidence: model.ConfidenceHigh}
-		r.Handler, r.InlineStart, r.InlineEnd = expressHandler(v, last, 2)
+		var in inlineAt
+		r.Handler, in = expressHandler(v, last, 2)
+		r.setInline(in)
 		for _, a := range c.Args[1 : len(c.Args)-1] {
 			if t := strings.TrimSpace(v.arg(a)); jsIdentPath.MatchString(t) {
 				r.Middlewares = append(r.Middlewares, lastIdent(t))
@@ -247,24 +249,23 @@ func expressHandlerShaped(v *codeView, a scanArg) bool {
 // span of a function literal. A wrapper call (`asyncHandler(fn)`,
 // `catchErrors(async (req, res) => {...})`) is looked through to its last
 // argument, depth levels deep.
-func expressHandler(v *codeView, a scanArg, depth int) (string, int, int) {
+func expressHandler(v *codeView, a scanArg, depth int) (string, inlineAt) {
 	if v.funcLiteral(a) {
-		s, e := v.inlineSpan(a)
-		return "", s, e
+		return "", v.inlineSpanAt(a)
 	}
 	t := strings.TrimSpace(v.arg(a))
 	if jsIdentPath.MatchString(t) {
-		return lastIdent(t), 0, 0
+		return lastIdent(t), inlineAt{}
 	}
 	if depth == 0 {
-		return "", 0, 0
+		return "", inlineAt{}
 	}
 	// `x.bind(...)` names x.
 	open := strings.Index(t, "(")
 	if open > 0 && strings.HasSuffix(strings.TrimSpace(t[:open]), ".bind") {
 		callee := strings.TrimSuffix(strings.TrimSpace(t[:open]), ".bind")
 		if jsIdentPath.MatchString(callee) {
-			return lastIdent(callee), 0, 0
+			return lastIdent(callee), inlineAt{}
 		}
 	}
 	// The wrapper's own call: the one whose parentheses close the argument.
@@ -273,7 +274,7 @@ func expressHandler(v *codeView, a scanArg, depth int) (string, int, int) {
 			return expressHandler(v, c.Args[len(c.Args)-1], depth-1)
 		}
 	}
-	return "", 0, 0
+	return "", inlineAt{}
 }
 
 // expressUnknownIsRoute decides a call on a receiver of unknown origin by its

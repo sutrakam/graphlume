@@ -208,6 +208,20 @@ func HoldsLine(symbols []EnclosingSymbol, id int64, line int) (holds, known bool
 	return false, false
 }
 
+// OutsideColumns reports whether the symbol id is a written definition whose
+// columns put the position outside it although its lines hold the line: a
+// call on the line a function literal starts on, written before the literal
+// (`r.Get("/x", mw(h), func(w, r) {`), is not the literal's. Such a position
+// is answered by CallerAt, as the importer of compiler facts answers it.
+func OutsideColumns(symbols []EnclosingSymbol, id int64, line, col int) bool {
+	for _, s := range symbols {
+		if s.ID == id {
+			return written(s) && s.StartLine <= line && line <= s.EndLine && !holds(s, line, col)
+		}
+	}
+	return false
+}
+
 // IsStandIn reports whether id is the endpoint an analyser made for a route:
 // it is not code, and no call starts from it.
 func IsStandIn(symbols []EnclosingSymbol, id int64) bool {

@@ -146,6 +146,10 @@ type Route struct {
 	// literal calls and reads is attributed to the route's handler and not to
 	// the enclosing function. Zero when the handler is named.
 	InlineStart, InlineEnd int
+	// InlineStartCol and InlineEndCol are the literal's 0-based byte columns
+	// on those lines, the end one past its last byte, so its symbol holds the
+	// literal and not the route call around it. Both zero when not known.
+	InlineStartCol, InlineEndCol int
 }
 
 // InlineHandlerName is the name of the symbol that stands for a handler

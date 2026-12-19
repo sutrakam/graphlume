@@ -56,6 +56,11 @@ func main() {
 	if ping == nil || ping.Handler != "" || ping.InlineStart != 5 || ping.InlineEnd != 7 {
 		t.Errorf("GET /ping = %+v, want an inline handler spanning 5-7", ping)
 	}
+	// The literal's columns: from `func` on line 5 to one past the `}` that
+	// closes it on line 7, so the route call before it is not inside.
+	if ping != nil && (ping.InlineStartCol != 16 || ping.InlineEndCol != 2) {
+		t.Errorf("GET /ping inline columns %d-%d, want 16-2", ping.InlineStartCol, ping.InlineEndCol)
+	}
 	if list == nil || list.Handler != "listArticles" || len(list.Middlewares) == 0 || list.Middlewares[len(list.Middlewares)-1] != "paginate" {
 		t.Errorf("GET /articles = %+v, want listArticles with middleware paginate; routes %v", list, routeFacts(got))
 	}

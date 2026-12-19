@@ -71,19 +71,20 @@ func extractCSharpMinimal(lines []string) []Route {
 			routePath = "/" + routePath
 		}
 		last := c.Args[len(c.Args)-1]
-		handler, inStart, inEnd := "", 0, 0
+		handler, inline := "", inlineAt{}
 		if v.funcLiteral(last) {
-			inStart, inEnd = v.inlineSpan(last)
+			inline = v.inlineSpanAt(last)
 		} else if t := strings.TrimSpace(v.arg(last)); csharpQualifiedName.MatchString(t) {
 			handler = lastIdent(t)
 		}
 		for _, m := range methods {
-			out = append(out, Route{
+			r := Route{
 				Method: m, Path: routePath, Handler: handler,
 				Framework: FrameworkCSharpMinimal, Line: v.line(c.NameStart),
-				Confidence:  model.ConfidenceHigh,
-				InlineStart: inStart, InlineEnd: inEnd,
-			})
+				Confidence: model.ConfidenceHigh,
+			}
+			r.setInline(inline)
+			out = append(out, r)
 		}
 	}
 	return out

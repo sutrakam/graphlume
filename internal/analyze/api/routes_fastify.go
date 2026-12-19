@@ -67,7 +67,8 @@ func extractFastify(lines []string) []Route {
 		}
 		var path, handler string
 		var methods []string
-		inlineStart, inlineEnd, hasHandler := 0, 0, false
+		var inline inlineAt
+		hasHandler := false
 		for _, kv := range v.splitArgs(obj.Start+1, obj.End-1) {
 			text := strings.TrimSpace(v.arg(kv))
 			if m := fastifyURL.FindStringSubmatch(text); m != nil {
@@ -89,7 +90,7 @@ func extractFastify(lines []string) []Route {
 			if fastifyHandlerMethod.MatchString(text) {
 				// A method shorthand: `async handler (req, reply) { ... }`.
 				hasHandler = true
-				inlineStart, inlineEnd = v.inlineSpan(kv)
+				inline = v.inlineSpanAt(kv)
 				continue
 			}
 			key, _, _ := strings.Cut(text, ":")
@@ -108,7 +109,7 @@ func extractFastify(lines []string) []Route {
 				value.Start++
 			}
 			if v.funcLiteral(value) {
-				inlineStart, inlineEnd = v.inlineSpan(value)
+				inline = v.inlineSpanAt(value)
 			}
 		}
 		if path == "" || len(methods) == 0 || strings.Contains(path, "${") {
@@ -125,11 +126,12 @@ func extractFastify(lines []string) []Route {
 			if !httpMethods[verb] {
 				continue
 			}
-			out = append(out, Route{
+			r := Route{
 				Method: verb, Path: path, Handler: handler,
 				Framework: FrameworkFastify, Line: v.line(c.NameStart), Confidence: model.ConfidenceHigh,
-				InlineStart: inlineStart, InlineEnd: inlineEnd,
-			})
+			}
+			r.setInline(inline)
+			out = append(out, r)
 		}
 	}
 	return out

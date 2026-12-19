@@ -117,3 +117,34 @@ func TestTwinInScope(t *testing.T) {
 		t.Errorf("top-level twins must be left to the compiler's choice")
 	}
 }
+
+// A route's function-literal handler is a symbol with columns (an analyser
+// makes it). A call inside the literal is the literal's on both paths: the
+// compiler import narrows the outer function to it (NestedIn), and the
+// resolver's line rule agrees. A call on the literal's first line written
+// before it is the outer function's on both paths too.
+func TestInlineHandlerWithColumnsIsOneCallerOnBothPaths(t *testing.T) {
+	main := EnclosingSymbol{ID: 1, Kind: "function", StartLine: 3, StartCol: 0, EndLine: 9, EndCol: 1}
+	inline := EnclosingSymbol{ID: 2, Kind: "function", StartLine: 5, StartCol: 16, EndLine: 7, EndCol: 2}
+	syms := []EnclosingSymbol{main, inline}
+	SortEnclosing(syms)
+	if id, ok := NestedIn(syms, main.ID, 6, 2); !ok || id != inline.ID {
+		t.Errorf("a call in the literal narrows to %d %v, want the inline handler", id, ok)
+	}
+	if id, _ := EnclosingAt(syms, 6, 2); id != inline.ID {
+		t.Errorf("the resolver's caller of a call in the literal is %d, want the inline handler", id)
+	}
+	// `r.Get(...)` on line 5, column 1: before the literal.
+	if _, ok := NestedIn(syms, main.ID, 5, 1); ok {
+		t.Error("a call before the literal was narrowed into it")
+	}
+	if !OutsideColumns(syms, inline.ID, 5, 1) {
+		t.Error("a call before the literal on its first line is not outside its columns")
+	}
+	if id, ok := CallerAt(syms, 5, 1); !ok || id != main.ID {
+		t.Errorf("CallerAt before the literal = %d %v, want main", id, ok)
+	}
+	if OutsideColumns(syms, inline.ID, 6, 2) || OutsideColumns(syms, inline.ID, 5, 20) {
+		t.Error("a position inside the literal is outside its columns")
+	}
+}

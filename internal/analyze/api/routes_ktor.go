@@ -99,7 +99,7 @@ func ktorHandlerSpans(lines []string, routes []Route) {
 	}
 	for k := range routes {
 		if c, ok := byLine[routes[k].Line]; ok {
-			routes[k].InlineStart, routes[k].InlineEnd = v.line(c.BlockOpen), v.line(c.BlockClose)
+			routes[k].setInline(v.span(c.BlockOpen, c.BlockClose+1))
 		}
 	}
 }
