@@ -25,14 +25,14 @@ func decidePreTool(ctx context.Context, g *Global, in hookrouter.Input, hashes *
 // the command hook's decision, kept in the same ledger: without its rows the
 // resident form had no second-Read rule (every whole-file Read of a long file
 // was narrowed again) and no Write interlock (nothing said a Read was
-// narrowed). The row is written before the answer goes out, within the command
-// hook's bound, so the session's next call finds it.
+// narrowed). The row is spooled before the answer goes out, as the command
+// hook spools it (hookledger/spool.go): both forms write a decision the same
+// way, and the session's next call, which opens the ledger and so moves the
+// spool in first, finds it.
 func residentPreTool(ctx context.Context, g *Global, in hookrouter.Input, hashes *hashcache.Cache, served string) []byte {
 	answer, root, row, record := decidePreToolRecord(ctx, g, in, hashes, served)
 	if record && root != "" {
-		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), preToolTimes(ctx).record)
-		defer cancel()
-		hookledger.Record(rctx, root, row)
+		hookledger.Spool(root, row)
 	}
 	return answer
 }
