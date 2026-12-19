@@ -562,8 +562,18 @@ def line_of(loc):
 def edges_of(tool, copy, env):
     """Yields (caller_file, caller_name, callee_file, callee_name, confidence)."""
     if tool == "graphlume":
+        # The sixth column is set for a caller GraphLume made for a function
+        # literal (a route's inline handler): the named function the literal
+        # is written in, or <module>. score.py --literal-caller enclosing
+        # scores such an edge under that name, as the go/types oracle names it.
         return ro_rows(copy + "/.graphlume/index.db", """
-            SELECT sf.path, CASE WHEN s.kind = 'file' THEN '<module>' ELSE s.name END, df.path, d.name, e.confidence
+            SELECT sf.path, CASE WHEN s.kind = 'file' THEN '<module>' ELSE s.name END, df.path, d.name, e.confidence,
+                   CASE WHEN s.name LIKE '(inline handler line %' THEN COALESCE((
+                       SELECT p.name FROM symbols p
+                        WHERE p.file_id = s.file_id AND p.id <> s.id AND p.kind IN ('function', 'method')
+                          AND p.name NOT LIKE '(inline handler line %'
+                          AND p.start_line <= s.start_line AND max(p.end_line, p.start_line) >= s.end_line
+                        ORDER BY p.start_line DESC, p.end_line ASC LIMIT 1), '<module>') END
               FROM edges e JOIN edge_kinds k ON k.id = e.kind_id
               JOIN symbols s ON s.id = e.src_id JOIN files sf ON sf.id = s.file_id
               JOIN symbols d ON d.id = e.dst_id JOIN files df ON df.id = d.file_id
@@ -627,9 +637,12 @@ def suite_edges(tools, repos):
                 continue
             path = "%s/results/edges/%s-%s.tsv" % (ROOT, tool.replace("+", "-"), repo)
             with open(path, "w") as f:
-                for a, b, c, d, conf in rows:
-                    f.write("%s\t%s\t%s\t%s\t%s\n" % ((a or "").lstrip("./"), b if b == MODULE else bare(b),
-                                                   (c or "").lstrip("./"), bare(d), conf if conf is not None else ""))
+                for row in rows:
+                    a, b, c, d, conf = row[:5]
+                    encl = row[5] if len(row) > 5 and row[5] else ""
+                    f.write("%s\t%s\t%s\t%s\t%s%s\n" % ((a or "").lstrip("./"), b if b == MODULE else bare(b),
+                                                     (c or "").lstrip("./"), bare(d), conf if conf is not None else "",
+                                                     "\t" + (encl if encl == MODULE else bare(encl)) if encl else ""))
             print("edges %-18s %-12s %d call edges -> %s" % (tool, repo, len(rows), path), flush=True)
 
 

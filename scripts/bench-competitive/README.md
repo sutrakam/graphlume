@@ -59,6 +59,15 @@ python3 scripts/bench-competitive/bench.py edges --tools graphlume,graphlume+res
 python3 scripts/bench-competitive/score.py $BENCH_ROOT/results/edges/oracle-gitleaks.tsv $BENCH_ROOT/results/edges/graphlume-resolve-gitleaks.tsv
 ```
 
+A call written in a function literal is attributed differently by the
+oracles and by GraphLume. go/types names the named function the literal is
+written in; GraphLume gives a route's inline handler a symbol of its own and
+names that. The graphlume export carries, as a sixth column, the named
+function around such a literal, and `score.py --literal-caller enclosing`
+scores the edge under it. It is the default for the Go oracle, so the score
+measures which function is called and not how a literal is named;
+`--literal-caller as-is` scores the caller as written.
+
 ```bash
 python3 scripts/bench-competitive/score.py $BENCH_ROOT/results/edges/oracle-trpc.tsv $BENCH_ROOT/results/edges/graphlume-trpc.tsv
 ```
