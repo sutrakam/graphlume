@@ -290,9 +290,14 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 	res.Accesses = append(res.Accesses, constantUses(path, src, symbols, res.Accesses, enclosing)...)
 
 	// Configuration keys a file DECLARES become nodes; reads become staged
-	// usages. A file is one or the other — a .env declares and does not read,
-	// and source reads and does not declare — so these never both fire.
-	for _, key := range cfg.Declarations(path, src) {
+	// usages. A .env declares and source reads; the one overlap is a
+	// placeholder inside a configuration value (`${other.key}`), a read of
+	// another key from the file that declares this one.
+	// A Python settings module declares in code: its upper-case constants are
+	// what `settings.NAME` and Flask's `app.config["NAME"]` read.
+	decls := cfg.Declarations(path, src)
+	decls = append(decls, cfg.CodeDeclarations(path, src)...)
+	for _, key := range decls {
 		res.Symbols = append(res.Symbols, model.Symbol{
 			ID:   placeholderID(len(res.Symbols)),
 			Kind: model.KindConfiguration,
@@ -311,9 +316,15 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 		if testCode {
 			break
 		}
+		mechanism := use.Mechanism
+		if use.Derived {
+			// The key was not written out at the read; the binder rates the
+			// edge below one whose key is a literal (registry.ConfigReadConfidence).
+			mechanism += " derived"
+		}
 		res.ConfigReads = append(res.ConfigReads, ConfigRead{
 			Key:          use.Name,
-			Mechanism:    use.Mechanism,
+			Mechanism:    mechanism,
 			SrcSymbolFQN: enclosing.at(use.Line),
 			Line:         use.Line,
 		})

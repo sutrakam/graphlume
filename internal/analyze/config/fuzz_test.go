@@ -23,6 +23,14 @@ var usagePaths = []string{
 	"app/main.py",
 	"src/index.ts",
 	".env",
+	"app/models/user.rb",
+	"config/app.php",
+	"lib/app/repo.ex",
+	"src/Startup.cs",
+	"src/config.rs",
+	"src/Main.kt",
+	"config/application.yml",
+	"application.properties",
 }
 
 // declSeeds are documents whose shapes the two scanners disagree about most:
@@ -127,6 +135,16 @@ func FuzzUsages(f *testing.F) {
 		`config.Get("feature.flag")`,
 		`os.Getenv("")`,
 		`os.Getenv(" ")`,
+		`ENV.fetch("SECRET") { ENV["OTHER"] }`,
+		`env('APP_KEY'); config('app.name'); $_SERVER['APP_ENV']`,
+		`System.get_env("PORT"); Application.get_env(:app, :key)`,
+		`Configuration["Jwt:SigningKey"]; GetConnectionString("Todos")`,
+		"#[clap(long, env)]\npub hmac_key: String,",
+		`env::var(keys::SECRET_KEY)`,
+		"url: ${database.url:default} '%env(resolve:DATABASE_URL)%' <%= ENV[\"K\"] %>",
+		"func get(k string) string { return os.Getenv(k) }\nvar x = get(\"A\")",
+		"class S(BaseSettings):\n    db_url: str\n    model_config = SettingsConfigDict(env_prefix=\"APP_\")",
+		"const { A, B: b } = process.env",
 		"",
 	} {
 		for i := range usagePaths {
@@ -137,13 +155,19 @@ func FuzzUsages(f *testing.F) {
 	f.Fuzz(func(t *testing.T, which uint8, src string) {
 		path := usagePaths[int(which)%len(usagePaths)]
 		usages := Usages(path, []byte(src))
-		if IsConfigFile(path) && len(usages) != 0 {
-			t.Fatalf("%d usages from %q: a configuration file declares, it does not read", len(usages), path)
+		if IsConfigFile(path) {
+			// A configuration file declares. The one read it can hold is a
+			// placeholder naming another key inside a value.
+			for _, u := range usages {
+				if u.Mechanism != "placeholder" {
+					t.Fatalf("usage %q via %q from %q: a configuration file reads nothing but placeholders", u.Name, u.Mechanism, path)
+				}
+			}
 		}
 
 		lines := strings.Count(src, "\n") + 1
 		for _, u := range usages {
-			if u.Name == "" || !plausibleKey(u.Name) {
+			if u.Name == "" || !PlausibleUsageKey(u.Name) {
 				t.Fatalf("usage %q is not a key anything could declare, from %q in %q", u.Name, src, path)
 			}
 			// Mechanism is how a report tells a process environment variable

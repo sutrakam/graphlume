@@ -377,3 +377,32 @@ func bindInfra(ctx context.Context, reg *registry.Registry, runID int64) (InfraB
 	}
 	return st, nil
 }
+
+// infraConfigReads turns the key references a manifest makes into the same
+// staged configuration reads source code produces, so one binder joins both to
+// the declaration: a Terraform `var.x` to the variable block, a Helm
+// `.Values.a.b` to the values.yaml key.
+//
+// The reader is the thing the reference sits in. For Terraform that is the
+// enclosing block under the name the HCL parser gives it; for a Helm value
+// written under a container's `- name: ENV` it is that environment variable's
+// own key, which is what joins a values key to the variable code reads.
+func infraConfigReads(f infra.File) []analyze.ConfigRead {
+	if len(f.Reads) == 0 {
+		return nil
+	}
+	out := make([]analyze.ConfigRead, 0, len(f.Reads))
+	for _, r := range f.Reads {
+		var src string
+		switch {
+		case r.EnvName != "":
+			src = analyze.ConfigFQN(r.EnvName)
+		case r.Block != "":
+			src = model.DefaultFQN(f.Path, r.Block)
+		}
+		out = append(out, analyze.ConfigRead{
+			Key: r.Name, Mechanism: r.Mechanism, SrcSymbolFQN: src, Line: r.Line,
+		})
+	}
+	return out
+}

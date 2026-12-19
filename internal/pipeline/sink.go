@@ -695,6 +695,19 @@ func (s *RegistrySink) writeInfra(
 		}
 	}
 
+	// The keys a manifest refers to by name, staged exactly as a source file's
+	// configuration reads are, so the one binder joins both to the declaration.
+	for _, read := range infraConfigReads(f) {
+		if err := s.writer.AddConfigUsage(ctx, fileID, registry.ConfigUsage{
+			Key:       read.Key,
+			Mechanism: read.Mechanism,
+			SrcID:     fqnToID[read.SrcSymbolFQN],
+			Line:      read.Line,
+		}); err != nil {
+			return fmt.Errorf("add config usage %s in %s: %w", read.Key, f.Path, err)
+		}
+	}
+
 	for _, e := range infraEdges(f, symbolID) {
 		edge := e
 		if _, err := s.writer.AddEdge(ctx, &edge); err != nil {

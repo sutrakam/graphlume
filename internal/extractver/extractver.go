@@ -86,6 +86,15 @@ import (
 // dollar-quoted or escape string or a MySQL `#` comment as a table. SQL is
 // read from string literals in every language, so rows written before can
 // hold such a table anywhere, and only reading the file again removes it.
+//
+// Also 15 (both changes ship in 1.1.0, the first release to write 15):
+// configuration reads are recognised in Ruby, PHP, Elixir, C#, Rust, Kotlin
+// and Prisma schemas, through same-file wrappers, pydantic settings
+// fields and zod env schemas, and as placeholders in configuration values;
+// Python settings modules declare their upper-case constants; Terraform
+// var./local./module. references and Helm .Values are reads of the key they
+// name. Config usage rows change in many languages, so every file is re-read
+// once.
 const Shared = "15"
 
 // perLanguage is each language's own version; a language not listed is 0.

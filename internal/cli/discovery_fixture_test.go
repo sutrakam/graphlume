@@ -301,7 +301,7 @@ func TestDiscoveryToolsOnTheDemoWorkspace(t *testing.T) {
 		if len(want) == 0 || !reflect.DeepEqual(got, want) {
 			t.Errorf("undeclared reads\n got %+v\nwant %+v", got, want)
 		}
-		if one, _ := reg.UndeclaredConfigReads(ctx, runID, 1); len(one) != 1 || one[0] != want[0] {
+		if one, _ := reg.UndeclaredConfigReads(ctx, runID, 1); len(one) != 1 || !reflect.DeepEqual(one[0], want[0]) {
 			t.Errorf("limit 1: %+v", one)
 		}
 

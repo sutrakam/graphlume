@@ -77,7 +77,8 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 		Prefer:     callableKinds,
 		PreferWord: "functions and methods",
 		PreferNoun: "function or method",
-		Tolerate:   typeKinds,
+		// A configuration key is answered for too: its readers are listed below.
+		Tolerate: append(append([]string(nil), typeKinds...), configKind),
 	}
 
 	sel, sc, scResp := s.selectSymbol(ctx, req, q)
@@ -246,6 +247,30 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 		}
 	}
 
+	// A configuration key has readers, not callers: the sites that read it,
+	// bound to any of its declarations. Listed here so the default profile,
+	// which has no config tool, answers "who reads KEY" through explore.
+	configReaders := 0
+	if target.Kind == string(model.KindConfiguration) {
+		rows, err := s.deps.Registry.ConfigReaders(ctx, runID, target.Name, limit+1)
+		if err != nil {
+			resp.Notes = append(resp.Notes, fmt.Sprintf("config readers unavailable: %v", err))
+		}
+		configReaders = len(rows)
+		for i, rd := range rows {
+			if i >= limit {
+				resp.Notes = append(resp.Notes, fmt.Sprintf(
+					"More than %d site(s) read %s; the config tool lists them all.", limit, target.Name))
+				break
+			}
+			resp.Items = append(resp.Items, Item{
+				Kind: "config_reader", Name: rd.Symbol, Path: rd.FilePath, Line: rd.Line,
+				Confidence: string(rd.Confidence),
+				Why:        "reads " + rd.Key + " via " + strings.TrimSuffix(rd.Mechanism, " derived"),
+			})
+		}
+	}
+
 	// Covering tests, so "understand this symbol" is one call rather than
 	// explore + tests. Bounded (depth 3, five rows): explore is a
 	// summary, and tests is the full answer with its coverage caveats.
@@ -281,6 +306,10 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
 			"No code calls %s: %d route(s) serve it. The framework calls a handler, so its callers are the routes listed, not call edges.",
 			target.Name, served))
+	} else if callerTotal == 0 && configReaders > 0 {
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"%s is a configuration key: code reads it rather than calls it, so its readers are the config_reader rows, not call edges.",
+			target.Name))
 	} else if callerTotal == 0 {
 		resp.Notes = append(resp.Notes,
 			"No callers found in index. Note that an empty caller result is ambiguous: unindexed callers, dynamic dispatch, or reflection may exist.")

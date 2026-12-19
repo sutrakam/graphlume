@@ -356,6 +356,8 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	// graph is. Judged over the run, since a task is not about one symbol.
 	cov := s.coverageFor(ctx, runID, "", "", capability.TargetBinding{}, aboutContext)
 	s.applyCoverage(resp, cov, "context assembly")
+	// A task about a route no endpoint serves: say so first.
+	s.applyAbsentRoute(ctx, runID, args.Task, resp)
 
 	if len(pack.Items) == 0 {
 		note := "Nothing matched. Either the task names code that is not in this repository, " +
