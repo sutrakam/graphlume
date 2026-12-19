@@ -5,7 +5,7 @@
 # re-plan only with: go test ./internal/store -run TestEveryIndexIsUsed -update
 # Sites starting "fk " are not captured: they are the child lookup SQLite runs
 # for each foreign key when a parent row is deleted.
-# source-fingerprint: 946d26665ff25f65
+# source-fingerprint: b1090c563ce441b7
 
 ### captest.BuildSynthetic
 SELECT count(*) FROM edges_v WHERE index_run_id = ?
@@ -297,6 +297,18 @@ SELECT 1 FROM "resolve_owed" WHERE "index_run_id" = ?
 ### fk resolve_queue(index_run_id) -> index_runs
 SELECT 1 FROM "resolve_queue" WHERE "index_run_id" = ?
   SEARCH resolve_queue USING PRIMARY KEY (index_run_id=?)
+
+### fk route_guards(endpoint_id) -> symbols
+SELECT 1 FROM "route_guards" WHERE "endpoint_id" = ?
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_endpoint (endpoint_id=?)
+
+### fk route_guards(guard_id) -> symbols
+SELECT 1 FROM "route_guards" WHERE "guard_id" = ?
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_guard (guard_id=?)
+
+### fk route_guards(index_run_id) -> index_runs
+SELECT 1 FROM "route_guards" WHERE "index_run_id" = ?
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_run (index_run_id=?)
 
 ### fk run_file_stats(index_run_id) -> index_runs
 SELECT 1 FROM "run_file_stats" WHERE "index_run_id" = ?
@@ -1360,6 +1372,12 @@ SELECT f.id, f.path, f.content_hash, s.id, s.kind, s.name, s.fqn, s.start_line, 
 SELECT rowid FROM defs_fts WHERE defs_fts MATCH ? AND rowid IN (?)
   SCAN defs_fts VIRTUAL TABLE INDEX 0:=M1
 
+### registry.(*Registry).DefinitionsNamed
+SELECT s.id, s.name, s.fqn, s.kind, f.path, s.start_line, s.end_line FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind IN (?) AND s.name IN (?) ORDER BY f.path, s.start_line, s.id
+  SEARCH s USING INDEX idx_symbols_name (index_run_id=? AND name=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
 ### registry.(*Registry).DeleteEdges
 DELETE FROM edges WHERE id = ?
   SEARCH edges USING INTEGER PRIMARY KEY (rowid=?)
@@ -2026,6 +2044,8 @@ SELECT e.id, e.name, ef.path, e.start_line, COALESCE(h.name, ''), COALESCE(h.id,
 ### registry.(*Registry).EnsureFileCallers
 INSERT OR IGNORE INTO symbols (index_run_id, file_id, kind, name, fqn, start_line, start_col, end_line, end_col, signature, doc, exported, confidence, source) SELECT f.index_run_id, f.id, 'file', '(top level of ' || f.path || ')', f.path || ':(top level of ' || f.path || ')', 1, 0, 1, 0, '', '', 0, 'high', 'source_code' FROM files f WHERE f.index_run_id = ? AND f.id IN (?) ORDER BY f.id
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_guard (guard_id=?)
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_endpoint (endpoint_id=?)
   SEARCH edges USING COVERING INDEX idx_edges_dst (dst_id=?)
   SEARCH edges USING COVERING INDEX idx_edges_src (src_id=?)
   SEARCH edge_withdrawals USING INDEX idx_edge_withdrawals_dst (dst_id=?)
@@ -2148,6 +2168,14 @@ SELECT id, path, language, content_hash, size_bytes, mod_time_unix, parse_status
 ### registry.(*Registry).FilesEndingWith
 SELECT path FROM files WHERE index_run_id = ? AND (path = ? OR path LIKE ? ESCAPE '\') ORDER BY path
   SEARCH files USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
+
+### registry.(*Registry).FilesMatchingSuffix
+SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid JOIN file_blobs fb ON fb.file_id = m.file_id JOIN files f ON f.id = m.file_id WHERE files_fts MATCH ? AND f.index_run_id = ? AND (f.path LIKE ?) ORDER BY f.path
+  SCAN files_fts VIRTUAL TABLE INDEX 0:M3
+  SEARCH m USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).FilesReachedFrom
 SELECT DISTINCT dst_file_id FROM file_edges WHERE index_run_id = ?1 AND src_file_id IN (SELECT value FROM json_each(?2)) AND kind IN ('CALLS','INSTANTIATES','IMPLEMENTS','EXTENDS','READS','WRITES','PUBLISHES','CONSUMES','DEPENDS_ON','EXPOSES','CONFIGURED_BY') AND confidence IN ('exact')
@@ -2274,6 +2302,10 @@ SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files_fts JOIN files_fts_m
   SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).GuardsOfEndpoint
+SELECT endpoint_id, ord, scope, name, written, file_path, line, confidence, COALESCE(guard_id, 0) FROM route_guards WHERE endpoint_id = ? ORDER BY ord
+  SEARCH route_guards USING INDEX idx_route_guards_endpoint (endpoint_id=?)
 
 ### registry.(*Registry).HasDefinitionIndex
 SELECT EXISTS (SELECT 1 FROM defs_fts WHERE rowid > ?1), EXISTS (SELECT 1 FROM defs_fts WHERE rowid = ?1)
@@ -2763,6 +2795,8 @@ DELETE FROM symbols WHERE index_run_id = ? AND kind = 'file' AND NOT EXISTS (SEL
   SEARCH e USING COVERING INDEX idx_edges_src (src_id=?)
   CORRELATED SCALAR SUBQUERY 2
   SEARCH e USING COVERING INDEX idx_edges_dst (dst_id=?)
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_guard (guard_id=?)
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_endpoint (endpoint_id=?)
   SEARCH edges USING COVERING INDEX idx_edges_dst (dst_id=?)
   SEARCH edges USING COVERING INDEX idx_edges_src (src_id=?)
   SEARCH edge_withdrawals USING INDEX idx_edge_withdrawals_dst (dst_id=?)
@@ -2792,6 +2826,8 @@ DELETE FROM symbols WHERE index_run_id = ?1 AND kind = 'file' AND file_id IN (SE
   SEARCH e USING COVERING INDEX idx_edges_src (src_id=?)
   CORRELATED SCALAR SUBQUERY 4
   SEARCH e USING COVERING INDEX idx_edges_dst (dst_id=?)
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_guard (guard_id=?)
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_endpoint (endpoint_id=?)
   SEARCH edges USING COVERING INDEX idx_edges_dst (dst_id=?)
   SEARCH edges USING COVERING INDEX idx_edges_src (src_id=?)
   SEARCH edge_withdrawals USING INDEX idx_edge_withdrawals_dst (dst_id=?)
@@ -2988,6 +3024,8 @@ DELETE FROM edges WHERE index_run_id = ? AND detail LIKE ?
 ### registry.(*Registry).ReplaceDerivedEndpoints
 DELETE FROM symbols WHERE index_run_id = ? AND kind = ? AND instr(fqn, ?) > 0
   SEARCH symbols USING INDEX idx_symbols_fqn (index_run_id=?)
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_guard (guard_id=?)
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_endpoint (endpoint_id=?)
   SEARCH edges USING COVERING INDEX idx_edges_dst (dst_id=?)
   SEARCH edges USING COVERING INDEX idx_edges_src (src_id=?)
   SEARCH edge_withdrawals USING INDEX idx_edge_withdrawals_dst (dst_id=?)
@@ -3009,6 +3047,10 @@ DELETE FROM symbols WHERE index_run_id = ? AND kind = ? AND instr(fqn, ?) > 0
 SELECT count(*) FROM symbol_embeddings e JOIN symbols s ON s.id = e.symbol_id WHERE s.index_run_id = ? AND s.kind = ? AND instr(s.fqn, ?) > 0
   SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
   SEARCH e USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).ReplaceRouteGuards
+DELETE FROM route_guards WHERE index_run_id = ?
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_run (index_run_id=?)
 
 ### registry.(*Registry).ResolutionPrecision
 SELECT (SELECT COUNT(*) FROM edges_v e WHERE e.index_run_id = ?1 AND e.kind IN ('CALLS', 'INSTANTIATES') AND (CASE WHEN e.prior_source <> '' THEN e.prior_source ELSE e.source END) = 'source_code') + (SELECT COUNT(*) FROM edge_withdrawals w WHERE w.index_run_id = ?1 AND w.kind IN ('CALLS', 'INSTANTIATES') AND w.source = 'source_code' AND w.reason NOT LIKE 'declared-disputed%')
@@ -3103,6 +3145,11 @@ INSERT OR IGNORE INTO resolve_queue(index_run_id, path, reason, names, enqueued_
 UPDATE index_runs SET producer_version = ?, mutation_seq = mutation_seq + 1 WHERE id = ?
   SEARCH index_runs USING INTEGER PRIMARY KEY (rowid=?)
 
+### registry.(*Registry).RouteGuards
+SELECT endpoint_id, ord, scope, name, written, file_path, line, confidence, COALESCE(guard_id, 0) FROM route_guards WHERE index_run_id = ? ORDER BY endpoint_id, ord
+  SEARCH route_guards USING INDEX idx_route_guards_run (index_run_id=?)
+  USE TEMP B-TREE FOR ORDER BY
+
 ### registry.(*Registry).Run
 SELECT id, status, committed, started_unix, COALESCE(finished_unix,0), COALESCE(git_revision,''), accuracy_mode, files_indexed, symbols_found, edges_found, parse_failures, COALESCE(registry_digest,''), COALESCE(error,''), files_discovered, index_state, files_unaccounted, producer_version, COALESCE(recovered_panics, 0) FROM index_runs WHERE id = ?
   SEARCH index_runs USING INTEGER PRIMARY KEY (rowid=?)
@@ -3127,7 +3174,7 @@ SELECT path FROM files WHERE index_run_id = ? ORDER BY path
   SEARCH files USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
 
 ### registry.(*Registry).RunsWith
-SELECT d.name, d.kind, f.path, d.start_line, e.confidence, e.source, COALESCE(e.detail, ''), '', 0, 0 FROM edges_v e JOIN symbols d ON d.id = e.dst_id JOIN files f ON f.id = d.file_id WHERE e.index_run_id = ?1 AND e.src_id = ?2 AND e.detail LIKE ?3 AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?4 UNION ALL SELECT d.name, d.kind, f.path, d.start_line, e.confidence, e.source, COALESCE(e.detail, ''), ep.name, 0, 0 FROM edges_v h JOIN symbols ep ON ep.id = h.src_id AND ep.kind = ?5 JOIN edges_v e ON e.src_id = ep.id AND e.kind = ?6 AND e.index_run_id = ?1 AND (e.detail LIKE ?3 OR e.detail = 'middleware') JOIN symbols d ON d.id = e.dst_id JOIN files f ON f.id = d.file_id WHERE h.index_run_id = ?1 AND h.dst_id = ?2 AND h.kind = ?6 AND COALESCE(h.detail, '') NOT LIKE ?3 AND COALESCE(h.detail, '') <> 'middleware' AND d.id <> ?2 AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?4 UNION ALL SELECT d.name, d.kind, f.path, d.start_line, e.confidence, e.source, COALESCE(e.detail, ''), '', 1, 0 FROM edges_v e JOIN symbols me ON me.id = e.src_id AND me.kind IN (?7, ?8) JOIN symbols d ON d.id = e.dst_id JOIN files f ON f.id = d.file_id WHERE e.index_run_id = ?1 AND e.src_id = ?2 AND e.kind = ?9 AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?4 UNION ALL SELECT c.name, c.kind, f.path, c.start_line, e.confidence, e.source, COALESCE(e.detail, ''), d.name, 1, 1 FROM edges_v e JOIN symbols me ON me.id = e.src_id AND me.kind IN (?7, ?8) JOIN symbols d ON d.id = e.dst_id JOIN symbols c ON c.index_run_id = ?1 AND c.fqn = d.fqn || '.__call__' JOIN files f ON f.id = c.file_id WHERE e.index_run_id = ?1 AND e.src_id = ?2 AND e.kind = ?9 AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?4 LIMIT ?10
+SELECT d.name, d.kind, f.path, d.start_line, e.confidence, e.source, COALESCE(e.detail, ''), '', 0, 0 FROM edges_v e JOIN symbols d ON d.id = e.dst_id JOIN files f ON f.id = d.file_id WHERE e.index_run_id = ?1 AND e.src_id = ?2 AND e.detail LIKE ?3 AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?4 UNION ALL SELECT d.name, d.kind, f.path, d.start_line, e.confidence, e.source, COALESCE(e.detail, ''), ep.name, 0, 0 FROM edges_v h JOIN symbols ep ON ep.id = h.src_id AND ep.kind = ?5 JOIN edges_v e ON e.src_id = ep.id AND e.kind = ?6 AND e.index_run_id = ?1 AND (e.detail LIKE ?3 OR e.detail LIKE 'middleware%') JOIN symbols d ON d.id = e.dst_id JOIN files f ON f.id = d.file_id WHERE h.index_run_id = ?1 AND h.dst_id = ?2 AND h.kind = ?6 AND COALESCE(h.detail, '') NOT LIKE ?3 AND COALESCE(h.detail, '') NOT LIKE 'middleware%' AND d.id <> ?2 AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?4 UNION ALL SELECT d.name, d.kind, f.path, d.start_line, e.confidence, e.source, COALESCE(e.detail, ''), '', 1, 0 FROM edges_v e JOIN symbols me ON me.id = e.src_id AND me.kind IN (?7, ?8) JOIN symbols d ON d.id = e.dst_id JOIN files f ON f.id = d.file_id WHERE e.index_run_id = ?1 AND e.src_id = ?2 AND e.kind = ?9 AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?4 UNION ALL SELECT c.name, c.kind, f.path, c.start_line, e.confidence, e.source, COALESCE(e.detail, ''), d.name, 1, 1 FROM edges_v e JOIN symbols me ON me.id = e.src_id AND me.kind IN (?7, ?8) JOIN symbols d ON d.id = e.dst_id JOIN symbols c ON c.index_run_id = ?1 AND c.fqn = d.fqn || '.__call__' JOIN files f ON f.id = c.file_id WHERE e.index_run_id = ?1 AND e.src_id = ?2 AND e.kind = ?9 AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?4 LIMIT ?10
   COMPOUND QUERY
   LEFT-MOST SUBQUERY
   SEARCH e USING INDEX edges_identity (index_run_id=? AND src_id=?)
@@ -5233,6 +5280,7 @@ DELETE FROM files_fts WHERE rowid IN ( SELECT m.fts_rowid FROM files_fts_map m J
 ### registry.deleteRunRows
 DELETE FROM index_runs WHERE id = ?
   SEARCH index_runs USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_run (index_run_id=?)
   SEARCH graph_vector_change USING PRIMARY KEY (index_run_id=?)
   SEARCH graph_change_count USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH graph_change_log USING PRIMARY KEY (index_run_id=?)
@@ -5624,6 +5672,8 @@ DELETE FROM symbols WHERE id IN (SELECT value FROM json_each(?))
   SEARCH symbols USING INTEGER PRIMARY KEY (rowid=?)
   LIST SUBQUERY 1
   SCAN json_each VIRTUAL TABLE INDEX 1:
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_guard (guard_id=?)
+  SEARCH route_guards USING COVERING INDEX idx_route_guards_endpoint (endpoint_id=?)
   SEARCH edges USING COVERING INDEX idx_edges_dst (dst_id=?)
   SEARCH edges USING COVERING INDEX idx_edges_src (src_id=?)
   SEARCH edge_withdrawals USING INDEX idx_edge_withdrawals_dst (dst_id=?)
@@ -5912,6 +5962,15 @@ SELECT COALESCE(sf0.path,''), COALESCE(s0.fqn,''), COALESCE(CAST(s0.start_line A
   SEARCH t USING PRIMARY KEY (index_run_id=?)
   SEARCH s0 USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
   SEARCH sf0 USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.oracleScan
+SELECT COALESCE(sf0.path,''), COALESCE(s0.fqn,''), COALESCE(CAST(s0.start_line AS TEXT),''), COALESCE(CAST(s0.start_col AS TEXT),''), COALESCE(CAST(t.ord AS TEXT),''), COALESCE(CAST(t.scope AS TEXT),''), COALESCE(CAST(t.name AS TEXT),''), COALESCE(CAST(t.written AS TEXT),''), COALESCE(CAST(t.file_path AS TEXT),''), COALESCE(CAST(t.line AS TEXT),''), COALESCE(CAST(t.confidence AS TEXT),''), COALESCE(sf8.path,''), COALESCE(s8.fqn,''), COALESCE(CAST(s8.start_line AS TEXT),''), COALESCE(CAST(s8.start_col AS TEXT),'') FROM route_guards t LEFT JOIN symbols s0 ON s0.id = t.endpoint_id LEFT JOIN files sf0 ON sf0.id = s0.file_id LEFT JOIN symbols s8 ON s8.id = t.guard_id LEFT JOIN files sf8 ON sf8.id = s8.file_id WHERE t.index_run_id = ?1 ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+  SEARCH t USING INDEX idx_route_guards_run (index_run_id=?)
+  SEARCH s0 USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  SEARCH sf0 USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  SEARCH s8 USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  SEARCH sf8 USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.oracleScan

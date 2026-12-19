@@ -235,6 +235,10 @@ var oracleSections = []oracleSection{
 	{name: "dep_file_out", table: "dep_file_out", derived: true, owner: "file_id", cols: oc("file:file_id", "edges")},
 	{name: "dep_symbol_fanout", table: "dep_symbol_fanout", derived: true, owner: "src_id",
 		cols: oc("sym:src_id", "n_low", "n_medium", "n_high", "n_exact")},
+	// route_guards is written by the run-wide route guard pass from source
+	// text, like the binders' edges.
+	{name: "route_guards", table: "route_guards", derived: true, owner: "file_path",
+		cols: oc("sym:endpoint_id", "ord", "scope", "name", "written", "file_path", "line", "confidence", "sym:guard_id")},
 	{name: "run_stats", table: "run_stats", derived: true, cols: oc("valid", "by_compiler", "unreferenced")},
 	{name: "run_language_stats", table: "run_language_stats", derived: true,
 		cols: oc("language", "files", "definitions", "relationships", "hierarchy", "total", "resolved", "ambiguous", "unresolved", "ignored", "pending")},

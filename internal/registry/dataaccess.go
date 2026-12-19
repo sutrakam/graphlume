@@ -466,6 +466,11 @@ type Endpoint struct {
 	// further EXPOSES edges from the route, but they are not what answers it:
 	// EndpointReport folds them in here instead of listing the route again.
 	Middleware []string `json:"middleware,omitempty"`
+	// Guards are what runs before the handler as the route guard pass read
+	// it (pipeline.LinkRouteGuards): middleware, filters, guards, hooks and
+	// interceptors declared on the route, its controller, its group or the
+	// application, in the order they run, with where each is declared.
+	Guards []RouteGuard `json:"guards,omitempty"`
 }
 
 // EndpointReport lists every endpoint and its handler.
@@ -503,7 +508,11 @@ func (r *Registry) EndpointReport(ctx context.Context, runID int64) ([]Endpoint,
 			e.HandlerOwner = owner
 		}
 		if isGuardDetail(e.Detail) && e.Handler != "" {
-			guards[e.SymbolID] = append(guards[e.SymbolID], e.Handler)
+			if !strings.HasPrefix(e.Detail, GuardDetail) {
+				// The guard pass's own edges are listed from its rows, with
+				// their scope and declaration.
+				guards[e.SymbolID] = append(guards[e.SymbolID], e.Handler)
+			}
 			if _, ok := primary[e.SymbolID]; !ok {
 				held = append(held, e)
 			}
@@ -534,6 +543,13 @@ func (r *Registry) EndpointReport(ctx context.Context, runID int64) ([]Endpoint,
 				out[i].Middleware = append(out[i].Middleware, n)
 			}
 		}
+	}
+	rg, err := r.RouteGuards(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Guards = rg[out[i].SymbolID]
 	}
 	return out, nil
 }

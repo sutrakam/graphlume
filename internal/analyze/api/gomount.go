@@ -105,7 +105,14 @@ var (
 
 // GoRouters reads one Go file's router functions, route sites and calls.
 func GoRouters(src []byte) GoRouterFile {
-	lines := strings.Split(string(src), "\n")
+	return walkGoRouterScopes(strings.Split(string(src), "\n"), nil)
+}
+
+// walkGoRouterScopes reads a file's routers as GoRouters does. hook, when set,
+// is called for every line inside a function, after the line's router
+// scopes are opened, with the function's key and the resolver of router
+// names at that line (goguards.go reads middleware through it).
+func walkGoRouterScopes(lines []string, hook func(i int, fn string, resolve func(string) (GoRouterVar, bool))) GoRouterFile {
 	out := GoRouterFile{Imports: map[string]string{}, Funcs: map[string]*GoRouterFunc{}, Routes: map[int]GoRouteSite{}}
 
 	inImports := false
@@ -211,6 +218,9 @@ func GoRouters(src []byte) GoRouterFile {
 			if parent, ok := resolve(m[2]); ok {
 				vars[m[1]] = GoRouterVar{Root: parent.Root, Prefix: joinRoutePath(parent.Prefix, m[3])}
 			}
+		}
+		if hook != nil {
+			hook(i, fn.Key(), resolve)
 		}
 		if stripped, _ := goStripWith(line); stripped != line {
 			line = stripped

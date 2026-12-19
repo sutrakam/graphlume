@@ -307,6 +307,9 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	// The ADRs and OpenAPI operations that name the pack's leading
 	// definitions, each right after the definition it names.
 	items = s.withDocItems(ctx, runID, items, minConf)
+	// What runs before the pack's routes, each right after its route or the
+	// handler of one.
+	items = s.withGuardItems(ctx, runID, items, minConf)
 	// Always paged, so an answer its budget or the row cap cut short says
 	// where the rest starts and carries the cursor that reads on.
 	paginate(resp, page, items)

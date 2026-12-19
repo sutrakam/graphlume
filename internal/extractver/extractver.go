@@ -261,10 +261,13 @@ const Shared = "14"
 // are read as calls, Apollo cache typePolicies are no resolvers, and a Rust
 // builder route keeps its handler's module path.
 //
+// go 8: a route no longer carries the r.Use middleware of every router of
+// its file; the route guard pass reads which routes a Use covers.
+//
 // caddy 1, disassembly 1, jq 1, nim 1: these four grammars are no longer part
 // of GraphLume (internal/grammarset), so a file an earlier build recorded
 // under one of them is read again once and keeps no rows from that grammar.
-var perLanguage = map[string]int{"gomod": 1, "go": 7, "java": 3, "python": 6, "typescript": 9, "c_sharp": 7, "tsx": 8,
+var perLanguage = map[string]int{"gomod": 1, "go": 8, "java": 3, "python": 6, "typescript": 9, "c_sharp": 7, "tsx": 8,
 	"javascript": 7, "rust": 5, "cpp": 6, "cuda": 1, "hlsl": 1, "php": 4, "scala": 3, "crystal": 1, "apex": 2, "d": 1, "ruby": 4,
 	"kotlin": 5, "c": 5, "lua": 1, "dart": 1, "elixir": 1, "haskell": 3, "objc": 5,
 	"caddy": 1, "disassembly": 1, "jq": 1, "nim": 1}

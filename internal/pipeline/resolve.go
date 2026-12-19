@@ -529,6 +529,13 @@ func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, op
 		return fmt.Errorf("link python dependencies: %w", err)
 	}
 
+	// Middleware, guards, filters, hooks and interceptors are linked to the
+	// routes they run before once handlers are bound: a controller's
+	// before_action reaches a route through the handler the pass above found.
+	if _, err := LinkRouteGuards(ctx, reg, runID); err != nil {
+		return fmt.Errorf("link route guards: %w", err)
+	}
+
 	// OpenAPI operations and ADRs link to the code once handlers are bound:
 	// an operation is linked through the route that serves it to that
 	// route's handler, which the pass above may only now have found.
