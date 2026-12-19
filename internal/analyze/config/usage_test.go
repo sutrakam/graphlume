@@ -330,3 +330,25 @@ func TestGoFlagDeclaredAtDefinitionReadAtUse(t *testing.T) {
 		t.Errorf("a Python file declared Go flags: %+v", k)
 	}
 }
+
+// `app.config['K'] = v` sets K: a declaration where it is written, and no read
+// (celery's app.py had the assignment listed as a reader and the key as
+// declared nowhere). A comparison is still a read.
+func TestFlaskConfigAssignmentDeclaresTheKey(t *testing.T) {
+	src := "from flask import Flask\nfrom celery import Celery\napp = Flask(__name__)\napp.config['CELERY_BROKER_URL'] = 'redis://localhost:6379/0'\ncelery = Celery(app.name, broker=app.config['CELERY_BROKER_URL'])\nif app.config[\"MODE\"] == 'x':\n    pass\n"
+	got := CodeDeclarations("app.py", []byte(src))
+	if len(got) != 1 || got[0] != (Key{Name: "CELERY_BROKER_URL", Line: 4}) {
+		t.Errorf("declarations = %+v, want CELERY_BROKER_URL at line 4 only", got)
+	}
+	var reads []string
+	for _, u := range Usages("app.py", []byte(src)) {
+		reads = append(reads, u.Name+":"+itoa(u.Line))
+	}
+	if strings.Join(reads, ",") != "CELERY_BROKER_URL:5,MODE:6" {
+		t.Errorf("reads = %v, want CELERY_BROKER_URL:5 and MODE:6", reads)
+	}
+	// Without Flask, `.config['K'] = v` is some other object's.
+	if k := CodeDeclarations("tool.py", []byte("cfg.config['K_ONE'] = 1\n")); k != nil {
+		t.Errorf("a non-Flask module declared keys: %+v", k)
+	}
+}

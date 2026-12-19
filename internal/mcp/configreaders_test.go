@@ -117,3 +117,44 @@ func TestTablesAnswerNamesTheAccessors(t *testing.T) {
 		}
 	}
 }
+
+// seedUndeclaredReads reads FLASK_ONLY through Flask's app.config and
+// ENV_ONLY through the environment, neither declared anywhere indexed.
+func seedUndeclaredReads(ctx context.Context, reg *registry.Registry, runID int64) {
+	w, err := reg.NewWriter(ctx, runID)
+	if err != nil {
+		panic(err)
+	}
+	fileID, _ := w.AddFile(ctx, &model.File{Path: "app.py", Language: "python", ContentHash: "happ", ParseStatus: "ok"})
+	id, _ := w.AddSymbol(ctx, &model.Symbol{
+		FileID: fileID, Kind: model.KindFunction, Name: "create", FQN: "app.py.create",
+		Range:      model.Range{Start: model.Position{Line: 1}, End: model.Position{Line: 60}},
+		Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode,
+	})
+	_ = w.AddConfigUsage(ctx, fileID, registry.ConfigUsage{Key: "FLASK_ONLY", Mechanism: "flask-config", SrcID: id, Line: 30})
+	_ = w.AddConfigUsage(ctx, fileID, registry.ConfigUsage{Key: "ENV_ONLY", Mechanism: "env", SrcID: id, Line: 31})
+	_ = w.Flush(ctx)
+	_ = w.Close()
+	if _, err := reg.BindConfigUsages(ctx, runID); err != nil {
+		panic(err)
+	}
+}
+
+// A key only the application's own code sets (Flask config) and whose
+// setting the scan did not see is not claimed "not declared anywhere"; a key
+// read from the environment with no declaration still is.
+func TestConfigAbsenceClaimOnlyWhereTheIndexWouldSeeTheDeclaration(t *testing.T) {
+	parallelTest(t)
+	sess := newGraphTestServer(t, seedUndeclaredReads)
+	text, _ := answer(t, sess, "config", map[string]any{"key": "FLASK_ONLY"})
+	if strings.Contains(text, "not declared anywhere") || strings.Contains(text, "READ BUT NOT DECLARED") {
+		t.Errorf("a Flask config read is claimed undeclared:\n%s", text)
+	}
+	if !strings.Contains(text, "SET IN CODE") {
+		t.Errorf("the Flask config answer does not say the key is set in code:\n%s", text)
+	}
+	text, _ = answer(t, sess, "config", map[string]any{"key": "ENV_ONLY"})
+	if !strings.Contains(text, "not declared anywhere") || !strings.Contains(text, "READ BUT NOT DECLARED") {
+		t.Errorf("an environment read with no declaration lost its absence claim:\n%s", text)
+	}
+}

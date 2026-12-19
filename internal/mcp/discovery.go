@@ -27,6 +27,7 @@ import (
 
 	"github.com/sutrakam/graphlume/internal/analyze"
 	"github.com/sutrakam/graphlume/internal/analyze/api"
+	cfgscan "github.com/sutrakam/graphlume/internal/analyze/config"
 	"github.com/sutrakam/graphlume/internal/capability"
 	"github.com/sutrakam/graphlume/internal/capability/specdrift"
 	"github.com/sutrakam/graphlume/internal/config"
@@ -541,7 +542,25 @@ func (s *Server) getConfigKey(ctx context.Context, req *sdk.CallToolRequest, arg
 		return s.reply(ctx, req, resp)
 	}
 
+	readers, err := s.deps.Registry.ConfigReaders(ctx, runID, found.Name, maxConfigReaderRows+1)
+	if err != nil {
+		return failFrom(err, "config readers: %v", err)
+	}
+	// A key only code-declared mechanisms read (Flask config, Django
+	// settings, a flag) is set by the application's own code: no declaration
+	// found means the scan did not see the one setting it, not that the key
+	// is missing from the deployment.
+	inCode := !found.Declared && len(readers) > 0
+	for _, rd := range readers {
+		if !cfgscan.DeclaredInCode(strings.TrimSuffix(rd.Mechanism, " derived")) {
+			inCode = false
+		}
+	}
+
 	where := "not declared anywhere in this repository"
+	if inCode {
+		where = "no declaration of it found; it is set by the application's code, in a form this scan did not read"
+	}
 	if found.Declared {
 		where = fmt.Sprintf("declared at %s:%d", found.FilePath, found.Line)
 		if n := len(found.Declarations); n > 1 {
@@ -564,10 +583,6 @@ func (s *Server) getConfigKey(ctx context.Context, req *sdk.CallToolRequest, arg
 			Why: "also declared here",
 		})
 	}
-	readers, err := s.deps.Registry.ConfigReaders(ctx, runID, found.Name, maxConfigReaderRows+1)
-	if err != nil {
-		return failFrom(err, "config readers: %v", err)
-	}
 	if len(readers) > maxConfigReaderRows {
 		readers = readers[:maxConfigReaderRows]
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
@@ -588,11 +603,18 @@ func (s *Server) getConfigKey(ctx context.Context, req *sdk.CallToolRequest, arg
 		})
 	}
 
-	if !found.Declared {
+	switch {
+	case inCode:
+		resp.Notes = append(resp.Notes,
+			"SET IN CODE, DECLARATION NOT SEEN: every read is of a setting the application's own code "+
+				"sets (Flask config, Django settings, a command-line flag). A setting made through "+
+				"from_object, update() or another module is not read by this scan, so this is no "+
+				"evidence the key is missing.")
+	case !found.Declared:
 		resp.Notes = append(resp.Notes,
 			"READ BUT NOT DECLARED: a service that needs this key and finds nothing declaring "+
 				"it fails at start-up.")
-	} else if found.Readers == 0 {
+	case found.Readers == 0:
 		resp.Notes = append(resp.Notes,
 			"Declared and never read by any code this scan recognises — either dead "+
 				"configuration or a lookup this scan cannot see.")

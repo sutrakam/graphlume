@@ -113,7 +113,14 @@ type usagePattern struct {
 	need *regexp.Regexp
 	// fix rewrites the captured text into the key; "" drops the match.
 	fix func(string) string
+	// skipSet drops a match that is the target of an assignment
+	// (`x['K'] = v`): that line sets the key, it does not read it.
+	skipSet bool
 }
+
+// assignedAfter is the text after a subscript key that makes it an
+// assignment target: `] = v`, not `] == v`.
+var assignedAfter = rx(`^\s*\]\s*=(?:[^=]|$)`)
 
 func rx(s string) *regexp.Regexp { return regexp.MustCompile(s) }
 
@@ -160,7 +167,9 @@ var usagePatterns = []usagePattern{
 		re: rx(`(?:^|[^\w.])settings\.([A-Z][A-Z0-9_]*)\b`)},
 	{mechanism: "django-settings", langs: lPython, hint: "getattr(", need: needDjango,
 		re: rx(`getattr\(\s*settings\s*,\s*["']([A-Z][A-Z0-9_]*)["']`)},
-	{mechanism: "flask-config", langs: lPython, hint: ".config", need: needFlask,
+	// `app.config['K'] = v` sets K, which CodeDeclarations records as a
+	// declaration; skipSet keeps that line out of the reads.
+	{mechanism: "flask-config", langs: lPython, hint: ".config", need: needFlask, skipSet: true,
 		re: rx(`\.config(?:\[|\.get\()\s*["']([^"']+)["']`)},
 	{mechanism: "env", langs: lPython, hint: "env", need: needEnviron,
 		re: rx(`(?:^|[^\w.])env(?:\.[a-z_]+)?\(\s*["']([^"']+)["']`)},
@@ -447,7 +456,11 @@ func scanLine(scan *usageScan, active []*usagePattern, line string, lineNo int, 
 		if !strings.Contains(line, p.hint) {
 			continue
 		}
-		for _, m := range p.re.FindAllStringSubmatch(line, -1) {
+		for _, ix := range p.re.FindAllStringSubmatchIndex(line, -1) {
+			if p.skipSet && assignedAfter.MatchString(line[ix[1]:]) {
+				continue
+			}
+			m := []string{line[ix[0]:ix[1]], line[ix[2]:ix[3]]}
 			name := strings.TrimSpace(m[1])
 			if p.fix != nil {
 				name = p.fix(name)
@@ -1008,7 +1021,7 @@ func CodeDeclarations(path string, src []byte) []Key {
 	}
 	base := path[strings.LastIndex(path, "/")+1:]
 	if !strings.HasPrefix(base, "settings") && !strings.Contains("/"+path, "/settings/") {
-		return nil
+		return flaskConfigSets(string(src))
 	}
 	var out []Key
 	seen := map[string]bool{}
@@ -1106,4 +1119,32 @@ func goFlagUsages(scan *usageScan, lines []string, text string) {
 			}
 		}
 	}
+}
+
+// flaskConfigSet is `app.config['K'] = v`: the application sets K in code.
+var flaskConfigSet = rx(`\.config\[\s*["']([^"']+)["']\s*\]\s*=(?:[^=]|$)`)
+
+// flaskConfigSets lists the keys a Flask module sets on its application's
+// config, where it sets them; the value is never looked at.
+func flaskConfigSets(text string) []Key {
+	if !strings.Contains(text, ".config[") || !needFlask.MatchString(text) {
+		return nil
+	}
+	var out []Key
+	seen := map[string]bool{}
+	for i, line := range strings.Split(text, "\n") {
+		line = stripComment(line, lPython)
+		if !strings.Contains(line, ".config[") {
+			continue
+		}
+		for _, m := range flaskConfigSet.FindAllStringSubmatch(line, -1) {
+			name, ok := cleanKey(m[1])
+			if !ok || seen[name] || len(out) >= maxKeys || !plausibleUsageKey(name, false) {
+				continue
+			}
+			seen[name] = true
+			out = append(out, Key{Name: name, Line: i + 1, Secret: IsSecretName(name)})
+		}
+	}
+	return out
 }
