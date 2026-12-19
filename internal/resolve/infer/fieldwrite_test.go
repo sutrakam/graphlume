@@ -25,3 +25,27 @@ func TestAWriteReferenceBecomesAWritesEdge(t *testing.T) {
 		t.Fatalf("edges = %+v, want one WRITES edge to the field", edges)
 	}
 }
+
+// TestAFieldNamedLikeATableIsNotTheTable: `req.user = …` in a middleware
+// bound to the table `user` an entity file declares, and `references user`
+// on the table listed it as a write. A table is bound by the data-access
+// pass from SQL and ORM calls; a name in code that matches it is a field or a
+// variable.
+func TestAFieldNamedLikeATableIsNotTheTable(t *testing.T) {
+	file := "src/user/auth.middleware.ts"
+	tbl := def(1000, string(model.KindTable), "src/user/user.entity.ts", "user", 101)
+	tbl.FQN = "table:user"
+	idx := map[string][]registry.SymbolIndexEntry{"user": {tbl}}
+	fr := registry.FileRefs{
+		FileID: 100, Path: file, Language: "typescript",
+		Symbols: within(90, file, "AuthMiddleware.use"),
+		Refs: []registry.Reference{
+			{ID: 1, Name: "user", Kind: "reference.write", Receiver: "req", ReceiverKind: model.ReceiverName, Line: 5},
+			{ID: 2, Name: "user", Kind: "reference", Line: 6},
+		},
+	}
+	edges, _, _ := resolveOne(t, New(idx, Options{}), fr)
+	if len(edges) != 0 {
+		t.Fatalf("edges = %+v, want none: a field is not a table", edges)
+	}
+}

@@ -18,6 +18,7 @@ var (
 	typeormRepoType = relazy.New(`(\w+)\s*[:=]\s*(?:readonly\s+)?Repository<(\w+)>`)
 	typeormRepoVar  = relazy.New(`(\w+)\s*=\s*[\w.]*getRepository\(\s*(\w+)\s*\)`)
 	typeormDirect   = relazy.New(`getRepository\(\s*(\w+)\s*\)`)
+	tsNamedImport   = relazy.New(`(?s)\bimport\s+(?:type\s+)?\{([^}]*)\}\s*from\s*['"]([^'"]+)['"]`)
 )
 
 var typeormMethods = ormMethods{
@@ -37,24 +38,35 @@ func typeORMStatements(src string) []ORMStatement {
 		if m == nil {
 			continue
 		}
-		cls := ""
+		cls, at := "", 0
 		for j := i; j < len(lines) && j <= i+4; j++ {
 			if c := typeormClass.FindStringSubmatch(lines[j]); c != nil {
-				cls = c[1]
+				cls, at = c[1], j
 				break
 			}
 		}
 		if cls == "" {
 			continue
 		}
-		e := ormEntity{receiver: cls, line: i + 1, table: snakeCase(cls), verb: "typeorm.entity"}
+		// On the class's own line, inside the class symbol, so the whole-run
+		// pass can find the class a declared table belongs to.
+		e := ormEntity{receiver: cls, line: at + 1, table: snakeCase(cls), verb: "typeorm.entity"}
 		if n := typeormName.FindStringSubmatch(m[1]); n != nil {
 			e.table, e.certain = n[1]+n[2], true
 		}
 		byClass[cls] = e
 		classes = append(classes, e)
 	}
-	if len(classes) == 0 {
+	// An entity declared in another file and imported by name: the service
+	// that holds its repository is rarely the entity's file. Staged as a
+	// reference to the class, bound by the whole-run pass to the table the
+	// entity's own file declares.
+	for name, imp := range tsImports(src) {
+		if _, ok := byClass[name]; !ok && isTypeName(name) {
+			byClass[name] = ormEntity{receiver: name, table: EntityRef(imp.module, imp.name), certain: true}
+		}
+	}
+	if len(byClass) == 0 {
 		return nil
 	}
 	var recv []ormEntity
@@ -75,4 +87,22 @@ func typeORMStatements(src string) []ORMStatement {
 		}
 	}
 	return append(ormDeclarations("typeorm", classes), ormSites("typeorm", lines, recv, typeormMethods)...)
+}
+
+// tsImports reads `import { A, B as C } from "m"` into local name ->
+// (module specifier, exported name).
+func tsImports(src string) map[string]pyImport {
+	out := map[string]pyImport{}
+	for _, m := range tsNamedImport.FindAllStringSubmatch(src, -1) {
+		for _, part := range strings.Split(m[1], ",") {
+			f := strings.Fields(strings.TrimPrefix(strings.TrimSpace(part), "type "))
+			switch {
+			case len(f) == 1:
+				out[f[0]] = pyImport{module: m[2], name: f[0]}
+			case len(f) == 3 && f[1] == "as":
+				out[f[2]] = pyImport{module: m[2], name: f[0]}
+			}
+		}
+	}
+	return out
 }

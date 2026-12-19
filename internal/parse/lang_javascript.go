@@ -322,6 +322,10 @@ type scriptRefiner struct {
 	listed map[string]bool
 	// imported holds every name an import statement's clause writes.
 	imported map[string]bool
+	// handed holds the top-level names the module gives to other files
+	// without an export clause: `export default name`, `module.exports =
+	// name`, `module.exports = { name }` and `exports.x = name`.
+	handed map[string]bool
 	// called holds the names the file invokes as a bare `name(...)`, read on
 	// first use.
 	called map[string]bool
@@ -407,8 +411,13 @@ func (r *scriptRefiner) collectTop() {
 	r.top = make(map[string]bool, 16)
 	r.listed = make(map[string]bool, 8)
 	r.imported = make(map[string]bool, 8)
+	r.handed = make(map[string]bool, 4)
 	for i := 0; i < r.root.NamedChildCount(); i++ {
 		stmt := r.root.NamedChild(i)
+		if r.typ(stmt) == "expression_statement" && stmt.NamedChildCount() > 0 {
+			r.collectHanded(stmt.NamedChild(0))
+			continue
+		}
 		if r.typ(stmt) == "import_statement" {
 			for j := 0; j < stmt.NamedChildCount(); j++ {
 				if clause := stmt.NamedChild(j); r.typ(clause) == "import_clause" {
@@ -418,6 +427,9 @@ func (r *scriptRefiner) collectTop() {
 			continue
 		}
 		if r.typ(stmt) == "export_statement" {
+			if v := r.field(stmt, "value"); r.typ(v) == "identifier" {
+				r.handed[r.text(v)] = true
+			}
 			if r.field(stmt, "source") == nil {
 				for j := 0; j < stmt.NamedChildCount(); j++ {
 					clause := stmt.NamedChild(j)
@@ -454,6 +466,95 @@ func (r *scriptRefiner) collectTop() {
 			}
 		}
 	}
+}
+
+// collectHanded records the names a CommonJS export statement hands out:
+// the right side of `module.exports = name`, `module.exports.x = name` and
+// `exports.x = name`, and the plain-name entries of `module.exports = {
+// name, key: name }`.
+func (r *scriptRefiner) collectHanded(n *ts.Node) {
+	if r.typ(n) != "assignment_expression" {
+		return
+	}
+	left := r.field(n, "left")
+	if r.typ(left) != "member_expression" {
+		return
+	}
+	object := r.field(left, "object")
+	target := r.text(left)
+	whole := target == "module.exports"
+	if !whole && r.text(object) != "module.exports" && r.text(object) != "exports" {
+		return
+	}
+	value := r.finalValue(r.field(n, "right"))
+	switch r.typ(value) {
+	case "identifier":
+		r.handed[r.text(value)] = true
+	case "object":
+		if !whole {
+			return
+		}
+		for i := 0; i < value.NamedChildCount(); i++ {
+			e := value.NamedChild(i)
+			switch r.typ(e) {
+			case "shorthand_property_identifier":
+				r.handed[r.text(e)] = true
+			case "pair":
+				if v := r.field(e, "value"); r.typ(v) == "identifier" {
+					r.handed[r.text(v)] = true
+				}
+			}
+		}
+	}
+}
+
+// instanceValue reports whether a value is an object made at load time: a
+// construction, a call that is no require, or one of those behind `||`, `??`,
+// `await`, a cast or parentheses (`global.prisma || new PrismaClient()`). A
+// literal, an object literal or another name is not one.
+func (r *scriptRefiner) instanceValue(v *ts.Node, depth int) bool {
+	if v == nil || depth > 6 {
+		return false
+	}
+	switch r.typ(v) {
+	case "new_expression":
+		return true
+	case "call_expression":
+		return !r.requireValue(v)
+	case "binary_expression":
+		return r.instanceValue(r.field(v, "left"), depth+1) || r.instanceValue(r.field(v, "right"), depth+1)
+	case "await_expression", "parenthesized_expression", "as_expression", "satisfies_expression", "non_null_expression":
+		if v.NamedChildCount() == 0 {
+			return false
+		}
+		return r.instanceValue(v.NamedChild(0), depth+1)
+	case "member_expression":
+		// `require('x').default` and `createApp().server`.
+		return !r.requireValue(v) && r.instanceValue(r.field(v, "object"), depth+1)
+	}
+	return false
+}
+
+// requireValue reports whether a value is `require(...)` or `import(...)`,
+// with or without a member read after it: what another module exports.
+func (r *scriptRefiner) requireValue(v *ts.Node) bool {
+	for i := 0; i < 8 && v != nil; i++ {
+		switch r.typ(v) {
+		case "member_expression":
+			v = r.field(v, "object")
+		case "await_expression", "parenthesized_expression":
+			if v.NamedChildCount() == 0 {
+				return false
+			}
+			v = v.NamedChild(0)
+		case "call_expression":
+			fn := r.field(v, "function")
+			return r.typ(fn) == "import" || (r.typ(fn) == "identifier" && r.text(fn) == "require")
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 // collectIdentifiers adds every identifier under n to names.
@@ -683,6 +784,12 @@ func (r *scriptRefiner) refineDeclaration(sn scriptNode, tag ts.Tag, protoOwners
 	}
 	value := r.field(declarator, "value")
 	name := tag.Name
+	// A shared instance the module hands out by name (`const db = knex(cfg);
+	// module.exports = db`, `export default prisma`) is exported as much as
+	// `export const db` is. What a require returned is another module's.
+	if topLevel && !exported && r.handed[name] && r.instanceValue(value, 0) {
+		exported = true
+	}
 
 	switch r.typ(value) {
 	case "arrow_function", "function_expression", "generator_function":

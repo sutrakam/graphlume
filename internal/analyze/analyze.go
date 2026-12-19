@@ -295,11 +295,15 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 				// declarations.
 				res.Symbols = append(res.Symbols, tableSymbol(table, stmt, len(res.Symbols)))
 			}
+			src := enclosing.at(stmt.Line)
+			if src == "" && stmt.Owner != "" && !strings.EqualFold(stmt.Owner, table) {
+				src = tableFQN(stmt.Owner)
+			}
 			res.Accesses = append(res.Accesses, Access{
 				Table:        table,
 				Mode:         stmt.Access,
 				Verb:         stmt.Verb,
-				SrcSymbolFQN: enclosing.at(stmt.Line),
+				SrcSymbolFQN: src,
 				Line:         stmt.Line,
 				Certain:      stmt.Certain,
 			})
@@ -526,6 +530,10 @@ type located struct {
 	Line int
 	// Framework is the ORM that declared it ("gorm", "prisma"), or "" for SQL.
 	Framework string
+	// Owner is the table whose definition this statement is part of, when the
+	// file holds no code symbol to attribute it to: a dbt model's reads belong
+	// to the model, which is itself a table node of the same file.
+	Owner string
 }
 
 // enclosureIndex answers "which definition contains this line".
@@ -634,7 +642,7 @@ func dedupeSymbols(in []model.Symbol) []model.Symbol {
 func Wants(path string) bool {
 	return cfg.IsConfigFile(path) || deps.IsManifest(path) || isRDescription(path) || doclink.IsDocFile(path) ||
 		openapi.IsSpecFile(path) || adr.IsADRPath(path) || db.IsMyBatisMapperPath(path) ||
-		api.IsPlayRoutesFile(path)
+		api.IsPlayRoutesFile(path) || dbtSeedName(path) != ""
 }
 
 // AttributeCalls names the definition containing each outbound call from the

@@ -254,6 +254,11 @@ var supplements = map[string]string{
 (invocation_expression (identifier) @name) @reference.call
 (invocation_expression (member_access_expression "this" (identifier) @name)) @reference.call
 (invocation_expression (member_access_expression "base" (identifier) @name)) @reference.call
+(type_argument_list (identifier) @name @reference.type)
+(type_argument_list (qualified_name (identifier) @name @reference.type .))
+(parameter type: (identifier) @name @reference.type)
+(parameter type: (generic_name . (identifier) @name) @reference.type)
+(parameter type: (nullable_type (identifier) @name @reference.type))
 ` + csGenericCallMisread,
 
 	"ruby": `

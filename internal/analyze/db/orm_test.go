@@ -133,26 +133,32 @@ func TestJPAEntityDeclaresTableAndColumns(t *testing.T) {
 // TestJPARepositoryAccesses is the case that makes JPA worth doing: a Spring
 // Data interface contains no query text at all, and every fact about it is in
 // its type parameter and its method names.
+//
+// The Payment entity is declared in another file (Payment.java), which is
+// where an @Table(name=…) would be, so each access is staged as a reference
+// to the entity, carrying the naming strategy's table (`payment`) for a
+// repository whose entity no file declares. The whole-run pass binds it:
+// TestRegistryBindsORMUsesAcrossFiles in internal/pipeline.
 func TestJPARepositoryAccesses(t *testing.T) {
 	checkFixture(t, "PaymentRepository.java", []wantAccess{
 		{
 			// Extending JpaRepository IS the declaration of CRUD on Payment.
 			line: 8, verb: "jpa.JpaRepository", access: AccessReadWrite,
-			tables: []string{"payment"}, certain: true, symbol: "PaymentRepository",
+			tables: []string{"@entity:~payment:payment"}, certain: true, symbol: "PaymentRepository",
 		},
 		{
 			line: 10, verb: "jpa.findByMerchantId", access: AccessRead,
-			tables: []string{"payment"}, certain: true, symbol: "findByMerchantId",
+			tables: []string{"@entity:~payment:payment"}, certain: true, symbol: "findByMerchantId",
 		},
 		{
 			line: 12, verb: "jpa.countByStatus", access: AccessRead,
-			tables: []string{"payment"}, certain: true, symbol: "countByStatus",
+			tables: []string{"@entity:~payment:payment"}, certain: true, symbol: "countByStatus",
 		},
 		{
 			// `deleteBy` is a write. Classified from the Spring Data subject
 			// keyword, which is a declaration, not a guess about a name.
 			line: 14, verb: "jpa.deleteByCreatedAtBefore", access: AccessWrite,
-			tables: []string{"payment"}, certain: true, symbol: "deleteByCreatedAtBefore",
+			tables: []string{"@entity:~payment:payment"}, certain: true, symbol: "deleteByCreatedAtBefore",
 		},
 	})
 }
@@ -161,11 +167,11 @@ func TestJPAEntityManagerAccesses(t *testing.T) {
 	checkFixture(t, "PaymentDao.java", []wantAccess{
 		{
 			line: 12, verb: "jpa.find", access: AccessRead,
-			tables: []string{"payment"}, certain: true, symbol: "load",
+			tables: []string{"@entity:~payment:payment"}, certain: true, symbol: "load",
 		},
 		{
 			line: 16, verb: "jpa.persist", access: AccessWrite,
-			tables: []string{"payment"}, certain: true, symbol: "store",
+			tables: []string{"@entity:~payment:payment"}, certain: true, symbol: "store",
 		},
 	})
 }

@@ -21,7 +21,47 @@ import (
 // `high`: the entries below that carry a lower confidence are ceilings, not
 // expectations.
 func TestPHPResolution(t *testing.T) {
-	got := langEdges(t, phpFixture())
+	// A parameter's or a return type is a use of the class, not a call of it.
+	// Those edges are checked on their own, exactly: the calls below are held
+	// to `high`, and a type named without a `use` in the same namespace is
+	// graded `medium` by the same-directory rule.
+	all := langEdges(t, phpFixture())
+	var got []langEdge
+	typeUses := map[string]bool{}
+	for _, e := range all {
+		if e.Kind == model.EdgeReferences {
+			typeUses[e.Src+" -> "+e.Dst+" "+string(e.Confidence)] = true
+			continue
+		}
+		got = append(got, e)
+	}
+	wantUses := []string{
+		// cloneOrder(Order $other, ?Money $extra), freshTotal(): Money, peek(): Money
+		"src/Cart.php:Cart.cloneOrder -> src/Money.php:Money medium",
+		"src/Cart.php:Cart.cloneOrder -> src/Order.php:Order medium",
+		"src/Cart.php:Cart.freshTotal -> src/Money.php:Money medium",
+		"src/Cart.php:Cart.peek -> src/Money.php:Money medium",
+		// add(Money $other): Money, fromFloat(...): Money, zero(): Money
+		"src/Money.php:Money.add -> src/Money.php:Money high",
+		"src/Money.php:Money.fromFloat -> src/Money.php:Money high",
+		"src/Money.php:Money.zero -> src/Money.php:Money high",
+		// addLine(Money $money), checkout(Money $m), total(): Money
+		"src/Order.php:Order.addLine -> src/Money.php:Money medium",
+		"src/Order.php:Order.checkout -> src/Money.php:Money medium",
+		"src/Order.php:Order.total -> src/Money.php:Money medium",
+		// run(Order $order, ?Money $money), both named by a `use`
+		"src/Store.php:Store.run -> src/Money.php:Money high",
+		"src/Store.php:Store.run -> src/Order.php:Order high",
+	}
+	for _, w := range wantUses {
+		if !typeUses[w] {
+			t.Errorf("missing type use %s", w)
+		}
+		delete(typeUses, w)
+	}
+	for extra := range typeUses {
+		t.Errorf("unexpected type use %s", extra)
+	}
 	high := model.ConfidenceHigh
 	wants := []want{
 		{"src/Base.php:Base.audit", "src/Logger.php:Logger.write", high},

@@ -638,6 +638,12 @@ func (s LanguageSpec) canBind(c registry.SymbolIndexEntry, kind model.EdgeKind) 
 	if lang != s.Name && !containsString(s.Calls.Family, lang) {
 		return false
 	}
+	// A table is bound by the data-access pass, from SQL and ORM calls. A
+	// name in code spelled like it (`req.user = …`) is a field or a
+	// variable: bound by name it read as a write to table `user`.
+	if c.Kind == string(model.KindTable) && s.Name != "sql" {
+		return false
+	}
 	switch kind {
 	case model.EdgeCalls:
 		return isCallableKind(c.Kind) || (isConstructibleKind(c.Kind) && (s.Calls.CallConstructs || s.Calls.NewConstructs)) ||

@@ -23,6 +23,12 @@ import (
 //	A::m(), self::m()    scoped_call_expression
 //	new A(...)           a reference of kind reference.call.new whose name is the
 //	                     TYPE; the resolver binds it to a class, as INSTANTIATES
+//	f(A $a): B, A::class a use of the type (reference.type): a parameter's, a
+//	                     promoted property's or a return type, which is where a
+//	                     container injects, and the class a `::class` names,
+//	                     which is how a binding or a route names one. It binds
+//	                     only to a type and is ignored where the repository has
+//	                     none of the name (lang_java.go)
 //
 // A class written with its namespace (`new Http\Request()`, `\App\A::m()`)
 // keeps the name as written, backslashes and all, as the receiver: see
@@ -40,6 +46,10 @@ func init() {
 (scoped_call_expression name: (name) @name) @reference.call
 (object_creation_expression (name) @name @reference.call.new)
 (object_creation_expression (qualified_name (name) @name .) @reference.call.new)
+(named_type (name) @name @reference.type)
+(named_type (qualified_name (name) @name @reference.type .))
+(class_constant_access_expression . (name) @name @reference.type (name) @_c (#eq? @_c "class"))
+(class_constant_access_expression . (qualified_name (name) @name @reference.type .) (name) @_c (#eq? @_c "class"))
 (namespace_definition name: (namespace_name) @name) @definition.module
 (const_declaration (const_element (name) @name) @definition.constant)
 `, false)

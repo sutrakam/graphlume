@@ -97,17 +97,20 @@ func ORMStatements(path string, src []byte) []ORMStatement {
 	case strings.HasSuffix(lower, ".go"):
 		out = append(gormStatements(text), entStatements(text)...)
 	case strings.HasSuffix(lower, ".java"):
-		out = jpaStatements(text)
+		out = jpaOrRoomStatements(text)
 	case strings.HasSuffix(lower, ".kt"), strings.HasSuffix(lower, ".kts"):
-		out = append(jpaStatements(text), exposedStatements(text)...)
+		out = append(jpaOrRoomStatements(text), exposedStatements(text)...)
 	case strings.HasSuffix(lower, ".py"):
 		out = append(sqlAlchemyStatements(text), djangoStatements(path, text)...)
+		out = append(out, sqlModelStatements(text)...)
+		out = append(out, alembicStatements(text)...)
 	case strings.HasSuffix(lower, ".cs"):
 		out = efCoreStatements(text)
 	case strings.HasSuffix(lower, ".rb"):
-		out = activeRecordStatements(text)
+		out = append(activeRecordStatements(path, text), railsSchemaStatements(text)...)
 	case strings.HasSuffix(lower, ".php"):
-		out = append(eloquentStatements(text), doctrineStatements(text)...)
+		out = qualifyPHPRefs(append(eloquentStatements(text), doctrineStatements(text)...), text)
+		out = append(out, laravelSchemaStatements(text)...)
 	case strings.HasSuffix(lower, ".rs"):
 		out = append(dieselStatements(text), seaORMStatements(text)...)
 	case strings.HasSuffix(lower, ".ex"), strings.HasSuffix(lower, ".exs"):
@@ -128,6 +131,16 @@ func ORMStatements(path string, src []byte) []ORMStatement {
 		return nil
 	}
 	return normaliseORM(out)
+}
+
+// jpaOrRoomStatements reads a Java or Kotlin file as Room when it imports
+// Room and as JPA otherwise: both spell an entity @Entity, and a Room entity
+// read as a JPA one declared a second table named after the class.
+func jpaOrRoomStatements(text string) []ORMStatement {
+	if strings.Contains(text, "androidx.room") {
+		return roomStatements(text)
+	}
+	return jpaStatements(text)
 }
 
 // ORMFrameworks names, for every ORM ORMStatements recognises (the Framework
@@ -157,6 +170,9 @@ func ORMFrameworks() map[string][]string {
 		"seaorm":       {"rust"},
 		"ecto":         {"elixir"},
 		"exposed":      {"kotlin"},
+		"sqlmodel":     {"python"},
+		"alembic":      {"python"},
+		"room":         {"java", "kotlin"},
 	}
 }
 

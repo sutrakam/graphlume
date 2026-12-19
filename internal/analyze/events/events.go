@@ -213,6 +213,12 @@ var (
 	reRedisXAdd     = relazy.New(`\.(?:xadd|XAdd)\s*\(\s*(?:ctx\s*,\s*)?(?:&redis\.XAddArgs\s*\{[^}]*?Stream\s*:\s*)?["']([^"']+)["']`)
 	reRedisXRead    = relazy.New(`\.(?:xreadgroup|xread|XReadGroup|XRead)\s*\(.*?(?:Streams\s*:\s*\[\]string\s*\{\s*|streams\s*=\s*\{\s*|\{\s*)["']([^"']+)["']`)
 
+	// A Redis list used as a queue: one side pushes, the other pops. The key
+	// is the queue's name. redis-py, go-redis, ioredis, Jedis/Lettuce and
+	// StackExchange.Redis spellings.
+	reRedisListPush = relazy.New(`\.(?:[rl]push|[RL]Push|[rl]pushx|[RL]PushX|List(?:Right|Left)Push(?:Async)?)\s*\(\s*(?:ctx\s*,\s*)?["']([^"'\s]+)["']`)
+	reRedisListPop  = relazy.New(`\.(?:b?[rl]pop|B?[RL]Pop|brpoplpush|BRPopLPush|List(?:Right|Left)Pop(?:Async)?)\s*\(\s*(?:ctx\s*,\s*)?(?:\d+\s*(?:\*\s*[\w.]+)?\s*,\s*)?\[?\s*["']([^"'\s]+)["']`)
+
 	// MQTT (paho in Go/Python/Java, mqtt.js): topics keep their / and the
 	// + and # wildcards.
 	reMQTTPublish   = relazy.New(`\.(?:publish|Publish)\s*\(\s*["']([^"'\s]+)["']`)
@@ -301,7 +307,7 @@ func Extract(filePath string, src []byte) []EventBinding {
 	currentCtx := ""
 	// A task or workflow decorator names the definition that follows it, so
 	// the binding waits for that definition's line and name.
-	pendingCelery, pendingCeleryName := false, ""
+	pendingCelery, pendingCeleryName, pendingCeleryLine := false, "", 0
 	pendingTemporal, pendingTemporalName := false, ""
 
 	for i, line := range lines {
@@ -328,9 +334,13 @@ func Extract(filePath string, src []byte) []EventBinding {
 			if pendingCelery && currentFunc != "" {
 				// task.delay() names the function and send_task("x") the
 				// registered name; the task consumes both.
-				bindings = append(bindings, celeryConsume(currentFunc, currentFunc, lineNum))
+				// The topic node sits on the decorator's line, not the
+				// function's: a task and its function share a name, and two
+				// definitions of one name on one line cannot be told apart
+				// by path and line.
+				bindings = append(bindings, celeryConsume(currentFunc, currentFunc, pendingCeleryLine))
 				if pendingCeleryName != "" && pendingCeleryName != currentFunc {
-					bindings = append(bindings, celeryConsume(pendingCeleryName, currentFunc, lineNum))
+					bindings = append(bindings, celeryConsume(pendingCeleryName, currentFunc, pendingCeleryLine))
 				}
 				pendingCelery, pendingCeleryName = false, ""
 			}
@@ -712,13 +722,15 @@ func Extract(filePath string, src []byte) []EventBinding {
 				ch(reRedisTopicObj, BrokerRedis, DirectionConsume, model.EdgeConsumes)
 				ch(reRedisXAdd, BrokerRedis, DirectionPublish, model.EdgePublishes)
 				ch(reRedisXRead, BrokerRedis, DirectionConsume, model.EdgeConsumes)
+				ch(reRedisListPush, BrokerRedis, DirectionPublish, model.EdgePublishes)
+				ch(reRedisListPop, BrokerRedis, DirectionConsume, model.EdgeConsumes)
 			}
 		}
 
 		// 7. Celery task queues (Python)
 		if usesCelery && ext == ".py" {
 			if m := reCeleryTaskDec.FindStringSubmatch(trimmed); len(m) > 0 {
-				pendingCelery, pendingCeleryName = true, ""
+				pendingCelery, pendingCeleryName, pendingCeleryLine = true, "", lineNum
 				if len(m) > 2 && m[2] != "" {
 					if nm := reCeleryTaskName.FindStringSubmatch(m[2]); len(nm) > 1 {
 						pendingCeleryName = nm[1]
@@ -859,6 +871,10 @@ func Extract(filePath string, src []byte) []EventBinding {
 		}
 	}
 
+	if usesKafka {
+		bindings = append(bindings, kafkaConstantTopics(lines, lowerLines)...)
+	}
+	bindings = append(bindings, dispatchBindings(ext, string(src), lines)...)
 	return dedupeBindings(bindings)
 }
 

@@ -101,8 +101,8 @@ class Svc {
 }
 `
 	checkSummary(t, "a.ts", src, []string{
-		"3 typeorm.entity DDL people certain",
-		"6 typeorm.entity DDL order_item",
+		"4 typeorm.entity DDL people certain",
+		"7 typeorm.entity DDL order_item",
 		"12 typeorm.find READ people certain",
 		"13 typeorm.save WRITE order_item",
 	})
@@ -228,5 +228,38 @@ func f(client *ent.Client) {
 		"7 ent.schema DDL pets_tbl certain",
 		"14 ent.Query READ users",
 		"15 ent.Create WRITE pets_tbl certain",
+	})
+}
+
+// The entity is declared in user.entity.ts and its repository is a property
+// of the service in user.service.ts. The service's queries are staged as
+// references to the imported class.
+func TestORMTypeORMRepositoryOfAnImportedEntity(t *testing.T) {
+	src := `import { InjectRepository } from '@nestjs/typeorm';
+import { Repository, getRepository } from 'typeorm';
+import { UserEntity } from './user.entity';
+import { Comment as C, ArticleEntity } from '../article/article.entity';
+
+export class UserService {
+  constructor(
+    @InjectRepository(UserEntity)
+    private readonly userRepository: Repository<UserEntity>,
+    private readonly comments: Repository<C>,
+  ) {}
+
+  async findAll() {
+    await this.comments.delete({ id: 1 });
+    return await this.userRepository.find();
+  }
+
+  async one() {
+    return getRepository(ArticleEntity).findOne({ id: 1 });
+  }
+}
+`
+	checkSummary(t, "src/user/user.service.ts", src, []string{
+		"14 typeorm.delete WRITE @entity:../article/article.entity:comment certain",
+		"15 typeorm.find READ @entity:./user.entity:userentity certain",
+		"19 typeorm.findOne READ @entity:../article/article.entity:articleentity certain",
 	})
 }

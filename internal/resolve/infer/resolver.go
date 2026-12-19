@@ -1766,6 +1766,14 @@ func (r *Resolver) pick(
 			// the one the repository declares is the one meant (TypesAreGlobal).
 			return candidate{cands[0], model.ConfidenceHigh, "a type global by name, the only one of that name"}, true
 		}
+		if isTypeUse(ref.Kind) && cands[0].Language == "elixir" && cands[0].Kind == string(model.KindPackage) &&
+			strings.Contains(ref.Name, ".") {
+			// An Elixir module passed by its full name (`action_fallback
+			// MyWeb.FallbackController`): module names are global, and the
+			// one module the repository defines under that name is the one
+			// meant. Medium, not high: nothing but the name was read.
+			return candidate{cands[0], model.ConfidenceMedium, "the one module of that full name, passed as an argument"}, true
+		}
 		if !cands[0].Exported {
 			// An unexported symbol in another file is probably not the target;
 			// the reference more likely points outside the repository.
@@ -2836,6 +2844,12 @@ func typeCandidates(cands []registry.SymbolIndexEntry) []registry.SymbolIndexEnt
 		switch c.Kind {
 		case string(model.KindClass), string(model.KindInterface), string(model.KindTypeAlias):
 			out = append(out, c)
+		case string(model.KindPackage):
+			// An Elixir module is the type: `action_fallback
+			// MyWeb.FallbackController` names one (parse/lang_elixir.go).
+			if c.Language == "elixir" {
+				out = append(out, c)
+			}
 		}
 	}
 	return out
