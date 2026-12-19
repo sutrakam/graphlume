@@ -1699,23 +1699,11 @@ func writeIncrementalAnalysis(
 	var edges []model.Edge
 	for _, exp := range res.Exposures {
 		endpointID, ok := byFQN[exp.EndpointFQN]
-		if !ok || exp.HandlerName == "" {
-			continue
-		}
-		handlerID, ok := inFileHandler(byFQN, facts.File.Path, exp)
 		if !ok {
 			continue
 		}
-		edges = append(edges, model.Edge{
-			SrcID: endpointID, DstID: handlerID, Kind: model.EdgeExposes,
-			Confidence: exp.Confidence,
-			Evidence: model.Evidence{
-				FilePath: facts.File.Path,
-				Range:    model.Range{Start: model.Position{Line: exp.Line}},
-				Source:   model.SourceSourceCode,
-				Detail:   exp.Detail,
-			},
-		})
+		// As in RegistrySink.writeAnalysis: middleware named on the route is
+		// linked whether or not the handler is a definition of this file.
 		for _, mw := range exp.Middlewares {
 			mwID, ok := byFQN["\x00"+mw]
 			if !ok {
@@ -1732,6 +1720,23 @@ func writeIncrementalAnalysis(
 				},
 			})
 		}
+		if exp.HandlerName == "" {
+			continue
+		}
+		handlerID, ok := inFileHandler(byFQN, facts.File.Path, exp)
+		if !ok {
+			continue
+		}
+		edges = append(edges, model.Edge{
+			SrcID: endpointID, DstID: handlerID, Kind: model.EdgeExposes,
+			Confidence: exp.Confidence,
+			Evidence: model.Evidence{
+				FilePath: facts.File.Path,
+				Range:    model.Range{Start: model.Position{Line: exp.Line}},
+				Source:   model.SourceSourceCode,
+				Detail:   exp.Detail,
+			},
+		})
 	}
 
 	for _, b := range res.EventBindings {

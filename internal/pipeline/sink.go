@@ -510,6 +510,28 @@ func (s *RegistrySink) writeAnalysis(
 		if !ok {
 			continue
 		}
+		// Middleware named on the route runs before its handler whether or
+		// not the handler is a definition of this file: a handler written in
+		// place, one in another file, or one the framework did not reveal.
+		for _, mw := range exp.Middlewares {
+			mwID, ok := fqnToID[nameKey(mw)]
+			if !ok {
+				continue
+			}
+			mwEdge := model.Edge{
+				SrcID: endpointID, DstID: mwID, Kind: model.EdgeExposes,
+				Confidence: exp.Confidence,
+				Evidence: model.Evidence{
+					FilePath: path,
+					Range:    model.Range{Start: model.Position{Line: exp.Line}},
+					Source:   model.SourceSourceCode,
+					Detail:   "middleware",
+				},
+			}
+			if _, err := s.writer.AddEdge(ctx, &mwEdge); err != nil {
+				return fmt.Errorf("add middleware exposes edge in %s: %w", path, err)
+			}
+		}
 		if exp.HandlerName == "" {
 			// A route whose handler the framework did not reveal. The endpoint
 			// node still exists and is still reported; inventing an edge to the
@@ -532,25 +554,6 @@ func (s *RegistrySink) writeAnalysis(
 		}
 		if _, err := s.writer.AddEdge(ctx, &edge); err != nil {
 			return fmt.Errorf("add exposes edge in %s: %w", path, err)
-		}
-		for _, mw := range exp.Middlewares {
-			mwID, ok := fqnToID[nameKey(mw)]
-			if !ok {
-				continue
-			}
-			mwEdge := model.Edge{
-				SrcID: endpointID, DstID: mwID, Kind: model.EdgeExposes,
-				Confidence: exp.Confidence,
-				Evidence: model.Evidence{
-					FilePath: path,
-					Range:    model.Range{Start: model.Position{Line: exp.Line}},
-					Source:   model.SourceSourceCode,
-					Detail:   "middleware",
-				},
-			}
-			if _, err := s.writer.AddEdge(ctx, &mwEdge); err != nil {
-				return fmt.Errorf("add middleware exposes edge in %s: %w", path, err)
-			}
 		}
 	}
 
