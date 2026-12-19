@@ -52,6 +52,7 @@ var allowed = []struct{ file, text, reason string }{
 	{"internal/cli/doctor_policy.go", "does not exist)", "the policy file is missing on disk"},
 	{"internal/cli/move.go", "a target that does not exist is", "a destination file on disk that move creates"},
 	{"internal/cli/move.go", "no such file", "matches the operating system's error text for a missing file"},
+	{"internal/cli/hooks.go", "no such program on PATH", "a --binary program missing from PATH, looked up on disk; not a claim about the index"},
 	{"internal/cli/pattern.go", "no longer exists", "a file read from disk was deleted"},
 	{"internal/mcp/pattern.go", "no longer exists", "a file read from disk was deleted"},
 	{"internal/cli/resolve.go", "which does not exist until every file is parsed", "the symbol table during a run"},

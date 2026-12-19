@@ -674,7 +674,7 @@ func emptyExportReason(st exportStats, floor model.Confidence) string {
 		return fmt.Sprintf(
 			"all %d symbol(s) were dropped by --min-confidence exact, and no edge in this index is exact "+
 				"either. 'exact' means a compiler proved it (Go type checking during resolve, or an "+
-				"ingested SCIP index); this index has no such fact. Re-run with "+
+				"ingested SCIP index), and this index holds no compiler-proven edge. Re-run with "+
 				"--min-confidence high (or low) to export what it does hold",
 			st.symbolsRead)
 	case st.symbolsBelowFloor > 0:
