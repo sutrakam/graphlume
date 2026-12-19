@@ -185,8 +185,8 @@ func runExport(opts exportOptions) error {
 // runExportSCIP writes the committed run as a SCIP index. It does not go
 // through metrics.Graph: an occurrence is a position, and the graph has none.
 // The confidence floor is applied here to symbols and then to edges, the same
-// rule buildExportGraph states: an edge below the floor, or touching a symbol
-// below it, is not exported.
+// rule buildExportGraph states: an edge below the floor is not exported, and a
+// symbol below it is kept only when an edge at the floor names it.
 func runExportSCIP(ctx stdctx.Context, opts exportOptions, s *session, floor model.Confidence, out, errOut io.Writer) error {
 	stopLoad := busyOn(errOut, "Loading the index")
 	paths, symbols, edges, _, err := loadExportRows(ctx, s, opts.IncludeSecretPaths)
@@ -195,8 +195,9 @@ func runExportSCIP(ctx stdctx.Context, opts exportOptions, s *session, floor mod
 		return err
 	}
 	kept := symbols[:0:0]
+	endpoints := floorEndpoints(edges, floor)
 	for _, sym := range symbols {
-		if sym.Confidence.AtLeast(floor) {
+		if sym.Confidence.AtLeast(floor) || endpoints[sym.ID] {
 			kept = append(kept, sym)
 		}
 	}
@@ -244,6 +245,7 @@ type exportStats struct {
 	symbolsBelowFloor int
 	symbolsUnkeyable  int // no FQN and no name: nothing to call the node
 	symbolsSecretPath int
+	symbolsAsEndpoint int // below the floor, kept because an edge at the floor names it
 	nodesKept         int // metrics.Graph.Order()
 	disambiguated     int // keys that collided and were made distinct
 
@@ -416,12 +418,14 @@ func loadExportGraph(ctx stdctx.Context, s *session, floor model.Confidence, inc
 // colliding key changes only when the symbol's own file or line changes,
 // which is a change a diff should show anyway.
 //
-// The floor is applied to symbols AND edges. A symbol below the floor takes
-// its edges with it, which is the correct reading of "export only facts at
-// least this confident": an edge between two entities GraphLume is not sure
-// exist is not a fact worth more than they are. Every such drop is counted
-// into exportStats and reported by reportExportDeltas — nothing leaves this
-// function unaccounted for.
+// The floor is applied to symbols AND edges. A symbol below the floor is
+// dropped, with its edges, unless an edge that clears the floor names it: an
+// edge the compiler proved is proof that both of its ends exist, whatever
+// confidence the extractor gave the definition. Without that exception
+// `--min-confidence exact` exported nothing at all, because the parsers record
+// every definition as high and only edges are ever exact. Every drop is
+// counted into exportStats and reported by reportExportDeltas, so nothing
+// leaves this function unaccounted for.
 func buildExportGraph(
 	ctx stdctx.Context,
 	paths map[int64]string,
@@ -430,6 +434,7 @@ func buildExportGraph(
 	floor model.Confidence,
 ) (metrics.Graph, exportStats, error) {
 	st := exportStats{symbolsRead: len(symbols), edgesRead: len(edges)}
+	endpoints := floorEndpoints(edges, floor)
 
 	// First pass counts base keys, because whether a key needs disambiguating
 	// is a property of the whole run, not of the symbol in hand.
@@ -438,8 +443,11 @@ func buildExportGraph(
 	keyed := make([]model.Symbol, 0, len(symbols))
 	for _, sym := range symbols {
 		if !sym.Confidence.AtLeast(floor) {
-			st.symbolsBelowFloor++
-			continue
+			if !endpoints[sym.ID] {
+				st.symbolsBelowFloor++
+				continue
+			}
+			st.symbolsAsEndpoint++
 		}
 		k := exportKey(sym, paths[sym.FileID])
 		if k == "" {
@@ -533,6 +541,20 @@ func buildExportGraph(
 	return g, st, nil
 }
 
+// floorEndpoints is the set of symbol ids that an edge at or above floor
+// names, at either end. buildExportGraph and runExportSCIP keep those symbols
+// whatever their own confidence.
+func floorEndpoints(edges []model.Edge, floor model.Confidence) map[int64]bool {
+	ids := make(map[int64]bool)
+	for _, e := range edges {
+		if e.Confidence.AtLeast(floor) {
+			ids[e.SrcID] = true
+			ids[e.DstID] = true
+		}
+	}
+	return ids
+}
+
 // exportKey is the one place the base node-key rule is spelled, so the two
 // branches cannot drift apart the way a duplicated fallback would. The
 // collision suffix is NOT applied here: whether a key collides is a property
@@ -598,6 +620,12 @@ func reportExportDeltas(errOut io.Writer, st exportStats, floor model.Confidence
 		}
 		fmt.Fprintf(errOut, " (%s)\n", strings.Join(reasons, ", "))
 	}
+	if st.symbolsAsEndpoint > 0 {
+		fmt.Fprintf(errOut,
+			notePrefix(errOut, "note: ")+"%d symbol(s) below --min-confidence %s are in this export because an edge "+
+				"at that floor names them\n",
+			st.symbolsAsEndpoint, floor)
+	}
 	if st.disambiguated > 0 {
 		fmt.Fprintf(errOut,
 			notePrefix(errOut, "note: ")+"%d symbol(s) share a fully-qualified name with another; their node ids carry "+
@@ -633,24 +661,24 @@ func reportExportDeltas(errOut io.Writer, st exportStats, floor model.Confidence
 // emptyExportReason names the cause of an empty export, in the terms the
 // reader can act on.
 //
-// The 'exact' case is the one worth spelling out: it is not a strict-but-
-// reachable setting on this index. model.Edge.Validate refuses
-// confidence=exact unless source=compiler, so exact facts exist only where a
-// SCIP index produced by a real typechecker was ingested. Without one the
-// floor can never match anything, and "try a lower floor" is the whole remedy.
+// A symbol below the floor survives when an edge at the floor names it, so an
+// empty export under a floor means that no edge in the index clears it either.
+// For 'exact' that is a statement about the index (no compiler proved
+// anything: Go type checking did not run and no SCIP index was ingested), and
+// the remedy is a lower floor or a resolve that can type-check.
 func emptyExportReason(st exportStats, floor model.Confidence) string {
 	switch {
 	case st.symbolsRead == 0:
 		return "the committed index holds no symbols at all; run 'graphlume index' first"
-	case floor == model.ConfidenceExact:
+	case floor == model.ConfidenceExact && st.symbolsBelowFloor > 0:
 		return fmt.Sprintf(
-			"all %d symbol(s) were dropped by --min-confidence exact. 'exact' means a compiler "+
-				"proved it, which in GraphLume means the fact came from an ingested SCIP index; "+
-				"this index has none, so no floor of 'exact' can ever match. Re-run with "+
+			"all %d symbol(s) were dropped by --min-confidence exact, and no edge in this index is exact "+
+				"either. 'exact' means a compiler proved it (Go type checking during resolve, or an "+
+				"ingested SCIP index); this index has no such fact. Re-run with "+
 				"--min-confidence high (or low) to export what it does hold",
 			st.symbolsRead)
 	case st.symbolsBelowFloor > 0:
-		return fmt.Sprintf("all %d symbol(s) were dropped by --min-confidence %s; lower the floor",
+		return fmt.Sprintf("all %d symbol(s) were dropped by --min-confidence %s and no edge clears it; lower the floor",
 			st.symbolsRead, floor)
 	default:
 		return "no symbol in the committed index could be given a node id"

@@ -375,9 +375,6 @@ const Shared = "15"
 // go 8: a route no longer carries the r.Use middleware of every router of
 // its file; the route guard pass reads which routes a Use covers.
 //
-// caddy 1, disassembly 1, jq 1, nim 1: these four grammars are no longer part
-// of GraphLume (internal/grammarset), so a file an earlier build recorded
-// under one of them is read again once and keeps no rows from that grammar.
 // typescript 10, tsx 9, javascript 8: an entry of a GraphQL resolver map is
 // a method of its type (Launch.isBooked), the handler of a root field's
 // route; a field a gql template's SDL declares is a field symbol; an RTK
@@ -387,11 +384,17 @@ const Shared = "15"
 // interpolations are calls of the script's functions, and an index.svelte or
 // index.vue defines the component its directory names (parse/sfc_template.go,
 // parse/sfc.go).
+//
+// markdown 1: a credential in a heading is redacted in the heading's name
+// (parse/lang_markdown.go).
+// caddy 1, disassembly 1, jq 1, nim 1: these four grammars are no longer part
+// of GraphLume (internal/grammarset), so a file an earlier build recorded
+// under one of them is read again once and keeps no rows from that grammar.
 var perLanguage = map[string]int{"gomod": 1, "go": 8, "java": 5, "python": 6, "typescript": 10, "c_sharp": 8, "tsx": 9,
 	"javascript": 8, "rust": 5, "cpp": 7, "cuda": 2, "hlsl": 2, "php": 4, "scala": 4, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
 	"kotlin": 6, "c": 6, "lua": 2, "dart": 4, "elixir": 4, "haskell": 5, "objc": 8, "bash": 2, "zig": 1, "julia": 1, "swift": 2,
 	"vue": 1, "svelte": 1, "astro": 1, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "matlab": 1, "ocaml": 1,
-	"powershell": 1, "perl": 2, "r": 1, "erlang": 1, "clojure": 1, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1}
+	"powershell": 1, "perl": 2, "r": 1, "erlang": 1, "clojure": 1, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1, "markdown": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {

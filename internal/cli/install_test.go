@@ -150,3 +150,67 @@ func TestInstallOnlyClientFilter(t *testing.T) {
 		t.Error("did not expect match for Cursor with claude-code")
 	}
 }
+
+// CLI end-to-end C1: install replaced a customised entry whole, so an "env"
+// and an argument the user had added were lost on every run.
+func TestMergeMCPConfigKeepsWhatTheUserAddedToTheEntry(t *testing.T) {
+	parallelTest(t)
+	existing := []byte(`{"mcpServers":{"graphlume":{"command":"/old/path/graphlume","args":["serve","--custom-flag","--profile","full"],"env":{"MINE":"1"},"timeout":30}}}`)
+	spec := agentServerSpec{Name: "graphlume", Command: "/new/graphlume", Args: []string{"serve", "--profile", "standard"}}
+	out, err := mergeMCPConfig(existing, "graphlume", spec)
+	if err != nil {
+		t.Fatalf("mergeMCPConfig: %v", err)
+	}
+	var got struct {
+		MCPServers map[string]struct {
+			Command string            `json:"command"`
+			Args    []string          `json:"args"`
+			Env     map[string]string `json:"env"`
+			Timeout int               `json:"timeout"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("output is not JSON: %v\n%s", err, out)
+	}
+	e := got.MCPServers["graphlume"]
+	if e.Command != "/new/graphlume" || strings.Join(e.Args, " ") != "serve --profile standard --custom-flag" {
+		t.Errorf("command %q args %v, want the new command and serve --profile standard --custom-flag", e.Command, e.Args)
+	}
+	if e.Env["MINE"] != "1" || e.Timeout != 30 {
+		t.Errorf("the user's env or timeout was dropped:\n%s", out)
+	}
+}
+
+// CLI end-to-end C3: install wrote through a 0444 config file.
+func TestInstallLeavesAReadOnlyConfigAlone(t *testing.T) {
+	parallelTest(t)
+	if runtime.GOOS == "windows" {
+		t.Skip("permission bits")
+	}
+	home, root := t.TempDir(), t.TempDir()
+	path := filepath.Join(root, ".mcp.json")
+	const body = `{"mcpServers":{}}`
+	if err := os.WriteFile(path, []byte(body), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	spec := agentServerSpec{Name: "graphlume", Command: "graphlume", Args: []string{"serve"}}
+	results, err := installClients(home, root, spec, true, false, true, nil)
+	if err != nil {
+		t.Fatalf("installClients: %v", err)
+	}
+	found := false
+	for _, r := range results {
+		if r.Path == path {
+			found = true
+			if r.Action != "manual" {
+				t.Errorf("a read-only %s was %s", path, r.Action)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no result for %s: %+v", path, results)
+	}
+	if b, _ := os.ReadFile(path); string(b) != body {
+		t.Errorf("the read-only file was rewritten: %s", b)
+	}
+}

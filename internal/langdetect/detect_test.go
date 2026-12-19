@@ -592,3 +592,15 @@ func TestNotebookIsPython(t *testing.T) {
 		t.Errorf("Detect(report.ipynb) = %+v, want python", got)
 	}
 }
+
+func TestCheckLanguagesRefusesAnUnknownName(t *testing.T) {
+	if err := CheckLanguages([]string{"go", "Java", "csharp"}); err != nil {
+		t.Errorf("known names refused: %v", err)
+	}
+	if err := CheckLanguages([]string{"klingon"}); err == nil {
+		t.Error("an unknown language was accepted")
+	}
+	if err := CheckLanguages([]string{NoLanguage}); err == nil {
+		t.Error("the no-language marker was accepted as a language")
+	}
+}

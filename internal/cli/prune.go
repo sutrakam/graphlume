@@ -157,9 +157,12 @@ cannot prune (Markdown, YAML), which come back unchanged.`,
 				return fmt.Errorf("prune file: %w", err)
 			}
 
-			// Values are masked the way the index masks them: a pruned .tf
-			// keeps its blocks and keys, and loses what they are set to.
-			served, _ := security.MaskValues(filePath, string(pruned))
+			// Redacted the way the index redacts file text: values masked (a
+			// pruned .tf keeps its blocks and keys, and loses what they are
+			// set to), then credentials replaced by their placeholders. The
+			// Claude Code hook serves outline in place of a file read, and it
+			// printed every token the index had redacted.
+			served, _ := security.RedactFile(filePath, string(pruned))
 			if g.JSON {
 				// An empty file saves nothing; dividing by its length would
 				// print NaN%.

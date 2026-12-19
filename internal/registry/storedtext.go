@@ -7,18 +7,15 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-
-	"github.com/sutrakam/graphlume/internal/search"
 )
 
 // StoredFileText is the searchable text one file should hold in place of what
 // an index stores for it now: Text replaces the file's text in file_blobs and
-// its files_fts row.
+// its files_fts rows.
 type StoredFileText struct {
-	FileID   int64
-	FTSRowID int64
-	Path     string
-	Text     string
+	FileID int64
+	Path   string
+	Text   string
 }
 
 // StoredFileTextChanges reads every file's stored text and returns the files
@@ -52,11 +49,11 @@ func storedFileTextChanges(ctx context.Context, q querier, rewrite func(path, te
 
 func storedFileTexts(ctx context.Context, q querier, rewrite func(path, text string) string, all bool) ([]StoredFileText, error) {
 	rows, err := q.QueryContext(ctx, `
-		SELECT m.file_id, m.fts_rowid, f.path, gl_file_blob(fb.zstd, fb.raw_len), fb.sha256
-		  FROM files_fts_map m
-		  JOIN files f       ON f.id = m.file_id
-		  JOIN file_blobs fb ON fb.file_id = m.file_id
-		 ORDER BY m.fts_rowid`)
+		SELECT f.id, f.path, gl_file_blob(fb.zstd, fb.raw_len), fb.sha256
+		  FROM files f
+		  JOIN file_blobs fb ON fb.file_id = f.id
+		 WHERE EXISTS (SELECT 1 FROM files_fts_map m WHERE m.file_id = f.id)
+		 ORDER BY (SELECT min(m.fts_rowid) FROM files_fts_map m WHERE m.file_id = f.id)`)
 	if err != nil {
 		return nil, fmt.Errorf("registry: stored file text: %w", err)
 	}
@@ -66,7 +63,7 @@ func storedFileTexts(ctx context.Context, q querier, rewrite func(path, text str
 		var c StoredFileText
 		var served string
 		var sum []byte
-		if err := rows.Scan(&c.FileID, &c.FTSRowID, &c.Path, &served, &sum); err != nil {
+		if err := rows.Scan(&c.FileID, &c.Path, &served, &sum); err != nil {
 			return nil, fmt.Errorf("registry: stored file text: %w", err)
 		}
 		if h := sha256.Sum256([]byte(served)); !bytes.Equal(h[:], sum) {
@@ -84,9 +81,9 @@ func storedFileTexts(ctx context.Context, q querier, rewrite func(path, text str
 }
 
 // RewriteStoredFileText stores each file's new text in one transaction, as the
-// index writer stores it: the files_fts row is deleted and inserted again
-// under the same rowid with the text and its expanded identifiers (a
-// contentless row can only be replaced, not updated), file_blobs holds the
+// index writer stores it: the file's files_fts rows are deleted and written
+// again with the text and its expanded identifiers (a contentless row can
+// only be replaced, not updated), file_blobs holds the
 // new text, and when the index has definition rows, those of the file's
 // functions and methods are rebuilt from the new text.
 func (r *Registry) RewriteStoredFileText(ctx context.Context, changes []StoredFileText) error {
@@ -151,13 +148,15 @@ func rewriteStoredFileTextTx(ctx context.Context, tx *sql.Tx, changes []StoredFi
 		}
 	}
 
-	var del, ins, text, defDel, defIns *sql.Stmt
+	var del, delMap, ins, insMap, text, defDel, defIns *sql.Stmt
 	for _, p := range []struct {
 		dst  **sql.Stmt
 		text string
 	}{
-		{&del, `DELETE FROM files_fts WHERE rowid = ?`},
-		{&ins, `INSERT INTO files_fts (rowid, path, content, expanded) VALUES (?,?,?,?)`},
+		{&del, `DELETE FROM files_fts WHERE rowid IN (SELECT fts_rowid FROM files_fts_map WHERE file_id = ?)`},
+		{&delMap, `DELETE FROM files_fts_map WHERE file_id = ?`},
+		{&ins, `INSERT INTO files_fts (path, content, expanded) VALUES (?,?,?)`},
+		{&insMap, `INSERT INTO files_fts_map (fts_rowid, file_id) VALUES (?,?)`},
 		{&text, fileBlobSQL},
 		{&defDel, `DELETE FROM defs_fts WHERE rowid IN (SELECT id FROM symbols WHERE file_id = ?)`},
 		{&defIns, insertDefSQL},
@@ -173,11 +172,18 @@ func rewriteStoredFileTextTx(ctx context.Context, tx *sql.Tx, changes []StoredFi
 	for _, c := range changes {
 		c.Text = searchableText(c.Text)
 		if !rebuild { // a rebuild emptied files_fts above
-			if _, err := del.ExecContext(ctx, c.FTSRowID); err != nil {
+			if _, err := del.ExecContext(ctx, c.FileID); err != nil {
 				return fmt.Errorf("registry: rewrite file text of %q: %w", c.Path, err)
 			}
 		}
-		if _, err := ins.ExecContext(ctx, c.FTSRowID, c.Path, c.Text, search.ExpandIdentifiers(c.Text)); err != nil {
+		if _, err := delMap.ExecContext(ctx, c.FileID); err != nil {
+			return fmt.Errorf("registry: rewrite file text of %q: %w", c.Path, err)
+		}
+		fileID := c.FileID
+		err := writeFileFTS(c.Path, c.Text, "",
+			func(p, t, e string) (sql.Result, error) { return ins.ExecContext(ctx, p, t, e) },
+			func(rowid int64) error { _, err := insMap.ExecContext(ctx, rowid, fileID); return err })
+		if err != nil {
 			return fmt.Errorf("registry: rewrite file text of %q: %w", c.Path, err)
 		}
 		if err := storeFileBlob(ctx, text, c.FileID, c.Text); err != nil {

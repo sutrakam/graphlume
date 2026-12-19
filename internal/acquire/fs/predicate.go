@@ -72,7 +72,7 @@ func (w *Walker) loadTopLevelIgnoreRules() ruleSet {
 	if err != nil {
 		return ruleSet{}
 	}
-	rules := loadDirRules(rootHandle, ruleSet{}, "", entries)
+	rules := loadDirRules(rootHandle, gitExcludeRules(w.gitExcludes), "", entries)
 	for _, e := range entries {
 		if !e.IsDir() || e.Type()&iofs.ModeSymlink != 0 {
 			continue

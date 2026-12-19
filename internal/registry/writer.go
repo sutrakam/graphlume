@@ -276,20 +276,15 @@ func (w *Writer) IndexExpandedFileText(ctx context.Context, fileID int64, path, 
 		return err
 	}
 	content, expanded = searchableText(content), searchableText(expanded)
-	res, err := w.exec(ctx, w.st.fts, path, content, expanded)
+	// files_fts is a contentless FTS5 table, so nothing links its rowids back
+	// to a real file. That is what files_fts_map is for, and it must be
+	// written in the same transaction or a crash between the two leaves an
+	// unattributable search hit. A long text is several rows (FTSChunkBytes).
+	err := writeFileFTS(path, content, expanded,
+		func(p, c, e string) (sql.Result, error) { return w.exec(ctx, w.st.fts, p, c, e) },
+		func(rowid int64) error { _, err := w.exec(ctx, w.st.ftsMap, rowid, fileID); return err })
 	if err != nil {
 		return w.fail(fmt.Errorf("registry: index text for %q: %w", path, err))
-	}
-	rowid, err := res.LastInsertId()
-	if err != nil {
-		return w.fail(fmt.Errorf("registry: index text for %q: read rowid: %w", path, err))
-	}
-	// files_fts is a contentless FTS5 table, so nothing links
-	// its rowid back to a real file. That is what files_fts_map is for, and it
-	// must be written in the same transaction or a crash between the two leaves
-	// an unattributable search hit.
-	if _, err := w.exec(ctx, w.st.ftsMap, rowid, fileID); err != nil {
-		return w.fail(fmt.Errorf("registry: map fts row for %q: %w", path, err))
 	}
 	// files_fts keeps no text: the text is stored once, in file_blobs.
 	z, n, sum := store.EncodeFileBlob(content)

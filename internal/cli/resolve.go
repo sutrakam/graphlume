@@ -349,6 +349,13 @@ servers that evaluate project build files).`,
 				stopFinishing()
 				return err
 			}
+			// The figure above counts call, construction, reference and type
+			// edges. Every other kind (writes, reads, imports, routes) is in
+			// the index too, and status counts it, so the difference is said.
+			var edgesInIndex int64
+			if counts, cerr := reg.Counts(ctx, run.ID); cerr == nil {
+				edgesInIndex = counts.Edges
+			}
 
 			// Every pass above has written; store the figures every relationship
 			// answer opens with, so a question does not recompute them.
@@ -522,6 +529,10 @@ servers that evaluate project build files).`,
 					if n := edgeTiers[c]; n > 0 {
 						fmt.Fprintf(out, "    %-8s %d\n", string(c)+":", n)
 					}
+				}
+				if other := edgesInIndex - edgeTotal; other > 0 {
+					fmt.Fprintf(out, "    and %d edge(s) of other kinds (writes, reads, imports, routes and the like): %d in the index in all\n",
+						other, edgesInIndex)
 				}
 				if access.Total > 0 {
 					fmt.Fprintf(out, "  Data access: %d statement(s), %d bound to a declared table, %d edges\n",

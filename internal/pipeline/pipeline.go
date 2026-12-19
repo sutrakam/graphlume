@@ -561,7 +561,10 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 			if w.outcome == outcomeIndexed {
 				indexed.Add(1)
 				symbols.Add(int64(len(w.facts.Symbols)))
-				refs.Add(int64(len(w.facts.References)))
+				// A documentation mention is written as a reference too
+				// (kind documents), so it is counted with them: the printed
+				// figure is the rows the index holds.
+				refs.Add(int64(len(w.facts.References) + len(w.facts.Analysis.DocMentions)))
 				imports.Add(int64(len(w.facts.Imports)))
 			}
 

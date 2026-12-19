@@ -246,6 +246,18 @@ func Open(path string) (*Repo, error) {
 	return &Repo{root: root, isRepo: true, repo: repo, gitDir: gitDir, probe: &binaryProbe{}}, nil
 }
 
+// IsBareRepository reports whether dir itself is a bare repository: a git
+// directory with no work tree, whose HEAD, config, hooks and objects are
+// files of the repository's machinery, not its source.
+func IsBareRepository(dir string) bool {
+	repo, err := gogit.PlainOpen(dir)
+	if err != nil {
+		return false
+	}
+	_, err = repo.Worktree()
+	return errors.Is(err, gogit.ErrIsBareRepository)
+}
+
 // IsRepo reports whether the opened path is under git control.
 func (r *Repo) IsRepo() bool { return r.isRepo }
 

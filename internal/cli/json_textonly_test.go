@@ -53,9 +53,10 @@ func TestTextOnlyMarkIsOnlyOnRunnableLeaves(t *testing.T) {
 	// audit); clean (answers --json only for --list and --dry-run, it refuses
 	// a real cleanup); indexers uninstall (a plain removal report, no JSON
 	// form); edge dispute (records a dispute in links.yml and says so);
-	// wiki (writes Markdown pages and names the directory).
-	if marked != 20 {
-		t.Errorf("%d commands marked text-only, want 20; update this test with the reason when the set changes", marked)
+	// wiki (writes Markdown pages and names the directory); completion and
+	// its four shells (a shell script has no JSON form).
+	if marked != 25 {
+		t.Errorf("%d commands marked text-only, want 25; update this test with the reason when the set changes", marked)
 	}
 }
 
@@ -75,6 +76,21 @@ func TestEarlyAnswersAreJSON(t *testing.T) {
 		var v map[string]any
 		if jerr := json.Unmarshal([]byte(out), &v); jerr != nil {
 			t.Errorf("%v --json printed non-JSON: %q", args, out)
+		}
+	}
+}
+
+// CLI end-to-end M2: completion printed its script under --json, and
+// licenses --notice wrote a file and printed text.
+func TestCompletionAndNoticeRefuseJSON(t *testing.T) {
+	for _, args := range [][]string{
+		{"completion", "zsh", "--json"},
+		{"completion", "bash", "--json"},
+		{"licenses", "--notice", "--json"},
+	} {
+		out, err := runRoot(t, args...)
+		if err == nil || !strings.Contains(err.Error()+out, "--json") {
+			t.Errorf("%v: want a refusal naming --json, got err=%v\n%s", args, err, out)
 		}
 	}
 }

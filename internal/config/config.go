@@ -33,6 +33,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
@@ -1117,8 +1118,19 @@ const OversizedScanMaxBytes int64 = 16 << 20
 // Java bin/ holds are binary and skipped as such.
 func DefaultBuildOutputExcludes() []string {
 	return []string{
-		"**/node_modules/**", "**/target/**", "**/build/**", "**/dist/**",
-		"**/obj/**", "**/out/**", "**/venv/**", "**/.venv/**",
+		"**/target/**", "**/build/**", "**/dist/**", "**/obj/**", "**/out/**",
+	}
+}
+
+// DefaultDependencyExcludes returns the any-depth globs for directories that
+// are never a repository's own source: installed dependencies, virtual
+// environments, bytecode caches and IDE build products. Unlike the
+// build-output names (a build/ or out/ directory is often source), these
+// apply whether or not git tracks files in them, so committing a
+// node_modules tree does not make GraphLume index it, as the guide promises.
+func DefaultDependencyExcludes() []string {
+	return []string{
+		"**/node_modules/**", "**/venv/**", "**/.venv/**",
 		"**/__pycache__/**", "**/Pods/**", "**/DerivedData/**",
 	}
 }
@@ -1188,6 +1200,7 @@ func (c Config) UIIdleExitDuration() time.Duration {
 // builds, prompting rather than downloading, minimal tool surface.
 func Defaults() Config {
 	exclude := []string{".git/**", "vendor/**"}
+	exclude = append(exclude, DefaultDependencyExcludes()...)
 	exclude = append(exclude, DefaultBuildOutputExcludes()...)
 	exclude = append(exclude, "coverage/**", ".graphlume/**", "**/*.min.js", "**/*.lock", "**/testdata/**")
 	// Lockfiles, minified stylesheets, source maps and bundles are generated.
@@ -1687,13 +1700,28 @@ func applyUserShared(cfg *Config, uc UserConfig) {
 	}
 }
 
+// printableName is a repository's project.name with control characters
+// (newlines, carriage returns, escape sequences, line and paragraph
+// separators) removed and the ends trimmed. The name is printed at the start
+// of status and index lines, and a hostile .graphlume.yml forged whole lines
+// there ("evil\e[31m\nINJECTED LINE\r").
+func printableName(name string) string {
+	clean := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || unicode.Is(unicode.Bidi_Control, r) {
+			return -1
+		}
+		return r
+	}, name)
+	return strings.TrimSpace(clean)
+}
+
 // applyRepo merges untrusted repository settings.
 //
 // Note what is absent: nothing here touches Accuracy, ProvisionPolicy or
 // IndexerRunner. That omission is the security control.
 func applyRepo(cfg *Config, rc RepoConfig) {
-	if rc.Project.Name != "" {
-		cfg.ProjectName = rc.Project.Name
+	if name := printableName(rc.Project.Name); name != "" {
+		cfg.ProjectName = name
 	}
 	if len(rc.Index.Include) > 0 {
 		cfg.Include = rc.Index.Include

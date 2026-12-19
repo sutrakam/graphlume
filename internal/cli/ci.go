@@ -60,6 +60,11 @@ output.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 			root := g.Config().RepoRoot
+			switch strings.ToLower(strings.TrimSpace(format)) {
+			case "markdown", "md", "sarif", "json":
+			default:
+				return exitUsage(fmt.Errorf("ci check: --format %q: want markdown, sarif or json", format))
+			}
 
 			repo, err := acquiregit.Open(root)
 			if err != nil {
@@ -81,6 +86,14 @@ output.`,
 				return err
 			}
 			defer s.close()
+			if why, err := indexBehindHead(ctx, s, repo.ResolveRevision, head); err != nil {
+				return fmt.Errorf("ci check: %w", err)
+			} else if why != "" {
+				if failOnViolations {
+					return refuseStaleGate("ci check", why)
+				}
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Note: %s; the report below judges code the index has not seen.\n", why)
+			}
 
 			diffRep, err := analyzeDiff(ctx, g, s, repo, base, head, impact.DefaultMinConfidence)
 			if err != nil {

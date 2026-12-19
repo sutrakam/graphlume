@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -140,5 +141,33 @@ func TestFreshnessHookNeverIndexes(t *testing.T) {
 		if after[p] != c {
 			t.Errorf("%s changed", p)
 		}
+	}
+}
+
+// CLI end-to-end H1: a standard input that stays open, with no data or half
+// an object, kept `hook freshness` waiting forever. It now gives up at its
+// deadline, silent.
+func TestFreshnessHookGivesUpOnAnOpenSilentStdin(t *testing.T) {
+	parallelTest(t)
+	for _, partial := range []string{"", `{"hook_event_na`} {
+		pr, pw := io.Pipe()
+		go func() { _, _ = pw.Write([]byte(partial)) }()
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		start := time.Now()
+		done := make(chan []byte, 1)
+		go func() { done <- freshnessAnswer(ctx, &Global{}, pr, at("")) }()
+		select {
+		case out := <-done:
+			if len(out) != 0 {
+				t.Errorf("partial %q: answered %q", partial, out)
+			}
+			if d := time.Since(start); d > 5*time.Second {
+				t.Errorf("partial %q: took %s", partial, d)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("partial %q: still waiting on standard input after 10s", partial)
+		}
+		cancel()
+		_ = pw.Close()
 	}
 }

@@ -24,6 +24,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -525,11 +526,73 @@ func mergeClientConfig(c mcpClient, existing []byte, spec agentServerSpec) ([]by
 	return nil, fmt.Errorf("unknown config format")
 }
 
+// managedArgs are the serve flags install writes itself, each with a value.
+var managedArgs = []string{"--profile", "--project", "--audit-log"}
+
+// keepUserSettings carries what the user added to an existing GraphLume entry
+// into the one install writes: every member install does not set (env, cwd,
+// a timeout, an allow-list), and every argument after `serve` that is not
+// one install manages. Install replaced the entry whole, so an "env" or a
+// "--custom-flag" the user had added was lost on every run. Install's own
+// members (command, args, type) are its own; a file that is not plain JSON is
+// left to SetNested, which keeps everything but the entry.
+func keepUserSettings(existing []byte, key, name string, entry map[string]any) map[string]any {
+	if len(bytes.TrimSpace(existing)) == 0 {
+		return entry
+	}
+	var doc map[string]any
+	if json.Unmarshal(existing, &doc) != nil {
+		return entry
+	}
+	servers, _ := doc[key].(map[string]any)
+	prev, _ := servers[name].(map[string]any)
+	if prev == nil {
+		return entry
+	}
+	out := make(map[string]any, len(entry)+len(prev))
+	for k, v := range prev {
+		if _, ours := entry[k]; !ours && k != "args" {
+			out[k] = v
+		}
+	}
+	for k, v := range entry {
+		out[k] = v
+	}
+	ours, okOurs := entry["args"].([]string)
+	theirs, okTheirs := prev["args"].([]any)
+	if !okTheirs || !okOurs {
+		return out
+	}
+	have := make(map[string]bool, len(ours))
+	for _, a := range ours {
+		have[a] = true
+	}
+	merged := append([]string(nil), ours...)
+	for i := 0; i < len(theirs); i++ {
+		a, isString := theirs[i].(string)
+		if !isString || (i == 0 && a == "serve") {
+			continue
+		}
+		if slices.Contains(managedArgs, a) {
+			i++ // and its value
+			continue
+		}
+		if f, _, hasValue := strings.Cut(a, "="); hasValue && slices.Contains(managedArgs, f) {
+			continue
+		}
+		if !have[a] {
+			merged = append(merged, a)
+		}
+	}
+	out["args"] = merged
+	return out
+}
+
 // mergeJSONKey inserts entry under doc[key][name]. Only that member is
 // edited (claudeconfig.SetNested): every other byte of the file, key order and
 // number literals included, stays as it was.
 func mergeJSONKey(existing []byte, key, name string, entry map[string]any) ([]byte, error) {
-	return claudeconfig.SetNested(existing, key, name, entry)
+	return claudeconfig.SetNested(existing, key, name, keepUserSettings(existing, key, name, entry))
 }
 
 // mergeGooseYAML sets extensions.<name> in Goose's config.yaml. The document is
@@ -784,11 +847,33 @@ func unmergeContinueYAML(existing []byte, name string) ([]byte, bool, error) {
 // writeUnmerged stores the result of unmergeClientConfig: the file is
 // rewritten, or deleted for a client whose file only holds GraphLume.
 func writeUnmerged(c mcpClient, unmerged []byte) error {
-	if c.Format == fmtContinueYAML {
-		if err := os.Remove(c.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		return nil
+	// A config left with nothing in it once GraphLume's entry is out held
+	// only that entry, as one 'install --create' made does: it goes, rather
+	// than staying behind as "{}" (CLI end-to-end C2).
+	if c.Format == fmtContinueYAML || emptyConfigDocument(unmerged) {
+		return removeIfPresent(c.Path)
 	}
 	return writeFileAtomic(c.Path, unmerged)
+}
+
+// emptyConfigDocument reports a config with nothing in it: blank, or a JSON
+// object with no members. A file holding comments only is not empty.
+func emptyConfigDocument(b []byte) bool {
+	t := bytes.TrimSpace(b)
+	if len(t) == 0 {
+		return true
+	}
+	if t[0] != '{' {
+		return false
+	}
+	var m map[string]json.RawMessage
+	return json.Unmarshal(t, &m) == nil && len(m) == 0
+}
+
+// removeIfPresent removes path; one already gone is not an error.
+func removeIfPresent(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }

@@ -290,6 +290,43 @@ func TestExportEmptyGraphExplainsItself(t *testing.T) {
 	}
 }
 
+// TestExportExactFloorKeepsTheEndsOfExactEdges is the reproducer for CFG-5:
+// the parsers record every definition as high and only edges are exact, so a
+// floor applied to symbols first dropped every end of every exact edge and
+// `--min-confidence exact` wrote an empty graph over an index with thousands
+// of compiler-proven edges.
+func TestExportExactFloorKeepsTheEndsOfExactEdges(t *testing.T) {
+	parallelTest(t)
+	paths := map[int64]string{1: "a/x.go"}
+	sym := func(id int64, name string) model.Symbol {
+		return model.Symbol{ID: id, Name: name, FQN: "a/x.go:" + name, FileID: 1, Kind: model.KindFunction,
+			Confidence: model.ConfidenceHigh, Range: model.Range{Start: model.Position{Line: int(id)}}}
+	}
+	symbols := []model.Symbol{sym(1, "Run"), sym(2, "helper"), sym(3, "unrelated")}
+	edges := []model.Edge{
+		{SrcID: 1, DstID: 2, Kind: model.EdgeCalls, Confidence: model.ConfidenceExact},
+		{SrcID: 1, DstID: 3, Kind: model.EdgeCalls, Confidence: model.ConfidenceMedium},
+	}
+	g, st, err := buildExportGraph(stdctx.Background(), paths, symbols, edges, model.ConfidenceExact)
+	if err != nil {
+		t.Fatalf("buildExportGraph: %v", err)
+	}
+	if g.Order() != 2 || len(g.Edges()) != 1 {
+		t.Fatalf("want the exact edge and its two ends, got %d nodes and %d edges", g.Order(), len(g.Edges()))
+	}
+	if st.symbolsBelowFloor != 1 || st.symbolsAsEndpoint != 2 || st.edgesBelowFloor != 1 {
+		t.Errorf("stats = %+v, want 1 symbol dropped, 2 kept as ends, 1 edge below the floor", st)
+	}
+	var stderr bytes.Buffer
+	reportExportDeltas(&stderr, st, model.ConfidenceExact)
+	if !strings.Contains(stderr.String(), "2 symbol(s) below --min-confidence exact are in this export") {
+		t.Errorf("the kept ends are not reported; stderr = %q", stderr.String())
+	}
+	if strings.Contains(stderr.String(), "empty") {
+		t.Errorf("a non-empty export is explained as empty; stderr = %q", stderr.String())
+	}
+}
+
 // TestExportDisambiguatesCrossFileCollisionsByPath is the reproducer for
 // FINDING A: two symbols with the same FQN in different files must not become
 // "<fqn>#L1" and "<fqn>#L1#2" — an ordinal that names no file. Both keys must

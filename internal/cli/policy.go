@@ -121,6 +121,11 @@ file, because code scanning drops results that have no location.`,
 				return err
 			}
 			defer s.close()
+			if why, err := indexBehindHead(ctx, s, repo.ResolveRevision, head); err != nil {
+				return fmt.Errorf("policy check: %w", err)
+			} else if why != "" {
+				return refuseStaleGate("policy check", why)
+			}
 
 			res, err := evaluatePolicy(ctx, g, s, repo, base, head, nil)
 			if err != nil {

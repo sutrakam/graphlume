@@ -15,8 +15,11 @@ package auditfile
 // rotated file that goes missing is named by the file after it.
 //
 // The chain covers what is in the files. Lines removed from the end of the
-// live log leave nothing after them to notice; once the log rotates, the seal
-// covers them.
+// live log leave nothing after them to notice, so after every write the writer
+// also records the hash of the last line it wrote in a head file beside the
+// log (<log>.head), signed like a seal. Verify checks that the chain ends at
+// that line. A log written before the head file existed has none, and its
+// tail is covered once the log rotates, by the seal.
 
 import (
 	"bufio"
@@ -41,6 +44,60 @@ const SealEvent = "audit_chain_seal"
 
 // sealSigPrefix names the signature's algorithm in the seal's "sig".
 const sealSigPrefix = "hmac-sha256:"
+
+// headSuffix names the head file: the log's path with it appended.
+const headSuffix = ".head"
+
+// headRecord is the head file's content.
+type headRecord struct {
+	ChainV int    `json:"chain_v"`
+	Last   string `json:"last"`
+	Sig    string `json:"sig,omitempty"`
+}
+
+// headSig is the head file's signature over the last line's hash.
+func headSig(key []byte, last string) string {
+	m := hmac.New(sha256.New, key)
+	_, _ = io.WriteString(m, "graphlume audit head v1\n"+last)
+	return sealSigPrefix + hex.EncodeToString(m.Sum(nil))
+}
+
+// lastLineHash is the hash of the last non-empty line of out, the bytes a
+// write appended; ok is false when out holds none.
+func lastLineHash(out []byte) (string, bool) {
+	trimmed := bytes.TrimRight(out, "\n")
+	if len(trimmed) == 0 {
+		return "", false
+	}
+	if i := bytes.LastIndexByte(trimmed, '\n'); i >= 0 {
+		trimmed = trimmed[i+1:]
+	}
+	return lineHash(trimmed), true
+}
+
+// writeHead records last as the line the log ends at. It replaces the head
+// file whole (a temporary file renamed over it), so a reader sees the old
+// record or the new one. The caller holds the lock.
+func (w *Writer) writeHead(last string) error {
+	rec := headRecord{ChainV: ChainVersion, Last: last}
+	if len(w.opts.ChainKey) > 0 {
+		rec.Sig = headSig(w.opts.ChainKey, last)
+	}
+	body, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	head := w.path + headSuffix
+	tmp := head + ".tmp"
+	if err := os.WriteFile(tmp, append(body, '\n'), 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, head); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
 
 // lineHash is the chain's hash of one line, without its newline.
 func lineHash(line []byte) string {
@@ -151,6 +208,7 @@ func (w *Writer) seal() error {
 		return err
 	}
 	line := linkLine(body, link)
+	sealHash := lineHash(line)
 	if tornTail(w.path) {
 		line = append([]byte{'\n'}, line...)
 	}
@@ -159,7 +217,10 @@ func (w *Writer) seal() error {
 		return err
 	}
 	_, werr := out.Write(append(line, '\n'))
-	return errors.Join(werr, out.Close())
+	if err := errors.Join(werr, out.Close()); err != nil {
+		return err
+	}
+	return w.writeHead(sealHash)
 }
 
 // lastLine is the log's last non-empty line, without its newline; ok is false
@@ -244,7 +305,10 @@ type VerifyReport struct {
 	UnsignedSeals int `json:"unsigned_seals,omitempty"`
 	// StartsAfter is the rotated file the oldest file present points back to
 	// when it is gone: removed by retention, or deleted.
-	StartsAfter string         `json:"starts_after,omitempty"`
+	StartsAfter string `json:"starts_after,omitempty"`
+	// HeadChecked says the log's end was checked against the head file the
+	// writer keeps; false for a log written before it existed.
+	HeadChecked bool           `json:"head_checked"`
 	Problems    []ChainProblem `json:"problems,omitempty"`
 }
 
@@ -298,7 +362,41 @@ func Verify(path string, key []byte) (VerifyReport, error) {
 			return VerifyReport{}, err
 		}
 	}
+	if err := v.head(path); err != nil {
+		return VerifyReport{}, err
+	}
 	return v.rep, nil
+}
+
+// head checks that the chain ends at the line the writer last recorded in
+// the head file. A log with no head file (written before it existed) is not
+// checked; HeadChecked says whether it was.
+func (v *verifier) head(path string) error {
+	b, err := os.ReadFile(filepath.Clean(path + headSuffix))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	name := filepath.Base(path)
+	var rec headRecord
+	if json.Unmarshal(bytes.TrimSpace(b), &rec) != nil || rec.ChainV != ChainVersion || rec.Last == "" {
+		v.problem(name, 0, "", name+headSuffix+" is not a head record this GraphLume reads: it was edited or replaced")
+		return nil
+	}
+	v.rep.HeadChecked = true
+	switch {
+	case v.key == nil:
+	case rec.Sig == "":
+		v.problem(name, 0, "", name+headSuffix+" carries no signature, so it cannot show where the log ends")
+	case !hmac.Equal([]byte(rec.Sig), []byte(headSig(v.key, rec.Last))):
+		v.problem(name, 0, "", name+headSuffix+" is not signed with this machine's audit key")
+	}
+	if rec.Last != v.last {
+		v.problem(name, 0, "", "the log does not end at the line the writer last wrote: lines were removed from its end, or added after it outside the writer")
+	}
+	return nil
 }
 
 type verifier struct {
@@ -339,6 +437,12 @@ func (v *verifier) file(path string, live bool) error {
 					v.rep.Unreadable++
 				case cf.ChainV == nil:
 					v.rep.Unchained++
+					if v.started {
+						// The writer links every line once the chain has
+						// started; a line without a link was put there by
+						// something else.
+						v.problem(name, n, "", fmt.Sprintf("%s:%d carries no chain link although lines before it do: it was inserted or replaced outside the writer", name, n))
+					}
 				default:
 					chainedInFile = true
 					v.rep.Chained++

@@ -28,15 +28,16 @@ func csvPairs(t *testing.T, out string, onlyExact bool) []string {
 	return pairs
 }
 
-// TestSCIPExportRoundTrip: what `export --format scip` writes, `scip import`
-// reads back into a fresh index of the same sources as exactly the edges that
-// were exported.
-func TestSCIPExportRoundTrip(t *testing.T) {
+// TestSCIPImportRefusesGraphLumesOwnExport: what `export --format scip`
+// writes is the index's own edges, heuristic ones included, in a lossy form.
+// `scip import` stored them as exact compiler edges (CLI end-to-end CFG-2:
+// 267 new exact rows on gitleaks); it now refuses the file and leaves the
+// index as it was.
+func TestSCIPImportRefusesGraphLumesOwnExport(t *testing.T) {
 	parallelTest(t)
 	src := indexedProject(t)
-	want := csvPairs(t, mustRun(t, src, "export", "--format", "csv"), false)
-	if len(want) == 0 {
-		t.Fatal("the fixture index has no edges; the round trip proves nothing")
+	if len(csvPairs(t, mustRun(t, src, "export", "--format", "csv"), false)) == 0 {
+		t.Fatal("the fixture index has no edges; the refusal proves nothing")
 	}
 
 	scipPath := filepath.Join(t.TempDir(), "out.scip")
@@ -48,12 +49,17 @@ func TestSCIPExportRoundTrip(t *testing.T) {
 	}
 
 	fresh := indexedProject(t)
-	if out, err := run(t, fresh, "scip", "import", scipPath); err != nil {
-		t.Fatalf("scip import: %v\n%s", err, out)
+	before := csvPairs(t, mustRun(t, fresh, "export", "--format", "csv"), true)
+	out, err := run(t, fresh, "scip", "import", scipPath)
+	if err == nil {
+		t.Fatalf("scip import accepted GraphLume's own export:\n%s", out)
 	}
-	got := csvPairs(t, mustRun(t, fresh, "export", "--format", "csv"), true)
-	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Errorf("exact edges after import differ from the exported edges\n got: %v\nwant: %v", got, want)
+	if !strings.Contains(err.Error()+out, "graphlume export") {
+		t.Errorf("the refusal does not say why: %v\n%s", err, out)
+	}
+	after := csvPairs(t, mustRun(t, fresh, "export", "--format", "csv"), true)
+	if strings.Join(after, "\n") != strings.Join(before, "\n") {
+		t.Errorf("a refused import changed the exact edges\n got: %v\nwant: %v", after, before)
 	}
 }
 

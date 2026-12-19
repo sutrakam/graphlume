@@ -2,12 +2,14 @@ package cli
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/langdetect"
 )
 
 // newConfigValidateCmd checks .graphlume.yml against the config schema and
@@ -18,7 +20,9 @@ func newConfigValidateCmd(g *Global) *cobra.Command {
 		Short: "Check .graphlume.yml for unknown keys and wrong types, with line numbers",
 		Long: `Checks the project's .graphlume.yml against the schema generated from the
 configuration structs (docs/reference/graphlume.schema.json). Every unknown key and
-every value of the wrong type is reported with its line. Nothing is indexed and no
+every value of the wrong type is reported with its line, and so is anything the
+configuration load refuses (a duplicate key, a value out of range, an unknown
+choice), since every other command refuses it too. Nothing is indexed and no
 value is used; a repository with no .graphlume.yml is valid.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -39,6 +43,15 @@ value is used; a repository with no .graphlume.yml is valid.`,
 			if err != nil {
 				return fmt.Errorf("%s is not valid YAML: %w", config.RepoConfigName, err)
 			}
+			// The schema knows keys and types, not ranges, enums or duplicate
+			// keys. The load that ran before this command checks those, and a
+			// configuration it refuses is one every other command refuses, so
+			// it is a problem here too, however clean the schema check is.
+			if g.configErr != nil {
+				issues = append(issues, config.ConfigIssue{Message: g.configErr.Error()})
+			} else if err := langdetect.CheckLanguages(g.Config().Languages); err != nil {
+				issues = append(issues, config.ConfigIssue{Key: "languages", Message: err.Error()})
+			}
 			if g.JSON {
 				if issues == nil {
 					issues = []config.ConfigIssue{}
@@ -50,6 +63,10 @@ value is used; a repository with no .graphlume.yml is valid.`,
 				fmt.Fprintf(out, "%s is valid.\n", config.RepoConfigName)
 			} else {
 				for _, i := range issues {
+					if i.Line == 0 {
+						fmt.Fprintf(out, "%s: %s\n", config.RepoConfigName, i.Message)
+						continue
+					}
 					fmt.Fprintf(out, "%s:%d: %s\n", config.RepoConfigName, i.Line, i.Message)
 				}
 			}
@@ -64,7 +81,11 @@ value is used; a repository with no .graphlume.yml is valid.`,
 // tagConfigSchema puts the yaml-language-server schema comment at the top of
 // an existing .graphlume.yml so editors validate and complete it. A project
 // with no such file gets none (init does not create one), and a file that
-// already names a schema is left alone.
+// already names a schema is left alone. Only an explicit init tags the file:
+// the init that index runs to create a missing index must not edit a file the
+// repository tracks (it dirtied the tree it had just indexed). A file without
+// the owner's write bit is left as it is, the file keeps its mode, and a UTF-8
+// byte order mark stays first, ahead of the comment.
 func tagConfigSchema(root string) error {
 	path := filepath.Join(root, config.RepoConfigName)
 	b, found, err := config.ReadRepoConfig(path)
@@ -77,5 +98,15 @@ func tagConfigSchema(root string) error {
 	if strings.Contains(string(b), "yaml-language-server:") {
 		return nil
 	}
-	return writeFileAtomicMode(path, append([]byte(config.SchemaComment+"\n"), b...), 0o644)
+	fi, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if fi.Mode().Perm()&0o200 == 0 {
+		return nil
+	}
+	const bom = "\xef\xbb\xbf"
+	body := strings.TrimPrefix(string(b), bom)
+	lead := string(b[:len(b)-len(body)])
+	return writeFileAtomicMode(path, []byte(lead+config.SchemaComment+"\n"+body), fi.Mode().Perm())
 }

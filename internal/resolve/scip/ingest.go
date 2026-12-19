@@ -28,6 +28,16 @@ import (
 // is not a SCIP index at all.
 var ErrNoMetadata = errors.New("scip: index has no metadata before its first document")
 
+// SelfExportTool is the ToolInfo name GraphLume's own `export --format scip`
+// writes (export.SCIPToolName; a test keeps the two equal).
+const SelfExportTool = "graphlume-export"
+
+// ErrSelfExport refuses an index GraphLume exported itself. Its occurrences
+// are the index's own heuristic edges, and a lossy copy of them: importing
+// them as compiler facts would store guesses as exact edges.
+var ErrSelfExport = errors.New("scip: this index was written by graphlume export, not by a compiler; " +
+	"its references are GraphLume's own heuristic edges and cannot be imported as compiler-proven")
+
 // DefaultMaxBytes caps how much of an index will be read. It exists because a
 // .scip file arrives with the repository and is therefore untrusted input; a
 // bogus length prefix should end the ingest rather than stream forever.
@@ -351,6 +361,9 @@ func (run *ingestRun) visitMetadata(_ context.Context, m *scippb.Metadata) error
 		// Documents were already emitted with no tool recorded. Their evidence
 		// would name "unknown indexer", which is worse than refusing.
 		return ErrNoMetadata
+	}
+	if m.GetToolInfo().GetName() == SelfExportTool {
+		return ErrSelfExport
 	}
 	run.sawMetadata = true
 	run.st.Tool = Tool{Name: m.GetToolInfo().GetName(), Version: m.GetToolInfo().GetVersion()}

@@ -2051,7 +2051,11 @@ Defaults, from `config.Defaults()`:
 One asymmetry to understand: `index.include` **replaces** the default when
 non-empty; `index.exclude` **appends** to it. That is the point — a repository
 can add exclusions but can never un-exclude `.git` or `node_modules`. Negated
-exclude patterns (`!...`) are discarded rather than honoured.
+exclude patterns (`!...`) are discarded rather than honoured. Dependency and
+cache directories (`node_modules`, `venv`, `.venv`, `__pycache__`, `Pods`,
+`DerivedData`) are left out at any depth even when git tracks files in them;
+the build-output names (`target`, `build`, `dist`, `obj`, `out`) are left out
+only where git tracks no file, since such a directory is often source.
 
 A repository can also lower your limits but never raise them. `context.max_files`,
 `max_symbols`, `max_lines` and `max_graph_depth` may also be set in your user
@@ -2180,6 +2184,7 @@ someone wrote this paragraph.
 **Not consulted:**
 
 - `languages` is parsed, validated and stored, and no shipped code path reads it.
+  A name no grammar exists for is refused by `config validate` and by `index`.
   Language selection today follows from what the parsers recognise in the files
   discovery finds, not from this list.
 - The `context.*` limits do **not** reach the MCP server. `graphlume serve` builds

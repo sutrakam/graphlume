@@ -35,10 +35,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/sutrakam/graphlume/internal/config"
-	"github.com/sutrakam/graphlume/internal/gitexec"
 	"github.com/sutrakam/graphlume/internal/langdetect"
 )
 
@@ -189,10 +187,9 @@ type Walker struct {
 	// build-output excludes do not drop these dirs: build output is untracked.
 	trackedSourceDirs map[string]bool
 
-	// trackedIgnored is what git tracks that the ignore rules exclude, read
-	// once when the first rule excludes anything. See tracked.go.
-	trackedIgnoredOnce sync.Once
-	trackedIgnored     *trackedIgnored
+	// gitExcludes are git's exclude files outside the tree (core.excludesFile,
+	// then .git/info/exclude), read at the start of every walk.
+	gitExcludes []string
 
 	// detector decides each file's language. It carries the repository's
 	// index.language_overrides, which is why it belongs to the walker rather
@@ -323,9 +320,20 @@ func NewWalker(root string, cfg config.Config, opts ...Option) (*Walker, error) 
 		w.exclude = append(w.exclude, excludePattern{p: p, buildDefault: isBuild})
 	}
 	if hasBuildDefault {
-		w.trackedSourceDirs = loadTrackedSourceDirs(w.root)
+		dirs, err := loadTrackedSourceDirs(w.root)
+		if err != nil {
+			return nil, err
+		}
+		w.trackedSourceDirs = dirs
 	}
 
+	// git's exclude files outside the tree (gitexclude.go): their names are
+	// asked once, their rules read on every walk.
+	w.gitExcludes = gitExcludeFiles(w.root)
+
+	if err := langdetect.CheckLanguages(cfg.Languages); err != nil {
+		return nil, fmt.Errorf("walker: %w", err)
+	}
 	overrides := make([]langdetect.Override, 0, len(cfg.LanguageOverrides))
 	for _, o := range cfg.LanguageOverrides {
 		ov := langdetect.Override{Pattern: o.Pattern, Language: o.Language}
@@ -509,7 +517,7 @@ func (w *Walker) WalkStreamTrusting(ctx context.Context, trust *Trust, fn func(D
 		st.sem = make(chan struct{}, n)
 	}
 
-	st.walkDir(w.root, "", ruleSet{})
+	st.walkDir(w.root, "", gitExcludeRules(w.gitExcludes))
 	st.wg.Wait()
 
 	if err := st.firstErr(); err != nil {
@@ -545,7 +553,7 @@ func (w *Walker) WalkTrusting(ctx context.Context, trust *Trust) ([]Discovered, 
 		st.sem = make(chan struct{}, n)
 	}
 
-	st.walkDir(w.root, "", ruleSet{})
+	st.walkDir(w.root, "", gitExcludeRules(w.gitExcludes))
 	st.wg.Wait()
 
 	if err := st.firstErr(); err != nil {
@@ -587,6 +595,15 @@ type walkState struct {
 	// callback fails.
 	emitMu sync.Mutex
 	stop   context.CancelFunc
+
+	// trackedIgnored is what git tracks that the ignore rules exclude, read
+	// once per walk when the first rule excludes anything (tracked.go). Per
+	// walk, not per walker: watch keeps one walker across updates, and a set
+	// read before .gitignore grew a line dropped the tracked files it newly
+	// covered.
+	trackedIgnoredOnce sync.Once
+	trackedIgnored     *trackedIgnored
+	trackedIgnoredErr  error
 }
 
 func (st *walkState) fail(err error) {
@@ -745,8 +762,15 @@ func (st *walkState) walkDir(dir, rel string, rules ruleSet) {
 			} else if p := rules.prunedBy(&rp); p != nil {
 				// A directory the rules exclude is entered when git tracks
 				// something in it, and then only for those files.
-				kept := st.w.trackedIgnoredFiles()
-				if p.own || !kept.dirs[childRel] {
+				if p.own {
+					continue
+				}
+				kept, err := st.trackedIgnoredFiles()
+				if err != nil {
+					st.fail(err)
+					return
+				}
+				if !kept.dirs[childRel] {
 					continue
 				}
 				childRules.tracked = kept
@@ -765,7 +789,15 @@ func (st *walkState) walkDir(dir, rel string, rules ruleSet) {
 		} else if p := rules.ignoredBy(&rp); p != nil {
 			// A tracked file is not ignored, whatever .gitignore says: that
 			// file only keeps untracked files out (tracked.go).
-			if p.own || !st.w.trackedIgnoredFiles().files[childRel] {
+			if p.own {
+				continue
+			}
+			kept, err := st.trackedIgnoredFiles()
+			if err != nil {
+				st.fail(err)
+				return
+			}
+			if !kept.files[childRel] {
 				continue
 			}
 		}
@@ -1204,24 +1236,12 @@ type excludePattern struct {
 	buildDefault bool
 }
 
-func loadTrackedSourceDirs(root string) map[string]bool {
+func loadTrackedSourceDirs(root string) (map[string]bool, error) {
 	// .git is looked up through the root like every other repository path,
 	// so a root swapped for a link after NewWalker resolved it is not followed.
-	r, err := os.OpenRoot(root)
-	if err != nil {
-		return nil
-	}
-	_, err = r.Lstat(".git")
-	_ = r.Close()
-	if err != nil {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	cmd := gitexec.Command(ctx, root, "ls-files", "-z")
-	out, err := cmd.Output()
-	if err != nil {
-		return nil
+	out, ok, err := gitList(root, "ls-files", "-z")
+	if err != nil || !ok {
+		return nil, err
 	}
 	dirs := make(map[string]bool)
 	for _, raw := range bytes.Split(out, []byte{0}) {
@@ -1236,7 +1256,7 @@ func loadTrackedSourceDirs(root string) map[string]bool {
 			dirs[dir] = true
 		}
 	}
-	return dirs
+	return dirs, nil
 }
 
 func (w *Walker) hasTrackedSource(rel string, isDir bool) bool {

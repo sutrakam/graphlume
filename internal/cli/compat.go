@@ -63,13 +63,13 @@ func runCompat(cmd *cobra.Command, g *Global) error {
 	ctx := cmd.Context()
 	base, _ := cmd.Flags().GetString("base")
 	if strings.TrimSpace(base) == "" {
-		return errors.New("compat: --base is required: it compares against a revision and will not guess which one")
+		return exitUsage(errors.New("compat: --base is required: it compares against a revision and will not guess which one"))
 	}
 	failOn, _ := cmd.Flags().GetString("fail-on")
 	switch failOn {
 	case "", "breaking", "risky":
 	default:
-		return fmt.Errorf("compat: --fail-on %q is not breaking or risky", failOn)
+		return exitUsage(fmt.Errorf("compat: --fail-on %q is not breaking or risky", failOn))
 	}
 	root := g.Config().RepoRoot
 	if root == "" {
@@ -141,7 +141,9 @@ func runCompat(cmd *cobra.Command, g *Global) error {
 		return fmt.Errorf("compat: write report: %w", err)
 	}
 	if (failOn == "breaking" && rep.Breaking > 0) || (failOn == "risky" && rep.Breaking+rep.Risky > 0) {
-		return fmt.Errorf("compat: %d breaking and %d risky change(s) found", rep.Breaking, rep.Risky)
+		// A verdict, exit 1, as every gate; 3 is kept for "no answer" (a
+		// missing base index), so CI can tell the two apart.
+		return exitVerdict(fmt.Errorf("compat: %d breaking and %d risky change(s) found", rep.Breaking, rep.Risky))
 	}
 	return nil
 }

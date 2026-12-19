@@ -23,16 +23,18 @@ type FileText struct {
 // merely says the words is filtered out by the caller's own parse. A
 // sub-application mount (app.mount) is looked for in files that name FastAPI.
 func (r *Registry) PythonMountFiles(ctx context.Context, runID int64) ([]FileText, error) {
+	whole, err := r.chunkedFilesHoldingJSON(ctx, runID, [][]string{{"include router"}, {"register blueprint"}, {"urlpatterns", "include"}, {"mount", "FastAPI"}})
+	if err != nil {
+		return nil, fmt.Errorf("registry: python mount files: %w", err)
+	}
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len)
-		  FROM files_fts
-		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  JOIN file_blobs fb ON fb.file_id = m.file_id
-		  JOIN files f         ON f.id = m.file_id
-		 WHERE files_fts MATCH ?
+		  FROM files f
+		  JOIN file_blobs fb ON fb.file_id = f.id
+		 WHERE (f.id IN (`+ftsMatchedFiles+`) OR f.id IN (SELECT value FROM json_each(?)))
 		   AND f.index_run_id = ?
 		 ORDER BY f.path`,
-		`content : "include router" OR content : "register blueprint" OR (content : "urlpatterns" AND content : "include") OR (content : "mount" AND content : "FastAPI")`, runID)
+		`content : "include router" OR content : "register blueprint" OR (content : "urlpatterns" AND content : "include") OR (content : "mount" AND content : "FastAPI")`, whole, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: python mount files: %w", err)
 	}
@@ -93,17 +95,19 @@ func (r *Registry) PythonEndpoints(ctx context.Context, runID int64) ([]Endpoint
 // so the extension is filtered in SQL rather than after every matching file's
 // text has been read.
 func (r *Registry) ExpressMountFiles(ctx context.Context, runID int64) ([]FileText, error) {
+	whole, err := r.chunkedFilesHoldingJSON(ctx, runID, [][]string{{"use", "require"}, {"use", "import"}})
+	if err != nil {
+		return nil, fmt.Errorf("registry: express mount files: %w", err)
+	}
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len)
-		  FROM files_fts
-		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  JOIN file_blobs fb ON fb.file_id = m.file_id
-		  JOIN files f         ON f.id = m.file_id
-		 WHERE files_fts MATCH ?
+		  FROM files f
+		  JOIN file_blobs fb ON fb.file_id = f.id
+		 WHERE (f.id IN (`+ftsMatchedFiles+`) OR f.id IN (SELECT value FROM json_each(?)))
 		   AND f.index_run_id = ?
 		   AND `+jsPathSQL+`
 		 ORDER BY f.path`,
-		`content : "use" AND (content : "require" OR content : "import")`, runID)
+		`content : "use" AND (content : "require" OR content : "import")`, whole, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: express mount files: %w", err)
 	}
@@ -216,11 +220,9 @@ func (r *Registry) RenameEndpoints(ctx context.Context, names map[int64]string) 
 func (r *Registry) GoRouterFiles(ctx context.Context, runID int64) ([]FileText, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len)
-		  FROM files_fts
-		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  JOIN file_blobs fb ON fb.file_id = m.file_id
-		  JOIN files f         ON f.id = m.file_id
-		 WHERE files_fts MATCH ?
+		  FROM files f
+		  JOIN file_blobs fb ON fb.file_id = f.id
+		 WHERE f.id IN (`+ftsMatchedFiles+`)
 		   AND f.index_run_id = ?
 		   AND (f.path LIKE '%.go' OR f.path = 'go.mod' OR f.path LIKE '%/go.mod')
 		 ORDER BY f.path`,
@@ -269,11 +271,9 @@ func (r *Registry) GoEndpoints(ctx context.Context, runID int64) ([]EndpointRow,
 func (r *Registry) JSFilesMatching(ctx context.Context, runID int64, query string) ([]FileText, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len)
-		  FROM files_fts
-		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  JOIN file_blobs fb ON fb.file_id = m.file_id
-		  JOIN files f         ON f.id = m.file_id
-		 WHERE files_fts MATCH ?
+		  FROM files f
+		  JOIN file_blobs fb ON fb.file_id = f.id
+		 WHERE f.id IN (`+ftsMatchedFiles+`)
 		   AND f.index_run_id = ?
 		   AND `+jsPathSQL+`
 		 ORDER BY f.path`, query, runID)
@@ -331,11 +331,9 @@ func (r *Registry) FilesImporting(ctx context.Context, runID int64, importPaths 
 func (r *Registry) PythonFilesMatching(ctx context.Context, runID int64, query string) ([]FileText, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len)
-		  FROM files_fts
-		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  JOIN file_blobs fb ON fb.file_id = m.file_id
-		  JOIN files f         ON f.id = m.file_id
-		 WHERE files_fts MATCH ?
+		  FROM files f
+		  JOIN file_blobs fb ON fb.file_id = f.id
+		 WHERE f.id IN (`+ftsMatchedFiles+`)
 		   AND f.index_run_id = ?
 		   AND f.path LIKE '%.py'
 		 ORDER BY f.path`, query, runID)

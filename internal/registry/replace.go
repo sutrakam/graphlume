@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/sutrakam/graphlume/internal/search"
 	"github.com/sutrakam/graphlume/internal/store"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
@@ -261,16 +260,11 @@ func (r *Registry) replaceFileTx(
 	if o.hasContent {
 		o.content = searchableText(o.content)
 		if !rows.textKept {
-			res, err := st.fts.ExecContext(ctx, file.Path, o.content, search.ExpandIdentifiers(o.content))
+			err := writeFileFTS(file.Path, o.content, "",
+				func(p, c, e string) (sql.Result, error) { return st.fts.ExecContext(ctx, p, c, e) },
+				func(rowid int64) error { _, err := st.ftsMap.ExecContext(ctx, rowid, fileID); return err })
 			if err != nil {
 				return fmt.Errorf("registry: ReplaceFile %q: index text: %w", file.Path, err)
-			}
-			rowid, err := res.LastInsertId()
-			if err != nil {
-				return fmt.Errorf("registry: ReplaceFile %q: read fts rowid: %w", file.Path, err)
-			}
-			if _, err := st.ftsMap.ExecContext(ctx, rowid, fileID); err != nil {
-				return fmt.Errorf("registry: ReplaceFile %q: map fts row: %w", file.Path, err)
 			}
 			if err := storeFileBlob(ctx, st.fileBlob, fileID, o.content); err != nil {
 				return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)

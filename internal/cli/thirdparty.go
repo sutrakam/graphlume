@@ -525,6 +525,10 @@ downloaded and no package manager is run. A licence not found locally is
 				return licenseGate(cmd, g, policy)
 			}
 			if notice {
+				if g.JSON {
+					return exitUsage(fmt.Errorf("%w: --json cannot be combined with --notice, which writes %s and prints text",
+						errInvalidArgument, "THIRD_PARTY_NOTICES.md"))
+				}
 				return licenseNotice(cmd, g)
 			}
 			if g.JSON && !check {

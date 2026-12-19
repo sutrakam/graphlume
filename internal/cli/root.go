@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	acquiregit "github.com/sutrakam/graphlume/internal/acquire/git"
 	"github.com/sutrakam/graphlume/internal/binname"
 	"github.com/sutrakam/graphlume/internal/capability"
 	"github.com/sutrakam/graphlume/internal/config"
@@ -286,6 +287,9 @@ func newRoot(g *Global) *cobra.Command {
 			if err := checkAtFlag(cmd, g); err != nil {
 				return err
 			}
+			if err := refuseEmptyRevisionFlags(cmd); err != nil {
+				return err
+			}
 			return g.setup(cmd)
 		},
 	}
@@ -422,6 +426,7 @@ func newRoot(g *Global) *cobra.Command {
 	}
 	wireAt(root, g)
 	rejectUnknownCompletionShell(root)
+	refuseStrayArgs(root)
 	registerCompletions(root)
 	applyCommandGroups(root)
 	addActivity(root, g)
@@ -610,6 +615,13 @@ func (g *Global) setup(cmd *cobra.Command) error {
 		if err := refuseBroadRoot(abs); err != nil {
 			return err
 		}
+		// A bare repository has no work tree: indexing it read the hook
+		// samples, HEAD, config and object files as source and wrote
+		// .graphlume inside the git directory.
+		if acquiregit.IsBareRepository(abs) {
+			return exitRefused(fmt.Errorf("%s is a bare git repository: it has no work tree, so there is nothing to index. "+
+				"Clone it, or add a work tree with 'git worktree add', and run this there", abs))
+		}
 	}
 
 	opts := config.LoadOptions{OSPolicy: g.loadOSPolicy()}
@@ -679,6 +691,24 @@ func configTolerant(cmd *cobra.Command) bool {
 		return true
 	}
 	return false
+}
+
+// refuseStrayArgs gives every runnable command that declares no Args
+// cobra.NoArgs. Without a validator cobra accepted anything: `index a b c`
+// exited 0 ("is up to date"), likewise status, resolve, doctor, init and 25
+// more, so a mistyped flag value or a stray path was silently dropped. The
+// root itself is left alone: cobra answers an unknown command there.
+func refuseStrayArgs(root *cobra.Command) {
+	var walk func(c *cobra.Command)
+	walk = func(c *cobra.Command) {
+		if c != root && c.Args == nil && (c.RunE != nil || c.Run != nil) {
+			c.Args = cobra.NoArgs
+		}
+		for _, k := range c.Commands() {
+			walk(k)
+		}
+	}
+	walk(root)
 }
 
 // textOnlyOutput marks a command whose output is text only. --json is a

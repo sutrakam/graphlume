@@ -99,3 +99,19 @@ func TestAuditReportSkipsOversizedLine(t *testing.T) {
 		t.Fatalf("rows = %+v, want one row with 2 calls", rows)
 	}
 }
+
+// CLI end-to-end M2: audit report FILE --json printed CSV.
+func TestAuditReportHonoursJSON(t *testing.T) {
+	p := writeReportLog(t)
+	out, err := runRoot(t, "audit", "report", "--json", p)
+	if err != nil {
+		t.Fatalf("audit report --json: %v\n%s", err, out)
+	}
+	var rows []auditReportRow
+	if err := json.Unmarshal([]byte(out), &rows); err != nil || len(rows) == 0 {
+		t.Fatalf("--json did not print JSON: %v\n%s", err, out)
+	}
+	if out, err := runRoot(t, "audit", "report", "--json", "--format", "csv", p); err == nil {
+		t.Errorf("--json --format csv was accepted:\n%s", out)
+	}
+}

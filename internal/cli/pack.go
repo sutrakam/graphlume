@@ -32,21 +32,23 @@ Includes an ASCII directory tree, token counts, and automated secret redaction.
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 
-			s, err := openQuery(ctx, g)
-			if err != nil {
-				return err
-			}
-			defer s.close()
-
 			var fmtChoice export.PackFormat
 			switch strings.ToLower(strings.TrimSpace(formatStr)) {
 			case "md", "markdown":
 				fmtChoice = export.PackFormatMarkdown
 			case "json":
 				fmtChoice = export.PackFormatJSON
-			default:
+			case "xml":
 				fmtChoice = export.PackFormatXML
+			default:
+				return exitUsage(fmt.Errorf("pack: --format %q: want xml, markdown or json", formatStr))
 			}
+
+			s, err := openQuery(ctx, g)
+			if err != nil {
+				return err
+			}
+			defer s.close()
 
 			if maxFileKB <= 0 {
 				maxFileKB = 500

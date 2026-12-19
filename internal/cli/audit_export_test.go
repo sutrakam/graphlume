@@ -57,7 +57,7 @@ func TestToolCallAuditExportFile(t *testing.T) {
 }
 
 // TestToolCallAuditExportOffByDefault: with no export configured, an audited
-// call writes the audit log and nothing else.
+// call writes the audit log (with the chain's head record) and nothing else.
 func TestToolCallAuditExportOffByDefault(t *testing.T) {
 	root := queryFixture(t)
 	dir := t.TempDir()
@@ -70,7 +70,7 @@ func TestToolCallAuditExportOffByDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range ents {
-		if n := e.Name(); n != "audit.jsonl" && n != "audit.lock" {
+		if n := e.Name(); n != "audit.jsonl" && n != "audit.lock" && n != "audit.jsonl.head" {
 			t.Errorf("unexpected file %s beside the audit log", n)
 		}
 	}
