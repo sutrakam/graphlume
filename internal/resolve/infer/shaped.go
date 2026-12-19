@@ -1327,10 +1327,10 @@ func (r *Resolver) luaFieldCall(c call) (decision, bool) {
 			onTable = append(onTable, s)
 		}
 	}
-	switch {
-	case len(onTable) == 1:
+	if len(onTable) == 1 {
 		return bound(candidate{onTable[0], model.ConfidenceHigh, ruleLuaField}), true
-	case len(onTable) == 0 && len(local) == 1:
+	}
+	if len(onTable) == 0 && len(local) == 1 {
 		return bound(candidate{local[0], model.ConfidenceMedium, ruleLuaField + ", a local function the module's table holds"}), true
 	}
 	return decision{}, false
