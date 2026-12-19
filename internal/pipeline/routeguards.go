@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"fmt"
 	"path"
 	"sort"
 	"strings"
@@ -872,34 +873,76 @@ var protoStream = relazy.New(`\brpc\s+\w+\s*\(\s*stream\b|returns\s*\(\s*stream\
 // grpcGuards: a server built with grpc.UnaryInterceptor(f) runs f for the
 // unary rpcs of every service registered on it, and StreamInterceptor for
 // the streaming ones.
+//
+// A proto service is often registered by several programs (one main package
+// each), and each server runs only its own interceptors. When the route's
+// handler is bound, only the servers of the handler's package apply. When it
+// is not and several programs register the service with interceptors, each
+// program's are attached with scope server and named by its directory: they
+// are alternatives, not one chain.
 func (l *guardLinker) grpcGuards(paths []string, gg map[string]api.GoGuardFile) {
+	type server struct {
+		file string
+		s    api.GoGRPCGuards
+	}
+	bySvc := map[string][]server{}
+	var svcs []string
 	for _, p := range paths {
 		for _, s := range gg[p].GRPC {
 			for _, svc := range s.Services {
-				for i, e := range l.eps {
-					if extOf(e.FilePath) != ".proto" {
+				if _, seen := bySvc[svc]; !seen {
+					svcs = append(svcs, svc)
+				}
+				bySvc[svc] = append(bySvc[svc], server{p, s})
+			}
+		}
+	}
+	for _, svc := range svcs {
+		for i, e := range l.eps {
+			if extOf(e.FilePath) != ".proto" {
+				continue
+			}
+			_, rp := routePath(e.Signature)
+			if !strings.HasPrefix(rp, "/"+svc+"/") {
+				continue
+			}
+			list := bySvc[svc]
+			if e.HandlerPath != "" {
+				var own []server
+				for _, sv := range list {
+					if path.Dir(sv.file) == path.Dir(e.HandlerPath) {
+						own = append(own, sv)
+					}
+				}
+				list = own
+			}
+			programs := map[string]bool{}
+			for _, sv := range list {
+				programs[path.Dir(sv.file)] = true
+			}
+			stream := false
+			if t, ok := l.content(e.FilePath); ok {
+				lines := strings.Split(t, "\n")
+				if e.Line >= 1 && e.Line <= len(lines) {
+					stream = protoStream.MatchString(lines[e.Line-1])
+				}
+			}
+			for _, sv := range list {
+				for _, in := range sv.s.Interceptors {
+					if in.Stream != stream {
 						continue
 					}
-					_, rp := routePath(e.Signature)
-					if !strings.HasPrefix(rp, "/"+svc+"/") {
-						continue
+					name, qual := goGuardName(in.Name, nil, api.GoRouterUse{}, nil)
+					d := api.GuardDecl{Name: name, Qual: qual,
+						Written: "grpc." + in.Option + "(" + in.Name + ") on the server that registers " + svc,
+						Line:    in.Line, Scope: api.GuardGlobal}
+					if len(programs) > 1 {
+						d.Scope = api.GuardServer
+						d.Written = fmt.Sprintf("grpc.%s(%s) on the server in %s that registers %s; %d programs register %s "+
+							"with interceptors of their own, and each server runs only its own",
+							in.Option, in.Name, path.Dir(sv.file), svc, len(programs), svc)
 					}
-					stream := false
-					if t, ok := l.content(e.FilePath); ok {
-						lines := strings.Split(t, "\n")
-						if e.Line >= 1 && e.Line <= len(lines) {
-							stream = protoStream.MatchString(lines[e.Line-1])
-						}
-					}
-					for _, in := range s.Interceptors {
-						if in.Stream != stream {
-							continue
-						}
-						name, qual := goGuardName(in.Name, nil, api.GoRouterUse{}, nil)
-						l.add(i, api.GuardDecl{Name: name, Qual: qual,
-							Written: "grpc." + in.Option + "(" + in.Name + ") on the server that registers " + svc,
-							Line:    in.Line, Scope: api.GuardGlobal}, p, model.ConfidenceMedium, rankGlobal, "dir:"+path.Dir(p))
-					}
+					l.add(i, d, sv.file, model.ConfidenceMedium, rankGlobal, "dir:"+path.Dir(sv.file))
 				}
 			}
 		}

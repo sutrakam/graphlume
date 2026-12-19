@@ -24,6 +24,11 @@ const (
 	GuardController = "controller"
 	GuardGroup      = "group"
 	GuardGlobal     = "global"
+	// GuardServer is a server-wide guard of one of several programs that
+	// serve the same declared routes (gRPC servers registering one proto
+	// service): it runs only on that program's server, so the guards of
+	// different servers are not one chain.
+	GuardServer = "server"
 )
 
 // GuardDecl is one declaration that makes something run before handlers.

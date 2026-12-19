@@ -20,6 +20,9 @@ const (
 	GuardScopeController = "controller"
 	GuardScopeGroup      = "group"
 	GuardScopeGlobal     = "global"
+	// GuardScopeServer is server-wide on one of several programs serving
+	// the route; the guards of different servers are alternatives.
+	GuardScopeServer = "server"
 )
 
 // RouteGuard is one guard that runs before a route's handler.
@@ -27,7 +30,7 @@ type RouteGuard struct {
 	EndpointID int64
 	// Ord is the guard's place in the order the framework runs them.
 	Ord int
-	// Scope is GuardScopeRoute, -Controller, -Group or -Global.
+	// Scope is GuardScopeRoute, -Controller, -Group, -Global or -Server.
 	Scope string
 	// Name is what the declaration names (authenticate_user!, cors, IsAuthenticated);
 	// Written the declaration as the source spells it.

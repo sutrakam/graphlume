@@ -606,6 +606,70 @@ func main() {
 	)
 }
 
+// Two programs register one proto service, each with its own interceptor,
+// and nothing binds the route to either implementation: each interceptor runs
+// only on its own server, so neither is listed as a global guard of the route
+// and both are scoped server.
+func TestRouteGuardsGRPCInterceptorsOfSeveralProgramsAreNotOneChain(t *testing.T) {
+	got := routeGuards(t, grpcTwoPrograms(true))
+	wantGuards(t, got, "RPC /Echo/UnaryEcho",
+		"server unaryInterceptor@interceptor/server/main.go:10 [medium] -> unaryInterceptor",
+		"server unaryInterceptor@metadata/server/main.go:10 [medium] -> unaryInterceptor",
+	)
+}
+
+// When the route's handler is bound to one program's implementation, only
+// that program's server applies: the other program's interceptor is not a
+// guard of the route at all.
+func TestRouteGuardsGRPCInterceptorsFollowTheBoundHandler(t *testing.T) {
+	got := routeGuards(t, grpcTwoPrograms(false))
+	wantGuards(t, got, "RPC /Echo/UnaryEcho",
+		"global unaryInterceptor@interceptor/server/main.go:10 [medium] -> unaryInterceptor",
+	)
+}
+
+// grpcTwoPrograms is two example servers registering Echo. With both, each
+// program implements UnaryEcho; without, only the interceptor one does.
+func grpcTwoPrograms(both bool) map[string]string {
+	prog := func(impl bool) string {
+		src := `package main
+
+import "google.golang.org/grpc"
+
+func unaryInterceptor(ctx context.Context, req any, info *grpc.UnaryServerInfo, h grpc.UnaryHandler) (any, error) {
+	return h(ctx, req)
+}
+
+func main() {
+	s := grpc.NewServer(grpc.UnaryInterceptor(unaryInterceptor))
+	pb.RegisterEchoServer(s, &server{})
+}
+
+type server struct{ pb.UnimplementedEchoServer }
+`
+		if impl {
+			src += `
+func (s *server) UnaryEcho(ctx context.Context, in *pb.EchoRequest) (*pb.EchoResponse, error) {
+	return &pb.EchoResponse{Message: in.Message}, nil
+}
+`
+		}
+		return src
+	}
+	return map[string]string{
+		"go.mod": "module example.com/echo\n\ngo 1.22\n",
+		"proto/echo.proto": `syntax = "proto3";
+package echo;
+
+service Echo {
+  rpc UnaryEcho(EchoRequest) returns (EchoResponse) {}
+}
+`,
+		"interceptor/server/main.go": prog(true),
+		"metadata/server/main.go":    prog(both),
+	}
+}
+
 // The pass replaces its rows: a guard removed from the source is gone after
 // the next resolve, and the edge to a guard the repository defines goes too.
 func TestRouteGuardsAreReplacedEachRun(t *testing.T) {

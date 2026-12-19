@@ -21,6 +21,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"strings"
 	"unicode"
 
@@ -866,10 +867,37 @@ func guardsText(gs []registry.RouteGuard) string {
 		return ""
 	}
 	parts := make([]string, 0, len(gs))
+	// Server-scoped guards belong to one of several programs serving the
+	// route: each server's run as a chain of their own, never after another's.
+	var servers []string
+	byServer := map[string][]string{}
 	for _, g := range gs {
+		if g.Scope == registry.GuardScopeServer {
+			dir := path.Dir(g.FilePath)
+			if _, seen := byServer[dir]; !seen {
+				servers = append(servers, dir)
+			}
+			byServer[dir] = append(byServer[dir], g.Name)
+			continue
+		}
 		parts = append(parts, g.Name)
 	}
-	return "guards, in order: " + strings.Join(parts, ", ")
+	out := ""
+	if len(parts) > 0 {
+		out = "guards, in order: " + strings.Join(parts, ", ")
+	}
+	if len(servers) > 0 {
+		chains := make([]string, 0, len(servers))
+		for _, dir := range servers {
+			chains = append(chains, strings.Join(byServer[dir], ", ")+" ["+dir+"]")
+		}
+		if out != "" {
+			out += "; "
+		}
+		out += fmt.Sprintf("guards of %d servers that serve it, each running only its own: %s",
+			len(servers), strings.Join(chains, " | "))
+	}
+	return out
 }
 
 // maxGuardItemRoutes is how many routes an endpoints answer may match and
@@ -880,7 +908,22 @@ const maxGuardItemRoutes = 5
 // its scope and where it is.
 func guardItems(e registry.Endpoint) []Item {
 	out := make([]Item, 0, len(e.Guards))
+	nth := map[string]int{}
 	for _, g := range e.Guards {
+		if g.Scope == registry.GuardScopeServer {
+			dir := path.Dir(g.FilePath)
+			nth[dir]++
+			out = append(out, Item{
+				Kind:       "guard",
+				Name:       g.Name,
+				Path:       g.FilePath,
+				Line:       g.Line,
+				Confidence: string(g.Confidence),
+				Why: fmt.Sprintf("runs before %s only on the server in %s (server, #%d in that server's order): %s",
+					e.Signature, dir, nth[dir], g.Written),
+			})
+			continue
+		}
 		out = append(out, Item{
 			Kind:       "guard",
 			Name:       g.Name,
