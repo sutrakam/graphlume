@@ -402,3 +402,24 @@ func TestCSameFileUnconditionalDefinitionIsNotAVariant(t *testing.T) {
 		t.Errorf("own conditional definition: %+v, want low", got)
 	}
 }
+
+// sinatra lib/sinatra/base.rb:213: `status` inside Sinatra::Response#drop_body?
+// is Rack::Response#status, inherited from a class outside the repository; the
+// file's one `def status` is Sinatra::Helpers#status (:285). Which object a
+// bare call is sent to is decided at run time, so the file's one method of the
+// name is at most medium.
+func TestRubyTheFilesOnlyMethodOnAnotherTypeIsAtMostMedium(t *testing.T) {
+	idx := index(def(1, "method", "lib/sinatra/base.rb", "Sinatra.Helpers.status", 20))
+	r := New(idx, Options{})
+	edges, _, _ := resolveOne(t, r, rubyFile("lib/sinatra/base.rb",
+		[]registry.EnclosingSymbol{{ID: 50, Name: "drop_body?", StartLine: 210, EndLine: 215, FQN: "lib/sinatra/base.rb:Sinatra.Response.drop_body?", Kind: "method"}},
+		nil,
+		rubyRef(1, "status", 213, false)))
+	got, ok := edgesByLine(edges)[213]
+	if !ok {
+		t.Fatalf("no edge; edges %+v", edges)
+	}
+	if got.confidence == model.ConfidenceHigh {
+		t.Errorf("bound to %d at %s, want at most medium", got.dst, got.confidence)
+	}
+}

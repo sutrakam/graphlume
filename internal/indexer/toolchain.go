@@ -30,6 +30,11 @@ const (
 	// ToolDotnet is the .NET SDK's driver. scip-dotnet is a .NET tool: it is
 	// installed with it and loads the project through it.
 	ToolDotnet Tool = "dotnet"
+	// ToolSbt and ToolBazel are the build tools scip-java drives for an sbt
+	// or a Bazel project (see javaBuildTool). Neither is Gradle, and a plan
+	// that asked for Gradle there named a tool the project does not use.
+	ToolSbt   Tool = "sbt"
+	ToolBazel Tool = "bazel"
 )
 
 // probeTimeout bounds a version probe. A version flag that has not answered in
@@ -62,6 +67,9 @@ var probes = map[Tool]probe{
 	ToolPython: {args: []string{"--version"}, cheap: true},
 	ToolMaven:  {args: []string{"-v"}, cheap: false},
 	ToolGradle: {args: []string{"--version"}, cheap: false},
+	// sbt starts a JVM and resolves its own launcher; bazel starts a server.
+	ToolSbt:    {args: []string{"--version"}, cheap: false},
+	ToolBazel:  {args: []string{"--version"}, cheap: false},
 	ToolCargo:  {args: []string{"--version"}, cheap: true},
 	ToolDotnet: {args: []string{"--version"}, cheap: true},
 
@@ -366,11 +374,19 @@ func RequiredTools(p Project, runner string) []Tool {
 		// required to parse and type-check the source.
 		return nil
 	case LangJava:
-		if p.hasMarker("pom.xml") {
+		// The build tool is the one javaBuildTool hands to scip-java, so the
+		// plan asks for what the run will start: an sbt project needs sbt,
+		// not Gradle.
+		switch javaBuildTool(p) {
+		case "maven":
 			if p.hasMarker("mvnw") {
 				return []Tool{ToolJava}
 			}
 			return []Tool{ToolJava, ToolMaven}
+		case "sbt":
+			return []Tool{ToolJava, ToolSbt}
+		case "bazel":
+			return []Tool{ToolJava, ToolBazel}
 		}
 		if p.hasMarker("gradlew") {
 			return []Tool{ToolJava}

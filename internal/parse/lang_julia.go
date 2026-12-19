@@ -227,15 +227,32 @@ func juliaOwners(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []
 			}
 			chain = append([]string{name.Text(src)}, chain...)
 		}
-		if len(chain) == 0 {
+		flags := 0
+		if kindFromTag(tag.Kind) == model.KindFunction && juliaQualifiedName(src, tag.NameRange.StartByte) {
+			// `function Base.length(itr::T)`: a method of Base's length.
+			flags = model.SymbolFlagAddsMethod
+		}
+		if len(chain) == 0 && flags == 0 {
 			continue
 		}
 		if fixes == nil {
 			fixes = map[uint32]definitionFix{}
 		}
-		fixes[tag.NameRange.StartByte] = definitionFix{owner: strings.Join(chain, ".")}
+		fixes[tag.NameRange.StartByte] = definitionFix{owner: strings.Join(chain, "."), flags: flags}
 	}
 	return fixes
+}
+
+// juliaQualifiedName reports whether the definition name at start is written
+// on a module path: `Base.length`, `Base.:+`, `Base.:(==)`. What precedes it
+// is the path's dot, with the colon and parenthesis of an operator between.
+func juliaQualifiedName(src []byte, start uint32) bool {
+	i := int(start) - 1
+	for i >= 0 && (src[i] == '(' || src[i] == ':') {
+		i--
+	}
+	return i > 0 && src[i] == '.' && src[i-1] != '.' && (src[i-1] == '_' || src[i-1] >= '0' && src[i-1] <= '9' ||
+		src[i-1] >= 'a' && src[i-1] <= 'z' || src[i-1] >= 'A' && src[i-1] <= 'Z')
 }
 
 // The import rows of a Julia file name a module by what it is called, or a file

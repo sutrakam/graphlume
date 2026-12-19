@@ -9,7 +9,8 @@ import (
 
 // returnedFuncFixture: src/store.ts defines defineStore (line 1) and, nested in
 // it, useStore (line 5); src/other.ts has a useStore of its own. src/app.ts
-// writes `const use = defineStore('a')` on line 3 and `use()` on line 4.
+// writes `import { defineStore } from './store'`, `const use =
+// defineStore('a')` on line 3 and `use()` on line 4.
 func returnedFuncFixture() (map[string][]registry.SymbolIndexEntry, registry.FileRefs) {
 	define := def(1, "function", "src/store.ts", "defineStore", 1)
 	define.Line = 1
@@ -21,7 +22,7 @@ func returnedFuncFixture() (map[string][]registry.SymbolIndexEntry, registry.Fil
 	use := registry.Reference{ID: 2, Name: "use", Kind: "reference.call.indirect", ReceiverKind: model.ReceiverBare, Line: 4, Col: 3, ValueLine: 3, ValueCol: 15}
 	return index(define, nested, other), registry.FileRefs{
 		FileID: 10, Path: "src/app.ts", Language: "typescript",
-		Imports: []registry.Import{{Path: "./store"}},
+		Imports: []registry.Import{{Path: "./store", Alias: ".defineStore"}},
 		Symbols: within(99, "src/app.ts", "setup"),
 		Refs:    []registry.Reference{producer, use},
 	}

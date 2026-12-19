@@ -224,3 +224,34 @@ func TestProducerOverloadsDisagreeAcrossFilesOfOneType(t *testing.T) {
 		t.Error("a declaration in another directory was taken for an overload")
 	}
 }
+
+// A declaration with defaults or a variable tail states the counts it allows:
+// `Write(level, template)`, `Write(level, template, params object[] args)` and
+// `Write(level, ex, template)` with one call of each shape. The range rules
+// out what it cannot take, and a count both an exact declaration and a range
+// allow reaches the exact one, as Java, Kotlin and C# overload resolution do.
+func TestChooseOverloadReadsDefaultsAndVariableTails(t *testing.T) {
+	two := withParams(registry.SymbolIndexEntry{ID: 1, Name: "Write"}, model.KnownArity(2))
+	tail := withParams(registry.SymbolIndexEntry{ID: 2, Name: "Write"}, model.RangeArity(2, model.ArityUnbounded))
+	three := withParams(registry.SymbolIndexEntry{ID: 3, Name: "Write"}, model.KnownArity(3))
+	dflt := withParams(registry.SymbolIndexEntry{ID: 4, Name: "Dflt"}, model.RangeArity(1, 2))
+	group := []registry.SymbolIndexEntry{two, tail, three}
+
+	// Taken, but as a choice: the arguments' types could still mean the
+	// params one, so it is medium, not the high of a count that leaves one.
+	if o := chooseOverload(registry.Reference{ArgCount: model.KnownArity(2)}, group); o.chosen || !o.preferred || o.first.ID != 1 || o.tier() != model.ConfidenceMedium {
+		t.Errorf("2 arguments: %+v, want Write(level, template) preferred over the params one, at medium", o)
+	}
+	if o := chooseOverload(registry.Reference{ArgCount: model.KnownArity(4)}, group); !o.chosen || o.first.ID != 2 {
+		t.Errorf("4 arguments: %+v, want the params overload chosen, the only one taking 4", o)
+	}
+	if o := chooseOverload(registry.Reference{ArgCount: model.KnownArity(3)}, group); !o.preferred || o.first.ID != 3 {
+		t.Errorf("3 arguments: %+v, want the exact three-parameter overload preferred", o)
+	}
+	if o := chooseOverload(registry.Reference{ArgCount: model.KnownArity(3)}, []registry.SymbolIndexEntry{dflt, two}); o.allowed != 0 {
+		t.Errorf("3 arguments over {1-2, 2}: %+v, want none allowed", o)
+	}
+	if got := narrowByArity(registry.Reference{ArgCount: model.KnownArity(1)}, []registry.SymbolIndexEntry{dflt, two}); len(got) != 1 || got[0].ID != 4 {
+		t.Errorf("1 argument over {1-2, 2}: kept %v, want the defaulted one", got)
+	}
+}

@@ -69,7 +69,7 @@ func (r *Registry) PythonEndpoints(ctx context.Context, runID int64) ([]Endpoint
 		       COALESCE(s.signature, ''), COALESCE(s.doc, ''), s.confidence
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
-		 WHERE s.index_run_id = ? AND s.kind = ? AND f.path LIKE '%.py'
+		 WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package') AND f.path LIKE '%.py'
 		 ORDER BY f.path, s.start_line, s.id`,
 		runID, string(model.KindEndpoint))
 	if err != nil {
@@ -126,7 +126,7 @@ func (r *Registry) ExpressEndpoints(ctx context.Context, runID int64) ([]Endpoin
 		SELECT s.id, s.name, s.fqn, f.path, s.start_line
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
-		 WHERE s.index_run_id = ? AND s.kind = ?
+		 WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package')
 		   AND `+jsPathSQL+`
 		 ORDER BY f.path, s.start_line, s.id`,
 		runID, string(model.KindEndpoint))
@@ -201,7 +201,7 @@ func (r *Registry) RenameEndpoints(ctx context.Context, names map[int64]string) 
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE index_runs 
 		   SET mutation_seq = mutation_seq + 1 
-		 WHERE id IN (SELECT DISTINCT index_run_id FROM symbols WHERE kind = ?)`,
+		 WHERE id IN (SELECT DISTINCT index_run_id FROM symbols WHERE kind = ? AND kind IN ('endpoint', 'event', 'table', 'package'))`,
 		string(model.KindEndpoint)); err != nil {
 		return fmt.Errorf("registry: rename endpoints: bump mutation_seq: %w", err)
 	}
@@ -245,7 +245,7 @@ func (r *Registry) GoEndpoints(ctx context.Context, runID int64) ([]EndpointRow,
 		SELECT s.id, s.name, s.fqn, f.path, s.start_line
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
-		 WHERE s.index_run_id = ? AND s.kind = ? AND f.path LIKE '%.go'
+		 WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package') AND f.path LIKE '%.go'
 		 ORDER BY f.path, s.start_line, s.id`,
 		runID, string(model.KindEndpoint))
 	if err != nil {
@@ -391,13 +391,13 @@ func (r *Registry) ReplaceDerivedEndpoints(ctx context.Context, runID int64, mar
 	var removedVectors int64
 	if err := tx.QueryRowContext(ctx, `
 		SELECT count(*) FROM symbol_embeddings e JOIN symbols s ON s.id = e.symbol_id
-		 WHERE s.index_run_id = ? AND s.kind = ? AND instr(s.fqn, ?) > 0`,
+		 WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package') AND instr(s.fqn, ?) > 0`,
 		runID, string(model.KindEndpoint), marker).Scan(&removedVectors); err != nil {
 		return 0, fmt.Errorf("registry: derived endpoints: count vectors: %w", err)
 	}
 	res, err := tx.ExecContext(ctx, `
 		DELETE FROM symbols
-		 WHERE index_run_id = ? AND kind = ? AND instr(fqn, ?) > 0`,
+		 WHERE index_run_id = ? AND kind = ? AND kind IN ('endpoint', 'event', 'table', 'package') AND instr(fqn, ?) > 0`,
 		runID, string(model.KindEndpoint), marker)
 	if err != nil {
 		return 0, fmt.Errorf("registry: derived endpoints: delete: %w", err)
@@ -527,7 +527,7 @@ func (r *Registry) RuntimeRoutes(ctx context.Context, runID int64, doc string) (
 		SELECT s.id, s.name, s.fqn, f.path, s.start_line
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
-		 WHERE s.index_run_id = ? AND s.kind = ? AND s.doc = ?
+		 WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package') AND s.doc = ?
 		 ORDER BY f.path, s.start_line, s.id`,
 		runID, string(model.KindEndpoint), doc)
 	if err != nil {

@@ -1008,13 +1008,21 @@ var importQueries = map[string]string{
 	// concatenation), because which spellings name a file of the repository is a
 	// question about text that bashImport (lang_bash.go) answers.
 	//
+	// `\. file` is `.` with the alias lookup escaped (nvm's tests write it
+	// so), and the same command. The grammar joins a line that starts with
+	// `\` to the command on the line before, so after the first such line
+	// `\.` and its path arrive as two more words of that command; the second
+	// pattern reads them there.
+	//
 	// bats's `load helper` names a file beside the test too. The command name is
 	// captured as the alias so that bashImport can tell the two apart (and keeps
 	// `load` only in a .bats file, where it is not some script's own function);
 	// it is cleared there, because an alias would read as a module qualifier.
 	"bash": `
 (command (command_name (word) @alias) . [(word) (string) (raw_string) (concatenation)] @path
-  (#any-of? @alias "source" "." "load"))
+  (#any-of? @alias "source" "." "\\." "load"))
+(command (word) @alias . [(word) (string) (raw_string) (concatenation)] @path
+  (#match? @alias "^\\s*\\\\[.]$"))
 `,
 
 	// R: `source("x.R")` and `sys.source("x.R", env)` name a file; `library(pkg)`,
@@ -1430,6 +1438,31 @@ type arityDialect struct {
 	// C and C++ write `f(void)` for a function of no parameters.
 	voidList func(list *ts.Node, lang *ts.Language, src []byte) bool
 
+	// The fields below apply to PARAMETER lists only, and turn what would be
+	// no count into a range (model.RangeArity): the argument counts a call can
+	// pass. An argument list is always one exact count or none.
+	//
+	// optional reports a parameter a call may leave out: one with a default
+	// value, or the `this` of a C# extension method, which a call written on
+	// the receiver does not pass. It counts toward the range's upper end only.
+	optional func(item *ts.Node, lang *ts.Language, src []byte) bool
+	// optionalTypes are parameter node types that are optional by type (C++'s
+	// optional_parameter_declaration).
+	optionalTypes map[string]bool
+	// defaultSibling: the grammar writes a default value as the named sibling
+	// after its parameter (Kotlin, Swift), so a non-item there makes the
+	// parameter before it optional instead of making the list unknown.
+	defaultSibling bool
+	// tail reports a node that opens a variable tail although its type is not
+	// in variadic: C#'s `params T[] xs`, which the grammar writes bare in the
+	// list as a type and a name, and Kotlin's `vararg` modifiers before their
+	// parameter. The named node after it is the tail's own and is not counted.
+	tail func(n *ts.Node, lang *ts.Language, src []byte) bool
+	// paramsAsRange: a variadic parameter makes the list's range unbounded
+	// rather than unknown. Set for each language whose overload resolution
+	// reads a variable tail as "this many or more".
+	paramsAsRange bool
+
 	// custom, when set, counts the node itself in place of every rule above,
 	// for a language whose parameters and arguments sit in no list node of
 	// their own (Objective-C's selector parts). ok false is unknown.
@@ -1453,6 +1486,7 @@ var arityDialects = map[string]arityDialect{
 		variadic: map[string]bool{
 			"spread_parameter": true,
 		},
+		paramsAsRange: true,
 	},
 	"typescript": {
 		variadic: map[string]bool{

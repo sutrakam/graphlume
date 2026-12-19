@@ -289,6 +289,7 @@ type Resolver struct {
 	// esBarrels is every ECMAScript file's re-export rows, keyed by its path
 	// without extension, read on the first file that needs them. See esbarrel.go.
 	esBarrels       map[string]registry.FileDirectives
+	esBarrelsLower  map[string]string
 	esBarrelsLoaded bool
 
 	// importGraphs is each transitive language's import rows, read on first use.
@@ -683,6 +684,15 @@ func (r *Resolver) ResolveFile(
 				best.confidence = weaker(best.confidence, model.ConfidenceMedium)
 				best.reason += " (an initialiser in an extension of a core type, which has its own)"
 			}
+		}
+		if best.entry.AddsMethod && best.confidence == model.ConfidenceHigh {
+			// A Julia method on another module's function
+			// (model.Symbol.AddsMethod): the call runs it only when the
+			// arguments are of the types it is written for, which the name
+			// does not say. On DataFrames.jl every `length(v)` in the package
+			// was bound high to `Base.length(itr::PartitionIterator{...})`.
+			best.confidence = model.ConfidenceMedium
+			best.reason += " (a method this repository adds to another module's function; the arguments decide whether it runs)"
 		}
 		if best.entry.Alias && best.confidence == model.ConfidenceHigh {
 			// A destructured alias (model.Symbol.Alias): the call reaches the

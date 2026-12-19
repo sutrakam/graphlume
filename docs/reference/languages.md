@@ -18,14 +18,14 @@ A tier says what the parser is built to do, not how well it does it; BENCHMARKS.
 | `c_sharp` | typed | scip-dotnet | aspnet-mvc, csharp-minimal | efcore |
 | `cpp` | typed | scip-clang | - | - |
 | `go` | typed | go/types | go-http, go-router, mcp | ent, gorm |
-| `java` | typed | scip-java | jax-rs, micronaut, play, spring, websocket | jpa |
+| `java` | typed | scip-java (runs the repository's build; --allow-repo-build) | jax-rs, micronaut, play, spring, websocket | jpa |
 | `javascript` | typed | scip-typescript | expo, express, fastify, graphql, hapi, hono, koa, mcp, nest, nextjs, node-http, nuxt, remix, sveltekit, trpc, websocket | drizzle, knex, kysely, mongoose, prisma, sequelize, typeorm |
-| `kotlin` | typed | scip-java | jax-rs, ktor, micronaut, spring, websocket | exposed, jpa |
+| `kotlin` | typed | scip-java (runs the repository's build; --allow-repo-build) | jax-rs, ktor, micronaut, spring, websocket | exposed, jpa |
 | `php` | typed | none (heuristic only) | laravel, symfony | doctrine, eloquent |
 | `python` | typed | scip-python | django, fastapi, flask, mcp, websocket | django, sqlalchemy |
 | `ruby` | typed | scip-ruby | grape, rails, sinatra | activerecord |
 | `rust` | typed | rust-analyzer | rust-actix, rust-axum, rust-rocket | diesel, seaorm |
-| `scala` | typed | scip-java | play | - |
+| `scala` | typed | scip-java (runs the repository's build; --allow-repo-build) | play | - |
 | `tsx` | typed | scip-typescript | expo, express, fastify, graphql, hapi, hono, koa, mcp, nest, nextjs, node-http, remix, trpc, websocket | drizzle, knex, kysely, mongoose, prisma, sequelize, typeorm |
 | `typescript` | typed | scip-typescript | expo, express, fastify, graphql, hapi, hono, koa, mcp, nest, nextjs, node-http, nuxt, remix, sveltekit, trpc, websocket | drizzle, knex, kysely, mongoose, prisma, sequelize, typeorm |
 | `apex` | resolved | - | - | - |

@@ -303,6 +303,9 @@ func (r *Resolver) scriptModule(fromPath, specifier string) module {
 			}
 			return false
 		}
+		// The target is a file like any relative one, and its `export *`
+		// rows say which file beneath it a name comes from.
+		m.reexports = r.aliasReexports(targets)
 		return m
 	}
 

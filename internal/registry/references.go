@@ -565,6 +565,10 @@ type SymbolIndexEntry struct {
 	// object the repository does not define. See model.Symbol.Alias.
 	Alias bool
 
+	// AddsMethod is true for a Julia method added to another module's
+	// function. See model.Symbol.AddsMethod.
+	AddsMethod bool
+
 	// Line and Col are where the definition starts. With FilePath they order
 	// a name's candidates (CandidateBefore), so that the order does not
 	// depend on ids. Filled by the CandidateCache; zero where a caller built
@@ -623,6 +627,7 @@ func (e *SymbolIndexEntry) setFlags(flags int) {
 	e.Fixture = flags&model.SymbolFlagFixture != 0
 	e.Callable = flags&model.SymbolFlagCallable != 0
 	e.Alias = flags&model.SymbolFlagAlias != 0
+	e.AddsMethod = flags&model.SymbolFlagAddsMethod != 0
 }
 
 // LoadSymbolIndex returns every symbol in a run, keyed by name.
@@ -1314,6 +1319,10 @@ type CompilerResolutionStats struct {
 	// Confirmed is the references the resolver had bound to this definition and
 	// the compiler confirmed at this position, giving them compiler provenance.
 	Confirmed int64
+	// Overturned is the heuristic edges written from a reference the
+	// compiler moved, still pointing at the definition the resolver had
+	// chosen: removed with the move (see overturnedEdgesSQL).
+	Overturned int64
 }
 
 // compilerSite is one reference as the settlement pass sees it.
@@ -1339,7 +1348,9 @@ type compilerGroup struct {
 
 // compilerDecision is one reference the compiler settled.
 type compilerDecision struct {
-	rid, dst  int64
+	rid, dst int64
+	// old is what the resolver had bound the reference to, for a moved one.
+	old       int64
 	from      string
 	moved     bool
 	confirmed bool
@@ -1397,7 +1408,7 @@ func (g *compilerGroup) decide() []compilerDecision {
 			case s.resolution != "resolved":
 				out = append(out, compilerDecision{rid: s.id, dst: d, from: s.resolution})
 			case s.bound != d:
-				out = append(out, compilerDecision{rid: s.id, dst: d, from: s.resolution, moved: true})
+				out = append(out, compilerDecision{rid: s.id, dst: d, old: s.bound, from: s.resolution, moved: true})
 			default:
 				out = append(out, compilerDecision{rid: s.id, dst: d, from: s.resolution, confirmed: true})
 			}
@@ -1547,7 +1558,7 @@ func (r *Registry) markCompilerResolutions(ctx context.Context, runID int64, fil
 		return st, fmt.Errorf("registry: mark compiler resolutions: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
-		CREATE TEMP TABLE compiler_bound (rid INTEGER PRIMARY KEY, dst INTEGER NOT NULL) WITHOUT ROWID`); err != nil {
+		CREATE TEMP TABLE compiler_bound (rid INTEGER PRIMARY KEY, dst INTEGER NOT NULL, old INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID`); err != nil {
 		return st, fmt.Errorf("registry: mark compiler resolutions: %w", err)
 	}
 
@@ -1626,12 +1637,16 @@ func (r *Registry) markCompilerResolutions(ctx context.Context, runID int64, fil
 		return st, tx.Commit()
 	}
 
-	ins, err := tx.PrepareContext(ctx, `INSERT OR REPLACE INTO temp.compiler_bound (rid, dst) VALUES (?, ?)`)
+	ins, err := tx.PrepareContext(ctx, `INSERT OR REPLACE INTO temp.compiler_bound (rid, dst, old) VALUES (?, ?, ?)`)
 	if err != nil {
 		return st, fmt.Errorf("registry: mark compiler resolutions: %w", err)
 	}
 	for _, d := range decided {
-		if _, err := ins.ExecContext(ctx, d.rid, d.dst); err != nil {
+		old := int64(0)
+		if d.moved {
+			old = d.old
+		}
+		if _, err := ins.ExecContext(ctx, d.rid, d.dst, old); err != nil {
 			_ = ins.Close()
 			return st, fmt.Errorf("registry: mark compiler resolutions: bind: %w", err)
 		}
@@ -1653,6 +1668,18 @@ func (r *Registry) markCompilerResolutions(ctx context.Context, runID int64, fil
 	}
 	_ = ins.Close()
 
+	// The edge the resolver wrote from a reference the compiler moves is a
+	// claim the compiler has just proven false: removed in the same step, so a
+	// full build, which binds heuristically and then settles, keeps what an
+	// incremental one does, where the settled reference is never bound
+	// heuristically again. Before the UPDATE, while each moved reference
+	// still names the definition the edge points at.
+	n, err := withdrawOverturned(ctx, tx, r.now())
+	if err != nil {
+		return st, err
+	}
+	st.Overturned = n
+
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE symbol_references
 		   SET prior_resolution   = CASE WHEN prior_resolution = '' THEN resolution
@@ -1671,6 +1698,55 @@ func (r *Registry) markCompilerResolutions(ctx context.Context, runID int64, fil
 		return st, fmt.Errorf("registry: mark compiler resolutions: commit: %w", err)
 	}
 	return st, nil
+}
+
+// overturnedEdgesSQL selects the heuristic edges written from a reference the
+// compiler moves: evidenced at the reference's own file, line and column, of
+// any kind (a write of a field is a WRITES edge, the compiler's proof of the
+// same site a REFERENCES one), pointing at the definition the resolver had
+// bound it to. An edge another reference of that line and name also stands
+// for is kept: only the moved one is disproved. Measured on gitleaks:
+// `tool.Driver.Rules = ...` at report/sarif.go:50 kept a medium WRITES edge
+// to config.Config.Rules beside the compiler's edge to report's Rules, after
+// a full build only.
+const overturnedEdgesSQL = `
+	SELECT e.id
+	  FROM temp.compiler_bound b
+	 CROSS JOIN symbol_references r ON r.id = b.rid
+	 CROSS JOIN edges e INDEXED BY idx_edges_evidence
+	         ON e.evidence_file_id = r.file_id AND e.evidence_line = r.start_line
+	 WHERE b.old <> 0 AND b.old <> b.dst
+	   AND e.index_run_id = r.index_run_id AND e.source_id <> 1
+	   AND e.evidence_col = r.start_col AND e.dst_id = b.old
+	   AND NOT EXISTS (
+	       SELECT 1 FROM symbol_references o
+	        WHERE o.index_run_id = r.index_run_id AND o.file_id = r.file_id
+	          AND o.start_line = r.start_line AND o.start_col = r.start_col
+	          AND o.id <> r.id AND o.resolved_symbol_id = b.old
+	          AND o.id NOT IN (SELECT rid FROM temp.compiler_bound))`
+
+// withdrawOverturned records and deletes the edges overturnedEdgesSQL selects.
+func withdrawOverturned(ctx context.Context, tx *sql.Tx, now int64) (int64, error) {
+	for _, q := range []string{`DROP TABLE IF EXISTS temp.compiler_overturned`,
+		`CREATE TEMP TABLE compiler_overturned (id INTEGER PRIMARY KEY)`,
+		`INSERT OR IGNORE INTO temp.compiler_overturned (id) ` + overturnedEdgesSQL} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return 0, fmt.Errorf("registry: mark compiler resolutions: overturned edges: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, recordWithdrawal+`e.id IN (SELECT id FROM temp.compiler_overturned)`,
+		withdrawnCompilerContradicted, now); err != nil {
+		return 0, fmt.Errorf("registry: mark compiler resolutions: record overturned edges: %w", err)
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM edges WHERE id IN (SELECT id FROM temp.compiler_overturned)`)
+	if err != nil {
+		return 0, fmt.Errorf("registry: mark compiler resolutions: delete overturned edges: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	if _, err := tx.ExecContext(ctx, `DROP TABLE IF EXISTS temp.compiler_overturned`); err != nil {
+		return 0, fmt.Errorf("registry: mark compiler resolutions: %w", err)
+	}
+	return n, nil
 }
 
 // dropCompilerTemps removes the settlement's temp tables before it commits.

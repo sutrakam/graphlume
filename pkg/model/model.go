@@ -273,6 +273,59 @@ func (a Arity) Known() bool { return a > 0 }
 // Count is the determined count. Meaningless unless Known reports true.
 func (a Arity) Count() int { return int(a) - 1 }
 
+// A parameter list with default values, a variable tail or a receiver the call
+// may leave out (a C# extension method's `this`) declares a RANGE, not a count:
+// it allows any argument count from min to max. A range is stored negative, so
+// Known stays false for it and every reader of exact counts sees no count, as
+// before ranges existed. Only Allows and Range read it.
+const (
+	arityRangeBase = 4096
+	// ArityUnbounded is the max of a range with no upper end.
+	ArityUnbounded = -1
+)
+
+// RangeArity returns the Arity allowing min to max arguments, max
+// ArityUnbounded for a variable tail. A range of one value is that count; an
+// impossible range is ArityUnknown.
+func RangeArity(min, max int) Arity {
+	switch {
+	case min < 0 || min >= arityRangeBase-1 || max >= arityRangeBase-2:
+		return ArityUnknown
+	case max == min:
+		return KnownArity(min)
+	case max != ArityUnbounded && max < min:
+		return ArityUnknown
+	}
+	return Arity(-((min + 1) + (max+1)*arityRangeBase))
+}
+
+// Range reports the argument counts an Arity allows: one value for a known
+// count, min to max (ArityUnbounded: no end) for a range. ok is false for
+// ArityUnknown.
+func (a Arity) Range() (min, max int, ok bool) {
+	switch {
+	case a > 0:
+		return a.Count(), a.Count(), true
+	case a < 0:
+		v := int(-a)
+		return v%arityRangeBase - 1, v/arityRangeBase - 1, true
+	}
+	return 0, 0, false
+}
+
+// IsRange reports an Arity that allows several counts.
+func (a Arity) IsRange() bool { return a < 0 }
+
+// Allows reports whether a call passing n arguments can reach a declaration of
+// this Arity. Unknown allows everything.
+func (a Arity) Allows(n int) bool {
+	min, max, ok := a.Range()
+	if !ok {
+		return true
+	}
+	return n >= min && (max == ArityUnbounded || n <= max)
+}
+
 // Symbol is a named, addressable code entity.
 type Symbol struct {
 	ID   int64      `json:"id"`
@@ -349,6 +402,13 @@ type Symbol struct {
 	// and through it a value the index cannot see, so a binding to it is not
 	// a statement about which function runs. Bit 256 of symbols.flags.
 	Alias bool `json:"alias,omitempty"`
+
+	// AddsMethod is true for a Julia method written on another module's function
+	// (`function Base.length(itr::T)`, `Base.show(io, x::T) = ...`): one method
+	// among the many of a function the repository does not own, so a call of
+	// the name runs it only for the argument types it is written for. Bit 512
+	// of symbols.flags.
+	AddsMethod bool `json:"adds_method,omitempty"`
 
 	// Deprecated is true for a definition its author marked deprecated: a Go
 	// `Deprecated:` doc paragraph, `@Deprecated`, JSDoc/TSDoc `@deprecated`,
@@ -642,6 +702,9 @@ const (
 	// SymbolFlagAlias: a JavaScript or TypeScript name destructured from an
 	// object the repository does not define (see Symbol.Alias).
 	SymbolFlagAlias = 256
+	// SymbolFlagAddsMethod: a Julia method added to another module's function
+	// (see Symbol.AddsMethod).
+	SymbolFlagAddsMethod = 512
 )
 
 // RefKindFixture is the reference kind of a pytest fixture use: a parameter
@@ -679,6 +742,9 @@ func (s Symbol) Flags() int {
 	}
 	if s.Alias {
 		f |= SymbolFlagAlias
+	}
+	if s.AddsMethod {
+		f |= SymbolFlagAddsMethod
 	}
 	return f
 }

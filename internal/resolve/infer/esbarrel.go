@@ -89,6 +89,10 @@ func (r *Resolver) loadESBarrels(ctx context.Context) {
 				r.esBarrels = map[string]registry.FileDirectives{}
 			}
 			r.esBarrels[k] = d
+			if r.esBarrelsLower == nil {
+				r.esBarrelsLower = map[string]string{}
+			}
+			r.esBarrelsLower[strings.ToLower(k)] = k
 		}
 	}
 }
@@ -99,6 +103,10 @@ func (r *Resolver) esBarrelAt(module string) (string, registry.FileDirectives, b
 	for _, k := range []string{module, module + ".d", module + "/index", module + "/index.d"} {
 		if d, ok := r.esBarrels[k]; ok {
 			return k, d, true
+		}
+		// An alias target is lowercased (Layout.ScriptAliasTargets).
+		if orig, ok := r.esBarrelsLower[k]; ok {
+			return orig, r.esBarrels[orig], true
 		}
 	}
 	return "", registry.FileDirectives{}, false
@@ -185,4 +193,30 @@ func reexportedFrom(m module, among []registry.SymbolIndexEntry) []registry.Symb
 		}
 	}
 	return group
+}
+
+// aliasReexports is barrelReexports for the targets of an alias: the union of
+// what each target's re-exports reach. Nil when no target is a barrel.
+func (r *Resolver) aliasReexports(targets []string) func(name string) map[string]bool {
+	var each []func(string) map[string]bool
+	for _, t := range targets {
+		if f := r.barrelReexports(t); f != nil {
+			each = append(each, f)
+		}
+	}
+	switch len(each) {
+	case 0:
+		return nil
+	case 1:
+		return each[0]
+	}
+	return func(name string) map[string]bool {
+		out := map[string]bool{}
+		for _, f := range each {
+			for k := range f(name) {
+				out[k] = true
+			}
+		}
+		return out
+	}
 }

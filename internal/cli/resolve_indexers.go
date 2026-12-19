@@ -44,6 +44,13 @@ func compilerIndexersJSON(mode config.AccuracyMode, o pipeline.CompilerIndexOutc
 				m["files_covered"] = s.Import.Ingest.DocumentsMatched
 				m["symbols_matched"] = s.Import.SymbolsMatched
 				m["symbols_unmatched"] = s.Import.SymbolsUnmatched
+				m["status"] = "ok"
+				if share, ok := s.MatchShare(); ok {
+					m["symbols_match_share"] = share
+				}
+				if why := s.Degraded(); why != "" {
+					m["status"], m["degraded"] = "degraded", why
+				}
 				m["calls_proven"] = s.Import.Promote.Promoted
 				m["calls_ambiguous"] = s.Import.Promote.Ambiguous
 				m["calls_name_mismatch"] = s.Import.Promote.NameMismatch
@@ -150,6 +157,8 @@ func renderCompilerIndexers(out io.Writer, mode config.AccuracyMode, o pipeline.
 			if s.Import.SymbolsMatched == 0 && s.Import.SymbolsUnmatched > 0 {
 				fmt.Fprintf(out, "               %s0 of %d compiler definition(s) matched the index (check commit or path prefix)\n",
 					warnPrefix(out, "warning: "), s.Import.SymbolsUnmatched)
+			} else if why := s.Degraded(); why != "" {
+				fmt.Fprintf(out, "               %sdegraded: %s\n", warnPrefix(out, "warning: "), why)
 			}
 			if s.Import.Reattributed > 0 || s.Import.Resolutions.Corrected > 0 {
 				fmt.Fprintf(out, "               %d relations outside any indexed definition attached to a top level or an enclosing definition, %d references moved to the definition the compiler named\n",

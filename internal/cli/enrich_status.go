@@ -356,6 +356,8 @@ func enrichStatusMark(status, code string) string {
 		return ansiGreen + "✔" + ansiReset
 	case "failed":
 		return ansiRed + "✘" + ansiReset
+	case "degraded":
+		return ansiYellow + "⚠" + ansiReset
 	case "skipped":
 		if code == "android" {
 			return ansiCyan + "ℹ" + ansiReset

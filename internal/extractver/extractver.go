@@ -161,6 +161,9 @@ const Shared = "14"
 // ruby 3: the name of a method defined inside another is not a bare call,
 // and an attribute declared in a block no class or module encloses is not a
 // method of the file (parse/lang_ruby_bare.go).
+// ruby 4: a call on a local records the call the local was assigned from,
+// `Time.now` with no arguments included (parse/shape.go producerOnlyLanguages,
+// parse/returns.go producerOf).
 //
 // gomod 1: a requirement a replace directive points at a directory on disk is
 // not a dependency node (analyze/deps/manifest.go).
@@ -205,6 +208,11 @@ const Shared = "14"
 // level's, and a bare call of a local holding a standard-library member or a
 // call's result is dropped; a table built inside a function that the file
 // declares functions on is a variable (parse/lang_lua_closures.go).
+// bash 1: `\. file` (a `.` with the alias lookup escaped) is recorded as an
+// import of the file, including where the grammar joins that line to the
+// command before it (parse/queries.go).
+// lua 2: `local function f` and `local f = ...` are flagged private: a local
+// of the chunk, which no other file names bare (parse/private.go).
 // dart 1: a parameter of a method or function, function-typed ones included
 // (`R orElse()`, `R Function() f`), is declared in its body's scope, so a call
 // of it is a call of a value and the parameter is no longer a field of the
@@ -239,6 +247,18 @@ const Shared = "14"
 // (parse/shape.go).
 // objc 5: a message written over several lines carries its arity
 // (parse/generic.go).
+// java 4, kotlin 5, scala 4, c_sharp 7, cpp 7: a parameter list with default
+// values, a variable tail or a C# extension method's `this` records the range
+// of argument counts it allows instead of no count (parse/arity_langs.go,
+// generic.go countParams).
+// julia 1: a method written on another module's function (`function
+// Base.length(itr::T)`) carries model.SymbolFlagAddsMethod (parse/lang_julia.go
+// juliaQualifiedName).
+// zig 1: a local or parameter whose declaration states a type (`var eds:
+// std.ArrayList(T)`, `out: *std.ArrayList(u8)`), or is made by a call on a
+// `std.` path, types the calls made on it, and a decl literal (`= try
+// .initCapacity(...)`) is a call on the declared type (parse/shape.go
+// declareZig).
 // caddy 1, disassembly 1, jq 1, nim 1: these four grammars are no longer part
 // of GraphLume (internal/grammarset), so a file an earlier build recorded
 // under one of them is read again once and keeps no rows from that grammar.
@@ -254,9 +274,9 @@ const Shared = "14"
 // class), and an index made before holds the same call twice, from the outer
 // function at exact and from the inner one at high. Reading the files again
 // is what removes the outer one (resolve/scipimport).
-var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 3, "python": 5, "typescript": 8, "c_sharp": 6, "tsx": 7,
-	"javascript": 6, "rust": 3, "cpp": 6, "cuda": 1, "hlsl": 1, "php": 3, "scala": 3, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
-	"kotlin": 4, "c": 5, "lua": 1, "dart": 1, "elixir": 1, "haskell": 3, "objc": 5,
+var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 4, "python": 5, "typescript": 8, "c_sharp": 7, "tsx": 7,
+	"javascript": 6, "rust": 3, "cpp": 7, "cuda": 1, "hlsl": 1, "php": 3, "scala": 4, "crystal": 1, "apex": 2, "d": 1, "ruby": 4,
+	"kotlin": 5, "c": 5, "lua": 2, "dart": 1, "elixir": 1, "haskell": 3, "objc": 5, "bash": 1, "zig": 1, "julia": 1,
 	"caddy": 1, "disassembly": 1, "jq": 1, "nim": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.

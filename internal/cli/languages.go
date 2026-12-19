@@ -7,10 +7,12 @@ package cli
 
 import (
 	"fmt"
+	"sort"
 	"text/tabwriter"
 
 	"github.com/sutrakam/graphlume/internal/indexer"
 	"github.com/sutrakam/graphlume/internal/parse"
+	"github.com/sutrakam/graphlume/internal/proofcache"
 
 	"github.com/spf13/cobra"
 )
@@ -28,10 +30,24 @@ type languageReport struct {
 	// HeuristicOnly lists languages with no compiler-backed indexer: every
 	// relationship in them is graded, never exact.
 	HeuristicOnly []string `json:"heuristic_only"`
+	// RepoBuildOnly lists languages whose compiler indexer runs the
+	// repository's own build (scip-java for Java, Kotlin and Scala): their
+	// tier is the heuristic's, and exact edges need --allow-repo-build.
+	RepoBuildOnly []string `json:"repo_build_only"`
 	// WithDefinitions is how many languages can produce a definition at all.
 	WithDefinitions int `json:"with_definitions"`
 	// Total is every grammar in the binary, extractable or not.
 	Total int `json:"total"`
+}
+
+// repoBuildOnlyLanguages are the grammars scip-java reads, sorted.
+func repoBuildOnlyLanguages() []string {
+	var out []string
+	for l := range proofcache.LanguageFamily(string(indexer.LangJava)) {
+		out = append(out, l)
+	}
+	sort.Strings(out)
+	return out
 }
 
 const textOnlyDescription = "no definition query: full-text search only, no symbols"
@@ -42,6 +58,7 @@ func buildLanguageReport() languageReport {
 		Resolved:      parse.LanguagesInTier(parse.TierResolved),
 		TextOnly:      parse.TextOnlyLanguages(),
 		HeuristicOnly: indexer.HeuristicOnlyLanguages(),
+		RepoBuildOnly: repoBuildOnlyLanguages(),
 	}
 	for _, l := range parse.LanguagesInTier(parse.TierParsed) {
 		if parse.ExtractsDefinitions(l) {
@@ -114,6 +131,7 @@ docs/reference/languages.md is that output.`,
 			fmt.Fprintf(cmd.OutOrStdout(), "\ntyped:    %v\n", rep.Typed)
 			fmt.Fprintf(cmd.OutOrStdout(), "resolved: %v\n", rep.Resolved)
 			fmt.Fprintf(cmd.OutOrStdout(), "heuristic only (no compiler-backed indexer): %v\n", rep.HeuristicOnly)
+			fmt.Fprintf(cmd.OutOrStdout(), "compiler-backed only by running the repository's build (--allow-repo-build): %v\n", rep.RepoBuildOnly)
 			if verbose {
 				fmt.Fprintf(cmd.OutOrStdout(), "parsed:   %v\n", rep.Parsed)
 				fmt.Fprintf(cmd.OutOrStdout(), "text only: %v\n", rep.TextOnly)

@@ -299,3 +299,34 @@ func TestCSharpExtensionOnClosedGenericLibraryType(t *testing.T) {
 		t.Errorf("IEnumerable.Each() bound as %+v, want the open-generic extension (3) at high", got[6])
 	}
 }
+
+// `number.Ordinalize(gender, culture)` on an int: Humanizer declares
+// Ordinalize(this int), (this int, WordForm), (this int, GrammaticalGender,
+// CultureInfo) and more. Written on the receiver, the call passes everything
+// but `this`, so of the overloads only the three-parameter ones take its two
+// arguments, and of them one has no default to fill in.
+func TestCSharpExtensionCallOnTheReceiverPassesAllButThis(t *testing.T) {
+	ord := func(id int64, line, min, max int) registry.SymbolIndexEntry {
+		s := def(id, "method", "src/Ord.cs", "OrdinalizeExtensions.Ordinalize", 11)
+		s.Static, s.Extension, s.ThisType, s.Line = true, true, "int", line
+		s.ParamCount = model.RangeArity(min, max)
+		return s
+	}
+	idx := index(
+		def(1, "class", "src/Ord.cs", "OrdinalizeExtensions", 11),
+		ord(2, 140, 0, 1), // (this int number)
+		ord(3, 156, 1, 2), // (this int number, WordForm wordForm)
+		ord(4, 229, 2, 3), // (this int number, GrammaticalGender gender, CultureInfo? culture)
+	)
+	ref := callRef(1, "Ordinalize", model.ReceiverType, "int", 5)
+	ref.ArgCount = model.KnownArity(2)
+	edges, _, _ := resolveOne(t, New(idx, Options{}), registry.FileRefs{
+		FileID: 10, Path: "t/T.cs", Language: "c_sharp",
+		Symbols: within(99, "t/T.cs", "Tests.Run"),
+		Refs:    []registry.Reference{ref},
+	})
+	got := edgesByLine(edges)[5]
+	if got.dst != 4 || got.confidence != model.ConfidenceHigh {
+		t.Errorf("number.Ordinalize(gender, culture) bound as %+v, want the (this int, gender, culture) overload (4) at high", got)
+	}
+}

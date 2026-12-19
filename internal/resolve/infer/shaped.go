@@ -106,6 +106,7 @@ var (
 const (
 	ruleEnclosingScope    = "defined in the enclosing scope"
 	ruleSameFile          = "defined in the same file"
+	ruleDeclaredGlobal    = "a global declared in a declaration file, the only one of that name"
 	ruleNamespace         = "defined in a file that declares the namespace the call names"
 	ruleSameFileSeveral   = "several definitions in the same file"
 	ruleSameFileOtherType = "the only method of this name in the file; which object receives the call is decided at run time"
@@ -419,6 +420,9 @@ func (r *Resolver) resolveShaped(c call, stats *Stats) decision {
 		if d, ok := r.callReturned(c, stats); ok {
 			return d
 		}
+		if c.producedByBuiltin() {
+			return externalCall
+		}
 		c.producerStatesType = rustReturnWins(c)
 		return r.memberByName(c, model.ConfidenceHigh, stats)
 	default:
@@ -673,10 +677,13 @@ func (r *Resolver) importedBare(c call, reach []registry.SymbolIndexEntry) (deci
 		// nearer than the import: `private fun AsyncTimeout(value: Long)`
 		// in a test that imports the class AsyncTimeout. A call with no
 		// arguments, where the member declares parameters, is left to the
-		// import: `AsyncTimeout()` inside that member constructs.
+		// import: `AsyncTimeout()` inside that member constructs. So is any
+		// call whose count the member's parameters cannot take, defaults
+		// included: `fun AsyncTimeout(value: Long, setTimeoutAt: Boolean =
+		// true)` takes one or two.
 		for _, s := range c.cands {
 			if s.FileID == c.fr.FileID && isCallableKind(s.Kind) && ownerQual(s) == qual &&
-				(!c.ref.ArgCount.Known() || c.ref.ArgCount.Count() != 0 || !s.ParamCount.Known() || s.ParamCount.Count() <= 0) {
+				(!c.ref.ArgCount.Known() || s.ParamCount.Allows(c.ref.ArgCount.Count())) {
 				return decision{}, false
 			}
 		}
@@ -909,6 +916,7 @@ func (c call) bindMember(t typeRef, rule string) (decision, bool) {
 	if !ok {
 		return ambiguousCall, true
 	}
+	o = o.notWithin(c.within, c.ref, group)
 	if c.spec.Name == "c_sharp" && c.spec.isObjectMemberName(c.ref.Name) &&
 		c.ref.ArgCount.Known() && len(narrowByArity(c.ref, group)) == 0 {
 		// `Equals(left, right)` in a type whose own Equals takes one
@@ -978,7 +986,7 @@ func (c call) bindMember(t typeRef, rule string) (decision, bool) {
 		// argument count did not make, and the first declaration is the one
 		// called less than half the time: 49 right of 92 across Java, C# and
 		// C++. How sure the type is stays with the decision (typeConf).
-		d := bound(candidate{first, model.ConfidenceLow, overloadedReason(rule, t.name, o)})
+		d := bound(candidate{first, o.tier(), overloadedReason(rule, t.name, o)})
 		d.typeConf = confidence
 		return d, true
 	}
@@ -1108,6 +1116,12 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 		if _, isMember := memberOwner(s); isMember {
 			continue
 		}
+		if s.Private && s.Language == "lua" && s.FileID != c.fr.FileID {
+			// `local function f` is a local of its own chunk: no other
+			// file calls it by its bare name (a module hands it out
+			// through a table, and that call has a receiver).
+			continue
+		}
 		reach = append(reach, s)
 		if s.FileID == c.fr.FileID && !c.spec.isObjectMember(s) {
 			local = append(local, s)
@@ -1142,6 +1156,14 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 				rule = ruleEnclosingScope
 			}
 			switch {
+			case len(near) > 1 && sameNameIsSeveralDefinitions[c.spec.Name]:
+				// One qualified name declared several times in one file is
+				// several functions here: Dart has neither overloads nor
+				// prototypes, and its local functions in closures, and the
+				// members of an extension type, are written with no
+				// container in the name. The one nearest the call is the
+				// likeliest in scope; no one of them is shown to be.
+				return bound(candidate{nearestDeclaration(c.ref.Line, near), model.ConfidenceMedium, ruleSameFileSeveral + " (the nearest)"})
 			case len(near) > 1 && c.spec.Calls.Overloads:
 				// Several declarations of one name where the language has
 				// overloads are several functions, or a prototype and its
@@ -1151,11 +1173,11 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 				// is known - C++ today - a prototype cannot be told from an
 				// overload either, and the first declaration was the callee
 				// 3 times in 30 on google/benchmark (FormatKV).
-				o := chooseOverload(c.ref, near)
+				o := chooseOverload(c.ref, near).notWithin(c.within, c.ref, near)
 				if o.chosen {
 					return bound(candidate{o.first, model.ConfidenceHigh, rule})
 				}
-				return bound(candidate{o.first, model.ConfidenceLow, overloadedReason(rule, "", o)})
+				return bound(candidate{o.first, o.tier(), overloadedReason(rule, "", o)})
 			case c.spec.Calls.DynamicSelf && c.within == first.ID:
 				// A helper that shares its name with the method it wraps:
 				// `def respond_to; app { respond_to(...) } end`. Inside the
@@ -1412,6 +1434,39 @@ func (c call) csharpCanReach(s registry.SymbolIndexEntry) bool {
 	return true
 }
 
+// onReceiver states what a call written on the receiver (`x.F(a)`) passes to
+// each C# extension method of group: everything but the `this` parameter. The
+// parser records `this` as a parameter a call may leave out, because the
+// static form `Ext.F(x, a)` passes it, so the range is one wider than either
+// form; written on the receiver, the top of it is out of reach. Copies, so
+// nothing the index holds is changed.
+func onReceiver(group []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
+	out := make([]registry.SymbolIndexEntry, len(group))
+	for i, s := range group {
+		out[i] = s
+		min, max, ok := s.ParamCount.Range()
+		if !s.Extension || !ok || !s.ParamCount.IsRange() {
+			continue
+		}
+		if max != model.ArityUnbounded {
+			max--
+		}
+		out[i].ParamCount = model.RangeArity(min, max)
+	}
+	return out
+}
+
+// original is the entry of group with the ID of s: the declaration as the
+// index holds it, after a choice made over copies.
+func original(s registry.SymbolIndexEntry, group []registry.SymbolIndexEntry) registry.SymbolIndexEntry {
+	for _, g := range group {
+		if g.ID == s.ID {
+			return g
+		}
+	}
+	return s
+}
+
 // csharpExtensionOn binds a call on a value of a type the repository does not
 // declare (`new Action(...).ShouldThrowException<E>(...)`, a value of a
 // library type) to the repository's extension method declared on that type by
@@ -1430,13 +1485,14 @@ func (c call) csharpExtensionOn(typeName string) (decision, bool) {
 			group = append(group, s)
 		}
 	}
-	o, ok := oneDeclaration(c.spec, c.ref, group)
+	o, ok := oneDeclaration(c.spec, c.ref, onReceiver(group))
 	if !ok {
 		return decision{}, false
 	}
+	o.first = original(o.first, group)
 	reason := ruleExtensionOnType + " (" + typeName + ")"
 	if o.overloaded() {
-		return bound(candidate{o.first, model.ConfidenceLow, overloadedReason(ruleExtensionOnType, typeName, o)}), true
+		return bound(candidate{o.first, o.tier(), overloadedReason(ruleExtensionOnType, typeName, o)}), true
 	}
 	if o.first.ThisClosed {
 		// `Add(this List<ValueTransformerConfiguration> v, ...)` extends one
@@ -1477,13 +1533,16 @@ func (r *Resolver) bareOnOtherType(c call, stats *Stats) decision {
 	if len(methods) == 0 {
 		return unresolvedCall
 	}
-	// Both rules below read as guesses and measured as better than that on
-	// sinatra: 24 right of 25 each, which is the `high` floor with room. The
-	// file's own definitions and its `require` lines are evidence about what a
-	// block will be evaluated against, and in Ruby they are most of the
-	// evidence there is.
+	// Both rules below are guesses about the object a call is sent to, and
+	// that object is decided at run time: the file's own definitions and its
+	// `require` lines are evidence about what a block will be evaluated
+	// against, and in Ruby they are most of the evidence there is, but they
+	// are not a binding a reader can act on unchecked. sinatra
+	// lib/sinatra/base.rb:213, `status` in Sinatra::Response#drop_body?, is
+	// Rack::Response#status, and the one `def status` of the file is
+	// Sinatra::Helpers'. 369 edges of sinatra took this rule at `high`.
 	if len(here) == 1 {
-		return bound(candidate{here[0], model.ConfidenceHigh, ruleSameFileOtherType})
+		return bound(candidate{here[0], model.ConfidenceMedium, ruleSameFileOtherType})
 	}
 	if len(methods) > c.spec.MaxCandidates {
 		return ambiguousCall
@@ -1551,10 +1610,29 @@ func (r *Resolver) bareByName(c call, reach []registry.SymbolIndexEntry, stats *
 			}
 			if o, ok := oneDeclaration(c.spec, c.ref, imported); ok {
 				if o.overloaded() {
-					return bound(candidate{o.first, model.ConfidenceLow, overloadedReason(ruleStaticImport, owner, o)})
+					return bound(candidate{o.first, o.tier(), overloadedReason(ruleStaticImport, owner, o)})
 				}
 				return bound(candidate{o.first, model.ConfidenceHigh, ruleStaticImport + " (" + owner + ")"})
 			}
+		}
+	}
+
+	if esLanguage(c.spec.Name) && len(c.fr.Imports) > 0 {
+		// A file that imports or exports is a module, and a module sees
+		// another file's names only through what it imports: a top-level
+		// function of another module is local to it, exported or not. What
+		// is left is a global, declared in a declaration file. mocha's
+		// `before(...)` in a test that requires express is the test
+		// runner's global, not the `exports.before` of an example app.
+		var global []registry.SymbolIndexEntry
+		for _, s := range reach {
+			if s.FileID == c.fr.FileID || isDeclarationFile(s.FilePath) {
+				global = append(global, s)
+			}
+		}
+		reach = global
+		if len(reach) == 1 && isDeclarationFile(reach[0].FilePath) {
+			return bound(candidate{reach[0], model.ConfidenceMedium, ruleDeclaredGlobal})
 		}
 	}
 
@@ -1661,6 +1739,39 @@ func (r *Resolver) bareByName(c call, reach []registry.SymbolIndexEntry, stats *
 	return ambiguousCall
 }
 
+// sameNameIsSeveralDefinitions are the languages where one qualified name
+// declared more than once in a file is several definitions, never a prototype
+// and its body or the signatures of one overloaded function. pkgs/http2
+// test/client_test.dart has 18 local functions `clientFun` in separate test
+// closures, and `clientFun()` at :329 was bound at high to the first (:53);
+// the one in scope is :302.
+var sameNameIsSeveralDefinitions = map[string]bool{"dart": true}
+
+// nearestDeclaration is the declaration whose line is nearest to line, the
+// earlier one on a tie (a local function is declared before it is called).
+func nearestDeclaration(line int, cs []registry.SymbolIndexEntry) registry.SymbolIndexEntry {
+	best := cs[0]
+	dist := func(s registry.SymbolIndexEntry) int {
+		d := line - s.Line
+		if d < 0 {
+			return -d*2 + 1
+		}
+		return d * 2
+	}
+	for _, s := range cs[1:] {
+		if dist(s) < dist(best) || (dist(s) == dist(best) && registry.CandidateBefore(s, best)) {
+			best = s
+		}
+	}
+	return best
+}
+
+// isDeclarationFile reports a TypeScript declaration file (`.d.ts`,
+// `.d.mts`, `.d.cts`), where `declare function f` declares a global.
+func isDeclarationFile(p string) bool {
+	return strings.HasSuffix(p, ".d.ts") || strings.HasSuffix(p, ".d.mts") || strings.HasSuffix(p, ".d.cts")
+}
+
 // reachableByName reports whether a definition the call's file does not reach
 // through an import may still be the one a unique name means. The index's
 // exported flag is Go's rule, an upper-case first letter (capability.ExportedKnown);
@@ -1751,10 +1862,26 @@ func (r *Resolver) cppOneFileByArity(c call, reach []registry.SymbolIndexEntry) 
 // in exactly one file beneath it.
 func bindInModule(c call, m module, among []registry.SymbolIndexEntry, ruleDefines, ruleReExports string) (decision, bool) {
 	var defined, beneath []registry.SymbolIndexEntry
+	// An ECMAScript module exports declarations; a method written in an
+	// object literal (`Object.assign(inst, { array() {} })`) is indexed at
+	// the file's top level but is no export of it while a declaration of
+	// the name is there. Alone, it may be one: CommonJS exports an object
+	// literal (`module.exports = { cjsAlpha() {} }`).
+	skipMethods := false
+	if esLanguage(c.spec.Name) {
+		for _, s := range among {
+			if isModuleLevel(s) && s.Kind != "method" && isCallableKind(s.Kind) {
+				skipMethods = true
+				break
+			}
+		}
+	}
+	var exported []registry.SymbolIndexEntry
 	for _, s := range among {
-		if !isModuleLevel(s) {
+		if !isModuleLevel(s) || (skipMethods && s.Kind == "method") {
 			continue
 		}
+		exported = append(exported, s)
 		switch {
 		case m.contains != nil && m.contains(s):
 			defined = append(defined, s)
@@ -1769,12 +1896,20 @@ func bindInModule(c call, m module, among []registry.SymbolIndexEntry, ruleDefin
 		return ambiguousCall, true
 	}
 	if len(beneath) > 0 {
+		// The module's own `export *` rows name the file a name comes from
+		// when several files beneath it define it (zod's v4 index reaches
+		// classic/schemas.ts, not mini/schemas.ts, though both are beneath).
+		if group := reexportedFrom(m, beneath); len(group) > 0 {
+			if cand, ok := callableFirst(c, group, ruleReExports); ok {
+				return bound(cand), true
+			}
+		}
 		if cand, ok := callableFirst(c, beneath, ruleReExports); ok {
 			return bound(cand), true
 		}
 		return ambiguousCall, true
 	}
-	if group := reexportedFrom(m, among); len(group) > 0 {
+	if group := reexportedFrom(m, exported); len(group) > 0 {
 		if cand, ok := callableFirst(c, group, ruleReExports); ok {
 			return bound(cand), true
 		}
@@ -1810,7 +1945,7 @@ func callableFirst(c call, group []registry.SymbolIndexEntry, rule string) (cand
 		if c.spec.Calls.Overloads {
 			o := chooseOverload(c.ref, group)
 			if o.overloaded() {
-				return candidate{o.first, model.ConfidenceLow, overloadedReason(rule, "", o)}, true
+				return candidate{o.first, o.tier(), overloadedReason(rule, "", o)}, true
 			}
 			return candidate{o.first, model.ConfidenceHigh, rule}, true
 		}
@@ -2776,7 +2911,7 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 			reason := ruleNamedAfterType
 			typeTier := tier
 			if o.overloaded() {
-				tier, reason = weaker(tier, model.ConfidenceLow), overloadedReason(ruleNamedAfterType, hint, o)
+				tier, reason = weaker(tier, o.tier()), overloadedReason(ruleNamedAfterType, hint, o)
 			}
 			best := candidate{o.first, tier, reason}
 			if r.deferOverride(c, best, members) {
@@ -2817,7 +2952,7 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 			// The type is the only one to declare the name, and it declares it
 			// several times. "The only member" would be a false statement.
 			owner, _ := memberOwner(first)
-			return bound(candidate{first, weaker(weaker(c.spec.Calls.Measured.unknownReceiver(), limit), model.ConfidenceLow),
+			return bound(candidate{first, weaker(weaker(c.spec.Calls.Measured.unknownReceiver(), limit), o.tier()),
 				overloadedReason(ruleOnlyType, owner, o)})
 		}
 		reason := ruleOnlyMember
@@ -3159,6 +3294,34 @@ func (c call) overloadedInAnotherExtension(t typeRef, group []registry.SymbolInd
 		if !in[s.ID] && s.Name == c.ref.Name && isCallableKind(s.Kind) && ownerQual(s) == t.qual {
 			return true
 		}
+	}
+	return false
+}
+
+// producedByBuiltin reports, for Ruby, whether the local the call is made on
+// was assigned from a call on a class the language defines and the repository
+// does not reopen with this member: `f = File.open(path); f.each_line {...}`
+// is a call on a core File (or whatever its block returns), not on the one
+// repository class with an each_line. Measured on a Ruby fixture, where it was
+// bound to that class at medium. A repository definition of the member on a
+// type of the builtin's name (`class File; def each_line`) keeps the name rules.
+func (c call) producedByBuiltin() bool {
+	if c.spec.Name != "ruby" || c.ref.ValueLine == 0 {
+		return false
+	}
+	for _, p := range c.fr.Refs {
+		if p.Line != c.ref.ValueLine || p.Col != c.ref.ValueCol {
+			continue
+		}
+		if p.ReceiverKind != model.ReceiverName || !c.spec.isBuiltinType(p.Receiver) {
+			return false
+		}
+		for _, s := range c.cands {
+			if ownerName := lastQualSegment(ownerQual(s)); ownerName == p.Receiver {
+				return false
+			}
+		}
+		return true
 	}
 	return false
 }

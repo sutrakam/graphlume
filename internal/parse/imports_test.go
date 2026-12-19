@@ -2370,3 +2370,20 @@ export 'f.dart';
 		}
 	}
 }
+
+// nvm's tests source the script under test as `\. ../../nvm.sh`: `.` with the
+// alias lookup escaped. It was recorded as a call of a command named `\.`, and
+// the test was linked to nothing it sources.
+func TestBashEscapedDotSourcesAFile(t *testing.T) {
+	res := parse(t, "test/fast/Unit tests/nvm_ls_current.sh", "#!/bin/sh\n\\. ../../../nvm.sh\n\\. ../../common.sh\nnvm_ls_current\n")
+	for _, want := range []string{"nvm", "test/common"} {
+		if !hasImport(res, want) {
+			t.Errorf("missing import %q; got %v", want, importPaths(res))
+		}
+	}
+	for _, r := range res.References {
+		if r.Name == `\.` {
+			t.Errorf("`\\.` recorded as a call: %+v", r)
+		}
+	}
+}
