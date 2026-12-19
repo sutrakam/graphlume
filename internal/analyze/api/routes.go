@@ -731,7 +731,6 @@ var goClientReceivers = map[string]bool{
 
 func extractGo(lines []string) []Route {
 	var out []Route
-	routerMiddlewares := make(map[string][]string)
 	// Which router each registration is on, and the prefix that router
 	// carries within its function: groups (r.Group("/v1")), gorilla
 	// subrouters, and chi Route closures, whose parameter shadows the outer
@@ -749,14 +748,7 @@ func extractGo(lines []string) []Route {
 			continue
 		}
 
-		if um := goRouterUse.FindStringSubmatch(trimmed); um != nil {
-			rName := um[1]
-			for _, part := range strings.Split(um[2], ",") {
-				id := lastIdent(strings.TrimSpace(part))
-				if id != "" {
-					routerMiddlewares[rName] = append(routerMiddlewares[rName], id)
-				}
-			}
+		if goRouterUse.MatchString(trimmed) {
 			continue
 		}
 
@@ -785,11 +777,11 @@ func extractGo(lines []string) []Route {
 					routePath = "/"
 				}
 			}
-			var mws []string
-			if active, ok := routerMiddlewares[m[1]]; ok {
-				mws = append([]string{}, active...)
-			}
-			mws = append(mws, withMws...)
+			// Only r.With(mw) is the route's own: what r.Use attaches depends
+			// on which router r is at that point (a chi Route closure shadows
+			// it) and on the routes registered after it, which the route guard
+			// pass reads from the router scopes (pipeline.LinkRouteGuards).
+			mws := append([]string(nil), withMws...)
 			recv, sel := goHandlerReceiver(lines, i, m[4])
 			out = append(out, Route{
 				Method: verb, Path: routePath, Handler: lastIdent(m[4]),

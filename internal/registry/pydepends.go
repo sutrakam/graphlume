@@ -16,7 +16,7 @@ const DependencyDetail = "FastAPI dependency"
 // isGuardDetail reports whether an EXPOSES edge's detail says its target runs
 // before the route's handler and is not the handler.
 func isGuardDetail(detail string) bool {
-	return detail == "middleware" || strings.HasPrefix(detail, DependencyDetail)
+	return detail == "middleware" || strings.HasPrefix(detail, GuardDetail) || strings.HasPrefix(detail, DependencyDetail)
 }
 
 // PyDefinition is one definition of a file: a function, method, class or
@@ -135,11 +135,11 @@ func (r *Registry) RunsWith(ctx context.Context, runID, symbolID int64, floor mo
 		  FROM edges_v h
 		  JOIN symbols ep ON ep.id = h.src_id AND ep.kind = ?5
 		  JOIN edges_v e ON e.src_id = ep.id AND e.kind = ?6 AND e.index_run_id = ?1
-		                AND (e.detail LIKE ?3 OR e.detail = 'middleware')
+		                AND (e.detail LIKE ?3 OR e.detail LIKE 'middleware%')
 		  JOIN symbols d ON d.id = e.dst_id
 		  JOIN files f ON f.id = d.file_id
 		 WHERE h.index_run_id = ?1 AND h.dst_id = ?2 AND h.kind = ?6
-		   AND COALESCE(h.detail, '') NOT LIKE ?3 AND COALESCE(h.detail, '') <> 'middleware'
+		   AND COALESCE(h.detail, '') NOT LIKE ?3 AND COALESCE(h.detail, '') NOT LIKE 'middleware%'
 		   AND d.id <> ?2 AND ` + conf + ` >= ?4
 		UNION ALL
 		SELECT d.name, d.kind, f.path, d.start_line, e.confidence, e.source, COALESCE(e.detail, ''), '', 1, 0

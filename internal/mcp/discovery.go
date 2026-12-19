@@ -136,12 +136,15 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 		if e.HandlerPath != "" && e.HandlerPath != e.FilePath {
 			why += " (" + e.HandlerPath + ")"
 		}
-		if len(e.Middleware) > 0 {
-			why += " · runs first: " + strings.Join(e.Middleware, ", ")
+		if mw := middlewareNotInGuards(e.Middleware, e.Guards); len(mw) > 0 {
+			why += " · runs first: " + strings.Join(mw, ", ")
 		}
 		if e.Handler == "" {
 			why = unboundWhy(e.Written)
 			unhandled++
+		}
+		if g := guardsText(e.Guards); g != "" {
+			why += " · " + g
 		}
 		if drift.Undocumented[e.SymbolID] {
 			why += " · not in the OpenAPI spec"
@@ -155,6 +158,9 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 			// How sure the index is that this handler serves the route.
 			Confidence: e.Confidence,
 		})
+		if len(live) <= maxGuardItemRoutes {
+			items = append(items, guardItems(e)...)
+		}
 	}
 	specOnly := 0
 	method := strings.ToUpper(strings.TrimSpace(args.Method))
@@ -812,4 +818,59 @@ func (s *Server) findOutboundCalls(ctx context.Context, req *sdk.CallToolRequest
 			"%d further call(s) are made from test files and excluded.", testCalls))
 	}
 	return s.reply(ctx, req, resp)
+}
+
+// guardsText names what runs before a route's handler as the route guard
+// pass read it, in the order it runs. Each guard's declaration and place are
+// listed as items of their own when a few routes are asked for
+// (guardItems): an item's account is too short to hold them.
+func guardsText(gs []registry.RouteGuard) string {
+	if len(gs) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(gs))
+	for _, g := range gs {
+		parts = append(parts, g.Name)
+	}
+	return "guards, in order: " + strings.Join(parts, ", ")
+}
+
+// maxGuardItemRoutes is how many routes an endpoints answer may match and
+// still list each route's guards as items.
+const maxGuardItemRoutes = 5
+
+// guardItems lists a route's guards as items: the declaration as written,
+// its scope and where it is.
+func guardItems(e registry.Endpoint) []Item {
+	out := make([]Item, 0, len(e.Guards))
+	for _, g := range e.Guards {
+		out = append(out, Item{
+			Kind:       "guard",
+			Name:       g.Name,
+			Path:       g.FilePath,
+			Line:       g.Line,
+			Confidence: string(g.Confidence),
+			Why:        fmt.Sprintf("runs before %s (%s, #%d in order): %s", e.Signature, g.Scope, g.Ord+1, g.Written),
+		})
+	}
+	return out
+}
+
+// middlewareNotInGuards is the middleware a route's own edges name that its
+// guard rows do not already state.
+func middlewareNotInGuards(mw []string, gs []registry.RouteGuard) []string {
+	if len(gs) == 0 {
+		return mw
+	}
+	named := map[string]bool{}
+	for _, g := range gs {
+		named[g.Name] = true
+	}
+	var out []string
+	for _, m := range mw {
+		if !named[m] {
+			out = append(out, m)
+		}
+	}
+	return out
 }
