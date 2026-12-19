@@ -95,8 +95,17 @@ export function sync(items) {
 `,
 	}
 	for path, src := range cases {
-		if got := Extract(path, []byte(src)); len(got) != 0 {
-			t.Errorf("%s: client requests reported as served routes:\n  %v", path, routeFacts(got))
+		// A SvelteKit +page.server.js is a page whatever its load requests:
+		// its PAGE route is the file's place in the app, not one of the
+		// client calls (routes_ui.go).
+		var served []Route
+		for _, r := range Extract(path, []byte(src)) {
+			if r.Method != UIRouteMethod {
+				served = append(served, r)
+			}
+		}
+		if len(served) != 0 {
+			t.Errorf("%s: client requests reported as served routes:\n  %v", path, routeFacts(served))
 		}
 	}
 }
