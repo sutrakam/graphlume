@@ -1164,6 +1164,11 @@ func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 	if len(syms) == 0 {
 		resp.Notes = append(resp.Notes,
 			"Not found. The name must match exactly; use search for partial matches.")
+		if args.Offset == 0 {
+			if note := s.localeKeyNote(ctx, args.Name); note != "" {
+				resp.Notes = append(resp.Notes, note)
+			}
+		}
 	}
 	s.attachRedirects(ctx, runID, resp)
 	if strings.EqualFold(strings.TrimSpace(args.Kind), string(model.KindField)) {
