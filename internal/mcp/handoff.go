@@ -465,10 +465,14 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 		IndexStatus:   status,
 		Summary:       text,
 		Items:         items,
-		Notes:         append([]string(nil), c.Caveats...),
 		Handoff:       &c,
 		Provenance:    handoffProvenance(s.provenanceFor(ctx, runID)),
 	}
+	// The capsule is a document of several lines: its first is the summary
+	// and the rest are notes ahead of the caveats, so the text keeps its
+	// breaks instead of printing U+FFFD for each (E2E D19).
+	resp.splitSummaryLines()
+	resp.Notes = append(resp.Notes, c.Caveats...)
 	applySiblingAdvisory(resp, siblings(), c.touched)
 	// Last, so its notes lead: whether this caller looks stuck, and whether
 	// the change touches hotspots a person should review.

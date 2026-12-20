@@ -325,7 +325,7 @@ func (s *Server) analyzePatch(ctx stdctx.Context, req *sdk.CallToolRequest, args
 			}
 			for _, e := range errs {
 				resp.Items = append(resp.Items, Item{Kind: "compile_error", Path: e.Path, Line: e.Line,
-					Name: e.Path, Why: "stops compiling with the patch: " + e.Msg, Confidence: string(model.ConfidenceExact)})
+					Name: e.Path, Why: "stops compiling with the patch: " + joinReportLines(e.Msg), Confidence: string(model.ConfidenceExact)})
 			}
 			resp.Notes = append(resp.Notes, fmt.Sprintf("Go: the patched packages and the packages importing them were "+
 				"type-checked with and without the patch; %d error(s) are new with it.", len(errs)))

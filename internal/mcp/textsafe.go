@@ -79,6 +79,17 @@ func reportLines(s string) []string {
 	return out
 }
 
+// joinReportLines is a message of several lines as one: its non-blank
+// lines, trimmed, joined by "; ". A type checker's error continues on
+// indented lines (have/want), which singleLine printed as U+FFFD (E2E D19).
+func joinReportLines(s string) string {
+	lines := reportLines(s)
+	for i, l := range lines {
+		lines[i] = strings.TrimSpace(l)
+	}
+	return strings.Join(lines, "; ")
+}
+
 // singleLineAll is singleLine of each element, as a new slice when any changes.
 func singleLineAll(ss []string) []string {
 	for i, s := range ss {

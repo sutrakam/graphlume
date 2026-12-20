@@ -10,6 +10,6 @@ import (
 
 func TestMain(m *testing.M) {
 	SetSymbolTextRedactor(security.RedactSymbolText)
-	SetExtractorVersioner(extractver.Of)
+	SetExtractorVersioner(extractver.ForFile)
 	os.Exit(m.Run())
 }

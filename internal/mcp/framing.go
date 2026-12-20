@@ -295,6 +295,11 @@ type Response struct {
 	// opens the answer UNRELIABLE with it. See fileStateNotes.
 	staleClause string
 
+	// notCallHops counts the hops of a trace route that are not calls ("1
+	// references"), when the search followed every kind of edge; gradeSelf
+	// then does not grade the route a proven call chain (E2E D13).
+	notCallHops string
+
 	// captureReads names the families (config.CaptureFields, CaptureIO) this
 	// answer is read from; captureClause, set by respond, names those the run
 	// left out (index.capture), which lead puts in the first line. See

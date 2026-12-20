@@ -215,6 +215,9 @@ type Walker struct {
 	// root that hold an index of their own. See NestedIndexes.
 	nestedMu sync.Mutex
 	nested   []string
+	// dirs is every folder below the root the last finished walk entered.
+	// See Dirs.
+	dirs []string
 
 	// linguist is the root .gitattributes' linguist-generated and
 	// linguist-vendored rules, read once on first use. See LinguistClass.
@@ -236,6 +239,25 @@ func (w *Walker) setNested(found []string) {
 	slices.Sort(found)
 	w.nestedMu.Lock()
 	w.nested = found
+	w.nestedMu.Unlock()
+}
+
+// Dirs lists, slash-separated and in no set order, every folder below the
+// root that the last finished walk entered, those holding no file included.
+// A file added to a folder changes that folder's modification time and no
+// other: a check that stats these folders sees a file added where the walk
+// found nothing (internal/cli/diskfresh.go).
+func (w *Walker) Dirs() []string {
+	w.nestedMu.Lock()
+	defer w.nestedMu.Unlock()
+	return slices.Clone(w.dirs)
+}
+
+// finished records what a walk found that outlives it.
+func (w *Walker) finished(st *walkState) {
+	w.setNested(st.nested)
+	w.nestedMu.Lock()
+	w.dirs = st.dirs
 	w.nestedMu.Unlock()
 }
 
@@ -525,7 +547,7 @@ func (w *Walker) WalkStreamTrusting(ctx context.Context, trust *Trust, fn func(D
 	if err := st.firstErr(); err != nil {
 		return err
 	}
-	w.setNested(st.nested)
+	w.finished(st)
 	return nil
 }
 
@@ -561,7 +583,7 @@ func (w *Walker) WalkTrusting(ctx context.Context, trust *Trust) ([]Discovered, 
 	if err := st.firstErr(); err != nil {
 		return nil, err
 	}
-	w.setNested(st.nested)
+	w.finished(st)
 
 	slices.SortFunc(st.out, func(a, b Discovered) int { return strings.Compare(a.Path, b.Path) })
 	return st.out, nil
@@ -590,6 +612,7 @@ type walkState struct {
 	out    []Discovered
 	err    error
 	nested []string // folders below the root holding their own index
+	dirs   []string // folders below the root the walk entered
 	onEmit func(Discovered) error
 
 	// emitMu serialises onEmit calls without holding mu, so a callback that
@@ -672,6 +695,12 @@ func (st *walkState) walkDir(dir, rel string, rules ruleSet) {
 		}
 		st.emit(Discovered{Path: rel, Skipped: true, SkipReason: SkipUnreadable})
 		return
+	}
+
+	if rel != "" {
+		st.mu.Lock()
+		st.dirs = append(st.dirs, rel)
+		st.mu.Unlock()
 	}
 
 	rules = loadDirRules(st.root, rules, rel, entries)

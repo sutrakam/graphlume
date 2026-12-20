@@ -33,6 +33,12 @@ func TestAReportSummaryKeepsItsLineBreaks(t *testing.T) {
 		t.Fatalf("a note line forged a banner:\n%s", r.RenderText())
 	}
 
+	// A type checker's message of several lines (have/want) is one row.
+	if got := joinReportLines("cannot use x (variable of type int) as string value\n\thave int\n\twant string\n"); got !=
+		"cannot use x (variable of type int) as string value; have int; want string" {
+		t.Errorf("compile error message = %q", got)
+	}
+
 	root := t.TempDir()
 	const name = "p.go"
 	body := "package p\n\nfunc F() {}\n"

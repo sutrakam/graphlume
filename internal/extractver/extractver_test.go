@@ -120,3 +120,20 @@ func TestVersionsMoveWithTheExtractors(t *testing.T) {
 			"Then: GRAPHLUME_UPDATE_EXTRACTVER=1 go test ./internal/extractver/\nwant:\n%s\ngot:\n%s", want, got)
 	}
 }
+
+// A file of no language is versioned only when it is read by its format (a
+// gettext catalogue); any other is never stale by its version.
+func TestForFileVersionsCataloguesByFormat(t *testing.T) {
+	if ForFile("", "locale/de/messages.PO") != Of("gettext") || ForFile("", "po/app.pot") != Of("gettext") {
+		t.Errorf("a catalogue is not versioned by its format")
+	}
+	if ForFile("go", "a.go") != Of("go") || ForFile("", "notes.txt") != Of("") || ForFile("", "dir.po/notes") != Of("") {
+		t.Errorf("ForFile moved a version it does not own")
+	}
+	if !Stale(Of(""), "", "po/de.po") || Stale(Of("gettext"), "", "po/de.po") {
+		t.Errorf("a catalogue's staleness is not decided by its format's version")
+	}
+	if Stale("", "", "notes.txt") || !Stale("0.0", "go", "a.go") {
+		t.Errorf("Stale changed the rule for files of no language or of a language")
+	}
+}

@@ -38,7 +38,7 @@ func diffAgainstMaps(ctx context.Context, reg *registry.Registry, runID int64, w
 		if f.ContentHash == "" {
 			unhashed[f.Path] = skipRecord{reason: f.ParseError, size: f.SizeBytes}
 		}
-		if f.Language != "" && f.ExtractorVersion != extractver.Of(f.Language) || model.ParseErrorDependsOnRun(f.ParseError) {
+		if extractver.Stale(f.ExtractorVersion, f.Language, f.Path) || model.ParseErrorDependsOnRun(f.ParseError) {
 			prior[f.Path] = ""
 			continue
 		}

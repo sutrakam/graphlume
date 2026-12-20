@@ -212,7 +212,7 @@ func kindOf(indexed bool) ChangeKind {
 // a record settled before verifiedUnix (the rule of fs.Trust), or its content
 // hashes the same.
 func sameAsIndexed(probe *fs.Probe, f *model.File, fi iofs.FileInfo, verifiedUnix int64) bool {
-	if f.ContentHash == "" || (f.Language != "" && f.ExtractorVersion != extractver.Of(f.Language)) ||
+	if f.ContentHash == "" || extractver.Stale(f.ExtractorVersion, f.Language, f.Path) ||
 		model.ParseErrorDependsOnRun(f.ParseError) {
 		// A run-dependent stop is read again; see diffAgainst.
 		return false

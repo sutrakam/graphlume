@@ -26,11 +26,13 @@ import (
 // tag: every YAML file under Rails' config/locales/, and the formats that are
 // nothing but translations (XLIFF, .resx).
 //
-// Gettext catalogues (.po, .pot) are not here: no grammar claims them, so
-// the indexer never reads one and it has no keys to fold. Reading them would
-// need the version rule for files without a language (pipeline.diffAgainst)
-// to re-read an existing index's catalogues, or an index updated in place
-// would differ from one built afresh.
+// Gettext catalogues (.po, .pot) hold nothing but translations, so one is a
+// locale file wherever it sits (po/fr.po, locale/de/LC_MESSAGES/django.po),
+// named below a locale directory when it is in one and by its whole path
+// otherwise. No grammar claims them: the analyser reads them by name
+// (analyze.Wants), and their version is recorded by format
+// (extractver.ForFile), so an index whose catalogues an earlier build left
+// unread reads them once more.
 
 // localeDirs are the directory names that hold translations, compared
 // case-insensitively (Humanizer's is src/Humanizer/Locales).
@@ -43,6 +45,9 @@ var localeDirs = map[string]bool{
 var localeOnlyExts = map[string]bool{
 	".xlf": true, ".xliff": true, ".resx": true,
 }
+
+// gettextExts are gettext catalogues and templates.
+var gettextExts = map[string]bool{".po": true, ".pot": true}
 
 // localeGeneralExts are configuration formats a translation is also written
 // in; a file in one needs a language tag on its path.
@@ -85,9 +90,6 @@ type localeFile struct{ name, tag string }
 func localeOf(path string) (localeFile, bool) {
 	path = strings.ReplaceAll(path, "\\", "/")
 	segs := strings.Split(path, "/")
-	if len(segs) < 2 {
-		return localeFile{}, false
-	}
 	base := segs[len(segs)-1]
 	lowerBase := strings.ToLower(base)
 	dot := strings.LastIndexByte(lowerBase, '.')
@@ -95,7 +97,8 @@ func localeOf(path string) (localeFile, bool) {
 		return localeFile{}, false
 	}
 	ext, stem := lowerBase[dot:], lowerBase[:dot]
-	only, general := localeOnlyExts[ext], localeGeneralExts[ext]
+	gettext := gettextExts[ext]
+	only, general := localeOnlyExts[ext] || gettext, localeGeneralExts[ext]
 	if !only && !general {
 		return localeFile{}, false
 	}
@@ -106,7 +109,7 @@ func localeOf(path string) (localeFile, bool) {
 			break
 		}
 	}
-	if at < 0 {
+	if at < 0 && !gettext {
 		return localeFile{}, false
 	}
 	below := segs[at+1:]
@@ -134,6 +137,40 @@ func localeOf(path string) (localeFile, bool) {
 		return localeFile{name: name, tag: tag}, true
 	}
 	return localeFile{}, false
+}
+
+// LocaleKeys counts the entries of a locale file: a gettext catalogue's
+// messages (its header, the entry with an empty msgid, is not one), or the
+// keys Declarations reads from any other format.
+func LocaleKeys(path string, src []byte) int {
+	lower := strings.ToLower(path)
+	if dot := strings.LastIndexByte(lower, '.'); dot < 0 || !gettextExts[lower[dot:]] {
+		return len(Declarations(path, src))
+	}
+	lines := strings.Split(string(src), "\n")
+	n := 0
+	for i, l := range lines {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(l), "msgid ")
+		if !ok {
+			continue
+		}
+		if strings.TrimSpace(rest) == `""` {
+			// An empty msgid continued on the next line is a long message;
+			// followed by its msgstr it is the header.
+			next := ""
+			for _, m := range lines[i+1:] {
+				if m = strings.TrimSpace(m); m != "" {
+					next = m
+					break
+				}
+			}
+			if !strings.HasPrefix(next, `"`) {
+				continue
+			}
+		}
+		n++
+	}
+	return n
 }
 
 // tagInName finds a language tag in a file name without its extension: the

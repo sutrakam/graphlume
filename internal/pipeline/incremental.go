@@ -210,7 +210,8 @@ func DiffWith(
 // version-crossing rule is testable without a second binary.
 //
 // THE RULE: a file is reused when its content hash matches AND the extractor
-// version recorded on it equals extractver.Of(its language) for this build.
+// version recorded on it equals extractver.ForFile(its language, its path)
+// for this build (extractver.Stale).
 //
 // The hash answers "did the source change". The recorded version answers
 // "would this build extract the same rows from it". A file indexed before the
@@ -257,7 +258,7 @@ func diffAgainst(
 		if f.ContentHash == "" {
 			pf.unhashed = skipRecord{reason: f.ParseError, size: f.SizeBytes}
 		}
-		if f.Language != "" && f.ExtractorVersion != extractver.Of(f.Language) || model.ParseErrorDependsOnRun(f.ParseError) {
+		if extractver.Stale(f.ExtractorVersion, f.Language, f.Path) || model.ParseErrorDependsOnRun(f.ParseError) {
 			// Present, so neither added nor deleted, but never equal: this
 			// build's extractor for the language may read it differently, or
 			// the last parse was stopped by a limit that depends on the run

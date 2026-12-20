@@ -330,12 +330,29 @@ func (r *Response) gradeSelf() {
 	v := verdictFor(r.Items, r.Reliability, r.Truncated, incomplete)
 	// An index whose files match the working tree describes it, whatever
 	// commit it was last stamped at (applyDisk made that current).
+	stale := false
 	if p := r.Provenance; p != nil {
 		switch {
 		case p.Freshness == FreshnessStale:
 			softenForStaleIndex(v, staleDiskSignal)
+			stale = true
 		case !p.HeadMatchesBuild && p.Freshness != FreshnessCurrent:
 			softenForStaleIndex(v, staleIndexSignal)
+			stale = true
+		}
+	}
+	// A trace route through a reference is true hop by hop, but it is not
+	// the call chain "how does A reach B" asks for: a proven reference was
+	// graded "proven, safe to act on" while the call between the same two
+	// symbols was medium (E2E D13). The hops keep their tiers; the route is
+	// graded strong at most and says what to ask for.
+	if r.notCallHops != "" && (v.Status == VerdictProven || v.Status == VerdictStrong) {
+		v.Status = VerdictStrong
+		v.Signals = append(v.Signals, "not every hop is a call ("+r.notCallHops+")")
+		v.NextStep = "Every hop is true at its tier, but a hop that is not a call shows that one symbol names " +
+			"the next, not that it calls it. For a call chain, pass kinds=[\"CALLS\"]."
+		if stale {
+			v.NextStep += " Reindex before acting if the working tree has moved."
 		}
 	}
 	// A patch the type checker rejects is not safe or proven, however sure

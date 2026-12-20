@@ -47,8 +47,11 @@ func TestLocaleFilesAreRecognisedByPath(t *testing.T) {
 		{"locales/README.md", false, "", ""},
 		{"en.yml", false, "", ""},
 		{"lang/app/api.json", false, "", ""},
-		// Gettext catalogues are never read by the indexer (no grammar).
-		{"locale/de/LC_MESSAGES/django.po", false, "", ""},
+		// Gettext catalogues are locale files wherever they sit.
+		{"locale/de/LC_MESSAGES/django.po", true, "de/LC_MESSAGES/django.po", "de"},
+		{"po/pt_BR.po", true, "po/pt_BR.po", "pt_BR"},
+		{"messages.pot", true, "messages.pot", ""},
+		{"src/app.pot.go", false, "", ""},
 	} {
 		name, tag, ok := LocaleOf(c.path)
 		if ok != c.want || name != c.name || tag != c.tag {

@@ -787,6 +787,7 @@ func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, ar
 				for _, k := range slices.Sorted(maps.Keys(other)) {
 					parts = append(parts, fmt.Sprintf("%d %s", other[k], k))
 				}
+				resp.notCallHops = strings.Join(parts, ", ")
 				resp.Notes = append(resp.Notes, fmt.Sprintf("Not every hop shown is a call (%s): a reference proves "+
 					"that one symbol names the other, not that it calls it, and its confidence says nothing about a "+
 					"call between the two. For a route made of calls alone, pass kinds=[\"CALLS\"].", strings.Join(parts, ", ")))

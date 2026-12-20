@@ -47,6 +47,17 @@ func TestTraceSaysWhenAHopIsNotACall(t *testing.T) {
 	if strings.Contains(text, "references serve -> render") && !strings.Contains(text, `pass kinds=["CALLS"]`) {
 		t.Fatalf("a reference hop is not called out:\n%s", text)
 	}
+	// The reference is proven, the route is not a proven call chain: the
+	// verdict does not call it proven or safe to act on.
+	if strings.Contains(text, "references serve -> render") {
+		if strings.Contains(text, "verdict: proven") || strings.Contains(text, "Safe to act on") {
+			t.Fatalf("a route through a reference is graded proven:\n%s", text)
+		}
+		if !strings.Contains(text, "verdict: strong") || !strings.Contains(text, "not every hop is a call (1 references)") ||
+			!strings.Contains(text, `next_step: Every hop is true at its tier, but a hop that is not a call`) {
+			t.Fatalf("the verdict does not say the route is proven hops but not calls:\n%s", text)
+		}
+	}
 	text = resultText(callTool(t, fs.sess, "trace", map[string]any{"from": "serve", "to": "render", "kinds": []string{"CALLS"}}))
 	if !strings.Contains(text, "calls serve -> render") || strings.Contains(text, "Not every hop shown is a call") {
 		t.Fatalf("kinds=CALLS:\n%s", text)
