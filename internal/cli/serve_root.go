@@ -18,13 +18,17 @@ import (
 
 // rootRouterFor is the `root` routing of a server answering for g's project,
 // and the function that closes the checkouts it opened. ctx bounds every
-// tool server it opens.
-func rootRouterFor(ctx context.Context, g *Global, opts agentServerOptions) (*devmcp.RootRouter, func()) {
+// tool server it opens. It answers only for the project's own worktrees and
+// the checkouts inside it unless allowAny (serve --allow-any-root) or
+// serve.allow_any_root in user config opts in to every registered
+// repository.
+func rootRouterFor(ctx context.Context, g *Global, opts agentServerOptions, allowAny bool) (*devmcp.RootRouter, func()) {
 	pool := multirepo.NewPool(multirepo.RuntimePoolConfig{}, checkoutRuntime(ctx, g, opts))
 	return &devmcp.RootRouter{
 		Self:       multirepo.CanonicalPath(g.Config().RepoRoot),
 		Registered: registeredRoots,
 		Pool:       pool,
+		AllowAny:   allowAny || g.Config().ServeAllowAnyRoot,
 	}, pool.Close
 }
 

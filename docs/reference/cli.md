@@ -5401,13 +5401,24 @@ takes an optional `project` (a root's path or its folder name) to ask another,
 and the `estate` tool's action `roots` (full profile) lists them. A root with
 no index is named in the answers along with `graphlume init --all`.
 
-Every tool also takes an optional `root`: the path of a registered repository,
-or of a linked worktree of one (`git worktree add`), answered from that
-checkout's own index, so edits made only in the worktree are seen. A checkout
-with no index starts from the shared store's index of its nearest commit. The
-checkouts opened this way share a 1 GiB estimated-memory budget, the least
-recently used closed first. A path that is neither is refused, and a call
-without `root` is answered as before.
+Every tool also takes an optional `root`: the path of a linked worktree of this
+repository (`git worktree add`), or of a registered repository checked out
+inside this project (a workspace member), answered from that checkout's own
+index, so edits made only in the worktree are seen. A checkout with no index
+starts from the shared store's index of its nearest commit. The checkouts
+opened this way share a 1 GiB estimated-memory budget, the least recently used
+closed first. A call without `root` is answered as before.
+
+Any other `root` is refused before anything is opened for it, and the answer
+names the allowed roots and the opt-in. Paths are compared after symlinks are
+resolved, by file identity: a symlink inside the project that leads to another
+repository and a `..` out of it are refused, and on macOS and Windows a path
+spelled in another letter case still means the same directory. The folders the
+client opened count as part of the project. Over `--http` the refusal describes
+the allowed roots rather than printing the server's path. `--allow-any-root`,
+or `serve.allow_any_root: true` in user config (a repository's `.graphlume.yml`
+cannot set it), lets `root` name any registered repository or a linked
+worktree of one.
 
 | Flag | Effect |
 |---|---|
@@ -5428,6 +5439,7 @@ without `root` is answered as before.
 | `--audit-log FILE` | append one JSON line per tool call (default: `$GRAPHLUME_AUDIT_LOG`); records the call, never the answer. Rotated at `audit.max_mb` in user config, under a lock every writing process shares; see [rotating it](../guides/protocols.md#rotating-it) |
 | `--check-edits` | on by default: before every answer, re-index the files changed in the working tree since the last check (except `handoff`, which reads the working tree itself, and `prompt`, whose grounding answers inside its own time budget from the index as it stands); `--check-edits=false` turns it off |
 | `--watch` | also keep the index current between questions, as `graphlume watch` does |
+| `--allow-any-root` | let a tool's `root` argument name any registered repository, not only this project's worktrees and the registered checkouts inside it. `serve.allow_any_root: true` in user config sets it too. Has no effect with `--all` or `--repos`, whose tools take `project` instead |
 | `--estate FILE` | on the `full` profile, also expose the `estate` tool over the members in this estate file (the format `system --members` reads) |
 | `--allow-edits` | list the `graphlume_edit` tool (`replace_body`, `insert_after`, `safe_delete`) so edits can write to disk. Without it, or `allow_edits: true` in the user config, the tool is not offered and the front door refuses those actions. With `--tokens-file`, only an `editor` or `admin` token may write |
 | `--read-only` | never list the `graphlume_edit` tool (`replace_body`, `insert_after`, `safe_delete`), even with `--allow-edits`, and mark every tool `readOnlyHint` with `destructiveHint` false so a client can tell reads from writes. Wins over `--allow-edits` |

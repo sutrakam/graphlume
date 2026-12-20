@@ -28,6 +28,16 @@ func (f fakeRootCaller) Call(_ context.Context, tool string, _ json.RawMessage) 
 // argument is routed by rr, with a real client connected.
 func rootTestServer(t *testing.T, rr *RootRouter, tune ...func(*config.Config)) *sdk.ClientSession {
 	t.Helper()
+	return rootTestServerWith(t, rr, func(d *Deps) {
+		for _, f := range tune {
+			f(&d.Config)
+		}
+	})
+}
+
+// rootTestServerWith is rootTestServer with the server's Deps tuned.
+func rootTestServerWith(t *testing.T, rr *RootRouter, tune ...func(*Deps)) *sdk.ClientSession {
+	t.Helper()
 	ctx := context.Background()
 	db, err := store.OpenMemory(ctx)
 	if err != nil {
@@ -44,10 +54,11 @@ func rootTestServer(t *testing.T, rr *RootRouter, tune ...func(*config.Config)) 
 	}
 	cfg := config.Defaults()
 	cfg.ProjectName = "testproj"
+	deps := Deps{Registry: reg, Config: cfg, RootRouter: rr}
 	for _, f := range tune {
-		f(&cfg)
+		f(&deps)
 	}
-	srv, err := New(Deps{Registry: reg, Config: cfg, RootRouter: rr})
+	srv, err := New(deps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,9 +73,10 @@ func rootTestServer(t *testing.T, rr *RootRouter, tune ...func(*config.Config)) 
 	return sess
 }
 
-// A root that is neither a registered repository nor one of its linked
-// worktrees is refused before anything is opened for it, including a
-// directory whose name only starts with a registered one's.
+// With the opt-in (AllowAny), a root that is neither a registered
+// repository nor one of its linked worktrees is refused before anything is
+// opened for it, including a directory whose name only starts with a
+// registered one's.
 func TestRootOutsideRegistryRefused(t *testing.T) {
 	parallelTest(t)
 	self, repo := t.TempDir(), t.TempDir()
@@ -78,6 +90,7 @@ func TestRootOutsideRegistryRefused(t *testing.T) {
 		Self:       self,
 		Registered: func() []string { return []string{self, repo} },
 		Pool:       pool,
+		AllowAny:   true,
 	})
 
 	sibling := repo + "x"
@@ -152,6 +165,7 @@ func TestRootPoolEvictsByBudget(t *testing.T) {
 		Self:       self,
 		Registered: func() []string { return []string{self, a, b} },
 		Pool:       pool,
+		AllowAny:   true,
 	})
 
 	if text := resultText(callTool(t, sess, "callers", map[string]any{"name": "x", "root": self})); strings.Contains(text, "answered") {

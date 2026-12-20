@@ -2259,6 +2259,7 @@ semantic:                       # written by `graphlume semantic enable`; see se
   declined_sha256: ""
 serve:
   stateless: false              # bool. serve --http keeps no sessions (as --stateless)
+  allow_any_root: false         # bool. a serve tool's root may name any registered repository (as --allow-any-root)
 sync:
   interval: 5m                  # duration. serve --all --sync fetches and updates each repository this often (0 = only on a push webhook)
 ui:

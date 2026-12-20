@@ -25,7 +25,9 @@ func TestUnknownRootLeadsUnknown(t *testing.T) {
 		return &multirepo.Runtime{Value: fakeRootCaller{root: root}}, nil
 	})
 	t.Cleanup(pool.Close)
-	sess := rootTestServer(t, &RootRouter{Self: self, Registered: func() []string { return []string{self} }, Pool: pool})
+	// With the opt-in, so the root reaches the registry check; a confined
+	// server's refusal leads UNKNOWN too (TestRootRefusalLeadsUnknown).
+	sess := rootTestServer(t, &RootRouter{Self: self, Registered: func() []string { return []string{self} }, Pool: pool, AllowAny: true})
 	for _, tool := range []string{"callers", "references"} {
 		text := resultText(callTool(t, sess, tool, map[string]any{"name": "x", "root": t.TempDir()}))
 		if first := firstLine(text); !strings.HasPrefix(first, leadUnknown) || !strings.Contains(first, "not a registered repository") {
