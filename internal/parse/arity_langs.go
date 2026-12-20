@@ -4,6 +4,8 @@ import (
 	"strings"
 
 	ts "github.com/odvcencio/gotreesitter"
+
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Arity for Kotlin, Scala, C# and C++.
@@ -349,12 +351,23 @@ func registerRustArity() {
 	}
 }
 
-// Swift: a call records how many arguments it passes, labelled or not, and a
-// single trailing closure is one more (`xs.reduce(0) { ... }` passes two).
-// Several trailing closures, and every Swift declaration, record no count:
-// the count is read only to choose among the Objective-C selectors a Swift
-// name imports (resolve/infer/swiftobjc.go), whose counts are their colons.
+// Swift: a call records how many arguments it passes, labelled or not, and
+// each trailing closure is one more (`xs.reduce(0) { ... }` passes two, and
+// `f(1) { } onFail: { }` three). A declaration records its parameters, which
+// the grammar writes straight into the declaration with no list node: a
+// default value (`b: Int = 2`) counts toward the most only, as a call may
+// leave it out, and a variadic parameter (`_ items: Any...`) opens the tail.
+// Labels are not read, so two overloads of one count (`write(_ closure:)` and
+// `write(_ value:)`) stay a choice the count does not make; the count is what
+// sets apart overloads of different lengths and chooses among the
+// Objective-C selectors a Swift name imports (resolve/infer/swiftobjc.go),
+// whose counts are their colons.
 func init() {
+	paramCountQueries["swift"] = `
+(function_declaration (simple_identifier) @name) @params
+(init_declaration "init" @name) @params
+(protocol_function_declaration (simple_identifier) @name) @params
+`
 	argCountQueries["swift"] = `
 (call_expression . (simple_identifier) @name (call_suffix) @args)
 (call_expression (navigation_expression (navigation_suffix (simple_identifier) @name .)) (call_suffix) @args)
@@ -362,5 +375,42 @@ func init() {
 	arityDialects["swift"] = arityDialect{
 		items:   map[string]bool{"value_argument": true, "lambda_literal": true, "annotated_lambda": true},
 		flatten: map[string]bool{"value_arguments": true},
+		// The label of a second or later trailing closure (`onFail:`).
+		skip:         map[string]bool{"simple_identifier": true},
+		customParams: swiftParamRange,
 	}
+}
+
+// swiftParamRange counts the parameters of a Swift function, initialiser or
+// protocol requirement as the fewest and most arguments a call passes.
+func swiftParamRange(n *ts.Node, lang *ts.Language, src []byte) (min, max int, ok bool) {
+	switch n.Type(lang) {
+	case "function_declaration", "init_declaration", "protocol_function_declaration":
+	default:
+		return 0, 0, false
+	}
+	unbounded := false
+	kids := n.Children()
+	for i, kid := range kids {
+		if kid == nil || kid.IsExtra() || !kid.IsNamed() || kid.Type(lang) != "parameter" {
+			continue
+		}
+		next := ""
+		if i+1 < len(kids) && kids[i+1] != nil && !kids[i+1].IsNamed() {
+			next = kids[i+1].Type(lang)
+		}
+		switch {
+		case next == "..." || strings.HasSuffix(strings.TrimSpace(kid.Text(src)), "..."):
+			unbounded = true
+		case next == "=":
+			max++
+		default:
+			min++
+			max++
+		}
+	}
+	if unbounded {
+		return min, model.ArityUnbounded, true
+	}
+	return min, max, true
 }
