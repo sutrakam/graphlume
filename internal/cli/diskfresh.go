@@ -60,12 +60,13 @@ type diskComparer struct {
 	verifiedAt time.Time // when snap was last confirmed: taken, or a stat found nothing
 	w          *fs.Walker
 	inflight   *diskWalk // a comparison still running, or finished and not yet taken
-	// distrust is set when the edit check began a write: snap is not
-	// believed again until a walk replaces it (seed or compare).
+	// distrust is set when a stat found a difference, or the edit check
+	// began a write: snap is not believed again until a walk replaces it
+	// (seed or compare).
 	distrust bool
-	// confirmed is set by the edit check's seed, just before the same call
-	// asks DiskState: that call need not stat again. Used once, and only
-	// within diskReuse.
+	// confirmed is set by the edit check's stat that found nothing, or its
+	// seed, just before the same call asks DiskState: that call need not
+	// stat again. Used once, and only within diskReuse.
 	confirmed bool
 }
 
@@ -259,6 +260,26 @@ func (c *diskComparer) adopt() {
 		c.verifiedAt = dw.began
 		c.distrust = false
 	}
+}
+
+// suspect reports whether the files on disk may differ from what the last
+// comparison saw, or the index was written since: the edit check's cue to
+// look now instead of waiting out its interval.
+func (c *diskComparer) suspect(ctx stdctx.Context) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.adopt()
+	if c.snap == nil || c.distrust {
+		return true
+	}
+	tok, _, err := diskIndexToken(ctx, c.reg)
+	if err != nil || tok != c.snap.token || probeChanged(c.snap.entries) {
+		c.distrust = true
+		return true
+	}
+	c.verifiedAt = c.now()
+	c.confirmed = true
+	return false
 }
 
 // writing tells the comparer the edit check is about to write the index:

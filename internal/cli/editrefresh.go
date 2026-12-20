@@ -63,9 +63,13 @@ type editRefresher struct {
 	dirty    atomic.Bool
 	interval time.Duration
 	// disk, when set, is the server's comparison of the files on disk with
-	// the index: each check hands it its walk (seed), so the answer to the
-	// call does not walk the tree again.
-	disk *diskComparer
+	// the index: a stat of what it last saw that finds a difference makes
+	// the next check run at once (so an edit made inside the interval is in
+	// the next answer), and each check hands it its walk (seed). busyUntil
+	// (Unix ns) is the back-off after another writer held the lock, which a
+	// difference does not cut short.
+	disk      *diskComparer
+	busyUntil atomic.Int64
 
 	disabled error // set once when checking cannot work for good
 
@@ -333,6 +337,9 @@ func (r *editRefresher) run(ctx stdctx.Context) devmcp.RefreshOutcome {
 	if r.gitMoved(ctx) {
 		r.dirty.Store(true)
 	}
+	if r.disk != nil && time.Now().UnixNano() >= r.busyUntil.Load() && r.disk.suspect(ctx) {
+		r.dirty.Store(true)
+	}
 	if r.lease != nil && !r.lease.IsLeader() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -406,6 +413,7 @@ func (r *editRefresher) checkNow(ctx stdctx.Context) devmcp.RefreshOutcome {
 			if r.interval < checkCeiling {
 				r.interval = min(max(r.interval, checkFloor)*2, checkCeiling)
 			}
+			r.busyUntil.Store(r.last.Add(r.interval).UnixNano())
 			return devmcp.RefreshOutcome{LastCheck: r.last, Busy: true}
 		}
 		return devmcp.RefreshOutcome{LastCheck: r.last, Err: err}
@@ -527,6 +535,7 @@ func (r *editRefresher) checkNow(ctx stdctx.Context) devmcp.RefreshOutcome {
 // seedDisk hands the check's walk to the server's comparison with the files
 // on disk, so the answer to this call does not walk the tree again.
 func (r *editRefresher) seedDisk(ctx stdctx.Context, changes []pipeline.FileChange, began time.Time, remaining []string) {
+	r.busyUntil.Store(0)
 	if r.disk != nil {
 		r.disk.seed(ctx, changes, began, remaining)
 	}

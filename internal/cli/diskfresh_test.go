@@ -148,6 +148,28 @@ func TestFreshnessNamesAnUncommittedEditUntilIndexed(t *testing.T) {
 	wantCurrent(t, "after index", text, f)
 }
 
+// D7: with the edit check on, an edit made inside its interval was not
+// checked and the answer said current. A stat of the files the last check saw
+// now finds it, so the check runs at once and the answer includes the edit.
+func TestFreshnessCatchesAnEditInsideTheCheckInterval(t *testing.T) {
+	root, inv := diskSession(t, true)
+	text, f := askFresh(t, inv)
+	wantCurrent(t, "first answer", text, f)
+
+	writeFiles(t, root, map[string]string{
+		"b.go": "package fresh\n\nfunc Other() string { return Helper(\"y\") }\n\nfunc Third() string { return Helper(\"z\") }\n",
+	})
+	// No wait: the check's interval (checkFloor) has not passed.
+	text, f = askFresh(t, inv)
+	wantCurrent(t, "right after the edit", text, f)
+	if strings.Join(f.Provenance.RefreshedFiles, ",") != "b.go" {
+		t.Errorf("refreshed_files = %v, want [b.go]\n%s", f.Provenance.RefreshedFiles, text)
+	}
+	if !strings.Contains(text, "Third") {
+		t.Errorf("the new caller is not in the answer:\n%s", text)
+	}
+}
+
 // Files GraphLume does not index (excluded, or of no language it reads)
 // never make the index stale, edited or added.
 func TestFreshnessIgnoresFilesGraphLumeDoesNotIndex(t *testing.T) {
