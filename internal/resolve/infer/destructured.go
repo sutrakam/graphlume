@@ -52,3 +52,43 @@ func (r *Resolver) callOfDestructuredMember(ref registry.Reference, produced pro
 	return candidate{entry: found, confidence: weaker(producer.confidence, model.ConfidenceMedium),
 		reason: ruleDestructuredMember + ", " + producer.entry.Name}, true
 }
+
+// ruleProducerMember is the reason an edge bound by memberOfProducerFile
+// carries.
+const ruleProducerMember = "the member of that name the file of the call that assigned the receiver declares"
+
+// producerMemberLanguages are the script languages memberOfProducerFile reads.
+var producerMemberLanguages = map[string]bool{
+	"javascript": true, "typescript": true, "tsx": true, "jsx": true, "vue": true, "svelte": true, "astro": true,
+}
+
+// memberOfProducerFile binds a call on a script value assigned once from a
+// call whose definition states no return type (`const userStore =
+// useUserStore(); userStore.updateUser(u)`, a Pinia store, a composable, a
+// factory) to the one function or method of the call's name declared in the
+// producer's own file: the store's action, the composable's inner function.
+// It is the destructured rule above for the value kept whole, and as sure:
+// medium at most, never more than the producer's own binding.
+func (c call) memberOfProducerFile() (decision, bool) {
+	if !producerMemberLanguages[c.spec.Name] || c.ref.ValueLine == 0 || c.produced == nil || c.typesNamed == nil {
+		return decision{}, false
+	}
+	producer, ok := c.produced[[2]int{c.ref.ValueLine, c.ref.ValueCol}]
+	if !ok || producer.entry.FilePath == "" || producer.entry.ReturnType != "" {
+		return decision{}, false
+	}
+	var found registry.SymbolIndexEntry
+	n := 0
+	for _, s := range c.typesNamed(c.ref.Name) {
+		if s.FilePath == producer.entry.FilePath && s.ID != producer.entry.ID &&
+			(s.Kind == string(model.KindFunction) || s.Kind == string(model.KindMethod)) {
+			found = s
+			n++
+		}
+	}
+	if n != 1 {
+		return decision{}, false
+	}
+	return bound(candidate{entry: found, confidence: weaker(producer.confidence, model.ConfidenceMedium),
+		reason: ruleProducerMember + ", " + producer.entry.Name}), true
+}

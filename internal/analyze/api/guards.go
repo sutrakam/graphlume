@@ -3,6 +3,7 @@ package api
 import (
 	"path"
 	"strings"
+	"unicode"
 
 	"github.com/sutrakam/graphlume/internal/relazy"
 )
@@ -1293,13 +1294,42 @@ var (
 	rsFromReq   = relazy.New(`impl(?:<[^>]*>)?\s+(?:[\w:]+::)?(FromRequest|FromRequestParts)(?:<[^>]*>)?\s+for\s+(\w+)`)
 	rsAppNew    = relazy.New(`\bApp\s*::\s*new\s*\(`)
 	rsRouterNew = relazy.New(`\bRouter\s*::\s*new\s*\(`)
+	rsRouterUse = relazy.New(`\baxum\b[\s\S]*\bRouter\b|\bRouter\b[\s\S]*\baxum\b`)
 )
+
+// axumLayers reads every `.layer(X)` and `.route_layer(X)` of a file that
+// uses axum's Router, by line. The call may start on any line of a chain, and
+// several may share one (`.layer(ServiceBuilder::new().layer(A).layer(B))`),
+// so the whole text is scanned rather than the first call of each line. A
+// ServiceBuilder argument is not itself a layer: it groups the layers chained
+// inside it, which the scan reads on their own.
+func axumLayers(t lineText) map[int][]GuardDecl {
+	if !rsRouterNew.MatchString(t.text) && !rsRouterUse.MatchString(t.text) {
+		return nil
+	}
+	out := map[int][]GuardDecl{}
+	for _, m := range rsLayer.FindAllStringIndex(t.text, -1) {
+		n := t.lineOf(m[0])
+		tr := strings.TrimSpace(t.lines[n-1])
+		if strings.HasPrefix(tr, "//") {
+			continue
+		}
+		args, _ := SplitCallArgs(t.text, m[1]-1)
+		for _, a := range args {
+			if strings.HasPrefix(strings.TrimSpace(a), "ServiceBuilder") {
+				continue
+			}
+			out[n] = append(out[n], GuardDecl{Name: rustTypeName(a), Qual: a, Written: oneLine(tr), Line: n, Scope: GuardGlobal, Var: "axum"})
+		}
+	}
+	return out
+}
 
 func rustGuards(text string) GuardFile {
 	t := newLineText(text)
 	var g GuardFile
 	app := false
-	router := false
+	layers := axumLayers(t)
 	for i, l := range t.lines {
 		n := i + 1
 		tr := strings.TrimSpace(l)
@@ -1309,21 +1339,13 @@ func rustGuards(text string) GuardFile {
 		if rsAppNew.MatchString(l) {
 			app = true
 		}
-		if rsRouterNew.MatchString(l) {
-			router = true
-		}
 		if m := rsWrap.FindStringIndex(l); m != nil && app {
 			args, _ := SplitCallArgs(t.text, t.offsets[i]+m[1]-1)
 			for _, a := range args {
 				g.Decls = append(g.Decls, GuardDecl{Name: rustTypeName(a), Qual: a, Written: oneLine(tr), Line: n, Scope: GuardGlobal, Var: "actix"})
 			}
 		}
-		if m := rsLayer.FindStringIndex(l); m != nil && router {
-			args, _ := SplitCallArgs(t.text, t.offsets[i]+m[1]-1)
-			for _, a := range args {
-				g.Decls = append(g.Decls, GuardDecl{Name: rustTypeName(a), Qual: a, Written: oneLine(tr), Line: n, Scope: GuardGlobal, Var: "axum"})
-			}
-		}
+		g.Decls = append(g.Decls, layers[n]...)
 		if m := rsFromReq.FindStringSubmatch(l); m != nil {
 			// An extractor: a handler that takes a T runs T::from_request first.
 			g.Decls = append(g.Decls, GuardDecl{Name: "from_request", Qual: m[2], Written: oneLine(tr), Line: n, Scope: GuardRoute,
@@ -1434,6 +1456,12 @@ func rustTypeName(a string) string {
 	last := segs[len(segs)-1]
 	if len(segs) > 1 && (last == "default" || last == "new" || strings.HasPrefix(last, "new_") || strings.HasPrefix(last, "with_")) {
 		return segs[len(segs)-2]
+	}
+	if len(segs) > 1 && last != "" && unicode.IsLower(rune(last[0])) {
+		// `CorsLayer::permissive()`: a constructor of the type before it.
+		if prev := segs[len(segs)-2]; prev != "" && unicode.IsUpper(rune(prev[0])) {
+			return prev
+		}
 	}
 	return last
 }

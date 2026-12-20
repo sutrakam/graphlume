@@ -70,3 +70,27 @@ func TestCallOfDestructuredMemberNeedsTheProducersFile(t *testing.T) {
 		t.Fatalf("updateUser(): outcome %+v, want unresolved", outs[2])
 	}
 }
+
+// `const userStore = useUserStore()` then `userStore.updateUser(u)`: the
+// value kept whole is called like the destructured member, so the call binds,
+// at medium, to the function of that name in the producer's file and not to
+// the namesake in another file.
+func TestCallOnValueBindsTheProducersMember(t *testing.T) {
+	for _, withMember := range []bool{true, false} {
+		idx, fr := destructuredFixture(withMember)
+		fr.Path = "src/views/Settings.vue"
+		fr.Refs[1] = registry.Reference{ID: 2, Name: "updateUser", Kind: "reference.call", ReceiverKind: model.ReceiverValue,
+			Receiver: "userStore", Line: 89, Col: 4, ValueLine: 77, ValueCol: 23}
+		es, _, st := resolveOne(t, destructuredResolver(idx), fr)
+		got := edgesByLine(es)[89]
+		if !withMember {
+			if got.dst == 2 || got.dst == 3 && got.confidence.AtLeast(model.ConfidenceHigh) {
+				t.Errorf("no member in the producer's file: got %+v", got)
+			}
+			continue
+		}
+		if got.dst != 2 || got.confidence != model.ConfidenceMedium || st.ProducerMember != 1 {
+			t.Errorf("userStore.updateUser(): got %+v (stats %d), want a medium edge to the store's updateUser (2)", got, st.ProducerMember)
+		}
+	}
+}

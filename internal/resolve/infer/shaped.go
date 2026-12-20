@@ -420,6 +420,10 @@ func (r *Resolver) resolveShaped(c call, stats *Stats) decision {
 		if d, ok := r.callReturned(c, stats); ok {
 			return d
 		}
+		if d, ok := c.memberOfProducerFile(); ok {
+			stats.ProducerMember++
+			return d
+		}
 		if c.producedByBuiltin() {
 			return externalCall
 		}
@@ -2150,7 +2154,28 @@ func (r *Resolver) callTyped(c call, stats *Stats) decision {
 	if d, ok := c.bindMember(t, ruleStatedType); ok {
 		return d
 	}
-	return r.inherit(c, t, false, unresolvedCall, stats)
+	return r.inherit(c, t, false, c.csharpExtensionFallback(t), stats)
+}
+
+// csharpExtensionFallback is what a C# call on a value of a type the
+// repository declares binds to when neither the type nor its ancestors
+// declare the member: the extension method declared on that type
+// (`todo.AsTodoItem()` with `AsTodoItem(this Todo todo)`). An instance member
+// wins over an extension in C#, so this is the ancestry pass's fallback, used
+// only once no ancestor answers. A type matched by its name alone, not by a
+// declaration the file reaches, gives no more than medium.
+func (c call) csharpExtensionFallback(t typeRef) decision {
+	if c.spec.Name != "c_sharp" {
+		return unresolvedCall
+	}
+	d, ok := c.csharpExtensionOn(t.name)
+	if !ok {
+		return unresolvedCall
+	}
+	if !t.strong && d.verdict == verdictBound {
+		d.best.confidence = weaker(d.best.confidence, model.ConfidenceMedium)
+	}
+	return d
 }
 
 // memberOfTypeIn binds the call to a member of the type `name` declared in a

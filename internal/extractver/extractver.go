@@ -428,10 +428,17 @@ const Shared = "15"
 // and placeholders are no longer configuration declarations and reads
 // (analyze/config/locale.go). A file read before keeps a configuration key
 // per entry until it is read again.
-var perLanguage = map[string]int{"gomod": 1, "go": 10, "java": 5, "python": 7, "typescript": 11, "c_sharp": 8, "tsx": 10,
-	"javascript": 9, "rust": 5, "cpp": 7, "cuda": 2, "hlsl": 2, "php": 4, "scala": 4, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
+//
+// typescript 12, tsx 11, javascript 10, vue 3, svelte 3, astro 3: a call on
+// a module-level const assigned once from a call (`const userStore =
+// useUserStore()`, then `userStore.updateUser(u)` in a handler) carries that
+// call, as a call on a function's local does (parse/shape.go); the resolver
+// binds it to the producer file's function of that name
+// (infer/destructured.go memberOfProducerFile).
+var perLanguage = map[string]int{"gomod": 1, "go": 10, "java": 5, "python": 7, "typescript": 12, "c_sharp": 8, "tsx": 11,
+	"javascript": 10, "rust": 5, "cpp": 7, "cuda": 2, "hlsl": 2, "php": 4, "scala": 4, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
 	"kotlin": 6, "c": 6, "lua": 3, "dart": 4, "elixir": 4, "haskell": 5, "objc": 8, "bash": 2, "zig": 1, "julia": 1, "swift": 3,
-	"vue": 2, "svelte": 2, "astro": 2, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "matlab": 1, "ocaml": 1,
+	"vue": 3, "svelte": 3, "astro": 3, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "matlab": 1, "ocaml": 1,
 	"powershell": 1, "perl": 2, "r": 1, "erlang": 1, "clojure": 1, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1, "markdown": 1,
 	"yaml": 1, "json": 1, "toml": 1, "properties": 1, "xml": 1}
 

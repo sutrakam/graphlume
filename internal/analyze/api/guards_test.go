@@ -428,6 +428,43 @@ impl FromRequest for AuthUser {
 	)
 }
 
+// realworld-axum-sqlx: the router comes from a function (`api_router()`),
+// not a `Router::new()` in this file, and its global layers are written in
+// a multi-line `ServiceBuilder::new().layer(...).layer(...)` chain. Each layer
+// is a global guard; the ServiceBuilder that groups them is not one, and a
+// `.layer(` in a file that uses no axum is not read.
+func TestRustAxumServiceBuilderLayers(t *testing.T) {
+	g := ReadGuards("src/http/mod.rs", []byte(`use axum::{AddExtensionLayer, Router};
+use tower::ServiceBuilder;
+
+pub async fn serve(config: Config, db: PgPool) -> anyhow::Result<()> {
+    let app = api_router().layer(
+        ServiceBuilder::new()
+            .layer(AddExtensionLayer::new(ApiContext {
+                config: Arc::new(config),
+                db,
+            }))
+            // Enables logging. Use RUST_LOG=tower_http=debug
+            .layer(TraceLayer::new_for_http()),
+    );
+    let other = Router::new().layer(ServiceBuilder::new().layer(CorsLayer::permissive()).layer(CompressionLayer::new()));
+}
+`))
+	wantDecls(t, g,
+		"global  AddExtensionLayer var=axum",
+		"global  TraceLayer var=axum",
+		"global  CorsLayer var=axum",
+		"global  CompressionLayer var=axum",
+	)
+	none := ReadGuards("src/client.rs", []byte(`fn client() {
+    let svc = ServiceBuilder::new()
+        .layer(TimeoutLayer::new(d))
+        .service(c);
+}
+`))
+	wantDecls(t, none)
+}
+
 func TestKtorAuthenticateBlocksAndInstalls(t *testing.T) {
 	g := ReadGuards("Routing.kt", []byte(`fun Application.configureRouting() {
     install(StatusPages) {

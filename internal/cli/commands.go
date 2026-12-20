@@ -894,6 +894,42 @@ func isDataOrMigrationFile(p string) bool {
 	return false
 }
 
+// codeLanguages are the language names the index gives source code: each is
+// counted under Code in status's scope breakdown. A source language missing
+// here fell through to "Config & Infra", so a C# library was reported as
+// configuration (the index names C# c_sharp, not csharp).
+var codeLanguages = map[string]bool{}
+
+func init() {
+	for _, l := range strings.Fields(`go python typescript tsx javascript java kotlin c cpp csharp c_sharp
+		rust ruby php swift scala dart zig elixir erlang haskell ocaml clojure julia lua luau perl r
+		objc fsharp groovy apex hack crystal d fortran pascal ada cobol gleam elm purescript rescript
+		racket scheme commonlisp elisp fennel janet nim odin hare v mojo solidity move cairo circom
+		gdscript haxe matlab prolog raku tcl powershell squirrel teal vb vala cuda glsl hlsl wgsl
+		verilog vhdl agda arduino brightscript forth wolfram coq smalltalk`) {
+		codeLanguages[l] = true
+	}
+}
+
+// scopeCategory files a language under one of status's scope buckets.
+func scopeCategory(lang string) string {
+	l := strings.ToLower(lang)
+	if codeLanguages[l] {
+		return "Code"
+	}
+	switch l {
+	case "vue", "svelte", "html", "css", "scss", "less", "astro", "jinja", "twig", "erb":
+		return "UI / Templates"
+	case "sql", "csv", "tsv", "dump", "prisma", "graphql":
+		return "DB & Migrations"
+	case "markdown", "text", "asciidoc", "rst", "latex", "tex", "org":
+		return "Docs & Text"
+	case "":
+		return "Other / Binary"
+	}
+	return "Config & Infra"
+}
+
 func buildScopeBreakdown(ctx context.Context, db *store.DB, runID int64, st *statusReport) []ScopeTypeAnalysis {
 	if st.Files == 0 {
 		return nil
@@ -948,26 +984,7 @@ func buildScopeBreakdown(ctx context.Context, db *store.DB, runID int64, st *sta
 		"Docs & Text":     {name: "Docs & Text"},
 	}
 
-	classify := func(lang string) string {
-		l := strings.ToLower(lang)
-		switch l {
-		case "go", "python", "typescript", "javascript", "java", "kotlin", "c", "cpp", "csharp", "rust", "ruby", "php", "swift", "scala", "dart", "zig", "elixir", "erlang", "haskell", "ocaml", "clojure", "julia", "lua", "perl", "r":
-			return "Code"
-		case "vue", "svelte", "html", "css", "scss", "less", "astro", "jinja", "twig", "erb":
-			return "UI / Templates"
-		case "sql", "csv", "tsv", "dump", "prisma", "graphql":
-			return "DB & Migrations"
-		case "markdown", "text", "asciidoc", "rst", "latex", "tex", "org":
-			return "Docs & Text"
-		case "yaml", "json", "toml", "dockerfile", "hcl", "terraform", "nginx", "bash", "shell", "zsh", "make", "gomod", "properties", "ini", "xml", "proto", "bazel", "cmake", "gradle", "kdl", "hyprlang", "env":
-			return "Config & Infra"
-		default:
-			if l == "" {
-				return "Other / Binary"
-			}
-			return "Config & Infra"
-		}
-	}
+	classify := scopeCategory
 
 	for lang, cnt := range langFiles {
 		cat := classify(lang)
