@@ -46,7 +46,7 @@ func (r *Resolver) cppNamespaceCall(c call, segs []string) (decision, bool) {
 	}
 	var group []registry.SymbolIndexEntry
 	for _, s := range c.cands {
-		if !isCallableKind(s.Kind) && !isConstructibleKind(s.Kind) {
+		if !isCallableKind(s.Kind) && !isConstructible(s) {
 			continue
 		}
 		if _, isLocal := localScope(s); isLocal {

@@ -354,7 +354,7 @@ func (r *Resolver) resolveShaped(c call, stats *Stats) decision {
 		// still cannot denote one.
 		kept := c.cands[:0:0]
 		for _, s := range c.cands {
-			if !isConstructibleKind(s.Kind) {
+			if !isConstructible(s) {
 				kept = append(kept, s)
 			}
 		}
@@ -1376,7 +1376,7 @@ func (c call) nestedType(qual string) (decision, bool) {
 	}
 	var nested []registry.SymbolIndexEntry
 	for _, s := range c.cands {
-		if isConstructibleKind(s.Kind) && s.FileID == c.fr.FileID && ownerQual(s) == qual {
+		if isConstructible(s) && s.FileID == c.fr.FileID && ownerQual(s) == qual {
 			nested = append(nested, s)
 		}
 	}
@@ -1906,7 +1906,7 @@ func (r *Resolver) cppOneFileByArity(c call, reach []registry.SymbolIndexEntry) 
 	}
 	var fns []registry.SymbolIndexEntry
 	for _, s := range reach {
-		if isCallableKind(s.Kind) || isConstructibleKind(s.Kind) {
+		if isCallableKind(s.Kind) || isConstructible(s) {
 			fns = append(fns, s)
 		}
 	}
@@ -2645,7 +2645,7 @@ func (r *Resolver) constructs(c call, t typeRef) (decision, bool) {
 		return bound(candidate{s, confidence, ruleConstructs + " (" + t.name + ")"}), true
 	}
 	for _, s := range c.symbols[t.name] {
-		if s.FileID == t.fileID && isConstructibleKind(s.Kind) && s.FQN == t.filePath+":"+t.qual {
+		if s.FileID == t.fileID && isConstructible(s) && s.FQN == t.filePath+":"+t.qual {
 			confidence := model.ConfidenceHigh
 			if !t.strong {
 				confidence = model.ConfidenceMedium
@@ -3234,7 +3234,7 @@ func genericTwin(c call, t typeRef) (registry.SymbolIndexEntry, bool) {
 	var match []registry.SymbolIndexEntry
 	generic, plain := false, false
 	for _, s := range c.symbols[t.name] {
-		if !isConstructibleKind(s.Kind) || path.Dir(s.FilePath) != dir || s.FQN != s.FilePath+":"+t.qual {
+		if !isConstructible(s) || path.Dir(s.FilePath) != dir || s.FQN != s.FilePath+":"+t.qual {
 			continue
 		}
 		if s.Generic {
