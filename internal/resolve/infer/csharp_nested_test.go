@@ -330,3 +330,41 @@ func TestCSharpExtensionCallOnTheReceiverPassesAllButThis(t *testing.T) {
 		t.Errorf("number.Ordinalize(gender, culture) bound as %+v, want the (this int, gender, culture) overload (4) at high", got)
 	}
 }
+
+// TestCSharpExtensionOnARepositoryType: `todo.AsTodoItem()` on a Todo the
+// repository declares, with `AsTodoItem(this Todo todo)` in a static class,
+// reaches the extension: Todo declares no member of the name. A type that
+// declares the member keeps it, as an instance member wins in C#.
+func TestCSharpExtensionOnARepositoryType(t *testing.T) {
+	ext := def(2, "method", "t/Todo.cs", "TodoMappingExtensions.AsTodoItem", 11)
+	ext.Static, ext.Extension, ext.ThisType = true, true, "Todo"
+	ext2 := def(6, "method", "t/Todo.cs", "TodoMappingExtensions.Describe", 11)
+	ext2.Static, ext2.Extension, ext2.ThisType = true, true, "Note"
+	idx := index(
+		def(1, "class", "t/Todo.cs", "TodoMappingExtensions", 11),
+		ext, ext2,
+		def(3, "class", "t/Todo.cs", "Todo", 11),
+		def(4, "class", "t/Note.cs", "Note", 12),
+		def(5, "method", "t/Note.cs", "Note.Describe", 12),
+	)
+	r := New(idx, Options{})
+	edges, _, _ := resolveOne(t, r, registry.FileRefs{
+		FileID: 10, Path: "t/TodoApi.cs", Language: "c_sharp",
+		Symbols: within(99, "t/TodoApi.cs", "TodoApi.MapTodos"),
+		Refs: []registry.Reference{
+			callRef(1, "AsTodoItem", model.ReceiverType, "Todo", 5),
+			callRef(2, "Describe", model.ReceiverType, "Note", 6),
+			callRef(3, "AsTodoItem", model.ReceiverType, "Note", 7),
+		},
+	})
+	got := edgesByLine(edges)
+	if got[5].dst != 2 || got[5].confidence != model.ConfidenceHigh {
+		t.Errorf("todo.AsTodoItem() bound as %+v, want the extension (2) at high", got[5])
+	}
+	if got[6].dst != 5 {
+		t.Errorf("note.Describe() bound as %+v, want Note's own member (5)", got[6])
+	}
+	if b, ok := got[7]; ok {
+		t.Errorf("note.AsTodoItem() bound as %+v; the extension is on Todo, not Note", b)
+	}
+}
