@@ -118,6 +118,11 @@ const (
 	// named by its title, with its status and date. DOCUMENTS edges lead
 	// from it to the code it names.
 	KindDecision EntityKind = "decision"
+	// KindLocale is a translation or locale file (config/locales/en.yml,
+	// public/locales/de/common.json): one per file, named by its path below
+	// the locale directory. Its keys are not nodes; the file's text is in
+	// the full-text index, so search finds each key by its words.
+	KindLocale EntityKind = "locale"
 )
 
 // EntityKinds lists every entity kind, in declaration order.
@@ -127,6 +132,7 @@ func EntityKinds() []EntityKind {
 		KindInterface, KindFunction, KindMethod, KindField, KindConstant, KindVariable,
 		KindTypeAlias, KindEndpoint, KindTable, KindColumn, KindEvent, KindTest,
 		KindConfiguration, KindDependency, KindCommit, KindHeading, KindOperation, KindDecision,
+		KindLocale,
 	}
 }
 

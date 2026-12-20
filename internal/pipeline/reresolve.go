@@ -461,7 +461,8 @@ func reresolveIncremental(
 				return nil, err
 			}
 			for _, s := range syms {
-				if s.Kind != registry.FileCallerKind && s.Kind != string(model.KindConfiguration) {
+				if s.Kind != registry.FileCallerKind && s.Kind != string(model.KindConfiguration) &&
+					s.Kind != string(model.KindLocale) {
 					names[s.Name] = struct{}{}
 				}
 			}
@@ -892,8 +893,9 @@ func changedNames(before, after registry.FileSnapshot) []registry.SymbolSignatur
 	return out
 }
 
-// referenceableNames is changedNames without the configuration keys. No
-// reference in code binds to one, so a changed key cannot rebind any file;
+// referenceableNames is changedNames without the configuration keys and
+// locale files. No reference in code binds to one, so a changed key or
+// translation file cannot rebind any file;
 // the code that reads it is linked by the configuration pass, which an edit
 // to a configuration file already triggers. Selecting by such a name matched
 // every source file that merely contained the word: adding .mcp.json with an
@@ -902,7 +904,7 @@ func changedNames(before, after registry.FileSnapshot) []registry.SymbolSignatur
 func referenceableNames(before, after registry.FileSnapshot) []registry.SymbolSignature {
 	var out []registry.SymbolSignature
 	for _, n := range changedNames(before, after) {
-		if n.Kind != string(model.KindConfiguration) {
+		if n.Kind != string(model.KindConfiguration) && n.Kind != string(model.KindLocale) {
 			out = append(out, n)
 		}
 	}
