@@ -1644,6 +1644,10 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 		return facts, nil
 	}
 	facts.File.Language = p.Language()
+	if allowance, over := overParseMemory(int64(len(src))); over {
+		offsets.Remap(markOverParseMemory(ctx, &facts, src, allowance, p))
+		return facts, nil
+	}
 
 	res, err := p.Parse(withContentSum(ctx, raw, sum), relPath, src)
 	if err != nil {

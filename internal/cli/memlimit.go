@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"runtime/debug"
 	"strconv"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/sutrakam/graphlume/internal/governor"
+	"github.com/sutrakam/graphlume/internal/pipeline"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // DefaultIndexMemoryLimit is the soft heap limit `graphlume index` runs
@@ -52,10 +55,16 @@ const memoryLimitEnv = "GRAPHLUME_MEMORY_LIMIT"
 type indexMemoryLimit struct {
 	previous int64
 	applied  bool
+	// limit is the explicit limit the run was given (the flag or
+	// GRAPHLUME_MEMORY_LIMIT), 0 when there is none.
+	limit int64
 	// deferred is true when only the default is in play, which waits to see
 	// how much source the run found; see DefaultMemoryLimitMaxSource.
 	deferred bool
 	log      *slog.Logger
+	// parseBound is true while pipeline.SetParseMemoryAllowance holds a
+	// bound this run set.
+	parseBound bool
 }
 
 // newIndexMemoryLimit resolves the limit for an index run and, when it is an
@@ -68,6 +77,12 @@ type indexMemoryLimit struct {
 func newIndexMemoryLimit(flag string, log *slog.Logger) (*indexMemoryLimit, error) {
 	m := &indexMemoryLimit{log: log}
 	if os.Getenv("GOMEMLIMIT") != "" {
+		// The runtime has applied it, as a limit of the Go heap: it is not
+		// changed, and one parse is held within it.
+		if goHeap := debug.SetMemoryLimit(-1); goHeap < math.MaxInt64 {
+			pipeline.SetParseMemoryAllowance(goHeap, goHeap)
+			m.parseBound = true
+		}
 		return m, nil
 	}
 	spec, source := flag, "--memory-limit"
@@ -85,8 +100,26 @@ func newIndexMemoryLimit(flag string, log *slog.Logger) (*indexMemoryLimit, erro
 	if err != nil {
 		return m, fmt.Errorf("%s: %w", source, err)
 	}
-	m.set(n)
+	if n > 0 {
+		m.limit = n
+		m.set(goHeapLimit(n))
+		pipeline.SetParseMemoryAllowance(n, goHeapLimit(n))
+		m.parseBound = true
+	}
 	return m, nil
+}
+
+// goHeapLimit is the Go heap's share of an explicit memory limit: the limit
+// less what SQLite holds outside the Go heap (store.SQLiteReserveBytes), and
+// at least half the limit.
+//
+// --memory-limit is a limit of the process. The runtime's soft limit counts
+// only the Go runtime's memory, so set to the whole of it the process went
+// past it by SQLite's page caches and buffers (CLI end-to-end IN-D3). The
+// default limit is not divided: it was measured as a Go heap limit
+// (DefaultIndexMemoryLimit).
+func goHeapLimit(limit int64) int64 {
+	return max(limit-store.SQLiteReserveBytes, limit/2)
 }
 
 // checkLimitWithinBudget refuses a limit larger than the machine-wide budget
@@ -113,7 +146,7 @@ func addMemoryFlags(cmd *cobra.Command, workers *int, memLimit *string) {
 	cmd.Flags().IntVar(workers, "workers", 0,
 		"parse concurrency (default: half the CPUs, 4 to 8, fewer when the memory limit is low; peak memory scales with this)")
 	cmd.Flags().StringVar(memLimit, "memory-limit", "",
-		"soft heap limit for this run, such as 1GiB, or off (default 768MiB; GOMEMLIMIT and GRAPHLUME_MEMORY_LIMIT also set it)")
+		"memory limit for this run, such as 1GiB, or off; a file too large to parse within it is line-scanned (default 768MiB of Go heap; GOMEMLIMIT and GRAPHLUME_MEMORY_LIMIT also set it)")
 }
 
 // forwardMemoryFlags passes the values given to a parent command on to the
@@ -148,17 +181,26 @@ func (m *indexMemoryLimit) Discovered(_ int, sourceBytes int64) {
 // SizingLimit is the limit the run's default worker count is sized for (see
 // pipeline.WorkersFor): DefaultIndexMemoryLimit while only the default is in
 // play, since it is applied once discovery ends and the workers are chosen
-// before that; otherwise 0, so the pipeline reads the limit in force (an
-// explicit one, GOMEMLIMIT, or none for "off").
+// before that; an explicit limit itself; otherwise 0, so the pipeline reads
+// the limit in force (GOMEMLIMIT, or none for "off").
 func (m *indexMemoryLimit) SizingLimit() int64 {
 	if m != nil && m.deferred {
 		return DefaultIndexMemoryLimit
+	}
+	if m != nil && m.limit > 0 {
+		// The whole limit, as before the Go heap's share was taken from it:
+		// WorkerMemoryBase counts the graph being written, SQLite's included.
+		return m.limit
 	}
 	return 0
 }
 
 // Restore puts the previous limit back.
 func (m *indexMemoryLimit) Restore() {
+	if m != nil && m.parseBound {
+		pipeline.SetParseMemoryAllowance(0, 0)
+		m.parseBound = false
+	}
 	if m != nil && m.applied {
 		debug.SetMemoryLimit(m.previous)
 		m.applied = false

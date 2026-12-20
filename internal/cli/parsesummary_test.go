@@ -318,6 +318,22 @@ func TestTooLargeDataFilesAreNotAdvisedIn(t *testing.T) {
 	}
 }
 
+// A file kept from a whole parse by --memory-limit is not over the size limit,
+// and raising index.max_file_bytes would not parse it (CLI end-to-end IN-D3):
+// the row names the memory limit and says to raise it.
+func TestTooLargeNamesTheMemoryLimit(t *testing.T) {
+	parallelTest(t)
+	memory := []registry.FileNote{{Path: "gen/big.go", SizeBytes: 8 << 20,
+		Detail: "oversized: 8388608 bytes, about 1200 MiB to parse, over the 80 MiB one parse may take under the 256 MiB memory limit (--memory-limit; the result can differ between runs): ..."}}
+	if got := tooLargeLimit(memory) + " " + tooLargeAdvice(memory); !strings.Contains(got, "memory limit") || strings.Contains(got, "max_file_bytes") {
+		t.Errorf("memory-limited: %q", got)
+	}
+	mixed := append(memory, registry.FileNote{Path: "gen/huge.go", SizeBytes: 9 << 20, Detail: "oversized: over the 8388608 byte limit (index.max_file_bytes)"})
+	if got := tooLargeLimit(mixed) + " " + tooLargeAdvice(mixed); !strings.Contains(got, "size limit") || !strings.Contains(got, "max_file_bytes") {
+		t.Errorf("mixed: %q, want the size limit row", got)
+	}
+}
+
 // TestParseSummaryNamesTooSlowFiles: a file refresh skipped as too slow to
 // parse is counted on the Incomplete row and listed with the reason the
 // registry gives, which says how to retry.
