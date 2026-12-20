@@ -1,4 +1,4 @@
-8ae6bddb15fc78535024a6642289f8deda76912c2004f9f0a14ab0ffab78c8e1
+1c679255af30f7baadde4cf217921958acb729f8235ec1db4004e57d7edd7931
 shared 15
 apex 2
 astro 2
@@ -26,6 +26,7 @@ hlsl 2
 java 5
 javascript 9
 jq 1
+json 1
 julia 1
 kotlin 6
 lua 3
@@ -37,6 +38,7 @@ ocaml 1
 perl 2
 php 4
 powershell 1
+properties 1
 python 7
 r 1
 ruby 4
@@ -44,7 +46,10 @@ rust 5
 scala 4
 svelte 2
 swift 3
+toml 1
 tsx 10
 typescript 11
 vue 2
+xml 1
+yaml 1
 zig 1

@@ -361,8 +361,17 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 	// another key from the file that declares this one.
 	// A Python settings module declares in code: its upper-case constants are
 	// what `settings.NAME` and Flask's `app.config["NAME"]` read.
-	decls := cfg.Declarations(path, src)
-	decls = append(decls, cfg.CodeDeclarations(path, src)...)
+	//
+	// A translation or locale file is neither: it is one node, and no key or
+	// placeholder in it is configuration (see config/locale.go).
+	locale := cfg.IsLocaleFile(path)
+	var decls []cfg.Key
+	if locale {
+		res.Symbols = append(res.Symbols, localeSymbol(path, src, len(res.Symbols)))
+	} else {
+		decls = cfg.Declarations(path, src)
+		decls = append(decls, cfg.CodeDeclarations(path, src)...)
+	}
 	for _, key := range decls {
 		res.Symbols = append(res.Symbols, model.Symbol{
 			ID:   placeholderID(len(res.Symbols)),
@@ -379,7 +388,7 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 		})
 	}
 	for _, use := range cfg.Usages(path, src) {
-		if testCode {
+		if testCode || locale {
 			break
 		}
 		mechanism := use.Mechanism
@@ -498,6 +507,40 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 // called `server` cannot collide with a class of the same name.
 func ConfigFQN(name string) string     { return "config:" + name }
 func DependencyFQN(name string) string { return "dep:" + name }
+
+// LocaleFQN names a translation or locale file's node. One per file.
+func LocaleFQN(path string) string { return "locale:" + path }
+
+// localeSymbol is the one node a translation or locale file becomes, in
+// place of a configuration key per entry: named by its path below the locale
+// directory, spanning the file, its signature the language tag and how many
+// keys it holds. The keys themselves are counted, never kept.
+func localeSymbol(path string, src []byte, ordinal int) model.Symbol {
+	name, tag, _ := cfg.LocaleOf(path)
+	sig := "locale file"
+	if tag != "" {
+		sig += " (" + tag + ")"
+	}
+	if n := len(cfg.Declarations(path, src)); n > 0 {
+		sig += ": " + strconv.Itoa(n) + " keys"
+	}
+	lines := strings.Count(strings.TrimRight(string(src), "\n"), "\n") + 1
+	return model.Symbol{
+		ID:   placeholderID(ordinal),
+		Kind: model.KindLocale,
+		Name: name,
+		FQN:  LocaleFQN(path),
+		Range: model.Range{
+			Start: model.Position{Line: 1},
+			End:   model.Position{Line: lines},
+		},
+		Signature:  sig,
+		Doc:        "Its keys are not symbols; search finds each key by its words.",
+		Exported:   true,
+		Confidence: model.ConfidenceHigh,
+		Source:     model.SourceSourceCode,
+	}
+}
 
 // EventFQN produces a namespaced FQN for an event bus topic.
 func EventFQN(broker events.Broker, topic string) string {
@@ -669,7 +712,7 @@ func dedupeSymbols(in []model.Symbol) []model.Symbol {
 // Analysis here needs TEXT, not a syntax tree. So the pipeline asks this before
 // giving up, and reads the file when the answer is yes.
 func Wants(path string) bool {
-	return cfg.IsConfigFile(path) || deps.IsManifest(path) || isRDescription(path) || doclink.IsDocFile(path) ||
+	return cfg.IsConfigFile(path) || cfg.IsLocaleFile(path) || deps.IsManifest(path) || isRDescription(path) || doclink.IsDocFile(path) ||
 		openapi.IsSpecFile(path) || adr.IsADRPath(path) || db.IsMyBatisMapperPath(path) ||
 		api.IsPlayRoutesFile(path) || dbtSeedName(path) != ""
 }

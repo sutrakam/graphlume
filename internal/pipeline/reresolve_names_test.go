@@ -33,3 +33,16 @@ func TestDefinitionsStillSelectFilesToResolve(t *testing.T) {
 		t.Errorf("got %v, want only Open", got)
 	}
 }
+
+// TestLocaleFilesSelectNoFilesToResolve: no reference binds to a
+// translation file's node, so adding one must not select the files that
+// mention its name (en.yml).
+func TestLocaleFilesSelectNoFilesToResolve(t *testing.T) {
+	before := registry.FileSnapshot{Language: "yaml"}
+	after := registry.FileSnapshot{Language: "yaml", Symbols: []registry.SymbolSignature{
+		{Name: "en.yml", Kind: string(model.KindLocale)},
+	}}
+	if got := referenceableNames(before, after); len(got) != 0 {
+		t.Errorf("a locale file selected names: %v", got)
+	}
+}
