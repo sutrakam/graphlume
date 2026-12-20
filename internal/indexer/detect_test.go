@@ -38,7 +38,7 @@ func TestDetectSingleLanguage(t *testing.T) {
 		},
 		{
 			name:  "python",
-			files: map[string]string{"pyproject.toml": "", "requirements.txt": ""},
+			files: map[string]string{"pyproject.toml": "", "requirements.txt": "", "app.py": ""},
 			want:  []string{"python:."},
 		},
 		{
@@ -160,6 +160,7 @@ func TestDetectMonorepo(t *testing.T) {
 		"tools/mixed/package.json":   "{}",
 		"tools/mixed/index.js":       "",
 		"tools/mixed/pyproject.toml": "",
+		"tools/mixed/run.py":         "",
 		// Must not be detected: build output and dependencies.
 		"node_modules/left-pad/package.json": "{}",
 		"services/api/target/pom.xml":        "<project/>",
@@ -361,5 +362,29 @@ func TestESMExtensionsDetected(t *testing.T) {
 				t.Fatalf("got %v, want %v", dirs, want)
 			}
 		})
+	}
+}
+
+// A Python marker with no Python source beneath it is not a project:
+// scip-python run there indexes nothing, and the plan must not call it ready.
+// A notebook or a stub counts as Python source.
+func TestPythonMarkerWithoutSourcesIsNotAProject(t *testing.T) {
+	root := writeRepo(t, map[string]string{
+		"docs/requirements.txt":   "sphinx\n",
+		"docs/index.rst":          "",
+		"app/pyproject.toml":      "",
+		"app/src/app/__init__.py": "",
+		"nb/requirements.txt":     "",
+		"nb/analysis.ipynb":       "{}",
+		"stubs/setup.cfg":         "",
+		"stubs/pkg/__init__.pyi":  "",
+	})
+	got, err := Detect(context.Background(), root)
+	if err != nil {
+		t.Fatalf("Detect: %v", err)
+	}
+	want := []string{"python:app", "python:nb", "python:stubs"}
+	if !reflect.DeepEqual(projectDirs(got), want) {
+		t.Fatalf("got %v, want %v", projectDirs(got), want)
 	}
 }

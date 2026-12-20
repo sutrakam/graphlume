@@ -30,6 +30,7 @@ func polyglotRepo(t *testing.T) string {
 		"web/tsconfig.json":        "{}",
 		"services/api/pom.xml":     "<project/>",
 		"tools/gen/pyproject.toml": "",
+		"tools/gen/gen.py":         "",
 	})
 }
 

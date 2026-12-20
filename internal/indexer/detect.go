@@ -201,6 +201,9 @@ func detectFolding(ctx context.Context, repoRoot string, excluded func(rel strin
 	}
 	sources := map[Language]int{}
 	var csSourceDirs []string
+	// pySourceDirs are the directories holding Python source scip-python
+	// reads: modules, stubs, and notebooks (mirrored to .py before it runs).
+	var pySourceDirs []string
 
 	// Keyed by directory, then language, so several markers for one language
 	// collapse into one project carrying all of them as evidence.
@@ -254,6 +257,9 @@ func detectFolding(ctx context.Context, repoRoot string, excluded func(rel strin
 
 		if d.Type()&fs.ModeSymlink == 0 && tsSourceExt[path.Ext(rel)] {
 			jsSourceDirs = append(jsSourceDirs, path.Dir(rel))
+		}
+		if d.Type()&fs.ModeSymlink == 0 && pySourceExt[strings.ToLower(path.Ext(rel))] {
+			pySourceDirs = append(pySourceDirs, path.Dir(rel))
 		}
 		if l, ok := sourceLanguages[strings.ToLower(path.Ext(rel))]; ok && d.Type()&fs.ModeSymlink == 0 {
 			sources[l]++
@@ -310,6 +316,14 @@ func detectFolding(ctx context.Context, repoRoot string, excluded func(rel strin
 						continue
 					}
 				}
+			}
+
+			// A Python marker (a docs/requirements.txt, a tooling pyproject.toml)
+			// with no Python source beneath it is not a project: scip-python
+			// indexes nothing there, and planning it reported a run that could
+			// produce no edge as ready.
+			if lang == LangPython && !hasSourceUnder(dir, pySourceDirs) {
+				continue
 			}
 
 			// A Visual Studio solution names projects in any language: a C++
@@ -410,6 +424,10 @@ var tsSourceExt = map[string]bool{
 	".ts": true, ".tsx": true, ".js": true, ".jsx": true, ".vue": true,
 	".mjs": true, ".cjs": true, ".mts": true, ".cts": true,
 }
+
+// pySourceExt are the extensions that make a directory hold Python source
+// for scip-python: modules, stubs and notebooks.
+var pySourceExt = map[string]bool{".py": true, ".pyi": true, ".ipynb": true}
 
 // hasSourceUnder reports whether any recorded source directory is dir or lies
 // beneath it. "." is the repository root and contains everything.
