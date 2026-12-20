@@ -125,7 +125,7 @@ const enum Flag { On = 1 }
   fun m() {}
 }
 `,
-			want: []string{"class Level 1", "constant LOW 2", "constant HIGH 2", "function m 3"},
+			want: []string{"class Level 1", "constant LOW 2", "constant HIGH 2", "method m 3"},
 		},
 		{
 			name: "php_enum_cases",

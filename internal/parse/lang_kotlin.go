@@ -32,15 +32,15 @@ import (
 // class declared with no body (`class A(val x: Int)`, `data class P(...)`) was
 // not indexed at all, and an `object` was indexed as a FUNCTION by the
 // catch-all kind, which made `Registry.lookup()` a call on a callable. It is
-// now a variable: a singleton value, which is neither called nor constructed,
-// so it competes with no class of the same name. (A module was tried and made
-// `extends A` ambiguous wherever a class has a companion of its name.)
+// now a class flagged singleton (memberkind.go), which the resolver neither
+// constructs nor takes for a supertype. A companion object is no symbol of its
+// own: its members are qualified under its class.
 func init() {
 	registerDefinitions("kotlin", `
 (call_expression . (simple_identifier) @name) @reference.call
 (call_expression (navigation_expression (navigation_suffix (simple_identifier) @name .))) @reference.call
 (class_declaration "class" (type_identifier) @name) @definition.class
-(object_declaration (type_identifier) @name) @definition.variable
+(object_declaration (type_identifier) @name) @definition.class
 (source_file (property_declaration (binding_pattern_kind) @_k (variable_declaration (simple_identifier) @name) (#eq? @_k "val")) @definition.constant)
 (source_file (property_declaration (binding_pattern_kind) @_k (variable_declaration (simple_identifier) @name) (#eq? @_k "var")) @definition.variable)
 (secondary_constructor "constructor" @name) @definition.constructor
@@ -48,7 +48,7 @@ func init() {
 	registerNameFix("kotlin", func(name string) string {
 		return strings.Trim(name, "`")
 	})
-	definitionRefiners["kotlin"] = dropAnonymousObjectMembers
+	definitionRefiners["kotlin"] = chainRefiners(dropAnonymousObjectMembers, kotlinObjects, memberMethods("kotlin"))
 }
 
 // Top-level properties, anonymous objects and backticked names.

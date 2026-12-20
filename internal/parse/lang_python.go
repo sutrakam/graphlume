@@ -26,6 +26,7 @@ import (
 // definition of its own, so a property getter and its `@x.setter` stay two.
 func init() {
 	registerStubFold("python", pythonOverloadStub)
+	definitionRefiners["python"] = memberMethods("python")
 }
 
 func pythonOverloadStub(name *ts.Node, lang *ts.Language, src []byte) bool {

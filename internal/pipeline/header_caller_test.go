@@ -147,7 +147,7 @@ func TestHeaderAndNestedCallsNameTheirCaller(t *testing.T) {
 		"app.py:class:Decorated -> app.py:function:deco @21:5 high",
 		"app.py:class:Decorated -> app.py:function:make_name @21:10 high",
 		"app.py:class:Decorated -> app.py:function:default_value @22:23 high",
-		"app.py:function:method -> app.py:function:make_name @23:15 high",
+		"app.py:method:method -> app.py:function:make_name @23:15 high",
 		// On a nested function: the function it is written in.
 		"app.py:function:outer -> app.py:function:deco @27:5 high",
 		"app.py:function:outer -> app.py:function:make_name @27:10 high",
@@ -193,7 +193,7 @@ func TestHeaderAndNestedCallsNameTheirCaller(t *testing.T) {
 	for _, edge := range []string{
 		"app.py:function:with_args -> app.py:function:default_value @16",
 		"app.py:function:with_args -> app.py:function:make_name @16",
-		"app.py:function:method -> app.py:function:default_value @22",
+		"app.py:method:method -> app.py:function:default_value @22",
 		"app.py:function:inner -> app.py:function:default_value @28",
 	} {
 		if strings.Contains(want, edge) {
