@@ -420,6 +420,10 @@ func (r *Resolver) resolveShaped(c call, stats *Stats) decision {
 		if d, ok := r.callReturned(c, stats); ok {
 			return d
 		}
+		if d, ok := c.memberOfProducerFile(); ok {
+			stats.ProducerMember++
+			return d
+		}
 		if c.producedByBuiltin() {
 			return externalCall
 		}

@@ -203,6 +203,11 @@ type Stats struct {
 	// declares (destructured.go).
 	DestructuredMember int64
 
+	// ProducerMember counts calls on a script value assigned from a call
+	// with no stated return type, bound to the function of that name its
+	// producer's file declares (destructured.go).
+	ProducerMember int64
+
 	ByConfidence map[model.Confidence]int64
 }
 

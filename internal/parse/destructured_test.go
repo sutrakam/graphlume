@@ -53,3 +53,24 @@ function login() {
 		"reference.call.destructured.indirect updateUser at 6 from 2:23",
 	})
 }
+
+// `const userStore = useUserStore()` at the top of a module (a Vue <script
+// setup>) is assigned once: a call on userStore in a handler carries the
+// producer's position. A module-level `let`, which any code may assign
+// again, does not.
+func TestModuleConstCallCarriesItsProducer(t *testing.T) {
+	src := `import { useUserStore } from 'src/store/user'
+const userStore = useUserStore()
+let other = useUserStore()
+async function onSubmit() {
+  await userStore.updateUser(null)
+  other.updateUser(null)
+}
+`
+	wantList(t, "calls", destructuredRows(parse(t, "src/pages/Settings.ts", src)), []string{
+		"reference.call updateUser at 5 from 2:18",
+		"reference.call updateUser at 6",
+		"reference.call useUserStore at 2",
+		"reference.call useUserStore at 3",
+	})
+}

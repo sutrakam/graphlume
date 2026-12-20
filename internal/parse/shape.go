@@ -153,6 +153,10 @@ type shBinding struct {
 	// from the result of the call from names (`const { save } = use()`):
 	// it holds the member save of what that call returns, not the result.
 	member bool
+
+	// once is true for a module-level const assigned from the call from: no
+	// other assignment can change what it holds. See declare.
+	once bool
 }
 
 type shScope struct {
@@ -1507,6 +1511,17 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 		// Only a local: a field may be assigned again by any method.
 		from = w.producerOf(value)
 	}
+	// once is true for a module-level `const x = f()` of a script: assigned
+	// once, so every call on x in the module is made on what f returned
+	// (`const userStore = useUserStore()` in a Vue <script setup>, then
+	// `userStore.updateUser(u)` in a handler). A `let` may be assigned again
+	// anywhere in the module and is left as it was.
+	once := false
+	if from == 0 && destructured == 0 && typ == "" && value != nil && !isField &&
+		returnedCallLanguages[w.language] && w.scopes[target].kind == shFile && w.isConstDeclarator(n) {
+		from = w.producerOf(value)
+		once = from != 0
+	}
 	member := false
 	if destructured > 0 {
 		// A destructured name holds a member of the call's result, never the
@@ -1526,9 +1541,9 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 		w.declared[name.at] = struct{}{}
 		if len(names) == 1 {
 			w.bindFrom(target, name.text, typ, from)
-			if member {
+			if member || once {
 				if b, ok := w.scopes[target].decls[name.text]; ok && b.from == from {
-					b.member = true
+					b.member, b.once = member, once
 					w.scopes[target].decls[name.text] = b
 				}
 			}
@@ -2169,7 +2184,7 @@ func (w *shWalker) typedShape(shape callShape, scope int, name string) callShape
 			// the resolver may know (returned.go). A field does not: another
 			// method may assign it.
 			sh := callShape{kind: model.ReceiverValue, receiver: shape.receiver}
-			if local && !b.member {
+			if (local || b.once) && !b.member {
 				sh.from = b.from
 			}
 			return sh
@@ -2791,6 +2806,20 @@ func (w *shWalker) kotlinStatedType(n *ts.Node) *ts.Node {
 		}
 	}
 	return nil
+}
+
+// isConstDeclarator reports whether a JavaScript or TypeScript declarator is
+// one of a `const` declaration.
+func (w *shWalker) isConstDeclarator(n *ts.Node) bool {
+	if n.Type(w.lang) != "variable_declarator" {
+		return false
+	}
+	p := n.Parent()
+	if p == nil || p.Type(w.lang) != "lexical_declaration" || p.ChildCount() == 0 {
+		return false
+	}
+	first := p.Child(0)
+	return first != nil && w.text(first) == "const"
 }
 
 // dartIsLocal reports whether a Dart declaration is inside a function body. Dart's
