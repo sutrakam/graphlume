@@ -19,7 +19,8 @@ import (
 type CompilerRestoreOutcome struct {
 	// Projects is how many cached indexes were read again.
 	Projects int
-	// Restored is the edges put back as exact (new or upgraded from heuristic).
+	// Restored is the edges put back from the cached index (new or upgraded
+	// from heuristic); the incremental pass then lowers them (LowerEdited).
 	Restored int
 	// Discarded is the cached indexes removed unread because their SHA-256
 	// is not the one their sidecar records.
@@ -55,6 +56,13 @@ type CompilerRestoreOutcome struct {
 // the refresh replaced). Everything about a document of a changed file except
 // its definitions is ignored, because its line numbers describe the file as it
 // was.
+//
+// WHAT IT CLAIMS. The cached index proved the call before the target's file
+// was edited, so the edge it puts back is the compiler's but not exact: the
+// pass that called it lowers every compiler edge into or out of a file it
+// changed (registry.LowerEdited) to high, with the reason, and the next
+// `resolve` proves it again or retracts it. The repair keeps the relationship
+// and its provenance; it does not claim a proof of the edited code.
 //
 // STALENESS is decided by content hash, never by time. The sidecar written
 // beside each index records the hash of every file the index was built from

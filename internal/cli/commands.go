@@ -379,6 +379,9 @@ func statusRun(cmd *cobra.Command, g *Global, render func(*cobra.Command, *Globa
 				st.Compiler = append(st.Compiler, l)
 			}
 		}
+		if st.EdgesAwaitingReproof, err = registry.New(db).ProofPending(ctx, runID); err != nil {
+			return err
+		}
 		langsWithFiles := make([]indexer.LanguageFiles, 0, len(langs))
 		for _, l := range langs {
 			langsWithFiles = append(langsWithFiles, indexer.LanguageFiles{Language: l.Language, Files: l.Files})
@@ -561,6 +564,11 @@ type statusReport struct {
 	// compiler read: Go through the built-in type check, the others through
 	// the compiler indexer `resolve` ran. Absent languages are heuristic only.
 	Compiler []registry.CheckedLanguage `json:"compiler_checked,omitempty"`
+	// EdgesAwaitingReproof counts compiler-proven edges lowered to high
+	// because code they join changed after the compiler ran (an edit no
+	// compiler has checked yet, or a Go package that does not parse). Each
+	// says why in its detail; `graphlume resolve` proves them again.
+	EdgesAwaitingReproof int64 `json:"edges_awaiting_reproof"`
 	// SuggestedIndexers are compiler indexers that are not installed for a
 	// language with many files here, each with the command to get it. Status
 	// installs nothing.
@@ -735,6 +743,10 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 				_, _ = fmt.Fprintf(w, "%s graph:\theuristic only (%d file(s), no compiler index on record)%s\n",
 					verdictLanguage(l.Language), l.Files, compilerHint(l.Language))
 			}
+		}
+		if n := st.EdgesAwaitingReproof; n > 0 {
+			_, _ = fmt.Fprintf(w, "Awaiting re-proof:\t%s\n", warnValue(cmd.OutOrStdout(), fmt.Sprintf(
+				"%d compiler-proven edge(s) lowered to high: code they join changed after the compiler ran; run 'graphlume resolve'", n)))
 		}
 		if !g.Quiet {
 			for _, s := range st.SuggestedIndexers {

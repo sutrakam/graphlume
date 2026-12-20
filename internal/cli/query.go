@@ -918,6 +918,7 @@ because "nothing found" and "nothing resolvable" are different facts.`,
 			}
 			_ = tw.Flush()
 			fmt.Fprintf(out, "\n%d %s(s).\n", len(edges), spec.noun)
+			reportProofPending(out, edges)
 			reportAmbiguity(out, all, name)
 			return nil
 		},
@@ -927,6 +928,28 @@ because "nothing found" and "nothing resolvable" are different facts.`,
 	cmd.Flags().StringVar(&minConfidence, "min-confidence", "",
 		"drop edges below this confidence (exact, high, medium, low)")
 	return cmd
+}
+
+// reportProofPending says which rows are high only because their compiler
+// proof predates an edit (registry.LowerEdited), and why: the table shows
+// "high (compiler)", which alone reads like a weaker proof rather than one
+// waiting to be re-proved.
+func reportProofPending(w io.Writer, edges []registry.EdgeHit) {
+	var order []string
+	count := map[string]int{}
+	for _, e := range edges {
+		reason, ok := registry.StaleReason(e.Detail)
+		if !ok {
+			continue
+		}
+		if count[reason] == 0 {
+			order = append(order, reason)
+		}
+		count[reason]++
+	}
+	for _, r := range order {
+		fmt.Fprintf(w, "%d of these are high, not exact, until re-proved: %s.\n", count[r], r)
+	}
 }
 
 // relationshipArgs are the arguments the agent tool takes for the same question.

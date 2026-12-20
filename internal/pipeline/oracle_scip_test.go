@@ -47,9 +47,10 @@ func scipFull(t *testing.T, tree map[string]string, docs []*scippb.Document) *ha
 }
 
 // TestOracleSCIPRestoreTier: after the target's file is edited, an incremental
-// index with the cached proof restored equals a full index with a fresh proof
-// everywhere except inside the edited file (correction C3), and the one edge
-// the restore exists for is exact in both.
+// index restores the cached proof of the call into it lowered to high, with the
+// reason (the proof predates the edit); once the indexer runs again, as
+// resolve runs it, the run equals a full index with a fresh proof everywhere
+// except inside the edited file (correction C3), and the edge is exact in both.
 func TestOracleSCIPRestoreTier(t *testing.T) {
 	inc, _ := restoreRepo(t)
 	edited := "// edited\npub fn target() {\n}\n"
@@ -59,6 +60,37 @@ func TestOracleSCIPRestoreTier(t *testing.T) {
 	}
 	after["src/other.rs"] = edited
 	inc.refreshTo(restoreFiles, after, true, nil)
+
+	if n := inc.exactFrom("caller"); n != 0 {
+		t.Fatalf("exact edges from caller after the edit: %d, want 0", n)
+	}
+	if n, d := inc.pendingFrom("caller"); n != 1 || d != restoredDetail {
+		t.Fatalf("lowered edges from caller after the edit: %d %q, want 1 %q", n, d, restoredDetail)
+	}
+
+	// resolve: the indexer reads the edited tree and proves the call again.
+	bins, scratch := t.TempDir(), t.TempDir()
+	fixture, logFile := filepath.Join(scratch, "rust.scip"), filepath.Join(scratch, "runs.log")
+	writeScip(t, fixture, "rust-analyzer", shiftedRestoreIndex()...)
+	standIn(t, bins, "rust-analyzer", rustAnalyzerBanner, " --output", fixture, logFile)
+	if err := os.WriteFile(filepath.Join(bins, "cargo"), []byte("#!/bin/sh\necho "+cargoBanner+"\n"), 0o755); err != nil { //nolint:gosec // G306: a test executable
+		t.Fatal(err)
+	}
+	onlyPath(t, bins)
+	probes := standInRunner{banners: map[string]string{"rust-analyzer": rustAnalyzerBanner, "cargo": cargoBanner}}
+	ctx := context.Background()
+	if out := RunCompilerIndexers(ctx, inc.reg, inc.runID, CompilerIndexOptions{Root: inc.root, Config: allowAll(), AllowRepoBuild: true, Runner: probes}); out.Err != nil || out.Imported() != 1 {
+		t.Fatalf("stand-in pass after the edit: imported %d, err %v", out.Imported(), out.Err)
+	}
+	if n, _ := inc.pendingFrom("caller"); n != 0 {
+		t.Fatalf("lowered edges from caller after the indexer ran again: %d, want 0", n)
+	}
+	if err := inc.reg.RefreshRunStats(ctx, inc.runID); err != nil {
+		t.Fatal(err)
+	}
+	if err := inc.reg.RefreshFileRollup(ctx, inc.runID); err != nil {
+		t.Fatal(err)
+	}
 
 	full := scipFull(t, after, shiftedRestoreIndex())
 	opts := registry.OracleOptions{

@@ -57,7 +57,7 @@ func TestCompilerEdgeQueriesUseTheCompilerIndex(t *testing.T) {
 		args []any
 	}{
 		"retract candidates":        {retractCandidatesSQL(false), retractArgs},
-		"scoped retract candidates": {retractCandidatesSQL(true), append(append([]any(nil), retractArgs...), carriedMark)},
+		"scoped retract candidates": {retractCandidatesSQL(true), append(append([]any(nil), retractArgs...), staleMark)},
 		"compiler sites":            {compilerSitesSQL, []any{runID}},
 		"scoped compiler sites":     {compilerSitesInSQL, []any{runID}},
 		"kept compiler edges":       {keptCompilerEdgesSQL, []any{runID, int64(1), "a.go", "[]", "[]"}},

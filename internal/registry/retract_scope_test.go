@@ -76,7 +76,7 @@ func TestRetractScopedReadsOnlyThoseFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := append([]any{runID}, detailArgs(detail)...)
-	args = append(args, carriedMark)
+	args = append(args, staleMark)
 
 	rows, err := tx.QueryContext(ctx, `EXPLAIN QUERY PLAN `+retractCandidatesSQL(true), args...)
 	if err != nil {

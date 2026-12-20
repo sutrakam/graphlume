@@ -21,9 +21,10 @@ type CarryOutcome struct {
 //
 // THE RULE. When a Go package stops parsing (typically a syntax error in the
 // middle of an edit) the type check skips it and so can neither prove nor
-// disprove a call into it or within it. GraphLume keeps the compiler's proof
-// from the last build that could parse the package, the tier it had and the
-// edge it joined, and says so in the edge's detail (registry.CarriedDetail). An
+// disprove a call into it or within it. GraphLume keeps the edge the
+// compiler's proof from the last build that could parse the package joined,
+// lowered to high, and says why in the edge's detail (registry.CarriedDetail):
+// exact would claim a proof of code no compiler has read. An
 // incremental pass keeps it by not retracting what it could not judge
 // (CheckGoTypes); a full index builds the new run from nothing, so it carries
 // the previous run's edges over here, between binding and publishing, while the
@@ -47,7 +48,9 @@ type CarryOutcome struct {
 func CarryGoProof(ctx context.Context, reg *registry.Registry, from, to int64, root string) CarryOutcome {
 	var out CarryOutcome
 	if _, _, n, err := reg.GoTypesCoverage(ctx, from, gotypes.Detail); err == nil && n == 0 {
-		return out // nothing was ever proved, so there is nothing to keep
+		if p, err := reg.ProofPending(ctx, from); err == nil && p == 0 {
+			return out // nothing was ever proved, so there is nothing to keep
+		}
 	}
 	files, err := reg.Files(ctx, to)
 	if err != nil {
@@ -185,6 +188,13 @@ func CarryGoProof(ctx context.Context, reg *registry.Registry, from, to int64, r
 		return out
 	}
 	if _, err := reg.UpgradeEdges(ctx, to, edges); err != nil {
+		out.Err = err
+		return out
+	}
+	// Written at exact so that each replaces the resolver's claim the way the
+	// type check's upgrade did in the previous run (prior kept), then lowered:
+	// what an incremental pass leaves for the same edge.
+	if _, err := reg.LowerMarked(ctx, to); err != nil {
 		out.Err = err
 		return out
 	}

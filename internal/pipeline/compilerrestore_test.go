@@ -2,6 +2,8 @@ package pipeline
 
 import (
 	"context"
+	"database/sql"
+	"github.com/sutrakam/graphlume/internal/registry"
 	"os"
 	"path/filepath"
 	"testing"
@@ -93,6 +95,26 @@ func (h *harness) exactFrom(src string) int {
 	return n
 }
 
+// pendingFrom counts the compiler edges from the named symbol that were
+// lowered because their proof predates an edit (registry.LowerEdited), and
+// returns the detail of one.
+func (h *harness) pendingFrom(src string) (int, string) {
+	h.t.Helper()
+	var n int
+	var detail sql.NullString
+	if err := h.db.QueryRowContext(context.Background(), `
+		SELECT count(*), min(e.detail) FROM edges_v e JOIN symbols s ON s.id = e.src_id
+		 WHERE e.index_run_id = ? AND s.name = ? AND e.confidence = 'high' AND e.source = 'compiler'
+		   AND instr(COALESCE(e.detail, ''), 'compiler proof predates the edit to ') > 0`, h.runID, src).Scan(&n, &detail); err != nil {
+		h.t.Fatal(err)
+	}
+	return n, detail.String
+}
+
+// restoredDetail is the detail of the edge the restore puts back into the
+// edited src/other.rs: the cached index proved it before the edit.
+var restoredDetail = registry.EditedDetail("scip: rust-analyzer 0.0.1", "src/other.rs")
+
 func (h *harness) edgeCount() int {
 	h.t.Helper()
 	var n int
@@ -156,11 +178,16 @@ func TestRefreshRunsTheRepair(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stats.Modified != 1 || stats.CompilerProofRestored != 1 {
-		t.Fatalf("stats = %+v, want one file modified and one edge restored", stats)
+	if stats.Modified != 1 || stats.CompilerProofRestored != 1 || stats.ProofLowered != 1 {
+		t.Fatalf("stats = %+v, want one file modified, one edge restored and lowered", stats)
 	}
-	if n := h.exactFrom("caller"); n != 1 {
-		t.Fatalf("%d exact edges from caller after Refresh, want 1", n)
+	// The cached index proved the call before src/other.rs was edited, so the
+	// edge is back, lowered to high with the reason, until a resolve.
+	if n := h.exactFrom("caller"); n != 0 {
+		t.Fatalf("%d exact edges from caller after Refresh, want 0: the proof predates the edit", n)
+	}
+	if n, d := h.pendingFrom("caller"); n != 1 || d != restoredDetail {
+		t.Fatalf("lowered edges from caller: %d %q, want 1 %q", n, d, restoredDetail)
 	}
 }
 
@@ -204,8 +231,9 @@ func TestRefreshDoesNotTrustAChangedFilesOwnDocument(t *testing.T) {
 	if _, err := Refresh(context.Background(), h.reg, h.runID, h.walker, RefreshOptions{RunningAs: harnessBuild, Root: h.root}); err != nil {
 		t.Fatalf("refresh: %v", err)
 	}
-	if n := h.exactFrom("caller"); n != 1 {
-		t.Errorf("%d exact edges from caller once its file is as indexed again, want 1", n)
+	// Both files changed in that pass; the reason names the caller's.
+	if n, d := h.pendingFrom("caller"); n != 1 || d != registry.EditedDetail("scip: rust-analyzer 0.0.1", "src/lib.rs") {
+		t.Errorf("lowered edges from caller once its file is as indexed again: %d %q, want 1, its proof predating the edits", n, d)
 	}
 }
 

@@ -335,7 +335,10 @@ type CheckedLanguage struct {
 	// Checked is the files a compiler read: the documents of an imported
 	// compiler index, or for Go the files the type check wrote an edge in.
 	Checked int64 `json:"checked_files"`
-	// ExactEdges is the compiler-proven edges whose evidence is in those files.
+	// ExactEdges is the compiler-proven edges whose evidence is in those files
+	// and that are stored at exact: an edge the compiler mapped onto a
+	// definition (high), or lowered because its proof predates an edit, is not
+	// counted.
 	ExactEdges int64 `json:"exact_edges"`
 	// Tool names the compiler indexer or checker, when there is one.
 	Tool string `json:"tool,omitempty"`
@@ -379,7 +382,7 @@ func (r *Registry) CompilerCoverage(ctx context.Context, runID int64, goDetail s
 		case "go":
 			l.Checked, l.ExactEdges, l.Tool = 0, 0, ""
 			if err := r.db.QueryRowContext(ctx, `
-				SELECT count(DISTINCT evidence_file), count(*) FROM edges_v
+				SELECT count(DISTINCT evidence_file), COALESCE(sum(confidence = 'exact'), 0) FROM edges_v
 				 WHERE index_run_id = ? AND source = 'compiler' AND `+detailIs("detail"),
 				append([]any{runID}, detailArgs(goDetail)...)...).Scan(&l.Checked, &l.ExactEdges); err != nil {
 				return nil, fmt.Errorf("registry: count type-checked edges: %w", err)
@@ -393,7 +396,7 @@ func (r *Registry) CompilerCoverage(ctx context.Context, runID int64, goDetail s
 			}
 			if err := r.db.QueryRowContext(ctx, `
 				SELECT count(*) FROM edges_v e
-				 WHERE e.index_run_id = ? AND e.source = 'compiler'
+				 WHERE e.index_run_id = ? AND e.source = 'compiler' AND e.confidence = 'exact'
 				   AND e.evidence_file IN (
 				       SELECT f.path FROM files f JOIN compiler_coverage c ON c.file_id = f.id
 				        WHERE f.index_run_id = ? AND f.language = ?)`,
