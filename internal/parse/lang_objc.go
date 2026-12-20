@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	ts "github.com/odvcencio/gotreesitter"
+
+	"github.com/sutrakam/graphlume/internal/relazy"
 )
 
 // Objective-C: the C declarations (functions, typedefs, file-level
@@ -264,4 +266,35 @@ func objcSelector(n *ts.Node, lang *ts.Language, src []byte) (string, bool) {
 		return "", false
 	}
 	return b.String(), true
+}
+
+// objcSwiftName matches the name an Objective-C declaration is imported into
+// Swift under: NS_SWIFT_NAME(add(_:count:)), CF_SWIFT_NAME(...) and
+// __attribute__((swift_name("add(_:count:)"))). Group 1 or 2 is the name.
+var objcSwiftName = relazy.New(`\b(?:NS|CF)_SWIFT_NAME\s*\(\s*([A-Za-z_][\w.]*\s*\([\w:\s]*\))\s*\)|\bswift_name\s*\(\s*"([A-Za-z_][\w.]*\([\w:]*\))"\s*\)`)
+
+// withObjCSwiftName makes a method's signature carry the Swift name its
+// declaration gives it, written NS_SWIFT_NAME(name(labels:)): the resolver
+// reads it from there to bind a Swift call of that name to the method
+// (resolve/infer/swiftobjc.go). The signature is the declaration's first
+// line, cut at a length, and a long declaration puts the macro on its last,
+// so the clause is added when the signature does not already show it.
+func withObjCSwiftName(sig string, src []byte, start, end uint32) string {
+	if int(end) > len(src) || start >= end {
+		return sig
+	}
+	m := objcSwiftName.FindSubmatch(src[start:end])
+	if m == nil {
+		return sig
+	}
+	name := string(m[1])
+	if name == "" {
+		name = string(m[2])
+	}
+	name = strings.Join(strings.Fields(name), "")
+	clause := "NS_SWIFT_NAME(" + name + ")"
+	if strings.Contains(strings.Join(strings.Fields(sig), ""), clause) {
+		return sig
+	}
+	return strings.TrimSpace(sig) + " " + clause
 }

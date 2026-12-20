@@ -2,12 +2,14 @@ package infer
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
@@ -30,10 +32,40 @@ import (
 // The rules of Swift's import are not all modelled: the first piece is taken
 // whole (`addItem:quantity:` is `addItem`), and a first piece that names its
 // first argument after `With` is also taken without it (`initWithName:age:` is
-// `init(name:age:)`, `fooWithBar:baz:` is `foo(bar:baz:)`). An NS_SWIFT_NAME
-// rename and the other prepositions Swift drops are not read. A binding made
-// through the mapping is never above medium: the labels that would tell two
-// selectors of one Swift name apart are not in the index.
+// `init(name:age:)`, `fooWithBar:baz:` is `foo(bar:baz:)`). A declaration
+// that renames the method for Swift (NS_SWIFT_NAME(add(_:count:)), also
+// CF_SWIFT_NAME and the swift_name attribute, which the parser writes into the
+// method's signature in the first form) replaces those names: Swift calls it
+// `add` and nothing else. The other prepositions Swift drops are not read. A
+// binding made through the mapping is never above medium: the labels that
+// would tell two selectors of one Swift name apart are not in the index.
+
+// SwiftRenamed is a candidate source that can list the Objective-C methods
+// renamed for Swift: their signatures by selector (registry.CandidateCache).
+type SwiftRenamed interface {
+	ObjCSwiftRenames(ctx context.Context) (map[string][]string, error)
+}
+
+// swiftRenameIn matches the rename the parser writes into a signature.
+var swiftRenameIn = relazy.New(`NS_SWIFT_NAME\(([A-Za-z_][\w.]*)\([\w:]*\)\)`)
+
+// swiftRenames is the Swift base names the signatures give a selector: the
+// last dotted part before the labels (`Cart.add(_:)` is `add`).
+func swiftRenames(sigs []string) []string {
+	var out []string
+	for _, sig := range sigs {
+		for _, m := range swiftRenameIn.FindAllStringSubmatch(sig, -1) {
+			base := m[1]
+			if i := strings.LastIndexByte(base, '.'); i >= 0 {
+				base = base[i+1:]
+			}
+			if base != "" && !slices.Contains(out, base) {
+				out = append(out, base)
+			}
+		}
+	}
+	return out
+}
 
 // swiftNamesOfSelector is the names Swift may call an Objective-C selector by:
 // none for a selector of no arguments, which both languages write alike.
@@ -70,10 +102,21 @@ func (r *Resolver) objcSelectorsBySwiftName(ctx context.Context) (map[string][]s
 	if err != nil {
 		return nil, err
 	}
+	var renamed map[string][]string
+	if rs, ok := r.candidates.(SwiftRenamed); ok {
+		if renamed, err = rs.ObjCSwiftRenames(ctx); err != nil {
+			return nil, err
+		}
+	}
 	out := map[string][]string{}
 	for _, names := range table {
 		for _, n := range names {
-			for _, swift := range swiftNamesOfSelector(n) {
+			swiftNames := swiftNamesOfSelector(n)
+			if to := swiftRenames(renamed[n]); len(to) > 0 {
+				// Swift sees the method under its new name only.
+				swiftNames = to
+			}
+			for _, swift := range swiftNames {
 				out[swift] = append(out[swift], n)
 			}
 		}

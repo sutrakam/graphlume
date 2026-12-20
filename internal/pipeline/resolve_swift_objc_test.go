@@ -89,3 +89,77 @@ func TestSwiftAndObjectiveCMeetAcrossSelectorNames(t *testing.T) {
 		t.Errorf("a heuristic binding is exact: %+v", e)
 	}
 }
+
+// An Objective-C method renamed for Swift (NS_SWIFT_NAME, CF_SWIFT_NAME or
+// the swift_name attribute) is called from Swift by the new name only: a
+// Swift call of the new name reaches the method, at medium at most, and the
+// name Swift would otherwise have imported reaches nothing. The rename may
+// sit on a later line of a long declaration.
+func TestSwiftCallsFollowNSSwiftNameRenames(t *testing.T) {
+	got := langEdges(t, map[string]string{
+		"Shop/Cart.h": `#import <Foundation/Foundation.h>
+@interface Cart : NSObject
+- (void)addItem:(NSString *)item
+       quantity:(int)q NS_SWIFT_NAME(add(_:count:));
+- (void)removeAll NS_SWIFT_NAME(clear());
+- (void)checkoutWithCard:(NSString *)card __attribute__((swift_name("pay(card:)")));
+@end
+`,
+		"Shop/Cart.m": `#import "Cart.h"
+@implementation Cart
+- (void)addItem:(NSString *)item quantity:(int)q {
+}
+- (void)removeAll {
+}
+- (void)checkoutWithCard:(NSString *)card {
+}
+@end
+`,
+		"Shop/Till.swift": `import Foundation
+
+class Till {
+    func run(cart: Cart) {
+        cart.add("apple", count: 2)
+        cart.clear()
+        cart.pay(card: "visa")
+    }
+
+    func old(cart: Cart) {
+        cart.addItem("apple", quantity: 2)
+        cart.checkout(card: "visa")
+    }
+}
+`,
+	})
+	type key struct{ src, dst string }
+	edges := map[key]langEdge{}
+	for _, e := range got {
+		if e.Kind == model.EdgeCalls {
+			dst := e.Dst
+			if strings.HasPrefix(dst, "Shop/Cart.h:") || strings.HasPrefix(dst, "Shop/Cart.m:") {
+				dst = "Cart:" + dst[len("Shop/Cart.h:"):]
+			}
+			edges[key{e.Src, dst}] = e
+		}
+	}
+	run := "Shop/Till.swift:Till.run"
+	for _, want := range []key{
+		{run, "Cart:Cart.addItem:quantity:"},
+		{run, "Cart:Cart.removeAll"},
+		{run, "Cart:Cart.checkoutWithCard:"},
+	} {
+		e, ok := edges[want]
+		if !ok {
+			t.Errorf("no call %s -> %s; calls: %v", want.src, want.dst, got)
+			continue
+		}
+		if e.Confidence != model.ConfidenceMedium && e.Confidence != model.ConfidenceLow {
+			t.Errorf("%s -> %s at %s, want medium at most: %+v", want.src, want.dst, e.Confidence, e)
+		}
+	}
+	for k, e := range edges {
+		if k.src == "Shop/Till.swift:Till.old" && strings.HasPrefix(k.dst, "Cart:") {
+			t.Errorf("a renamed method was reached by the name Swift no longer imports: %+v", e)
+		}
+	}
+}

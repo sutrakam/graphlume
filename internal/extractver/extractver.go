@@ -438,9 +438,14 @@ const Shared = "15"
 // parameter count (a default value makes a range, a variadic parameter an
 // open tail) and a call counts every trailing closure (parse/arity_langs.go),
 // so overloads of different lengths are told apart.
+//
+// objc 9: a method renamed for Swift (NS_SWIFT_NAME, CF_SWIFT_NAME, the
+// swift_name attribute) carries NS_SWIFT_NAME(name(labels:)) in its signature
+// (parse/lang_objc.go), which the resolver reads to bind a Swift call of the
+// new name (resolve/infer/swiftobjc.go).
 var perLanguage = map[string]int{"gomod": 1, "go": 10, "java": 5, "python": 7, "typescript": 11, "c_sharp": 8, "tsx": 10,
 	"javascript": 9, "rust": 5, "cpp": 7, "cuda": 2, "hlsl": 2, "php": 4, "scala": 4, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
-	"kotlin": 6, "c": 6, "lua": 3, "dart": 4, "elixir": 4, "haskell": 5, "objc": 8, "bash": 2, "zig": 1, "julia": 2, "swift": 4,
+	"kotlin": 6, "c": 6, "lua": 3, "dart": 4, "elixir": 4, "haskell": 5, "objc": 9, "bash": 2, "zig": 1, "julia": 2, "swift": 4,
 	"vue": 2, "svelte": 2, "astro": 2, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "matlab": 1, "ocaml": 1,
 	"powershell": 1, "perl": 2, "r": 1, "erlang": 1, "clojure": 1, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1, "markdown": 1,
 	"yaml": 1, "json": 1, "toml": 1, "properties": 1, "xml": 1}
