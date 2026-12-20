@@ -1,6 +1,8 @@
 package analyze
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -75,6 +77,39 @@ func TestOrdinaryConfigurationKeepsItsKeys(t *testing.T) {
 		}
 		if len(res.ConfigReads) != 1 || res.ConfigReads[0].Key != "DATABASE_URL" {
 			t.Errorf("%s: placeholder read = %+v, want DATABASE_URL", path, res.ConfigReads)
+		}
+	}
+}
+
+// TestGettextCatalogueIsOneSymbol: a .po or .pot catalogue is one locale
+// node wherever it sits, named below a locale directory when it is in one,
+// its entries counted without the header.
+func TestGettextCatalogueIsOneSymbol(t *testing.T) {
+	// The header, a message, a message on several lines, a plural, and an
+	// obsolete entry (#~), which is a comment.
+	po, err := os.ReadFile(filepath.Join("testdata", "gettext", "fr.po"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ path, name, sig string }{
+		{"locale/fr/LC_MESSAGES/django.po", "fr/LC_MESSAGES/django.po", "locale file (fr): 3 keys"},
+		{"po/fr.po", "po/fr.po", "locale file (fr): 3 keys"},
+		{"fr.po", "fr.po", "locale file (fr): 3 keys"},
+		{"po/messages.pot", "po/messages.pot", "locale file: 3 keys"},
+	} {
+		if !Wants(tc.path) {
+			t.Errorf("%s: a gettext catalogue is not read", tc.path)
+		}
+		res := File(tc.path, po, nil)
+		if len(res.Symbols) != 1 {
+			t.Fatalf("%s: got %d symbols, want the one locale node: %+v", tc.path, len(res.Symbols), res.Symbols)
+		}
+		s := res.Symbols[0]
+		if s.Kind != model.KindLocale || s.Name != tc.name || s.Signature != tc.sig {
+			t.Errorf("%s: node = %s %q %q, want locale %q %q", tc.path, s.Kind, s.Name, s.Signature, tc.name, tc.sig)
+		}
+		if len(res.ConfigReads) != 0 {
+			t.Errorf("%s: a catalogue read configuration: %+v", tc.path, res.ConfigReads)
 		}
 	}
 }

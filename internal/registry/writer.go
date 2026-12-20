@@ -148,7 +148,7 @@ func (w *Writer) AddFile(ctx context.Context, f *model.File) (int64, error) {
 	if err := w.ensureTx(ctx); err != nil {
 		return 0, err
 	}
-	f.ExtractorVersion = extractorVersionOf(f.Language)
+	f.ExtractorVersion = extractorVersionOf(f.Language, f.Path)
 	res, err := w.exec(ctx, w.st.file,
 		w.runID, f.Path, f.Language, f.ContentHash, f.SizeBytes, f.ModTimeUnix,
 		f.ParseStatus, nullString(f.ParseError), f.DetectedBy, f.ExtractorVersion)

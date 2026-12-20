@@ -521,7 +521,7 @@ func localeSymbol(path string, src []byte, ordinal int) model.Symbol {
 	if tag != "" {
 		sig += " (" + tag + ")"
 	}
-	if n := len(cfg.Declarations(path, src)); n > 0 {
+	if n := cfg.LocaleKeys(path, src); n > 0 {
 		sig += ": " + strconv.Itoa(n) + " keys"
 	}
 	lines := strings.Count(strings.TrimRight(string(src), "\n"), "\n") + 1

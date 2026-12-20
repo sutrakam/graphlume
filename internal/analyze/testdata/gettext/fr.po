@@ -1,0 +1,21 @@
+msgid ""
+msgstr ""
+"Language: fr\n"
+
+#: app.py:3
+msgid "Hello"
+msgstr "Bonjour"
+
+msgid ""
+"multi "
+"line"
+msgstr ""
+"multi ligne"
+
+msgid "one"
+msgid_plural "many"
+msgstr[0] "un"
+msgstr[1] "plusieurs"
+
+#~ msgid "obsolete"
+#~ msgstr "obsolète"

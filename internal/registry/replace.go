@@ -212,7 +212,7 @@ func (r *Registry) replaceFileTx(
 	if err != nil {
 		return err
 	}
-	file.ExtractorVersion = extractorVersionOf(file.Language)
+	file.ExtractorVersion = extractorVersionOf(file.Language, file.Path)
 	var rows replacedRows
 	done := false
 	if o.stableIdentity {

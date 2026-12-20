@@ -814,10 +814,12 @@ func requireSymbolTextRedactor(texts ...string) error {
 // run; it is not safe to change while writers are active.
 func SetSymbolTextRedactor(f SymbolTextRedactor) { symbolTextRedactor = f }
 
-// ExtractorVersioner names the extractor version that reads a language. The
-// registry is an adapter and may not import extractver (docs/development.md
-// §1), so the version is injected from the layer above; pipeline installs it.
-type ExtractorVersioner func(language string) string
+// ExtractorVersioner names the extractor version that reads a file of a
+// language at a path (a file of no language can still be read by its
+// format). The registry is an adapter and may not import extractver
+// (docs/development.md §1), so the version is injected from the layer above;
+// pipeline installs it.
+type ExtractorVersioner func(language, path string) string
 
 var extractorVersioner ExtractorVersioner
 
@@ -826,11 +828,11 @@ var extractorVersioner ExtractorVersioner
 // which the next incremental pass treats as stale and re-reads once.
 func SetExtractorVersioner(f ExtractorVersioner) { extractorVersioner = f }
 
-func extractorVersionOf(language string) string {
+func extractorVersionOf(language, path string) string {
 	if extractorVersioner == nil {
 		return ""
 	}
-	return extractorVersioner(language)
+	return extractorVersioner(language, path)
 }
 
 // redactSymbolText applies the injected redactor. Every write path refuses

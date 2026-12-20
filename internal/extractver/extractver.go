@@ -428,16 +428,59 @@ const Shared = "15"
 // and placeholders are no longer configuration declarations and reads
 // (analyze/config/locale.go). A file read before keeps a configuration key
 // per entry until it is read again.
+//
+// gettext 1: a gettext catalogue (.po, .pot) is read, though no grammar claims
+// it, and becomes one locale node (analyze/config/locale.go). It has no
+// language, so its version is recorded by its format (ForFile); a catalogue
+// an earlier build recorded with the version of a file of no language is read
+// once more.
 var perLanguage = map[string]int{"gomod": 1, "go": 10, "java": 5, "python": 7, "typescript": 11, "c_sharp": 8, "tsx": 10,
 	"javascript": 9, "rust": 5, "cpp": 7, "cuda": 2, "hlsl": 2, "php": 4, "scala": 4, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
 	"kotlin": 6, "c": 6, "lua": 3, "dart": 4, "elixir": 4, "haskell": 5, "objc": 8, "bash": 2, "zig": 1, "julia": 1, "swift": 3,
 	"vue": 2, "svelte": 2, "astro": 2, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "matlab": 1, "ocaml": 1,
 	"powershell": 1, "perl": 2, "r": 1, "erlang": 1, "clojure": 1, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1, "markdown": 1,
-	"yaml": 1, "json": 1, "toml": 1, "properties": 1, "xml": 1}
+	"yaml": 1, "json": 1, "toml": 1, "properties": 1, "xml": 1, "gettext": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {
 	return fmt.Sprintf("%s.%d", Shared, perLanguage[language])
+}
+
+// ForFile is the version recorded with a file: Of its language, or, for a
+// file of no language that is read by its format (a gettext catalogue), Of
+// that format.
+func ForFile(language, path string) string {
+	if language == "" {
+		if f := textFormat(path); f != "" {
+			return Of(f)
+		}
+	}
+	return Of(language)
+}
+
+// Stale reports whether a file recorded with version must be read again by
+// this build although its content is unchanged. A file of no language that
+// nothing reads by its format is never stale: what is recorded of it does
+// not depend on an extractor.
+func Stale(version, language, path string) bool {
+	if language == "" && textFormat(path) == "" {
+		return false
+	}
+	return version != ForFile(language, path)
+}
+
+// textFormat names the format of a file no grammar claims that is still read
+// and turned into rows by its extension, or "".
+func textFormat(path string) string {
+	i := strings.LastIndexAny(path, `./\`)
+	if i < 0 || path[i] != '.' {
+		return ""
+	}
+	switch strings.ToLower(path[i:]) {
+	case ".po", ".pot":
+		return "gettext"
+	}
+	return ""
 }
 
 // Describe lists the versions, one per line, for the guard test's golden.
