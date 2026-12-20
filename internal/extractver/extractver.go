@@ -428,9 +428,14 @@ const Shared = "15"
 // and placeholders are no longer configuration declarations and reads
 // (analyze/config/locale.go). A file read before keeps a configuration key
 // per entry until it is read again.
+//
+// julia 2: a method records its positional parameter count (a default makes a
+// range, a splat an open tail, keyword parameters are not counted) and a call
+// its positional argument count (parse/arity_julia.go), so a call reaches the
+// method of its count.
 var perLanguage = map[string]int{"gomod": 1, "go": 10, "java": 5, "python": 7, "typescript": 11, "c_sharp": 8, "tsx": 10,
 	"javascript": 9, "rust": 5, "cpp": 7, "cuda": 2, "hlsl": 2, "php": 4, "scala": 4, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
-	"kotlin": 6, "c": 6, "lua": 3, "dart": 4, "elixir": 4, "haskell": 5, "objc": 8, "bash": 2, "zig": 1, "julia": 1, "swift": 3,
+	"kotlin": 6, "c": 6, "lua": 3, "dart": 4, "elixir": 4, "haskell": 5, "objc": 8, "bash": 2, "zig": 1, "julia": 2, "swift": 3,
 	"vue": 2, "svelte": 2, "astro": 2, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "matlab": 1, "ocaml": 1,
 	"powershell": 1, "perl": 2, "r": 1, "erlang": 1, "clojure": 1, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1, "markdown": 1,
 	"yaml": 1, "json": 1, "toml": 1, "properties": 1, "xml": 1}
