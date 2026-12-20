@@ -113,7 +113,7 @@ func (r *Registry) LowerEdited(ctx context.Context, runID int64, paths []string,
 // exact. A writer that lands an edge with that note through UpgradeEdges
 // (which writes the tier it is given and only raises) calls it after.
 func (r *Registry) LowerMarked(ctx context.Context, runID int64) (int, error) {
-	res, err := r.db.ExecContext(ctx, `
+	res, err := r.db.ExecWrite(ctx, `
 		UPDATE edges SET confidence = 'high'
 		 WHERE index_run_id = ? AND source_id = 1 AND confidence = 'exact'
 		   AND instr(COALESCE(detail, ''), ?) > 0`, runID, staleMark)
