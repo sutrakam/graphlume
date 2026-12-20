@@ -204,6 +204,10 @@ func detectFolding(ctx context.Context, repoRoot string, excluded func(rel strin
 	// pySourceDirs are the directories holding Python source scip-python
 	// reads: modules, stubs, and notebooks (mirrored to .py before it runs).
 	var pySourceDirs []string
+	// cppSourceDirs hold C or C++ source, and makeDirs a Makefile: a C tree
+	// built by plain make has no other marker (see makeBuiltCPP).
+	var cppSourceDirs []string
+	makeDirs := map[string]string{} // directory -> its Makefile's name
 
 	// Keyed by directory, then language, so several markers for one language
 	// collapse into one project carrying all of them as evidence.
@@ -263,12 +267,18 @@ func detectFolding(ctx context.Context, repoRoot string, excluded func(rel strin
 		}
 		if l, ok := sourceLanguages[strings.ToLower(path.Ext(rel))]; ok && d.Type()&fs.ModeSymlink == 0 {
 			sources[l]++
-			if l == LangCSharp {
+			switch l {
+			case LangCSharp:
 				csSourceDirs = append(csSourceDirs, path.Dir(rel))
+			case LangCPP:
+				cppSourceDirs = append(cppSourceDirs, path.Dir(rel))
 			}
 		}
 
 		base := path.Base(rel)
+		if makefileNames[base] && d.Type()&fs.ModeSymlink == 0 {
+			makeDirs[path.Dir(rel)] = base
+		}
 		lang, ok := markerLanguages[base]
 		if !ok {
 			if strings.HasSuffix(base, ".csproj") || strings.HasSuffix(base, ".sln") || strings.HasSuffix(base, ".slnx") {
@@ -297,6 +307,8 @@ func detectFolding(ctx context.Context, repoRoot string, excluded func(rel strin
 	if walkErr != nil {
 		return nil, nil, fmt.Errorf("indexer: walk %s: %w", repoRoot, walkErr)
 	}
+
+	makeBuiltCPP(found, makeDirs, cppSourceDirs)
 
 	var projects []Project
 	for dir, byLang := range found {
@@ -385,6 +397,71 @@ func detectFolding(ctx context.Context, repoRoot string, excluded func(rel strin
 		return projects[i].Language < projects[j].Language
 	})
 	return projects, sources, nil
+}
+
+// makefileNames are the files GNU and BSD make read by default.
+var makefileNames = map[string]bool{"Makefile": true, "makefile": true, "GNUmakefile": true}
+
+// makeBuiltCPP adds a C/C++ project for each Makefile with C or C++ source
+// beneath it that no CMake, Meson or compilation-database project claims.
+// A C tree built by plain make (redis's src/) has no other marker, so it was
+// not planned at all, while a CMake library beside it was. A Makefile with no
+// C source beneath it (a Go or docs task runner) is not a C project, and one
+// whose sources all lie in CMake trees is a wrapper around them. The Makefile
+// is a marker by name only, never opened: what make would run is repository
+// code, and the plan reports the project blocked until a compile_commands.json
+// exists (projectBlock), which only a build the user consents to can produce.
+func makeBuiltCPP(found map[string]map[Language][]string, makeDirs map[string]string, cppSourceDirs []string) {
+	dirs := make([]string, 0, len(makeDirs))
+	for d := range makeDirs {
+		dirs = append(dirs, d)
+	}
+	sort.Strings(dirs)
+	for _, dir := range dirs {
+		if len(found[dir][LangCPP]) > 0 {
+			continue
+		}
+		unclaimed := false
+		for _, s := range cppSourceDirs {
+			if dir != "." && s != dir && !strings.HasPrefix(s, dir+"/") {
+				continue
+			}
+			claimed := false
+			for other, byLang := range found {
+				if other == dir || len(byLang[LangCPP]) == 0 || makefileOnly(byLang[LangCPP]) {
+					continue
+				}
+				if other == "." || s == other || strings.HasPrefix(s, other+"/") {
+					claimed = true
+					break
+				}
+			}
+			if !claimed {
+				unclaimed = true
+				break
+			}
+		}
+		if !unclaimed {
+			continue
+		}
+		byLang := found[dir]
+		if byLang == nil {
+			byLang = map[Language][]string{}
+			found[dir] = byLang
+		}
+		byLang[LangCPP] = append(byLang[LangCPP], makeDirs[dir])
+	}
+}
+
+// makefileOnly reports markers that are Makefiles only, which makeBuiltCPP
+// itself added: they claim no source from another Makefile.
+func makefileOnly(markers []string) bool {
+	for _, m := range markers {
+		if !makefileNames[m] {
+			return false
+		}
+	}
+	return true
 }
 
 // foldNestedCPP drops a C or C++ project that has no compilation database of
