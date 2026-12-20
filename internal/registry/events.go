@@ -208,7 +208,45 @@ func (r *Registry) EventTopologyReport(ctx context.Context, runID int64) ([]Even
 
 	result := make([]EventTopology, len(ordered))
 	for i, et := range ordered {
+		et.Producers = onePerSite(et.Producers)
+		et.Consumers = onePerSite(et.Consumers)
 		result[i] = *et
 	}
 	return result, nil
+}
+
+// onePerSite keeps one endpoint per call site (file and line): a call that
+// publishes or consumes is one producer or consumer however many edges
+// record it. Two edges at one site come from two readings of the same call
+// (the function it is written in and another symbol of the file), and listed
+// as two rows they counted one consumer twice. The most confident edge is
+// kept, the first of equals, in the order the rows came. An edge with no
+// line is never merged.
+func onePerSite(in []EventEndpoint) []EventEndpoint {
+	if len(in) < 2 {
+		return in
+	}
+	type site struct {
+		file string
+		line int
+	}
+	at := make(map[site]int, len(in))
+	out := in[:0:0]
+	for _, e := range in {
+		k := site{e.FilePath, e.Line}
+		if e.Line <= 0 {
+			// No line to say two edges are one site.
+			out = append(out, e)
+			continue
+		}
+		if i, dup := at[k]; dup {
+			if e.Confidence.Rank() > out[i].Confidence.Rank() {
+				out[i] = e
+			}
+			continue
+		}
+		at[k] = len(out)
+		out = append(out, e)
+	}
+	return out
 }
