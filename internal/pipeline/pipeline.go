@@ -1017,6 +1017,10 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 		offsets.Remap(markOversized(ctx, &facts, src, r.walker.MaxFileSize(), p))
 		return facts, outcomeSkipped
 	}
+	if allowance, over := overParseMemory(int64(len(src))); over {
+		offsets.Remap(markOverParseMemory(ctx, &facts, src, allowance, p))
+		return facts, outcomeSkipped
+	}
 
 	res, err := p.Parse(withContentSum(ctx, raw, sum), d.Path, src)
 	if err != nil {

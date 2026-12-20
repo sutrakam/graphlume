@@ -240,7 +240,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 		// write transaction runs on it, so the measurement connector (crash
 		// points, transaction statistics) has to see it.
 		hub := &passHub{}
-		w, obs, err := openSQL(dsn+"&_txlock=immediate", path, nil, wantFor(opts, true).withDatabase(), hub.connector(true))
+		w, obs, err := openSQL(writerDSN(dsn)+"&_txlock=immediate", path, nil, wantFor(opts, true).withDatabase(), hub.connector(true))
 		if err != nil {
 			return nil, fmt.Errorf("open sqlite writer: %w", err)
 		}
@@ -363,10 +363,44 @@ func maxOpenConns(opts Options) int {
 	return max(1, min(8, runtime.GOMAXPROCS(0)))
 }
 
-// readerCachePragma is the page cache of a reader-pool connection (8 MB). The
-// writer keeps the 64 MB cache from connectionPragmas: it is the one
-// connection that rewrites many pages per transaction.
+// readerCachePragma is the page cache of a reader-pool connection (8 MB).
 const readerCachePragma = "cache_size(-8000)"
+
+// The separate writer connection of a writable store (an index run, a watch
+// session) has a 16 MB page cache and no memory map.
+//
+// SQLite's heap is outside the Go heap, and so outside the soft memory limit,
+// and it is costlier than the pragma says: a page-cache slot is a page plus
+// SQLite's header, which the allocator rounds up to the next size class, so
+// the 64 MB cache the writer had cost about 125 MB of process memory. With
+// the 256 MiB map on as well, every page the writer read stayed resident a
+// second time as a mapped file page.
+//
+// MEASURED, a cold index of prometheus (1,336 files, 17 MiB of source, 76 MB
+// index) on a 14-core Apple machine, SQLite's heap at its peak and the process
+// footprint: 64 MB cache with the map 173 MB and 704 MB; 16 MB with no map
+// 69 MB and 604 MB, at the same CPU time and with the same rows. Readers keep
+// the map: a reader's pages come from it without a copy, and turning it off
+// for them too made their caches fill instead (126 MB of SQLite heap). The
+// writer's misses are read from the OS file cache, which holds a file this
+// size whole.
+const (
+	writerCachePragma = "cache_size(-16000)"
+	writerMmapPragma  = "mmap_size(0)"
+)
+
+// The page cache and memory map of every other connection to a file.
+const (
+	fileCachePragma = "cache_size(-64000)"
+	fileMmapPragma  = "mmap_size(268435456)"
+)
+
+// SQLiteReserveBytes is the memory an index run's SQLite holds outside the Go
+// heap at its peak, which a whole-process memory limit leaves out of the Go
+// heap's share: the writer's cache and the readers',
+// statements, schema copies and FTS5's merge buffers. Measured: 69 MB at the
+// peak of a cold index of prometheus.
+const SQLiteReserveBytes int64 = 96 << 20
 
 // memCounter names in-memory databases uniquely.
 //
@@ -421,8 +455,8 @@ func connectionPragmas(opts Options) []string {
 		"cell_size_check(1)",
 		"synchronous(NORMAL)",
 		"temp_store(MEMORY)",
-		"cache_size(-64000)",
-		"mmap_size(268435456)",
+		fileCachePragma,
+		fileMmapPragma,
 		"analysis_limit(400)",
 	}
 }
@@ -488,6 +522,16 @@ func buildReaderPoolDSN(opts Options) (dsn, path string) {
 	}
 	params = append(params, "_pragma=journal_size_limit("+itoa(JournalSizeLimitBytes)+")")
 	return "file:" + uriPath(opts.Path) + "?" + strings.Join(params, "&"), opts.Path
+}
+
+// writerDSN is dsn, the DSN buildDSN made for a writable store's file, with
+// the writer connection's page cache and memory map (writerCachePragma,
+// writerMmapPragma) in place of the readers'.
+func writerDSN(dsn string) string {
+	return strings.NewReplacer(
+		"_pragma="+fileCachePragma, "_pragma="+writerCachePragma,
+		"_pragma="+fileMmapPragma, "_pragma="+writerMmapPragma,
+	).Replace(dsn)
 }
 
 func busyMillis(opts Options) int {

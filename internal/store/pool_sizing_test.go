@@ -27,8 +27,18 @@ func TestReaderCacheSizeByRole(t *testing.T) {
 	if reader != -8000 {
 		t.Errorf("reader cache_size = %d, want -8000", reader)
 	}
-	if writer != -64000 {
-		t.Errorf("writer cache_size = %d, want -64000", writer)
+	if writer != -16000 {
+		t.Errorf("writer cache_size = %d, want -16000", writer)
+	}
+	var readerMap, writerMap int64
+	if err := db.QueryRowContext(ctx, `PRAGMA mmap_size`).Scan(&readerMap); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Writer().QueryRowContext(ctx, `PRAGMA mmap_size`).Scan(&writerMap); err != nil {
+		t.Fatal(err)
+	}
+	if readerMap != 268435456 || writerMap != 0 {
+		t.Errorf("mmap_size reader %d writer %d, want 268435456 and 0", readerMap, writerMap)
 	}
 }
 

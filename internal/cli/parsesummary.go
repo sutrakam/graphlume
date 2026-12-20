@@ -82,8 +82,8 @@ func parseSummaryLines(s registry.ParseSummary) []summaryLine {
 	if s.TooLarge > 0 {
 		out = append(out, summaryLine{
 			Label: "Too large",
-			Value: fmt.Sprintf("%d %s over the size limit, %s %s",
-				s.TooLarge, files(s.TooLarge), tooLargeReach(s), tooLargeAdvice(s.LargestTooLarge)),
+			Value: fmt.Sprintf("%d %s %s, %s %s",
+				s.TooLarge, files(s.TooLarge), tooLargeLimit(s.LargestTooLarge), tooLargeReach(s), tooLargeAdvice(s.LargestTooLarge)),
 			Detail: noteLines(s.LargestTooLarge, s.TooLarge, false),
 		})
 	}
@@ -204,10 +204,33 @@ var dataExtensions = map[string]bool{
 	".xml": true, ".log": true, ".txt": true, ".dump": true, ".bak": true, ".parquet": true,
 }
 
+// overMemoryLimit reports whether every file of largest was kept from a whole
+// parse by the run's memory limit rather than by index.max_file_bytes (see
+// pipeline.SetParseMemoryAllowance).
+func overMemoryLimit(largest []registry.FileNote) bool {
+	for _, n := range largest {
+		if !strings.Contains(n.Detail, "memory limit (--memory-limit") {
+			return false
+		}
+	}
+	return len(largest) > 0
+}
+
+// tooLargeLimit names the limit the files over a limit are over.
+func tooLargeLimit(largest []registry.FileNote) string {
+	if overMemoryLimit(largest) {
+		return "too large to parse under the memory limit"
+	}
+	return "over the size limit"
+}
+
 // tooLargeAdvice is what to do about the files over the limit, judged from the
 // largest of them: when most are data, keep them out of the index (naming the
 // folder they share); otherwise raise the limit.
 func tooLargeAdvice(largest []registry.FileNote) string {
+	if overMemoryLimit(largest) {
+		return "(raise --memory-limit, or leave it off, to parse them whole)"
+	}
 	var data []string
 	for _, n := range largest {
 		if dataExtensions[strings.ToLower(path.Ext(n.Path))] {
