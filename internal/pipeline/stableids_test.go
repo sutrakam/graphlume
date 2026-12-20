@@ -193,8 +193,9 @@ func TestOldIndexStillAnswers(t *testing.T) {
 }
 
 // TestEditKeepsIncomingExactEdges: a compiler-proven edge from an unchanged
-// file into an edited one keeps its row and source=compiler, and the cached
-// compiler index is not read again: there is nothing to restore.
+// file into an edited one keeps its row and source=compiler, lowered to high
+// with the reason (the proof predates the edit; registry.LowerEdited), and the
+// cached compiler index is not read again: there is nothing to restore.
 func TestEditKeepsIncomingExactEdges(t *testing.T) {
 	h, _ := restoreRepo(t)
 	ctx := context.Background()
@@ -217,11 +218,11 @@ func TestEditKeepsIncomingExactEdges(t *testing.T) {
 	if err := h.db.QueryRowContext(ctx, `SELECT source, confidence FROM edges_v WHERE id = ?`, edgeID).Scan(&source, &confidence); err != nil {
 		t.Fatalf("the compiler edge %d is gone: %v", edgeID, err)
 	}
-	if source != "compiler" || confidence != "exact" {
-		t.Errorf("edge %d is %s/%s, want compiler/exact", edgeID, source, confidence)
+	if source != "compiler" || confidence != "high" {
+		t.Errorf("edge %d is %s/%s, want compiler/high: its proof predates the edit", edgeID, source, confidence)
 	}
-	if n := h.exactFrom("caller"); n != 1 {
-		t.Errorf("%d exact edges from caller, want 1", n)
+	if n, d := h.pendingFrom("caller"); n != 1 || d != restoredDetail {
+		t.Errorf("lowered edges from caller: %d %q, want 1 %q", n, d, restoredDetail)
 	}
 	if stats.CompilerProofProjects != 0 || stats.CompilerProofRestored != 0 {
 		t.Errorf("restore read %d indexes and put back %d edges; want none: no edge was lost",
@@ -312,7 +313,8 @@ func TestCrashDuringInPlaceUpdateLeavesOldState(t *testing.T) {
 
 // TestEditThatAddsADefinitionStillRestores: when an in-place replacement
 // creates a definition, the cached index is still read, as engine v1 always
-// did, and the proof stays in place.
+// did, and the compiler's edge stays in place, lowered to high with the reason
+// until a resolve proves it against the edited file.
 func TestEditThatAddsADefinitionStillRestores(t *testing.T) {
 	h, _ := restoreRepo(t)
 	h.write("src/other.rs", "// edited\npub fn target() {\n}\nmod inner {\n    pub fn target() {\n    }\n}\n")
@@ -324,7 +326,7 @@ func TestEditThatAddsADefinitionStillRestores(t *testing.T) {
 	if stats.CompilerProofProjects != 1 {
 		t.Errorf("restore read %d indexes, want the one project: a definition was added", stats.CompilerProofProjects)
 	}
-	if n := h.exactFrom("caller"); n != 1 {
-		t.Errorf("%d exact edges from caller, want 1", n)
+	if n, d := h.pendingFrom("caller"); n != 1 || d != restoredDetail {
+		t.Errorf("lowered edges from caller: %d %q, want 1 %q", n, d, restoredDetail)
 	}
 }

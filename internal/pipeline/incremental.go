@@ -78,6 +78,10 @@ type IncrementalStats struct {
 	// CompilerProofRestored is how many exact edges from a cached SCIP index
 	// were put back after files were replaced; see RestoreCompilerProof.
 	CompilerProofRestored int64
+	// ProofLowered is how many exact edges into or out of a changed file this
+	// pass lowered to high because no compiler checked them after the edit
+	// (registry.LowerEdited); they await re-proof.
+	ProofLowered int
 	// CompilerProofProjects is how many cached compiler indexes that repair
 	// read. Engine v2 keeps a changed file's definitions on their rows, so it
 	// is 0 unless a definition was deleted, inserted or re-signed.
@@ -586,6 +590,31 @@ func Incremental(
 		}
 	}
 
+	// The files this pass changed, and whether the Go type check ran over
+	// them. A compiler edge into or out of one of them that no compiler in the
+	// pass checked again is lowered to high with the reason
+	// (registry.LowerEdited): its proof is about code that is no longer
+	// there. Deferred before the kept edges' revert so that it runs after it,
+	// and on every way out: a pass that stops halfway has changed files too.
+	var edited []string
+	typedEdits := false
+	defer func() {
+		if len(edited) == 0 {
+			return
+		}
+		skip := ""
+		if typedEdits {
+			// The check settled its own edges over these files: re-proved,
+			// retracted, or lowered where a package did not parse.
+			skip = gotypes.Detail
+		}
+		n, err := reg.LowerEdited(context.WithoutCancel(ctx), runID, edited, skip)
+		if err != nil && retErr == nil {
+			retErr = fmt.Errorf("lower compiler proof the edits predate: %w", err)
+		}
+		retStats.ProofLowered = n
+	}()
+
 	// Compiler edges a Go file kept across an edit (engine v2). They stand only
 	// if the type check re-judges them in this pass; whatever path leaves
 	// before that, they are turned back into what a full index without the
@@ -879,6 +908,7 @@ func Incremental(
 				stats.Added++
 			default:
 				stats.Modified++
+				edited = append(edited, ch.Path)
 			}
 		}
 	}
@@ -975,6 +1005,7 @@ func Incremental(
 			}
 			stats.GoTypesSessionHits += sessionHits
 			if typed {
+				typedEdits = true
 				// Re-judged by the type check just run, except where the check
 				// did not look: a kept edge in a file outside its scope stands
 				// on nothing and is turned back.

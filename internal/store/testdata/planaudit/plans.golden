@@ -381,6 +381,27 @@ SELECT s.name, s.kind, f.path, s.start_line FROM symbols s JOIN files f ON f.id 
   SEARCH e USING COVERING INDEX idx_edges_dst (dst_id=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
+### registry.(*Registry).LowerEdited
+WITH edited(id, path) AS ( SELECT f.id, f.path FROM files f WHERE f.index_run_id = ?1 AND f.path IN (SELECT value FROM json_each(?2))), hit(id) AS ( SELECT e.id FROM edited x CROSS JOIN edges e INDEXED BY idx_edges_compiler WHERE e.index_run_id = ?1 AND e.evidence_file_id = x.id AND e.source_id = 1 AND e.confidence = 'exact' UNION SELECT e.id FROM edited x CROSS JOIN symbols d CROSS JOIN edges e INDEXED BY idx_edges_dst WHERE d.file_id = x.id AND e.dst_id = d.id AND e.index_run_id = ?1 AND e.source_id = 1 AND e.confidence = 'exact') SELECT e.id, COALESCE(e.detail, ''), COALESCE(ef.path, e.evidence_path, ''), COALESCE(df.path, '') FROM hit h JOIN edges e ON e.id = h.id LEFT JOIN files ef ON ef.id = e.evidence_file_id LEFT JOIN symbols ds ON ds.id = e.dst_id LEFT JOIN files df ON df.id = ds.file_id WHERE COALESCE(e.detail, '') <> ?3
+  CO-ROUTINE hit
+  MERGE (UNION)
+  LEFT
+  SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=? AND path=?)
+  LIST SUBQUERY 1
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  SEARCH e USING INDEX idx_edges_compiler (index_run_id=? AND evidence_file_id=?)
+  USE TEMP B-TREE FOR ORDER BY
+  RIGHT
+  SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=? AND path=?)
+  REUSE LIST SUBQUERY 1
+  SEARCH d USING COVERING INDEX idx_symbols_file (file_id=?)
+  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
+  USE TEMP B-TREE FOR ORDER BY
+  SCAN h
+  SEARCH e USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH ef USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  SEARCH ds USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  SEARCH df USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
 ### registry.(*Registry).NameBinding
 SELECT COUNT(*) FROM symbols s INDEXED BY idx_symbols_name JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.name = ? AND s.kind IN ('function','method','class','interface','type_alias','variable','constant','field') AND f.language IN (?)
   SEARCH s USING INDEX idx_symbols_name (index_run_id=? AND name=?)
@@ -389,6 +410,18 @@ SELECT COUNT(*) FROM symbols s INDEXED BY idx_symbols_name JOIN files f ON f.id 
 SELECT sr.resolution, COALESCE(sr.resolved_symbol_id, 0) = ?, COUNT(*) FROM symbol_references sr INDEXED BY idx_refs_name_binding WHERE sr.index_run_id = ? AND sr.name = ? GROUP BY 1, 2 ORDER BY 1, 2
   SEARCH sr USING COVERING INDEX idx_refs_name_binding (index_run_id=? AND name=?)
   USE TEMP B-TREE FOR GROUP BY
+### registry.(*Registry).ProofPending
+SELECT count(*) FROM edges INDEXED BY idx_edges_compiler WHERE index_run_id = ? AND source_id = 1 AND instr(COALESCE(detail, ''), ?) > 0
+  SEARCH edges USING INDEX idx_edges_compiler (index_run_id=?)
+### registry.(*Registry).ProofPendingOf
+SELECT count(*), min(detail) FROM ( SELECT e.detail FROM edges e INDEXED BY idx_edges_src WHERE e.src_id = ?2 AND e.index_run_id = ?1 AND e.source_id = 1 AND instr(COALESCE(e.detail, ''), ?3) > 0 UNION ALL SELECT e.detail FROM edges e INDEXED BY idx_edges_dst WHERE e.dst_id = ?2 AND e.index_run_id = ?1 AND e.source_id = 1 AND instr(COALESCE(e.detail, ''), ?3) > 0)
+  CO-ROUTINE (subquery-2)
+  COMPOUND QUERY
+  LEFT-MOST SUBQUERY
+  SEARCH e USING INDEX idx_edges_src (src_id=?)
+  UNION ALL
+  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
+  SCAN (subquery-2)
 ### registry.(*Registry).SupertypeReferences
 SELECT sr.resolution, COALESCE(sr.resolved_symbol_id, 0) = ?, COUNT(*) FROM symbol_references sr INDEXED BY idx_refs_name_binding WHERE sr.index_run_id = ? AND sr.name = ? AND (sr.kind LIKE '%extend%' OR sr.kind LIKE '%inherit%' OR sr.kind LIKE '%implement%') GROUP BY 1, 2
   SEARCH sr USING INDEX idx_refs_name_binding (index_run_id=? AND name=?)

@@ -50,40 +50,54 @@ type RetractStats struct {
 	// and no longer proves; they go back to the tier and source they had.
 	Restored int
 	// Carried are edges the pass could not judge, because a package they
-	// belong to did not parse, and so left standing with a note (see
-	// CarriedDetail).
+	// belong to did not parse, and so left standing lowered to high with a
+	// note (see CarriedDetail).
 	Carried int
 	// Cleared are edges that carried that note and were proved again.
 	Cleared int
 }
 
-// carriedMark is what CarriedDetail puts between an edge's detail and the name
-// of the package that stopped parsing.
-const carriedMark = "; compiler proof carried from the last build that could parse package "
+// staleMark is what StaleDetail puts between an edge's detail and the reason
+// its compiler proof no longer stands for the code: the edge was proved, then
+// code it depends on changed and no compiler has checked it since. Such an
+// edge is never stored at exact (LowerEdited, LowerMarked, retractStale): it
+// is high, with source compiler, and its detail says why and what proves it
+// again.
+const staleMark = "; compiler proof predates the edit to "
+
+// reproveHint closes the reason of an edge lowered after an edit.
+const reproveHint = "; run graphlume resolve to re-prove"
+
+// StaleDetail is base followed by the reason the proof predates the code:
+// what changed, then how to prove it again.
+func StaleDetail(base, what string) string { return base + staleMark + what }
+
+// EditedDetail is the detail of a compiler edge lowered because path changed
+// after the compiler run that proved it.
+func EditedDetail(base, path string) string { return StaleDetail(base, path+reproveHint) }
 
 // CarriedDetail is the detail of an edge whose compiler proof was kept, not
 // re-proved, because package pkg did not parse in the build that left it
-// standing: the base detail the pass writes, then the reason. The tier and
-// source of the edge are not touched; only its explanation says so.
+// standing. The edge is lowered to high; its detail says so and why.
 func CarriedDetail(base, pkg string) string {
-	return base + carriedMark + pkg
+	return StaleDetail(base, "package "+pkg+", which does not parse"+reproveHint+" once it does")
 }
 
-// CarriedPackage is the package a detail says its proof was carried for, and
-// whether it says so.
-func CarriedPackage(detail string) (string, bool) {
-	i := strings.Index(detail, carriedMark)
+// StaleReason is the reason a detail says its compiler proof predates the code
+// ("compiler proof predates the edit to ..."), and whether it says so.
+func StaleReason(detail string) (string, bool) {
+	i := strings.Index(detail, staleMark)
 	if i < 0 {
 		return "", false
 	}
-	return detail[i+len(carriedMark):], true
+	return detail[i+2:], true
 }
 
-// detailIs is the SQL test that col holds detail, with or without the note
-// CarriedDetail appends; detailArgs are its two placeholders' values.
+// detailIs is the SQL test that col holds detail, with or without the reason
+// StaleDetail appends; detailArgs are its two placeholders' values.
 func detailIs(col string) string { return "(" + col + " = ? OR instr(" + col + ", ?) = 1)" }
 
-func detailArgs(detail string) []any { return []any{detail, detail + carriedMark} }
+func detailArgs(detail string) []any { return []any{detail, detail + staleMark} }
 
 // Protector decides whether an edge a compiler pass did not write again may
 // still stand: the pass could not judge it. It is given the edge's evidence
@@ -124,9 +138,9 @@ func (r *Registry) RetractStaleIn(ctx context.Context, runID int64, detail strin
 	return r.retractStale(ctx, runID, detail, keep, files, touched, nil)
 }
 
-// RetractStaleProtected is RetractStaleIn that leaves standing, with a note,
-// an edge protect says the pass could not judge, and that takes the note off
-// an edge the pass proved again.
+// RetractStaleProtected is RetractStaleIn that leaves standing, lowered to
+// high with a note, an edge protect says the pass could not judge, and that
+// takes the note off an edge the pass proved again.
 func (r *Registry) RetractStaleProtected(ctx context.Context, runID int64, detail string, keep map[EdgeKey]struct{}, files map[string]struct{}, touched func(file string), protect Protector) (RetractStats, error) {
 	return r.retractStale(ctx, runID, detail, keep, files, touched, protect)
 }
@@ -184,7 +198,7 @@ const retractBatch = 500
 // retractCandidatesSQL lists the compiler edges of a run under one detail. A
 // scoped query keeps the edges whose evidence file is in the retract_scope temp
 // table, and those carrying a note (which a kept edge outside the scope still
-// has cleared); its extra placeholder is carriedMark. The run's compiler edges
+// has cleared); its extra placeholder is staleMark. The run's compiler edges
 // are read from idx_edges_compiler, not found among all its edges.
 func retractCandidatesSQL(scoped bool) string {
 	q := `
@@ -251,7 +265,7 @@ func (r *Registry) retractStale(ctx context.Context, runID int64, detail string,
 		if err := loadRetractScope(ctx, tx, files); err != nil {
 			return st, err
 		}
-		args = append(args, carriedMark)
+		args = append(args, staleMark)
 	}
 	rows, err := tx.QueryContext(ctx, retractCandidatesSQL(files != nil), args...)
 	if err != nil {
@@ -280,7 +294,7 @@ func (r *Registry) retractStale(ctx context.Context, runID int64, detail string,
 			_ = rows.Close()
 			return st, fmt.Errorf("registry: list compiler edges: scan: %w", err)
 		}
-		_, carried := CarriedPackage(have)
+		_, carried := StaleReason(have)
 		if _, ok := keep[EdgeKey{Src: src, Dst: dst, Kind: kind, File: file, Line: line}]; ok {
 			if carried {
 				clear = append(clear, id)
@@ -314,11 +328,22 @@ func (r *Registry) retractStale(ctx context.Context, runID int64, detail string,
 		return st, nil
 	}
 
+	// Clearing takes the note off and leaves the tier the pass wrote: an edge
+	// it proved at exact was raised by its UpgradeEdges already (which wrote
+	// the plain detail too), so one still noted here was written no stronger.
 	setDetail, err := tx.PrepareContext(ctx, `UPDATE edges SET detail = ? WHERE id = ?`)
 	if err != nil {
 		return st, fmt.Errorf("registry: retract: prepare: %w", err)
 	}
 	defer func() { _ = setDetail.Close() }()
+	// A noted edge is never exact: the pass could not prove it.
+	setNote, err := tx.PrepareContext(ctx, `
+		UPDATE edges SET detail = ?, confidence = CASE WHEN confidence = 'exact' THEN 'high' ELSE confidence END
+		 WHERE id = ?`)
+	if err != nil {
+		return st, fmt.Errorf("registry: retract: prepare: %w", err)
+	}
+	defer func() { _ = setNote.Close() }()
 	for _, id := range clear {
 		if _, err := setDetail.ExecContext(ctx, detail, id); err != nil {
 			return st, fmt.Errorf("registry: clear carried note of edge %d: %w", id, err)
@@ -326,7 +351,7 @@ func (r *Registry) retractStale(ctx context.Context, runID int64, detail string,
 		st.Cleared++
 	}
 	for _, n := range note {
-		if _, err := setDetail.ExecContext(ctx, n.detail, n.id); err != nil {
+		if _, err := setNote.ExecContext(ctx, n.detail, n.id); err != nil {
 			return st, fmt.Errorf("registry: note carried proof of edge %d: %w", n.id, err)
 		}
 		st.Carried++

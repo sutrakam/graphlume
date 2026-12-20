@@ -113,8 +113,9 @@ func (r *Registry) DeleteEdges(ctx context.Context, ids []int64) (int, error) {
 }
 
 // GoTypesCoverage reports how much of a run's Go code the built-in type check
-// stands behind: the Go files indexed, the files that carry at least one edge
-// written under detail, and the edge count.
+// stands behind: the Go files indexed, the files that carry at least one exact
+// edge written under detail, and the exact edge count. An edge lowered because
+// its proof predates an edit (StaleDetail) is not counted: ProofPending is.
 func (r *Registry) GoTypesCoverage(ctx context.Context, runID int64, detail string) (goFiles, checkedFiles, edges int64, err error) {
 	if err = r.db.QueryRowContext(ctx,
 		`SELECT count(*) FROM files WHERE index_run_id = ? AND language = 'go'`, runID).Scan(&goFiles); err != nil {
@@ -122,7 +123,7 @@ func (r *Registry) GoTypesCoverage(ctx context.Context, runID int64, detail stri
 	}
 	if err = r.db.QueryRowContext(ctx, `
 		SELECT count(DISTINCT evidence_file), count(*) FROM edges_v
-		 WHERE index_run_id = ? AND source = 'compiler' AND `+detailIs("detail"), append([]any{runID}, detailArgs(detail)...)...).Scan(&checkedFiles, &edges); err != nil {
+		 WHERE index_run_id = ? AND source = 'compiler' AND confidence = 'exact' AND `+detailIs("detail"), append([]any{runID}, detailArgs(detail)...)...).Scan(&checkedFiles, &edges); err != nil {
 		return 0, 0, 0, fmt.Errorf("registry: count type-checked edges: %w", err)
 	}
 	return goFiles, checkedFiles, edges, nil

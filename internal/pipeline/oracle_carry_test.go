@@ -112,7 +112,7 @@ const (
 
 // carriedFor is the edge a package that did not parse leaves standing.
 func carriedFor(pkg string) string {
-	return "exact/compiler " + registry.CarriedDetail("go/types (built in)", pkg)
+	return "high/compiler " + registry.CarriedDetail("go/types (built in)", pkg)
 }
 
 var carryBase = map[string]string{

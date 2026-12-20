@@ -39,8 +39,8 @@ func callDetail(t *testing.T, root, caller, callee string) string {
 
 // TestFullIndexKeepsTheLastGoodProofOfAPackageThatStoppedParsing: `index
 // --full` over an index that was type-checked carries the compiler's proof for
-// a Go package with a syntax error, marks it, and a later full index of the
-// fixed tree proves it again without the mark.
+// a Go package with a syntax error, lowered to high and marked, and a later
+// full index of the fixed tree proves it again, exact and without the mark.
 func TestFullIndexKeepsTheLastGoodProofOfAPackageThatStoppedParsing(t *testing.T) {
 	parallelTest(t)
 	root := isolate(t)
@@ -81,7 +81,7 @@ func TestFullIndexKeepsTheLastGoodProofOfAPackageThatStoppedParsing(t *testing.T
 
 	write("p/o.go", "package p\n\nfunc Other() int { return 2 \n")
 	step("index", "--full")
-	want := "exact/compiler " + registry.CarriedDetail("go/types (built in)", "p")
+	want := "high/compiler " + registry.CarriedDetail("go/types (built in)", "p")
 	if got := callDetail(t, root, "G", "F"); got != want {
 		t.Fatalf("a full index over a broken package: G>F = %q, want %q", got, want)
 	}
@@ -89,11 +89,19 @@ func TestFullIndexKeepsTheLastGoodProofOfAPackageThatStoppedParsing(t *testing.T
 	if got := callDetail(t, root, "G", "F"); got != want {
 		t.Fatalf("after resolve of the broken tree: G>F = %q, want %q", got, want)
 	}
+	// Never silent: the callers table and status say it awaits re-proof.
+	const reason = "compiler proof predates the edit to package p, which does not parse"
+	if out, err := run(t, root, "callers", "F"); err != nil || !strings.Contains(out, reason) {
+		t.Fatalf("callers F (%v) does not give the reason %q:\n%s", err, reason, out)
+	}
+	if out, err := run(t, root, "status"); err != nil || !strings.Contains(out, "Awaiting re-proof:") {
+		t.Fatalf("status (%v) does not count the edge awaiting re-proof:\n%s", err, out)
+	}
 
 	write("p/o.go", files["p/o.go"])
 	step("index", "--full")
 	step("resolve", "--foreground")
-	if got := callDetail(t, root, "G", "F"); got != proved || strings.Contains(got, "carried") {
+	if got := callDetail(t, root, "G", "F"); got != proved || strings.Contains(got, "predates") {
 		t.Fatalf("after the package parses again: G>F = %q, want %q", got, proved)
 	}
 }

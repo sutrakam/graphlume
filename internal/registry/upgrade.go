@@ -122,14 +122,20 @@ const upgradeInsertSQL = `
 // that today, since exact is the ceiling and only the importer upgrades, but a
 // history column that can be silently rewritten is not a history column.
 //
+// A row whose detail says its compiler proof predates the code (StaleDetail)
+// is the compiler's own edge, lowered: raising it is the compiler proving it
+// again, not agreeing with a heuristic claim, so it records no prior. Without
+// that an edge only the compiler had would come back from an edit and a
+// resolve claiming the resolver had once said 'high'.
+//
 //nolint:gosec // G202: built only from constant SQL expressions in internal/store
 var upgradeBatchSQL = `
 	UPDATE edges
-	   SET prior_confidence = CASE WHEN prior_confidence = '' THEN confidence
+	   SET prior_confidence = CASE WHEN ` + firstClaim + ` THEN confidence
 	                               ELSE prior_confidence END,
-	       prior_source     = CASE WHEN prior_confidence = '' THEN ` + store.EdgeSourceName("edges") + `
+	       prior_source     = CASE WHEN ` + firstClaim + ` THEN ` + store.EdgeSourceName("edges") + `
 	                               ELSE prior_source END,
-	       prior_detail     = CASE WHEN prior_confidence = '' THEN COALESCE(detail, '')
+	       prior_detail     = CASE WHEN ` + firstClaim + ` THEN COALESCE(detail, '')
 	                               ELSE prior_detail END,
 	       confidence   = b_confidence,
 	       source_id    = b_source_id,
@@ -139,6 +145,10 @@ var upgradeBatchSQL = `
 	 WHERE b_round = ? AND index_run_id = ? AND src_id = b_src AND dst_id = b_dst AND kind_id = b_kind_id
 	   AND evidence_file_id IS b_file_id AND evidence_path IS b_path AND evidence_line = b_line
 	   AND ` + rankOfIncoming + ` > ` + rankOfStored
+
+// firstClaim is upgradeBatchSQL's test that the stored row is a claim no
+// upgrade has replaced yet, and not a lowered compiler edge.
+const firstClaim = `(prior_confidence = '' AND instr(COALESCE(detail, ''), '` + staleMark + `') = 0)`
 
 // UpgradeEdges writes edges into an existing run, replacing weaker facts about
 // the same relationship with stronger ones.

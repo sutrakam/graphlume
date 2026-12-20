@@ -1161,6 +1161,9 @@ func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 		}
 	}
 	resp.Notes = append(resp.Notes, s.llmNotes(ctx, runID, syms)...)
+	if len(syms) <= maxSymbolExcerpts {
+		resp.Notes = append(resp.Notes, s.proofPendingNotes(ctx, runID, syms)...)
+	}
 	if len(syms) == 0 {
 		resp.Notes = append(resp.Notes,
 			"Not found. The name must match exactly; use search for partial matches.")
