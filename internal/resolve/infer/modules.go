@@ -157,9 +157,15 @@ func (r *Resolver) callModularBare(c call, dirs moduleDirectiveSet, home string)
 		}
 		local = append(local, s)
 	}
-	if len(local) > 0 {
+	ownMethodsMiss := lang == "julia" && len(local) > 0 && !anyAllowsCount(c.ref, local)
+	if len(local) > 0 && !ownMethodsMiss {
 		return pickModular(c, local, "defined in the same module", model.ConfidenceHigh)
 	}
+	// Julia: the methods of a function are spread over the module's file and
+	// the files it includes, all one function. When none of the file's own
+	// methods takes the call's positional count, the one that does is looked
+	// for in the included files. Further out (a `using`d module's function of
+	// the name) is not: a module's own definition shadows it.
 
 	if lang == "fortran" {
 		// An internal procedure (after the `contains` of another) is visible in its
@@ -197,6 +203,9 @@ func (r *Resolver) callModularBare(c call, dirs moduleDirectiveSet, home string)
 		}
 		if len(included) > 0 {
 			return pickModular(c, included, "defined in a file this one includes", model.ConfidenceHigh)
+		}
+		if ownMethodsMiss {
+			return unresolvedCall
 		}
 	}
 
@@ -318,6 +327,20 @@ func (r *Resolver) moduleExists(lang, module string) bool {
 		return r.layout.HasStem(path.Base(module))
 	}
 	return true
+}
+
+// anyAllowsCount reports whether some candidate can take the call's argument
+// count; true when the count is not known.
+func anyAllowsCount(ref registry.Reference, among []registry.SymbolIndexEntry) bool {
+	if !ref.ArgCount.Known() {
+		return true
+	}
+	for _, s := range among {
+		if s.ParamCount.Allows(ref.ArgCount.Count()) {
+			return true
+		}
+	}
+	return false
 }
 
 // pickModular chooses among the functions of one module that share a name. An

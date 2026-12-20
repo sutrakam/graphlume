@@ -448,9 +448,24 @@ const Shared = "15"
 // language, so its version is recorded by its format (ForFile); a catalogue
 // an earlier build recorded with the version of a file of no language is read
 // once more.
+//
+// julia 2: a method records its positional parameter count (a default makes a
+// range, a splat an open tail, keyword parameters are not counted) and a call
+// its positional argument count (parse/arity_julia.go), so a call reaches the
+// method of its count.
+//
+// swift 4: a function, initialiser or protocol requirement records its
+// parameter count (a default value makes a range, a variadic parameter an
+// open tail) and a call counts every trailing closure (parse/arity_langs.go),
+// so overloads of different lengths are told apart.
+//
+// objc 9: a method renamed for Swift (NS_SWIFT_NAME, CF_SWIFT_NAME, the
+// swift_name attribute) carries NS_SWIFT_NAME(name(labels:)) in its signature
+// (parse/lang_objc.go), which the resolver reads to bind a Swift call of the
+// new name (resolve/infer/swiftobjc.go).
 var perLanguage = map[string]int{"gomod": 1, "go": 10, "java": 5, "python": 8, "typescript": 12, "c_sharp": 8, "tsx": 11,
 	"javascript": 10, "rust": 6, "cpp": 7, "cuda": 2, "hlsl": 2, "php": 4, "scala": 5, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
-	"kotlin": 7, "c": 6, "lua": 3, "dart": 4, "elixir": 4, "haskell": 5, "objc": 8, "bash": 2, "zig": 1, "julia": 1, "swift": 3,
+	"kotlin": 7, "c": 6, "lua": 3, "dart": 4, "elixir": 4, "haskell": 5, "objc": 9, "bash": 2, "zig": 1, "julia": 2, "swift": 4,
 	"vue": 3, "svelte": 3, "astro": 3, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "matlab": 1, "ocaml": 1,
 	"powershell": 1, "perl": 2, "r": 1, "erlang": 1, "clojure": 1, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1, "markdown": 1,
 	"yaml": 1, "json": 1, "toml": 1, "properties": 1, "xml": 1, "gettext": 1}

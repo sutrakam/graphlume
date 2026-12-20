@@ -1,4 +1,4 @@
-04261080a86f9701bdeb74b20c3b7d5c70caae0ca31a6f56700ad30d830e0119
+30778508343bae725b2dd0b65fe65858d5d00947a4f6e2c17f554525fdd69065
 shared 15
 apex 2
 astro 3
@@ -28,13 +28,13 @@ java 5
 javascript 10
 jq 1
 json 1
-julia 1
+julia 2
 kotlin 7
 lua 3
 markdown 1
 matlab 1
 nim 1
-objc 8
+objc 9
 ocaml 1
 perl 2
 php 4
@@ -46,7 +46,7 @@ ruby 4
 rust 6
 scala 5
 svelte 3
-swift 3
+swift 4
 toml 1
 tsx 11
 typescript 12

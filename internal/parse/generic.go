@@ -1091,6 +1091,9 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 			sym := p.toSymbol(tag)
 			if hasSignature(sym.Kind) {
 				sym.Signature = declarationSignature(src, int(tag.NameRange.StartByte))
+				if p.entry.Name == "objc" && sym.Kind == model.KindMethod {
+					sym.Signature = withObjCSwiftName(sym.Signature, src, tag.Range.StartByte, tag.Range.EndByte)
+				}
 				if docLines == nil {
 					docLines = bytes.Split(src, []byte("\n"))
 				}

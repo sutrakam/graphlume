@@ -4712,9 +4712,11 @@ own installs, which GraphLume never fetches (`indexers install` skips them,
 saying they are user-installed). A `rust-analyzer` from rustup or on PATH is
 used before the pinned copy. `scip-clang` runs only with `--allow-repo-build`: `scip-clang` runs the compilers and flags
 named in the repository's own `compile_commands.json`. A C or C++ project
-runs only with a `compile_commands.json` beside its `CMakeLists.txt` or
-`meson.build`; without one it is reported as "cannot run, because there is no
-compile_commands.json", with the command that makes one, and nothing is run. For Rust,
+runs only with a `compile_commands.json` beside its `CMakeLists.txt`,
+`meson.build` or `Makefile` (a `Makefile` marks a C project only where C or
+C++ source lies beneath it that no CMake or Meson project claims); without one
+it is reported as "cannot run, because there is no compile_commands.json",
+with the command that makes one, and nothing is run. For Rust,
 `rust-analyzer` runs safely by default without running the repository's build scripts or procedural
 macros (and keeping cargo offline); re-running with `--allow-repo-build` runs them. A Cargo
 workspace is indexed in a single run from its workspace root covering every member crate. `scip-dotnet`
@@ -5513,7 +5515,8 @@ The `Toolchain:` line names the tools the detected projects need, and is left
 out when they need none. A language whose source files have no project is
 listed rather than hidden: Python scripts with no `pyproject.toml`,
 `setup.py`, `requirements.txt` or `Pipfile` show as `not planned`, with the file
-count and what to add. C and C++ code gets a `scip-clang` row and a note: the
+count and what to add. A Python marker with no `.py`, `.pyi` or `.ipynb` file
+beneath it (a `docs/requirements.txt`) plans nothing. C and C++ code gets a `scip-clang` row and a note: the
 indexer needs a `compile_commands.json` from a working build and runs only with
 `--allow-repo-build`, and the note gives the command for the build system found
 (CMake, Meson, SCons or make). A C# project without the .NET SDK shows

@@ -5,7 +5,7 @@
 # re-plan only with: go test ./internal/store -run TestEveryIndexIsUsed -update
 # Sites starting "fk " are not captured: they are the child lookup SQLite runs
 # for each foreign key when a parent row is deleted.
-# source-fingerprint: b3b59f560e6eaa75
+# source-fingerprint: 274872ee068554de
 
 ### captest.BuildSynthetic
 SELECT count(*) FROM edges_v WHERE index_run_id = ?
@@ -2163,10 +2163,10 @@ SELECT s.id, s.name, s.fqn, f.path, s.start_line FROM symbols s JOIN files f ON 
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).FieldResolvers
-SELECT f.id, f.fqn, m.id, m.fqn, mf.path, m.start_line FROM symbols f JOIN symbols m ON m.index_run_id = f.index_run_id AND m.name = f.name AND m.kind = 'method' JOIN files mf ON mf.id = m.file_id WHERE f.index_run_id = ? AND f.kind = 'field' AND f.doc = ? ORDER BY f.id, m.id
-  SEARCH m USING INDEX idx_symbols_fqn (index_run_id=?)
+SELECT f.id, f.fqn, m.id, m.fqn, mf.path, m.start_line FROM symbols f CROSS JOIN symbols m ON m.index_run_id = f.index_run_id AND m.name = f.name AND m.kind = 'method' JOIN files mf ON mf.id = m.file_id WHERE f.index_run_id = ? AND f.kind = 'field' AND f.doc = ? ORDER BY f.id, m.id
+  SEARCH f USING INDEX idx_symbols_fqn (index_run_id=?)
+  SEARCH m USING INDEX idx_symbols_name (index_run_id=? AND name=?)
   SEARCH mf USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH f USING INDEX idx_symbols_name (index_run_id=? AND name=?)
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).FileByPath

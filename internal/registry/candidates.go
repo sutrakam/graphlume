@@ -95,6 +95,10 @@ type CandidateCache struct {
 	// spellings the run defines it under. Read once on first use. See Spellings.
 	spellings map[string]map[string][]string
 
+	// swiftRenamed is ObjCSwiftRenames' table, read once on first use.
+	swiftRenamed       map[string][]string
+	swiftRenamedLoaded bool
+
 	// directives holds, per language, each file's export and part rows. Read
 	// once on first use. See Directives.
 	directives map[string]map[string]FileDirectives
@@ -430,6 +434,39 @@ func (c *CandidateCache) Spellings(ctx context.Context, language string) (map[st
 		c.spellings = map[string]map[string][]string{}
 	}
 	c.spellings[language] = out
+	return out, nil
+}
+
+// ObjCSwiftRenames returns the signatures of the run's Objective-C methods
+// whose declaration renames them for Swift, by selector: the parser writes the
+// rename into the signature as NS_SWIFT_NAME(name(labels:))
+// (parse.withObjCSwiftName), and the resolver reads it from there to bind a
+// Swift call of the new name (resolve/infer/swiftobjc.go). Read once.
+func (c *CandidateCache) ObjCSwiftRenames(ctx context.Context) (map[string][]string, error) {
+	if c.swiftRenamedLoaded {
+		return c.swiftRenamed, nil
+	}
+	rows, err := c.reg.db.QueryContext(ctx,
+		`SELECT DISTINCT s.name, s.signature FROM symbols s JOIN files f ON f.id = s.file_id
+		  WHERE s.index_run_id = ? AND f.language = 'objc' AND s.kind = 'method'
+		    AND s.signature LIKE '%NS_SWIFT_NAME(%' ORDER BY s.name, s.signature LIMIT ?`,
+		c.runID, maxSpellings)
+	if err != nil {
+		return nil, fmt.Errorf("registry: load swift renames: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string][]string{}
+	for rows.Next() {
+		var name, sig string
+		if err := rows.Scan(&name, &sig); err != nil {
+			return nil, err
+		}
+		out[name] = append(out[name], sig)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	c.swiftRenamed, c.swiftRenamedLoaded = out, true
 	return out, nil
 }
 
