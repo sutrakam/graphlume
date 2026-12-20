@@ -189,13 +189,22 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 	}
 	deps.Dependencies = depsService(cfg, deps.Registry, opts.FillDeps)
 	closers = append(closers, deps.Dependencies.Close)
+	// Every front end compares the files on disk with the index, so no
+	// answer says "current" while an edit is not in it.
+	disk := newDiskComparer(g, deps.Registry)
+	deps.Disk = disk
 	if opts.CheckEdits {
 		r := newEditRefresher(g, dbPath)
+		r.disk = disk
 		if useWriterLease(filepath.Dir(dbPath), cfg.Freshness.Lease()) {
 			r.stopLease = r.startLease()
 		}
 		deps.Refresher = r
 		closers = append(closers, r.Close)
+	} else {
+		disk.prime(ctx)
+	}
+	if opts.CheckEdits {
 		// Only when the project's Claude settings ask for it (init --claude
 		// --hook=mcp): the tool is not offered to anyone else.
 		if residentHookInstalled(cfg.RepoRoot) {

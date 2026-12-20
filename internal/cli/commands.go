@@ -29,6 +29,7 @@ import (
 	"github.com/sutrakam/graphlume/internal/indexer"
 	"github.com/sutrakam/graphlume/internal/indexhealth"
 	"github.com/sutrakam/graphlume/internal/lease"
+	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 	"github.com/sutrakam/graphlume/internal/observe"
 	"github.com/sutrakam/graphlume/internal/pipeline"
 	"github.com/sutrakam/graphlume/internal/registry"
@@ -410,7 +411,13 @@ func statusRun(cmd *cobra.Command, g *Global, render func(*cobra.Command, *Globa
 		st.Health = &h
 		sem := g.semanticStatusFor(ctx, false)
 		st.Semantic = &sem
-		st.ChangedSinceIndex = collectChanged()
+		if c := collectChanged(); c.ok {
+			st.ChangedSinceIndex = len(c.files)
+			st.ChangedFiles = c.files[:min(len(c.files), maxStatusChangedListed)]
+		} else {
+			st.ChangedSinceIndex = -1
+		}
+		st.Freshness = statusFreshness(st)
 		hooks := AllHooksStatus(cfg.RepoRoot)
 		st.KeptCurrentByHooks = hooks.PostCommit.Healthy() && hooks.PostMerge.Healthy() && hooks.PostCheckout.Healthy()
 		spin.Stop()
@@ -481,6 +488,13 @@ type statusReport struct {
 	// ChangedSinceIndex counts files that differ from the last index; -1 when
 	// it could not be measured.
 	ChangedSinceIndex int `json:"changed_since_index"`
+	// ChangedFiles names the first maxStatusChangedListed of them, sorted.
+	ChangedFiles []string `json:"changed_files,omitempty"`
+	// Freshness is what an MCP answer from this index would say: current
+	// (the files on disk match it, uncommitted edits included), stale (files
+	// on disk differ: ChangedSinceIndex, ChangedFiles) or unknown (the
+	// comparison did not finish). Absent when there is no committed index.
+	Freshness string `json:"freshness,omitempty"`
 	// KeptCurrentByHooks reports whether the managed git hooks re-index on
 	// commit, merge and checkout.
 	KeptCurrentByHooks bool `json:"kept_current_by_hooks"`
@@ -799,10 +813,13 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 		}
 	}
 	if st.IndexStatus == "ready" || st.IndexStatus == "degraded" {
+		if st.Freshness != "" {
+			_, _ = fmt.Fprintf(w, "Freshness:\t%s\n", st.Freshness)
+		}
 		switch {
 		case st.ChangedSinceIndex > 0:
-			_, _ = fmt.Fprintf(w, "Changed since:\t%d %s changed since the last index; run 'graphlume index' to update it\n",
-				st.ChangedSinceIndex, plural(st.ChangedSinceIndex, "file has", "files have"))
+			_, _ = fmt.Fprintf(w, "Changed since:\t%d %s changed since the last index (%s); run 'graphlume index' to update it\n",
+				st.ChangedSinceIndex, plural(st.ChangedSinceIndex, "file has", "files have"), statusChangedList(st))
 		case st.ChangedSinceIndex == 0:
 			_, _ = fmt.Fprintf(w, "Changed since:\tnothing; the index matches the files on disk\n")
 		case st.ChangedSinceIndex < 0:
@@ -2945,9 +2962,32 @@ func reportPendingMigrations(w io.Writer, have int) error {
 	return exitVerdict(fmt.Errorf("%d pending migration(s); run 'graphlume migrate'", len(pending)))
 }
 
-// changedSinceIndex counts the files on disk that differ from run, compared
-// as the build that made the index would (so an upgrade alone does not count).
-// It returns -1 when the comparison cannot be made.
+// maxStatusChangedListed bounds the changed files status names.
+const maxStatusChangedListed = 10
+
+// statusChangedList names the changed files status holds, with how many more.
+func statusChangedList(st statusReport) string {
+	s := strings.Join(st.ChangedFiles, ", ")
+	if more := st.ChangedSinceIndex - len(st.ChangedFiles); more > 0 {
+		s += fmt.Sprintf(" and %d more", more)
+	}
+	return s
+}
+
+// statusFreshness is the word an MCP answer from this index would open its
+// provenance with (see internal/mcp/diskstate.go): current when the files on
+// disk match the index, uncommitted edits included, stale when they do not,
+// unknown when the comparison did not finish.
+func statusFreshness(st statusReport) string {
+	switch {
+	case st.ChangedSinceIndex < 0:
+		return devmcp.FreshnessUnknown
+	case st.ChangedSinceIndex > 0:
+		return devmcp.FreshnessStale
+	}
+	return devmcp.FreshnessCurrent
+}
+
 // changedSinceIndexFn is the working-tree comparison status runs; a variable
 // so a test can stand in a walk that does not finish.
 var changedSinceIndexFn = changedSinceIndex
@@ -2957,47 +2997,55 @@ var changedSinceIndexFn = changedSinceIndex
 // and reports "not measured" rather than wait longer than this.
 var statusWalkBudget = 1500 * time.Millisecond
 
+// changedSince is what status's comparison of the files on disk with the
+// index found: the files that differ, or ok false when it could not tell.
+type changedSince struct {
+	files []string
+	ok    bool
+}
+
 // startChangedSinceIndex starts the comparison and returns the function that
-// collects it: the count, or -1 when it failed or ran past the budget.
-func startChangedSinceIndex(ctx context.Context, g *Global, db *store.DB, runID int64) func() int {
+// collects it; ok is false when it failed or ran past the budget.
+func startChangedSinceIndex(ctx context.Context, g *Global, db *store.DB, runID int64) func() changedSince {
 	wctx, cancel := context.WithCancel(ctx)
-	ch := make(chan int, 1)
+	ch := make(chan changedSince, 1)
 	start := time.Now()
-	go func() { ch <- changedSinceIndexFn(wctx, g, db, runID) }()
-	return func() int {
+	go func() {
+		files, ok := changedSinceIndexFn(wctx, g, db, runID)
+		ch <- changedSince{files, ok}
+	}()
+	return func() changedSince {
 		defer cancel()
 		t := time.NewTimer(max(statusWalkBudget-time.Since(start), 0))
 		defer t.Stop()
 		select {
-		case n := <-ch:
-			return n
+		case c := <-ch:
+			return c
 		case <-t.C:
-			return -1
+			return changedSince{}
 		}
 	}
 }
 
-func changedSinceIndex(ctx context.Context, g *Global, db *store.DB, runID int64) int {
+// changedSinceIndex lists the files on disk whose content differs from the
+// index's, uncommitted edits included, as the MCP answers' freshness counts
+// them (compareDisk): files GraphLume does not index never count, nor does
+// an upgrade alone.
+func changedSinceIndex(ctx context.Context, g *Global, db *store.DB, runID int64) ([]string, bool) {
 	reg := registry.New(db)
 	run, err := reg.CurrentRun(ctx)
 	if err != nil || run.ID != runID {
-		return -1
+		return nil, false
 	}
 	walker, err := fs.NewWalker(g.Config().RepoRoot, g.Config())
 	if err != nil {
-		return -1
+		return nil, false
 	}
-	changes, err := pipeline.DiffWith(ctx, reg, run.ID, walker, run.ProducerVersion, pipeline.DiffOptions{})
+	changed, _, err := compareDisk(ctx, reg, run, walker)
 	if err != nil {
-		return -1
+		return nil, false
 	}
-	n := 0
-	for _, ch := range changes {
-		if ch.Kind != pipeline.ChangeSame {
-			n++
-		}
-	}
-	return n
+	return changed, true
 }
 
 // networkTrustCheck reports how GraphLume's own downloads reach the network:
@@ -3127,6 +3175,10 @@ func checkStatusStale(ctx context.Context, g *Global, st statusReport, spec stri
 	}
 	if head := headRevision(ctx, g.Config().RepoRoot); head != "" && st.GitRevision != head {
 		return stale("index was built at " + shortRevision(st.GitRevision) + ", HEAD is " + shortRevision(head))
+	}
+	if st.ChangedSinceIndex > 0 {
+		return stale(fmt.Sprintf("%d %s changed on disk since the last index (%s)",
+			st.ChangedSinceIndex, plural(st.ChangedSinceIndex, "file has", "files have"), statusChangedList(st)))
 	}
 	if maxAge > 0 {
 		at, err := time.Parse(time.RFC3339, st.LastIndexed)

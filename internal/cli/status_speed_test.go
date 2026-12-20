@@ -30,9 +30,9 @@ func TestStatusDoesNotWaitPastTheWalkBudget(t *testing.T) {
 	root := statusRepo(t)
 	oldFn, oldBudget := changedSinceIndexFn, statusWalkBudget
 	t.Cleanup(func() { changedSinceIndexFn, statusWalkBudget = oldFn, oldBudget })
-	changedSinceIndexFn = func(ctx context.Context, _ *Global, _ *store.DB, _ int64) int {
+	changedSinceIndexFn = func(ctx context.Context, _ *Global, _ *store.DB, _ int64) ([]string, bool) {
 		<-ctx.Done() // a walk that never finishes on its own
-		return 0
+		return nil, true
 	}
 	statusWalkBudget = 50 * time.Millisecond
 

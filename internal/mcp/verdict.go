@@ -258,10 +258,15 @@ func verdictFor(items []Item, rel *Reliability, truncated bool, pending string) 
 const staleIndexSignal = "the index does not match HEAD; these tiers describe the indexed " +
 	"revision, not your working tree"
 
+// staleDiskSignal is staleIndexSignal for files on disk that differ from the
+// index (Provenance.ChangedOnDisk), committed or not.
+const staleDiskSignal = "files on disk differ from the index; these tiers describe the indexed " +
+	"version of them, not your working tree"
+
 // softenForStaleIndex rewrites a verdict that was graded against an index the
 // working tree has moved past.
-func softenForStaleIndex(v *Verdict) {
-	v.Signals = append(v.Signals, staleIndexSignal)
+func softenForStaleIndex(v *Verdict, signal string) {
+	v.Signals = append(v.Signals, signal)
 	switch v.Status {
 	case VerdictProven:
 		v.NextStep = "Every result was compiler-proven against the indexed revision. " +
@@ -323,8 +328,15 @@ func (r *Response) gradeSelf() {
 		incomplete = strings.TrimPrefix(incomplete+"; "+r.staleClause, "; ")
 	}
 	v := verdictFor(r.Items, r.Reliability, r.Truncated, incomplete)
-	if r.Provenance != nil && !r.Provenance.HeadMatchesBuild {
-		softenForStaleIndex(v)
+	// An index whose files match the working tree describes it, whatever
+	// commit it was last stamped at (applyDisk made that current).
+	if p := r.Provenance; p != nil {
+		switch {
+		case p.Freshness == FreshnessStale:
+			softenForStaleIndex(v, staleDiskSignal)
+		case !p.HeadMatchesBuild && p.Freshness != FreshnessCurrent:
+			softenForStaleIndex(v, staleIndexSignal)
+		}
 	}
 	// A patch the type checker rejects is not safe or proven, however sure
 	// each row is: the rows are the errors.

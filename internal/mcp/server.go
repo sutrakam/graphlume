@@ -134,6 +134,12 @@ type Deps struct {
 
 	Refresher Refresher
 
+	// Disk, when set, compares the files on disk with the index before every
+	// tool call, after the Refresher's check, so an answer says "current"
+	// only when they match and otherwise names the files that differ (see
+	// diskstate.go). Without it the freshness compares commits only.
+	Disk DiskComparer
+
 	// Indexer re-indexes the project for the front door's 'index' action.
 	// Nil means this server cannot write the index (see jobs.go).
 	Indexer IndexRunner
@@ -908,6 +914,16 @@ func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk
 		}
 		return read(withRunMemo(ctx), req, in)
 	}
+	// Then the files on disk are compared with the index the check left, so
+	// the answer can say whether it matches them. The tools that answer
+	// before the edit check do not wait for a walk either.
+	if s.deps.Disk != nil {
+		inner := h
+		walk := !answersBeforeRefresh(t.Name)
+		h = func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
+			return inner(withDisk(ctx, s.deps.Disk.DiskState(ctx, walk)), req, in)
+		}
+	}
 	// Every tool answers from an index that has caught up with the agent's
 	// edits, when the server is set up to check them. Done here so no tool
 	// can forget it, and outside the snapshot wrapper so the snapshot and
@@ -1459,8 +1475,21 @@ func (s *Server) provenanceFor(ctx context.Context, runID int64) *Provenance {
 			p.ProofSource = rec.Label()
 		}
 	}
+	d, compared := diskFrom(ctx)
+	if s.at != nil {
+		// An answer at another revision does not describe the working tree.
+		compared = false
+	}
 	if o, ok := refreshFrom(ctx); ok {
+		// A comparison after the check that found the files still matching
+		// the index moves "edits saved up to" forward to it.
+		if compared && d.Compared && len(d.Changed) == 0 && d.At.After(o.LastCheck) && !o.LastCheck.IsZero() {
+			o.LastCheck = d.At
+		}
 		applyRefresh(p, o)
+	}
+	if compared {
+		applyDisk(p, d)
 	}
 	return p
 }
@@ -1639,6 +1668,22 @@ func indexMayBeBehind(o RefreshOutcome) bool {
 // edit check may not have caught up (checkAnswerFreshness), puts the files
 // that differ in the first line and returns them.
 func (s *Server) answerFreshNote(ctx context.Context, r *Response, root string, paths []string) map[string]bool {
+	// The call's comparison with the files on disk already names the files
+	// that differ: nothing to hash.
+	if stale := diskStaleAmong(ctx, paths); len(stale) > 0 {
+		fr := answerFreshness{Stale: stale, Checked: len(paths)}
+		sort.Strings(fr.Stale)
+		r.staleClause = fr.Clause()
+		out := make(map[string]bool, len(stale))
+		for _, p := range stale {
+			out[p] = true
+		}
+		return out
+	}
+	if d, ok := diskFrom(ctx); ok && d.Compared && s.at == nil {
+		// Compared, and none of the answer's files differs.
+		return nil
+	}
 	o, ok := refreshFrom(ctx)
 	if !ok || !indexMayBeBehind(o) {
 		return nil

@@ -61,6 +61,10 @@ func (s *Server) unseenClause(ctx context.Context, r *Response) string {
 			parts = append(parts, fmt.Sprintf("resolution has not finished (%d file(s) still queued)", f.queue.Files))
 		}
 	}
+	if p := r.Provenance; p != nil && p.Freshness == FreshnessStale && len(p.ChangedFiles) > 0 {
+		parts = append(parts, fmt.Sprintf("%d file(s) on disk differ from the index (such as %s), so their changes are not in it",
+			p.ChangedOnDisk, p.ChangedFiles[0]))
+	}
 	if p := r.Provenance; p != nil && (p.Freshness == FreshnessBehind || p.Freshness == FreshnessDiverged) {
 		if p.BuiltAtSHA != "" && p.HeadSHA != "" && p.BuiltAtSHA != p.HeadSHA {
 			parts = append(parts, fmt.Sprintf("the index was built from %s and HEAD is now %s, so later changes are not in it",
@@ -106,6 +110,11 @@ func (s *Server) editedSinceIndexed(ctx context.Context, runID int64, language s
 		return ""
 	}
 	if o, ok := refreshFrom(ctx); ok && !indexMayBeBehind(o) {
+		return ""
+	}
+	if d, ok := diskFrom(ctx); ok && d.Compared {
+		// The call compared the files on disk with the index: the
+		// provenance names what differs, and no git process is needed.
 		return ""
 	}
 	gctx, cancel := context.WithTimeout(ctx, editedBudget)

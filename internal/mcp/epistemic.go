@@ -110,7 +110,7 @@ func (r *Response) reconcileEpistemic() {
 		r.Causes = append(r.Causes, "the response was truncated, so completeness cannot be claimed")
 		return
 	}
-	if r.staleClause != "" || r.pendingClause != "" || r.captureClause != "" || (r.Provenance != nil && r.Provenance.Freshness == FreshnessBehind) {
+	if r.staleClause != "" || r.pendingClause != "" || r.captureClause != "" || (r.Provenance != nil && (r.Provenance.Freshness == FreshnessBehind || r.Provenance.Freshness == FreshnessStale)) {
 		r.Epistemic = epistemicLowerBound
 		r.Causes = append(r.Causes, "the index state is stale or unverified against the working tree")
 		return

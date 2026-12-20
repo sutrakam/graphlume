@@ -130,10 +130,16 @@ func TestToolCallPrintsWhatAnMCPClientReceives(t *testing.T) {
 	}
 }
 
-var ageLine = regexp.MustCompile(`(?m)^.*\bago\b.*$`)
+var (
+	ageLine   = regexp.MustCompile(`(?m)^.*\bago\b.*$`)
+	clockTime = regexp.MustCompile(`\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ`)
+)
 
-// stripAge drops lines stating the index's age, which tick between two runs.
-func stripAge(s string) string { return ageLine.ReplaceAllString(s, "") }
+// stripAge drops lines stating the index's age, and the times answers say
+// the files on disk were compared at, which tick between two runs.
+func stripAge(s string) string {
+	return clockTime.ReplaceAllString(ageLine.ReplaceAllString(s, ""), "TIME")
+}
 
 func TestToolCallJSONCarriesTextAndStructuredResult(t *testing.T) {
 	parallelTest(t)

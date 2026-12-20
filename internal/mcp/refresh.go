@@ -137,13 +137,16 @@ func applyRefresh(p *Provenance, o RefreshOutcome) {
 	}
 }
 
+// editsSavedPrefix opens editsCheckedCaveat.
+const editsSavedPrefix = "Working-tree edits saved (staged or not) up to "
+
 // editsCheckedCaveat states what a checked index covers. The commit comparison
 // above still holds; what changes is that working-tree edits up to the check
 // are in the index.
 func editsCheckedCaveat(p *Provenance, at time.Time) string {
 	// Said on every answer, so it is kept to what the reader acts on: which
 	// edits are in, as of when, and which never are. (215 bytes before, 130 now.)
-	s := "Working-tree edits saved (staged or not) up to " + at.UTC().Format(time.RFC3339) +
+	s := editsSavedPrefix + at.UTC().Format(time.RFC3339) +
 		" are in this answer"
 	if n := len(p.RefreshedFiles) + p.RefreshedMore; n > 0 {
 		noun := "files"
