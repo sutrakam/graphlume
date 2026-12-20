@@ -84,7 +84,7 @@ func init() {
 (macro_invocation macro: (identifier) @name) @reference.call.macro
 (macro_invocation macro: (scoped_identifier name: (identifier) @name)) @reference.call.macro
 `, true)
-	definitionRefiners["rust"] = mutableStatics
+	definitionRefiners["rust"] = chainRefiners(mutableStatics, memberMethods("rust"))
 }
 
 // mutableStatics makes `static mut` a variable.

@@ -188,8 +188,8 @@ type CallTraits struct {
 
 	// ObjectsAreCallable reports that a singleton object can be called like a
 	// function, as its `apply`: Scala's `os.exists(p)` for `object exists`. The
-	// index holds an object as a variable, which a call cannot otherwise
-	// denote; see object.go.
+	// index holds an object as a class flagged singleton, which a call does
+	// not construct, so it cannot otherwise denote it; see object.go.
 	ObjectsAreCallable bool
 
 	// Overloads reports that one type may declare several different methods
@@ -646,10 +646,12 @@ func (s LanguageSpec) canBind(c registry.SymbolIndexEntry, kind model.EdgeKind) 
 	}
 	switch kind {
 	case model.EdgeCalls:
-		return isCallableKind(c.Kind) || (isConstructibleKind(c.Kind) && (s.Calls.CallConstructs || s.Calls.NewConstructs)) ||
+		return isCallableKind(c.Kind) || (isConstructible(c) && (s.Calls.CallConstructs || s.Calls.NewConstructs)) ||
 			(s.Calls.ValuesAreCallable && isValueKind(c.Kind)) || isMacroDefinition(c)
 	case model.EdgeExtends, model.EdgeImplements:
-		return isTypeKind(c.Kind)
+		// An object is a type a receiver may name, and no supertype: it has
+		// no subclass.
+		return isTypeKind(c.Kind) && !(c.Kind == string(model.KindClass) && c.Singleton)
 	default:
 		return true
 	}
@@ -665,11 +667,13 @@ func isValueKind(kind string) bool {
 	return kind == string(model.KindConstant) || kind == string(model.KindVariable)
 }
 
-// isConstructibleKind reports whether calling a symbol of this kind constructs
-// one: `Account(...)`, `Point{}` written as a call, a Go conversion. An
-// interface and a module are types and are not constructed by a call.
-func isConstructibleKind(kind string) bool {
-	return kind == string(model.KindClass)
+// isConstructible reports whether calling a symbol constructs one:
+// `Account(...)`, `Point{}` written as a call, a Go conversion. An interface
+// and a module are types and are not constructed by a call, and neither is a
+// Kotlin or Scala object, a class with its one instance already made (see
+// isObject).
+func isConstructible(s registry.SymbolIndexEntry) bool {
+	return s.Kind == string(model.KindClass) && !s.Singleton
 }
 
 // isTypeKind reports whether a symbol kind is a type: something a receiver may

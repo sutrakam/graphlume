@@ -18,7 +18,7 @@ import (
 // non-generic and generic ones.
 func (c call) twinParts(name string) (plain, generic []registry.SymbolIndexEntry) {
 	for _, s := range c.symbols[name] {
-		if !isConstructibleKind(s.Kind) || s.FQN != s.FilePath+":"+name || !c.spec.canBind(s, model.EdgeReferences) {
+		if !isConstructible(s) || s.FQN != s.FilePath+":"+name || !c.spec.canBind(s, model.EdgeReferences) {
 			continue
 		}
 		if s.Generic {
@@ -86,7 +86,7 @@ func (r *Resolver) partialAcrossDirs(c call, name string) (decision, bool) {
 	// Any other type of the name (nested, an interface, a namespace) leaves
 	// the name ambiguous as it was.
 	for _, s := range c.symbols[name] {
-		if isTypeKind(s.Kind) && c.spec.canBind(s, model.EdgeReferences) && (!isConstructibleKind(s.Kind) || s.FQN != s.FilePath+":"+name) {
+		if isTypeKind(s.Kind) && c.spec.canBind(s, model.EdgeReferences) && (!isConstructible(s) || s.FQN != s.FilePath+":"+name) {
 			return decision{}, false
 		}
 	}

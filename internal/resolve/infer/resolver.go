@@ -763,7 +763,7 @@ func (r *Resolver) ResolveFile(
 			return
 		}
 		kind := edgeKindFor(ref.Kind)
-		if kind == model.EdgeCalls && isConstructibleKind(best.entry.Kind) {
+		if kind == model.EdgeCalls && isConstructible(best.entry) {
 			// A call bound to a type constructs it. Recorded under its own
 			// kind, so "what calls this function" is answered from edges that
 			// point at callables.

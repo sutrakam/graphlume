@@ -515,8 +515,10 @@ func (r *Resolver) settlePending(d deferredRef, best candidate) (candidate, bool
 const ruleNamedObject = "declared on the object the receiver names"
 
 // callOnKotlinObject binds `CommandLineParser.tokenize(argv)`: a call on a
-// Kotlin `object`, which the index holds as a variable (lang_kotlin.go), and
-// whose members are qualified by its name. The object is identified as a type
+// Kotlin `object`, whose members are qualified by its name. An index written
+// before kotlin 7 holds the object as a variable, which no type rule finds;
+// one written since holds it as a class flagged singleton, which the type
+// rules find first (parse/memberkind.go). The object is identified as a type
 // would be, from where the call is (the same file, an import of it, its
 // package), and the call binds its member as a call on a type does. Nothing
 // is claimed for a name no object of the repository has, or for an object
@@ -527,7 +529,7 @@ func (r *Resolver) callOnKotlinObject(c call, name string) (decision, bool) {
 	}
 	var objects []registry.SymbolIndexEntry
 	for _, s := range c.typesNamed(name) {
-		if isObjectKind(s.Kind) && isModuleLevel(s) && s.Language == c.spec.Name {
+		if isObject(s) && isModuleLevel(s) && s.Language == c.spec.Name {
 			o := s
 			o.Kind = string(model.KindClass) // identified as a type is, below
 			objects = append(objects, o)

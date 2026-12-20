@@ -1,4 +1,4 @@
-0dca54603a183b05d8e6c1cdf6e653241dce584898b58fc4f97c7e26d75ac55c
+362d7127dc7a65f1e9a45a6b4e1a8eae7a7468726a91fad59bf71af347065efd
 shared 15
 apex 2
 astro 3
@@ -28,7 +28,7 @@ javascript 10
 jq 1
 json 1
 julia 1
-kotlin 6
+kotlin 7
 lua 3
 markdown 1
 matlab 1
@@ -39,11 +39,11 @@ perl 2
 php 4
 powershell 1
 properties 1
-python 7
+python 8
 r 1
 ruby 4
-rust 5
-scala 4
+rust 6
+scala 5
 svelte 3
 swift 3
 toml 1

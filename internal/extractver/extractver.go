@@ -435,9 +435,16 @@ const Shared = "15"
 // call, as a call on a function's local does (parse/shape.go); the resolver
 // binds it to the producer file's function of that name
 // (infer/destructured.go memberOfProducerFile).
-var perLanguage = map[string]int{"gomod": 1, "go": 10, "java": 5, "python": 7, "typescript": 12, "c_sharp": 8, "tsx": 11,
-	"javascript": 10, "rust": 5, "cpp": 7, "cuda": 2, "hlsl": 2, "php": 4, "scala": 4, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
-	"kotlin": 6, "c": 6, "lua": 3, "dart": 4, "elixir": 4, "haskell": 5, "objc": 8, "bash": 2, "zig": 1, "julia": 1, "swift": 3,
+//
+// python 8, rust 6, kotlin 7, scala 5: a definition written directly in the
+// body of a type (a Python class, a Rust impl or trait, a Kotlin class,
+// interface, object or companion, a Scala class, trait, object or enum) is a
+// method, not a function (parse/memberkind.go). A Kotlin or Scala `object` is a
+// class flagged singleton, no longer a variable, and a Scala companion object
+// is not a symbol of its own: its members are its class's.
+var perLanguage = map[string]int{"gomod": 1, "go": 10, "java": 5, "python": 8, "typescript": 12, "c_sharp": 8, "tsx": 11,
+	"javascript": 10, "rust": 6, "cpp": 7, "cuda": 2, "hlsl": 2, "php": 4, "scala": 5, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
+	"kotlin": 7, "c": 6, "lua": 3, "dart": 4, "elixir": 4, "haskell": 5, "objc": 8, "bash": 2, "zig": 1, "julia": 1, "swift": 3,
 	"vue": 3, "svelte": 3, "astro": 3, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "matlab": 1, "ocaml": 1,
 	"powershell": 1, "perl": 2, "r": 1, "erlang": 1, "clojure": 1, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1, "markdown": 1,
 	"yaml": 1, "json": 1, "toml": 1, "properties": 1, "xml": 1}

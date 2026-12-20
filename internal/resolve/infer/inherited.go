@@ -462,7 +462,7 @@ func (r *Resolver) drainChunk(
 			continue
 		}
 		kind := edgeKindFor(d.kind)
-		if kind == model.EdgeCalls && isConstructibleKind(best.entry.Kind) {
+		if kind == model.EdgeCalls && isConstructible(best.entry) {
 			// The rule ResolveFile applies to a call bound to a type. A bare
 			// `Item(...)` written in a class is parked here whenever the
 			// repository declares a member named Item (a Dart or Kotlin

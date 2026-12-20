@@ -250,7 +250,7 @@ func (r *Resolver) fmConstruct(c call) decision {
 	local, imported := r.fmVisible(c)
 	var types []registry.SymbolIndexEntry
 	for _, s := range append(local, fmNarrow(c, imported)...) {
-		if isConstructibleKind(s.Kind) {
+		if isConstructible(s) {
 			types = append(types, s)
 		}
 	}
@@ -357,7 +357,7 @@ func (r *Resolver) fmQualified(c call, stats *Stats) decision {
 	if rules.members && len(segs) == 1 && capitalised(segs[0]) && c.ref.ReceiverKind != model.ReceiverValue {
 		var types []registry.SymbolIndexEntry
 		for _, s := range c.symbols[segs[0]] {
-			if isConstructibleKind(s.Kind) && moduleLevel(lang, s) && r.fmTypeVisible(c, s) {
+			if isConstructible(s) && moduleLevel(lang, s) && r.fmTypeVisible(c, s) {
 				types = append(types, s)
 			}
 		}
@@ -380,7 +380,7 @@ func (r *Resolver) fmQualified(c call, stats *Stats) decision {
 	if rules.members && c.ref.ReceiverKind == model.ReceiverType && len(segs) == 1 {
 		var types []registry.SymbolIndexEntry
 		for _, s := range c.symbols[segs[0]] {
-			if isConstructibleKind(s.Kind) && moduleLevel(lang, s) && r.fmTypeVisible(c, s) {
+			if isConstructible(s) && moduleLevel(lang, s) && r.fmTypeVisible(c, s) {
 				types = append(types, s)
 			}
 		}

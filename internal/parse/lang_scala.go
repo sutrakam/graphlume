@@ -31,12 +31,13 @@ import (
 // f is a val), symbolic operators (`a + b`), and string interpolators.
 //
 // An `object` would be indexed as a FUNCTION by the catch-all kind, so a companion
-// would compete with its class for every `Widget(3)`. It is a variable: a
-// singleton value, neither called nor constructed, which beats the function it
-// also produces when the two are merged. Its members are qualified under its
-// name (shape.go), which is what `Widget.make()` finds them by. (A class or a
-// module would make `extends Widget` ambiguous wherever a
-// class has a companion.)
+// would compete with its class for every `Widget(3)`. It is a class flagged
+// singleton (memberkind.go), which beats the function it also produces when the
+// two are merged, and which the resolver neither constructs nor takes for a
+// supertype. Its members are qualified under its name (shape.go), which is what
+// `Widget.make()` finds them by. A companion, an object beside the class, trait
+// or enum of its name, is no symbol of its own, so `extends Widget` and
+// `Widget(3)` find the class alone.
 func init() {
 	registerDefinitions("scala", `
 (call_expression function: (identifier) @name) @reference.call
@@ -48,7 +49,7 @@ func init() {
 (instance_expression (stable_type_identifier (type_identifier) @name .) @reference.call.new)
 (instance_expression (generic_type type: (type_identifier) @name) @reference.call.new)
 (instance_expression (generic_type type: (stable_type_identifier (type_identifier) @name .)) @reference.call.new)
-(object_definition name: (identifier) @name) @definition.variable
+(object_definition name: (identifier) @name) @definition.class
 (function_definition . (operator_identifier) @name) @definition.function
 (function_declaration . (operator_identifier) @name) @definition.function
 (function_definition (modifiers) . (operator_identifier) @name) @definition.function
@@ -62,7 +63,7 @@ func init() {
 (val_definition pattern: (identifier) @name) @definition.field
 (var_definition pattern: (identifier) @name) @definition.field
 `, false)
-	definitionRefiners["scala"] = dropLocalDefinitions
+	definitionRefiners["scala"] = chainRefiners(dropLocalDefinitions, scalaObjects, memberMethods("scala"))
 }
 
 // Operators, type members, and what is not a member.
