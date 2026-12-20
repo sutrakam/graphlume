@@ -1302,8 +1302,16 @@ read from the registry; nothing is estimated.
 
 `--fail-if-stale[=DURATION]` makes `status` a gate: after printing the report it
 exits 1 when the index is behind `HEAD`, is absent, empty or on another schema,
-or, when a DURATION such as `24h` is given, was last indexed longer ago than
-that. A DURATION that does not parse exits 2.
+when files on disk differ from it (uncommitted edits included; up to ten are
+named), or, when a DURATION such as `24h` is given, was last indexed longer ago
+than that. A DURATION that does not parse exits 2.
+
+`Freshness:` is the word an MCP answer from this index would carry: `current`
+when the files on disk match the index, uncommitted edits included, `stale`
+when they do not (`Changed since:` counts them and names up to ten), `unknown`
+when the comparison ran past its 1.5 s budget. Files GraphLume does not index
+(excluded, binary, or of no language it reads) never count. `--json` has
+`freshness`, `changed_since_index` (-1 when not measured) and `changed_files`.
 
 `--metrics` prints the call, latency, error and watch figures (calls, errors and
 latency per tool, watch updates and lag) that local `graphlume serve` and
@@ -5440,12 +5448,20 @@ again. Before every answer the server compares the working tree with the index
 and re-indexes the files changed since the last check, so the next answer
 describes the code as it is now. The answer says so: its provenance carries
 `edits_checked_at` and `refreshed_files`, and its text has a line such as
-`refreshed before answering: internal/a.go`.
+`refreshed before answering: internal/a.go`. `freshness: current` means the
+files on disk match the index, uncommitted edits included; when they do not
+(a change still being re-indexed, a file a parse limit left, or any edit with
+`--check-edits=false`) the answer says `freshness: stale` and names the files
+on a `changed since index:` line. See
+[freshness](../reference/mcp-tools.md#freshness).
 
 - A check costs about 0.2 s on a 2,000-file repository and 0.5 s on a
   25,000-file one. It runs at most every 2 seconds, and less often the longer
   it takes (ten times its own duration, up to 30 seconds), so it uses at most
-  about a tenth of the server's time.
+  about a tenth of the server's time. Between checks, a stat of every file and
+  directory the last check saw (0.6 ms on 576 entries, 8 ms on 9,000) finds an
+  edit made since, and the check then runs at once, unless another writer held
+  the index lock at the last attempt.
 - Nothing is written when nothing changed.
 - The index is written through its own handle and under `.graphlume/reindex.lock`,
   the lock git hooks and `--watch` take. When another update holds it for more
