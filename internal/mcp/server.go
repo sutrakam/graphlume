@@ -161,8 +161,9 @@ type Deps struct {
 	Roots func() []RootInfo
 
 	// RootRouter, when set, gives every tool the optional `root` argument:
-	// a call naming another registered checkout, or a linked worktree of
-	// one, is answered from that checkout's index (root.go). Nil keeps the
+	// a call naming a linked worktree of this repository, or a registered
+	// checkout inside it, is answered from that checkout's index; with
+	// RootRouter.AllowAny, any registered checkout (root.go). Nil keeps the
 	// server answering for its own project only.
 	RootRouter *RootRouter
 
@@ -822,6 +823,9 @@ func profileTools(p config.MCPProfile) map[string]bool {
 const (
 	projectArgDescription = "Repository id or opened folder. Omit for the default."
 	rootArgDescription    = "Path of another registered checkout or worktree. Omit for this one."
+	// rootArgConfinedDescription is `root` without the opt-in: confined to
+	// this server's project.
+	rootArgConfinedDescription = "Path of a worktree or checkout in this project. Omit for this one."
 )
 
 // compactOutputSchema is the output schema every tool advertises.
@@ -853,7 +857,7 @@ func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk
 		addProjectArg[In](t)
 	}
 	if s.deps.RootRouter != nil && derived {
-		addRootArg[In](t)
+		addRootArg[In](t, s.deps.RootRouter.argDescription())
 	}
 	for arg, d := range ownArgDescriptions[t.Name] {
 		describeArg[In](t, arg, d)

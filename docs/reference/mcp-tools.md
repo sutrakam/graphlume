@@ -38,6 +38,8 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 
 The front door's `at` argument answers `symbol`, `search`, `callers`, `callees`, `references`, `implementations` and `paths` at another commit or tag instead of the working tree. The answer comes from the shared store's kept index of that commit or, when the server is not `--read-only`, from a temporary index built from a detached checkout and removed before the answer returns. Its summary names the commit, and its notes name the files that index could not parse. Other actions refuse `at` with `invalid_argument`.
 
+**Another checkout: `root`.** Started by `graphlume serve` for one project, every tool also takes an optional `root`: the path of a linked worktree of the repository, or of a registered checkout inside the project, answered from that checkout's own index. Any other path, whether named directly, through a symlink or with `..`, is answered `UNKNOWN` with `index_status: root_outside_project`, the allowed roots and the opt-in (`serve --allow-any-root`, or `serve.allow_any_root: true` in user config), and nothing is opened for it. With the opt-in, any registered repository is reachable. A server of several repositories (`serve --all`, `--repos`) takes `project` instead.
+
 ## Tools
 
 | Tool | Profile | Parameters | What it does |

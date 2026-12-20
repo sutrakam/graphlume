@@ -34,6 +34,7 @@ func newServeCmd(g *Global) *cobra.Command {
 		toolProfile          string
 		estateFile           string
 		stateless            bool
+		allowAnyRoot         bool
 		reuseToken           bool
 		syncRepos            bool
 		githubApp            bool
@@ -117,6 +118,13 @@ written through its own handle and under the
 same lock git hooks and --watch use; the agent's connection stays read-only.
 --check-edits=false turns it off, and answers then say working-tree edits
 are not reflected.
+
+Every tool also takes an optional root: the path of a linked worktree of this
+repository, or of a registered checkout inside this project (a workspace
+member), answered from that checkout's own index. Any other path, reached
+directly, through a symlink or with '..', is refused with the allowed roots
+named. --allow-any-root (or serve: {allow_any_root: true} in user config) lets
+root name any registered repository instead.
 
 With --watch the server also keeps the index current between questions, as
 'graphlume watch' does. Nothing is printed: stdout is the MCP transport.
@@ -316,9 +324,11 @@ someone other than you.`,
 						"in", cfg.RepoRoot)
 				}
 			}
-			// Every tool takes `root`: another registered checkout, or a
-			// linked worktree of one, answered from its own index.
-			rootRouter, closeRoots := rootRouterFor(ctx, g, serverOpts)
+			// Every tool takes `root`: a linked worktree of this repository,
+			// or a registered checkout inside it, answered from its own index.
+			// Confined to this project's worktrees and the checkouts inside
+			// it unless --allow-any-root or serve.allow_any_root opts in.
+			rootRouter, closeRoots := rootRouterFor(ctx, g, serverOpts, allowAnyRoot)
 			defer closeRoots()
 			serverOpts.RootRouter = rootRouter
 			srv, closeServer, err := open(ctx, g, serverOpts)
@@ -519,6 +529,8 @@ someone other than you.`,
 	cmd.Flags().StringSliceVar(&allowedHosts, "allowed-host", nil, "with --http, also accept this Host/Origin hostname (repeatable), e.g. a tunnel's hostname")
 	cmd.Flags().BoolVar(&allowPathTokenRemote, "allow-path-token-remote", false,
 		"with --http, answer /mcp/<path token> for requests through a tunnel or proxy; the path token is new each run, separate from the bearer token, and written to .graphlume/mcp-path-token")
+	cmd.Flags().BoolVar(&allowAnyRoot, "allow-any-root", false,
+		"let a tool's root argument name any registered repository, not only this project's worktrees and the checkouts inside it (default: serve.allow_any_root in user config, else off)")
 	cmd.Flags().StringVar(&auditLog, "audit-log", "", "append one JSON line per tool call to this file (default: $"+auditLogEnv+"); records the call, never the answer")
 	cmd.Flags().BoolVar(&stateless, "stateless", false,
 		"with --http, keep no sessions, so clients can negotiate MCP 2026-07-28 (default: serve.stateless in user config, else stateful)")

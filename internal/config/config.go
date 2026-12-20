@@ -698,6 +698,11 @@ type ServeUserConfig struct {
 	// MCP 2026-07-28 clients negotiate. The --stateless flag, when given,
 	// wins over it. It has no effect on stdio.
 	Stateless bool `yaml:"stateless,omitempty"`
+	// AllowAnyRoot lets the `root` argument of a one-project `serve` name
+	// any registered repository, not only the server's own project (its
+	// worktrees and the checkouts inside it). The --allow-any-root flag
+	// sets it too.
+	AllowAnyRoot bool `yaml:"allow_any_root,omitempty"`
 }
 
 // SyncUserConfig is the sync: block of user config. USER CONFIG ONLY: it
@@ -981,6 +986,12 @@ type Config struct {
 	// ServeStateless is serve.stateless from user config: `serve --http`
 	// without sessions unless --stateless says otherwise. User config only.
 	ServeStateless bool
+
+	// ServeAllowAnyRoot is serve.allow_any_root from user config: a
+	// one-project `serve` answers `root` for any registered repository.
+	// User config only, so a cloned repository cannot widen what a server
+	// started in it reaches.
+	ServeAllowAnyRoot bool
 
 	// PullWorkflow is pull.workflow from user config. User config only.
 	PullWorkflow string
@@ -1565,6 +1576,7 @@ func applyUser(cfg *Config, uc UserConfig) {
 		cfg.AllowEdits = true
 	}
 	cfg.ServeStateless = uc.Serve.Stateless
+	cfg.ServeAllowAnyRoot = uc.Serve.AllowAnyRoot
 	cfg.PullWorkflow = strings.TrimSpace(uc.Pull.Workflow)
 	cfg.UIIdleExit = strings.TrimSpace(uc.UI.IdleExit)
 	cfg.SyncInterval = strings.TrimSpace(uc.Sync.Interval)

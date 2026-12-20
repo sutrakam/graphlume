@@ -317,6 +317,35 @@ func TestPromptGroundingTimeoutIsBounded(t *testing.T) {
 	}
 }
 
+// TestServeAllowAnyRootIsUserConfigOnly: serve.allow_any_root comes from
+// the user's own config; a repository's .graphlume.yml cannot widen what a
+// server started in it reaches.
+func TestServeAllowAnyRootIsUserConfigOnly(t *testing.T) {
+	repo := t.TempDir()
+	cfgHome := t.TempDir()
+	t.Setenv("GRAPHLUME_CONFIG_HOME", cfgHome)
+
+	cfg, err := Load(repo)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.ServeAllowAnyRoot {
+		t.Fatal("serve.allow_any_root is on with no config; the default must confine root")
+	}
+	writeFile(t, filepath.Join(cfgHome, "config.yml"), "serve:\n  allow_any_root: true\n")
+	if cfg, err = Load(repo); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if !cfg.ServeAllowAnyRoot {
+		t.Fatal("serve.allow_any_root: true in user config was not applied")
+	}
+	writeFile(t, filepath.Join(cfgHome, "config.yml"), "")
+	writeFile(t, filepath.Join(repo, RepoConfigName), "serve:\n  allow_any_root: true\n")
+	if cfg, err := Load(repo); err == nil && cfg.ServeAllowAnyRoot {
+		t.Fatal("serve.allow_any_root in .graphlume.yml was applied")
+	}
+}
+
 // TestServeStatelessIsUserConfigOnly: serve.stateless comes from the user's
 // own config, and a repository's .graphlume.yml cannot set it.
 func TestServeStatelessIsUserConfigOnly(t *testing.T) {
