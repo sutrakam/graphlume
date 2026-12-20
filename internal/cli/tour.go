@@ -88,12 +88,16 @@ func buildTour(ctx context.Context, src tourSource, runID int64, opts tourOption
 			add(ep.HandlerID, ep.Signature)
 		}
 	}
-	mains, err := src.FindSymbolsByName(ctx, runID, "main", "function", 20)
-	if err != nil {
-		return nil, fmt.Errorf("tour: read main: %w", err)
-	}
-	for _, m := range mains {
-		add(m.ID, "")
+	// A main written in a type is a method: Scala's `object Main { def main }`,
+	// Java's static main.
+	for _, kind := range []model.EntityKind{model.KindFunction, model.KindMethod} {
+		mains, err := src.FindSymbolsByName(ctx, runID, "main", string(kind), 20)
+		if err != nil {
+			return nil, fmt.Errorf("tour: read main: %w", err)
+		}
+		for _, m := range mains {
+			add(m.ID, "")
+		}
 	}
 
 	filter := registry.EdgeFilter{Kinds: []string{string(model.EdgeCalls)}, MinConfidence: opts.MinConfidence}

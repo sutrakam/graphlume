@@ -150,7 +150,7 @@ func wikiPage(ctx context.Context, src wikiGraph, runID int64, c communities.Com
 		}
 		for _, sym := range fd.Symbols {
 			line := fmt.Sprintf("`%s` (%s) at %s:%d", sym.Name, sym.Kind, p, sym.Range.Start.Line)
-			if sym.Name == "main" && sym.Kind == model.KindFunction {
+			if sym.Name == "main" && (sym.Kind == model.KindFunction || sym.Kind == model.KindMethod) {
 				entry = append(entry, line)
 			}
 			if sym.Exported && isWikiKind(sym.Kind) {
