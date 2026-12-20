@@ -136,8 +136,8 @@ func (a answerFreshness) Clause() string {
 	if len(shown) > 5 {
 		shown, more = shown[:5], fmt.Sprintf(" and %d more", len(a.Stale)-5)
 	}
-	return fmt.Sprintf("%d file(s) this answer uses changed on disk since they were indexed and the edit "+
-		"check could not re-index them in time: %s%s; ask again once the index has caught up",
+	return fmt.Sprintf("%d file(s) this answer uses changed on disk since they were indexed and are not "+
+		"re-indexed yet: %s%s; ask again once the index has caught up",
 		len(a.Stale), strings.Join(shown, ", "), more)
 }
 

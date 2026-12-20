@@ -1384,6 +1384,21 @@ fastapi/routing.py:
 
 Only neighbouring rows are merged, so the order is the ranking's. The structured answer has one item per site, with the full path, name and reason on each.
 
+### Freshness
+
+Every answer says how it stands against the code on a `freshness:` line, and the structured result carries the same under `provenance`:
+
+| `freshness` | Meaning |
+|---|---|
+| `current` | The files on disk match the index, uncommitted edits included, compared for this answer |
+| `stale` | Files on disk differ from the index: edited, added or deleted since it was last updated, committed or not. A `changed since index:` line counts them and names the first ten (`changed_on_disk`, `changed_files`); an answer that rests on one of them opens `UNRELIABLE` and names it |
+| `behind` | Part of a large change is still being re-indexed in the background |
+| `unknown` | The files on disk could not be compared with the index for this answer (the comparison ran past its 1.5 s budget, or a tool that answers at once found that something may have changed); the provenance line says why |
+
+Files GraphLume does not index (excluded, binary, or of no language it reads) never make an answer stale. Unsaved editor buffers are not files on disk and are never in an answer. `head_matches_build` still compares commits only: an index whose files match HEAD's is `current` even when it was last stamped at an earlier commit, and the provenance line names both commits.
+
+The comparison costs little: after one walk of the tree, a stat of each file and directory it saw tells whether anything may have changed, and the tree is walked again only when something did or the index was written. With the edit check on (`serve`'s default) the same stat starts the check at once, so an edit is re-indexed before the next answer instead of after the check's interval.
+
 ### The first line
 
 The first line under `SYSTEM METADATA` is the summary. It is written to be safe to act on by itself. When the index cannot stand behind the answer, the line opens with one of these words and the reason:
@@ -1391,7 +1406,7 @@ The first line under `SYSTEM METADATA` is the summary. It is written to be safe 
 | First word | Meaning | What to do |
 |---|---|---|
 | `UNKNOWN` | Nothing can be concluded. The symbol's language yields no references in this index, or none has been resolved | Do not use the answer. Search for the name |
-| `UNRELIABLE` | Most references in the symbol's language are unbound, so the rows are a minority of the evidence. Not said of a symbol whose own references are all accounted for (below) | Treat the rows as leads |
+| `UNRELIABLE` | Most references in the symbol's language are unbound, so the rows are a minority of the evidence. Not said of a symbol whose own references are all accounted for (below). Also said, with the files named, when a file the answer uses changed on disk and is not re-indexed yet (see [Freshness](#freshness)) | Treat the rows as leads; for changed files, ask again once they are re-indexed |
 | `UNVERIFIED` | Some rows are probably bound to the wrong definition: the index records a call made on something that cannot reach it, such as a Go function called through a value | Read how each row's call is written; discard the ones made on a value, an instance or an expression |
 | `INCOMPLETE` | The rows are sound and the list is known to be short: rows were cut, references spelled like the symbol were left unbound, its name occurs where no call is recorded, the confidence floor left callers out, or supertype references did not become subtypes | Use the rows, conclude nothing from what is absent, read on with `offset` |
 | `AMBIGUOUS` | The name matched several definitions and nothing was analysed | Pass `path` and `line` from one of the listed rows |

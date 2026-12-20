@@ -1458,6 +1458,14 @@ func renderProvenance(p *Provenance) string {
 	if p != nil && p.Freshness != "" {
 		b.WriteString("freshness: " + singleLine(p.Freshness) + "\n")
 	}
+	if p != nil && p.ChangedOnDisk > 0 {
+		line := "changed since index: " + pluralCount(p.ChangedOnDisk, "file") + ": " +
+			strings.Join(singleLineAll(p.ChangedFiles), ", ")
+		if more := p.ChangedOnDisk - len(p.ChangedFiles); more > 0 {
+			line += fmt.Sprintf(" and %d more", more)
+		}
+		b.WriteString(line + "\n")
+	}
 	if p != nil && p.Caveat != "" {
 		b.WriteString("provenance: " + singleLine(p.Caveat) + "\n")
 	}

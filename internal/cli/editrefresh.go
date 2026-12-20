@@ -62,6 +62,15 @@ type editRefresher struct {
 	// progress holds mu for seconds, and the edit's answer must not wait.
 	dirty    atomic.Bool
 	interval time.Duration
+	// disk, when set, is the server's comparison of the files on disk with
+	// the index: a stat of what it last saw that finds a difference makes
+	// the next check run at once (so an edit made inside the interval is in
+	// the next answer), and each check hands it its walk (seed). busyUntil
+	// (Unix ns) is the back-off after another writer held the lock, which a
+	// difference does not cut short.
+	disk      *diskComparer
+	busyUntil atomic.Int64
+
 	disabled error // set once when checking cannot work for good
 
 	// openFailures counts consecutive failures to open the writable handle;
@@ -328,6 +337,9 @@ func (r *editRefresher) run(ctx stdctx.Context) devmcp.RefreshOutcome {
 	if r.gitMoved(ctx) {
 		r.dirty.Store(true)
 	}
+	if r.disk != nil && time.Now().UnixNano() >= r.busyUntil.Load() && r.disk.suspect(ctx) {
+		r.dirty.Store(true)
+	}
 	if r.lease != nil && !r.lease.IsLeader() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -401,9 +413,13 @@ func (r *editRefresher) checkNow(ctx stdctx.Context) devmcp.RefreshOutcome {
 			if r.interval < checkCeiling {
 				r.interval = min(max(r.interval, checkFloor)*2, checkCeiling)
 			}
+			r.busyUntil.Store(r.last.Add(r.interval).UnixNano())
 			return devmcp.RefreshOutcome{LastCheck: r.last, Busy: true}
 		}
 		return devmcp.RefreshOutcome{LastCheck: r.last, Err: err}
+	}
+	if r.disk != nil {
+		r.disk.writing()
 	}
 	var pendingSeen time.Time
 	if fi, err := os.Stat(pendingPath); err == nil { //nolint:gosec // G703: built from the project's own .graphlume directory or index path
@@ -476,6 +492,7 @@ func (r *editRefresher) checkNow(ctx stdctx.Context) devmcp.RefreshOutcome {
 			return devmcp.RefreshOutcome{LastCheck: began, Err: fmt.Errorf("clear the pending set: %w", err)}
 		}
 		r.settled(pendingPath, pendingSeen, began)
+		r.seedDisk(ctx, changes, began, nil)
 		return devmcp.RefreshOutcome{LastCheck: began}
 	}
 
@@ -488,7 +505,7 @@ func (r *editRefresher) checkNow(ctx stdctx.Context) devmcp.RefreshOutcome {
 		return out
 	}
 
-	if _, err := pipeline.Refresh(ctx, r.reg, run.ID, r.walker, pipeline.RefreshOptions{
+	stats, err := pipeline.Refresh(ctx, r.reg, run.ID, r.walker, pipeline.RefreshOptions{
 		RunningAs: run.ProducerVersion,
 		// Inside a tool call: a queue of re-resolution an earlier pass left
 		// is drained by `graphlume index` or the background writer.
@@ -501,13 +518,27 @@ func (r *editRefresher) checkNow(ctx stdctx.Context) devmcp.RefreshOutcome {
 		GoTypes:           goTypesSession(),
 		// reindex.lock is held (acquired above).
 		Atomic: atomicPassUnderLock(r.g.Config()),
-	}); err != nil {
+	})
+	if err != nil {
 		return devmcp.RefreshOutcome{LastCheck: began, Err: fmt.Errorf("re-index changed files: %w", err)}
 	}
 	r.requestEmbed(run.ID)
 	r.settled(pendingPath, pendingSeen, began)
+	if stats.Remaining == 0 {
+		// The files a parse limit left as the index holds them still differ.
+		r.seedDisk(ctx, changes, began, append(append([]string(nil), stats.VanishedKept...), stats.ParseTooSlow...))
+	}
 	r.g.Log().Info("re-indexed files changed since the last answer", "files", len(paths), "took", time.Since(began).Round(time.Millisecond))
 	return devmcp.RefreshOutcome{LastCheck: began, Refreshed: paths}
+}
+
+// seedDisk hands the check's walk to the server's comparison with the files
+// on disk, so the answer to this call does not walk the tree again.
+func (r *editRefresher) seedDisk(ctx stdctx.Context, changes []pipeline.FileChange, began time.Time, remaining []string) {
+	r.busyUntil.Store(0)
+	if r.disk != nil {
+		r.disk.seed(ctx, changes, began, remaining)
+	}
 }
 
 // settled records a successful check: the stamp for followers, and the

@@ -162,8 +162,8 @@ func TestABusyIndexIsReportedNotWaitedFor(t *testing.T) {
 }
 
 // The portal promises never to cause a write, and goes through the same
-// server: without CheckEdits there is no check and the caveat says edits are
-// invisible.
+// server: without CheckEdits there is no check, and the answer says which
+// saved files the index does not reflect.
 func TestWithoutCheckEditsNothingIsChecked(t *testing.T) {
 	parallelTest(t)
 	root, inv := editSession(t, false)
@@ -172,8 +172,9 @@ func TestWithoutCheckEditsNothingIsChecked(t *testing.T) {
 	if len(p.Items) != 0 || p.Provenance.EditsCheckedAt != "" {
 		t.Fatalf("an edit was picked up with checking off:\n%s", res.Text)
 	}
-	if !strings.Contains(p.Provenance.Caveat, "invisible to the index") {
-		t.Errorf("the caveat does not say edits are not reflected: %q", p.Provenance.Caveat)
+	if !strings.Contains(p.Provenance.Caveat, "1 file on disk differs from the index") || !strings.Contains(p.Provenance.Caveat, "b.go") ||
+		!strings.Contains(res.Text, "freshness: stale") {
+		t.Errorf("the answer does not say the saved edit is not reflected: %q\n%s", p.Provenance.Caveat, res.Text)
 	}
 }
 

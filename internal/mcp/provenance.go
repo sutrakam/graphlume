@@ -76,20 +76,37 @@ type Provenance struct {
 	// had to do when this answer was given; absent once it is done.
 	RefreshPending int `json:"refresh_pending,omitempty"`
 
-	// Freshness is the index's standing against HEAD: current (built from
-	// HEAD), behind (built from an ancestor of HEAD, or files are still being
-	// re-indexed), diverged (built from a commit HEAD does not descend from,
-	// as after a branch switch or rebase) or unknown (a commit is missing or
-	// cannot be compared). Commits only; the caveat covers the working tree.
+	// ChangedOnDisk counts the files on disk that differ from the index
+	// (added, edited or deleted since it was last updated, uncommitted edits
+	// included), when the server compared them for this answer; ChangedFiles
+	// names the first maxDiskChangedListed of them, sorted. Files GraphLume does
+	// not index (excluded, or of no language it reads) never count.
+	ChangedOnDisk int      `json:"changed_on_disk,omitempty"`
+	ChangedFiles  []string `json:"changed_files,omitempty"`
+
+	// Freshness is the index's standing: current (built from HEAD and, when
+	// the server compared them, matching the files on disk, uncommitted
+	// edits included), stale (built from HEAD, but files on disk differ from
+	// it: ChangedOnDisk), behind (built from an ancestor of HEAD, or files
+	// are still being re-indexed), diverged (built from a commit HEAD does
+	// not descend from, as after a branch switch or rebase) or unknown (a
+	// commit is missing or cannot be compared, or the files on disk could
+	// not be compared for this answer).
 	Freshness string `json:"freshness"`
 
 	// Caveat is always set. It states what the comparison above does not cover.
 	Caveat string `json:"caveat"`
+
+	// commitCaveat is the part of Caveat ProvenanceFor wrote from the
+	// commit comparison, which applyDisk restates once the files on disk
+	// were compared; what applyRefresh put around it stays.
+	commitCaveat string
 }
 
 // Freshness values.
 const (
 	FreshnessCurrent  = "current"
+	FreshnessStale    = "stale"
 	FreshnessBehind   = "behind"
 	FreshnessDiverged = "diverged"
 	FreshnessUnknown  = "unknown"
@@ -135,6 +152,7 @@ func ProvenanceFor(builtAtSHA, headSHA string, ageSeconds int64) *Provenance {
 		HeadMatchesBuild: matches,
 		AgeSeconds:       ageSeconds,
 		Caveat:           caveat,
+		commitCaveat:     caveat,
 	}
 }
 

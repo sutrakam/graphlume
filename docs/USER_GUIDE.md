@@ -201,7 +201,8 @@ Relationships:     483 (exact compiler-proven: 439 [bit-exact 90.9%], heuristic:
 Go graph:          type-checked (go/types): 425 exact edge(s) across 34 of 34 Go file(s)
 Typescript graph:  compiler-checked (scip-typescript): 14 exact edge(s) across 3 of 3 file(s)
 Last indexed:      2026-11-25T00:57:15+05:30
-Changed since:     1 file has changed since the last index; run 'graphlume index' to update it
+Freshness:         stale
+Changed since:     1 file has changed since the last index (internal/a.go); run 'graphlume index' to update it
 Kept current:      by agents, which re-index edited files before answering; for the CLI and portal run 'graphlume hooks install' or 'graphlume watch'
 Index size:        984.0 KiB
 MCP profile:       minimal
@@ -209,7 +210,7 @@ MCP profile:       minimal
 Quality: 91% of relationships are compiler-proven; the rest are graded by how sure they are.
 ```
 
-**Changed since** says whether the index still matches the files on disk, and **Kept current** says what updates it. The line to watch for accuracy is **Relationships**: the share that is compiler-proven. To raise it, install the compiler indexers your languages need:
+**Freshness** and **Changed since** say whether the index still matches the files on disk, uncommitted edits included (`current` or `stale`, with up to ten changed files named; files GraphLume does not index never count), and **Kept current** says what updates it. Agents see the same word on every answer's `freshness:` line. The line to watch for accuracy is **Relationships**: the share that is compiler-proven. To raise it, install the compiler indexers your languages need:
 
 ```bash
 graphlume indexers list       # what would run for this repository, and what is missing
