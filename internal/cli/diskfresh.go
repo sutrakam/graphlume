@@ -43,9 +43,11 @@ import (
 // or renamed into it: an editor's atomic save, a new package). A time within
 // diskRacyWindow of the walk that took it cannot tell a write during the walk
 // from one before it, so such an entry is always looked at again (git's
-// "racily clean" entry; see internal/acquire/fs/trust.go). Not caught: a file
-// added to a directory holding no file GraphLume saw, until anything else
-// changes or the index is written.
+// "racily clean" entry; see internal/acquire/fs/trust.go). Every directory
+// the walk entered is stat'ed, those holding no file it saw included, so a
+// file added to an empty folder (or to a new folder inside one) is caught by
+// that folder's time. Not caught: a file added inside a directory the walk
+// did not enter (excluded or ignored), which no reader of the index sees.
 type diskComparer struct {
 	root   string
 	reg    *registry.Registry
@@ -217,11 +219,12 @@ func (c *diskComparer) startWalk(ctx stdctx.Context, tok string, run *model.Inde
 			dw.err = err
 			return
 		}
+		dirs := walker.Dirs()
 		// Taken against the token read before the walk: a write that
 		// landed during it leaves the two different, and the next call
 		// compares again.
 		dw.snap = &diskSnapshot{token: tok, changed: changed, began: dw.began,
-			entries: snapshotEntries(root, seen, dw.began)}
+			entries: snapshotEntries(root, seen, dirs, dw.began)}
 	}()
 	return nil
 }
@@ -292,10 +295,10 @@ func (c *diskComparer) writing() {
 
 // seed takes the edit check's comparison as this comparer's: changes is
 // every file its walk saw (pipeline.DiffWith, which lists unchanged files
-// too), began when the walk started, and remaining the changed files the
-// check left as the index holds them. Called after the check's write, so the
+// too), dirs every directory it entered, began when the walk started, and
+// remaining the changed files the check left as the index holds them. Called after the check's write, so the
 // token read here is the state the answer reads.
-func (c *diskComparer) seed(ctx stdctx.Context, changes []pipeline.FileChange, began time.Time, remaining []string) {
+func (c *diskComparer) seed(ctx stdctx.Context, changes []pipeline.FileChange, dirs []string, began time.Time, remaining []string) {
 	tok, _, err := diskIndexToken(ctx, c.reg)
 	if err != nil {
 		return
@@ -309,7 +312,7 @@ func (c *diskComparer) seed(ctx stdctx.Context, changes []pipeline.FileChange, b
 	left := append([]string(nil), remaining...)
 	sort.Strings(left)
 	left = compactStrings(left)
-	entries := snapshotEntries(c.root, seen, began)
+	entries := snapshotEntries(c.root, seen, dirs, began)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.snap = &diskSnapshot{token: tok, changed: left, began: began, entries: entries}
@@ -395,10 +398,14 @@ func compareDisk(ctx stdctx.Context, reg *registry.Registry, run *model.IndexRun
 // keeps two), and gets fs.RacyWindowSeconds.
 const diskRacyWindow = 100 * time.Millisecond
 
-// snapshotEntries stats each of files (slash paths under root) and every
+// snapshotEntries stats each of files (slash paths under root), each of
+// walked (the directories the walk entered, fs.Walker.Dirs) and every
 // directory above them, the root included.
-func snapshotEntries(root string, files []string, began time.Time) []diskEntry {
+func snapshotEntries(root string, files, walked []string, began time.Time) []diskEntry {
 	dirs := map[string]bool{".": true}
+	for _, d := range walked {
+		dirs[d] = true
+	}
 	for _, f := range files {
 		for d := path.Dir(f); d != "." && !dirs[d]; d = path.Dir(d) {
 			dirs[d] = true

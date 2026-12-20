@@ -537,7 +537,7 @@ func (r *editRefresher) checkNow(ctx stdctx.Context) devmcp.RefreshOutcome {
 func (r *editRefresher) seedDisk(ctx stdctx.Context, changes []pipeline.FileChange, began time.Time, remaining []string) {
 	r.busyUntil.Store(0)
 	if r.disk != nil {
-		r.disk.seed(ctx, changes, began, remaining)
+		r.disk.seed(ctx, changes, r.walker.Dirs(), began, remaining)
 	}
 }
 

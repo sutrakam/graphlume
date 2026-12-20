@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -35,8 +37,14 @@ func diskSession(t *testing.T, checkEdits bool) (root string, inv *devmcp.Invoke
 		"b.go":           "package fresh\n\nfunc Other() string { return Helper(\"y\") }\n",
 		"notes.zzq":      "no language reads this\n",
 		"gen/gen.go":     "package gen\n\nfunc Generated() {}\n",
+		"pkg/p.go":       "package pkg\n\nfunc P() {}\n",
 		".graphlume.yml": "index:\n  exclude:\n    - gen/**\n",
 	})
+	// A directory holding no file at all: git does not keep it, the walk
+	// still enters it.
+	if err := os.MkdirAll(filepath.Join(root, "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	gitIn(t, root, "init", "-q")
 	gitIn(t, root, "add", "-A")
 	gitIn(t, root, "commit", "-q", "-m", "one")
@@ -264,5 +272,62 @@ func TestFreshnessCapsTheNamedFiles(t *testing.T) {
 	}
 	if !strings.Contains(text, "and 2 more") {
 		t.Errorf("the text must count the files it does not name:\n%s", text)
+	}
+}
+
+// A file added to a directory that held no file the walk saw changes no
+// entry the stat looked at except that directory's own time: the directories
+// the walk entered are stat'ed too, so the answer says stale. Same for a file
+// in a brand-new folder inside such a directory, and for a deleted directory.
+func TestFreshnessNoticesAFileInADirectoryWithNoSeenFile(t *testing.T) {
+	root, inv := diskSession(t, false)
+	text, f := askFresh(t, inv)
+	wantCurrent(t, "before", text, f)
+
+	writeFiles(t, root, map[string]string{"empty/x.go": "package empty\n\nfunc X() {}\n"})
+	text, f = askFresh(t, inv)
+	wantStale(t, "a new file in an empty directory", text, f, "empty/x.go")
+
+	if out, err := run(t, root, "index"); err != nil {
+		t.Fatalf("index: %v\n%s", err, out)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "empty", "hollow"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(t, root, "index"); err != nil {
+		t.Fatalf("index: %v\n%s", err, out)
+	}
+	text, f = askFresh(t, inv)
+	wantCurrent(t, "after index", text, f)
+
+	writeFiles(t, root, map[string]string{"empty/hollow/sub/y.go": "package sub\n\nfunc Y() {}\n"})
+	text, f = askFresh(t, inv)
+	wantStale(t, "a new file in a brand-new subdirectory", text, f, "empty/hollow/sub/y.go")
+
+	if out, err := run(t, root, "index"); err != nil {
+		t.Fatalf("index: %v\n%s", err, out)
+	}
+	text, f = askFresh(t, inv)
+	wantCurrent(t, "after the second index", text, f)
+
+	if err := os.RemoveAll(filepath.Join(root, "pkg")); err != nil {
+		t.Fatal(err)
+	}
+	text, f = askFresh(t, inv)
+	wantStale(t, "a deleted directory", text, f, "pkg/p.go")
+}
+
+// With the edit check on, the same new file is seen by the check's own stat
+// inside its interval and indexed before the answer.
+func TestEditCheckNoticesAFileInADirectoryWithNoSeenFile(t *testing.T) {
+	root, inv := diskSession(t, true)
+	text, f := askFresh(t, inv)
+	wantCurrent(t, "first answer", text, f)
+
+	writeFiles(t, root, map[string]string{"empty/z.go": "package empty\n\nfunc Z() {}\n"})
+	text, f = askFresh(t, inv)
+	wantCurrent(t, "right after the new file", text, f)
+	if strings.Join(f.Provenance.RefreshedFiles, ",") != "empty/z.go" {
+		t.Errorf("refreshed_files = %v, want [empty/z.go]\n%s", f.Provenance.RefreshedFiles, text)
 	}
 }
