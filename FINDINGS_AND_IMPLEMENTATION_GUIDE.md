@@ -4,6 +4,11 @@ Written 2026-12-19. Work branch: `audit/e2e-perf-accuracy-fixes` (tip `d2f9720c`
 at the time of writing, 27 commits above `0f5babe8`). Core branch is `dev`.
 Nothing is pushed.
 
+**Final state (2026-12-20):** every branch below is merged into `dev`, now
+`04904ef2`. That is a fast-forward of `integrate/v1.1.0`, and nothing is pushed.
+Sections 8–10 are updated to that state. The final figures are in
+`AUDIT_AND_FIX_REPORT.md` sections 5–10.
+
 This file is for anyone (person or model) picking the work up. It says what was
 measured, what is fixed, what is open, where the evidence is, and how to
 implement each open item. Every number is measured locally unless marked
@@ -335,9 +340,10 @@ indexes refused and repaired by `init`; client config merges keep other entries.
 
 ## 8. Fix branches: merged and verified
 
-Every branch listed here before is merged onto `integrate/v1.1.0`. The head is
-`7cd69aa0`. The merged result was re-measured on 2026-12-19 with the audits' own
-harnesses. Full figures, the branch-by-branch list, and the evidence paths are in
+Every branch listed here is merged onto `integrate/v1.1.0`, and that branch is
+fast-forwarded into `dev` at `04904ef2`. The table's verified results are from
+the re-measurement at `7cd69aa0`; later merges are in the second table. The
+merged result was re-measured on 2026-12-19 with the audits' own harnesses. Full figures, the branch-by-branch list, and the evidence paths are in
 `AUDIT_AND_FIX_REPORT.md`. The language tables are in section 10 of
 `LANGUAGE_SWEEP_REPORT.md`, and the timings in the re-measured section of
 `COMPETITIVE_BENCHMARK_REPORT.md`.
@@ -359,44 +365,85 @@ harnesses. Full figures, the branch-by-branch list, and the evidence paths are i
 | `fix/mcp-e2e` | `63dc9015` | MCP D-items | 13 fixed, 3 partial (D11, D13, D19), 3 owner decisions (D7, D15, D16) |
 | `fix/cli-e2e` | `83b95617` | CLI P-items | 32 of 35 fixed; IN-D3 partial; I2 open; new: C2, CFG-4 |
 
-Regressions found by the re-measurement:
+Merged after the re-measurement, all into `integrate/v1.1.0` and so into `dev`:
 
-- **No-change update +0.10 s**, bisected to `aa097ea7`.
-- **First MCP call +~90 ms.**
-- **ripgrep recall −3.6 points.**
-- **gin:** an inline handler loses its handler description, and a false guard
-  is reported on `/api/ping`.
-- **ktor and minimalapi:** callees inside inline lambdas are lost.
-- **vue V4:** partial → miss.
-- **kafka X5:** miss → wrong (0 producers reported).
-- **celery Z5:** a false "not declared" note.
+| Branch | Merge | Scope | Verified result |
+|---|---|---|---|
+| `fix/regress-perf` | `b1d3b05a` | No-change update, first MCP call, C2, CFG-4 | gitleaks no-change 0.54–0.59 → 0.38–0.42 s (`d2f9720c` 0.39–0.45); first call 229 → 136 ms (`d2f9720c` 138); `clean --agents` keeps a user's empty config; a missing audit head file is reported |
+| `fix/regress-recall` | `6e6dbff9` | ripgrep and luarocks call edges; gin, ktor, minimalapi route answers | ripgrep recall 83.2 % (23 lost edges restored); luarocks +53 correct / −38 wrong edges; inline-lambda callees shown; gin group handler and group-scoped guards |
+| `fix/regress-answers` | `7adc0c9e` | aspnet, grpc-go, chi, vue, kafka, celery answers | Add.Command AMBIGUOUS with both types; interceptors per server; chi flag read at use; vue V4 2 callers (medium); kafka 1 producing / 3 consuming; celery false note gone |
+| direct | `96da9d66` | Lua binding guard; query plans | archtest `TestHighBindingsHaveOneCandidate` passes |
+| `feat/owner-exact` | `62ad5d2a` | I2: a stale proof is `high` with the reason (migration 0052) | hcl incremental exact 1,473 → 1,426 = fresh index |
+| `feat/owner-root` | `519060e5` | D15 root confinement, `--allow-any-root` | wire budget 15,960 B |
+| `feat/owner-locale` | `6915398b` | One `locale` symbol per translation file | Humanizer symbols 84,625 → 12,334, index 127 → 62 MiB |
+| `feat/owner-fresh` | `c969fb32` | D7/D16: current means disk matches the index | `--check-edits=false` first answer 115 → 163 ms; default unchanged |
+| direct | `d41fb3ff`, `04904ef2` | Query-plan goldens; `LowerMarked` through the writer | full suite 196 ok after the fix |
 
-Evidence for each is in section 6 of the report.
+The regressions found by the re-measurement are all fixed. Evidence and
+before/after figures are in section 6 of the report.
 
 Constraints verified:
 
 - `CGO_ENABLED=0` builds for darwin/arm64, linux/amd64 and windows/amd64, each
   passing checkgrammars.
 - An index built by `d2f9720c` migrates in place to v51 with its 3,893 exact
-  edges row for row identical.
+  edges row for row identical. (Measured at `7cd69aa0`.)
 - Go oracle with `resolve`: gitleaks P 0.9935 / F1 0.9968, prometheus
   P 0.9952 / F1 0.9974.
+  The same after the regression fixes. Not re-run after the owner changes
+  (benchmark folder deleted). A fresh index of this repository's own Go code
+  has identical edge counts at every confidence, old binary against new.
+- Final schema v52 (migrations 0050, 0051, 0052).
 
-## 9. Open items with no owner
+## 9. Open items
 
-1. Middleware and guard linking (section 6 item 3): done on `fix/fw-guards`
-   (gate 21/21); the gin false guard on `/api/ping` remains.
-2. Peak memory (section 4).
-3. Go edit under 3 s and cold index under 12 s (section 4).
-4. Compiler path for languages blocked by build consent: decide whether the
+Decided and implemented on `dev`: I2, D7, D15, D16 and translation files
+(report section 9). Fixed: C2, CFG-4, I1, every regression of report section 6,
+and the gin false guard on `/api/ping`. Still open:
+
+1. **Owner decision pending:** method-vs-function kind (Python, Kotlin, Scala,
+   Rust) and the kind of a Scala/Kotlin `object`.
+2. **Peak memory** (section 4). On prometheus the GC target is 416 MB against
+   160 MB live, and SQLite cache and mmap account for about 320 MB. Shrinking
+   them to 8 MB / off gave 671 MB, with about 250 MB unexplained. Next: a smaller
+   write-connection cache and mmap, and a measurement of SQLite's high-water mark.
+3. **Go edit under 3 s and cold index under 12 s** (section 4).
+4. **Compiler path for languages blocked by build consent:** decide whether the
    sweep may run builds (Java, Kotlin, Scala, C, C++, C#) to measure them.
-5. What the two end-to-end audits left open: D7, D15, D16 (owner
-   decisions), D11, D13, D19, I2, IN-D3, C2, CFG-4 (`AUDIT_AND_FIX_REPORT.md`
-   section 7).
-6. Accuracy oracles exist for Go, TypeScript and Python only; no competitor has
-   been scored on TypeScript or Python.
+5. **End-to-end leftovers:** D11, D13, D19, IN-D3.
+6. **Answer gaps:**
+   - `TodoApi.cs` `todo.AsTodoItem()` unresolved.
+   - axum: a global `.layer` in a multi-line `ServiceBuilder` is not read.
+   - `Settings.vue` `userStore.updateUser` unbound.
+   - A Kotlin consumer is listed as two rows.
+   - Humanizer `status` puts C# under "Config & Infra".
+   - `NS_SWIFT_NAME` renames are not followed.
+7. **gettext** `.po` / `.pot` is never read by the indexer. It needs a pipeline
+   change at `internal/pipeline/incremental.go:256`.
+8. **FTS chunking:** AND / NEAR terms in a file over 1 MiB must fall in the same
+   1 MiB chunk.
+9. **Carried over:** Swift/Julia arity, C# write batching, Makefile C,
+   scip-python planning.
+10. **Oracle coverage:** accuracy oracles exist for Go, TypeScript and Python
+    only, and no competitor has been scored on TypeScript or Python.
+11. **Freshness blind spot:** a new file in a directory with no previously seen
+    file is not noticed.
 
 ## 10. Finishing sequence
+
+**Done (2026-12-20).** Steps 1–7 below were carried out and `dev` holds the
+result. Where it differs from the plan:
+
+- Merges went onto `integrate/v1.1.0`, not `audit/e2e-perf-accuracy-fixes`.
+  `dev` was fast-forwarded to it at `04904ef2`.
+- Step 5 ran on a shared machine, not a quiet one: `go test -count=1 -p 4 ./...`
+  and a race run (report section 5.2). The full race run was not repeated after
+  `04904ef2`'s one-line fix.
+- Step 6 was run for the Go oracle after the regression fixes, but not after
+  the owner changes (benchmark folder deleted; report section 5.3).
+- Step 7 was run at `7cd69aa0`. Afterwards only the no-change update and the
+  first call were re-measured, on gitleaks.
+- Nothing is pushed or tagged.
 
 1. Wait for the fix branches; review each diff (author, no attribution, scope).
 2. Cherry-pick all onto `audit/e2e-perf-accuracy-fixes`; resolve conflicts per section 8.

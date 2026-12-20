@@ -1030,6 +1030,14 @@ What moved, and what it comes from (merged branch in brackets):
   3,940 → 3,848 (`210b9f68`, a call on a local goes to its declared type),
   ripgrep 8,621 → 8,598. These are not checked against a compiler (only ripgrep
   is, below).
+- **After the regression fixes (`fix/regress-recall`, merged into `dev`).**
+  These figures were measured after the tables in this section, which still
+  show the measured-before-fix numbers. The full sweep was not re-run.
+  - luarocks: +53 correct and −38 wrong call edges. A bare call of a local
+    taken from a required module's table now binds to that module's function
+    (`faff5d3a`).
+  - The edges lost on express (59) and zls (208) are wrong bindings, removed by
+    design.
 
 ### 10.2 Heuristic index against the compiler's call edges
 
@@ -1074,6 +1082,10 @@ Reading these:
   the compiler's edges than before (6,789 → 6,769; heuristic call edges 8,621 →
   8,598). Precision (site) is unchanged at 98.8 %. The 20 edges are listed in
   `final/langsweep/ripgrep-lost.txt`.
+  **Fixed after this run** (`a7c3406f`: a Rust `mod` declaration no longer
+  hides the module's file from a scoped call, and a dotted receiver is never a
+  module). Recall is back to 83.2 %. Most of the drop was the larger truth
+  (7,849 → 8,163); the real loss was 23 edges, now restored.
 - No repository gained a row: Java, Kotlin, C, C++, C#, Swift, Scala,
   Objective-C, Zig and all of group 3 still have no compiler call edges on this
   machine without build consent.

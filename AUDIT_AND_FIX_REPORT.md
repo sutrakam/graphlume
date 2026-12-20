@@ -5,6 +5,11 @@ Measured 2026-12-19 on one machine: Apple M4 Pro, 14 cores, 24 GB RAM, macOS
 Competitor figures are **not** re-measured; they come from the 2026-12-18 run
 in `COMPETITIVE_BENCHMARK_REPORT.md`.
 
+**Final state (2026-12-20):** sections 1–4 describe the measurement of
+`7cd69aa0`. Sections 5–10 are updated to `dev` at `04904ef2`: every regression
+of section 6 is fixed, the four owner decisions of section 7 are implemented
+(section 9), and the release state is in section 10.
+
 ## 1. Scope and method
 
 Five audits were made on `d2f9720c`:
@@ -113,8 +118,9 @@ copy at `5f6ec56c` and a sandbox `HOME`.
   where it was measured, for example zod at 2,386 exact edges before and after.
 - **Caveat.** An exact edge is withdrawn when a later compiler pass proves the
   call goes elsewhere. That is the compiler's ruling, not a downgrade to a
-  heuristic tier. Item I2 (section 6) is the one place where the incremental and
-  fresh exact sets differ.
+  heuristic tier. Item I2 was the one place where the incremental and
+  fresh exact sets differed; such an edge is now lowered to `high` with the
+  reason until `resolve` re-proves it (section 9).
 
 ## 3. Findings by area, before and after
 
@@ -219,7 +225,7 @@ grpc 0 → 2, trpc 0 → 1.
 - **C2:** see the new defects below.
 
 **Open (1):** I2. The incremental index holds 3,352 exact edges, a fresh index
-3,279.
+3,279. (Implemented since: section 9.)
 
 **New defects found by the re-run:**
 
@@ -426,8 +432,10 @@ Audit reports committed on the branch: `615be078`, `ca41db50`, `4bb09c82`,
 
 ## 5. Test suite and race detector
 
-These figures come from the coordinator's runs on `integrate/v1.1.0` before this
-measurement. They were not repeated here.
+### 5.1 At the measurement (`7cd69aa0`)
+
+These figures come from the coordinator's runs on `integrate/v1.1.0` before the
+measurement in sections 1–3. They were not repeated there.
 
 - **`go test ./...`:** 193 packages ok, plus 4 that failed on the first run and
   were fixed (`541090b2`, `1f910ccf`, `a4414f2a`, `7cd69aa0`).
@@ -438,60 +446,144 @@ measurement. They were not repeated here.
   - `TestPendingServerFirstCallDoesNotWaitOutRootsRetries`
   - `TestStatusStillCountsAnEditedFile`
 
-## 6. Regressions found by this re-measurement
+### 5.2 Final runs (`96da9d66` after the regression fixes; `04904ef2` after the owner changes)
 
-| Area | Regression | Evidence |
-|---|---|---|
-| Timing | No-change update +0.10 s: 0.32 → 0.42 s (prometheus), 0.29 → 0.39 s (trpc) | Bisected on gitleaks, 3 runs per build, to `aa097ea7` "fs: the walk honours .git/info/exclude and core.excludesFile": `eb39d6a6` 0.42 s, `aa097ea7` 0.56 s. `final/bisect/` |
-| Timing | First MCP tool call after `initialize` +~90 ms (234–307 ms, was 147–216 ms) | `final/bench/results/query-run{1,2,3}.json` against `final/bench-old/results/query-run1.json`. Not bisected |
-| Languages | ripgrep recall 86.5 → 82.9 %: 20 fewer of the compiler's edges in the heuristic index (6,789 → 6,769), against a larger truth (7,849 → 8,163) | `LANGUAGE_SWEEP_REPORT.md` 10.2, `final/langsweep/compare.json` |
-| Languages | Fewer call edges: express −59, luarocks −40, zls −92, ripgrep −23 | section 10.1 |
-| Backend | gin a1 hit → partial: an inline function-literal handler says "no handler recorded" | `final/fw-be/rescore/gin.json` |
-| Backend | gin lists `AuthMiddleware` as a guard of `GET /api/ping`, which is on `r`, not the `v1` group | `final/fw-be/gate/gin.b.txt` |
-| Backend | ktor `explore(configureRouting)` 4 callees → 0; minimalapi `MapTodos` lost `AsTodoItem` (calls inside inline lambdas) | `final/fw-be/rescore/{ktor,minimalapi}.json` |
-| Backend | aspnet `references(Add.Command)` shows a Followers publisher; grpc-go r3 lists another example's interceptor second; chi f cites the flag declaration as the read | `final/fw-be/rescore/` |
-| Client | vue V4 partial → miss: `callers updateUser` now 0, "INCOMPLETE — 4 of the 4 references…" | `final/fw-fe/rescore/scores.json` |
-| Client | kafka X5 miss → wrong: topic `orders` reports 0 producers and 3 consumers; the source has one producer and two consumers | same |
-| Client | celery Z5 carries a false "not declared anywhere" note | same |
-| CLI | C2 and CFG-4 (section 3.5) | `final/e2e/RESULTS.md` |
+| Check | Result |
+|---|---|
+| `go build ./... && go vet ./...` | clean |
+| `CGO_ENABLED=0` builds, linux/amd64, windows/amd64, darwin/arm64 | pass |
+| Full `go test -count=1 -p 4 ./...`, after the regression fixes | 196 packages ok; `TestHighBindingsHaveOneCandidate` (archtest) failed and was fixed in `96da9d66` |
+| Full `go test -count=1 -p 4 ./...`, after the owner changes | 196 packages ok; 1 real failure, `TestWritesGoThroughTheWriter` (archtest): `LowerMarked` wrote through the reader pool. Fixed in `04904ef2` |
+| Race run, both trees | **0 data races** |
+| Race run, load-only failures (each passes alone) | `TestAFunctionPassedAsAValueIsNotReportedAsHavingNoCallers`, `TestPendingServerFirstCallDoesNotWaitOutRootsRetries`, `TestStatusStillCountsAnEditedFile`, `TestCallersLexicalKnownEdgesAcrossFiles`, `TestTheCallersCommandSaysWhatTheAgentToolSays` |
+| `TestNpmLauncherRunsThePlatformBinary` | failed only because Homebrew node 22.2.0 was broken (missing icu4c dylib); passes after `brew reinstall node` (node 26.15.1) |
 
-What was suspected and is **not** a regression: cold index, `index` + `resolve`
-and incremental A, B and C on prometheus agree with `d2f9720c` within the
-spread or are faster. The large slowdowns of the first timing round were the
-x86_64 build (section 1).
+**Not run on the final tree:** a full race run after `04904ef2`'s one-line fix.
+Only `internal/archtest` and the registry and pipeline proof tests were re-run
+on it.
 
-## 7. Open items and owner decisions
+### 5.3 Go accuracy gate
 
-- **I2: exact edges after an incremental update cannot be re-checked.** The
-  incremental index holds 3,352 exact edges, a fresh index 3,279. Decide whether
-  incremental keeps the compiler's earlier rulings or re-proves them.
-- **D7 / D16: freshness with uncommitted edits.** Answers over files edited
-  but not committed. Decide what "fresh" means against the working tree.
-- **D15: single-project root confinement.** Whether a single-project server
-  answers for paths outside its root.
-- **Translation keys:** one symbol per key; many keys can swamp the symbol
-  table. Keep it or fold them.
-- **Method or function kind.** Languages disagree on whether a receiver-less
-  method is a method or a function. Pick one rule.
-- **Prometheus memory:** 866 MB cold peak RSS and 895 MB for the 500-file
-  update. The levers are the Go GC target and the SQLite page cache and mmap
-  size. Both trade speed for memory.
+| Tree | gitleaks heuristic P / F1 | gitleaks resolved P / F1 | prometheus heuristic P / F1 | prometheus resolved P / F1 |
+|---|---|---|---|---|
+| `0518f2c0` (before the regression fixes and owner changes) | 0.9981 / 0.9689 | 0.9935 / 0.9968 | 0.9566 / 0.9075 | 0.9952 / 0.9974 |
 
-## 8. Remaining gaps listed by the agents
+After the regression fixes the gate was re-run on `integrate/v1.1.0`: the same
+four pairs.
+
+After the owner changes the gitleaks and prometheus oracles could **not** be
+re-run: the benchmark folder had been deleted at the owner's request (section
+10). Instead the old binary (`96da9d66`) and the new one (`04904ef2`) each built
+a fresh index of this repository's own Go packages. The edge counts are
+identical at every confidence: 33,067 exact, 5,588 high, 305 medium, 360 low.
+That shows the owner changes do not alter a fresh index of that code. Their
+effect on precision and recall against the `go/types` oracle on gitleaks and
+prometheus is **unmeasured**.
+
+## 6. Regressions found by the re-measurement: all fixed
+
+The table lists what the re-measurement found at `7cd69aa0` and the commit on
+`dev` that fixes it. Before figures are the measured-before-fix numbers.
+Timings in the first two rows are on gitleaks (no-change: 5 runs per build).
+
+| Area | Regression (measured before the fix) | Fix | After |
+|---|---|---|---|
+| Timing | No-change update 0.54–0.59 s (`d2f9720c`: 0.39–0.45 s); bisected to `aa097ea7` | `6fb478ab` git's exclude files cost two git runs, side by side, not five in a row | **0.38–0.42 s** |
+| Timing | First MCP call after `initialize` 229 ms (`d2f9720c`: 138 ms) | `6fb478ab` (the freshness check walks the tree) | **136 ms** |
+| CLI C2 | `clean --agents` deleted a user's pre-existing empty `~/.gemini/settings.json` | `ea9933a7` install records the configs it creates; clean removes an emptied file only if listed | user's file kept |
+| CLI CFG-4 | `audit verify` passed a truncated log once `audit.jsonl.head` was removed | `7f4758e2` | missing head file reported as broken |
+| Languages | ripgrep recall 86.5 → 82.9 % | `a7c3406f` Rust `mod` declarations, dotted receivers | **83.2 %**. Most of the drop was the larger compiler truth (7,849 → 8,163); the real loss was 23 edges, restored |
+| Languages | Fewer call edges: luarocks −40, express −59, zls −92 | `faff5d3a` Lua local taken from a required module's table | luarocks +53 correct, −38 wrong edges. express −59 and zls −208 lost edges are wrong bindings removed by design |
+| Backend | ktor `explore(configureRouting)` 4 → 0 callees; minimalapi `MapTodos` lost `AsTodoItem` | `b310f234` route answers list the inline handler's callees | shown again; they were never missing from the index, only from the answer |
+| Backend | gin a1: inline handler "no handler recorded"; `AuthMiddleware` listed on `GET /api/ping` | `b97274e9`, `6629f0fd` | one-path group keeps its handler; guards are group-scoped |
+| Backend | aspnet `references(Add.Command)` showed a Followers publisher | `f8e8a486` | AMBIGUOUS, listing both types |
+| Backend | grpc-go r3 listed another example's interceptor | `0ebab8b1` | interceptors per server |
+| Backend | chi f cited the flag declaration as the read | `3176835f` | flag declared at definition, read at use |
+| Client | vue V4 partial → miss (`callers updateUser` 0) | `25f26b28` | 2 callers at medium |
+| Client | kafka X5 miss → wrong (0 producers) | `6f800198` | producer through another package's constant found: 1 producing, 3 consuming |
+| Client | celery Z5 false "not declared anywhere" | `ed9eb668` | note removed |
+
+## 7. Owner decisions
+
+All four decisions this report asked for were made and implemented on `dev`
+(section 9):
+
+| Item | Decision |
+|---|---|
+| I2 stale exact edges after an incremental update | lower to `high` with the reason until re-proved |
+| D7 / D16 freshness with uncommitted edits | current means the files on disk match the index |
+| D15 single-project root confinement | own root only, unless opted out |
+| Translation keys | one `locale` symbol per file |
+
+Still pending:
+
+- **Method or function kind** (Python, Kotlin, Scala, Rust), and the kind of a
+  Scala/Kotlin `object`.
+- **Prometheus memory** (866 MB cold peak RSS, 895 MB for the 500-file update,
+  measured at `7cd69aa0`). Investigation since: the Go GC target is 416 MB
+  against 160 MB live; SQLite cache and mmap account for about 320 MB.
+  Shrinking them to 8 MB / off gave 671 MB, leaving about 250 MB unexplained.
+  Next: a smaller write-connection cache and mmap, and a measurement of SQLite's
+  high-water mark.
+
+## 8. Remaining gaps
 
 - **Client/data questions still missed:** R5, T5, P2, P4, P5, O5, Q2, Q3, C2,
   W1, W3, W5, J4, B3, Z4, H3, H4, X4.
-- **Backend:** 30 partials remain. The most common is a `c` slot (who calls a
-  handler) that lists the route but not every caller. Calls inside inline
-  lambdas and function literals are thin on ktor, minimalapi and gin.
+- **Backend:** 30 partials at `7cd69aa0`. The most common is a `c` slot (who
+  calls a handler) that lists the route but not every caller.
+- **Named answer gaps:**
+  - `TodoApi.cs` `todo.AsTodoItem()` unresolved.
+  - axum: a global `.layer` in a multi-line `ServiceBuilder` is not read.
+  - `Settings.vue` `userStore.updateUser` unbound.
+  - A Kotlin consumer is listed as two rows.
+  - Humanizer: `status` puts C# under "Config & Infra".
+- **Translation files:** `.po` / `.pot` (gettext) are not covered: the indexer
+  never reads them. It needs a pipeline change at
+  `internal/pipeline/incremental.go:256`.
+- **FTS chunking:** a file over 1 MiB is stored in 1 MiB chunks, so AND / NEAR
+  terms must fall in the same chunk to match.
 - **MCP:** D11 token budget and cursor, D13 "proven" wording, D19 U+FFFD.
-- **CLI:** IN-D3 (memory on a very large file ignores `--memory-limit`), C2,
-  CFG-4.
-- **Languages:** Java, Kotlin, C, C++, C#, Swift, Scala, Objective-C, Zig and
-  all of group 3 still have no compiler call edges without build consent.
-  AFNetworking resolved calls 30.2 → 28.8 %, because of whole-selector naming.
+- **CLI:** IN-D3 (memory on a very large file ignores `--memory-limit`). I1 was
+  fixed earlier; C2 and CFG-4 are fixed (section 6).
+- **Languages:**
+  - Java, Kotlin, C, C++, C#, Swift, Scala, Objective-C, Zig and all of group 3
+    still have no compiler call edges without build consent.
+  - AFNetworking resolved calls 30.2 → 28.8 %, because of whole-selector naming;
+    `NS_SWIFT_NAME` renames are not followed.
+  - Swift/Julia arity, C# write batching, Makefile C and scip-python planning
+    (carried over in `FINDINGS_AND_IMPLEMENTATION_GUIDE.md` section 9).
 - **Competitive gaps:**
   - Cold index is still 2 to 4× behind cbm (gap 3).
   - A Go one-file edit is 11.8 s (gap 4).
   - Answer size is 3× cbm (gap 6).
   - The default `tools/list` is still behind cbm (gap 7).
+- **Not measured on the final tree:** `--check-edits` timing on a quiet machine.
+
+## 9. Owner decisions implemented
+
+| Decision | Commits (merge) | What is now true | Measured |
+|---|---|---|---|
+| I2: stale exact edges | `ace1adfc` (`62ad5d2a`), `04904ef2`; migration 0052 `proof_predates_edit` | After an edit, a compiler-proven edge whose proof predates the edit is lowered to `high` with the reason "compiler proof predates the edit to <path>; run graphlume resolve to re-prove". Go is lowered per package. `status` shows "Awaiting re-proof". | hcl, incremental index after an edit: exact 1,473 before the change, 1,426 with it, equal to a fresh index (1,426); 47 edges awaiting re-proof; after `resolve` (with `04904ef2`), 2,104 exact on both sides |
+| D7 / D16: freshness | `17125a9c`, `d5de9d97`, `18ce4fc6` (`c969fb32`) | An answer is current when the files on disk match the index. The note names up to 10 changed files, and an answer that rests on a changed file leads with UNRELIABLE. An edit inside the edit check's interval is re-indexed before the next answer. | Default mode: first answer unchanged. `--check-edits=false`: first answer 115 → 163 ms. The next answer after an edit waits 1–3 s for the re-index |
+| D15: root confinement | `aef6ed35` (`519060e5`) | A single-project server answers only for its own root, its workspace members, linked worktrees of its own repository and the client's roots. `--allow-any-root` / `serve.allow_any_root` (user config only) opts out. | Wire budget now 15,960 B |
+| Translation files | `3900b9ab`, `694a535e` (`6915398b`) | A translation or locale file is one `locale` symbol, not a configuration key per entry. A lookup of a translation key that finds nothing names the locale files holding its words. | Humanizer: symbols 84,625 → 12,334; index 127 → 62 MiB; peak RSS 1.16 → 0.96 GB; cold index median 23.0 → 18.7 s (loaded machine); config "declared never read" 19,050 → 720 |
+
+Known blind spot of the freshness check: a new file in a directory with no
+previously seen file is not noticed.
+
+Query-plan goldens were regenerated for the four changes in `d41fb3ff`.
+
+## 10. Release state
+
+| Item | State |
+|---|---|
+| `dev` | `04904ef2`, a fast-forward of `integrate/v1.1.0` |
+| Pushed | nothing; no tag, no CI run |
+| Commits since `d2f9720c` | 307, all authored by Satyendra Singh, no attribution lines |
+| Index schema | v52 (latest migrations 0050 `rare_kinds_index`, 0051 `route_guards`, 0052 `proof_predates_edit`). The "v52 → v53" line in a race log is `TestSchemaGuardNoticesMigration`, which bumps the version by one on purpose; there is no migration 0053 |
+| Builds | `CGO_ENABLED=0` for linux/amd64, windows/amd64, darwin/arm64 pass |
+| Tests | section 5.2 |
+| Storage cleanup (owner's request) | go-build cache 192 → 17 GB; `/tmp/graphlume-competitive-bench` (54 GB) and `~/Library/Caches/graphlume` (756 MB) deleted; clean merged worktrees removed; 13 worktrees kept that hold unmerged or uncommitted work (`git worktree list`) |
+| Consequence of the cleanup | the evidence paths under `/tmp/graphlume-competitive-bench/final/` cited in sections 1–6 no longer exist; reproducing them needs the repositories re-cloned at the recorded commits |
+| Not run on the final tree | full race run after `04904ef2`; `--check-edits` timing on a quiet machine; Go oracle after the owner changes (section 5.3) |

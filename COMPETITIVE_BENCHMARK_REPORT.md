@@ -5,6 +5,10 @@ code-graph MCP servers on five public repositories.
 GraphLume re-measured 2026-12-19 at `7cd69aa0` (branch `integrate/v1.1.0`):
 see "Re-measured on `integrate/v1.1.0`" below. Competitors were not re-run, and
 their figures are from 2026-12-18.
+Final state on `dev` at `04904ef2` (2026-12-20): see "After the regression
+fixes and owner changes" below. The benchmark folder was deleted afterwards, so
+none of the GraphLume or competitor figures can be reproduced without
+re-cloning the corpus.
 
 Every number is tagged:
 
@@ -102,6 +106,7 @@ Against d2f9720c:
   honours .git/info/exclude and core.excludesFile" on `fix/cli-e2e`. Every build
   before it measures 0.41–0.43 s, and every build from it on measures 0.56–0.61 s.
   It is still the fastest no-change update measured; the next best is cbm at 1.56 s.
+  **Fixed** in `6fb478ab`: gitleaks 0.38–0.42 s (see below).
 - trpc A and B are 0.2 s slower than d2f9720c's single run, and prometheus A,
   B and C are 0.9 to 2.0 s faster. The d2f9720c side is one run, so neither is
   settled.
@@ -130,7 +135,8 @@ Against d2f9720c:
   68,427 / 86,807 B).
 - **Regression: the first tool call after `initialize` is about 90 ms slower**:
   234 to 307 ms, against 147 to 216 ms at d2f9720c and 148 to 199 ms on
-  2026-12-18. Warm calls are unaffected. Not bisected.
+  2026-12-18. Warm calls are unaffected. Not bisected. **Fixed** in
+  `6fb478ab`: gitleaks 229 → 136 ms (see below).
 
 ### Go call edges vs `go/types`, `index` + `resolve`
 
@@ -150,6 +156,50 @@ Scored with `score.py` (default `--literal-caller enclosing`) against the
 - The cold suite does not set `GOMODCACHE`, so the timings above were taken
   with an empty module cache on both sides (d2f9720c and `7cd69aa0`). That is
   the 2026-12-18 condition too.
+
+### After the regression fixes and owner changes (`dev` at `04904ef2`, 2026-12-20) [MEASURED LOCALLY]
+
+Only the two regressed figures were re-measured, on gitleaks with arm64
+builds. The five-repository suites above were **not** re-run.
+
+| Figure | Before the fix (`7cd69aa0` era) | After | `d2f9720c` | Fix |
+|---|---|---|---|---|
+| No-change update, gitleaks, 5 runs | 0.54–0.59 s | **0.38–0.42 s** | 0.39–0.45 s | `6fb478ab`: git's exclude files cost two git runs, side by side, not five in a row |
+| First MCP call after `initialize`, gitleaks | 229 ms | **136 ms** | 138 ms | `6fb478ab` (the first call's freshness check walks the tree) |
+
+Both are back to the `d2f9720c` figures. The prometheus and trpc no-change
+cells in the table above (0.42 / 0.39 s) are the measured-before-fix numbers.
+
+Cold index:
+
+- The five-repository cold-index figures were not re-measured after the fixes.
+- The only cold-index re-measurement is outside this corpus. Humanizer, from
+  the language sweep, went from a median of 23.0 to 18.7 s on a loaded machine,
+  with peak RSS 1.16 → 0.96 GB and index size 127 → 62 MiB. That came from the
+  translation-file change (`3900b9ab`: one `locale` symbol per file).
+- Prometheus memory is still open. The Go GC target is 416 MB against 160 MB
+  live, and SQLite cache and mmap account for about 320 MB. Shrinking those to
+  8 MB / off gave 671 MB peak, leaving about 250 MB unexplained.
+
+Owner changes that touch timing:
+
+- `--check-edits=false`: first answer 115 → 163 ms.
+- Default mode: first answer unchanged.
+- The next answer after an edit waits 1–3 s for the re-index (`d5de9d97`).
+
+**Go accuracy after the owner changes is unmeasured on gitleaks and
+prometheus.** The oracle files went with the deleted folder. Old (`96da9d66`)
+and new (`04904ef2`) binaries were compared on a fresh index of GraphLume's own
+Go packages instead. Edge counts were identical at every confidence: 33,067
+exact, 5,588 high, 305 medium and 360 low. After the regression fixes, and
+before the owner changes, the oracle gate gave the same scores as the table
+above.
+
+**Not reproducible.** `/tmp/graphlume-competitive-bench` (54 GB, with the
+clones, binaries, results and oracle files) was deleted at the owner's request
+after these runs. Reproducing any figure in this report needs
+`scripts/bench-competitive/setup.sh` to re-clone the corpus at the recorded
+commits.
 
 ## Fixes applied after the benchmark [MEASURED LOCALLY]
 
