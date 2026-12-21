@@ -208,21 +208,21 @@ jobs:
         run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
 
   test-cli:
-    name: test internal/cli (${{ matrix.shard }} of 4)
+    name: test internal/cli (${{ matrix.shard }} of 8)
     needs: lint
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: true
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { persist-credentials: false, fetch-depth: 0 }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
-      - name: race-detector tests, one quarter of them
-        env: { SHARD: "${{ matrix.shard }}", OF: 4 }
+      - name: race-detector tests, one eighth of them
+        env: { SHARD: "${{ matrix.shard }}", OF: 8 }
         shell: bash
         run: |
           set -euo pipefail
@@ -279,6 +279,8 @@ jobs:
         run: go test -count=1 -run 'TestSwiftMaskRetryIsSkippedForAFileWithManyErrors|TestAnAbsurdlyNestedFileIsRecordedAsPartialQuickly|TestRetriesDoNotDisturbConcurrentParses|TestStatedTypesLinear|TestStatedTypesAdversarialScope' ./internal/parse/
       - name: write-ahead log bound (alone, without -race)
         run: go test -count=1 -run 'TestWriterBoundsWALWithoutGuard|TestWALStaysBoundedUnderReaders' ./internal/store/
+      - name: shared-server memory bound (alone, without -race)
+        run: go test -tags slow -count=1 -run '^TestSharedThirtyRelayProcessesMemory$' ./internal/cli/
       - name: cross-compile without CGO
         env: { CGO_ENABLED: "0" }
         run: |

@@ -480,6 +480,9 @@ func TestSharedThirtyRelayProcessesMemory(t *testing.T) {
 	if testing.Short() {
 		t.Skip("memory bench")
 	}
+	if raceEnabled {
+		t.Skip("the race detector multiplies every process's memory; CI runs this test on its own without it")
+	}
 	if runningTranslated() {
 		t.Skip("this test binary runs translated (Rosetta), whose memory is not a native build's")
 	}
