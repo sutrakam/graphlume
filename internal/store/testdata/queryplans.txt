@@ -5,7 +5,7 @@
 # re-plan only with: go test ./internal/store -run TestEveryIndexIsUsed -update
 # Sites starting "fk " are not captured: they are the child lookup SQLite runs
 # for each foreign key when a parent row is deleted.
-# source-fingerprint: 274872ee068554de
+# source-fingerprint: a1471a565e3d8a1d
 
 ### captest.BuildSynthetic
 SELECT count(*) FROM edges_v WHERE index_run_id = ?

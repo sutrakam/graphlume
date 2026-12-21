@@ -1,6 +1,6 @@
 internal/registry/answers.go:679 idx_edges_evidence
 internal/registry/answers.go:679 idx_refs_name_binding
-internal/registry/references.go:1712 idx_edges_evidence
+internal/registry/references.go:1718 idx_edges_evidence
 internal/registry/reresolve.go:633 idx_edges_evidence
 internal/registry/reresolve.go:637 idx_edges_evidence_path
 internal/registry/runstats_files.go:255 idx_symbols_file

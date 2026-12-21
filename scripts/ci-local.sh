@@ -216,6 +216,9 @@ fi
 current="wall-clock parser tests (without -race)"; step "$current"
 go test -count=1 -run 'TestSwiftMaskRetryIsSkippedForAFileWithManyErrors|TestAnAbsurdlyNestedFileIsRecordedAsPartialQuickly|TestRetriesDoNotDisturbConcurrentParses|TestStatedTypesLinear|TestStatedTypesAdversarialScope' ./internal/parse/
 
+current="write-ahead log bound (alone, without -race)"; step "$current"
+go test -count=1 -run 'TestWriterBoundsWALWithoutGuard|TestWALStaysBoundedUnderReaders' ./internal/store/
+
 current="cross-compile without CGO"; step "$current"
 for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
   CGO_ENABLED=0 GOOS="${target%/*}" GOARCH="${target#*/}" go build -tags "$(scripts/grammar-tags.sh)" -trimpath -o /dev/null ./cmd/graphlume

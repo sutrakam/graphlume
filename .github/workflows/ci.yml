@@ -271,6 +271,8 @@ jobs:
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - name: wall-clock parser tests (without -race)
         run: go test -count=1 -run 'TestSwiftMaskRetryIsSkippedForAFileWithManyErrors|TestAnAbsurdlyNestedFileIsRecordedAsPartialQuickly|TestRetriesDoNotDisturbConcurrentParses|TestStatedTypesLinear|TestStatedTypesAdversarialScope' ./internal/parse/
+      - name: write-ahead log bound (alone, without -race)
+        run: go test -count=1 -run 'TestWriterBoundsWALWithoutGuard|TestWALStaysBoundedUnderReaders' ./internal/store/
       - name: cross-compile without CGO
         env: { CGO_ENABLED: "0" }
         run: |

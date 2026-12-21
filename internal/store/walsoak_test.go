@@ -109,7 +109,16 @@ func walSoak(t *testing.T, readers int, stopGuard bool) {
 	t.Logf("-wal peaked at %d bytes under short readers", peak)
 	// The ceiling is walWriterLimitBytes plus the commit that crosses it (the
 	// check runs before a commit, not during one); slack covers that commit.
+	//
+	// Under the race detector the packages share the machine, and a writer the
+	// scheduler starves lets readers hold off the RESTART past the ceiling, so
+	// the size says how loaded the machine was. CI asserts it in the wall-clock
+	// step, where the test runs alone and without -race.
 	if limit := int64(walWriterLimitBytes + soakSlackBytes); peak > limit {
+		if raceEnabled {
+			t.Logf("over the %d byte ceiling, not asserted under -race", limit)
+			return
+		}
 		t.Fatalf("-wal peaked at %d bytes under short readers, want <= %d", peak, limit)
 	}
 }
