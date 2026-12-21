@@ -114,9 +114,11 @@ leaks=$(cd "$out" && grep -rnIiw -e 'pulse' . 2>/dev/null || true)
 # placeholder names examples and tests use (/Users/you, /home/dev, the
 # container's /home/graphlume) pass, and a real user name on the same line
 # does not. A new placeholder goes in this list; a real name never does.
+# Two test fixtures hold relative paths that only look absolute from their
+# middle (./home/home.component, Features/Users/UserController.cs).
 placeholders='you|me|u|x|a|alice|bob|dev|ci|deploy|someone|runner|graphlume|linuxbrew|user|username|USER|example'
 leaks=$(cd "$out" && grep -rnoIE -e '/(Users|home)/[A-Za-z0-9][A-Za-z0-9._-]*' -e '/private/(tmp|var)/[A-Za-z0-9._-]+' -e '/var/folders/[A-Za-z0-9_+-]{2}/' . 2>/dev/null \
-  | grep -vE ":/(Users|home)/($placeholders)\$|:/private/tmp/repo\$" || true)
+  | grep -vE ":/(Users|home)/($placeholders)\$|:/private/tmp/repo\$|:/home/home\.component\$|:/Users/UserController\.cs\$" || true)
 [ -z "$leaks" ] || { printf '%s\n' "$leaks" | head -20 >&2; die "local absolute paths remain in the export (above)"; }
 # Attribution to an AI tool, in a commit-style trailer or a byline.
 leaks=$(cd "$out" && grep -rnIiE -e 'co-authored-by:.*(claude|anthropic|copilot|gpt|gemini|cursor|antigravity)' \
