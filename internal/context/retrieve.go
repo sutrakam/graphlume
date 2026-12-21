@@ -305,8 +305,8 @@ func contains(xs []string, x string) bool {
 //
 // THE GAP THIS CLOSES. Until this existed, `proximity` was reachable only from
 // findSeeds, which matches symbol NAMES. So when a task was phrased in the
-// user's vocabulary rather than the code's spelling, the call graph — the one
-// signal this tool has that its competitors do not — contributed nothing, and
+// user's vocabulary rather than the code's spelling, the call graph
+// contributed nothing, and
 // assemble.go said so out loud: "matched them textually, so there was nothing
 // to expand from". A file could be found and admitted, but never radiate.
 //

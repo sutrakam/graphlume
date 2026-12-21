@@ -11,9 +11,8 @@ package mcp
 // would be worse than having no rename at all.
 //
 // So the tool returns a plan and never edits. The agent applies the proven half
-// and reviews the rest, which is the honest division of labour and something no
-// LSP-backed competitor offers, because an LSP has no vocabulary for "I am
-// unsure about this one."
+// and reviews the rest, which is the honest division of labour: the plan can say
+// "I am unsure about this one."
 
 import (
 	"context"

@@ -27,9 +27,7 @@
 //
 // This package inherits rule two exactly: every identity below is content-based
 // and no comparison ever touches a row id. A delta therefore means "the code
-// changed" rather than "the scheduler differed" — a guarantee an LLM-backed
-// competitor, whose two passes over the same repository do not even agree with
-// each other, cannot offer.
+// changed" rather than "the scheduler differed".
 //
 // # Where the comparison key deliberately DIVERGES from the digest key
 //

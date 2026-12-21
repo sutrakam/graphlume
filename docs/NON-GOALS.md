@@ -409,11 +409,7 @@ it would also mean the accuracy story splits in two — one for the tagged build
 and one for the untagged one — and every measurement in `docs/accuracy.md` would
 need saying which it applies to.
 
-**4. The competitor evidence is narrower than it looks, and cuts our way.**
-One surveyed project's own ablation puts its knowledge graph at **±0% MRR** on top of
-BM25+embeddings. That is often read as "embeddings win"; what it actually says is
-that a graph built *for retrieval* adds nothing to a retrieval product. GraphLume's
-graph is not for retrieval. It is for impact, blast radius and verify — questions
+**4. The graph is not a retrieval feature.** GraphLume's graph is not for retrieval. It is for impact, blast radius and verify — questions
 an embedding cannot answer at all, because they are about reachability rather
 than similarity.
 
@@ -444,8 +440,8 @@ twice, different results" → `RegistryDigest`.
 **That is the semantic-search case, stated in our own numbers.** Point 2 above —
 "retrieval is not currently the bottleneck" — was true only of a 9-file fixture
 and is now retracted. Points 1, 3 and 4 stand unchanged: embeddings still do not
-close the resolution-recall gap, the CGO tension is unchanged, and the surveyed project's own
-ablation still says a graph built for retrieval adds nothing.
+close the resolution-recall gap, the CGO tension is unchanged, and the graph
+still answers reachability rather than similarity.
 
 So the honest position is narrower than "not now". Lexical retrieval demonstrably
 misses code when the asker's vocabulary diverges from the codebase's, and this is
@@ -456,9 +452,8 @@ splitting and stemming in the FTS5 tokenizer, synonym expansion over the terms
 the graph already knows, and ranking by graph proximity to whatever the lexical
 pass did find.
 
-**The benchmark now exists to falsify whichever is tried.** That is the part
-every competitor's semantic search is missing, and it is why it was worth
-building before the feature rather than after.
+**The benchmark now exists to falsify whichever is tried.** That is why
+it was worth building before the feature rather than after.
 
 ### The cheap fix was tried, measured, and reverted
 
