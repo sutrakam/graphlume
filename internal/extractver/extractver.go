@@ -498,10 +498,6 @@ func Stale(version, language, path string) bool {
 	return version != ForFile(language, path)
 }
 
-// ReadsByFormat reports whether path is a file of no language that is still
-// read and turned into rows by its format: a gettext catalogue.
-func ReadsByFormat(path string) bool { return textFormat(path) != "" }
-
 // textFormat names the format of a file no grammar claims that is still read
 // and turned into rows by its extension, or "".
 func textFormat(path string) string {

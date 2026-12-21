@@ -884,6 +884,16 @@ func (r *Runner) drainPools() {
 	parse.ReleasePooledMemory()
 }
 
+// ReadsWithoutGrammar reports whether the index reads a file no grammar
+// claims, by its path: configuration, manifests, locale files, documents and
+// deployment files, which need text rather than a syntax tree. Such a file is
+// recorded with no language, and its content still reaches the index. The
+// comparison of the index with the disk asks it too, so a file counts as
+// changed exactly when indexing it again could change an answer.
+func ReadsWithoutGrammar(path string) bool {
+	return analyze.Wants(path) || infra.Candidate(path)
+}
+
 // noGrammarReason is the parse_error of a file no grammar applies to.
 //
 // When detection recognised the content as a language there is no grammar for,
@@ -972,11 +982,11 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 		// parser here claims. Skipping them left every service, port and
 		// configuration key out of the index, which is what `graphlume infra`
 		// meant when it printed NOT INDEXED on every run.
-		if d.HashDeferred || analyze.Wants(d.Path) || infra.Candidate(d.Path) {
+		if d.HashDeferred || ReadsWithoutGrammar(d.Path) {
 			if src, ok, err := r.readSource(&facts, d.Path, limit); err == nil && ok {
 				r.adoptReadHash(&facts, src)
 				src, _ = decodeText(src)
-				if analyze.Wants(d.Path) || infra.Candidate(d.Path) {
+				if ReadsWithoutGrammar(d.Path) {
 					facts.Content = src
 					if analyze.Wants(d.Path) {
 						facts.Analysis = analyze.File(d.Path, src, nil)

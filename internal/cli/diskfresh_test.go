@@ -4,15 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sutrakam/graphlume/internal/config"
 	devmcp "github.com/sutrakam/graphlume/internal/mcp"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // diskSession indexes a small Go project, committed to git, with a file of
@@ -196,10 +200,11 @@ func TestFreshnessIgnoresFilesGraphLumeDoesNotIndex(t *testing.T) {
 	wantCurrent(t, "after editing ignored files", text, f)
 }
 
-// A gettext catalogue has no language but is indexed as one locale symbol, so
-// an edited, added or deleted one is a change like any other. Another file of
-// no language beside it still is not.
-func TestFreshnessCountsGettextCatalogues(t *testing.T) {
+// Some files have no language and are read by the indexer all the same: a
+// gettext catalogue, .env, a Gradle script, a Dockerfile variant. An edited,
+// added or deleted one is a change like any other; a file of no language the
+// indexer does not read, beside them, still is not.
+func TestFreshnessCountsFilesReadWithoutALanguage(t *testing.T) {
 	root, inv := diskSession(t, false)
 	index := func(when string) {
 		t.Helper()
@@ -209,29 +214,63 @@ func TestFreshnessCountsGettextCatalogues(t *testing.T) {
 		text, f := askFresh(t, inv)
 		wantCurrent(t, when, text, f)
 	}
-	const fr = "msgid \"Save\"\nmsgstr \"Enregistrer\"\n"
-	writeFiles(t, root, map[string]string{"po/fr.po": fr, "po/app.pot": "msgid \"Save\"\nmsgstr \"\"\n"})
+	added := map[string]string{
+		".env":           "API_URL=http://localhost\n",
+		"Dockerfile.dev": "FROM alpine:3.20\nEXPOSE 8080\n",
+		"build.gradle":   "dependencies {\n    implementation 'com.google.guava:guava:33.0.0-jre'\n}\n",
+		"po/app.pot":     "msgid \"Save\"\nmsgstr \"\"\n",
+		"po/fr.po":       "msgid \"Save\"\nmsgstr \"Enregistrer\"\n",
+	}
+	edited := map[string]string{
+		".env":           added[".env"] + "API_KEY_NAME=x\n",
+		"Dockerfile.dev": added["Dockerfile.dev"] + "EXPOSE 9090\n",
+		"build.gradle":   added["build.gradle"] + "// more\n",
+		"po/app.pot":     added["po/app.pot"] + "\nmsgid \"Open\"\nmsgstr \"\"\n",
+		"po/fr.po":       added["po/fr.po"] + "\nmsgid \"Open\"\nmsgstr \"Ouvrir\"\n",
+	}
+	want := slices.Sorted(maps.Keys(added))
+
+	writeFiles(t, root, added)
+	writeFiles(t, root, map[string]string{"more.zzq": "a new file nothing reads\n"})
 	text, f := askFresh(t, inv)
-	wantStale(t, "after adding catalogues", text, f, "po/app.pot", "po/fr.po")
-	index("once the catalogues are indexed")
+	wantStale(t, "after adding", text, f, want...)
+	index("once the new files are indexed")
 
-	writeFiles(t, root, map[string]string{
-		"po/fr.po":  fr + "\nmsgid \"Open\"\nmsgstr \"Ouvrir\"\n",
-		"notes.zzq": "edited, still no language\n",
-	})
-	text, f = askFresh(t, inv)
-	wantStale(t, "after editing a catalogue", text, f, "po/fr.po")
-	index("once the edit is indexed")
-
-	if err := os.Remove(filepath.Join(root, "po", "app.pot")); err != nil {
+	// The premise: none of them has a language.
+	db, err := store.Open(context.Background(), store.Options{Path: filepath.Join(root, IndexDir, IndexFile)})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(root, "notes.zzq")); err != nil {
+	reg := registry.New(db)
+	cur, err := reg.CurrentRun(context.Background())
+	if err != nil {
 		t.Fatal(err)
 	}
+	files, err := reg.Files(context.Background(), cur.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	for _, file := range files {
+		if _, ok := added[file.Path]; ok && file.Language != "" {
+			t.Errorf("%s has language %q; the test needs files of none", file.Path, file.Language)
+		}
+	}
+
+	writeFiles(t, root, edited)
+	writeFiles(t, root, map[string]string{"more.zzq": "edited, still unread\n"})
 	text, f = askFresh(t, inv)
-	wantStale(t, "after deleting a catalogue", text, f, "po/app.pot")
-	index("once the deletion is indexed")
+	wantStale(t, "after editing", text, f, want...)
+	index("once the edits are indexed")
+
+	for _, p := range append([]string{"more.zzq"}, want...) {
+		if err := os.Remove(filepath.Join(root, filepath.FromSlash(p))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	text, f = askFresh(t, inv)
+	wantStale(t, "after deleting", text, f, want...)
+	index("once the deletions are indexed")
 }
 
 // A commit the index was not updated for leaves the files on disk different
