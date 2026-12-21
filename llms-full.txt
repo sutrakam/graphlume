@@ -18,7 +18,7 @@ Key facts:
 - Set up a project and every detected agent: `graphlume init --all`. It asks before any download, builds the index in `.graphlume/`, registers the MCP server, adds guidance to the agent instruction files that already exist and installs Git hooks; `AGENTS.md` only with `--agents-md`. Index only: `graphlume init --index`. Check the wiring: `graphlume agent --check`.
 - Confidence: `exact` means a compiler proved the edge (the Go type checker, or a SCIP indexer) and nothing else may claim it; `high`, `medium` and `low` are graded heuristics. Act on exact and high, verify medium, treat low as a lead. Ambiguous names are refused rather than guessed. An answer is a lower bound: an empty result means "nothing found", never "nothing breaks".
 - Accuracy: 405 of 420 `high`-confidence edges correct and 450 of 529 calls found, checked by hand on 14 projects the work was not tuned on, 13 Nov 2026 (judge: human, n=420 and n=529). Method: BENCHMARKS.md.
-- MCP profiles: 8 tools by default (`minimal`), 21 (`standard`), 55 (`full`, 56 with an estate), or one front-door tool (`compact`) of about 1,410 tokens.
+- MCP profiles: 8 tools by default (`minimal`), 21 (`standard`), 55 (`full`, 56 over stdio or with an estate), or one front-door tool (`compact`) of about 1,410 tokens.
 - Languages: 202 languages in four tiers: 13 typed, 36 resolved, 65 parsed and 88 text only.
 - Compiler proof: `exact` for Go (built-in type checker), TypeScript, JavaScript, Python, Java, Scala, Kotlin (Gradle builds only), C, C++, C#, Rust and Ruby, through their SCIP indexers. PHP, Swift and Dart have no compiler indexer and stay heuristic.
 - Agents: Registers itself with 30 agents and editors, and prints the steps for 16 more. Automatic: Amp, Antigravity, Augment, Claude Code, Claude Desktop, Cline CLI, CodeBuddy CLI, Codebuff, Codex CLI, Continue, Copilot CLI, Cursor, Devin Desktop, Factory Droid, Gemini CLI, Goose, Junie, Kilo Code, Kimi Code CLI, Kiro, LM Studio, mcphub.nvim, Qoder CLI, Qwen Code, Tabnine CLI, VS Code, Warp, Windsurf, Windsurf Next and Zed. `graphlume install --list` prints all of them and the manual steps.
@@ -9097,7 +9097,7 @@ worktree of one.
 
 | Flag | Effect |
 |---|---|
-| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~1,410 tokens), `minimal` (8 tools, ~3.2k tokens, the default), `standard` (21 tools, ~9.1k tokens), `full` (55 tools, 56 with an estate, ~18.5k tokens) |
+| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~1,410 tokens), `minimal` (8 tools, ~3.2k tokens, the default), `standard` (21 tools, ~9.1k tokens), `full` (55 tools, 56 over stdio or with an estate, ~18.5k tokens) |
 
 | `--list-tools` | print the exposed tools and exit |
 | `--workspace <name\|dir>` | narrow the index the server keeps current to one monorepo workspace; see [Sparse workspaces](#sparse-workspaces) |

@@ -295,7 +295,7 @@ To serve a project other than the agent's working directory, add `"--project", "
 
 ### Choose a profile
 
-A profile decides how many tools, and how much tool schema, enter the agent's context. There are 55 tools in all (56 with an estate, which adds `estate`).
+A profile decides how many tools, and how much tool schema, enter the agent's context. There are 55 tools in all (56 over stdio or with an estate, which adds `estate`).
 
 | Profile | Tools | Use it when |
 |---|---:|---|

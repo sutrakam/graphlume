@@ -5433,7 +5433,7 @@ worktree of one.
 
 | Flag | Effect |
 |---|---|
-| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~1,410 tokens), `minimal` (8 tools, ~3.2k tokens, the default), `standard` (21 tools, ~9.1k tokens), `full` (55 tools, 56 with an estate, ~18.5k tokens) |
+| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~1,410 tokens), `minimal` (8 tools, ~3.2k tokens, the default), `standard` (21 tools, ~9.1k tokens), `full` (55 tools, 56 over stdio or with an estate, ~18.5k tokens) |
 
 | `--list-tools` | print the exposed tools and exit |
 | `--workspace <name\|dir>` | narrow the index the server keeps current to one monorepo workspace; see [Sparse workspaces](#sparse-workspaces) |

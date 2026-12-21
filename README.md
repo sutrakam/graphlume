@@ -277,7 +277,7 @@ Every command, by task: [capabilities](docs/capabilities.md). The same answers a
 <details>
 <summary><b>MCP tool profiles</b></summary>
 
-8 tools by default (`minimal`), 21 (`standard`), 55 (`full`, 56 with an estate), or one front-door tool (`compact`). You decide how much schema enters the agent's context:
+8 tools by default (`minimal`), 21 (`standard`), 55 (`full`, 56 over stdio or with an estate), or one front-door tool (`compact`). You decide how much schema enters the agent's context:
 
 | Profile | Tools | Includes |
 |---|---:|---|

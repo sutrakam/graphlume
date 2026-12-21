@@ -200,9 +200,9 @@ func TestProfileToolCountsInDocs(t *testing.T) {
 }
 
 // profileSchemaDocs state the schema cost of the minimal, standard and full
-// profiles: BENCHMARKS.md's table ("| `full` | 55 (56 with an estate) |
+// profiles: BENCHMARKS.md's table ("| `full` | 55 (56 over stdio or with an estate) |
 // ~19,240 tokens |") and its at-a-glance line ("to 19,240 (`full`)"), and
-// the CLI reference's "`full` (55 tools, 56 with an estate, ~19.2k tokens)".
+// the CLI reference's "`full` (55 tools, 56 over stdio or with an estate, ~19.2k tokens)".
 var profileSchemaDocs = []string{
 	"../../BENCHMARKS.md", "../../docs/CLI.md", "../../docs/reference/cli.md", // publish: private path
 }
