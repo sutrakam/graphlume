@@ -76,7 +76,7 @@ jobs:
         # internal/cli runs in test-cli, internal/mcp and internal/pipeline in
         # test-sharded, split across runners: internal/mcp runs its tests in
         # parallel and takes two shards, internal/pipeline runs one at a time and
-        # takes six.
+        # takes twelve.
         # The profile credits each package with its own tests only; the weekly
         # workflow measures cross-package. The coverage job checks the floors
         # over this profile and the test-sharded ones together.
