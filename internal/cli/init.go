@@ -490,6 +490,14 @@ func newInitCmd(g *Global) *cobra.Command {
 				ui.Info("Existing toolchain setup preserved; running incremental index update (pass --indexers or --force to re-check).")
 			}
 
+			// Before the index pass: written after it, the comment made every
+			// answer say the file on disk differs from the index.
+			if creatingForIndex(ctx) {
+				// index created this index: the user's files stay as they are.
+			} else if err := tagConfigSchema(cfg.RepoRoot); err != nil {
+				g.Log().Warn("add the schema comment to "+config.RepoConfigName, "error", err)
+			}
+
 			if withIndex {
 				// The graph is published before any vector: the index
 				// passes below defer them, and the embedding job writes
@@ -675,12 +683,6 @@ func newInitCmd(g *Global) *cobra.Command {
 				if ctx.Err() != nil {
 					return errInterrupted
 				}
-			}
-
-			if creatingForIndex(ctx) {
-				// index created this index: the user's files stay as they are.
-			} else if err := tagConfigSchema(cfg.RepoRoot); err != nil {
-				g.Log().Warn("add the schema comment to "+config.RepoConfigName, "error", err)
 			}
 
 			if !setupRan {

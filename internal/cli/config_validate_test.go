@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,6 +88,37 @@ func TestIndexLeavesTheRepositoryConfigAlone(t *testing.T) {
 	}
 	if out, err := run(t, root, "index", "-q"); err != nil {
 		t.Fatalf("second index: %v\n%s", err, out)
+	}
+}
+
+// init's schema comment is in the file before the index reads it: written
+// afterwards, the first answers said .graphlume.yml differs from the index.
+func TestInitIndexesTheConfigItTagged(t *testing.T) {
+	root := isolate(t)
+	file := filepath.Join(root, ".graphlume.yml")
+	for f, body := range map[string]string{file: "project:\n  name: demo\n", filepath.Join(root, "a.go"): "package a\n\nfunc A() {}\n"} {
+		if err := os.WriteFile(f, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err := run(t, root, "init", "--index"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	b, err := os.ReadFile(file) //nolint:gosec // the test's own file
+	if err != nil || !strings.Contains(string(b), "yaml-language-server:") {
+		t.Fatalf("init did not tag the config: %q, %v", b, err)
+	}
+	db, err := openReadOnly(context.Background(), projectIndexPath(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	var size int
+	if err := db.QueryRowContext(context.Background(), `SELECT size_bytes FROM files WHERE path = '.graphlume.yml' ORDER BY id DESC LIMIT 1`).Scan(&size); err != nil {
+		t.Fatal(err)
+	}
+	if size != len(b) {
+		t.Errorf("the index holds %d bytes of .graphlume.yml, the file has %d", size, len(b))
 	}
 }
 

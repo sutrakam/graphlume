@@ -187,10 +187,20 @@ func runHandoff(t *testing.T, srv *Server, args handoffArgs, g handoffGit) (*Han
 	if resp == nil || resp.Handoff == nil {
 		t.Fatal("no capsule in the response")
 	}
-	// The capsule's lines after the first are notes (splitSummaryLines), so
-	// the text has no U+FFFD where a line break was (E2E D19).
-	if text := resp.RenderText(); strings.Contains(text, controlReplacement) {
+	// The structured answer holds the whole capsule, which the portal shows
+	// and copies; the text prints each line, with no U+FFFD where a line
+	// break was (E2E D19).
+	if !strings.Contains(resp.Summary, "\n") {
+		t.Errorf("the structured summary is not the whole capsule: %q", resp.Summary)
+	}
+	text := resp.RenderText()
+	if strings.Contains(text, controlReplacement) {
 		t.Errorf("the handoff text has U+FFFD where a line break was:\n%s", text)
+	}
+	for _, l := range reportLines(resp.Summary)[1:] {
+		if !strings.Contains(text, "note: "+singleLine(l)+"\n") {
+			t.Errorf("the handoff text lacks the capsule line %q", l)
+		}
 	}
 	return resp.Handoff, strings.Join(append([]string{resp.Summary}, resp.Notes...), "\n") + "\n"
 }

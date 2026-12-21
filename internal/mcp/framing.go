@@ -295,6 +295,11 @@ type Response struct {
 	// opens the answer UNRELIABLE with it. See fileStateNotes.
 	staleClause string
 
+	// document marks a Summary that is a text of several lines (the handoff
+	// capsule). The structured answer keeps it whole, for the portal to show
+	// and copy; the text prints one line of it per note (see textForm).
+	document bool
+
 	// notCallHops counts the hops of a trace route that are not calls ("1
 	// references"), when the search followed every kind of edge; gradeSelf
 	// then does not grade the route a proven call chain (E2E D13).
@@ -1334,6 +1339,7 @@ func (r *Response) hasExcerpt() bool {
 // that restates their formatting is a cost model that will drift from it —
 // which is the exact defect boundRendered exists to prevent.
 func (r *Response) overheadLen() int {
+	r = r.textForm()
 	n := len("=== "+sectionMetadata+" ===\n") + len(singleLine(r.Summary)) + 1
 	n += len(fmt.Sprintf("index_revision: %d  status: %s\n", r.IndexRevision, singleLine(r.IndexStatus)))
 	if r.Outcome != "" {
@@ -1748,6 +1754,7 @@ func utf8Start(b byte) bool { return b&0xC0 != 0x80 }
 // The MCP SDK also carries the struct as structured content; this text form is
 // what a model actually reads, so the framing has to live here.
 func (r *Response) RenderText() string {
+	r = r.textForm()
 	var b strings.Builder
 
 	b.WriteString("=== " + sectionMetadata + " ===\n")

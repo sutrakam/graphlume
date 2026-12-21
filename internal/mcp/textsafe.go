@@ -68,6 +68,24 @@ func (r *Response) splitSummaryLines() {
 	r.Notes = append(r.Notes, lines[1:]...)
 }
 
+// textForm is the response as RenderText prints it: a document's first line
+// is the summary and the rest are notes ahead of the others, so its line
+// breaks do not print as U+FFFD (E2E D19). Any other response is itself.
+func (r *Response) textForm() *Response {
+	if !r.document {
+		return r
+	}
+	lines := reportLines(r.Summary)
+	if len(lines) < 2 {
+		return r
+	}
+	t := *r
+	t.document = false
+	t.Summary = lines[0]
+	t.Notes = append(lines[1:len(lines):len(lines)], r.Notes...)
+	return &t
+}
+
 // reportLines is a report's non-blank lines, trailing space trimmed.
 func reportLines(s string) []string {
 	var out []string
