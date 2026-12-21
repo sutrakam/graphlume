@@ -463,9 +463,13 @@ const Shared = "15"
 // swift_name attribute) carries NS_SWIFT_NAME(name(labels:)) in its signature
 // (parse/lang_objc.go), which the resolver reads to bind a Swift call of the
 // new name (resolve/infer/swiftobjc.go).
+//
+// swift 5: a call records its argument labels in type_args, and a declaration
+// whose signature does not show its own carries them there
+// (parse/lang_swift_labels.go), so overloads of one length are told apart.
 var perLanguage = map[string]int{"gomod": 1, "go": 10, "java": 5, "python": 8, "typescript": 12, "c_sharp": 8, "tsx": 11,
 	"javascript": 10, "rust": 6, "cpp": 7, "cuda": 2, "hlsl": 2, "php": 4, "scala": 5, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
-	"kotlin": 7, "c": 6, "lua": 3, "dart": 4, "elixir": 4, "haskell": 5, "objc": 9, "bash": 2, "zig": 1, "julia": 2, "swift": 4,
+	"kotlin": 7, "c": 6, "lua": 3, "dart": 4, "elixir": 4, "haskell": 5, "objc": 9, "bash": 2, "zig": 1, "julia": 2, "swift": 5,
 	"vue": 3, "svelte": 3, "astro": 3, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "matlab": 1, "ocaml": 1,
 	"powershell": 1, "perl": 2, "r": 1, "erlang": 1, "clojure": 1, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1, "markdown": 1,
 	"yaml": 1, "json": 1, "toml": 1, "properties": 1, "xml": 1, "gettext": 1}

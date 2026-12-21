@@ -902,6 +902,9 @@ func oneDeclaration(spec LanguageSpec, ref registry.Reference, group []registry.
 // bindMember binds the call to the member of a type, if the type declares one.
 func (c call) bindMember(t typeRef, rule string) (decision, bool) {
 	group, rank := membersOf(c.spec, t, c.cands)
+	if g, at, ok := c.swiftLabelled(t, group); ok {
+		group, rank = g, at
+	}
 	if len(group) == 0 {
 		// Kotlin: a member of the type an alias stands for, or an extension
 		// function declared on the type (kotlinext.go).
@@ -985,13 +988,19 @@ func (c call) bindMember(t typeRef, rule string) (decision, bool) {
 		}
 		reason = rule + ", declared in another directory (" + t.name + ")"
 	}
-	if confidence == model.ConfidenceHigh && c.spec.Name == "swift" && rank < 2 && c.overloadedInAnotherExtension(t, group) {
+	if confidence == model.ConfidenceHigh && c.spec.Name == "swift" && rank < 2 && c.overloadedInAnotherExtension(t, first, group) {
 		// Swift declares one type's members across extensions in any file,
 		// and overloads by argument label: `validate(with:)` in a test's
 		// extension of DataRequest and `validate(_:)` in the library's. The
 		// nearest is not shown to be the one the labels pick.
 		confidence = model.ConfidenceMedium
 		reason = rule + ", overloaded in another extension of the type (" + t.name + ")"
+	}
+	if c.spec.Name == "swift" && labelsRuleOut(c.ref, first) && confidence != model.ConfidenceLow {
+		// The type's only declaration of the name takes other labels: the callee
+		// is inherited, or an overload the index does not hold.
+		confidence = model.ConfidenceLow
+		reason = rule + ", but its argument labels are not the call's (" + t.name + ")"
 	}
 	if crate, ok := c.rustExternalType(t.name); ok && (confidence == model.ConfidenceHigh || confidence == model.ConfidenceExact) {
 		// `use indicatif::ProgressBar;` and a field of that type: the call is
@@ -3395,15 +3404,43 @@ func (c call) siblingObjectMethod() (decision, bool) {
 	return bound(candidate{found[0], model.ConfidenceMedium, ruleSiblingMethod}), true
 }
 
+// swiftLabelled is the members of a Swift type the call's argument labels fit,
+// where they fit none of the nearest group: `r.validate(with: x)` on a type
+// whose own file declares `validate(_:)` and an extension elsewhere
+// `validate(with:)`. The rank is membersOf's.
+func (c call) swiftLabelled(t typeRef, group []registry.SymbolIndexEntry) ([]registry.SymbolIndexEntry, int, bool) {
+	if c.spec.Name != "swift" || len(group) == 0 {
+		return nil, 0, false
+	}
+	for _, g := range group {
+		if !labelsRuleOut(c.ref, g) {
+			return nil, 0, false
+		}
+	}
+	var fit []registry.SymbolIndexEntry
+	for _, s := range c.cands {
+		if labelsFit(c.ref, s) {
+			fit = append(fit, s)
+		}
+	}
+	fit, rank := membersOf(c.spec, t, fit)
+	return fit, rank, len(fit) > 0
+}
+
 // overloadedInAnotherExtension reports whether a type has a callable member of
 // the call's name declared outside the group bindMember chose: in another file
-// or directory, under the same owner.
-func (c call) overloadedInAnotherExtension(t typeRef, group []registry.SymbolIndexEntry) bool {
+// or directory, under the same owner. One whose argument labels the call's
+// cannot be is not an alternative to a member they fit.
+func (c call) overloadedInAnotherExtension(t typeRef, chosen registry.SymbolIndexEntry, group []registry.SymbolIndexEntry) bool {
 	in := make(map[int64]bool, len(group))
 	for _, g := range group {
 		in[g.ID] = true
 	}
+	fits := labelsFit(c.ref, chosen)
 	for _, s := range c.cands {
+		if fits && labelsRuleOut(c.ref, s) {
+			continue
+		}
 		if !in[s.ID] && s.Name == c.ref.Name && isCallableKind(s.Kind) && ownerQual(s) == t.qual {
 			return true
 		}

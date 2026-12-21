@@ -123,6 +123,8 @@ type deferredRef struct {
 	// args is the call's argument count, which chooses among overloads of an
 	// extension function an ancestor declares (kotlinext.go).
 	args model.Arity
+	// typeArgs is the reference's TypeArgs: a Swift call's argument labels.
+	typeArgs string
 
 	// ceiling, where set, caps what the drain binds the reference at: the
 	// receiver's type rests on another binding (a chain, kotlinext.go), and the
@@ -266,6 +268,7 @@ func (r *Resolver) deferStatic(
 		line:        ref.Line,
 		col:         ref.Col,
 		args:        ref.ArgCount,
+		typeArgs:    ref.TypeArgs,
 		static:      true,
 		fallback:    fallback,
 		hasFallback: hasFallback,

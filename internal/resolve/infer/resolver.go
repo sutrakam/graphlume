@@ -705,8 +705,8 @@ func (r *Resolver) ResolveFile(
 		}
 		if bridgedAcrossSwiftObjC(spec, ref, best.entry) {
 			// Reached through the Swift and Objective-C name mapping
-			// (swiftobjc.go): the labels that would tell two selectors of one
-			// Swift name apart are not in the index.
+			// (swiftobjc.go): the labels of an Objective-C selector are not
+			// compared with the call's.
 			best.confidence = weaker(best.confidence, model.ConfidenceMedium)
 			best.reason += " (the Objective-C selector " + objcSide(ref, best.entry) + " as Swift names it)"
 		}
@@ -1921,7 +1921,7 @@ func preferByArity(ref registry.Reference, cands []registry.SymbolIndexEntry) (r
 	var match registry.SymbolIndexEntry
 	found := 0
 	for _, c := range cands {
-		if !c.ParamCount.Known() || c.ParamCount.Count() != ref.ArgCount.Count() {
+		if !c.ParamCount.Known() || c.ParamCount.Count() != ref.ArgCount.Count() || labelsRuleOut(ref, c) {
 			continue
 		}
 		found++

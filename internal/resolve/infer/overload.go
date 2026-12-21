@@ -17,6 +17,9 @@ import (
 // of 30 `medium` edges wrong on moshi, where `toJson(JsonWriter, T)`,
 // `toJson(T)` and `toJson(BufferedSink, T)` share a type.
 //
+// Swift alone also overloads by argument label, and there the labels narrow
+// what the count leaves (narrowByArity, model/swiftlabels.go).
+//
 // Two facts can narrow the choice, and both come from the parser: the number of
 // arguments the call passes (Reference.ArgCount) and the number of parameters a
 // definition declares (SymbolIndexEntry.ParamCount). Each is "unknown" for a
@@ -42,8 +45,39 @@ import (
 // binding up a tier when the count leaves exactly one declaration.
 
 // narrowByArity returns the declarations the call's argument count allows, in
-// the order given. When the call's count is unknown nothing is excluded.
+// the order given. When the call's count is unknown nothing is excluded. Among
+// those, Swift argument labels leave the ones they fit, or all where they fit
+// none.
 func narrowByArity(ref registry.Reference, group []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
+	counted := narrowByCount(ref, group)
+	if !model.SwiftLabelsKnown(ref.TypeArgs) {
+		return counted
+	}
+	var fit []registry.SymbolIndexEntry
+	for _, c := range counted {
+		if !labelsRuleOut(ref, c) {
+			fit = append(fit, c)
+		}
+	}
+	if len(fit) == 0 {
+		return counted
+	}
+	return fit
+}
+
+// labelsRuleOut reports that a Swift call's argument labels cannot be those of
+// a declaration. A side whose labels are not known rules nothing out.
+func labelsRuleOut(ref registry.Reference, c registry.SymbolIndexEntry) bool {
+	return c.SwiftLabels != "" && model.SwiftLabelsKnown(ref.TypeArgs) && !model.SwiftLabelsMatch(ref.TypeArgs, c.SwiftLabels)
+}
+
+// labelsFit reports that a Swift call's argument labels are known to be ones a
+// declaration takes.
+func labelsFit(ref registry.Reference, c registry.SymbolIndexEntry) bool {
+	return c.SwiftLabels != "" && model.SwiftLabelsKnown(ref.TypeArgs) && model.SwiftLabelsMatch(ref.TypeArgs, c.SwiftLabels)
+}
+
+func narrowByCount(ref registry.Reference, group []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
 	if !ref.ArgCount.Known() {
 		return group
 	}
@@ -85,6 +119,8 @@ type overloadChoice struct {
 	// different methods (CallTraits.Overloads). Where false, several of them
 	// are one function and the first is the definition.
 	differ bool
+	// labelled is true when the call's argument labels were compared too.
+	labelled bool
 }
 
 // notWithin moves a choice that is a guess off the declaration the call is
@@ -130,6 +166,13 @@ func chooseOverload(ref registry.Reference, group []registry.SymbolIndexEntry) o
 	o := overloadChoice{declared: len(group), differ: true}
 	remaining := narrowByArity(ref, group)
 	o.allowed = len(remaining)
+	o.labelled = model.SwiftLabelsKnown(ref.TypeArgs)
+	if len(remaining) > 0 && labelsRuleOut(ref, remaining[0]) {
+		// narrowByArity keeps one the labels rule out only when they rule out
+		// all: the callee is an overload that is not here.
+		o.first, o.allowed = earliest(remaining), 0
+		return o
+	}
 	switch len(remaining) {
 	case 1:
 		o.first, o.chosen = remaining[0], true
@@ -189,11 +232,15 @@ func exactArity(ref registry.Reference, group []registry.SymbolIndexEntry) []reg
 // the first comma is the rule's own, so precision can still be grouped by it.
 func overloadedReason(rule, owner string, o overloadChoice) string {
 	why := fmt.Sprintf("%d declarations of %s", o.declared, o.first.Name)
+	count := "the argument count"
+	if o.labelled {
+		count += " and labels"
+	}
 	switch {
 	case o.allowed == 0:
-		why += ", none takes the argument count"
+		why += ", none takes " + count
 	case o.allowed < o.declared:
-		why += fmt.Sprintf(", %d allow the argument count", o.allowed)
+		why += fmt.Sprintf(", %d allow %s", o.allowed, count)
 	}
 	where := ""
 	if owner != "" {

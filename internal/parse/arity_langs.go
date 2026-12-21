@@ -357,8 +357,9 @@ func registerRustArity() {
 // the grammar writes straight into the declaration with no list node: a
 // default value (`b: Int = 2`) counts toward the most only, as a call may
 // leave it out, and a variadic parameter (`_ items: Any...`) opens the tail.
-// Labels are not read, so two overloads of one count (`write(_ closure:)` and
-// `write(_ value:)`) stay a choice the count does not make; the count is what
+// Labels are read beside the count (lang_swift_labels.go); two overloads of
+// one count and the same labels (`write(_ closure:)` and `write(_ value:)`)
+// stay a choice neither makes. The count is what
 // sets apart overloads of different lengths and chooses among the
 // Objective-C selectors a Swift name imports (resolve/infer/swiftobjc.go),
 // whose counts are their colons.
@@ -395,14 +396,11 @@ func swiftParamRange(n *ts.Node, lang *ts.Language, src []byte) (min, max int, o
 		if kid == nil || kid.IsExtra() || !kid.IsNamed() || kid.Type(lang) != "parameter" {
 			continue
 		}
-		next := ""
-		if i+1 < len(kids) && kids[i+1] != nil && !kids[i+1].IsNamed() {
-			next = kids[i+1].Type(lang)
-		}
+		optional, variadic := swiftParamForm(kids, i, lang, src)
 		switch {
-		case next == "..." || strings.HasSuffix(strings.TrimSpace(kid.Text(src)), "..."):
+		case variadic:
 			unbounded = true
-		case next == "=":
+		case optional:
 			max++
 		default:
 			min++
@@ -413,4 +411,17 @@ func swiftParamRange(n *ts.Node, lang *ts.Language, src []byte) (min, max int, o
 		return min, model.ArityUnbounded, true
 	}
 	return min, max, true
+}
+
+// swiftParamForm reports whether the parameter kids[i] of a declaration has a
+// default value, which the grammar writes after it, or is variadic.
+func swiftParamForm(kids []*ts.Node, i int, lang *ts.Language, src []byte) (optional, variadic bool) {
+	next := ""
+	if i+1 < len(kids) && kids[i+1] != nil && !kids[i+1].IsNamed() {
+		next = kids[i+1].Type(lang)
+	}
+	if next == "..." || strings.HasSuffix(strings.TrimSpace(kids[i].Text(src)), "...") {
+		return false, true
+	}
+	return next == "=", false
 }

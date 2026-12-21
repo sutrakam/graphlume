@@ -18,9 +18,9 @@ import (
 // An Objective-C method is indexed by its whole selector
 // (`addItem:quantity:`, parse/lang_objc.go), and so is a message send. Swift
 // imports the same method under its first selector piece and calls it with
-// labels for the rest: `cart.addItem(x, quantity: 2)`. Swift references carry
-// no labels, only the name and the argument count, so the two languages no
-// longer meet on a name and a call across them found nothing.
+// labels for the rest: `cart.addItem(x, quantity: 2)`. A Swift reference is
+// named without its labels, so the two languages no longer meet on a name and
+// a call across them found nothing.
 //
 // The mapping is made at bind time, both ways:
 //
@@ -37,8 +37,8 @@ import (
 // CF_SWIFT_NAME and the swift_name attribute, which the parser writes into the
 // method's signature in the first form) replaces those names: Swift calls it
 // `add` and nothing else. The other prepositions Swift drops are not read. A
-// binding made through the mapping is never above medium: the labels that
-// would tell two selectors of one Swift name apart are not in the index.
+// binding made through the mapping is never above medium: the labels
+// a selector imports with are not compared with the call's.
 
 // SwiftRenamed is a candidate source that can list the Objective-C methods
 // renamed for Swift: their signatures by selector (registry.CandidateCache).

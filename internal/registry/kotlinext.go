@@ -22,7 +22,10 @@ import "strings"
 //
 // A Kotlin signature that says `expect` or `actual` is selected for any kind:
 // the modifier is read from it (KotlinPlatformDecl).
-const extendsColumn = `CASE WHEN (s.kind IN ('function', 'method') AND ((f.language = 'kotlin' AND instr(s.signature, '.') > 0) OR (f.language = 'c_sharp' AND instr(s.signature, 'static') > 0))) OR (f.language = 'kotlin' AND (instr(s.signature, 'actual ') > 0 OR instr(s.signature, 'expect ') > 0)) THEN s.signature WHEN f.language = 'swift' AND s.kind = 'class' AND instr(s.signature, 'extension') > 0 THEN s.signature || CASE WHEN EXISTS (SELECT 1 FROM symbols m WHERE m.file_id = s.file_id AND m.name = 'init' AND m.start_line > s.start_line AND m.start_line <= s.end_line) THEN char(10) || '` + swiftExtensionInitMark + `' ELSE '' END ELSE '' END`
+//
+// A Swift function's is selected for its argument labels
+// (model.SwiftLabelsOfSignature), unless it declares no parameters.
+const extendsColumn = `CASE WHEN (s.kind IN ('function', 'method') AND ((f.language = 'kotlin' AND instr(s.signature, '.') > 0) OR (f.language = 'c_sharp' AND instr(s.signature, 'static') > 0))) OR (f.language = 'kotlin' AND (instr(s.signature, 'actual ') > 0 OR instr(s.signature, 'expect ') > 0)) OR (f.language = 'swift' AND s.kind IN ('function', 'method') AND s.param_count <> 0) THEN s.signature WHEN f.language = 'swift' AND s.kind = 'class' AND instr(s.signature, 'extension') > 0 THEN s.signature || CASE WHEN EXISTS (SELECT 1 FROM symbols m WHERE m.file_id = s.file_id AND m.name = 'init' AND m.start_line > s.start_line AND m.start_line <= s.end_line) THEN char(10) || '` + swiftExtensionInitMark + `' ELSE '' END ELSE '' END`
 
 // KotlinPlatformDecl reads the Kotlin Multiplatform modifiers of a
 // declaration from its signature: expect for `expect fun f()` or `expect
