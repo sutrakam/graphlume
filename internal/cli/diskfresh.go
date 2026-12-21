@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sutrakam/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/extractver"
 	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 	"github.com/sutrakam/graphlume/internal/pipeline"
 	"github.com/sutrakam/graphlume/internal/registry"
@@ -333,7 +334,8 @@ func compactStrings(s []string) []string {
 
 // compareDisk lists the files on disk whose content differs from run's:
 // added, edited or deleted. Only what a reader of the index would see
-// differently counts: a file of no language GraphLume reads, or one the walk
+// differently counts: a file of no language GraphLume reads (a gettext
+// catalogue has none and is read by its format, so it counts), or one the walk
 // skips (binary, too large, excluded), never does, and neither does a file
 // whose content is unchanged but whose extractor version moved (that is
 // `graphlume index`'s to redo, not an edit). seen is every path the walk
@@ -372,17 +374,17 @@ func compareDisk(ctx stdctx.Context, reg *registry.Registry, run *model.IndexRun
 		f, ok := prior[d.Path]
 		switch {
 		case !ok:
-			if !d.Skipped && d.Language != "" {
+			if !d.Skipped && (d.Language != "" || extractver.ReadsByFormat(d.Path)) {
 				changed = append(changed, d.Path)
 			}
-		case f.Language == "" && d.Language == "":
+		case f.Language == "" && d.Language == "" && !extractver.ReadsByFormat(d.Path):
 			// Neither side reads it: nothing a reader sees moved.
 		case f.ContentHash != d.ContentHash:
 			changed = append(changed, d.Path)
 		}
 	}
 	for p, f := range prior {
-		if !found[p] && f.ContentHash != "" && f.Language != "" {
+		if !found[p] && f.ContentHash != "" && (f.Language != "" || extractver.ReadsByFormat(p)) {
 			changed = append(changed, p)
 		}
 	}

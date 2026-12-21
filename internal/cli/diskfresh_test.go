@@ -196,6 +196,44 @@ func TestFreshnessIgnoresFilesGraphLumeDoesNotIndex(t *testing.T) {
 	wantCurrent(t, "after editing ignored files", text, f)
 }
 
+// A gettext catalogue has no language but is indexed as one locale symbol, so
+// an edited, added or deleted one is a change like any other. Another file of
+// no language beside it still is not.
+func TestFreshnessCountsGettextCatalogues(t *testing.T) {
+	root, inv := diskSession(t, false)
+	index := func(when string) {
+		t.Helper()
+		if out, err := run(t, root, "index"); err != nil {
+			t.Fatalf("index %s: %v\n%s", when, err, out)
+		}
+		text, f := askFresh(t, inv)
+		wantCurrent(t, when, text, f)
+	}
+	const fr = "msgid \"Save\"\nmsgstr \"Enregistrer\"\n"
+	writeFiles(t, root, map[string]string{"po/fr.po": fr, "po/app.pot": "msgid \"Save\"\nmsgstr \"\"\n"})
+	text, f := askFresh(t, inv)
+	wantStale(t, "after adding catalogues", text, f, "po/app.pot", "po/fr.po")
+	index("once the catalogues are indexed")
+
+	writeFiles(t, root, map[string]string{
+		"po/fr.po":  fr + "\nmsgid \"Open\"\nmsgstr \"Ouvrir\"\n",
+		"notes.zzq": "edited, still no language\n",
+	})
+	text, f = askFresh(t, inv)
+	wantStale(t, "after editing a catalogue", text, f, "po/fr.po")
+	index("once the edit is indexed")
+
+	if err := os.Remove(filepath.Join(root, "po", "app.pot")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "notes.zzq")); err != nil {
+		t.Fatal(err)
+	}
+	text, f = askFresh(t, inv)
+	wantStale(t, "after deleting a catalogue", text, f, "po/app.pot")
+	index("once the deletion is indexed")
+}
+
 // A commit the index was not updated for leaves the files on disk different
 // from the index: stale, with the file named, not current because a commit
 // comparison was the only one made.
