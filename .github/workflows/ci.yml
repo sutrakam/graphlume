@@ -137,12 +137,18 @@ jobs:
         include:
           - { pkg: mcp, shard: 1, of: 2 }
           - { pkg: mcp, shard: 2, of: 2 }
-          - { pkg: pipeline, shard: 1, of: 6 }
-          - { pkg: pipeline, shard: 2, of: 6 }
-          - { pkg: pipeline, shard: 3, of: 6 }
-          - { pkg: pipeline, shard: 4, of: 6 }
-          - { pkg: pipeline, shard: 5, of: 6 }
-          - { pkg: pipeline, shard: 6, of: 6 }
+          - { pkg: pipeline, shard: 1, of: 12 }
+          - { pkg: pipeline, shard: 2, of: 12 }
+          - { pkg: pipeline, shard: 3, of: 12 }
+          - { pkg: pipeline, shard: 4, of: 12 }
+          - { pkg: pipeline, shard: 5, of: 12 }
+          - { pkg: pipeline, shard: 6, of: 12 }
+          - { pkg: pipeline, shard: 7, of: 12 }
+          - { pkg: pipeline, shard: 8, of: 12 }
+          - { pkg: pipeline, shard: 9, of: 12 }
+          - { pkg: pipeline, shard: 10, of: 12 }
+          - { pkg: pipeline, shard: 11, of: 12 }
+          - { pkg: pipeline, shard: 12, of: 12 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { persist-credentials: false, fetch-depth: 0 }

@@ -131,17 +131,17 @@ for shard in 1 2; do
     -run "^($(shard_list mcp "$shard" 2))\$" ./internal/mcp/
   cat "$tmp/coverage-mcp-$shard.out" >> "$tmp/coverage.out"
 done
-for wave in "1 2 3" "4 5 6"; do
-  current="internal/pipeline tests, shards $wave of 6 (race detector)"; step "$current"
+for wave in "1 2 3 4" "5 6 7 8" "9 10 11 12"; do
+  current="internal/pipeline tests, shards $wave of 12 (race detector)"; step "$current"
   pids=""
   for shard in $wave; do
     go test -race -covermode=atomic -coverprofile="$tmp/coverage-pipeline-$shard.out" -timeout 25m \
-      -run "^($(shard_list pipeline "$shard" 6))\$" ./internal/pipeline/ >"$tmp/pipeline-$shard.log" 2>&1 &
+      -run "^($(shard_list pipeline "$shard" 12))\$" ./internal/pipeline/ >"$tmp/pipeline-$shard.log" 2>&1 &
     pids="$pids $!"
   done
   failed=0
   for pid in $pids; do wait "$pid" || failed=1; done
-  for shard in $wave; do echo "-- shard $shard of 6"; cat "$tmp/pipeline-$shard.log"; done
+  for shard in $wave; do echo "-- shard $shard of 12"; cat "$tmp/pipeline-$shard.log"; done
   [ "$failed" -eq 0 ] || exit 1
   for shard in $wave; do cat "$tmp/coverage-pipeline-$shard.out" >> "$tmp/coverage.out"; done
 done
