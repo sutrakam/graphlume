@@ -195,7 +195,7 @@ func ancestorOverloads(d deferredRef, owners []registry.SymbolIndexEntry, ownerN
 	if first.Extends != "" {
 		what = "an extension function declared on"
 	}
-	choice := chooseOverload(registry.Reference{ArgCount: d.args}, owners)
+	choice := chooseOverload(registry.Reference{ArgCount: d.args, TypeArgs: d.typeArgs}, owners)
 	reason := fmt.Sprintf("not defined on %s; %s %s, %d level(s) up its inheritance chain",
 		d.receiver, what, ownerNames[0], depth)
 	if choice.chosen {

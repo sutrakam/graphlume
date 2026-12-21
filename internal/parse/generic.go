@@ -968,8 +968,11 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 
 	// A4 — arity, read from the same tree, for the same reason imports and
 	// receivers are: it is the last chance before the tree is dropped.
-	argCounts := by.extractCounts(by.argCountQuery, "args", tree, src)
-	paramCounts := by.extractCounts(by.paramCountQuery, "params", tree, src)
+	// A Swift call's and declaration's argument labels come from the same
+	// matches, by the position of the name (lang_swift_labels.go).
+	swiftLabels := swiftLabelReader(by.entry.Name, by.lang, src)
+	argCounts := by.extractCounts(by.argCountQuery, "args", tree, src, swiftLabels.call)
+	paramCounts := by.extractCounts(by.paramCountQuery, "params", tree, src, swiftLabels.declaration)
 
 	// The type each function declares it returns, read from the same tree for
 	// the same reason. See returns.go.
@@ -1093,6 +1096,9 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 				sym.Signature = declarationSignature(src, int(tag.NameRange.StartByte))
 				if p.entry.Name == "objc" && sym.Kind == model.KindMethod {
 					sym.Signature = withObjCSwiftName(sym.Signature, src, tag.Range.StartByte, tag.Range.EndByte)
+				}
+				if labels := swiftLabels.declared[tag.NameRange.StartByte]; labels != "" {
+					sym.Signature = model.WithSwiftLabels(sym.Signature, sym.Name, labels)
 				}
 				if docLines == nil {
 					docLines = bytes.Split(src, []byte("\n"))
@@ -1285,6 +1291,9 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 				r.Receiver, r.ReceiverKind = "", model.ReceiverBare
 			}
 			r.TypeArgs = maskTypeParameters(r.TypeArgs, typeParams)
+			if labels := swiftLabels.called[tag.NameRange.StartByte]; labels != "" && isCallTag(tag.Kind) {
+				r.TypeArgs = labels
+			}
 			res.References = append(res.References, r)
 		}
 	}
@@ -2009,11 +2018,14 @@ type callSite struct {
 // choice extractReceivers makes about two receivers on one line, and it matters
 // more here: a wrong arity is evidence pointing at the wrong candidate, while a
 // missing one leaves the resolver exactly where it was.
+//
+// visit, where not nil, is called with the name and list nodes of each match.
 func (p *genericParser) extractCounts(
 	q *ts.Query,
 	listCapture string,
 	tree *ts.Tree,
 	src []byte,
+	visit func(name, list *ts.Node),
 ) map[callSite]model.Arity {
 	if q == nil || tree == nil || !p.hasArity {
 		return nil
@@ -2034,11 +2046,11 @@ func (p *genericParser) extractCounts(
 	for _, m := range q.Execute(tree) {
 		var name string
 		var line int
-		var list *ts.Node
+		var list, nameNode *ts.Node
 		for _, c := range m.Captures {
 			switch c.Name {
 			case "name":
-				name = c.Text(src)
+				name, nameNode = c.Text(src), c.Node
 				if n := c.Node; n != nil {
 					line = int(n.StartPoint().Row) + 1
 				}
@@ -2048,6 +2060,9 @@ func (p *genericParser) extractCounts(
 		}
 		if name == "" || line == 0 || list == nil {
 			continue
+		}
+		if visit != nil {
+			visit(nameNode, list)
 		}
 		if p.entry.Name == "objc" {
 			if list.Type(p.lang) == "message_expression" {

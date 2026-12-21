@@ -283,6 +283,29 @@ func CandidateBefore(a, b SymbolIndexEntry) bool {
 // followed by extendsColumn.
 const genericColumn = `COALESCE(instr(CASE WHEN instr(s.signature, ':') > 0 THEN substr(s.signature, 1, instr(s.signature, ':') - 1) ELSE s.signature END, s.name || '<') > 0, 0)`
 
+// readSignature fills the fields of an entry read from its signature, as
+// extendsColumn selected it.
+func (c *CandidateCache) readSignature(e *SymbolIndexEntry, sig string) {
+	switch {
+	case sig == "":
+	case e.Language == "c_sharp":
+		e.Static, e.Extension, e.ThisType = CSharpStatic(sig, e.Name)
+		e.ThisClosed = CSharpThisClosed(sig, e.Name)
+		e.ThisType = c.internKind(e.ThisType)
+	case e.Language == "swift" && e.Kind == "class":
+		e.SwiftExtension = SwiftExtensionDecl(sig)
+		e.SwiftExtensionInit = e.SwiftExtension && SwiftExtensionInit(sig)
+	case e.Language == "swift":
+		e.SwiftLabels = c.internKind(model.SwiftLabelsOfSignature(sig, e.Name))
+	default:
+		e.Extends, e.ReturnsReceiver = KotlinExtension(sig, e.Name)
+		e.Extends = c.internKind(e.Extends)
+		if e.Language == "kotlin" {
+			e.KotlinExpect, e.KotlinActual = KotlinPlatformDecl(sig)
+		}
+	}
+}
+
 // scanCandidates appends each row (the column list fetch selects) to out by
 // name, interning as fetch does, and closes rows.
 func (c *CandidateCache) scanCandidates(rows *sql.Rows, out map[string][]SymbolIndexEntry) error {
@@ -295,23 +318,7 @@ func (c *CandidateCache) scanCandidates(rows *sql.Rows, out map[string][]SymbolI
 			&exported, &paramCount, &e.Language, &e.ReturnType, &flags, &e.Line, &e.Col, &e.Generic, &sig); err != nil {
 			return err
 		}
-		if sig != "" {
-			if e.Language == "c_sharp" {
-				e.Static, e.Extension, e.ThisType = CSharpStatic(sig, e.Name)
-				e.ThisClosed = CSharpThisClosed(sig, e.Name)
-				e.ThisType = c.internKind(e.ThisType)
-			} else {
-				e.Extends, e.ReturnsReceiver = KotlinExtension(sig, e.Name)
-				e.Extends = c.internKind(e.Extends)
-				if e.Language == "kotlin" {
-					e.KotlinExpect, e.KotlinActual = KotlinPlatformDecl(sig)
-				}
-				if e.Language == "swift" && e.Kind == "class" {
-					e.SwiftExtension = SwiftExtensionDecl(sig)
-					e.SwiftExtensionInit = e.SwiftExtension && SwiftExtensionInit(sig)
-				}
-			}
-		}
+		c.readSignature(&e, sig)
 		e.Exported = exported == 1
 		e.setFlags(flags)
 		e.ParamCount = model.Arity(paramCount)

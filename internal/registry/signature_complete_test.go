@@ -32,6 +32,8 @@ var signatureExempt = map[string]string{
 	// Swift `extension T`, in the signature.
 	"SwiftExtension":     "read from the declaration's signature, whose change SymbolSignature.SigHash already carries (the extension keyword)",
 	"SwiftExtensionInit": "read from the declaration's signature column, which the candidate query extends with the extension's own initialisers",
+	// Swift argument labels, in the signature or appended to it from the same declaration.
+	"SwiftLabels": "read from the declaration's signature, whose change SymbolSignature.SigHash already carries (the parameter list)",
 }
 
 // TestSymbolSignatureCoversEveryJudgedField fails when SymbolIndexEntry gains a

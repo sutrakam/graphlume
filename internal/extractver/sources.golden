@@ -1,4 +1,4 @@
-30778508343bae725b2dd0b65fe65858d5d00947a4f6e2c17f554525fdd69065
+b71191f9fc594a1764141d7c40878a072ec9b7f4047ff396dcdf5db92e893f4f
 shared 15
 apex 2
 astro 3
@@ -46,7 +46,7 @@ ruby 4
 rust 6
 scala 5
 svelte 3
-swift 4
+swift 5
 toml 1
 tsx 11
 typescript 12

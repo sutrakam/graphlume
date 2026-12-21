@@ -134,7 +134,8 @@ type Reference struct {
 	// receiver (`Repo<User> users; users.save()`). Read for Java, C# and
 	// TypeScript; empty means unknown, never "no arguments". Query-time
 	// interface dispatch compares the two (capability.TypeArgsIncompatible).
-	// Migration 0045.
+	// Migration 0045. A Swift call's holds its argument labels instead
+	// (model.SwiftCallLabels).
 	TypeArgs string
 
 	Range model.Range

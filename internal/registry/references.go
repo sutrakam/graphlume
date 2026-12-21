@@ -60,7 +60,8 @@ type Reference struct {
 
 	// TypeArgs is the canonical generic argument list written with the type
 	// this reference names; "" is unknown. See parse.Reference.TypeArgs and
-	// migration 0045.
+	// migration 0045. A Swift call's holds its argument labels instead
+	// (model.SwiftCallLabels).
 	TypeArgs string
 }
 
@@ -617,6 +618,11 @@ type SymbolIndexEntry struct {
 	// SwiftExtensionInit is true for a Swift extension that declares an
 	// initialiser, which a call written as the type's name may reach.
 	SwiftExtensionInit bool
+
+	// SwiftLabels is the argument labels a Swift function declares
+	// (`(_:method?:)`, model.SwiftParamLabels), or "" where they are not known
+	// or it has no parameters. Reference.TypeArgs holds a call's.
+	SwiftLabels string
 }
 
 // setFlags reads the symbols.flags bit set into the entry.
