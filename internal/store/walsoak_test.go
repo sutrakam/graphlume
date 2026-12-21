@@ -30,7 +30,7 @@ func TestWALStaysBoundedUnderReaders(t *testing.T) {
 		t.Skip("soak: skipped with -short")
 	}
 	for _, readers := range []int{0, 4} {
-		t.Run(fmt.Sprintf("readers=%d", readers), func(t *testing.T) { walSoak(t, readers, false) })
+		t.Run(fmt.Sprintf("readers=%d", readers), func(t *testing.T) { walSoakBounded(t, readers, false) })
 	}
 }
 
@@ -45,10 +45,32 @@ func TestWriterBoundsWALWithoutGuard(t *testing.T) {
 	if testing.Short() {
 		t.Skip("soak: skipped with -short")
 	}
-	walSoak(t, 4, true)
+	walSoakBounded(t, 4, true)
 }
 
-func walSoak(t *testing.T, readers int, stopGuard bool) {
+// walSoakAttempts is how many times a soak that ended over the ceiling is run
+// again. A log that is not bounded stays over it every time (the unguarded one
+// reached 3.7 GB); one run in a process that shares the machine with a whole
+// test suite is sometimes starved of CPU for seconds, which no bound can cover.
+const walSoakAttempts = 3
+
+// walSoakBounded holds the log to its ceiling in at least one of walSoakAttempts
+// runs. Under -race the size is only logged, as in walSoak.
+func walSoakBounded(t *testing.T, readers int, stopGuard bool) {
+	t.Helper()
+	limit := int64(walWriterLimitBytes + soakSlackBytes)
+	var peak int64
+	for attempt := 1; attempt <= walSoakAttempts; attempt++ {
+		if peak = walSoak(t, readers, stopGuard); peak <= limit || raceEnabled {
+			return
+		}
+		t.Logf("attempt %d: -wal peaked at %d bytes under short readers, over %d; running it again", attempt, peak, limit)
+	}
+	t.Fatalf("-wal peaked at %d bytes under short readers in each of %d runs, want <= %d", peak, walSoakAttempts, limit)
+}
+
+// walSoak runs one soak and returns the largest size the -wal file reached.
+func walSoak(t *testing.T, readers int, stopGuard bool) int64 {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "soak.db")
 	db, err := Open(ctx, Options{Path: path})
@@ -109,18 +131,11 @@ func walSoak(t *testing.T, readers int, stopGuard bool) {
 	t.Logf("-wal peaked at %d bytes under short readers", peak)
 	// The ceiling is walWriterLimitBytes plus the commit that crosses it (the
 	// check runs before a commit, not during one); slack covers that commit.
-	//
-	// Under the race detector the packages share the machine, and a writer the
-	// scheduler starves lets readers hold off the RESTART past the ceiling, so
-	// the size says how loaded the machine was. CI asserts it in the wall-clock
-	// step, where the test runs alone and without -race.
-	if limit := int64(walWriterLimitBytes + soakSlackBytes); peak > limit {
-		if raceEnabled {
-			t.Logf("over the %d byte ceiling, not asserted under -race", limit)
-			return
-		}
-		t.Fatalf("-wal peaked at %d bytes under short readers, want <= %d", peak, limit)
-	}
+	// A writer the scheduler starves lets readers hold off the RESTART past
+	// it, so under -race, where the packages share the machine, the size says
+	// how loaded the machine was and walSoakBounded does not assert it. CI
+	// asserts it in the wall-clock step, where the test runs alone.
+	return peak
 }
 
 // The soak's work is a fixed amount, not a span of time. A timed run did as

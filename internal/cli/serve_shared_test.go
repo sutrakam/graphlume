@@ -489,6 +489,11 @@ func TestSharedThirtyRelayProcessesMemory(t *testing.T) {
 	if _, err := privateMemory(os.Getpid()); err != nil {
 		t.Skipf("no per-process private memory on this machine: %v", err)
 	}
+	// The server runs in this process, which holds whatever the tests before
+	// this one left: its memory is what it grows by, not the process's total.
+	runtime.GC()
+	var before runtime.MemStats
+	runtime.ReadMemStats(&before)
 	a, b := twoProjects(t)
 	sock := sharedSocketForTest(t)
 	startSharedForTest(t, globalFor(t, a, ""), sock)
@@ -541,7 +546,7 @@ func TestSharedThirtyRelayProcessesMemory(t *testing.T) {
 	runtime.GC()
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
-	server := m.HeapInuse + m.StackInuse + most
+	server := (m.HeapInuse - min(m.HeapInuse, before.HeapInuse)) + (m.StackInuse - min(m.StackInuse, before.StackInuse)) + most
 	total := relays + server
 	t.Logf("%d relay processes: %d MB (largest %d MB); server: %d MB; total %d MB against %d MB",
 		len(pids), relays>>20, most>>20, server>>20, total>>20, uint64(sharedBenchTotalLimit)>>20)
