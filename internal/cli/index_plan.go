@@ -11,6 +11,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/sutrakam/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/config"
 	"github.com/sutrakam/graphlume/internal/indexer"
 )
 
@@ -120,6 +121,12 @@ func runIndexPlan(ctx context.Context, out io.Writer, g *Global) error {
 		}
 		status := stepStatus(ix, s)
 		ready := len(s.MissingTools) == 0 && !s.Blocked && !s.NeedsProvision
+		if s.Project.Language == indexer.LangGo {
+			// Go is proved by the built-in go/types pass, which needs the go
+			// toolchain and no scip-go, so a missing or slow scip-go probe
+			// does not lower the tier it can reach.
+			ready = len(s.MissingTools) == 0 && !s.Excluded && ix.Accuracy != config.AccuracyFast
+		}
 		plan.Indexers = append(plan.Indexers, planIndexer{
 			Language: string(s.Project.Language), Indexer: name, Found: ready, Status: status,
 		})

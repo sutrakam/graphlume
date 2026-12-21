@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -164,6 +165,30 @@ func TestIndexPlanCounts(t *testing.T) {
 	for _, want := range []string{"go", "python", "node_modules", "Estimate"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text plan lacks %q:\n%s", want, text)
+		}
+	}
+}
+
+// TestIndexPlanGoProofNeedsNoScipGo: Go is proved by the built-in go/types
+// pass, so the plan says exact whether or not scip-go is installed.
+func TestIndexPlanGoProofNeedsNoScipGo(t *testing.T) {
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("no go toolchain on PATH")
+	}
+	t.Setenv("PATH", filepath.Dir(goBin))
+	root := planFixture(t)
+	out, err := run(t, root, "--json", "index", "--plan")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	var doc planDoc
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("not JSON: %v\n%s", err, out)
+	}
+	for _, l := range doc.Languages {
+		if l.Language == "go" && l.Proof != "exact" {
+			t.Errorf("go row = %+v, want exact proof without scip-go", l)
 		}
 	}
 }
