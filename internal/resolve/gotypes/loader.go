@@ -376,6 +376,10 @@ type loader struct {
 
 	unjudged Unjudged
 
+	// origins says which declarations are typed by a stubbed package, for the
+	// packages that import them (stuborigin.go).
+	origins originStore
+
 	cache *exportCache
 	// session, when set, keeps dependency packages across the checks of one
 	// process; sessionGen is the generation this check began in (session.go).
@@ -809,6 +813,7 @@ func (l *loader) checkVariant(j *job, u *unit, v variant, ov *override, extract 
 		Defs:       map[*ast.Ident]types.Object{},
 		Uses:       map[*ast.Ident]types.Object{},
 		Selections: map[*ast.SelectorExpr]*types.Selection{},
+		Implicits:  map[ast.Node]types.Object{},
 	}
 	hard := 0
 	conf := types.Config{
@@ -841,6 +846,7 @@ func (l *loader) checkVariant(j *job, u *unit, v variant, ov *override, extract 
 	}
 	pkg := l.safeCheck(&conf, pkgPath, asts, info, &hard, sk)
 	r.pkg = pkg
+	origins := l.newOrigins(pkg, asts, info, hard > 0 || flags.stubbed)
 	if extract {
 		u.errors += hard
 		if flags.stubbed {
@@ -852,7 +858,7 @@ func (l *loader) checkVariant(j *job, u *unit, v variant, ov *override, extract 
 		sk.n.FilesChecked += len(reportFiles)
 	}
 	if extract && pkg != nil {
-		x := &extractor{l: l, s: sk, info: info, pkg: pkg}
+		x := &extractor{l: l, s: sk, info: info, pkg: pkg, origins: origins}
 		x.run(asts, reportFiles)
 		// An external test sees the package under test as ov.pkg; its types
 		// implement that package object's interfaces, not the plain one's.

@@ -49,6 +49,9 @@
 //   - A file that dot-imports a stub is skipped.
 //   - An implementation is kept only when no type involved in it is unknown.
 //   - Generic methods and variables map to their declaration through Origin.
+//   - A call the checker could not resolve is reported as leaving the repository
+//     only when its receiver is declared as a stubbed package's type
+//     (stuborigin.go); any other unresolved call is reported as not known.
 //   - Positions are reported as written, not as //line directives claim.
 //
 // # What it does not cover

@@ -20,6 +20,7 @@ type extractor struct {
 	callAt    map[*ast.Ident]token.Pos         // where the call expression an identifier is the callee of starts
 	construct map[*ast.Ident]bool              // identifier names the type of a composite literal
 	selOf     map[*ast.Ident]*ast.SelectorExpr // the selector an identifier is the Sel of
+	origins   *origins                         // where what the checker could not type came from; nil when nothing did
 	skip      map[*ast.Ident]bool              // receiver type identifiers: declarations, not uses
 }
 
@@ -273,7 +274,12 @@ func (x *extractor) use(id *ast.Ident, haveEncl bool, encl ObjRef, rel string, f
 	}
 	obj := x.info.Uses[id]
 	if obj == nil {
-		record() // not Known: the checker could not say what this call is
+		if isCallee && x.origins.leavesRepo(x.selOf[id]) {
+			// What it calls is unknown; that it is not the repository's is not.
+			site.Known, site.External = true, true
+			x.s.n.External++
+		}
+		record() // else not Known: the checker could not say what this call is
 		return
 	}
 	site.Known = true
