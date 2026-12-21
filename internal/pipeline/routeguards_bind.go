@@ -239,7 +239,7 @@ func (l *guardLinker) pick(h guardHit, defs map[string][]registry.GuardDef, byFQ
 	}
 	var classes []registry.GuardDef
 	for _, d := range cands {
-		if extOf(d.Path) != ext && !(ext == ".kt" && extOf(d.Path) == ".java") {
+		if extOf(d.Path) != ext && (ext != ".kt" || extOf(d.Path) != ".java") {
 			continue
 		}
 		if strings.Contains(d.Path, "/dist/") || strings.HasPrefix(d.Path, "dist/") || strings.HasPrefix(d.Path, "vendor/") {

@@ -651,7 +651,7 @@ func (s LanguageSpec) canBind(c registry.SymbolIndexEntry, kind model.EdgeKind) 
 	case model.EdgeExtends, model.EdgeImplements:
 		// An object is a type a receiver may name, and no supertype: it has
 		// no subclass.
-		return isTypeKind(c.Kind) && !(c.Kind == string(model.KindClass) && c.Singleton)
+		return isTypeKind(c.Kind) && (c.Kind != string(model.KindClass) || !c.Singleton)
 	default:
 		return true
 	}

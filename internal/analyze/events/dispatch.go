@@ -211,19 +211,6 @@ func declNamed(decls []*typeDecl, name string) *typeDecl {
 	return nil
 }
 
-// innermost is the declaration whose body holds the line, or nil.
-func innermost(decls []*typeDecl, line int) *typeDecl {
-	var best *typeDecl
-	for _, d := range decls {
-		if d.bodyStart <= line && line <= d.bodyEnd && d.bodyEnd > d.bodyStart {
-			if best == nil || d.bodyStart >= best.bodyStart {
-				best = d
-			}
-		}
-	}
-	return best
-}
-
 // firstLine is the first line in [from, to] matching re, or -1.
 func firstLine(lines []string, from, to int, re *relazy.Regexp) int {
 	for i := from; i <= to && i < len(lines); i++ {

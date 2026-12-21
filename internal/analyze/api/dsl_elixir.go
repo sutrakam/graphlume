@@ -56,9 +56,10 @@ func (c *dslConv) ex(n *parse.SyntaxNode) *dslNode {
 	case "quoted_atom":
 		out := at(dslSym, "")
 		for _, ch := range n.Children {
-			if ch.Type == "quoted_content" {
+			switch ch.Type {
+			case "quoted_content":
 				out.S += c.text(ch)
-			} else if ch.Type == "interpolation" {
+			case "interpolation":
 				out.Dyn = true
 			}
 		}

@@ -206,9 +206,10 @@ func pyBracketSpan(code []string, from, max int) (string, int) {
 		for k := 0; k < len(l); k++ {
 			c := l[k]
 			if quote != 0 {
-				if c == '\\' {
+				switch c {
+				case '\\':
 					k++
-				} else if c == quote {
+				case quote:
 					quote = 0
 				}
 				continue

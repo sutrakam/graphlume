@@ -192,7 +192,7 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 	}
 	inlineCallees, inlineTotal, inlineErr := s.inlineCalleeItems(ctx, runID, inlineEndpoints, &target.SymbolHit, minConf, limit)
 	if inlineErr != nil {
-		sectionNotes = append(sectionNotes, fmt.Sprintf("inline handler callees unavailable: %v", inlineErr))
+		resp.Notes = append(resp.Notes, fmt.Sprintf("inline handler callees unavailable: %v", inlineErr))
 	}
 
 	// Downstream callees.

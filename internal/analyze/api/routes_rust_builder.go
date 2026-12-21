@@ -116,7 +116,7 @@ func rustBuilderHandler(v *codeView, a scanArg) (string, inlineAt) {
 	}
 	t := strings.TrimSpace(v.arg(a))
 	for _, r := range t {
-		if !(r == ':' || r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')) {
+		if r != ':' && r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
 			return "", inlineAt{}
 		}
 	}

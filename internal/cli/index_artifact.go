@@ -1335,7 +1335,7 @@ func checkArtifactCommitHere(ctx context.Context, root, commit string) error {
 	}
 	repo, err := acquiregit.Open(root)
 	if err != nil || !repo.IsRepo() {
-		return nil
+		return nil //nolint:nilerr // not a git repository: nothing to check against
 	}
 	if _, err := repo.ResolveRevision(ctx, commit); err != nil {
 		if cerr := ctx.Err(); cerr != nil {

@@ -279,23 +279,6 @@ func lastName(s string) string {
 	return strings.TrimSpace(s)
 }
 
-// qualOf is the segment before the last of a qualified name: users.Auth -> users.
-func qualOf(s string) string {
-	s = strings.TrimSpace(s)
-	if i := strings.IndexAny(s, "(<{"); i >= 0 {
-		s = s[:i]
-	}
-	i := strings.LastIndex(s, ".")
-	if i < 0 {
-		return ""
-	}
-	q := s[:i]
-	if j := strings.LastIndex(q, "."); j >= 0 {
-		q = q[j+1:]
-	}
-	return q
-}
-
 var listItemRe = relazy.New(`:?["']?([\w!?.\\:]+)["']?`)
 
 // symbolList reads a Ruby/Elixir/PHP list: [:index, :show], %i[a b], ['a', 'b'].
@@ -319,14 +302,6 @@ func symbolList(s string) []string {
 		}
 	}
 	return out
-}
-
-func written(lines []string, from, to int) string {
-	if from < 1 {
-		return ""
-	}
-	to = min(max(to, from), len(lines))
-	return oneLine(strings.Join(lines[from-1:to], " "))
 }
 
 // ---- Ruby: Rails controllers, Sinatra ----

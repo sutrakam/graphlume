@@ -815,7 +815,7 @@ func moduleFiles(module, from string) []string {
 // `./user.entity` against the importing file's directory, `src/user/x` (a
 // path alias or a base-URL import) matched as a path suffix.
 func jsModuleFiles(module, from string) []string {
-	base := module
+	var base string
 	if strings.HasPrefix(module, "./") || strings.HasPrefix(module, "../") {
 		base = path.Join(path.Dir(from), module)
 	} else {

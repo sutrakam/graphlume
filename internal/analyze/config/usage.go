@@ -91,9 +91,6 @@ func ciDefinition(path string) bool {
 		strings.Contains(p, "/.gitlab-ci") || strings.Contains(p, "/azure-pipelines")
 }
 
-// sourceLike reports a path whose code is scanned for configuration reads.
-func sourceLike(path string) bool { return langOf(path)&(lSource|lPrisma) != 0 }
-
 // ---------------------------------------------------------------- patterns
 
 // usagePattern is one way a line of code reads a key. The key is capture 1.
@@ -286,7 +283,7 @@ func shellDefault(s string) string {
 		return s
 	}
 	for _, r := range s[:i] {
-		if !(r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_') {
+		if (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' {
 			return s
 		}
 	}
@@ -763,7 +760,7 @@ type wrapperLang struct {
 func firstWord(s string) string {
 	s = strings.TrimLeft(strings.TrimSpace(s), "*&.")
 	for i, r := range s {
-		if !(r == '_' || r == '$' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
+		if r != '_' && r != '$' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
 			return s[:i]
 		}
 	}
@@ -925,9 +922,10 @@ func callBody(s string) string {
 		c := s[i]
 		switch {
 		case quote != 0:
-			if c == '\\' {
+			switch c {
+			case '\\':
 				i++
-			} else if c == quote {
+			case quote:
 				quote = 0
 			}
 		case c == '"' || c == '\'' || c == '`':
@@ -961,9 +959,10 @@ func splitArgs(s string) []string {
 		c := s[i]
 		switch {
 		case quote != 0:
-			if c == '\\' {
+			switch c {
+			case '\\':
 				i++
-			} else if c == quote {
+			case quote:
 				quote = 0
 			}
 		case c == '"' || c == '\'' || c == '`':

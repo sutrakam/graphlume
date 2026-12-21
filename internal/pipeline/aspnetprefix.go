@@ -184,9 +184,10 @@ func splitCSharpArgs(s string) []string {
 	for i := 0; i < len(s); i++ {
 		switch c := s[i]; {
 		case inStr:
-			if c == '\\' {
+			switch c {
+			case '\\':
 				i++
-			} else if c == '"' {
+			case '"':
 				inStr = false
 			}
 		case c == '"':

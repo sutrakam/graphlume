@@ -1165,9 +1165,10 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 				continue
 			}
 			bareCall := tag.Kind == rubyBareKind || tag.Kind == elixirBareCaptureKind
-			if tag.Kind == rubyBareKind {
+			switch tag.Kind {
+			case rubyBareKind:
 				tag.Kind = "reference.call"
-			} else if tag.Kind == elixirBareCaptureKind {
+			case elixirBareCaptureKind:
 				tag.Kind = elixirCaptureKind
 			}
 			r := Reference{

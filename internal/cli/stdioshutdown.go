@@ -68,7 +68,7 @@ func runStdioSession(ctx context.Context, run func(context.Context) error, sess 
 	}
 	stopSDK()
 	select {
-	case <-done:
+	case <-done: //nolint:errcheck // the caller asked to stop: ctx.Err() is the answer
 	case <-time.After(grace):
 	}
 	return ctx.Err()

@@ -915,7 +915,7 @@ func checkHookBinary(binary string) error {
 	if strings.ContainsRune(binary, '/') || strings.ContainsRune(binary, filepath.Separator) {
 		fi, err := os.Stat(binary)
 		if err != nil {
-			return exitUsage(fmt.Errorf("%w: --binary %s: %v", errInvalidArgument, binary, err))
+			return exitUsage(fmt.Errorf("%w: --binary %s: %w", errInvalidArgument, binary, err))
 		}
 		if fi.IsDir() || (runtime.GOOS != "windows" && fi.Mode().Perm()&0o111 == 0) {
 			return exitUsage(fmt.Errorf("%w: --binary %s is not an executable file", errInvalidArgument, binary))

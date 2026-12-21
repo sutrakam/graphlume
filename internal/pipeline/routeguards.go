@@ -106,8 +106,6 @@ type guardHit struct {
 	seq int
 	// near are files to look in first for the definition the guard names.
 	near []string
-	// target, when set, is the definition already known.
-	target int64
 }
 
 type guardLinker struct {

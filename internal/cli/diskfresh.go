@@ -422,7 +422,7 @@ func snapshotEntries(root string, files, walked []string, began time.Time) []dis
 	}
 	cut := began.UnixNano()
 	forEachEntry(entries, func(e *diskEntry) bool {
-		fi, err := os.Lstat(e.abs)
+		fi, err := os.Lstat(e.abs) //nolint:gosec // G703: a path the walk of the project root listed; only its stat is read
 		if err != nil {
 			e.racy = true // gone since the walk: look again next time
 			return false
@@ -446,7 +446,7 @@ func probeChanged(entries []diskEntry) bool {
 		if e.racy {
 			return true
 		}
-		fi, err := os.Lstat(e.abs)
+		fi, err := os.Lstat(e.abs) //nolint:gosec // G703: a path the walk of the project root listed; only its stat is read
 		return err != nil || statKeyOf(fi) != e.key
 	})
 }

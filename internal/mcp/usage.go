@@ -811,7 +811,7 @@ func (s *Server) usageMiddleware(next sdk.MethodHandler) sdk.MethodHandler {
 				}
 				// What was sent: a text-only profile drops the structured
 				// copy on the way to an MCP client.
-				if !(s.textOnly() && wireTransport(s.transportOf(call))) {
+				if !s.textOnly() || !wireTransport(s.transportOf(call)) {
 					m.structuredBytes = structuredSize(tr.StructuredContent)
 				}
 			}

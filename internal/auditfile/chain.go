@@ -390,7 +390,7 @@ func (v *verifier) head(path string) error {
 	var rec headRecord
 	if json.Unmarshal(bytes.TrimSpace(b), &rec) != nil || rec.ChainV != ChainVersion || rec.Last == "" {
 		v.problem(name, 0, "", name+headSuffix+" is not a head record this GraphLume reads: it was edited or replaced")
-		return nil
+		return nil //nolint:nilerr // reported as a problem of the file
 	}
 	v.rep.HeadChecked = true
 	switch {

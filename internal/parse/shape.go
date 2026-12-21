@@ -2620,7 +2620,7 @@ func zigTypeName(text string) string {
 		t = t[:i]
 	}
 	for _, r := range t {
-		if !(r == '.' || r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
+		if r != '.' && r != '_' && (r < '0' || r > '9') && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') {
 			return ""
 		}
 	}

@@ -86,7 +86,7 @@ func perlHasNames(st *ts.Node, lang *ts.Language, src []byte) []perlWord {
 func perlIdentifier(w string) bool {
 	for i := 0; i < len(w); i++ {
 		c := w[i]
-		if !(c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || i > 0 && c >= '0' && c <= '9') {
+		if c != '_' && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (i <= 0 || c < '0' || c > '9') {
 			return false
 		}
 	}

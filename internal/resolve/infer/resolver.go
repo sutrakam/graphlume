@@ -2827,14 +2827,8 @@ func callerOf(fr registry.FileRefs, line int) (int64, bool) {
 	return callerFrom(fr, id, ok)
 }
 
-// callerAt is callerOf for a reference whose column is known, which settles
-// the caller on a line several definitions share (enclosingAt).
-func callerAt(fr registry.FileRefs, line, col int) (int64, bool) {
-	id, ok := enclosingAt(fr.Symbols, line, col)
-	return callerFrom(fr, id, ok)
-}
-
-// callerOfRef is callerAt for a reference, which may say more than where it
+// callerOfRef is callerOf for a reference, which also has a column, settling a
+// line several definitions share (enclosingAt), and may say more than where it
 // is: a call written in a definition's header (a Python decorator, a default
 // value, an annotation) is made by the scope the definition is written in,
 // when the definition is made, and not by the function it defines

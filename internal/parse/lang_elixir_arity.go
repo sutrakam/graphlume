@@ -101,7 +101,7 @@ func elixirParamRange(n *ts.Node, lang *ts.Language, src []byte) (min, max int, 
 			continue
 		}
 		max++
-		if !(kid.Type(lang) == "binary_operator" && operatorOf(kid, lang) == `\\`) {
+		if kid.Type(lang) != "binary_operator" || operatorOf(kid, lang) != `\\` {
 			min++
 		}
 	}

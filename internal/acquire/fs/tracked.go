@@ -86,12 +86,12 @@ var gitListTimeout = 60 * time.Second
 func gitList(root string, args ...string) (data []byte, ok bool, err error) {
 	r, err := os.OpenRoot(root)
 	if err != nil {
-		return nil, false, nil
+		return nil, false, nil //nolint:nilerr // not a git work tree: ok says so
 	}
 	_, err = r.Lstat(".git")
 	_ = r.Close()
 	if err != nil {
-		return nil, false, nil
+		return nil, false, nil //nolint:nilerr // not a git work tree: ok says so
 	}
 	for attempt := 0; ; attempt++ {
 		ctx, cancel := context.WithTimeout(context.Background(), gitListTimeout)

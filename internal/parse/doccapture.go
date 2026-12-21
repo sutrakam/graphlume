@@ -243,7 +243,7 @@ func attachRationale(lang string, lines [][]byte, syms []model.Symbol) {
 			if ln <= r.Start.Line || ln > r.End.Line {
 				continue
 			}
-			if best < 0 || r.End.Line-r.Start.Line < syms[best].Range.End.Line-syms[best].Range.Start.Line {
+			if best < 0 || r.End.Line-r.Start.Line < syms[best].Range.End.Line-syms[best].Range.Start.Line { //nolint:gosec // G602: best is an index into syms once it is not negative
 				best = i
 			}
 		}

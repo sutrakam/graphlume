@@ -776,7 +776,7 @@ func (p *pendingServer) auditLogLocked(create bool) (*devmcp.AuditLog, error) {
 	if p.auditLog == nil {
 		if !create {
 			if fi, err := os.Stat(filepath.Dir(path)); err != nil || !fi.IsDir() {
-				return nil, nil
+				return nil, nil //nolint:nilerr // no folder yet: no log until one is asked for
 			}
 		}
 		log, closeLog, err := openAuditLog(p.g, cfg, p.opts.AuditPath, p.opts.AuditGate)

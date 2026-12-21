@@ -597,7 +597,7 @@ func (s *Server) UnansweredEvent(call *sdk.CallToolRequest, started time.Time, e
 				m.resultBytes += int64(len(t.Text))
 			}
 		}
-		if !(s.textOnly() && wireTransport(s.transportOf(call))) {
+		if !s.textOnly() || !wireTransport(s.transportOf(call)) {
 			m.structuredBytes = structuredSize(res.StructuredContent)
 		}
 	}

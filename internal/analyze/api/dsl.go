@@ -92,40 +92,12 @@ func (n *dslNode) key(name string) *dslNode {
 	return nil
 }
 
-// strKey is key for maps keyed by strings (a PHP array, a Python dict).
-func (n *dslNode) strKey(name string) *dslNode {
-	if n == nil {
-		return nil
-	}
-	for _, p := range n.Keys {
-		if p.Key != nil && p.Key.S == name && p.Key.Kind == dslStr && !p.Key.Dyn {
-			return p.Val
-		}
-	}
-	return nil
-}
-
 // arg returns positional argument i, or nil.
 func (n *dslNode) arg(i int) *dslNode {
 	if n == nil || i < 0 || i >= len(n.Args) {
 		return nil
 	}
 	return n.Args[i]
-}
-
-// lit returns the text of a literal string, symbol or name, and whether it is
-// one (a string with interpolation is not).
-func (n *dslNode) lit() (string, bool) {
-	if n == nil {
-		return "", false
-	}
-	switch n.Kind {
-	case dslStr:
-		return n.S, !n.Dyn
-	case dslSym, dslName:
-		return n.S, true
-	}
-	return "", false
 }
 
 // str is lit for strings and symbols only: a bare name is a variable, whose

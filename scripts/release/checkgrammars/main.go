@@ -101,7 +101,7 @@ func run(args []string) error {
 		return err
 	}
 	if flags.NArg() == 0 {
-		return fmt.Errorf("usage: checkgrammars [-blobs DIR] BINARY...")
+		return fmt.Errorf("usage: checkgrammars [-blobs DIR] BINARY [BINARY ...]")
 	}
 	dir := *blobs
 	if dir == "" {
@@ -120,7 +120,7 @@ func run(args []string) error {
 	for _, name := range names {
 		// A table that is missing is an error, not a pass: without it the check
 		// would rest on the strings alone and say nothing about the bytes.
-		table, err := os.ReadFile(filepath.Join(dir, name+".bin"))
+		table, err := os.ReadFile(filepath.Join(dir, name+".bin")) //nolint:gosec // G304: the release script names the files to read
 		if err != nil {
 			return fmt.Errorf("the %s grammar table to look for: %w", name, err)
 		}
@@ -132,7 +132,7 @@ func run(args []string) error {
 
 	failed := false
 	for _, path := range flags.Args() {
-		binary, err := os.ReadFile(path)
+		binary, err := os.ReadFile(path) //nolint:gosec // G304: the release script names the files to read
 		if err != nil {
 			return err
 		}

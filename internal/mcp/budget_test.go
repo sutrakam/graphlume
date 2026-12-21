@@ -222,11 +222,6 @@ func TestBudgetCutsContext(t *testing.T) {
 	}
 }
 
-// seedFan is one target called by six symbols: rows enough to cut one at a time.
-func seedFan(ctx context.Context, reg *registry.Registry, runID int64) {
-	seedFanNames(ctx, reg, runID, []string{"callerA", "callerB", "callerC", "callerD", "callerE", "callerF"})
-}
-
 // seedLongFan is one target called by forty long-named symbols in one file.
 // A callers answer names the file once and marks the shared reason, so a row
 // is short; the rows together must still outweigh what saying "cut" costs
@@ -237,13 +232,6 @@ func seedLongFan(ctx context.Context, reg *registry.Registry, runID int64) {
 		names[i] = fmt.Sprintf("reconcileSettlementBatchForMerchant%02d", i)
 	}
 	seedFanNames(ctx, reg, runID, names)
-}
-
-func seedWideFan(ctx context.Context, reg *registry.Registry, runID int64) {
-	seedFanNames(ctx, reg, runID, []string{
-		"callerA", "callerB", "callerC", "callerD", "callerE", "callerF",
-		"callerG", "callerH", "callerI", "callerJ", "callerK", "callerL",
-	})
 }
 
 func seedFanNames(ctx context.Context, reg *registry.Registry, runID int64, names []string) {

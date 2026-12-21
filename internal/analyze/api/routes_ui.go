@@ -146,7 +146,7 @@ func jsTokens(src string) []jsTok {
 			}
 		case c == '/' && i+1 < n && src[i+1] == '*':
 			i += 2
-			for i < n && !(src[i] == '*' && i+1 < n && src[i+1] == '/') {
+			for i < n && (src[i] != '*' || i+1 >= n || src[i+1] != '/') {
 				if src[i] == '\n' {
 					line++
 				}
@@ -169,9 +169,10 @@ func jsTokens(src string) []jsTok {
 			start, l := i, line
 			i++
 			for i < n && src[i] != '`' {
-				if src[i] == '\\' {
+				switch src[i] {
+				case '\\':
 					i++
-				} else if src[i] == '\n' {
+				case '\n':
 					line++
 				}
 				i++
@@ -610,7 +611,7 @@ func UIImports(src string) map[string]UIImport {
 		}
 		// Find the `from 'x'` that ends this statement.
 		j := i + 1
-		for j < len(toks) && !(toks[j].kind == 'i' && toks[j].text == "from" && j+1 < len(toks) && toks[j+1].kind == 's') {
+		for j < len(toks) && (toks[j].kind != 'i' || toks[j].text != "from" || j+1 >= len(toks) || toks[j+1].kind != 's') {
 			if toks[j].is(";") || toks[j].kind == 's' {
 				break
 			}
