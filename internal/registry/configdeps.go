@@ -433,6 +433,7 @@ func (r *Registry) UndeclaredConfigReads(ctx context.Context, runID int64, limit
 			return nil, err
 		}
 		u.FilePath, u.Line = splitSite(first)
+		u.ReadPath, u.ReadLine = u.FilePath, u.Line
 		u.Secret = isSecretKeyName(u.Name)
 		out = append(out, u)
 	}

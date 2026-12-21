@@ -49,6 +49,11 @@ skip() {
   skipped="${skipped}  - $1: $2"$'\n'
 }
 trap 'printf "\n\033[31mFAILED\033[0m at: %s\n" "${current:-setup}" >&2' ERR
+# finished is set at the end of a run. An unset variable ends bash 3.2 (macOS)
+# without the ERR trap, and an EXIT trap then turned that into exit 0.
+finished=0
+leave() { local rc=$?; eval "${cleanup:-:}"; [ "$finished" = 1 ] || [ "$rc" -ne 0 ] || { echo "stopped at: ${current:-setup}" >&2; rc=1; }; exit "$rc"; }
+trap leave EXIT
 
 # --- toolchain architecture --------------------------------------------------
 # An amd64 Go on an Apple-silicon Mac runs under Rosetta: timing tests and
@@ -89,7 +94,7 @@ golangci-lint run ./...
 
 current="go.mod is tidy"; step "$current"
 # Checked in a scratch copy, so a failure here never rewrites your go.mod.
-tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+tmp=$(mktemp -d); cleanup='rm -rf "$tmp"'
 cp go.mod go.sum "$tmp/"
 go mod tidy
 if ! diff -q go.mod "$tmp/go.mod" >/dev/null || ! diff -q go.sum "$tmp/go.sum" >/dev/null; then
@@ -150,15 +155,24 @@ current="coverage by package, held to tests/coverage/ci-floors.txt"; step "$curr
 GRAPHLUME_CI_COVER_PROFILE="$tmp/coverage.out" go test -count=1 -run TestCoverageHoldsTheCIFloors ./tests/coverage/
 
 # CI splits internal/cli across eight runners (ci.yml test-cli), each with a
-# 25-minute bound. The same split and bound here, run one after another, so a
-# shard that would time out on a runner times out here first.
-for shard in 1 2 3 4 5 6 7 8; do
-  current="internal/cli tests, shard $shard of 8 (race detector)"; step "$current"
-  tests=$(go test -tags slow -race -list . ./internal/cli/ | grep -E '^(Test|Example|Fuzz)' | awk -v n=8 -v s="$shard" 'NR % n == s % n')
-  go test -tags slow -race -timeout 25m -run "^($(echo "$tests" | paste -sd '|' -))\$" ./internal/cli/
+# 25-minute bound. The same split and bound here, three at a time with a CI
+# runner's four CPUs each, so a shard that would time out there does so here.
+for wave in "1 2 3" "4 5 6" "7 8"; do
+  current="internal/cli tests, shards $wave of 8 (race detector)"; step "$current"
+  pids=""
+  for shard in $wave; do
+    tests=$(go test -tags slow -race -list . ./internal/cli/ | grep -E '^(Test|Example|Fuzz)' | awk -v n=8 -v s="$shard" 'NR % n == s % n')
+    [ -n "$tests" ]
+    GOMAXPROCS=4 go test -tags slow -race -timeout 25m -run "^($(echo "$tests" | paste -sd '|' -))\$" ./internal/cli/ >"$tmp/cli-$shard.log" 2>&1 &
+    pids="$pids $!"
+  done
+  failed=0
+  for pid in $pids; do wait "$pid" || failed=1; done
+  for shard in $wave; do echo "-- shard $shard of 8"; cat "$tmp/cli-$shard.log"; done
+  [ "$failed" -eq 0 ] || exit 1
 done
 
-if [ "$QUICK" = 1 ]; then printf '\n\033[32mquick checks passed\033[0m\n'; exit 0; fi
+if [ "$QUICK" = 1 ]; then finished=1; printf '\n\033[32mquick checks passed\033[0m\n'; exit 0; fi
 
 gl="$tmp/graphlume"
 # The end-to-end steps register projects and write agent configs under HOME,
@@ -173,7 +187,7 @@ export HOME="$tmp/home" XDG_CONFIG_HOME="$tmp/home/.config"
 current="end-to-end on this repository"; step "$current"
 go build -tags "$(scripts/grammar-tags.sh)" -o "$gl" ./cmd/graphlume
 work="$tmp/self"; git worktree add --quiet --detach "$work" HEAD
-trap 'git worktree remove --force "$work" 2>/dev/null; rm -rf "$tmp"' EXIT
+cleanup='git worktree remove --force "$work" 2>/dev/null; rm -rf "$tmp"'
 (
   cd "$work"
   "$gl" -q init && "$gl" -q index && "$gl" -q resolve
@@ -289,6 +303,7 @@ else
   scripts/verify-zero-egress.sh --model-asset "$model" --strace
 fi
 
+finished=1
 if [ -n "$skipped" ]; then
   printf '\n\033[33mskipped, for want of a prerequisite (GRAPHLUME_CI_STRICT=1 makes these failures):\033[0m\n%s' "$skipped"
   printf '\033[32mevery other CI check passed\033[0m\n'

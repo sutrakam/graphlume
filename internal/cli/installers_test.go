@@ -734,9 +734,9 @@ func TestInstallShDetectsArmv7(t *testing.T) {
 	}
 
 	// A build the release does not make is refused by name.
-	writeStub(t, bin, "uname", "case \"$1\" in -s) echo FreeBSD ;; -m) echo arm64 ;; *) echo FreeBSD ;; esac\n")
+	writeStub(t, bin, "uname", "case \"$1\" in -s) echo FreeBSD ;; -m) echo armv7l ;; *) echo FreeBSD ;; esac\n")
 	if out, err := runInstallSh(t, bin, nil, "--dir", filepath.Join(t.TempDir(), "bin"), "--version", version); err == nil || !strings.Contains(out, "unsupported") {
-		t.Errorf("FreeBSD arm64: %v\n%s", err, out)
+		t.Errorf("FreeBSD armv7: %v\n%s", err, out)
 	}
 }
 

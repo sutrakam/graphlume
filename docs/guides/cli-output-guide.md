@@ -1243,6 +1243,8 @@ Consumers (1):
 
 **How to read it:**
 
+- `PRODUCERS` and `CONSUMERS` count call sites: a function that subscribes to a
+  topic in two places counts twice.
 - A topic with producers and no consumers here may be consumed by another
   repository. A topic with consumers and no producers is either fed from
   elsewhere or dead.

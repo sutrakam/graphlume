@@ -205,10 +205,16 @@ func TestDiscoveryToolsOnTheDemoWorkspace(t *testing.T) {
 		if len(und.Items) == 0 {
 			t.Fatal("the fixture reads a key it declares nowhere")
 		}
-		// The single-key lookup is unchanged.
+		// The single-key lookup is the key, then each site that reads it.
 		_, one := callFixtureTool(t, root, "config", "key="+und.Items[0].Name)
-		if len(one.Items) != 1 || !strings.Contains(one.Summary, "not declared anywhere") || one.Page != nil {
-			t.Errorf("key lookup: %+v", one)
+		if len(one.Items) < 2 || one.Items[0].Kind != "config_key" || one.Items[0].Name != und.Items[0].Name ||
+			!strings.Contains(one.Summary, "not declared anywhere") || one.Page != nil {
+			t.Fatalf("key lookup: %+v", one)
+		}
+		for _, it := range one.Items[1:] {
+			if it.Kind != "config_reader" || !strings.Contains(it.Why, "bound to no declaration") {
+				t.Errorf("key lookup reader: %+v", it)
+			}
 		}
 	})
 
