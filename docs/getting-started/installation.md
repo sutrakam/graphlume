@@ -46,31 +46,13 @@ Both scripts retry a download that fails partway, up to four attempts. `install.
 
 ---
 
-## 2. Homebrew and npm
-
-### Homebrew (macOS & Linux)
+## 2. Homebrew
 
 ```bash
 brew install sutrakam/tap/graphlume
 ```
 
 *The formula is `Formula/graphlume.rb` in [sutrakam/homebrew-tap](https://github.com/sutrakam/homebrew-tap). Each release opens a pull request there with the new version and the SHA-256 of each archive; the version is installable once that pull request is merged. The formula installs the release binary for your OS and CPU (Apple silicon or Intel, Linux ARM64 or x86-64) and its bash, zsh and fish completions. `brew upgrade graphlume` follows new releases.*
-
-### npm
-
-```bash
-npm install -g @sutrakam/graphlume
-```
-
-Or run it as an MCP server without installing it:
-
-```bash
-npx -y @sutrakam/graphlume --project /path/to/repo serve
-```
-
-*`@sutrakam/graphlume` holds a small Node launcher (Node 18 or newer) and no binary, and it runs no install script, so nothing is downloaded when it installs. npm installs the one platform package that matches your machine, listed as an optional dependency: `@sutrakam/graphlume-darwin-arm64`, `-darwin-x64`, `-linux-arm64`, `-linux-x64`, `-win32-x64` or `-win32-arm64` (from v1.1.0), each holding the release binary byte for byte. An install with optional dependencies turned off (`--omit=optional`) skips it, and `graphlume` then names the missing package.*
-
-> Every release builds the npm packages and installs them offline as a test; they are published to npm only when the release runs with the project's npm token. `npm view @sutrakam/graphlume versions` shows what is published.
 
 ---
 
@@ -213,19 +195,7 @@ yay -S graphlume-bin     # or: paru -S graphlume-bin
 
 ---
 
-## 8. Python Tooling (pipx, uv)
-
-> **From v1.1.0.** The `graphlume` package on PyPI holds the release binary for your platform and no Python code, so nothing runs at install time.
-
-```bash
-pipx install graphlume
-uv tool install graphlume
-uvx graphlume --version          # run without installing
-```
-
----
-
-## 9. Nix, mise and aqua
+## 8. Nix, mise and aqua
 
 ```bash
 nix run github:sutrakam/graphlume -- version
@@ -243,13 +213,13 @@ aqua g -i sutrakam/graphlume
 
 ---
 
-## 10. Editor Extension (VS Code, Cursor, Windsurf)
+## 9. Editor Extension (VS Code, Cursor, Windsurf)
 
-> **From v1.1.0.** The extension is published to the VS Code Marketplace and to Open VSX, which Cursor, Windsurf and VSCodium install from. Each release also attaches `graphlume-vscode-<tag>.vsix`, which any of them installs with **Extensions: Install from VSIX**.
+> **From v1.1.0.** Each release attaches the extension as `graphlume-vscode-<tag>.vsix`. It is not on the VS Code Marketplace or Open VSX: install the file with `code --install-extension graphlume-vscode-<tag>.vsix` (or `cursor`, `windsurf`, `codium` in place of `code`).
 
 ---
 
-## 11. Claude Desktop Extension (MCP Bundle)
+## 10. Claude Desktop Extension (MCP Bundle)
 
 Bundles are attached to each release as `graphlume_<tag>_<platform>.mcpb`.
 
@@ -266,7 +236,7 @@ The bundle serves an index; it does not build one. The repository you pick must 
 
 ---
 
-## 12. Verification
+## 11. Verification
 
 Confirm installation:
 ```bash

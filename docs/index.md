@@ -13,7 +13,7 @@ curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh 
 cd your-project && graphlume init --all
 ```
 
-`graphlume init --all` asks before any download, builds the index in `.graphlume/`, registers the MCP server with every detected agent and adds guidance to the agent instruction files that already exist. Every other install method (Homebrew, npm, pipx, Go, release archives, Windows) is in [Installation](getting-started/installation.md); the first index and first questions are in the [user guide](USER_GUIDE.md).
+`graphlume init --all` asks before any download, builds the index in `.graphlume/`, registers the MCP server with every detected agent and adds guidance to the agent instruction files that already exist. Every other install method (Homebrew, Go, release archives, Windows) is in [Installation](getting-started/installation.md); the first index and first questions are in the [user guide](USER_GUIDE.md).
 
 ## What every answer carries
 

@@ -17,6 +17,6 @@ cat >&2 <<'MSG'
 graphlume is not installed, or not where this plugin looks for it.
 Install it, then restart Claude Code:
   curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh | sh
-Other installers (Homebrew, npm, pipx, Windows): https://github.com/sutrakam/graphlume#quickstart
+Other installers (Homebrew, Windows): https://github.com/sutrakam/graphlume#quickstart
 MSG
 exit 127

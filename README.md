@@ -60,7 +60,7 @@ Then check the wiring with `graphlume agent --check`, and ask your agent:
 **Requirements:** macOS (Intel or Apple silicon), Linux (x86-64 or ARM64) or Windows (x86-64 or ARM64). Git for history-based answers. Go 1.26+ only to build from source.
 
 <details>
-<summary>Windows, Homebrew, npm, Go, container, pipx/uv, Nix, AUR, .deb/.rpm, Claude Desktop</summary>
+<summary>Windows, Homebrew, Go, container, Nix, AUR, .deb/.rpm, Claude Desktop</summary>
 
 ```powershell
 irm https://raw.githubusercontent.com/sutrakam/graphlume/main/install.ps1 | iex
@@ -68,8 +68,6 @@ irm https://raw.githubusercontent.com/sutrakam/graphlume/main/install.ps1 | iex
 
 ```bash
 brew install sutrakam/tap/graphlume
-npm install -g @sutrakam/graphlume    # or: npx -y @sutrakam/graphlume serve
-pipx install graphlume                # or: uv tool install graphlume
 go install github.com/sutrakam/graphlume/cmd/graphlume@latest
 nix run github:sutrakam/graphlume -- version
 yay -S graphlume-bin                  # Arch Linux (AUR)
@@ -393,7 +391,7 @@ Yes. GraphLume stores definitions, calls, routes, database tables and events in 
 
 ### How do I install GraphLume?
 
-Run the install script from the [Quickstart](#quickstart), then `graphlume init --all` in your project. Homebrew, npm, pipx, Go, Docker and Nix also work.
+Run the install script from the [Quickstart](#quickstart), then `graphlume init --all` in your project. Homebrew, Go, Docker and Nix also work.
 
 ### Which languages does GraphLume support?
 
