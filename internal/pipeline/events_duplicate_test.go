@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/sutrakam/graphlume/internal/registry"
@@ -67,11 +68,10 @@ func Helper() int { return 1 }
 
 // One consuming call site is one consumer. The opentelemetry-demo shape: a
 // Go producer through another package's constant, a C# consumer and a Kotlin
-// consumer whose topic is a same-file const. A second edge recorded at the
-// Kotlin site (another symbol of the file, as a nested or synthetic caller
-// would be) listed the Kotlin consumer twice, and the answer counted three
-// consuming sites for two. The report keeps one row per site, the most
-// confident one.
+// consumer whose topic is a same-file const. No pass is known to write a
+// second edge at one site (the demo's two Kotlin rows are two calls, see
+// TestKotlinResubscribeIsTwoSites), so the test adds one by hand: the report
+// keeps one row per site, the most confident one, whatever recorded it.
 func TestEventReportListsOneRowPerSite(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
@@ -145,6 +145,69 @@ fun main() {
 	for _, c := range report[0].Consumers {
 		if c.FilePath == site.FilePath && c.Confidence != model.ConfidenceHigh {
 			t.Errorf("the site keeps its most confident edge, got %+v", c)
+		}
+	}
+}
+
+// opentelemetry-demo's fraud-detection consumer subscribes at start and again
+// after a feature flag took it out of the group. Those are two calls in one
+// function, so two edges and two consuming sites: one edge each, neither
+// dropped, and neither `unsubscribe` nor the client's construction adds one.
+func TestKotlinResubscribeIsTwoSites(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	const path = "fraud/src/main/kotlin/main.kt"
+	writeTree(t, root, map[string]string{
+		path: `package frauddetection
+
+import org.apache.kafka.clients.consumer.KafkaConsumer
+
+val topic: String = System.getenv("KAFKA_TOPIC") ?: "orders"
+
+fun main() {
+    val consumer = KafkaConsumer<String, ByteArray>(props).apply {
+        subscribe(listOf(topic))
+    }
+    var subscribed = true
+    consumer.use {
+        while (true) {
+            if (dead()) {
+                consumer.unsubscribe()
+                subscribed = false
+            } else if (!subscribed) {
+                consumer.subscribe(listOf(topic))
+                subscribed = true
+            }
+        }
+    }
+}
+`,
+	})
+	reg, runID, _ := indexTree(t, root, filepath.Join(t.TempDir(), "index.db"))
+	edges, err := reg.Edges(ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []int
+	for _, e := range edges {
+		if e.Kind == model.EdgeConsumes {
+			lines = append(lines, e.Evidence.Range.Start.Line)
+		}
+	}
+	slices.Sort(lines)
+	if !slices.Equal(lines, []int{9, 18}) {
+		t.Errorf("CONSUMES edges at lines %v, want one at each subscribe call, 9 and 18", lines)
+	}
+	report, err := reg.EventTopologyReport(ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report) != 1 || len(report[0].Consumers) != 2 {
+		t.Fatalf("want orders consumed at two sites, got %+v", report)
+	}
+	for _, c := range report[0].Consumers {
+		if c.SymbolName != "main" {
+			t.Errorf("both sites are in main, got %+v", c)
 		}
 	}
 }

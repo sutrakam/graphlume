@@ -333,8 +333,10 @@ func compactStrings(s []string) []string {
 
 // compareDisk lists the files on disk whose content differs from run's:
 // added, edited or deleted. Only what a reader of the index would see
-// differently counts: a file of no language GraphLume reads, or one the walk
-// skips (binary, too large, excluded), never does, and neither does a file
+// differently counts. A file of no language counts only when the indexer
+// reads it all the same (pipeline.ReadsWithoutGrammar: .env, a Gradle script,
+// a gettext catalogue). One the walk skips (binary, too large, excluded)
+// never does, and neither does a file
 // whose content is unchanged but whose extractor version moved (that is
 // `graphlume index`'s to redo, not an edit). seen is every path the walk
 // found, for the snapshot.
@@ -372,17 +374,17 @@ func compareDisk(ctx stdctx.Context, reg *registry.Registry, run *model.IndexRun
 		f, ok := prior[d.Path]
 		switch {
 		case !ok:
-			if !d.Skipped && d.Language != "" {
+			if !d.Skipped && (d.Language != "" || pipeline.ReadsWithoutGrammar(d.Path)) {
 				changed = append(changed, d.Path)
 			}
-		case f.Language == "" && d.Language == "":
+		case f.Language == "" && d.Language == "" && !pipeline.ReadsWithoutGrammar(d.Path):
 			// Neither side reads it: nothing a reader sees moved.
 		case f.ContentHash != d.ContentHash:
 			changed = append(changed, d.Path)
 		}
 	}
 	for p, f := range prior {
-		if !found[p] && f.ContentHash != "" && f.Language != "" {
+		if !found[p] && f.ContentHash != "" && (f.Language != "" || pipeline.ReadsWithoutGrammar(p)) {
 			changed = append(changed, p)
 		}
 	}
