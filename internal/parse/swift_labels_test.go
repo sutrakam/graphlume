@@ -52,3 +52,30 @@ func run(s: Session) {
 		}
 	}
 }
+
+// An initialiser, a deinitialiser and a subscript are named by a keyword and
+// are members of their type all the same.
+func TestSwiftKeywordNamedMembersHaveAnOwner(t *testing.T) {
+	res := parse(t, "a.swift", `struct Outer {
+    init(x: Int) { }
+    subscript(i: Int) -> Int { i }
+    final class Inner {
+        init() { }
+        deinit { }
+    }
+}
+extension Outer {
+    init(y: Int) { self.init(x: y) }
+}
+`)
+	got := map[string]int{}
+	for _, s := range res.Symbols {
+		got[s.FQN]++
+	}
+	for fqn, n := range map[string]int{"a.swift:Outer.init": 2, "a.swift:Outer.subscript": 1,
+		"a.swift:Outer.Inner.init": 1, "a.swift:Outer.Inner.deinit": 1} {
+		if got[fqn] != n {
+			t.Errorf("%s declared %d times, want %d: %v", fqn, got[fqn], n, got)
+		}
+	}
+}

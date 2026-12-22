@@ -486,6 +486,12 @@ func reresolveIncremental(
 				// closure (registry settleSwiftTypes), and no call spells it.
 				classes["swift"] = struct{}{}
 			}
+			if n.Name == "init" && (before.Language == "swift" || after.Language == "swift") {
+				// A Swift initialiser is called by its type's name.
+				if owner := ownerOfFQN(n.FQN); owner != "" {
+					names[owner] = struct{}{}
+				}
+			}
 			if n.Kind == "dependency" {
 				deps[strings.ToLower(n.Name)] = struct{}{}
 			}

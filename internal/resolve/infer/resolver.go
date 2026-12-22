@@ -327,6 +327,10 @@ type Resolver struct {
 	objcSelectors       map[string][]string
 	objcSelectorsLoaded bool
 
+	// swiftInits is the initialisers of each Swift type name asked for.
+	// See swiftInitsOf.
+	swiftInits map[string][]registry.SymbolIndexEntry
+
 	// retrying is true while a reference is being looked at again over the
 	// candidates its source points to. Rules that exist only for that second
 	// look (pickNamedImport) and the refusal of uniqueness claims read it.
@@ -800,6 +804,15 @@ func (r *Resolver) ResolveFile(
 				e := edges[len(edges)-1]
 				e.DstID = def.ID
 				e.Evidence.Detail = best.reason + ", defined in its @implementation"
+				edges = append(edges, e)
+				stats.Edges++
+			}
+		}
+		if kind == model.EdgeInstantiates {
+			// A Swift construction also runs one of the type's initialisers.
+			if init, found := r.swiftInitialiser(ctx, spec, ref, fr.Path, best, symbols[best.entry.Name]); found {
+				e := edges[len(edges)-1]
+				e.DstID, e.Kind, e.Confidence, e.Evidence.Detail = init.entry.ID, model.EdgeCalls, init.confidence, init.reason
 				edges = append(edges, e)
 				stats.Edges++
 			}

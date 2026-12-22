@@ -469,7 +469,8 @@ const Shared = "15"
 // (parse/lang_swift_labels.go), so overloads of one length are told apart.
 //
 // swift 6: such a declaration carries its parameters' types beside its labels,
-// so a trailing closure chooses the overload that can take one.
+// so a trailing closure chooses the overload that can take one. An init, a
+// deinit and a subscript are named under their type (`Foo.init`).
 var perLanguage = map[string]int{"gomod": 1, "go": 10, "java": 5, "python": 8, "typescript": 12, "c_sharp": 8, "tsx": 11,
 	"javascript": 10, "rust": 6, "cpp": 7, "cuda": 2, "hlsl": 2, "php": 4, "scala": 5, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
 	"kotlin": 7, "c": 6, "lua": 3, "dart": 4, "elixir": 4, "haskell": 5, "objc": 9, "bash": 2, "zig": 1, "julia": 2, "swift": 6,

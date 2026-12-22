@@ -56,6 +56,13 @@ func TestSwiftResolution(t *testing.T) {
 		// (internal/parse/shape.go reassigned, returned.go reassignmentsKeepType).
 		{"Core/Models/Order.swift:Order.total", "Core/Money.swift:Money.adding", high},
 		{"App/Cart.swift:Cart.checkout", "Core/Money.swift:Money.adding", high},
+		// A construction also runs the initialiser the labels single out.
+		{"App/Cart.swift:Cart.checkout", "Core/Money.swift:Money.init", high},
+		{"App/Cart.swift:Cart.order", "Core/Models/Order.swift:Order.init", high},
+		{"App/Cart.swift:Cart.store", "Core/Store.swift:Store.init", high},
+		{"Core/Cache.swift:makeCache", "Core/Cache.swift:Cache.init", high},
+		{"Core/Money.swift:Money.zero", "Core/Money.swift:Money.init", high},
+		{"Core/Money.swift:Money.adding", "Core/Money.swift:Money.init", high},
 	}
 	forbid := []want{
 		// Billing is not imported by App.
