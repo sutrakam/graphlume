@@ -69,13 +69,54 @@ func walkJSON(t *testing.T, path string, v any, value func(path string, v any), 
 func TestIndexersListRowsCarryProof(t *testing.T) {
 	parallelTest(t)
 	plan := indexer.Plan{Steps: []indexer.Step{{Project: indexer.Project{Language: indexer.LangTypeScript, Dir: "web"}, Indexer: indexer.SCIPTypeScript}}}
-	rows := listRows(plan, []registry.CheckedLanguage{{Language: "typescript", Files: 10, Checked: 4}})
+	var cov []registry.CheckedFile
+	for i := range 10 {
+		cov = append(cov, registry.CheckedFile{Path: fmt.Sprintf("web/src/f%d.ts", i), Language: "typescript", Checked: i < 4})
+	}
+	rows := listRows(plan, cov)
 	if len(rows) != 1 || rows[0].Files != 10 || rows[0].ProofPct == nil || *rows[0].ProofPct != 40 {
 		t.Fatalf("rows = %+v", rows)
 	}
 	rows = listRows(plan, nil)
 	if rows[0].ProofPct != nil {
 		t.Fatal("proof shown with no index")
+	}
+}
+
+// A row's files and proof are its own project's: not the language's across the
+// repository, not a deeper project's of that language, and not those of a
+// directory whose name only starts the same.
+func TestIndexersListCountsEachProjectsOwnFiles(t *testing.T) {
+	parallelTest(t)
+	step := func(l indexer.Language, dir string) indexer.Step {
+		return indexer.Step{Project: indexer.Project{Language: l, Dir: dir}}
+	}
+	plan := indexer.Plan{Steps: []indexer.Step{
+		step(indexer.LangPython, "."), step(indexer.LangPython, "svc"), step(indexer.LangTypeScript, "web"),
+		step(indexer.LangTypeScript, "web/admin"), step(indexer.LangTypeScript, "empty"),
+	}}
+	rows := listRows(plan, []registry.CheckedFile{
+		{Path: "setup.py", Language: "python"},
+		{Path: "svc/a.py", Language: "python", Checked: true},
+		{Path: "svc/deep/er/b.py", Language: "python", Checked: true},
+		{Path: "svc2/c.py", Language: "python"},
+		{Path: "web/index.ts", Language: "typescript", Checked: true},
+		{Path: "web/util.ts", Language: "typescript"},
+		{Path: "web/admin/src/a.ts", Language: "typescript"},
+		{Path: "website/x.ts", Language: "typescript", Checked: true},
+	})
+	want := []struct {
+		files, checked int64
+		pct            float64
+	}{{2, 0, 0}, {2, 2, 100}, {2, 1, 50}, {1, 0, 0}, {0, 0, -1}}
+	for i, w := range want {
+		r, pct := rows[i], -1.0
+		if r.ProofPct != nil {
+			pct = *r.ProofPct
+		}
+		if r.Files != w.files || r.Checked != w.checked || pct != w.pct {
+			t.Errorf("%s at %s: files=%d checked=%d proof=%v, want %+v", r.Language, r.Dir, r.Files, r.Checked, pct, w)
+		}
 	}
 }
 

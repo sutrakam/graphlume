@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"strings"
 	"testing"
 
@@ -231,5 +232,47 @@ func TestCompilerProofDigestReadsEdgesByFile(t *testing.T) {
 	}
 	if edges != 2 {
 		t.Errorf("plan reads edges %d times, want 2 (by file id, by path)", edges)
+	}
+}
+
+// CompilerCoverageFiles lists exactly the files CompilerCoverage counts, with
+// the same ones checked, in every language: `indexers list` counts the first
+// per project where `status` prints the second.
+func TestCompilerCoverageFilesAddUpToCompilerCoverage(t *testing.T) {
+	ctx := context.Background()
+	r, runID := proofFixture(t)
+	if _, err := r.RecordCompilerCoverage(ctx, runID, "scip-python", []string{"b.py"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.db.ExecContext(ctx, `INSERT INTO edges_v (index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, evidence_col, source, detail)
+	      SELECT s.index_run_id, s.id, s.id, 'calls', 'exact', f.path, 5, 1, 'compiler', 'proved-by-test'
+	        FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.language = 'go' LIMIT 1`); err != nil {
+		t.Fatal(err)
+	}
+	langs, err := r.CompilerCoverage(ctx, runID, "proved-by-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := r.CompilerCoverageFiles(ctx, runID, "proved-by-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type count struct{ files, checked int64 }
+	want, got := map[string]count{}, map[string]count{}
+	checked := int64(0)
+	for _, l := range langs {
+		want[l.Language] = count{l.Files, l.Checked}
+		checked += l.Checked
+	}
+	for _, f := range files {
+		c := got[f.Language]
+		c.files++
+		if f.Checked {
+			c.checked++
+		}
+		got[f.Language] = c
+	}
+	if checked == 0 || !maps.Equal(got, want) {
+		t.Errorf("per file %v, per language %v: want them equal, with some file checked", got, want)
 	}
 }
