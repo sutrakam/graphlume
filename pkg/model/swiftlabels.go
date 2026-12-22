@@ -112,6 +112,7 @@ func SwiftLabelsOfSignature(sig, name string) string {
 // swiftParameterList splits the parenthesised list after the declared name at
 // its top-level commas. ok is false when the list does not close.
 func swiftParameterList(sig, name string) ([]string, bool) {
+	_, sig = swiftAttributes(sig)
 	keyword := "func "
 	if name == "init" {
 		keyword = "init"

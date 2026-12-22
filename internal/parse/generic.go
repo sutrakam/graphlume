@@ -1100,6 +1100,9 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 				if labels := swiftLabels.declared[tag.NameRange.StartByte]; labels != "" {
 					sym.Signature = model.WithSwiftLabels(sym.Signature, sym.Name, labels, swiftLabels.types[tag.NameRange.StartByte])
 				}
+				if sel := swiftLabels.selectors[tag.NameRange.StartByte]; sel != "" {
+					sym.Signature = model.WithSwiftSelector(sym.Signature, sel)
+				}
 				if docLines == nil {
 					docLines = bytes.Split(src, []byte("\n"))
 				}

@@ -139,3 +139,61 @@ class Till {
 		}
 	}
 }
+
+// A selector `@objc(...)` gives a Swift method is its name in Objective-C,
+// whatever its labels, on whichever line above the declaration it is written.
+func TestObjCMessageReachesASwiftMethodByItsStatedSelector(t *testing.T) {
+	got := langEdges(t, map[string]string{
+		"Shop/Checkout.swift": `import Foundation
+
+@objc class Checkout: NSObject {
+    @objc(pay:note:)
+    func pay(_ cart: Int, tip: Int) { }
+    @objc(send:from:)
+    // not @objc(send:to:)
+    @available(iOS 13, *)
+    @discardableResult
+    public func send(_ a: Int, sender: Int) -> Int { 1 }
+    @objc(drop:for:) func drop(_ a: Int, reason: Int) { }
+    @objc
+    func keep(_ a: Int, tag: Int) { }
+    @available(*, message: "was @objc(move:by:)")
+    func move(_ a: Int, to: Int) { }
+    @objc(initWithCart:owner:) /* the old name */
+    init(cart: Int, user: Int) { }
+}
+`,
+		"Shop/Use.m": `#import <Foundation/Foundation.h>
+@implementation Use
+- (void)payIt:(Checkout *)c { [c pay:1 note:3]; }
+- (void)payLabel:(Checkout *)c { [c pay:1 tip:3]; }
+- (void)sendIt:(Checkout *)c { [c send:1 from:3]; }
+- (void)dropIt:(Checkout *)c { [c drop:1 for:3]; }
+- (void)keepIt:(Checkout *)c { [c keep:1 tag:3]; }
+- (void)keepWrong:(Checkout *)c { [c keep:1 by:3]; }
+- (void)moveIt:(Checkout *)c { [c move:1 by:3]; }
+- (void)initIt:(Checkout *)c { [c initWithCart:1 owner:3]; }
+@end
+`,
+	})
+	reached := map[string][]langEdge{}
+	for _, e := range got {
+		if e.Kind == model.EdgeCalls {
+			src := e.Src[strings.LastIndexByte(e.Src, '.')+1:]
+			reached[src] = append(reached[src], e)
+		}
+	}
+	for src, dst := range map[string]string{
+		"payIt:": "Checkout.pay", "payLabel:": "", "sendIt:": "Checkout.send", "dropIt:": "Checkout.drop",
+		"keepIt:": "Checkout.keep", "keepWrong:": "", "moveIt:": "", "initIt:": "Checkout.init",
+	} {
+		es := reached[src]
+		if dst == "" {
+			if len(es) != 0 {
+				t.Errorf("%s reaches %+v, want nothing", src, es)
+			}
+		} else if len(es) != 1 || !strings.HasSuffix(es[0].Dst, dst) || es[0].Confidence != model.ConfidenceMedium {
+			t.Errorf("%s reaches %+v, want %s at medium", src, es, dst)
+		}
+	}
+}

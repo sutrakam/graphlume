@@ -629,7 +629,7 @@ type SymbolIndexEntry struct {
 	SwiftHolds string
 
 	// SwiftSelector is the selector `@objc(add:count:)` gives a Swift function
-	// for Objective-C, where its signature shows one.
+	// for Objective-C (model.SwiftSelectorOfSignature), or "" for none.
 	SwiftSelector string
 }
 

@@ -1,6 +1,8 @@
 package parse
 
 import (
+	"strings"
+
 	ts "github.com/odvcencio/gotreesitter"
 
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -13,6 +15,7 @@ import (
 type swiftLabelFacts struct {
 	called, declared  map[uint32]string
 	types             map[uint32]string // of declared (model.SwiftParamTypes)
+	selectors         map[uint32]string // that `@objc(...)` states (model/swiftobjcname.go)
 	call, declaration func(name, list *ts.Node)
 }
 
@@ -20,13 +23,16 @@ func swiftLabelReader(language string, lang *ts.Language, src []byte) swiftLabel
 	if language != "swift" {
 		return swiftLabelFacts{}
 	}
-	f := swiftLabelFacts{called: map[uint32]string{}, declared: map[uint32]string{}, types: map[uint32]string{}}
+	f := swiftLabelFacts{called: map[uint32]string{}, declared: map[uint32]string{}, types: map[uint32]string{}, selectors: map[uint32]string{}}
 	f.call = func(name, list *ts.Node) {
 		if labels, ok := swiftArgumentLabels(list, lang, src); ok {
 			f.called[name.StartByte()] = labels
 		}
 	}
 	f.declaration = func(name, list *ts.Node) {
+		if sel := swiftStatedSelector(list, lang, src); sel != "" {
+			f.selectors[name.StartByte()] = sel
+		}
 		if labels, types, ok := swiftDeclaredLabels(list, lang, src); ok {
 			f.declared[name.StartByte()], f.types[name.StartByte()] = labels, types
 		}
@@ -112,4 +118,37 @@ func swiftDeclaredLabels(decl *ts.Node, lang *ts.Language, src []byte) (labels, 
 		stated = append(stated, typ)
 	}
 	return model.SwiftParamLabels(params), model.SwiftParamTypes(stated), true
+}
+
+// swiftStatedSelector is the selector an `@objc(...)` attribute among a
+// declaration's own modifiers states, or "" for none.
+func swiftStatedSelector(decl *ts.Node, lang *ts.Language, src []byte) string {
+	for _, mods := range decl.Children() {
+		if mods == nil || mods.Type(lang) != "modifiers" {
+			continue
+		}
+		for _, a := range mods.Children() {
+			if a == nil || a.Type(lang) != "attribute" {
+				continue
+			}
+			var name, sel strings.Builder
+			into := &name
+			for _, c := range a.Children() {
+				if c == nil || c.IsExtra() {
+					continue
+				}
+				switch c.Type(lang) {
+				case "@", ")":
+				case "(":
+					into = &sel
+				default:
+					into.WriteString(c.Text(src))
+				}
+			}
+			if name.String() == "objc" && sel.Len() > 0 {
+				return strings.Join(strings.Fields(sel.String()), "")
+			}
+		}
+	}
+	return ""
 }
