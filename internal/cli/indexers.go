@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -260,21 +261,21 @@ type listRow struct {
 	Fix      string   `json:"fix,omitempty"`       // set by `indexers fix`
 }
 
-// listRows joins the plan's steps with the index's compiler coverage, per
-// language (coverage is recorded per language, not per project).
-func listRows(plan indexer.Plan, cov []registry.CheckedLanguage) []listRow {
-	byLang := map[string]registry.CheckedLanguage{}
-	for _, c := range cov {
-		byLang[c.Language] = c
-	}
+// listRows joins the plan's steps with the index's compiler coverage. A row's
+// files are the ones of its language in its own project: a file inside a
+// deeper project of that language counts there. Every row used to carry the
+// language's total for the whole repository, so each of ten TypeScript
+// packages claimed all ten packages' files and proof.
+func listRows(plan indexer.Plan, cov []registry.CheckedFile) []listRow {
+	counts := projectCoverage(plan, cov)
 	rows := make([]listRow, 0, len(plan.Steps))
-	for _, s := range plan.Steps {
+	for i, s := range plan.Steps {
 		name := string(s.Indexer)
 		if s.Project.Language == indexer.LangGo {
 			name = "go/types"
 		}
 		r := listRow{Language: string(s.Project.Language), Indexer: name, Status: stepStatus(plan, s), Dir: s.Project.Dir}
-		if c, ok := byLang[string(s.Project.Language)]; ok && c.Files > 0 {
+		if c := counts[i]; c.Files > 0 {
 			r.Files, r.Checked = c.Files, c.Checked
 			pct := float64(int(float64(c.Checked)*1000/float64(c.Files))) / 10
 			r.ProofPct = &pct
@@ -297,10 +298,37 @@ func listRows(plan indexer.Plan, cov []registry.CheckedLanguage) []listRow {
 	return rows
 }
 
+// projectCoverage counts cov's files per step of plan, in step order. Each
+// file goes to the deepest project of its language that holds it, and to none
+// when it lies outside them all.
+func projectCoverage(plan indexer.Plan, cov []registry.CheckedFile) []registry.CheckedLanguage {
+	type project struct{ language, dir string }
+	step := map[project]int{}
+	for i, s := range plan.Steps {
+		step[project{string(s.Project.Language), path.Clean(s.Project.Dir)}] = i
+	}
+	counts := make([]registry.CheckedLanguage, len(plan.Steps))
+	for _, f := range cov {
+		for dir := path.Dir(f.Path); ; dir = path.Dir(dir) {
+			if i, ok := step[project{f.Language, dir}]; ok {
+				counts[i].Files++
+				if f.Checked {
+					counts[i].Checked++
+				}
+				break
+			}
+			if dir == "." || dir == "/" {
+				break
+			}
+		}
+	}
+	return counts
+}
+
 // indexCoverage reads the committed run's compiler coverage, or nil when
 // there is no index or it cannot be read. Never fatal: list works before the
 // first index.
-func indexCoverage(ctx stdctx.Context, g *Global) []registry.CheckedLanguage {
+func indexCoverage(ctx stdctx.Context, g *Global) []registry.CheckedFile {
 	if _, err := os.Stat(g.DBPath()); err != nil {
 		return nil
 	}
@@ -313,7 +341,7 @@ func indexCoverage(ctx stdctx.Context, g *Global) []registry.CheckedLanguage {
 	if db.QueryRowContext(ctx, `SELECT id FROM index_runs WHERE committed = 1`).Scan(&runID) != nil {
 		return nil
 	}
-	cov, err := registry.New(db).CompilerCoverage(ctx, runID, gotypes.Detail)
+	cov, err := registry.New(db).CompilerCoverageFiles(ctx, runID, gotypes.Detail)
 	if err != nil {
 		return nil
 	}

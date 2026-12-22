@@ -408,6 +408,63 @@ func (r *Registry) CompilerCoverage(ctx context.Context, runID int64, goDetail s
 	return out, nil
 }
 
+// CheckedFile is one file CompilerCoverage counts, and whether a compiler
+// read it.
+type CheckedFile struct {
+	Path     string
+	Language string
+	Checked  bool
+}
+
+// CompilerCoverageFiles lists the files CompilerCoverage counts, by the same
+// rules, so a caller can count them per directory: a repository's projects of
+// one language are covered separately.
+func (r *Registry) CompilerCoverageFiles(ctx context.Context, runID int64, goDetail string) ([]CheckedFile, error) {
+	goRead := map[string]bool{}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT DISTINCT evidence_file FROM edges_v
+		 WHERE index_run_id = ? AND source = 'compiler' AND `+detailIs("detail"),
+		append([]any{runID}, detailArgs(goDetail)...)...)
+	if err != nil {
+		return nil, fmt.Errorf("registry: type-checked files: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, fmt.Errorf("registry: type-checked files: scan: %w", err)
+		}
+		goRead[path] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("registry: type-checked files: %w", err)
+	}
+
+	files, err := r.db.QueryContext(ctx, `
+		SELECT f.path, f.language, c.file_id IS NOT NULL
+		  FROM files f
+		  LEFT JOIN compiler_coverage c ON c.file_id = f.id AND c.index_run_id = f.index_run_id
+		 WHERE f.index_run_id = ? AND f.language <> ''
+		   AND EXISTS (SELECT 1 FROM symbols s WHERE s.file_id = f.id AND s.kind <> 'file')
+		 ORDER BY f.path`, runID)
+	if err != nil {
+		return nil, fmt.Errorf("registry: compiler coverage files: %w", err)
+	}
+	defer func() { _ = files.Close() }()
+	var out []CheckedFile
+	for files.Next() {
+		var f CheckedFile
+		if err := files.Scan(&f.Path, &f.Language, &f.Checked); err != nil {
+			return nil, fmt.Errorf("registry: compiler coverage files: scan: %w", err)
+		}
+		if f.Language == "go" {
+			f.Checked = goRead[f.Path]
+		}
+		out = append(out, f)
+	}
+	return out, files.Err()
+}
+
 // CoveredLanguages lists the languages of the files a compiler indexer covered
 // in this run.
 func (r *Registry) CoveredLanguages(ctx context.Context, runID int64) ([]string, error) {
