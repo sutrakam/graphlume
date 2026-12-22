@@ -35,7 +35,7 @@ internal/registry/proofpending.go:41 idx_edges_dst
 internal/registry/questionsignals.go:29 idx_refs_name_binding
 internal/registry/questionsignals.go:58 idx_edges_dst
 internal/registry/questionsignals.go:58 idx_edges_src
-internal/registry/references.go:1718 idx_edges_evidence
+internal/registry/references.go:1726 idx_edges_evidence
 internal/registry/references.go:255 idx_refs_bound_sites
 internal/registry/reresolve.go:331 idx_refs_run_receiver
 internal/registry/reresolve.go:340 idx_refs_run_receiver
