@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -47,7 +49,7 @@ type changeArgs struct {
 	// the tests that reach them. Base then defaults to the merge-base with the
 	// default branch.
 	View   string `json:"view,omitempty" jsonschema:"Set 'review' for one answer a reviewer reads: changed symbols with their changed lines, callers (a caller left behind by a changed declaration is flagged BROKEN CALLER) and covering tests. base then defaults to the merge-base with the default branch."`
-	Budget int    `json:"budget,omitempty" jsonschema:"With view review, the estimated token budget for the answer (200 to 20000, default 4000). The least relevant rows are cut first and the answer says so."`
+	Budget int    `json:"budget,omitempty" jsonschema:"Estimated token budget for the whole answer (200 to 20000; view review defaults to 4000). The least relevant rows are cut first; next_cursor reads them."`
 
 	pageArg
 }
@@ -74,12 +76,11 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 		return failWith("invalid_argument", "Pass view=review, or omit view.", "view %q is not review", args.View)
 	}
 	review := view == "review"
-	budget := 0
+	budget, err := changeBudget(args.Budget, review)
+	if err != nil {
+		return failEvidence("invalid_argument", "Pass budget from 200 to 20000.", "budget is out of range", err.Error())
+	}
 	if review {
-		var berr error
-		if budget, berr = reviewBudget(args.Budget); berr != nil {
-			return failWith("invalid_argument", "Pass budget from 200 to 20000.", "%v", berr)
-		}
 		if strings.TrimSpace(args.Kind) != "" {
 			return failWith("invalid_argument", "view=review lists every part itself; omit kind.", "kind and view=review were both given")
 		}
@@ -107,8 +108,7 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 			"Pass kind as changed, file, reached or test, or omit it for every list.",
 			"kind %q is not one of changed, file, reached, test", args.Kind)
 	}
-	paged := kind != "" || args.Limit > 0 || args.Offset > 0
-	page, err := s.page(args.pageArg, kind+" row(s)")
+	page, err := s.page(args.pageArg, strings.TrimSpace(kind+" row(s)"))
 	if err != nil {
 		return pageFailure(err)
 	}
@@ -194,15 +194,19 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 		var notes []string
 		items, notes = s.reviewItems(ctx, runID, rep, head)
 		resp.Notes = append(resp.Notes, notes...)
-		// The review budget bounds the rows, through the stated-budget path
-		// (maxBytes, as context's max_tokens does), not the whole answer as
-		// cutToBudget does: a change analysis carries its verdict, notes and
-		// provenance in a header that alone can exceed the 200-token minimum,
-		// and a whole-answer cut would then drop every row, the changed
-		// symbols that lead included. Both count tokens with EstimateTokens'
-		// bytes/4.
-		resp.maxBytes = MaxBytesForTokens(budget)
-		resp.itemCap = len(items)
+		// One answer, not a page of 50: the budget is what bounds it. A caller
+		// that names a limit still gets pages of that size.
+		if args.Limit == 0 {
+			page.Limit = max(len(items), 1)
+		}
+	}
+	if budget > 0 {
+		// The budget bounds the whole answer, header included, and the first
+		// row (the most reached changed symbol) is kept whatever it is.
+		// Bound keeps what the largest budget could carry; the budget itself
+		// is applied once, by respond.
+		resp.maxBytes = MaxBytesForTokens(reviewMaxBudget)
+		resp.limit = answerLimit{tokens: budget, arg: "budget", given: true, floor: true}
 	}
 	if want("changed") {
 		for _, seed := range seeds {
@@ -254,13 +258,9 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 			})
 		}
 	}
-	if review {
-		resp.Items = items
-	} else if paged {
-		paginate(resp, page, items)
-	} else {
-		resp.Items = items
-	}
+	// Always paged, so an answer cut by its budget or the row cap carries the
+	// cursor that reads the rest.
+	paginate(resp, page, items)
 
 	// Judged over the run: a range of commits spans whatever languages it
 	// touched. What could not be determined for individual changed symbols
@@ -297,7 +297,7 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 			"%d changed file(s) are not in the index (deleted, generated, or in a language it does not parse), "+
 				"so nothing is known about what they reach: %s.", n, joinSome(rep.UnindexedFiles, 4)))
 	}
-	for _, u := range rep.Unknown {
+	for _, u := range foldFrontiers(rep.Unknown) {
 		resp.Notes = append(resp.Notes, fmt.Sprintf("NOT VISIBLE (%s): %s", u.Kind, u.Detail))
 	}
 	if rep.CoChangePartial {
@@ -306,7 +306,7 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 				"companion files committed with these changes may be missing.", rep.CoChangeCommitsRead))
 	}
 	if rep.Truncated {
-		resp.markTruncated(rep.TruncatedReason)
+		resp.markTruncated(foldDepthReasons(rep.TruncatedReason))
 	}
 	s.attachCodeowners(resp, rep.ChangedFiles)
 	return s.reply(ctx, req, resp)
@@ -466,4 +466,65 @@ func (w worktreeSource) ChangedSince(ctx context.Context, from, _ string) ([]acq
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out, nil
+}
+
+// depthReasonRE is the truncation reason of a walk its depth limit stopped,
+// with how many walks gave it (impact's truncationSet).
+var depthReasonRE = regexp.MustCompile(`^depth limit (\d+) reached, and (\d+) node\(s\) at the limit were not expanded(?: \(×(\d+)\))?$`)
+
+// foldDepthReasons says once what a range of many symbols says once per count:
+// each changed symbol is walked on its own, so a reason that differs only in
+// how many nodes were left was repeated for every such number, about 1,400
+// bytes on a 170-symbol range.
+func foldDepthReasons(reason string) string {
+	parts := strings.Split(reason, "; ")
+	var kept []string
+	first, limit, walks, most, distinct := -1, "", 0, 0, 0
+	for _, p := range parts {
+		m := depthReasonRE.FindStringSubmatch(p)
+		if m == nil || (limit != "" && m[1] != limit) {
+			kept = append(kept, p)
+			continue
+		}
+		if first < 0 {
+			first, limit = len(kept), m[1]
+			kept = append(kept, p)
+		}
+		n, _ := strconv.Atoi(m[2])
+		times := 1
+		if m[3] != "" {
+			times, _ = strconv.Atoi(m[3])
+		}
+		walks, most, distinct = walks+times, max(most, n), distinct+1
+	}
+	if distinct < 2 {
+		return reason
+	}
+	kept[first] = fmt.Sprintf("depth limit %s reached from %d changed symbols, and up to %d node(s) at the limit were not expanded for one of them",
+		limit, walks, most)
+	return strings.Join(kept, "; ")
+}
+
+// foldFrontiers is foldDepthReasons for the unknowns: one unexpanded_frontier
+// entry for the range, where it held one per count.
+func foldFrontiers(us []impact.Unknown) []impact.Unknown {
+	var out []impact.Unknown
+	at, n := -1, 0
+	var most int64
+	for _, u := range us {
+		if u.Kind == impact.UnknownUnexpandedFrontier {
+			n, most = n+1, max(most, u.Count)
+			if at >= 0 {
+				continue
+			}
+			at = len(out)
+		}
+		out = append(out, u)
+	}
+	if n > 1 {
+		out[at].Count = most
+		out[at].Detail = fmt.Sprintf("The walks from several changed symbols stopped before exhausting the reachable set, "+
+			"leaving up to %d node(s) unexpanded for one of them. Symbols beyond that boundary are affected-status unknown, not unaffected.", most)
+	}
+	return out
 }

@@ -119,13 +119,24 @@ Call this BEFORE EDITING, before exploring the repository by hand (overview orie
 | `hub_degree_limit` | integer | no | Do not expand THROUGH a symbol with more than this many edges. Default 0 (off). Set it (start at 50) when a result is enormous because the walk crossed a logger, util or base class; pruned symbols are still listed and counted, their neighbours not explored. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
 | `max_files` | integer | no | Cap on returned items (default 20). Raise only if the default answer is genuinely too narrow. |
-| `max_tokens` | integer | no | Token budget (characters / 4) to assemble the pack for, 1000 to 64000. Default 1000. A larger budget carries more source and items. The answer's rows are held to max_tokens x 4 bytes. |
+| `max_tokens` | integer | no | Token budget (characters / 4) to assemble the pack for, 1000 to 64000. Default 2000. A larger budget carries more source and items. The whole answer fits it; next_cursor reads on. |
 | `min_confidence` | string | no | Lowest confidence to return: exact, high, medium (default) or low. Pass low to see low ones, or high for proven and strong ones only. |
 | `offset` | integer | no | Rows to skip; the answer names the next offset. |
 | `seeds` | array | no | Up to 10 symbols to start the walk from, whatever the task says: ids, names or qualified names such as 'billing.Process'. A name with several definitions is refused with its candidates: re-send the id or a qualified name. |
 | `view` | string | no | 'bodies' serves each item's source. By default an item gives its file and line range only, which an agent reads when it needs the code. |
 | `within` | string | no | Only items under this directory or file, e.g. 'src/'. |
 | `fields` | array | no | Project only these item fields (e.g. symbol, path, line, why, excerpt), to save tokens. |
+
+The whole answer is held to `max_tokens`: rows, notes, metadata and the size
+line. When it does not fit, what gives way is, in order, the notes that only
+explain the choice of items (why a candidate was left out), the end of long row
+reasons, the end of long notes, the stable block, and then rows from the end of
+the ranking. The first line's marker and the notes that say how far to trust the
+answer are never dropped, and a note says what was left out. The rows cut are
+read with `next_cursor`. A figure under 1000 is raised to 1000 and over 64000
+lowered to it, `0` means the default, and the answer says so. The first row is always
+sent: when it, the summary and the trust notes alone are more than the budget,
+the answer says how many tokens that minimum takes.
 
 The answer also carries a stable block (`stable_context`, and a
 `stable_context: prefix_sha256=...` line in the text): the files not to open in
@@ -503,12 +514,12 @@ Find out what a range of commits puts at risk: the symbols the change touched, e
 
 Through the single `graphlume` tool, `action=changes` with `view=review` is the review view, as on this tool: `name` may be left out and `budget` is the budget. `kind` stays the list filter; `kind=review` is refused.
 
-The review budget bounds the rows (budget × 4 bytes) with the header on top, as `context`'s `max_tokens` does, not the whole answer as `budget` on search, callers, callees, impact and context does: a change analysis carries a header that alone can exceed the 200-token minimum, and a whole-answer cut would drop the changed symbols too. A caller is flagged BROKEN CALLER only on an exact or high edge, when its callee's declaration line changed or its file was deleted (a renamed file alone flags nothing); a medium or low caller in the same position is listed with `verify`.
+`budget` bounds the whole answer in either view, the header included, the way `context`'s `max_tokens` does. 200 to 20000 is accepted and anything else refused. The review view takes 4000 when none is given; the plain list then has no budget and returns a page of 50. A header of trust notes can be more than a small budget: the first row is sent anyway, and the answer says how many tokens that minimum takes. The rows cut, by the budget or the page, are read with `next_cursor` in both views. A caller is flagged BROKEN CALLER only on an exact or high edge, when its callee's declaration line changed or its file was deleted (a renamed file alone flags nothing); a medium or low caller in the same position is listed with `verify`.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `base` | string | no | The revision the change starts from: a branch, tag or commit, e.g. 'main' or 'origin/main'. Required, except with view review (default: the merge-base with the default branch). |
-| `budget` | integer | no | With view review, the estimated token budget for the answer (200 to 20000, default 4000). The least relevant rows are cut first and the answer says so. |
+| `budget` | integer | no | Estimated token budget for the whole answer (200 to 20000; view review defaults to 4000). The least relevant rows are cut first; next_cursor reads them. |
 | `count_only` | boolean | no | Return the row count only. Cheap: size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `head` | string | no | The revision the change ends at. Default 'HEAD'. WORKTREE: also what is edited and not yet committed. STAGED: also what is staged. |
@@ -1671,7 +1682,7 @@ Every tool that takes a symbol accepts it as `name` or as `symbol`; when both ar
 
 `anchor_gone` is a recoverable condition, so it comes back as an ordinary answer with no rows and the way out in its notes, not as `isError`. `invalid_cursor` is a malformed argument and is a tool error (`isError` with the code in the text), as every malformed argument is, not a JSON-RPC error. 
 
-An answer is also limited in size, so a page can hold fewer rows than `limit`. The limit is 24 KB of rendered text, except on `context`: its rows are held to `max_tokens` × 4 bytes (32,000 at the default 8,000 tokens), with GraphLume's own notes and metadata on top. A row is never cut to fit; the last ones are left for the next page. `page.returned` and `page.next_offset` say how many it holds. `search`, `deadcode`, `hotspots` and `owners` take `limit` with their own defaults and no `offset`; `structure` and `busfactor` page with an `offset` of their own and carry no cursor.
+An answer is also limited in size, so a page can hold fewer rows than `limit`. The limit is 24 KB of rendered text, except where the call carries a token budget: `context`'s `max_tokens` (2000 when none is given), `changes`' `budget`, and `budget` on the `graphlume` tool's `search`, `callers`, `callees`, `impact` and `context`. Those hold the whole rendered answer to the budget × 4 bytes. The last rows are left for the next page; only the source of a first row that would not fit by itself is shortened. A page that could hold no row at all carries no cursor and names the budget to repeat the call with. A cursor may be followed with another `budget`. `page.returned` and `page.next_offset` say how many it holds. `search`, `deadcode`, `hotspots` and `owners` take `limit` with their own defaults and no `offset`; `structure` and `busfactor` page with an `offset` of their own and carry no cursor.
 
 ## What an answer will not state as fact
 

@@ -269,6 +269,16 @@ type Response struct {
 	// server's default (see byteBudget). Zero means no override.
 	maxBytes int
 
+	// limit is the token budget the whole rendered answer is held to, for a
+	// tool that takes one (context's max_tokens, changes' budget); respond
+	// applies it after the bounds above. Zero for every other tool.
+	limit answerLimit
+
+	// detailNotes are the notes added by addDetail, and clipWhy lets a tight
+	// budget shorten row reasons; see fitBudget.
+	detailNotes map[string]bool
+	clipWhy     bool
+
 	// groupSites is set by a tool whose rows are sites in files (callers,
 	// references): the text names a file once for the rows in it and writes
 	// one row for a caller's several lines (see writeSiteRows). The items, the
@@ -582,8 +592,14 @@ func (r *Response) syncPage() {
 	}
 	if end < total {
 		p.NextOffset = end
+		if p.Returned == 0 && !p.TotalWithheld {
+			// No row fit. The same call at the same place would answer the
+			// same, so there is no cursor to follow: the sentence says what
+			// to change.
+			p.NextOffset = 0
+		}
 		kept = append([]string{pageSentence(p)}, kept...)
-		if p.mint != nil {
+		if p.mint != nil && p.NextOffset > 0 {
 			var anchor uint64
 			if p.Returned > 0 {
 				anchor = itemKey(r.Items[p.Returned-1])
@@ -592,7 +608,7 @@ func (r *Response) syncPage() {
 		}
 	}
 	r.TruncatedReason = strings.Join(kept, "; ")
-	r.Truncated = p.held || p.NextOffset > 0
+	r.Truncated = p.held || end < total
 }
 
 // nextCursorUse follows the cursor on its line, so a model reading the text
@@ -615,7 +631,7 @@ func pageSentence(p *Page) string {
 		if p.Offset < p.Total {
 			// The rows exist; what was said around them took the room.
 			return fmt.Sprintf("%s0 of %d %s fit in this answer from offset %d: its notes took the size limit. "+
-				"Pass a smaller limit, or narrow the question", pageReasonPrefix, p.Total, noun, p.Offset)
+				"Pass a smaller limit or a larger budget, or narrow the question", pageReasonPrefix, p.Total, noun, p.Offset)
 		}
 		return fmt.Sprintf("%s0 of %d %s (offset %d). Pass a smaller offset",
 			pageReasonPrefix, p.Total, noun, p.Offset)
@@ -831,11 +847,10 @@ type Limits struct {
 	// first establish that the host's inline cap has itself risen.
 	//
 	// IT IS THE LIMIT OF THE TOOLS THAT TAKE NO BUDGET. context takes
-	// max_tokens and its rows are held to that budget instead, at
-	// MaxBytesForTokens, with GraphLume's own reporting on top (byteBudget):
-	// its answer is assembled for a size, and the size it was assembled for is
-	// the one it is held to. Its default budget of 8,000 tokens gives its rows
-	// 32,000 bytes, above this limit by design. prompt's max_tokens already
+	// max_tokens and changes takes budget, and their answers are held to that
+	// instead: the rows first, at MaxBytesForTokens (byteBudget), then the
+	// whole rendered answer (fitBudget). A large budget goes above this limit
+	// by design. prompt's max_tokens already
 	// bounds its grounded block at the same × 4, and that block is the
 	// answer's summary, which no bound cuts: holding the whole answer to it
 	// would cut every candidate row and open the rewritten prompt with
@@ -1024,7 +1039,7 @@ func (r *Response) Bound(l Limits) {
 	// A note must not cost the answer every row. When the notes alone fill
 	// the limit, the long ones are shortened first: the rows are the answer.
 	if len(r.Items) > 0 && r.frameLen() >= r.byteBudget(l) {
-		r.shortenNotes(maxNoteBytesUnderPressure)
+		r.shortenNotes(maxNoteBytesUnderPressure, shortenedNoteSuffix)
 	}
 
 	// The byte bound drops from the same tail, so it feeds the same summary —
@@ -1042,10 +1057,12 @@ func (r *Response) Bound(l Limits) {
 	}
 }
 
-// byteBudget is the size the rendered answer is held to.
+// byteBudget is the size Bound holds the rendered answer to.
 //
-// A budget the caller stated (maxBytes, max_tokens × 4) is a budget for the
-// ROWS: GraphLume's own reporting around them (the metadata, the notes, the
+// A budget the caller stated (maxBytes, max_tokens × 4) is, HERE, a budget for
+// the ROWS; fitBudget then brings the whole answer inside it, giving up the
+// notes that only explain before it gives up a row. In this first pass
+// GraphLume's own reporting around the rows (the metadata, the notes, the
 // verdict) is charged on top, the way a context pack's token budget counts its
 // content and not its notes (internal/context/pack.go, ContentTokens). Charged
 // against the budget instead, that reporting starves the rows exactly when the
@@ -1066,11 +1083,18 @@ const maxNoteBytesUnderPressure = 600
 
 const shortenedNoteSuffix = " (shortened to leave room for the rows)"
 
+// shortenedForBudgetSuffix is the same for a budget the caller can raise.
+const shortenedForBudgetSuffix = " (shortened)"
+
 // shortenNotes clips every note longer than max, saying that it did.
-func (r *Response) shortenNotes(max int) {
+func (r *Response) shortenNotes(max int, suffix string) {
+	r.Notes = slices.Clone(r.Notes)
 	for i, n := range r.Notes {
 		if len(n) > max {
-			r.Notes[i] = clip(n, max-len(shortenedNoteSuffix)) + shortenedNoteSuffix
+			r.Notes[i] = clip(n, max-len(suffix)) + suffix
+			if r.detailNotes[n] {
+				r.detailNotes[r.Notes[i]] = true
+			}
 		}
 	}
 }

@@ -875,7 +875,7 @@ func (b *builder) choose(ctx context.Context) ([]Item, []Exclusion, []string) {
 		// were listed sat above a list of 12. A sample is useful; a sample
 		// described as the whole set is a false statement about the answer.
 		notes = append(notes, fmt.Sprintf(
-			"%s scored below the marginal-value cut-off and were left out. The excluded "+
+			"%s "+MarginalNoteText+" and were left out. The excluded "+
 				"list below is a sample of at most %d of them, not the full set.",
 			plural(thin, "further candidate"), b.tuning.MaxExclusions))
 	}
@@ -1087,7 +1087,7 @@ func (b *builder) allocationNote(items []Item, chosen []*candidate, envelope int
 		return nil
 	}
 	return []string{fmt.Sprintf(
-		"Source was allocated by relevance, not evenly: %s of %s carry an excerpt inside a "+
+		AllocationNotePrefix+", not evenly: %s of %s carry an excerpt inside a "+
 			"~%d-character source budget, and %s named without it. An item marked \"%% of the "+
 			"strongest item's relevance\" fell below the cliff (%.0f%% of the strongest), where its "+
 			"bytes would cost more than they teach; one marked \"past this pack's source budget\" "+

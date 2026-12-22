@@ -50,8 +50,8 @@ type cursorPos struct {
 	// carried no row to name, in which case the position alone is followed.
 	Anchor uint64
 
-	// Question is a hash of the tool and every argument but cursor, offset
-	// and fresh, so a cursor continues the question it was issued for and no
+	// Question is a hash of the tool and every argument but cursor, offset,
+	// fresh and budget, so a cursor continues the question it was issued for and no
 	// other.
 	Question uint64
 }
@@ -192,6 +192,9 @@ func questionHash(req *sdk.CallToolRequest) uint64 {
 			delete(args, "cursor")
 			delete(args, "offset")
 			delete(args, "fresh")
+			// budget cuts rows from the page and chooses none of them, so a
+			// caller may read on with a larger one.
+			delete(args, "budget")
 			canon, _ := json.Marshal(args)
 			h.Write(canon)
 		} else {

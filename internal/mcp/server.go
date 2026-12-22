@@ -1340,15 +1340,16 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 
 	// After grading and before the dedup ledger: the caller's own budget cuts
 	// rows from the tail, and only what is kept may count as sent.
-	if r.cutToBudget(budgetFrom(ctx)) {
+	limit := r.limit
+	if n := budgetFrom(ctx); n > 0 && (!limit.given || n < limit.tokens) {
+		limit.tokens, limit.arg, limit.given = n, "budget", true
+	}
+	r.fitBudget(limit, func(r *Response) {
 		r.gradeSelf()
 		r.reconcileEpistemic()
 		r.attachWeakConfidenceNote()
-		lead := r.lead()
-		if !strings.HasPrefix(r.Summary, lead) {
-			r.Summary = lead + base
-		}
-	}
+		r.Summary = r.lead() + base
+	})
 
 	if dedup {
 		noteReplaced(ctx, replacedPointer, int64(s.dedup(req, r, fresh)))
