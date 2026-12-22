@@ -5803,6 +5803,11 @@ words side by side and never reach the full-text parser as syntax. `AND`, `OR`
 and `NOT` between two terms, a trailing `*` and a quoted phrase keep their
 meaning. `--json` keys are `file_id`, `path` and `score`.
 
+Words that must all match may be anywhere in a file, and `NOT` leaves a file
+out when the word is anywhere in it, whatever the file's size. A file over
+1 MiB is indexed in pieces cut at line ends, so a quoted phrase that runs
+across such a cut is the one thing a search of it can miss.
+
 `--expand` is the MCP `search` tool's `expand`: the files the names find are
 fused with the query's by reciprocal rank at 0.6 of its weight, a file only
 they find is listed when it matches two of them and tagged

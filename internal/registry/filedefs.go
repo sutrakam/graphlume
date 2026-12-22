@@ -137,30 +137,9 @@ func (r *Registry) FilesHoldingWords(ctx context.Context, runID int64, sets [][]
 // matches it, a phrase when it has a space; one with no letter or digit is
 // held by no file. Nil when the run has no such file, which is the usual case.
 func (r *Registry) chunkedFilesHolding(ctx context.Context, runID int64, sets [][]string) (map[int64]struct{}, error) {
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT m.file_id
-		  FROM files_fts_map m
-		  JOIN files f ON f.id = m.file_id
-		 WHERE f.index_run_id = ?
-		 GROUP BY m.file_id
-		HAVING count(*) > 1`, runID)
-	if err != nil {
+	chunked, err := r.chunkedFiles(ctx, runID)
+	if err != nil || len(chunked) == 0 {
 		return nil, err
-	}
-	var chunked []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		chunked = append(chunked, id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if len(chunked) == 0 {
-		return nil, nil
 	}
 	idsJSON, err := json.Marshal(chunked)
 	if err != nil {

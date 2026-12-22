@@ -82,10 +82,14 @@ func searchableText(s string) string {
 // (CLI end-to-end IN-D3). A longer text is written as several rows, each
 // mapped to the file in files_fts_map, which bounds the peak per row.
 //
-// Every file of at most this size keeps one row, as before. In a longer one,
-// a query whose words must all match (AND, NEAR) matches only when they fall
-// in one piece; readers that conclude absence from the index evaluate such a
-// file as a whole (chunkedFilesHolding).
+// Every file of at most this size keeps one row, as before. The engine matches
+// a query one row at a time; for a longer file, a search whose words must all
+// match, or one of which must not (AND, NOT), is evaluated on the whole file
+// (matchChunked, chunkedFilesHolding). What still has to fall in one piece is
+// what is about distance: the words of one quoted phrase, and NEAR, which no
+// search a caller types can contain (mcp.FTSQuery quotes it as a word) and no
+// reader uses. Such a match is missed only where it straddles a cut, which
+// ftsChunks puts at a line end where there is one.
 const FTSChunkBytes = 1 << 20
 
 // ftsChunks splits text into the pieces files_fts stores, each at most
