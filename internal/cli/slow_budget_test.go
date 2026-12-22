@@ -87,7 +87,9 @@ func TestNoDefaultCLITestExceedsBudget(t *testing.T) {
 // real command). Each must stay behind
 // skipUnlessSlow, so the default run stays under the budget.
 var slowEndToEndTests = map[string]string{
-	"TestProvisionPolicyMatrix":                           "policy_matrix_test.go",
+	"TestProvisionPolicyMatrixAuto":                       "policy_matrix_test.go",
+	"TestProvisionPolicyMatrixNever":                      "policy_matrix_test.go",
+	"TestProvisionPolicyMatrixPrompt":                     "policy_matrix_test.go",
 	"TestIndexPullRefusesStoredPathsOutsideTheRepository": "pull_contain_test.go",
 	"TestHistoryWalkOnTheDemoWorkspace":                   "history_walk_test.go",
 	"TestDiscoveryToolsOnTheDemoWorkspace":                "discovery_fixture_test.go",

@@ -406,6 +406,9 @@ var matrixFlags = func() (out [][3]bool) {
 	return out
 }()
 
+// matrixPolicies are the provisioning policies; each has its own test below.
+var matrixPolicies = []string{"never", "prompt", "auto"}
+
 // matrixCases is every policy, command and environment. With full, each
 // meets all eight combinations of --json, --yes and a terminal; otherwise
 // each meets two, chosen so that every policy and command still meets all
@@ -414,7 +417,7 @@ var matrixFlags = func() (out [][3]bool) {
 // that does not take it.
 func matrixCases(bundle string, full bool) []matrixCase {
 	var out []matrixCase
-	policies := []string{"never", "prompt", "auto"}
+	policies := matrixPolicies
 	modes := []string{"fast", "auto", "exact"}
 	envs := []matrixEnv{envOnline, envOffline, envRestricted, envReadOnly, envNoNode, envOldNode}
 	i := 0
@@ -442,8 +445,29 @@ func matrixCases(bundle string, full bool) []matrixCase {
 	return out
 }
 
-func TestProvisionPolicyMatrix(t *testing.T) {
+// The matrix is one test per policy, so CI's shards can share it: as a single
+// test its 396 cases took 11 minutes alone under the race detector, and over
+// 17 beside other shards, most of a shard's 25-minute bound. The names are
+// adjacent, so the round-robin split puts them in different shards.
+
+func TestProvisionPolicyMatrixAuto(t *testing.T) {
 	skipUnlessSlow(t)
+	runPolicyMatrix(t, "auto")
+}
+
+func TestProvisionPolicyMatrixNever(t *testing.T) {
+	skipUnlessSlow(t)
+	runPolicyMatrix(t, "never")
+}
+
+func TestProvisionPolicyMatrixPrompt(t *testing.T) {
+	skipUnlessSlow(t)
+	runPolicyMatrix(t, "prompt")
+}
+
+// runPolicyMatrix runs the matrix cases of one policy.
+func runPolicyMatrix(t *testing.T, policy string) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("shell stand-ins and directory modes")
 	}
@@ -459,8 +483,12 @@ func TestProvisionPolicyMatrix(t *testing.T) {
 	// whose name contains it.
 	cases := matrixCases(bundle, os.Getenv("GRAPHLUME_MATRIX_FULL") == "1")
 	filter := os.Getenv("GRAPHLUME_MATRIX_FILTER")
-	ran := 0
+	ran, total := 0, 0
 	for _, c := range cases {
+		if c.policy != policy {
+			continue
+		}
+		total++
 		if filter != "" && !strings.Contains(c.String(), filter) {
 			continue
 		}
@@ -470,5 +498,8 @@ func TestProvisionPolicyMatrix(t *testing.T) {
 			checkMatrixCase(t, c, r)
 		})
 	}
-	t.Logf("%d of %d cases run", ran, len(cases))
+	if total == 0 {
+		t.Fatalf("no matrix case has the policy %q", policy)
+	}
+	t.Logf("%d of %d cases run", ran, total)
 }

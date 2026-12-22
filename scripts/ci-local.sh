@@ -154,21 +154,21 @@ done
 current="coverage by package, held to tests/coverage/ci-floors.txt"; step "$current"
 GRAPHLUME_CI_COVER_PROFILE="$tmp/coverage.out" go test -count=1 -run TestCoverageHoldsTheCIFloors ./tests/coverage/
 
-# CI splits internal/cli across eight runners (ci.yml test-cli), each with a
+# CI splits internal/cli across twelve runners (ci.yml test-cli), each with a
 # 25-minute bound. The same split and bound here, three at a time with a CI
 # runner's four CPUs each, so a shard that would time out there does so here.
-for wave in "1 2 3" "4 5 6" "7 8"; do
-  current="internal/cli tests, shards $wave of 8 (race detector)"; step "$current"
+for wave in "1 2 3" "4 5 6" "7 8 9" "10 11 12"; do
+  current="internal/cli tests, shards $wave of 12 (race detector)"; step "$current"
   pids=""
   for shard in $wave; do
-    tests=$(go test -tags slow -race -list . ./internal/cli/ | grep -E '^(Test|Example|Fuzz)' | awk -v n=8 -v s="$shard" 'NR % n == s % n')
+    tests=$(go test -tags slow -race -list . ./internal/cli/ | grep -E '^(Test|Example|Fuzz)' | awk -v n=12 -v s="$shard" 'NR % n == s % n')
     [ -n "$tests" ]
     GOMAXPROCS=4 go test -tags slow -race -timeout 25m -run "^($(echo "$tests" | paste -sd '|' -))\$" ./internal/cli/ >"$tmp/cli-$shard.log" 2>&1 &
     pids="$pids $!"
   done
   failed=0
   for pid in $pids; do wait "$pid" || failed=1; done
-  for shard in $wave; do echo "-- shard $shard of 8"; cat "$tmp/cli-$shard.log"; done
+  for shard in $wave; do echo "-- shard $shard of 12"; cat "$tmp/cli-$shard.log"; done
   [ "$failed" -eq 0 ] || exit 1
 done
 
