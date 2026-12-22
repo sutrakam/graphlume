@@ -1,15 +1,15 @@
-c1c335de047ac8af131f82ebabd17bde94d463d7416d74b6367ee22e0abe5832
+3eae83ff8657005278f611d9fe6fcd4635e1f23300f2711bf03d57c16b40d101
 shared 15
 apex 2
 astro 3
 bash 2
-c 6
+c 7
 c_sharp 8
 caddy 1
 clojure 1
-cpp 7
+cpp 8
 crystal 2
-cuda 2
+cuda 3
 d 2
 dart 4
 disassembly 1
@@ -23,7 +23,7 @@ go 10
 gomod 1
 graphql 1
 haskell 5
-hlsl 2
+hlsl 3
 java 5
 javascript 10
 jq 1
@@ -34,7 +34,7 @@ lua 3
 markdown 1
 matlab 1
 nim 1
-objc 9
+objc 10
 ocaml 1
 perl 2
 php 4

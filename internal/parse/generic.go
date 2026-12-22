@@ -1092,6 +1092,7 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 				continue
 			}
 			sym := p.toSymbol(tag)
+			sym.Range = directiveRange(sym.Range, tag.Range, src)
 			if hasSignature(sym.Kind) {
 				sym.Signature = declarationSignature(src, int(tag.NameRange.StartByte))
 				if p.entry.Name == "objc" && sym.Kind == model.KindMethod {
@@ -2576,6 +2577,26 @@ func toRange(r ts.Range) model.Range {
 		Start: model.Position{Line: int(r.StartPoint.Row) + 1, Col: int(r.StartPoint.Column)},
 		End:   model.Position{Line: int(r.EndPoint.Row) + 1, Col: int(r.EndPoint.Column)},
 	}
+}
+
+// directiveRange ends a preprocessor definition's range on its own last line.
+// The grammar puts a directive's closing newline inside its node, so a
+// `#define` ended at column 0 of the next line and covered that line: a
+// directive or a call there was attributed to the macro. Any other range is
+// returned as it is.
+func directiveRange(r model.Range, node ts.Range, src []byte) model.Range {
+	start, end := int(node.StartByte), int(node.EndByte)
+	if start >= end || end > len(src) || src[start] != '#' || src[end-1] != '\n' ||
+		r.End.Col != 0 || r.End.Line <= r.Start.Line {
+		return r
+	}
+	text := bytes.TrimSuffix(src[start:end-1], []byte("\r"))
+	r.End.Line--
+	r.End.Col = len(text) - (bytes.LastIndexByte(text, '\n') + 1)
+	if r.End.Line == r.Start.Line {
+		r.End.Col += r.Start.Col
+	}
+	return r
 }
 
 // dedupeSymbols removes duplicates produced by overlapping inferred and
