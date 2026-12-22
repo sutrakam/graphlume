@@ -2,6 +2,7 @@ package mcp
 
 import (
 	stdctx "context"
+	"encoding/json"
 	"fmt"
 	"hash/fnv"
 	"regexp"
@@ -30,8 +31,9 @@ type taskContextArgs struct {
 
 	// MaxTokens is the budget the pack is assembled for. Without it every pack
 	// was built for the default 8,000 whatever the caller planned to spend, so
-	// a larger budget changed nothing and a smaller one was overrun.
-	MaxTokens int `json:"max_tokens,omitempty" jsonschema:"Token budget (characters / 4) to assemble the pack for, 1000 to 64000. Default 1000. A larger budget carries more source and items. The answer's rows are held to max_tokens x 4 bytes."`
+	// a larger budget changed nothing and a smaller one was overrun. The
+	// answer is held to it too, notes and metadata included (fitBudget).
+	MaxTokens int `json:"max_tokens,omitempty" jsonschema:"Token budget (characters / 4) to assemble the pack for, 1000 to 64000. Default 2000. A larger budget carries more source and items. The whole answer fits it; next_cursor reads on."`
 
 	pageArg
 
@@ -152,6 +154,9 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	}
 	var sizeNote string
 	req.Budget, sizeNote = contextBudget(args, s.limits.MaxItems)
+	if args.MaxTokens == 0 && argGiven(call, "max_tokens") {
+		sizeNote = fmt.Sprintf("max_tokens 0 means the default, so the pack was sized for %d.", contextDefaultTokens)
+	}
 	// Not clamped, unlike MaxFiles: this value can only make the walk SMALLER,
 	// so a pathological figure costs nothing to honour. Budget.withDefaults
 	// leaves an unset value at zero, which is "no pruning".
@@ -235,14 +240,17 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	resp := &Response{
 		IndexRevision: runID,
 		IndexStatus:   status,
-		Summary: fmt.Sprintf("%d item(s) for %q (~%d tokens).",
+		Summary: fmt.Sprintf("%d item(s) for %q (whole pack ~%d tokens).",
 			len(pack.Items), pack.Task, pack.TokenEstimate),
 		// The summary above quotes a bytes/4 token estimate, not a measured
 		// count — see internal/mcp/basis.go.
 		Basis: BasisTokenCount,
 		// The answer is held to the budget the pack was assembled for, the
-		// caller's or the default, not to the limit of tools that take none.
+		// caller's or the default, not to the limit of tools that take none:
+		// its rows first (maxBytes), then the whole of it (limit).
 		maxBytes: MaxBytesForTokens(packTokens(req.Budget)),
+		limit:    answerLimit{tokens: packTokens(req.Budget), arg: "max_tokens", given: args.MaxTokens > 0, floor: true},
+		clipWhy:  true,
 	}
 
 	// The interpretation goes first. Almost every bad pack comes from a
@@ -259,7 +267,7 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 		resp.Notes = append(resp.Notes, note)
 	}
 	if ranged > 0 {
-		resp.Notes = append(resp.Notes, fmt.Sprintf(
+		resp.addDetail(fmt.Sprintf(
 			"%d item(s) give their line range, not their source; read those lines, or pass view=signatures or view=bodies.", ranged))
 	}
 	if outside > 0 {
@@ -310,14 +318,16 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	// What runs before the pack's routes, each right after its route or the
 	// handler of one.
 	items = s.withGuardItems(ctx, runID, items, minConf)
+	// Signatures of the dependency calls the cited code makes, after the
+	// pack's own items. They are rows of the list like the others, so the
+	// page's total counts them and a cut leaves them for the next page:
+	// appended after paging, they were returned beyond the total and lost
+	// whenever a page was full (E2E D11).
+	resp.Items = items
+	s.attachDependencySignatures(ctx, runID, pack.Items, resp)
 	// Always paged, so an answer its budget or the row cap cut short says
 	// where the rest starts and carries the cursor that reads on.
-	paginate(resp, page, items)
-	// Signatures of the dependency calls the cited code makes, once per
-	// pack: on its first page, after the pack's own items.
-	if args.Offset == 0 {
-		s.attachDependencySignatures(ctx, runID, pack.Items, resp)
-	}
+	paginate(resp, page, resp.Items)
 
 	// The files not to open in full, repository-wide by path and size and
 	// for this pack's own files by their header too, and the change
@@ -342,8 +352,14 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	// Exclusions are a trust feature, not noise. An agent that can see WHY a
 	// plausible-looking file was left out can judge whether the omission was
 	// right, instead of assuming the tool simply missed it.
-	resp.Notes = append(resp.Notes, exclusionNotes(pack.Excluded)...)
-	resp.Notes = append(resp.Notes, pack.Notes...)
+	resp.addDetail(exclusionNotes(pack.Excluded)...)
+	for _, n := range pack.Notes {
+		if explainsSelection(n) {
+			resp.addDetail(n)
+		} else {
+			resp.Notes = append(resp.Notes, n)
+		}
+	}
 	applySiblingAdvisory(resp, siblings(), focus)
 
 	// Exact only when every call of the names the pack cites was attributed.
@@ -407,6 +423,27 @@ func firstNonEmptyLine(s string) string {
 	return ""
 }
 
+// explainsSelection reports whether a pack note only explains how candidates
+// were scored or how source was shared out. Every other note of a pack says
+// something is missing from it, which a reader has to know at any budget.
+func explainsSelection(note string) bool {
+	return strings.HasPrefix(note, devctx.AllocationNotePrefix) || strings.Contains(note, devctx.MarginalNoteText)
+}
+
+// argGiven reports whether the call names arg at its top level: a zero in the
+// decoded arguments does not say whether the caller wrote it.
+func argGiven(call *sdk.CallToolRequest, arg string) bool {
+	if call == nil || call.Params == nil {
+		return false
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(call.Params.Arguments, &raw); err != nil {
+		return false
+	}
+	_, ok := raw[arg]
+	return ok
+}
+
 // packTokens is the token budget a pack is assembled for: the caller's, or
 // the default when the caller named none.
 func packTokens(b devctx.Budget) int {
@@ -445,11 +482,12 @@ func contextBudget(args taskContextArgs, maxItems int) (devctx.Budget, string) {
 }
 
 // contextDefaultTokens is the budget context is assembled for when the
-// caller gives no max_tokens. Chosen from the sweep in contextsweep_test.go:
-// the smallest budget whose recall is within two points of the best. Over
-// fixtures/bench, recall was flat from 1000 to 8000 tokens at every floor and
-// view, so the smallest the range allows.
-const contextDefaultTokens = 1000
+// caller gives no max_tokens. Chosen from the sweep in contextsweep_test.go,
+// which counts what the first page names, at the default floor and view: 31.6%
+// at 1000 tokens, 63.2% from 2000 to 4000 and 68.4% (one name more of 19) from
+// 6000, at twice the size. It was 1000 while a budget covered the rows alone:
+// that answer took about 1,720 tokens in all and found the same 63.2%.
+const contextDefaultTokens = 2000
 
 // clampContextTokens is a caller's token figure within the range a pack is
 // assembled for.

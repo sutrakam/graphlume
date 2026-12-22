@@ -30,11 +30,15 @@ const (
 	reviewMaxLineRunes = 160
 )
 
-// reviewBudget validates the token budget of the review view.
-func reviewBudget(n int) (int, error) {
+// changeBudget validates the token budget of changes. Without one the review
+// view takes its default and the plain list has none (zero): it is bounded by
+// its page and the server's size limit.
+func changeBudget(n int, review bool) (int, error) {
 	switch {
-	case n == 0:
+	case n == 0 && review:
 		return reviewDefaultBudget, nil
+	case n == 0:
+		return 0, nil
 	case n < reviewMinBudget || n > reviewMaxBudget:
 		return 0, fmt.Errorf("budget %d is out of range; pass %d to %d", n, reviewMinBudget, reviewMaxBudget)
 	}

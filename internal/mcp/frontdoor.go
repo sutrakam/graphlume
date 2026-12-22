@@ -37,7 +37,7 @@ type frontdoorArgs struct {
 	Limit          int      `json:"limit,omitempty" jsonschema:"Maximum items to return."`
 	Offset         int      `json:"offset,omitempty" jsonschema:"Pagination offset."`
 	Cursor         string   `json:"cursor,omitempty" jsonschema:"next_cursor from the previous answer, in place of offset."`
-	MaxTokens      int      `json:"max_tokens,omitempty" jsonschema:"'context': tokens to gather (1000-64000, 1000)."`
+	MaxTokens      int      `json:"max_tokens,omitempty" jsonschema:"'context': tokens to gather (1000-64000, 2000)."`
 	HubDegreeLimit int      `json:"hub_degree_limit,omitempty" jsonschema:"Graph walks do not expand through symbols with more edges than this (0 = off)."`
 	DryRun         bool     `json:"dry_run,omitempty" jsonschema:"Preview without writing."`
 	Via            string   `json:"via,omitempty" jsonschema:"Symbol 'paths' must pass."`
@@ -56,7 +56,7 @@ type frontdoorArgs struct {
 
 	At string `json:"at,omitempty" jsonschema:"Lookups and graph walks: answer at this commit or tag."`
 
-	Budget int `json:"budget,omitempty" jsonschema:"Most tokens the answer may use: search, callers, callees, impact, context, pack, handoff, changes view=review."`
+	Budget int `json:"budget,omitempty" jsonschema:"Most tokens the answer may use: search, callers, callees, impact, context, pack, handoff, changes."`
 
 	View string `json:"view,omitempty" jsonschema:"'changes': review; context, pack: signatures (or outline) or bodies."`
 
@@ -376,8 +376,8 @@ func (s *Server) frontdoorDispatch(ctx context.Context, req *sdk.CallToolRequest
 		// name is the base revision and query the head, the way handoff takes
 		// its base in name.
 		// view=review is the review view, as on the changes tool: name may
-		// then be omitted (the merge-base with the default branch) and budget
-		// bounds it. kind stays the list filter it is on the changes tool.
+		// then be omitted (the merge-base with the default branch). budget
+		// bounds either view. kind stays the list filter it is on the changes tool.
 		view := strings.ToLower(strings.TrimSpace(args.View))
 		if strings.EqualFold(strings.TrimSpace(args.Kind), "review") {
 			return frontdoorNeeds(action, "kind=review is not a list of changes; the review view is view=review",

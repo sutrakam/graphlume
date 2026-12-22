@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -14,10 +15,11 @@ import (
 // Every answer ends with an estimate of its own size, and the reading actions
 // that return ranked rows (search, callers, callees, impact, context) take
 // budget=<tokens>. The rows are cut from the tail of the ranking the action
-// already produced, one whole row at a time, never inside one. The header (the
-// summary, the notes, the provenance) is never cut: it is what tells the
-// reader how far to trust what is left, and the cut itself is reported there
-// as INCOMPLETE with the number of rows left out.
+// already produced, one whole row at a time. The header (the summary, the trust
+// notes, the provenance) is never cut: it is what tells the reader how far to
+// trust what is left, and the cut itself is reported there as INCOMPLETE with
+// the number of rows left out. context's max_tokens and changes' budget bound
+// the whole answer the same way (Response.limit). See fitBudget.
 
 // budgetActions are the front-door actions whose budget is applied by
 // cutting rows from the finished answer (cutToBudget).
@@ -27,22 +29,15 @@ var budgetActions = map[string]bool{
 }
 
 // budget is the one front-door name for "most tokens this answer may use".
-// Three actions bound their answer as they build it rather than by cutting
-// rows from it, and read the same budget: pack and handoff fill it, and the
-// review view of changes passes it on to the changes tool, whose argument
-// has the same name. Any other action refuses a budget instead of ignoring
+// Three actions read the same budget without going through budgetActions: pack
+// and handoff fill it as they build their answer, and changes passes it on to
+// the changes tool, whose argument has the same name. Any other action refuses a budget instead of ignoring
 // it, so a caller never believes an answer was bounded when it was not.
 var assemblyBudgetActions = map[string]bool{"pack": true, "handoff": true}
 
 // readsBudget reports whether the front-door action reads budget.
-func readsBudget(action string, args frontdoorArgs) bool {
-	switch {
-	case budgetActions[action], assemblyBudgetActions[action]:
-		return true
-	case action == "changes":
-		return strings.EqualFold(strings.TrimSpace(args.View), "review")
-	}
-	return false
+func readsBudget(action string) bool {
+	return budgetActions[action] || assemblyBudgetActions[action] || action == "changes"
 }
 
 // answerBudget is the budget pack and handoff fill: budget, or max_tokens,
@@ -90,64 +85,221 @@ func tokenEstimateLine(bodyBytes int) string {
 	return fmt.Sprintf("~%d tokens (estimate)\n", n)
 }
 
-// cutToBudget drops rows from the tail until the rendered answer fits tokens.
-// Rows keep the order the action ranked them in; a row is kept whole or not at
-// all. With nothing left that fits, the header still stands.
+// answerLimit is a token budget an answer is held to, and the argument a caller
+// changes to move it.
+type answerLimit struct {
+	tokens int
+	arg    string // "budget" or "max_tokens"
+
+	// given is set when the caller named the figure, clear for a default.
+	given bool
+
+	// floor keeps the first row whatever the budget: a page with no row gives
+	// its cursor nothing to move past, so following it would never end. An
+	// answer its header and first row put over the budget says so.
+	floor bool
+}
+
+// cutToBudget is fitBudget for a budget given as budget=<tokens>, with nothing
+// to recompute between cuts. It reports whether rows were cut.
 func (r *Response) cutToBudget(tokens int) bool {
-	if tokens <= 0 || len(r.Items) == 0 {
-		return false
+	before := len(r.Items)
+	r.fitBudget(answerLimit{tokens: tokens, arg: "budget"}, nil)
+	return len(r.Items) < before
+}
+
+// Bounds fitBudget squeezes the text around the rows to, in the order it
+// uses them. rowShare is the part of a budget the rows are owed: notes are
+// shortened until what is not a row takes no more than the rest.
+const (
+	squeezedNoteBytes  = 240
+	squeezedWhyBytes   = 110
+	minRowExcerptBytes = 160
+	rowShare           = 2
+)
+
+// fitBudget brings the rendered answer, framing included, inside l.
+//
+// WHAT GOES FIRST IS WHAT SAYS LEAST ABOUT TRUST. In order: the notes that
+// only explain a choice (detailNotes: why a candidate was left out), the tail
+// of long row reasons, long notes shortened, the stable block, and then rows
+// from the end of the ranking. A note that says how far to trust the answer is
+// shortened but never dropped, and neither is the first line's marker. Every
+// one of these is said in the answer, and the rows cut can be read: through
+// next_cursor where the answer is paged, else by raising the argument named.
+//
+// settle recomputes what depends on the rows kept (the verdict, the lead); it
+// runs for every size tried, so the size measured is the size sent.
+func (r *Response) fitBudget(l answerLimit, settle func(*Response)) {
+	if l.tokens <= 0 {
+		return
 	}
-	limit := tokens*bytesPerTokenEstimate - etagLineReserve
-	all := r.Items
-	fits := func(n int) bool {
-		probe := *r
-		probe.Items = all[:n]
-		if r.Page != nil {
-			// The page sentence and cursor are part of what is rendered.
-			pg := *r.Page
-			probe.Page = &pg
-			probe.syncPage()
+	limit := l.tokens*bytesPerTokenEstimate - etagLineReserve
+	if len(r.RenderText()) <= limit {
+		return
+	}
+	src := *r
+	all := src.Items
+	src.Notes = slices.Clone(src.Notes)
+	var left []string // what was left out besides rows
+
+	// try leaves r holding the first n rows and returns its rendered size.
+	// need, when set, is the size that would hold a first row.
+	try := func(n, need int) int {
+		*r = src
+		r.Items = all[:n:n]
+		r.Notes = slices.Clone(src.Notes)
+		r.Causes = slices.Clone(src.Causes)
+		if src.Page != nil {
+			pg := *src.Page
+			r.Page = &pg
+		}
+		if len(left) > 0 {
+			r.Notes = append(r.Notes, fmt.Sprintf("Left out to fit %s=%d: %s. Raise %s to see it.",
+				l.arg, l.tokens, strings.Join(left, ", "), l.arg))
 		}
 		if n < len(all) {
-			cut := len(all) - n
-			note := fmt.Sprintf(
-				"INCOMPLETE: %d of %d rows were cut to fit budget=%d tokens, from the end of the ranking; raise budget or narrow the query to see them.",
-				cut, len(all), tokens)
-			probe.Notes = append(append([]string(nil), probe.Notes...), note)
-			if !strings.HasPrefix(probe.Summary, leadIncomplete) && !strings.HasPrefix(probe.Summary, leadUnknown) &&
-				!strings.HasPrefix(probe.Summary, leadUnreliable) && !strings.HasPrefix(probe.Summary, leadUnverified) {
-				probe.Summary = leadIncomplete + " — " + fmt.Sprintf("%d rows cut to fit budget=%d tokens. ", cut, tokens) + probe.Summary
+			r.recordOmission(src.Omitted, all)
+			r.syncPage()
+			r.markTruncated(fmt.Sprintf("budget of %d tokens reached", l.tokens))
+			how := fmt.Sprintf("raise %s or narrow the query to see them", l.arg)
+			switch {
+			case need > 0:
+				how = fmt.Sprintf("repeat the call with %s=%d or more", l.arg, need)
+			case r.NextCursor != "":
+				how = fmt.Sprintf("pass next_cursor as cursor to read them, or raise %s", l.arg)
+			}
+			r.Notes = append(r.Notes, fmt.Sprintf("INCOMPLETE: %d of %d rows were cut to fit %s=%d tokens; %s.",
+				len(all)-n, len(all), l.arg, l.tokens, how))
+		}
+		if settle != nil {
+			settle(r)
+		} else if lead := r.lead(); !strings.HasPrefix(r.Summary, lead) {
+			r.Summary = lead + r.Summary
+		}
+		return len(r.RenderText())
+	}
+	fits := func(n int) bool { return try(n, 0) <= limit }
+
+	// The explanations go one at a time, the longest first, and only as many
+	// as it takes.
+	var details []int
+	for i, n := range src.Notes {
+		if src.detailNotes[n] {
+			details = append(details, i)
+		}
+	}
+	sort.SliceStable(details, func(i, j int) bool { return len(src.Notes[details[i]]) > len(src.Notes[details[j]]) })
+	gone := map[int]bool{}
+	notes := src.Notes
+	for _, i := range details {
+		gone[i] = true
+		src.Notes = nil
+		for j, n := range notes {
+			if !gone[j] {
+				src.Notes = append(src.Notes, n)
 			}
 		}
-		return len(probe.RenderText()) <= limit
-	}
-	if fits(len(all)) {
-		return false
-	}
-	var keep int
-	if r.groupSites {
-		// Grouped rows are not monotonic in size: the row that makes five
-		// share a reason, or two share a file, can make the text shorter. A
-		// binary search over such a predicate still returns a count that
-		// fits, but not always the largest, so count down instead. A page is
-		// 200 rows at most and a render is microseconds.
-		for keep = len(all) - 1; keep > 0 && !fits(keep); keep-- {
+		left = []string{pluralCount(len(gone), "note") + " on what was left out and why"}
+		if fits(len(all)) {
+			return
 		}
-	} else {
-		keep = sort.Search(len(all), func(n int) bool { return !fits(n + 1) })
 	}
-	r.Items = all[:keep]
-	// A paged answer continues after the last row kept, not the last row
-	// before the cut: the cursor and next offset follow what was returned.
-	r.syncPage()
-	cut := len(all) - keep
-	r.markTruncated(fmt.Sprintf("budget of %d tokens reached", tokens))
-	r.Notes = append(r.Notes, fmt.Sprintf(
-		"INCOMPLETE: %d of %d rows were cut to fit budget=%d tokens, from the end of the ranking; raise budget or narrow the query to see them.",
-		cut, len(all), tokens))
-	if !strings.HasPrefix(r.Summary, leadIncomplete) && !strings.HasPrefix(r.Summary, leadUnknown) &&
-		!strings.HasPrefix(r.Summary, leadUnreliable) && !strings.HasPrefix(r.Summary, leadUnverified) {
-		r.Summary = leadIncomplete + " — " + fmt.Sprintf("%d rows cut to fit budget=%d tokens. ", cut, tokens) + r.Summary
+	if src.clipWhy {
+		all = slices.Clone(all)
+		for i := range all {
+			all[i].Why = clip(all[i].Why, squeezedWhyBytes)
+		}
+		if fits(len(all)) {
+			return
+		}
 	}
-	return true
+
+	squeezes := []func(){
+		func() { src.shortenNotes(maxNoteBytesUnderPressure, shortenedForBudgetSuffix) },
+		func() { src.shortenNotes(squeezedNoteBytes, shortenedForBudgetSuffix) },
+	}
+	if src.Stable != nil {
+		squeezes = append(squeezes, func() {
+			src.Stable = nil
+			left = append(left, "the stable_context block (do_not_read, hotspots)")
+		})
+	}
+	squeeze := func() bool {
+		if len(squeezes) == 0 {
+			return false
+		}
+		squeezes[0]()
+		squeezes = squeezes[1:]
+		return true
+	}
+	for try(0, 0) > limit/rowShare && squeeze() {
+	}
+	if len(all) == 0 {
+		if n := try(0, 0); n > limit {
+			r.overBudget(l, n)
+		}
+		return
+	}
+
+	keep := 0
+	for {
+		if src.groupSites {
+			// Grouped rows are not monotonic in size: the row that makes five
+			// share a reason, or two share a file, can make the text shorter. A
+			// binary search over such a predicate still returns a count that
+			// fits, but not always the largest, so count down instead. A page is
+			// 200 rows at most and a render is microseconds.
+			for keep = len(all); keep > 0 && !fits(keep); keep-- {
+			}
+		} else {
+			keep = sort.Search(len(all), func(n int) bool { return !fits(n + 1) })
+		}
+		if keep > 0 || !squeeze() {
+			break
+		}
+	}
+	if keep > 0 {
+		try(keep, 0)
+		return
+	}
+
+	// Not even the first row fits. Its source is what can be shortened.
+	one := try(1, 0)
+	if ex := all[0].Excerpt; ex != "" && (l.floor || one-len(ex)+minRowExcerptBytes <= limit) {
+		all = slices.Clone(all)
+		room := max(minRowExcerptBytes, limit-(one-len(ex))-2*len("… (truncated)"))
+		all[0].Excerpt = boundExcerpt(ex, Limits{MaxExcerptBytes: room})
+		one = try(1, 0)
+	}
+	switch {
+	case one <= limit:
+	case l.floor:
+		r.overBudget(l, one)
+	default:
+		// The size of an answer with one row, and room for the figures in it
+		// to be longer.
+		try(0, int(EstimateTokens(int64(one+etagLineReserve)))+16)
+	}
+}
+
+// overBudget says that size bytes, the least this answer can be, are more than
+// the budget it was given.
+func (r *Response) overBudget(l answerLimit, size int) {
+	const format = "%s=%d is less than this answer's minimum: its summary, trust notes and first row take ~%d tokens, and are sent whole."
+	size += len("note: \n") + len(format) + len(l.arg)
+	r.Notes = append(r.Notes, fmt.Sprintf(format, l.arg, l.tokens, EstimateTokens(int64(size))))
+}
+
+// addDetail adds a note that explains a choice the tool made and says nothing
+// about how far to trust the answer, so a tight budget may leave it out.
+func (r *Response) addDetail(notes ...string) {
+	for _, n := range notes {
+		n = clipEchoed(n)
+		if r.detailNotes == nil {
+			r.detailNotes = map[string]bool{}
+		}
+		r.detailNotes[n] = true
+		r.Notes = append(r.Notes, n)
+	}
 }

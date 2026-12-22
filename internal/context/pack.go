@@ -157,6 +157,15 @@ type Pack struct {
 	TokenEstimate int `json:"token_estimate"`
 }
 
+// The wording that marks the two pack notes that only explain the selection:
+// how source was shared out, and how many candidates scored too low. A reader
+// on a tight budget can do without them; every other note says something is
+// missing from the pack.
+const (
+	AllocationNotePrefix = "Source was allocated by relevance"
+	MarginalNoteText     = "scored below the marginal-value cut-off"
+)
+
 // bytesPerToken is the divisor behind TokenEstimate.
 //
 // Four bytes per token is the widely used rule of thumb for English text under

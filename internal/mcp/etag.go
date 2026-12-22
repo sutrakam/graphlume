@@ -128,9 +128,9 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 	if err := mergeParams(&args); err != nil {
 		return failEcho("invalid_argument", "Pass params as a JSON object matching front-door fields.", "invalid params"+errEvidenceTail, err.Error())
 	}
-	if act := strings.ToLower(strings.TrimSpace(args.Action)); args.Budget != 0 && !readsBudget(act, args) {
+	if act := strings.ToLower(strings.TrimSpace(args.Action)); args.Budget != 0 && !readsBudget(act) {
 		return failWith("invalid_argument",
-			"Omit budget, or use it with search, callers, callees, impact, context, pack, handoff or changes view=review.",
+			"Omit budget, or use it with search, callers, callees, impact, context, pack, handoff or changes.",
 			"action %q reads no budget", act)
 	} else if budgetActions[act] {
 		ctx = withBudget(ctx, args.Budget)
