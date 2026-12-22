@@ -32,7 +32,7 @@ func TestSettingsAreReadBounded(t *testing.T) {
 			if !r.Unreadable {
 				t.Errorf("%s was read", filepath.Base(p))
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(60 * time.Second): // an unbounded read never returns; a loaded race run is only slow
 			t.Fatalf("%s: still reading", filepath.Base(p))
 		}
 	}
