@@ -51,7 +51,9 @@
 //   - Generic methods and variables map to their declaration through Origin.
 //   - A call the checker could not resolve is reported as leaving the repository
 //     only when its receiver is declared as a stubbed package's type
-//     (stuborigin.go); any other unresolved call is reported as not known.
+//     (stuborigin.go), or is a repository field of such a type read from what a
+//     stubbed generic holds (stubheld.go); any other unresolved call is reported
+//     as not known.
 //   - Positions are reported as written, not as //line directives claim.
 //
 // # What it does not cover

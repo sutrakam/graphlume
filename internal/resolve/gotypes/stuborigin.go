@@ -40,7 +40,14 @@ const (
 type originStore struct {
 	mu   sync.RWMutex
 	at   map[token.Pos]origin
-	pkgs map[*types.Package]bool // packages with an entry
+	in   map[token.Pos]*container // what is declared as a container (stubheld.go)
+	pkgs map[*types.Package]bool  // packages with an entry
+}
+
+func (s *originStore) container(p token.Pos) *container {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.in[p]
 }
 
 func (s *originStore) get(p token.Pos) origin {
@@ -63,15 +70,18 @@ func (s *originStore) anyOf(pkgs []*types.Package) bool {
 	return false
 }
 
-func (s *originStore) put(pkg *types.Package, at map[token.Pos]origin) {
+func (s *originStore) put(pkg *types.Package, at map[token.Pos]origin, in map[token.Pos]*container) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.at == nil {
-		s.at, s.pkgs = map[token.Pos]origin{}, map[*types.Package]bool{}
+		s.at, s.in, s.pkgs = map[token.Pos]origin{}, map[token.Pos]*container{}, map[*types.Package]bool{}
 	}
 	s.pkgs[pkg] = true
 	for p, o := range at {
 		s.at[p] = o
+	}
+	for p, c := range in {
+		s.in[p] = c
 	}
 }
 
@@ -99,10 +109,12 @@ type originDecl struct {
 // origins answers for one package.
 type origins struct {
 	l      *loader
+	pkg    *types.Package
 	info   *types.Info
 	decls  map[token.Pos]originDecl
 	clause map[types.Object]originDecl // a type switch's variable, per clause
 	memo   map[token.Pos]origin
+	hops   int // how deep stubheld.go is following a value
 }
 
 // newOrigins reads a checked package's declarations, or returns nil when
@@ -112,7 +124,7 @@ func (l *loader) newOrigins(pkg *types.Package, files []*ast.File, info *types.I
 		return nil
 	}
 	o := &origins{
-		l: l, info: info, decls: map[token.Pos]originDecl{},
+		l: l, pkg: pkg, info: info, decls: map[token.Pos]originDecl{},
 		clause: map[types.Object]originDecl{}, memo: map[token.Pos]origin{},
 	}
 	var outer []token.Pos
@@ -131,14 +143,21 @@ func (l *loader) newOrigins(pkg *types.Package, files []*ast.File, info *types.I
 			o.read(d, &outer)
 		}
 	}
-	at := map[token.Pos]origin{}
+	at, in := map[token.Pos]origin{}, map[token.Pos]*container{}
 	for _, p := range outer {
-		if v := o.pos(p); v != originNone {
-			at[p] = v
+		v := o.pos(p)
+		if v == originNone {
+			continue
+		}
+		at[p] = v
+		if d := o.decls[p]; v == originGeneric && d.typ != nil {
+			if c := o.containerType(d.typ); c != nil {
+				in[p] = c
+			}
 		}
 	}
 	if len(at) > 0 {
-		l.origins.put(pkg, at)
+		l.origins.put(pkg, at, in)
 	}
 	return o
 }
@@ -438,7 +457,14 @@ func (o *origins) expr(e ast.Expr) origin {
 			return o.object(obj)
 		}
 		if o.pkgOf(e) == nil {
-			return inside(o.expr(e.X))
+			v := inside(o.expr(e.X))
+			if v == originUnknown {
+				// A field whose type has a repository type in it can yield one.
+				if f, _ := o.heldField(e); f != nil && !o.repoIn(f.Type(), 0) {
+					return o.object(f)
+				}
+			}
+			return v
 		}
 	}
 	return originUnknown
@@ -659,6 +685,15 @@ func (o *origins) leavesRepo(callee *ast.SelectorExpr) bool {
 	}
 	if o.pkgOf(callee) != nil {
 		return false
+	}
+	if sel, ok := ast.Unparen(callee.X).(*ast.SelectorExpr); ok && o.info.Uses[sel.Sel] == nil {
+		// The dependency may have a type with a field of that name too, of the
+		// repository's type: then the call is to a method of that type.
+		if _, t := o.heldField(sel); t != nil {
+			if m, _, _ := types.LookupFieldOrMethod(t, true, o.pkg, callee.Sel.Name); m != nil {
+				return false
+			}
+		}
 	}
 	v := o.expr(callee.X)
 	return v == originStub || v == originGeneric

@@ -168,3 +168,145 @@ func TestStubOfARepositoryPathIsNotExternal(t *testing.T) {
 		}
 	}
 }
+
+const heldMetrics = `package metrics
+
+import (
+	"example.org/client/atomic"
+	"example.org/client/prom"
+)
+
+type Set struct {
+	Hits  prom.Counter
+	Own   Local
+	Sub   *Sub
+	Named prom.Box[Set]
+	Value prom.Gauge
+	Mixed *Mixed
+	ByKey map[Local]prom.Counter
+	Make  func() (prom.Counter, Local)
+}
+
+type Mixed struct {
+	prom.Counter
+	Own Local
+}
+
+func (Set) Observe() {}
+
+type Sub struct{ Deep prom.Counter }
+
+type Local struct{}
+
+func (Local) Inc() {}
+
+type Shared struct{ Box atomic.Pointer[Set] }
+
+type Defined atomic.Pointer[Set]
+`
+
+const heldUse = `package app
+
+import (
+	"example.com/app/metrics"
+	"example.org/client/atomic"
+	"example.org/client/prom"
+)
+
+type server struct {
+	m     atomic.Pointer[metrics.Set]
+	byKey atomic.Map[string, *metrics.Set]
+	lists *atomic.Pointer[[]metrics.Set]
+	many  []atomic.Pointer[metrics.Set]
+	two   atomic.Map[other, metrics.Set]
+}
+
+type other struct{ Hits metrics.Local }
+
+func Held(s *server, sh *metrics.Shared) {
+	m := s.m.Load()
+	m.Hits.Inc()                               // field
+	defer func() { m.Hits.Inc() }()            // closure
+	s.m.Load().Hits.Inc()                      // direct
+	(*s.m.Load()).Hits.Inc()                   // deref
+	m.Sub.Deep.Inc()                           // nested
+	sub := m.Sub
+	sub.Deep.Inc()                             // nestedvar
+	v, ok := s.byKey.Load("a")
+	_ = ok
+	v.Hits.Inc()                               // tuple
+	for _, e := range *s.lists.Load() {
+		e.Hits.Inc()                       // ranged
+	}
+	s.many[0].Load().Hits.Inc()                // element
+	sh.Box.Load().Hits.Inc()                   // otherpkg
+	local := &atomic.Pointer[metrics.Set]{}
+	local.Load().Hits.Inc()                    // local
+}
+
+func Open[T any](s *server, b prom.Box[T], n prom.Node[metrics.Set]) {
+	m := s.m.Load()
+	m.Own.Inc()                                // own
+	m.Missing.Inc()                            // nofield
+	m.Inc()                                    // itself
+	m.Mixed.Own.Inc()                          // embedder
+	for k := range m.ByKey {
+		k.Inc()                            // mapkey
+	}
+	_, l := m.Make()
+	l.Inc()                                    // funcresult
+	s.two.Load().Hits.Inc()                    // ambiguous
+	b.Load().Hits.Inc()                        // typeparam
+	s.many[0].Hits.Inc()                       // elementfield
+	n.Value.Observe()                          // containerfield
+	n.Next().Value.Observe()                   // containerfield2
+}
+
+type Gauge struct{ Hits prom.Counter }
+
+func Plain(b prom.Box[Gauge]) { b.Load().Hits.Inc() } // samepkg
+
+func Shadow[Gauge any](b prom.Box[Gauge]) { b.Load().Hits.Inc() } // shadowed
+
+type Of[T any] struct{}
+
+func (Of[Gauge]) Shadow(b prom.Box[Gauge]) { b.Load().Hits.Inc() } // shadowedrecv
+
+var loopA = loopB.Load()
+var loopB = loopA.Load()
+
+func Loop() { loopA.Hits.Inc() }                   // loop
+`
+
+// TestFieldOfWhatAStubbedGenericHolds: atomic.Pointer[Set] of a dependency that
+// is not on the machine loses the Set it holds, and the type of a field read
+// from it. The field is still declared in the repository, and one of a stubbed
+// package's type is not the repository's. What cannot be told apart from the
+// repository's own is not judged.
+func TestFieldOfWhatAStubbedGenericHolds(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"go.mod":             "module example.com/app\n\ngo 1.22\n\nrequire example.org/client v1.0.0\n",
+		"metrics/metrics.go": heldMetrics,
+		"app.go":             heldUse,
+	})
+	res := checkTree(t, root, map[string]string{"GOMODCACHE": t.TempDir()})
+	for _, m := range []string{
+		"field", "closure", "direct", "deref", "nested", "nestedvar", "tuple", "ranged", "element", "otherpkg", "local", "samepkg",
+	} {
+		cs := callsAt(t, res, heldUse, "app.go", m, "Inc")
+		if len(cs) != 1 || !cs[0].Known || !cs[0].External || cs[0].Dst != "" {
+			t.Errorf("%s: %+v, want one known external call", m, cs)
+		}
+	}
+	for m, name := range map[string]string{
+		"own": "Inc", "nofield": "Inc", "itself": "Inc", "ambiguous": "Inc", "elementfield": "Inc",
+		"embedder": "Inc", "mapkey": "Inc", "funcresult": "Inc", "typeparam": "Inc",
+		"containerfield": "Observe", "containerfield2": "Observe", "loop": "Inc", "shadowed": "Inc", "shadowedrecv": "Inc",
+	} {
+		cs := callsAt(t, res, heldUse, "app.go", m, name)
+		if len(cs) != 1 || cs[0].External {
+			t.Errorf("%s: %+v, want one call that is not called external", m, cs)
+		}
+	}
+}
