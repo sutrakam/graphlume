@@ -56,7 +56,7 @@ var ErrNotFound = errors.New("registry: not found")
 
 // Registry is the write and read facade over the registry tables.
 //
-// Its only mutable state is the read cache of edges (adjacency.go), which is
+// Its only mutable state is its read caches (adjacency.go, ftswhole.go), each
 // guarded and keyed to the run's mutation sequence; all other coordination
 // happens in SQLite, so a Registry value is safe to share between goroutines (subject to the
 // single-writer rule above).
@@ -66,6 +66,10 @@ type Registry struct {
 	// fps caches committed runs' fingerprints by their write position; see
 	// CatalogueFingerprint.
 	fps fingerprintCache
+
+	// chunked caches which files of the committed run are stored as several
+	// files_fts rows; see chunkedFiles.
+	chunked chunkedCache
 
 	// reclaimFiles is the size, in files, of the next reclaim transaction
 	// (reclaim.go); 0 until the first one.

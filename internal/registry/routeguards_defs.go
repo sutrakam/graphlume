@@ -69,14 +69,25 @@ func (r *Registry) DefinitionsNamed(ctx context.Context, runID int64, names []st
 // FilesMatchingSuffix returns the indexed files the full-text query matches
 // whose path ends with one of suffixes (".py", "/settings.py"), with their
 // text. The cost follows the number of matching files. A long file stored as
-// several files_fts rows (FTSChunkBytes) is returned once when any of its rows
-// matches; a query whose words must all match is judged one row at a time.
+// several files_fts rows (FTSChunkBytes) is judged whole and returned once.
 func (r *Registry) FilesMatchingSuffix(ctx context.Context, runID int64, query string, suffixes []string) ([]FileText, error) {
 	if len(suffixes) == 0 {
 		return nil, nil
 	}
 	conds := make([]string, len(suffixes))
-	args := []any{query, runID}
+	matched, args := `f.id IN (`+ftsMatchedFiles+`)`, []any{query}
+	if e := wholeFileQuery(query); e != nil {
+		whole, err := r.matchChunked(ctx, runID, e)
+		if err != nil {
+			return nil, fmt.Errorf("registry: files matching %q: %w", query, err)
+		}
+		if len(whole.chunked) > 0 {
+			matched = `((` + matched + ` AND f.id NOT IN (SELECT value FROM json_each(?)))
+		        OR f.id IN (SELECT value FROM json_each(?)))`
+			args = append(args, jsonIDs(whole.chunked), jsonIDs(whole.ids()))
+		}
+	}
+	args = append(args, runID)
 	for i, s := range suffixes {
 		conds[i] = "f.path LIKE ?"
 		args = append(args, "%"+s)
@@ -85,7 +96,7 @@ func (r *Registry) FilesMatchingSuffix(ctx context.Context, runID int64, query s
 		SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len)
 		  FROM files f
 		  JOIN file_blobs fb ON fb.file_id = f.id
-		 WHERE f.id IN (`+ftsMatchedFiles+`)
+		 WHERE `+matched+`
 		   AND f.index_run_id = ?
 		   AND (`+strings.Join(conds, " OR ")+`)
 		 ORDER BY f.path`, args...)

@@ -544,10 +544,28 @@ type FileMatch struct {
 //
 // The query is matched against both `content` and `expanded`, so a bare word
 // finds identifiers that merely contain it. A file stored as several rows
-// (FTSChunkBytes) is one hit, scored by its best row.
+// (FTSChunkBytes) is one hit, judged and scored as a whole file: words that
+// must all match may be in different rows (matchChunkedWhole), and a query of
+// one phrase scores it by its best row.
 func (r *Registry) SearchFiles(ctx context.Context, query string, limit int) ([]FileMatch, error) {
 	if limit <= 0 {
 		limit = 50
+	}
+	// Chunked files are taken out of the row-by-row answer and put back as
+	// they matched whole. With none, the usual case, the row-by-row answer is
+	// the whole one.
+	hits, args := "hits", []any{query}
+	if e := wholeFileQuery(query); e != nil {
+		whole, err := r.matchChunked(ctx, committedRun, e)
+		if err != nil {
+			return nil, fmt.Errorf("registry: search: %w", err)
+		}
+		if len(whole.chunked) > 0 {
+			hits = `(SELECT file_id, score FROM hits WHERE file_id NOT IN (SELECT value FROM json_each(?))
+		        UNION ALL
+		        SELECT json_extract(value, '$[0]') AS file_id, json_extract(value, '$[1]') AS score FROM json_each(?))`
+			args = append(args, jsonIDs(whole.chunked), whole.scoresJSON())
+		}
 	}
 	rows, err := r.db.QueryContext(ctx, `
 		WITH hits AS MATERIALIZED (
@@ -556,12 +574,12 @@ func (r *Registry) SearchFiles(ctx context.Context, query string, limit int) ([]
 		      JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
 		     WHERE files_fts MATCH ?)
 		SELECT f.id, f.path, min(h.score) AS score
-		  FROM hits h
+		  FROM `+hits+` h
 		  JOIN files f      ON f.id = h.file_id
 		  JOIN index_runs r ON r.id = f.index_run_id AND r.committed = 1
 		 GROUP BY f.id
 		 ORDER BY score, f.path
-		 LIMIT ?`, query, limit)
+		 LIMIT ?`, append(args, limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("registry: search: %w", err)
 	}
