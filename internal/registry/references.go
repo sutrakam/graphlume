@@ -623,6 +623,14 @@ type SymbolIndexEntry struct {
 	// (`(_:method?:)`, model.SwiftParamLabels), or "" where they are not known
 	// or it has no parameters. Reference.TypeArgs holds a call's.
 	SwiftLabels string
+
+	// SwiftHolds says of each parameter of a Swift function whether it can
+	// hold a function (model.SwiftParamsHold), or "" where that is not known.
+	SwiftHolds string
+
+	// SwiftSelector is the selector `@objc(add:count:)` gives a Swift function
+	// for Objective-C (model.SwiftSelectorOfSignature), or "" for none.
+	SwiftSelector string
 }
 
 // setFlags reads the symbols.flags bit set into the entry.

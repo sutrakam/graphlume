@@ -99,7 +99,7 @@ func (c *CandidateCache) InFiles(ctx context.Context, names []string, fileIDs []
 		b := out[n]
 		sort.Slice(b, func(i, j int) bool { return CandidateBefore(b[i], b[j]) })
 	}
-	return out, nil
+	return out, c.settleSwiftTypes(ctx, out)
 }
 
 func (c *CandidateCache) inFilesChunk(ctx context.Context, names []string, fileIDs []int64, out map[string][]SymbolIndexEntry) error {
@@ -173,5 +173,5 @@ func (c *CandidateCache) InPathPrefix(ctx context.Context, names []string, prefi
 			return nil, err
 		}
 	}
-	return out, nil
+	return out, c.settleSwiftTypes(ctx, out)
 }

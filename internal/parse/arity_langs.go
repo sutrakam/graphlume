@@ -357,9 +357,10 @@ func registerRustArity() {
 // the grammar writes straight into the declaration with no list node: a
 // default value (`b: Int = 2`) counts toward the most only, as a call may
 // leave it out, and a variadic parameter (`_ items: Any...`) opens the tail.
-// Labels are read beside the count (lang_swift_labels.go); two overloads of
-// one count and the same labels (`write(_ closure:)` and `write(_ value:)`)
-// stay a choice neither makes. The count is what
+// Labels are read beside the count (lang_swift_labels.go), with which
+// parameters can hold a trailing closure; two overloads of one count and the
+// same labels (`write(_ closure:)` and `write(_ value:)`) otherwise stay a
+// choice neither makes. The count is what
 // sets apart overloads of different lengths and chooses among the
 // Objective-C selectors a Swift name imports (resolve/infer/swiftobjc.go),
 // whose counts are their colons.

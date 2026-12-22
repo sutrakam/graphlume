@@ -108,6 +108,28 @@ var equivalenceCases = []struct {
 		},
 	},
 	{
+		// The call names neither the typealias nor the file that changed.
+		name: "a Swift typealias becomes a function type",
+		tree: map[string]string{
+			"Alias.swift": "typealias Handler = String\n",
+			"Store.swift": "final class Store {\n    func put(_ h: Handler) { }\n    func put(all: () -> Void) { }\n}\n",
+			"Use.swift":   "func use(s: Store) {\n    s.put { }\n}\n",
+		},
+		ops: []equivOp{writeOp("Alias.swift", "typealias Handler = () -> Void\n")},
+	},
+	{
+		// The call is written as the type's name, and the change names `init`.
+		name: "a Swift initialiser is added in an extension",
+		tree: map[string]string{
+			"Sources/Core/Foo.swift": "final class Foo {\n    init(x: Int) { }\n}\n",
+			"Sources/Core/Ext.swift": "extension Foo {\n    func run() { }\n}\n",
+			"Sources/App/Use.swift":  "import Core\nfunc a() { _ = Foo(y: 1) }\nfunc b() { _ = Foo(z: 1) }\nfunc c() { _ = Foo(x: 1) }\n",
+		},
+		ops: []equivOp{
+			writeOp("Sources/Core/Ext.swift", "extension Foo {\n    func run() { }\n    convenience init(z: Int) { self.init(x: z) }\n}\n"),
+		},
+	},
+	{
 		name: "7b remove a Dart barrel export",
 		tree: mixTree,
 		ops: []equivOp{writeOp("dart/lib/lib.dart",

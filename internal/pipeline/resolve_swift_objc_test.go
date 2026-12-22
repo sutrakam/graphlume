@@ -12,7 +12,7 @@ import (
 // without the `With` that names the first argument (initWithName:age: is
 // init(name:age:)). A Swift call reaches the Objective-C method, and an
 // Objective-C message reaches a Swift method, at medium: never above, since
-// the labels are not indexed.
+// Swift's import rules are read in part.
 func TestSwiftAndObjectiveCMeetAcrossSelectorNames(t *testing.T) {
 	got := langEdges(t, map[string]string{
 		"Shop/Cart.h": `#import <Foundation/Foundation.h>

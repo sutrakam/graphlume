@@ -36,9 +36,12 @@ import (
 // that renames the method for Swift (NS_SWIFT_NAME(add(_:count:)), also
 // CF_SWIFT_NAME and the swift_name attribute, which the parser writes into the
 // method's signature in the first form) replaces those names: Swift calls it
-// `add` and nothing else. The other prepositions Swift drops are not read. A
-// binding made through the mapping is never above medium: the labels
-// a selector imports with are not compared with the call's.
+// `add` and nothing else. The other prepositions Swift drops are not read.
+//
+// A method borrowed so must also have the call's labels
+// (bridgedLabelsDiffer): `[c pay:x tip:y]` is `pay(_:tip:)` and not
+// `pay(_:amount:)`. A binding made through the mapping is never above medium,
+// since Swift shortens names by rules that are read in part.
 
 // SwiftRenamed is a candidate source that can list the Objective-C methods
 // renamed for Swift: their signatures by selector (registry.CandidateCache).
@@ -47,7 +50,7 @@ type SwiftRenamed interface {
 }
 
 // swiftRenameIn matches the rename the parser writes into a signature.
-var swiftRenameIn = relazy.New(`NS_SWIFT_NAME\(([A-Za-z_][\w.]*)\([\w:]*\)\)`)
+var swiftRenameIn = relazy.New(`NS_SWIFT_NAME\(([A-Za-z_][\w.]*)\(([\w:]*)\)\)`)
 
 // swiftRenames is the Swift base names the signatures give a selector: the
 // last dotted part before the labels (`Cart.add(_:)` is `add`).
@@ -108,6 +111,7 @@ func (r *Resolver) objcSelectorsBySwiftName(ctx context.Context) (map[string][]s
 			return nil, err
 		}
 	}
+	r.objcRenamed = renamed
 	out := map[string][]string{}
 	for _, names := range table {
 		for _, n := range names {
@@ -265,4 +269,130 @@ func objcSide(ref registry.Reference, c registry.SymbolIndexEntry) string {
 		return c.Name
 	}
 	return ref.Name
+}
+
+// bridgedLabelsDiffer reports that a candidate borrowed from the other language
+// (bridgedAcrossSwiftObjC) is not the method the call names: a label of the
+// Swift side is not the part of the Objective-C selector in its place. Where
+// the labels are not known, or the counts differ, it reports nothing.
+func (r *Resolver) bridgedLabelsDiffer(spec LanguageSpec, ref registry.Reference, c registry.SymbolIndexEntry) bool {
+	if !bridgedAcrossSwiftObjC(spec, ref, c) {
+		return false
+	}
+	if spec.Name == "objc" {
+		if c.SwiftSelector != "" {
+			return c.SwiftSelector != ref.Name
+		}
+		return c.SwiftLabels != "" && strings.Contains(ref.Name, ":") &&
+			!selectorOfSwift(selectorParts(ref.Name), c.Name, model.SwiftDeclaredLabels(c.SwiftLabels))
+	}
+	if !model.SwiftLabelsKnown(ref.TypeArgs) {
+		return false
+	}
+	args := model.SwiftCallArguments(ref.TypeArgs)
+	if to := swiftRenames(r.objcRenamed[c.Name]); len(to) > 0 {
+		for _, sig := range r.objcRenamed[c.Name] {
+			for _, m := range swiftRenameIn.FindAllStringSubmatch(sig, -1) {
+				if labels := selectorParts(m[2]); len(labels) != len(args) || slices.EqualFunc(args, labels, func(arg, label string) bool {
+					return arg == "" || arg == label
+				}) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	parts := selectorParts(c.Name)
+	if len(parts) != len(args) || len(parts) == 0 {
+		return false
+	}
+	for i, arg := range args {
+		switch part := parts[i]; {
+		case arg == "":
+		case i > 0:
+			if !importsAs(part, arg) {
+				return true
+			}
+		case part == ref.Name:
+			if arg != "_" {
+				return true
+			}
+		default:
+			// `reportWithLabel:` called report, as report(label:) or
+			// report(withLabel:).
+			with := strings.TrimPrefix(part, ref.Name)
+			if !importsAs(with, arg) && !importsAs(strings.TrimPrefix(with, "With"), arg) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// selectorParts is what stands before each colon of a selector or of a list of
+// labels.
+func selectorParts(sel string) []string {
+	if !strings.Contains(sel, ":") {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(sel, ":"), ":")
+}
+
+// importsAs reports whether Swift may write a selector's part as label: the
+// part itself, or its first words where the rest names the argument's type
+// (`atIndex:` is `at:`). A part with no word has no label.
+func importsAs(part, label string) bool {
+	if label == "_" {
+		return part == ""
+	}
+	if len(label) > len(part) || !strings.EqualFold(part[:len(label)], label) {
+		return false
+	}
+	next, _ := utf8.DecodeRuneInString(part[len(label):])
+	return len(label) == len(part) || !unicode.IsLower(next)
+}
+
+// selectorOfSwift reports whether a Swift method called base with these labels
+// has the selector: `pay(_:tip:)` is `pay:tip:` and `load(id:kind:)` is
+// `loadWithId:kind:`. An async method takes a completion handler more and one
+// that throws an error.
+func selectorOfSwift(parts []string, base string, labels []string) bool {
+	if len(parts) == len(labels)+1 {
+		if len(labels) == 0 {
+			return parts[0] == base+"WithCompletionHandler" || parts[0] == base+"AndReturnError"
+		}
+		for i := len(parts) - 1; i > 0; i-- {
+			if parts[i] == "completionHandler" || parts[i] == "error" {
+				parts = slices.Delete(slices.Clone(parts), i, i+1)
+				break
+			}
+		}
+	}
+	if len(parts) != len(labels) || len(parts) == 0 {
+		return false
+	}
+	for i, label := range labels {
+		switch {
+		case i > 0:
+			if label == "_" {
+				label = ""
+			}
+			if parts[i] != label {
+				return false
+			}
+		case label == "_":
+			if parts[0] != base {
+				return false
+			}
+		default:
+			// A label that starts with a preposition is joined without `With`.
+			rest, ok := strings.CutPrefix(parts[0], base)
+			first, size := utf8.DecodeRuneInString(label)
+			label = string(unicode.ToUpper(first)) + label[size:]
+			if !ok || rest != label && rest != "With"+label {
+				return false
+			}
+		}
+	}
+	return true
 }

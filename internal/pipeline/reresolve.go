@@ -481,6 +481,17 @@ func reresolveIncremental(
 		}
 		for _, n := range refNames {
 			names[n.Name] = struct{}{}
+			if n.Kind == string(model.KindTypeAlias) && (before.Language == "swift" || after.Language == "swift") {
+				// A Swift typealias decides which overloads take a trailing
+				// closure (registry settleSwiftTypes), and no call spells it.
+				classes["swift"] = struct{}{}
+			}
+			if n.Name == "init" && (before.Language == "swift" || after.Language == "swift") {
+				// A Swift initialiser is called by its type's name.
+				if owner := ownerOfFQN(n.FQN); owner != "" {
+					names[owner] = struct{}{}
+				}
+			}
 			if n.Kind == "dependency" {
 				deps[strings.ToLower(n.Name)] = struct{}{}
 			}

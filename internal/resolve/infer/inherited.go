@@ -494,6 +494,15 @@ func (r *Resolver) drainChunk(
 			},
 		})
 		stats.Edges++
+		if kind == model.EdgeInstantiates {
+			ref := registry.Reference{ArgCount: d.args, TypeArgs: d.typeArgs}
+			if init, found := r.swiftInitialiser(ctx, d.spec, ref, d.filePath, best, symbols[best.entry.Name]); found {
+				e := (*edges)[len(*edges)-1]
+				e.DstID, e.Kind, e.Confidence, e.Evidence.Detail = init.entry.ID, model.EdgeCalls, init.confidence, init.reason
+				*edges = append(*edges, e)
+				stats.Edges++
+			}
+		}
 	}
 	return nil
 }

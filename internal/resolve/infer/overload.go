@@ -18,7 +18,8 @@ import (
 // `toJson(T)` and `toJson(BufferedSink, T)` share a type.
 //
 // Swift alone also overloads by argument label, and there the labels narrow
-// what the count leaves (narrowByArity, model/swiftlabels.go).
+// what the count leaves (narrowByArity, model/swiftlabels.go), as does which
+// parameters can hold a trailing closure (model/swiftclosures.go).
 //
 // Two facts can narrow the choice, and both come from the parser: the number of
 // arguments the call passes (Reference.ArgCount) and the number of parameters a
@@ -47,7 +48,7 @@ import (
 // narrowByArity returns the declarations the call's argument count allows, in
 // the order given. When the call's count is unknown nothing is excluded. Among
 // those, Swift argument labels leave the ones they fit, or all where they fit
-// none.
+// none, and among those the ones that can take its trailing closures.
 func narrowByArity(ref registry.Reference, group []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
 	counted := narrowByCount(ref, group)
 	if !model.SwiftLabelsKnown(ref.TypeArgs) {
@@ -62,7 +63,27 @@ func narrowByArity(ref registry.Reference, group []registry.SymbolIndexEntry) []
 	if len(fit) == 0 {
 		return counted
 	}
-	return fit
+	// A trailing closure fills a parameter of any label, but only one that
+	// can hold a function.
+	var takes []registry.SymbolIndexEntry
+	for _, c := range fit {
+		if !closureRulesOut(ref, c) {
+			takes = append(takes, c)
+		}
+	}
+	if len(takes) == 0 {
+		return fit
+	}
+	return takes
+}
+
+// closureRulesOut reports that no parameter a Swift call's trailing closures
+// could fill can hold a function. Unlike a label it does not show that the
+// callee is elsewhere (a type may be another module's typealias of a function
+// type), so it only chooses among declarations.
+func closureRulesOut(ref registry.Reference, c registry.SymbolIndexEntry) bool {
+	return c.SwiftLabels != "" && c.SwiftHolds != "" && model.SwiftLabelsKnown(ref.TypeArgs) &&
+		!model.SwiftClosuresFit(ref.TypeArgs, c.SwiftLabels, c.SwiftHolds)
 }
 
 // labelsRuleOut reports that a Swift call's argument labels cannot be those of

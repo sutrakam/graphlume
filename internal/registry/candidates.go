@@ -99,6 +99,10 @@ type CandidateCache struct {
 	swiftRenamed       map[string][]string
 	swiftRenamedLoaded bool
 
+	// swiftAliases is the run's Swift typealiases, read once on first use, and
+	// whether each can name a function type. See settleSwiftTypes.
+	swiftAliases map[string]bool
+
 	// directives holds, per language, each file's export and part rows. Read
 	// once on first use. See Directives.
 	directives map[string]map[string]FileDirectives
@@ -297,6 +301,9 @@ func (c *CandidateCache) readSignature(e *SymbolIndexEntry, sig string) {
 		e.SwiftExtensionInit = e.SwiftExtension && SwiftExtensionInit(sig)
 	case e.Language == "swift":
 		e.SwiftLabels = c.internKind(model.SwiftLabelsOfSignature(sig, e.Name))
+		// The types as written, until settleSwiftTypes has the typealiases.
+		e.SwiftHolds = model.SwiftTypesOfSignature(sig, e.Name)
+		e.SwiftSelector = model.SwiftSelectorOfSignature(sig)
 	default:
 		e.Extends, e.ReturnsReceiver = KotlinExtension(sig, e.Name)
 		e.Extends = c.internKind(e.Extends)
@@ -397,7 +404,7 @@ func (c *CandidateCache) fetch(ctx context.Context, names []string) (map[string]
 			}
 		}
 	}
-	return out, nil
+	return out, c.settleSwiftTypes(ctx, out)
 }
 
 // maxSpellings bounds the names one language's spelling table holds. A

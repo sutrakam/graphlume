@@ -1207,6 +1207,15 @@ func (w *shWalker) visit(n *ts.Node, scope, depth int, hint string, hintStart ui
 
 	for _, c := range n.Children() {
 		if c == nil || !c.IsNamed() {
+			if c != nil && w.language == "swift" {
+				// `init`, `deinit` and `subscript` are named by their keyword,
+				// a token: without this they were members of no type.
+				if _, wanted := w.want[c.StartByte()]; wanted {
+					if _, seen := w.scopeAt[c.StartByte()]; !seen {
+						w.scopeAt[c.StartByte()] = scope
+					}
+				}
+			}
 			continue
 		}
 		if c == valueChild {

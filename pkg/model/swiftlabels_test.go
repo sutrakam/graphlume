@@ -23,10 +23,10 @@ func TestSwiftLabelsOfSignature(t *testing.T) {
 		}
 	}
 	const cut = "func f(a: Int, b:"
-	if got := SwiftLabelsOfSignature(WithSwiftLabels(cut, "f", "(a:b?:)"), "f"); got != "(a:b?:)" {
+	if got := SwiftLabelsOfSignature(WithSwiftLabels(cut, "f", "(a:b?:)", "-:&:"), "f"); got != "(a:b?:)" {
 		t.Errorf("labels appended to a cut signature read back as %q", got)
 	}
-	if got := WithSwiftLabels("func f(a: Int)", "f", "(a:)"); got != "func f(a: Int)" {
+	if got := WithSwiftLabels("func f(a: Int)", "f", "(a:)", "-:"); got != "func f(a: Int)" {
 		t.Errorf("a signature that shows its labels was changed: %q", got)
 	}
 }

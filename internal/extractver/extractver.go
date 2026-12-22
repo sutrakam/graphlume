@@ -470,9 +470,13 @@ const Shared = "15"
 //
 // c 7, cpp 8, objc 10, cuda 3, hlsl 3: a `#define` ends on its own last line
 // instead of covering the line after it (parse/generic.go, directiveRange).
+// swift 6: such a declaration carries its parameters' types beside its labels,
+// so a trailing closure chooses the overload that can take one. An init, a
+// deinit and a subscript are named under their type (`Foo.init`). A selector
+// `@objc(pay:note:)` states above a declaration is in front of its signature.
 var perLanguage = map[string]int{"gomod": 1, "go": 10, "java": 5, "python": 8, "typescript": 12, "c_sharp": 8, "tsx": 11,
 	"javascript": 10, "rust": 6, "cpp": 8, "cuda": 3, "hlsl": 3, "php": 4, "scala": 5, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
-	"kotlin": 7, "c": 7, "lua": 3, "dart": 4, "elixir": 4, "haskell": 5, "objc": 10, "bash": 2, "zig": 1, "julia": 2, "swift": 5,
+	"kotlin": 7, "c": 7, "lua": 3, "dart": 4, "elixir": 4, "haskell": 5, "objc": 10, "bash": 2, "zig": 1, "julia": 2, "swift": 6,
 	"vue": 3, "svelte": 3, "astro": 3, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "matlab": 1, "ocaml": 1,
 	"powershell": 1, "perl": 2, "r": 1, "erlang": 1, "clojure": 1, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1, "markdown": 1,
 	"yaml": 1, "json": 1, "toml": 1, "properties": 1, "xml": 1, "gettext": 1}

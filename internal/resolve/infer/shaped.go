@@ -3407,21 +3407,35 @@ func (c call) siblingObjectMethod() (decision, bool) {
 // swiftLabelled is the members of a Swift type the call's argument labels fit,
 // where they fit none of the nearest group: `r.validate(with: x)` on a type
 // whose own file declares `validate(_:)` and an extension elsewhere
-// `validate(with:)`. The rank is membersOf's.
+// `validate(with:)`. So it is where the call's trailing closure has no
+// parameter to fill in the nearest group. The rank is membersOf's.
 func (c call) swiftLabelled(t typeRef, group []registry.SymbolIndexEntry) ([]registry.SymbolIndexEntry, int, bool) {
 	if c.spec.Name != "swift" || len(group) == 0 {
 		return nil, 0, false
 	}
+	labels := true // the labels rule out all of the group
 	for _, g := range group {
-		if !labelsRuleOut(c.ref, g) {
+		if labelsRuleOut(c.ref, g) {
+			continue
+		}
+		if labels = false; !closureRulesOut(c.ref, g) {
 			return nil, 0, false
 		}
 	}
-	var fit []registry.SymbolIndexEntry
+	var fit, takes []registry.SymbolIndexEntry
 	for _, s := range c.cands {
 		if labelsFit(c.ref, s) {
 			fit = append(fit, s)
+			if !closureRulesOut(c.ref, s) {
+				takes = append(takes, s)
+			}
 		}
+	}
+	if got, rank := membersOf(c.spec, t, takes); len(got) > 0 {
+		return got, rank, true
+	}
+	if !labels {
+		return nil, 0, false
 	}
 	fit, rank := membersOf(c.spec, t, fit)
 	return fit, rank, len(fit) > 0
@@ -3430,15 +3444,17 @@ func (c call) swiftLabelled(t typeRef, group []registry.SymbolIndexEntry) ([]reg
 // overloadedInAnotherExtension reports whether a type has a callable member of
 // the call's name declared outside the group bindMember chose: in another file
 // or directory, under the same owner. One whose argument labels the call's
-// cannot be is not an alternative to a member they fit.
+// cannot be, or that cannot take its trailing closure, is not an alternative
+// to a member that fits.
 func (c call) overloadedInAnotherExtension(t typeRef, chosen registry.SymbolIndexEntry, group []registry.SymbolIndexEntry) bool {
 	in := make(map[int64]bool, len(group))
 	for _, g := range group {
 		in[g.ID] = true
 	}
 	fits := labelsFit(c.ref, chosen)
+	takes := fits && !closureRulesOut(c.ref, chosen)
 	for _, s := range c.cands {
-		if fits && labelsRuleOut(c.ref, s) {
+		if fits && labelsRuleOut(c.ref, s) || takes && closureRulesOut(c.ref, s) {
 			continue
 		}
 		if !in[s.ID] && s.Name == c.ref.Name && isCallableKind(s.Kind) && ownerQual(s) == t.qual {

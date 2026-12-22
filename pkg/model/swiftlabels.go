@@ -15,12 +15,14 @@ import "strings"
 // A declaration's labels are read from its signature. Where the signature is
 // cut before the parameter list ends, or cannot be read back, the parser
 // appends them as a comment: `/* labels(_:method?:items*:) */`, where `?` marks
-// a parameter with a default value and `*` a variadic one.
+// a parameter with a default value and `*` a variadic one. What each parameter
+// may hold follows (swiftclosures.go): `/* labels(_:done:) types(-:&:) */`.
 
 const (
 	swiftLabelsPrefix = "labels("
 	swiftLabelsOpen   = " /* " + swiftLabelsPrefix
 	swiftLabelsClose  = ") */"
+	swiftTypesOpen    = ") types("
 )
 
 // SwiftParam is one parameter of a Swift declaration as a call sees it.
@@ -66,20 +68,31 @@ func SwiftCallLabels(args, trailing []string) string {
 	return b.String()
 }
 
-// WithSwiftLabels returns sig carrying labels (SwiftParamLabels): sig itself
-// where they can be read back from it, else sig with them appended.
-func WithSwiftLabels(sig, name, labels string) string {
-	if labels == "" || SwiftLabelsOfSignature(sig, name) == labels {
+// WithSwiftLabels returns sig carrying labels (SwiftParamLabels) and types
+// (SwiftParamTypes): sig itself where both can be read back from it, else sig
+// with them appended.
+func WithSwiftLabels(sig, name, labels, types string) string {
+	if labels == "" || SwiftLabelsOfSignature(sig, name) == labels && SwiftTypesOfSignature(sig, name) == types {
 		return sig
 	}
-	return sig + swiftLabelsOpen + labels[1:len(labels)-1] + swiftLabelsClose
+	return sig + swiftLabelsOpen + labels[1:len(labels)-1] + swiftTypesOpen + types + swiftLabelsClose
+}
+
+// swiftAppended is the labels and the types WithSwiftLabels appended to sig.
+func swiftAppended(sig string) (labels, types string, ok bool) {
+	i := strings.LastIndex(sig, swiftLabelsOpen)
+	if i < 0 || !strings.HasSuffix(sig, swiftLabelsClose) {
+		return "", "", false
+	}
+	labels, types, _ = strings.Cut(sig[i+len(swiftLabelsOpen):len(sig)-len(swiftLabelsClose)], swiftTypesOpen)
+	return "(" + labels + ")", types, true
 }
 
 // SwiftLabelsOfSignature is the labels a Swift function's signature declares,
 // or "" where they cannot be read.
 func SwiftLabelsOfSignature(sig, name string) string {
-	if i := strings.LastIndex(sig, swiftLabelsOpen); i >= 0 && strings.HasSuffix(sig, swiftLabelsClose) {
-		return "(" + sig[i+len(swiftLabelsOpen):len(sig)-len(swiftLabelsClose)] + ")"
+	if labels, _, ok := swiftAppended(sig); ok {
+		return labels
 	}
 	list, ok := swiftParameterList(sig, name)
 	if !ok {
@@ -99,6 +112,7 @@ func SwiftLabelsOfSignature(sig, name string) string {
 // swiftParameterList splits the parenthesised list after the declared name at
 // its top-level commas. ok is false when the list does not close.
 func swiftParameterList(sig, name string) ([]string, bool) {
+	_, sig = swiftAttributes(sig)
 	keyword := "func "
 	if name == "init" {
 		keyword = "init"
@@ -207,17 +221,44 @@ func SwiftLabelsKnown(s string) bool { return strings.HasPrefix(s, swiftLabelsPr
 // closure fills a parameter of any label and each further one that of its own.
 // It must be asked only where both sides are known.
 func SwiftLabelsMatch(call, decl string) bool {
+	return swiftCallFits(call, decl, "")
+}
+
+// swiftCallFits is SwiftLabelsMatch where, with holds not empty, a trailing
+// closure fills only a parameter that can hold a function (SwiftClosuresFit).
+func swiftCallFits(call, decl, holds string) bool {
+	args, _, _ := strings.Cut(strings.TrimPrefix(call, swiftLabelsPrefix), ")")
+	listed := len(splitLabels(args))
+	labels := SwiftCallArguments(call)
+	params := splitLabels(strings.Trim(decl, "()"))
+	if len(holds) != len(params) {
+		holds = ""
+	}
+	return swiftLabelsFit(labels, listed, params, holds)
+}
+
+// SwiftCallArguments is the labels of a call (SwiftCallLabels) in order, "_" for
+// none and "" for a first trailing closure, which may fill any.
+func SwiftCallArguments(call string) []string {
 	args, trailing, _ := strings.Cut(strings.TrimPrefix(call, swiftLabelsPrefix), ")")
-	trailing = strings.Trim(trailing, "{}")
 	labels := splitLabels(args)
-	listed := len(labels)
-	for i, l := range splitLabels(trailing) {
+	for i, l := range splitLabels(strings.Trim(trailing, "{}")) {
 		if i == 0 {
-			l = "" // any label
+			l = ""
 		}
 		labels = append(labels, l)
 	}
-	return swiftLabelsFit(labels, listed, splitLabels(strings.Trim(decl, "()")))
+	return labels
+}
+
+// SwiftDeclaredLabels is the labels of a declaration (SwiftParamLabels) in
+// order, without the marks of defaults and variadics.
+func SwiftDeclaredLabels(decl string) []string {
+	labels := splitLabels(strings.Trim(decl, "()"))
+	for i, l := range labels {
+		labels[i] = strings.TrimRight(l, "?*")
+	}
+	return labels
 }
 
 func splitLabels(s string) []string {
@@ -228,21 +269,27 @@ func splitLabels(s string) []string {
 }
 
 // swiftLabelsFit matches the arguments left against the parameters left.
-// listed is how many of labels are in the parentheses.
-func swiftLabelsFit(labels []string, listed int, params []string) bool {
+// listed is how many of labels are in the parentheses; holds is a letter for
+// each parameter, or empty when what they hold is not known.
+func swiftLabelsFit(labels []string, listed int, params []string, holds string) bool {
 	if len(params) == 0 {
 		return len(labels) == 0
 	}
 	label := strings.TrimRight(params[0], "?*")
 	variadic := strings.HasSuffix(params[0], "*")
-	if len(labels) > 0 && (labels[0] == label || labels[0] == "") {
+	rest := ""
+	if holds != "" {
+		rest = holds[1:]
+	}
+	closureHere := listed > 0 || holds == "" || holds[0] == swiftHoldsFunction
+	if len(labels) > 0 && closureHere && (labels[0] == label || labels[0] == "") {
 		n := 1
 		for variadic && n < listed && labels[n] == "_" {
 			n++
 		}
-		if swiftLabelsFit(labels[n:], max(listed-n, 0), params[1:]) {
+		if swiftLabelsFit(labels[n:], max(listed-n, 0), params[1:], rest) {
 			return true
 		}
 	}
-	return label != params[0] && swiftLabelsFit(labels, listed, params[1:])
+	return label != params[0] && swiftLabelsFit(labels, listed, params[1:], rest)
 }

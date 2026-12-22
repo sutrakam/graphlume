@@ -270,7 +270,8 @@ A call that constructs a type is an `INSTANTIATES` edge to the type, not a
 `CALLS` edge: `Account(...)` in Python, `Type.new` in Ruby where the type
 writes no `new`, a Go conversion. The choice is the type rather than its
 constructor because several of these languages have no constructor in source
-and a compiler index reports the type. `callers` and `callers` read
+and a compiler index reports the type. A Swift construction has a `CALLS` edge
+beside it, to the one declared `init` its argument labels fit. `callers` and `callers` read
 `CALLS` only; impact analysis, test discovery, data-flow traversal and
 `references` follow both.
 
