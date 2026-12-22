@@ -481,6 +481,11 @@ func reresolveIncremental(
 		}
 		for _, n := range refNames {
 			names[n.Name] = struct{}{}
+			if n.Kind == string(model.KindTypeAlias) && (before.Language == "swift" || after.Language == "swift") {
+				// A Swift typealias decides which overloads take a trailing
+				// closure (registry settleSwiftTypes), and no call spells it.
+				classes["swift"] = struct{}{}
+			}
 			if n.Kind == "dependency" {
 				deps[strings.ToLower(n.Name)] = struct{}{}
 			}

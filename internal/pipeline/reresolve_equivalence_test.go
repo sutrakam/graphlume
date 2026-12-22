@@ -108,6 +108,16 @@ var equivalenceCases = []struct {
 		},
 	},
 	{
+		// The call names neither the typealias nor the file that changed.
+		name: "a Swift typealias becomes a function type",
+		tree: map[string]string{
+			"Alias.swift": "typealias Handler = String\n",
+			"Store.swift": "final class Store {\n    func put(_ h: Handler) { }\n    func put(all: () -> Void) { }\n}\n",
+			"Use.swift":   "func use(s: Store) {\n    s.put { }\n}\n",
+		},
+		ops: []equivOp{writeOp("Alias.swift", "typealias Handler = () -> Void\n")},
+	},
+	{
 		name: "7b remove a Dart barrel export",
 		tree: mixTree,
 		ops: []equivOp{writeOp("dart/lib/lib.dart",

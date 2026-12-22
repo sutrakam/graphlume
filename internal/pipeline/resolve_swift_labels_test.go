@@ -8,8 +8,8 @@ import (
 )
 
 // Swift overloads of one length are told apart by their argument labels.
-// Overloads whose labels are the same differ by type, which is not indexed,
-// and stay a low choice; so does a call whose labels no declaration takes.
+// Overloads whose labels are the same differ by type, which is compared for a
+// trailing closure only, and stay a low choice; so does a call whose labels no declaration takes.
 func TestSwiftCallsChooseTheOverloadByLabel(t *testing.T) {
 	got := langEdges(t, map[string]string{
 		"Sources/Lib/Store.swift": `final class Store {
@@ -56,7 +56,7 @@ func here() { free(y: 1) }
 		want model.Confidence
 	}{
 		{"plain", 2, model.ConfidenceHigh},
-		{"trailing", 2, model.ConfidenceLow}, // a first trailing closure may fill any label
+		{"trailing", 2, model.ConfidenceHigh}, // it may fill any label, and only this one holds a function
 		{"url", 3, model.ConfidenceHigh},
 		{"defaulted", 4, model.ConfidenceHigh},
 		{"eachAt", 6, model.ConfidenceHigh},
