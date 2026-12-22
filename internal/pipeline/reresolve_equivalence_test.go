@@ -130,6 +130,19 @@ var equivalenceCases = []struct {
 		},
 	},
 	{
+		// The call no longer singles out the extension's initialiser, which
+		// stays where it was: the edge to it is the reference's second one.
+		name: "a second Swift initialiser with the same labels is added",
+		tree: map[string]string{
+			"Sources/Core/Foo.swift": "final class Foo {\n    init(x: Int) { }\n}\n",
+			"Sources/Core/Ext.swift": "extension Foo {\n    convenience init(z: Int) { self.init(x: z) }\n}\n",
+			"Sources/App/Use.swift":  "import Core\nfunc b() { _ = Foo(z: 1) }\n",
+		},
+		ops: []equivOp{
+			writeOp("Sources/Core/Foo.swift", "final class Foo {\n    init(x: Int) { }\n    init(z: String) { }\n}\n"),
+		},
+	},
+	{
 		name: "7b remove a Dart barrel export",
 		tree: mixTree,
 		ops: []equivOp{writeOp("dart/lib/lib.dart",
@@ -446,6 +459,27 @@ func TestReResolveRepairsEveryOutcome(t *testing.T) {
 			}
 			inc.resolveAll()
 			diffEdges(t, "re-resolve", inc.edgeSet(), want)
+		})
+	}
+}
+
+// TestResetLeavesNoResolverEdge: a reference may write a second edge, to a
+// symbol other than the one it resolved to (a Swift construction's
+// initialiser, the @implementation of an Objective-C method). A reset takes
+// both: one left behind would outlive the reason it was written for.
+func TestResetLeavesNoResolverEdge(t *testing.T) {
+	for name, tree := range map[string]map[string]string{"swift": swiftFixture(), "objc": objcFixture()} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, tree)
+			before := h.edgeSet()
+			h.resolveAll()
+			if len(h.edgeSet()) == len(before) {
+				t.Fatal("resolving wrote no edge; there is nothing to reset")
+			}
+			if _, _, err := h.reg.ResetHeuristicResolutions(context.Background(), h.runID); err != nil {
+				t.Fatal(err)
+			}
+			diffEdges(t, "reset", h.edgeSet(), before)
 		})
 	}
 }

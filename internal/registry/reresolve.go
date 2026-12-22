@@ -615,6 +615,12 @@ func resetResolutions(ctx context.Context, tx *sql.Tx, runID int64, fileIDs []in
 // each chunk of files: 54 to 250 ms a chunk on a run of 121,000 edges, where
 // this reads the chunk's own edges in about 1 ms.
 //
+// A reference may write a second edge, to a symbol other than the one it
+// resolved to: a Swift construction's initialiser, the @implementation of an
+// Objective-C method. That one is found by its position, which is the
+// reference's own, unless a compiler decided a reference at the same place:
+// its reference is not resolved again, so nothing would write the edge back.
+//
 // The compiler's edges are left by source_id, which the schema ties to
 // confidence 'exact' (store.SourceCompilerID).
 func resetResolutionsSQL(n int) string {
@@ -625,11 +631,20 @@ func resetResolutionsSQL(n int) string {
 	const decided = `
 		     AND e.source_id <> ` + compilerSourceID + `
 		     AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (` + resolverEdgeKinds + `))
-		     AND EXISTS (
+		     AND (EXISTS (
 		         SELECT 1 FROM symbol_references sr
 		          WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line
 		            AND sr.resolved_symbol_id = e.dst_id
-		            AND sr.resolution = 'resolved' AND sr.resolution_source <> 'compiler')`
+		            AND sr.resolution = 'resolved' AND sr.resolution_source <> 'compiler')
+		       OR (e.source_id = (SELECT id FROM edge_sources WHERE name = 'source_code')
+		         AND EXISTS (
+		           SELECT 1 FROM symbol_references sr
+		            WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.start_col = e.evidence_col
+		              AND sr.resolution_source <> 'compiler')
+		         AND NOT EXISTS (
+		           SELECT 1 FROM symbol_references sr
+		            WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.start_col = e.evidence_col
+		              AND sr.resolution_source = 'compiler')))`
 	return `
 		DELETE FROM edges WHERE id IN (
 		  SELECT e.id FROM files f
