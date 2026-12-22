@@ -155,6 +155,7 @@ var cgoTagsQueries = map[string]string{
 (class_declaration name: (identifier) @name) @definition.class
 (interface_declaration name: (identifier) @name) @definition.interface
 (enum_declaration name: (identifier) @name) @definition.enum
+(enum_constant name: (identifier) @name) @definition.constant
 (record_declaration name: (identifier) @name) @definition.class
 (annotation_type_declaration name: (identifier) @name) @definition.interface
 (method_declaration name: (identifier) @name) @definition.method
@@ -171,9 +172,14 @@ var cgoTagsQueries = map[string]string{
 	// the function_definition rule already matches the def inside it, so a
 	// second rule made two symbols of every decorated function, one at the
 	// decorator and one at the `def`.
+	//
+	// A def of a class body is a method, as memberkind.go makes it on the
+	// pure-Go side.
 	"python": `
 (class_definition name: (identifier) @name) @definition.class
 (function_definition name: (identifier) @name) @definition.function
+(class_definition body: (block (function_definition name: (identifier) @name) @definition.method))
+(class_definition body: (block (decorated_definition definition: (function_definition name: (identifier) @name) @definition.method)))
 (module (expression_statement (assignment left: (identifier) @name) @definition.constant))
 `,
 
@@ -186,13 +192,16 @@ var cgoTagsQueries = map[string]string{
 	// The lexical_declaration and variable_declaration rules are queries.go's:
 	// `const Button = () => {}` and `var helper = function () {}` are the
 	// dominant component and helper forms, and without them this backend saw
-	// none of them. The value alternation keeps every other const out.
+	// none of them. The value alternation keeps every other const out. The enum
+	// member rules are symbol_kinds.go's.
 	"typescript": `
 (class_declaration name: (type_identifier) @name) @definition.class
 (abstract_class_declaration name: (type_identifier) @name) @definition.class
 (interface_declaration name: (type_identifier) @name) @definition.interface
 (type_alias_declaration name: (type_identifier) @name) @definition.type_alias
 (enum_declaration name: (identifier) @name) @definition.enum
+(enum_body (property_identifier) @name @definition.constant)
+(enum_assignment name: (property_identifier) @name) @definition.constant
 (function_declaration name: (identifier) @name) @definition.function
 (function_signature name: (identifier) @name) @definition.function
 (generator_function_declaration name: (identifier) @name) @definition.function
@@ -222,12 +231,19 @@ var cgoTagsQueries = map[string]string{
 // method identifier), never the object it is called on. That is how the pure-Go
 // path's rule that a receiver is not a call (`reader` in `reader.peek()`) is
 // matched here without a tree walk: the receiver is simply never captured.
+//
+// The Go composite literals are queries.go's, and the decorators written
+// without a call are lang_decorator_refs.go's.
 var cgoReferenceQueries = map[string]string{
 	"go": `
 (call_expression function: (identifier) @name) @reference.call
 (call_expression function: (parenthesized_expression (identifier) @name)) @reference.call
 (call_expression function: (selector_expression field: (field_identifier) @name)) @reference.call
 (call_expression function: (parenthesized_expression (selector_expression field: (field_identifier) @name))) @reference.call
+(composite_literal type: (type_identifier) @name @reference.call.new)
+(composite_literal type: (qualified_type name: (type_identifier) @name) @reference.call.new)
+(composite_literal type: (generic_type type: (type_identifier) @name) @reference.call.new)
+(composite_literal type: (generic_type type: (qualified_type name: (type_identifier) @name)) @reference.call.new)
 `,
 	"java": `
 (method_invocation name: (identifier) @name) @reference.call
@@ -236,11 +252,15 @@ var cgoReferenceQueries = map[string]string{
 	"python": `
 (call function: (identifier) @name) @reference.call
 (call function: (attribute attribute: (identifier) @name)) @reference.call
+(decorator (identifier) @name @reference.call)
+(decorator (attribute attribute: (identifier) @name) @reference.call)
 `,
 	"typescript": `
 (call_expression function: (identifier) @name) @reference.call
 (call_expression function: (member_expression property: (property_identifier) @name)) @reference.call
 (new_expression constructor: (identifier) @name) @reference.call
+(decorator (identifier) @name @reference.call)
+(decorator (member_expression property: (property_identifier) @name) @reference.call)
 `,
 }
 
@@ -519,7 +539,7 @@ var cgoCursorPool = sync.Pool{
 func runTags(ctx context.Context, q *cts.Query, root *cts.Node, src []byte, prefix string) ([]TaggedSymbol, error) {
 	cursor := cgoCursorPool.Get().(*cts.QueryCursor)
 	defer func() {
-		cursor.SetTimeout(0)
+		cursor.SetTimeoutMicros(0)
 		cgoCursorPool.Put(cursor)
 	}()
 	if err := boundCursor(ctx, cursor); err != nil {
@@ -580,7 +600,7 @@ func runTags(ctx context.Context, q *cts.Query, root *cts.Node, src []byte, pref
 func runImports(ctx context.Context, q *cts.Query, root *cts.Node, src []byte) ([]Import, error) {
 	cursor := cgoCursorPool.Get().(*cts.QueryCursor)
 	defer func() {
-		cursor.SetTimeout(0)
+		cursor.SetTimeoutMicros(0)
 		cgoCursorPool.Put(cursor)
 	}()
 	if err := boundCursor(ctx, cursor); err != nil {

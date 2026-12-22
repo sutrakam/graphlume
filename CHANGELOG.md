@@ -576,7 +576,7 @@ These change how the index is written or which edges are claimed, and each is of
 - A liveness probe of a waiter in the fair-lock queue never recreates the ticket it probes, and on Windows a ticket pending deletion counts as gone, not as a live waiter.
 - `ui` and `studio` exit with the error when their server fails to start, instead of hanging with nothing listening until a signal.
 - Spring routes: a package-private handler method is bound to its route, each class's `@RequestMapping` prefix applies only to its own methods, and the `path`/`value` attribute is read (a `produces = "..."` written first had become the route).
-- In `cgo_parser` builds the C runtime reads the same definitions as the pure-Go one: Go function-local consts and vars are no longer definitions, a decorated Python function is one symbol, not two, and a TypeScript const or var bound to an arrow function or function expression is a definition.
+- In `cgo_parser` builds the C runtime reads the same definitions as the pure-Go one: Go function-local consts and vars are no longer definitions, a decorated Python function is one symbol, not two, and a TypeScript const or var bound to an arrow function or function expression is a definition. So are TypeScript and Java enum members, a `def` in a Python class body is a method, and a Go composite literal and a decorator written without a call are references.
 - `outline --json` reports 0.0% for an empty file instead of `NaN%`.
 - `status` labels its readiness line `Health` instead of printing a second `Index` line. `doctor` reports recovered parser panics once, and the issue bundle includes that check. `install`'s summary hints name `--only` and `--create`, the flags `install` has.
 
