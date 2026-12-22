@@ -627,6 +627,10 @@ type SymbolIndexEntry struct {
 	// SwiftHolds says of each parameter of a Swift function whether it can
 	// hold a function (model.SwiftParamsHold), or "" where that is not known.
 	SwiftHolds string
+
+	// SwiftSelector is the selector `@objc(add:count:)` gives a Swift function
+	// for Objective-C, where its signature shows one.
+	SwiftSelector string
 }
 
 // setFlags reads the symbols.flags bit set into the entry.

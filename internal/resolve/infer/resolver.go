@@ -327,6 +327,10 @@ type Resolver struct {
 	objcSelectors       map[string][]string
 	objcSelectorsLoaded bool
 
+	// objcRenamed is the signatures of the Objective-C methods renamed for
+	// Swift, by selector, loaded with objcSelectors.
+	objcRenamed map[string][]string
+
 	// swiftInits is the initialisers of each Swift type name asked for.
 	// See swiftInitsOf.
 	swiftInits map[string][]registry.SymbolIndexEntry
@@ -709,8 +713,7 @@ func (r *Resolver) ResolveFile(
 		}
 		if bridgedAcrossSwiftObjC(spec, ref, best.entry) {
 			// Reached through the Swift and Objective-C name mapping
-			// (swiftobjc.go): the labels of an Objective-C selector are not
-			// compared with the call's.
+			// (swiftobjc.go), which models Swift's import rules in part.
 			best.confidence = weaker(best.confidence, model.ConfidenceMedium)
 			best.reason += " (the Objective-C selector " + objcSide(ref, best.entry) + " as Swift names it)"
 		}
@@ -919,6 +922,7 @@ func (r *Resolver) ResolveFile(
 			kept := r.candScratch[:0]
 			for _, c := range cands {
 				if spec.canBind(c, edgeKind) && !unreachablePrivate(c, fr.Path, pasted) && !r.privateElsewhere(spec, ref.Name, fr.Path, c) &&
+					!r.bridgedLabelsDiffer(spec, ref, c) &&
 					(spec.Name != "kotlin" || !kotlinSetUnreachable(fr.Path, c)) {
 					kept = append(kept, c)
 				}

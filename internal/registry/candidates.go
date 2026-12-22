@@ -303,6 +303,9 @@ func (c *CandidateCache) readSignature(e *SymbolIndexEntry, sig string) {
 		e.SwiftLabels = c.internKind(model.SwiftLabelsOfSignature(sig, e.Name))
 		// The types as written, until settleSwiftTypes has the typealiases.
 		e.SwiftHolds = model.SwiftTypesOfSignature(sig, e.Name)
+		if _, rest, ok := strings.Cut(sig, "@objc("); ok {
+			e.SwiftSelector, _, _ = strings.Cut(rest, ")")
+		}
 	default:
 		e.Extends, e.ReturnsReceiver = KotlinExtension(sig, e.Name)
 		e.Extends = c.internKind(e.Extends)

@@ -226,21 +226,38 @@ func SwiftLabelsMatch(call, decl string) bool {
 // swiftCallFits is SwiftLabelsMatch where, with holds not empty, a trailing
 // closure fills only a parameter that can hold a function (SwiftClosuresFit).
 func swiftCallFits(call, decl, holds string) bool {
-	args, trailing, _ := strings.Cut(strings.TrimPrefix(call, swiftLabelsPrefix), ")")
-	trailing = strings.Trim(trailing, "{}")
-	labels := splitLabels(args)
-	listed := len(labels)
-	for i, l := range splitLabels(trailing) {
-		if i == 0 {
-			l = "" // any label
-		}
-		labels = append(labels, l)
-	}
+	args, _, _ := strings.Cut(strings.TrimPrefix(call, swiftLabelsPrefix), ")")
+	listed := len(splitLabels(args))
+	labels := SwiftCallArguments(call)
 	params := splitLabels(strings.Trim(decl, "()"))
 	if len(holds) != len(params) {
 		holds = ""
 	}
 	return swiftLabelsFit(labels, listed, params, holds)
+}
+
+// SwiftCallArguments is the labels of a call (SwiftCallLabels) in order, "_" for
+// none and "" for a first trailing closure, which may fill any.
+func SwiftCallArguments(call string) []string {
+	args, trailing, _ := strings.Cut(strings.TrimPrefix(call, swiftLabelsPrefix), ")")
+	labels := splitLabels(args)
+	for i, l := range splitLabels(strings.Trim(trailing, "{}")) {
+		if i == 0 {
+			l = ""
+		}
+		labels = append(labels, l)
+	}
+	return labels
+}
+
+// SwiftDeclaredLabels is the labels of a declaration (SwiftParamLabels) in
+// order, without the marks of defaults and variadics.
+func SwiftDeclaredLabels(decl string) []string {
+	labels := splitLabels(strings.Trim(decl, "()"))
+	for i, l := range labels {
+		labels[i] = strings.TrimRight(l, "?*")
+	}
+	return labels
 }
 
 func splitLabels(s string) []string {
