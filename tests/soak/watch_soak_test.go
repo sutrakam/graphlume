@@ -82,6 +82,11 @@ func TestWatcherEndurance(t *testing.T) {
 		applyMu.Unlock()
 	}
 
+	// rescan is set when the watcher reports events its own queue dropped. The
+	// next batch then re-diffs the tree, as `graphlume watch` does on every one.
+	var rescan atomic.Bool
+	var dropReports atomic.Int64
+
 	var wg sync.WaitGroup
 
 	// Error drain. The watcher documents that a caller which ignores Errors
@@ -108,6 +113,11 @@ func TestWatcherEndurance(t *testing.T) {
 				failApply(fmt.Errorf("watch descriptor limit hit on a %d-file fixture: %w", *flagFiles, err))
 				continue
 			}
+			if errors.Is(err, watch.ErrEventsDropped) {
+				dropReports.Add(1)
+				rescan.Store(true)
+				continue
+			}
 			t.Logf("watcher error (non-fatal): %v", err)
 		}
 	}()
@@ -132,6 +142,11 @@ func TestWatcherEndurance(t *testing.T) {
 						}
 						failApply(fmt.Errorf("apply %s (%s): %w", fc.Path, fc.Kind, err))
 					}
+				}
+			}
+			if rescan.Swap(false) {
+				if _, err := r.reconcile(ctx); err != nil {
+					failApply(fmt.Errorf("reconcile after dropped events: %w", err))
 				}
 			}
 			lastBatch.Store(time.Now().UnixNano())
@@ -249,6 +264,7 @@ func TestWatcherEndurance(t *testing.T) {
 		len(diverged), allowed, renames)
 	tr.notef("tolerated    %d apply(s) raced a delete, %d kernel event-queue overflow(s)",
 		c.raced.Load(), c.overflows.Load())
+	tr.notef("rescans      %d report(s) of events dropped by the watcher's own queue", dropReports.Load())
 	tr.sample()
 	tr.finish(t)
 }
