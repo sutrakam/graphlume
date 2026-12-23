@@ -288,9 +288,10 @@ func statusRun(cmd *cobra.Command, g *Global, render func(*cobra.Command, *Globa
 			return err
 		}
 
-		// Started before the counts: the walk and the coverage query are
-		// the two slowest reads (1.3 s and 0.9 s on the private corpus) and depend on
-		// nothing below. The pool allows 8 read-only connections.
+		// Started before the counts: these reads are the slowest (the walk
+		// 1.3 s on the private corpus; the others each count every symbol or
+		// every file of the run) and depend on nothing below. The pool
+		// allows 8 read-only connections.
 		collectChanged := startChangedSinceIndex(ctx, g, db, runID)
 		type coverage struct {
 			langs []registry.CheckedLanguage
@@ -301,6 +302,10 @@ func statusRun(cmd *cobra.Command, g *Global, render func(*cobra.Command, *Globa
 			l, err := registry.New(db).CompilerCoverage(ctx, runID, gotypes.Detail)
 			covCh <- coverage{l, err}
 		}()
+		langSymbolsCh := make(chan map[string]int64, 1)
+		go func() { langSymbolsCh <- symbolsByLanguage(ctx, db, runID) }()
+		semCh := make(chan semanticStatus, 1)
+		go func() { semCh <- g.semanticStatusFor(ctx, false) }()
 
 		// Count live rows rather than reading index_runs' snapshot columns.
 		//
@@ -395,7 +400,7 @@ func statusRun(cmd *cobra.Command, g *Global, render func(*cobra.Command, *Globa
 		st.ParseFailures = summary.Abandoned()
 		st.PartialParses = summary.SyntaxErrors + summary.Incomplete + summary.LegacyPartial
 		st.IndexRun = runID
-		st.ScopeBreakdown = buildScopeBreakdown(ctx, db, runID, &st)
+		st.ScopeBreakdown = buildScopeBreakdown(ctx, db, runID, &st, <-langSymbolsCh)
 		if finished > 0 {
 			st.LastIndexed = time.Unix(finished, 0).Format(time.RFC3339)
 		}
@@ -412,7 +417,7 @@ func statusRun(cmd *cobra.Command, g *Global, render func(*cobra.Command, *Globa
 		}
 		h := indexhealth.Read(filepath.Dir(dbPath), dbPath, true, queue, time.Now())
 		st.Health = &h
-		sem := g.semanticStatusFor(ctx, false)
+		sem := <-semCh
 		st.Semantic = &sem
 		if c := collectChanged(); c.ok {
 			st.ChangedSinceIndex = len(c.files)
@@ -930,7 +935,30 @@ func scopeCategory(lang string) string {
 	return "Config & Infra"
 }
 
-func buildScopeBreakdown(ctx context.Context, db *store.DB, runID int64, st *statusReport) []ScopeTypeAnalysis {
+// symbolsByLanguage counts a run's symbols per file language, for
+// buildScopeBreakdown. A read that fails leaves the counts it could not make out.
+func symbolsByLanguage(ctx context.Context, db *store.DB, runID int64) map[string]int64 {
+	langSymbols := make(map[string]int64)
+	sRows, err := db.QueryContext(ctx, `
+		SELECT COALESCE(f.language, ''), count(s.id)
+		FROM symbols s
+		JOIN files f ON f.id = s.file_id AND f.index_run_id = s.index_run_id
+		WHERE s.index_run_id = ? AND s.kind <> 'file'
+		GROUP BY f.language`, runID)
+	if err == nil {
+		defer sRows.Close()
+		for sRows.Next() {
+			var lang string
+			var count int64
+			if err := sRows.Scan(&lang, &count); err == nil {
+				langSymbols[lang] = count
+			}
+		}
+	}
+	return langSymbols
+}
+
+func buildScopeBreakdown(ctx context.Context, db *store.DB, runID int64, st *statusReport, langSymbols map[string]int64) []ScopeTypeAnalysis {
 	if st.Files == 0 {
 		return nil
 	}
@@ -948,24 +976,6 @@ func buildScopeBreakdown(ctx context.Context, db *store.DB, runID int64, st *sta
 			var count int64
 			if err := rows.Scan(&lang, &count); err == nil {
 				langFiles[lang] = count
-			}
-		}
-	}
-
-	langSymbols := make(map[string]int64)
-	sRows, err := db.QueryContext(ctx, `
-		SELECT COALESCE(f.language, ''), count(s.id)
-		FROM symbols s
-		JOIN files f ON f.id = s.file_id AND f.index_run_id = s.index_run_id
-		WHERE s.index_run_id = ? AND s.kind <> 'file'
-		GROUP BY f.language`, runID)
-	if err == nil {
-		defer sRows.Close()
-		for sRows.Next() {
-			var lang string
-			var count int64
-			if err := sRows.Scan(&lang, &count); err == nil {
-				langSymbols[lang] = count
 			}
 		}
 	}

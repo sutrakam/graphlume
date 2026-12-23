@@ -23,6 +23,7 @@ internal/registry/contradicted.go:132 idx_refs_file_line
 internal/registry/depcalls.go:29 idx_symbols_file
 internal/registry/depcalls.go:37 idx_refs_file_line
 internal/registry/each.go:80 idx_refs_run_receiver
+internal/registry/externalsites.go:108 idx_refs_file_line
 internal/registry/filecaller.go:244 idx_edges_src
 internal/registry/guided.go:115 idx_symbols_file_name
 internal/registry/hierarchy.go:52 idx_refs_name_binding
@@ -35,12 +36,12 @@ internal/registry/proofpending.go:41 idx_edges_dst
 internal/registry/questionsignals.go:29 idx_refs_name_binding
 internal/registry/questionsignals.go:58 idx_edges_dst
 internal/registry/questionsignals.go:58 idx_edges_src
-internal/registry/references.go:1726 idx_edges_evidence
+internal/registry/references.go:1727 idx_edges_evidence
 internal/registry/references.go:255 idx_refs_bound_sites
-internal/registry/reresolve.go:331 idx_refs_run_receiver
-internal/registry/reresolve.go:340 idx_refs_run_receiver
-internal/registry/reresolve.go:648 idx_edges_evidence
-internal/registry/reresolve.go:652 idx_edges_evidence_path
+internal/registry/reresolve.go:343 idx_refs_run_receiver
+internal/registry/reresolve.go:352 idx_refs_run_receiver
+internal/registry/reresolve.go:661 idx_edges_evidence
+internal/registry/reresolve.go:665 idx_edges_evidence_path
 internal/registry/runstats.go:281 idx_edges_dst
 internal/registry/runstats_files.go:255 idx_symbols_file
 internal/registry/runstats_files.go:272 idx_refs_file_line

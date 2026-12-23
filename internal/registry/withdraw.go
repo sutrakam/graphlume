@@ -112,6 +112,32 @@ func (r *Registry) DeleteEdges(ctx context.Context, ids []int64) (int, error) {
 	return n, nil
 }
 
+// evidenceFileSQL is edges_v's evidence_file for a statement that reads edges
+// itself, as e.
+const evidenceFileSQL = `COALESCE((SELECT f.path FROM files f WHERE f.id = e.evidence_file_id), e.evidence_path, '')`
+
+// The counts status and init print of a run's compiler proof. They name
+// source_id = 1 on edges, so they read the compiler's edges through
+// idx_edges_compiler: edges_v's source name reads every edge of the run.
+var (
+	goTypesCoverageSQL = `
+		SELECT count(DISTINCT ` + evidenceFileSQL + `), count(*) FROM edges e
+		 WHERE e.index_run_id = ? AND e.source_id = 1 AND e.confidence = 'exact' AND ` + detailIs("e.detail")
+
+	// Per Go file: a code edge seen in it (the first one found settles it), and
+	// no edge written under the detail.
+	goFilesOnlyGradedSQL = `
+		SELECT count(*) FROM files f
+		 WHERE f.index_run_id = ? AND f.language = 'go'
+		   AND EXISTS (SELECT 1 FROM edges e
+		        WHERE e.evidence_file_id = f.id AND e.index_run_id = f.index_run_id
+		          AND e.kind_id IN (SELECT id FROM edge_kinds
+		               WHERE name IN ('CALLS','REFERENCES','INSTANTIATES','IMPLEMENTS','EXTENDS')))
+		   AND NOT EXISTS (SELECT 1 FROM edges e
+		        WHERE e.index_run_id = f.index_run_id AND e.evidence_file_id = f.id
+		          AND e.source_id = 1 AND ` + detailIs("e.detail") + `)`
+)
+
 // GoTypesCoverage reports how much of a run's Go code the built-in type check
 // stands behind: the Go files indexed, the files that carry at least one exact
 // edge written under detail, and the exact edge count. An edge lowered because
@@ -121,9 +147,7 @@ func (r *Registry) GoTypesCoverage(ctx context.Context, runID int64, detail stri
 		`SELECT count(*) FROM files WHERE index_run_id = ? AND language = 'go'`, runID).Scan(&goFiles); err != nil {
 		return 0, 0, 0, fmt.Errorf("registry: count go files: %w", err)
 	}
-	if err = r.db.QueryRowContext(ctx, `
-		SELECT count(DISTINCT evidence_file), count(*) FROM edges_v
-		 WHERE index_run_id = ? AND source = 'compiler' AND confidence = 'exact' AND `+detailIs("detail"), append([]any{runID}, detailArgs(detail)...)...).Scan(&checkedFiles, &edges); err != nil {
+	if err = r.db.QueryRowContext(ctx, goTypesCoverageSQL, append([]any{runID}, detailArgs(detail)...)...).Scan(&checkedFiles, &edges); err != nil {
 		return 0, 0, 0, fmt.Errorf("registry: count type-checked edges: %w", err)
 	}
 	return goFiles, checkedFiles, edges, nil
@@ -135,18 +159,9 @@ func (r *Registry) GoTypesCoverage(ctx context.Context, runID int64, detail stri
 // type check left unproven. A file with no code edge has nothing to prove, and
 // SQL or messaging edges are not the Go compiler's to prove.
 func (r *Registry) GoFilesWithOnlyGradedCode(ctx context.Context, runID int64, detail string) (int64, error) {
-	// One pass over the run's Go evidence, grouped by file, rather than two
-	// correlated lookups per file: status runs this on every call.
 	var n int64
-	if err := r.db.QueryRowContext(ctx, `
-		SELECT count(*) FROM (
-		  SELECT e.evidence_file FROM edges_v e
-		   WHERE e.index_run_id = ?
-		     AND e.evidence_file IN (SELECT path FROM files WHERE index_run_id = ? AND language = 'go')
-		   GROUP BY e.evidence_file
-		  HAVING sum(e.kind IN ('CALLS','REFERENCES','INSTANTIATES','IMPLEMENTS','EXTENDS')) > 0
-		     AND sum(e.source = 'compiler' AND `+detailIs("e.detail")+`) = 0)`,
-		append([]any{runID, runID}, detailArgs(detail)...)...).Scan(&n); err != nil {
+	if err := r.db.QueryRowContext(ctx, goFilesOnlyGradedSQL,
+		append([]any{runID}, detailArgs(detail)...)...).Scan(&n); err != nil {
 		return 0, fmt.Errorf("registry: count go files with only graded code: %w", err)
 	}
 	return n, nil
