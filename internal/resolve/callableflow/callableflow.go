@@ -45,12 +45,16 @@ const DefaultBudget = 2_000_000
 // MaxSourceBytes is the largest file analysed; a larger one is over budget.
 // The analysis parses the file a second time, and on Go's net/http sources
 // that parse costs about as much as the indexing parse did, so the cap and
-// the timeout below keep its worst case per file small.
+// the parser's own step limits keep its worst case per file small.
 const MaxSourceBytes = 256 << 10
 
-// parseTimeoutMicros, times raceClockScale, bounds the parse of one file; a
-// parse stopped by it is over budget.
-const parseTimeoutMicros = 500_000
+// parseCeilingMicros is the wall-clock safety net of one file's parse, the
+// indexing parse's own (parse.DefaultParseCeiling); a parse stopped by it is
+// over budget. It is never the working limit: what a file gives must not
+// depend on how busy the machine is. At half a second, a 110 KB file that
+// parses in 0.1 s lost its sites on a loaded machine, and two indexes of the
+// same tree disagreed.
+const parseCeilingMicros = 60_000_000
 
 // ErrBudget means the file was too large or too costly to analyse; no site is
 // reported for it.
@@ -136,7 +140,7 @@ func AnalyzeBudget(ctx context.Context, lang string, src []byte, budget int) ([]
 		return nil, err
 	}
 	ps := ts.NewParser(tl)
-	ps.SetTimeoutMicros(parseTimeoutMicros * raceClockScale)
+	ps.SetTimeoutMicros(parseCeilingMicros)
 	tree, err := ps.Parse(src)
 	if err != nil {
 		return nil, err
