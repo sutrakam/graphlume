@@ -138,9 +138,6 @@ internal/cli/verify_diff_test.go:generic-api-key:190
 internal/compress/compress_test.go:aws-access-token:275
 internal/deps/redactcut_test.go:github-pat:14
 internal/hookledger/ledger_test.go:curl-auth-header:133
-internal/mcp/audit_test.go:stripe-access-token:221
-internal/mcp/audit_test.go:stripe-access-token:27
-internal/mcp/audit_test.go:stripe-access-token:43
 internal/parse/redactcut_test.go:github-pat:13
 internal/pipeline/sink_writer_test.go:stripe-access-token:202
 internal/pipeline/testdata/golden/v7/incremental.json:generic-api-key:14

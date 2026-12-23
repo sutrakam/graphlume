@@ -24,7 +24,7 @@ import (
 
 // auditCanaries are argument values no audit log may contain: what someone was
 // working on, and a credential pasted into a task.
-var auditCanaries = []string{"updateStatus", "rotate-the-billing-key", "sk_live_51HcanaryCANARY0000000000", "zzUnknownProbe"}
+var auditCanaries = []string{"updateStatus", "rotate-the-billing-key", "sk_live_" + "51HcanaryCANARY0000000000", "zzUnknownProbe"}
 
 var testSalt = bytes.Repeat([]byte{7}, 32)
 
@@ -40,7 +40,7 @@ func TestAuditNeverPersistsRawArguments(t *testing.T) {
 
 	callTool(t, fs.sess, "impact", map[string]any{"symbol": "updateStatus"})
 	callTool(t, fs.sess, "context", map[string]any{
-		"task": "rotate-the-billing-key using sk_live_51HcanaryCANARY0000000000 " + strings.Repeat("x", 4000),
+		"task": "rotate-the-billing-key using sk_live_" + "51HcanaryCANARY0000000000 " + strings.Repeat("x", 4000),
 	})
 	inv, err := fs.srv.NewInvoker(ctx, "rest")
 	if err != nil {
@@ -218,7 +218,7 @@ func TestAuditSaltPersistsPerUser(t *testing.T) {
 func TestPurgeAuditArgumentsRewritesOldLogs(t *testing.T) {
 	parallelTest(t)
 	old := `{"time":"2026-11-12T09:00:00Z","transport":"mcp","tool":"context","arguments":{"task":"rotate-the-billing-key"},"duration_ms":4,"outcome":"ok","result_bytes":10,"future_field":7}
-{"time":"2026-11-12T09:01:00Z","transport":"mcp","tool":"context","arguments":"{\"task\":\"sk_live_51HcanaryCANARY0000000000","arguments_truncated":true,"duration_ms":4,"outcome":"ok","result_bytes":10}
+{"time":"2026-11-12T09:01:00Z","transport":"mcp","tool":"context","arguments":"{\"task\":\"sk_live_` + `51HcanaryCANARY0000000000","arguments_truncated":true,"duration_ms":4,"outcome":"ok","result_bytes":10}
 {"time":"2026-11-12T09:02:00Z","transport":"mcp","tool":"search","arg_shape":[{"name":"query","type":"string","bytes":9}],"arg_hash":"0a0b0c0d","duration_ms":4,"outcome":"ok","result_bytes":10}
 {"time":"2026-11-12T09:03:00Z","tool":"search","arguments":{"query":"updateStatus"
 `
