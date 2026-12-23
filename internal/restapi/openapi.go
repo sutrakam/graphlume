@@ -94,10 +94,11 @@ func OpenAPI(tools []mcp.ToolInfo, info Info) map[string]any {
 					"type":     "object",
 					"required": []string{"tool", "text", "is_error"},
 					"properties": map[string]any{
-						"tool":     map[string]any{"type": "string", "description": "The tool that answered, by its current name."},
-						"text":     map[string]any{"type": "string", "description": "The rendered answer, as an MCP client receives it."},
-						"result":   map[string]any{"type": "object", "description": "The same answer as structured data."},
-						"is_error": map[string]any{"type": "boolean", "description": "The tool's own failure flag: a refusal, a malformed call or a malfunction."},
+						"tool":           map[string]any{"type": "string", "description": "The tool that answered, by its current name."},
+						"text":           map[string]any{"type": "string", "description": "The rendered answer, as an MCP client receives it."},
+						"result":         map[string]any{"type": "object", "description": "The same answer as structured data."},
+						"is_error":       map[string]any{"type": "boolean", "description": "The tool's own failure flag: a refusal, a malformed call or a malfunction."},
+						"schema_version": map[string]any{"type": "integer", "description": "The version of this document's shape; fields are only ever added within one version."},
 					},
 				},
 				"Error": map[string]any{

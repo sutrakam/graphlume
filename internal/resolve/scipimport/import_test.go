@@ -198,6 +198,11 @@ func repoIndex(t *testing.T) (*registry.Registry, int64, map[string]int64) {
 	if err := reg.CommitRun(ctx, run.ID); err != nil {
 		t.Fatal(err)
 	}
+	// The pipeline writes every symbol under its stable key; without one no
+	// SCIP key can be recorded for it (registry.RecordSCIPKeys).
+	if _, err := reg.BackfillStableKeys(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
 	return reg, run.ID, ids
 }
 
@@ -759,5 +764,21 @@ func TestImportDeclinesAReceiver(t *testing.T) {
 	}
 	if got := edgeAt(t, reg, runID, ids["Handle"], ids["updateStatus"]); got.Kind != model.EdgeReferences {
 		t.Errorf("Handle -> updateStatus is %s, want REFERENCES", got.Kind)
+	}
+}
+
+// TestAnEmptyIndexIsNotBlamedOnAnotherCommit: an indexer that could not load
+// its project (dependencies not installed) writes an index with no documents,
+// and the error said it was "probably built from a different commit".
+func TestAnEmptyIndexIsNotBlamedOnAnotherCommit(t *testing.T) {
+	ctx := context.Background()
+	reg, runID, _ := repoIndex(t)
+	path := scipFile(t)
+	_, err := NewImporter(reg, runID, scip.Options{RepoRoot: "/build/repo"}).Import(ctx, path)
+	if err == nil {
+		t.Fatal("an empty index was accepted silently")
+	}
+	if contains(err.Error(), "different commit") || !contains(err.Error(), "empty") {
+		t.Errorf("an empty index must be called empty, not blamed on another commit: %q", err)
 	}
 }

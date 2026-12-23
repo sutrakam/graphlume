@@ -38,6 +38,7 @@ func execute(root string, args ...string) (string, string, int) {
 // Raw FTS5 syntax is never handed to the engine: the CLI builds the query as
 // search does.
 func TestSearchTakesPunctuationAsWords(t *testing.T) {
+	parallelTest(t)
 	root := surfaceProject(t)
 	for _, q := range []string{"a.go", "main()", "hello-world", "x:y", "AND", `"`} {
 		if out, err := run(t, root, "search", q); err != nil &&
@@ -52,6 +53,7 @@ func TestSearchTakesPunctuationAsWords(t *testing.T) {
 }
 
 func TestSearchJSONUsesSnakeCaseKeys(t *testing.T) {
+	parallelTest(t)
 	root := surfaceProject(t)
 	out, err := run(t, root, "--json", "search", "hello")
 	if err != nil {
@@ -70,6 +72,7 @@ func TestSearchJSONUsesSnakeCaseKeys(t *testing.T) {
 }
 
 func TestLimitMustBePositive(t *testing.T) {
+	parallelTest(t)
 	root := surfaceProject(t)
 	for _, cmd := range []string{"search", "symbol"} {
 		for _, n := range []string{"0", "-1"} {
@@ -84,17 +87,23 @@ func TestLimitMustBePositive(t *testing.T) {
 }
 
 func TestJSONErrorsGoToStdout(t *testing.T) {
+	parallelTest(t)
 	root := surfaceProject(t)
-	for _, args := range [][]string{
-		{"callers", "nonexistent"},
-		{"callers", "a.*b[("},
-		{"callers", strings.Repeat("x", 10000)},
-		{"search", ""},
-		{"symbol", "Dup", "-n", "0"},
+	for _, tc := range []struct {
+		args []string
+		want int
+	}{
+		{[]string{"callers", "nonexistent"}, 1},
+		{[]string{"callers", "a.*b[("}, 1},
+		{[]string{"callers", strings.Repeat("x", 10000)}, 1},
+		// A bad argument is a usage error under the exit-code convention.
+		{[]string{"search", ""}, 2},
+		{[]string{"symbol", "Dup", "-n", "0"}, 2},
 	} {
+		args := tc.args
 		out, errText, code := execute(root, append([]string{"--json"}, args...)...)
-		if code != 1 {
-			t.Errorf("%v: exit %d, want 1", args[:1], code)
+		if code != tc.want {
+			t.Errorf("%v: exit %d, want %d", args[:1], code, tc.want)
 		}
 		var v struct {
 			Error struct {
@@ -112,12 +121,60 @@ func TestJSONErrorsGoToStdout(t *testing.T) {
 }
 
 func TestSymbolNotFoundJSONHasEmptyList(t *testing.T) {
+	parallelTest(t)
 	root := surfaceProject(t)
+	// A miss exits 1 (audit W-4) and still prints the JSON answer.
 	out, err := run(t, root, "--json", "symbol", "nonexist")
-	if err != nil {
-		t.Fatal(err)
+	if code := exitCodeOf(err); code != 1 {
+		t.Fatalf("symbol miss: exit %d (%v), want 1", code, err)
 	}
 	if !strings.Contains(out, `"symbols": []`) {
 		t.Errorf("symbols must be [] not null:\n%s", out)
+	}
+}
+
+// Run as gl, the root names itself gl in help and in an unknown-command error.
+func TestRootNamedGL(t *testing.T) {
+	cmd := NewRootNamed("gl")
+	cmd.SetArgs([]string{"--help"})
+	var out, errb bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errb)
+	if code := executeRoot(context.Background(), cmd, &out, &errb); code != 0 {
+		t.Fatalf("help exit %d: %s", code, errb.String())
+	}
+	for _, want := range []string{"gl [command]", "gl init --all", "gl doctor"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("help lacks %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "graphlume init --all") {
+		t.Errorf("help still says graphlume in QUICK START:\n%s", out.String())
+	}
+
+	cmd = NewRootNamed("gl")
+	cmd.SetArgs([]string{"nosuchcmd"})
+	out.Reset()
+	errb.Reset()
+	cmd.SetOut(&out)
+	cmd.SetErr(&errb)
+	if code := executeRoot(context.Background(), cmd, &out, &errb); code == 0 {
+		t.Fatal("unknown command exited 0")
+	}
+	if !strings.Contains(errb.String()+out.String(), `for "gl"`) {
+		t.Errorf("unknown-command error does not name gl: %s%s", out.String(), errb.String())
+	}
+}
+
+// Run under its own name, nothing changes.
+func TestRootDefaultName(t *testing.T) {
+	cmd := NewRoot()
+	cmd.SetArgs([]string{"--help"})
+	var out, errb bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errb)
+	executeRoot(context.Background(), cmd, &out, &errb)
+	if !strings.Contains(out.String(), "graphlume [command]") || !strings.Contains(out.String(), "graphlume init --all") {
+		t.Errorf("default help changed:\n%s", out.String())
 	}
 }

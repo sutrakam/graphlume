@@ -1,0 +1,30 @@
+{
+  "disposition": "fail",
+  "findings": [
+    {"kind": "secret_path", "summary": ".env is a credential file, and this change touches it.", "path": ".env", "evidence": ".env matches the env-file pattern", "standing": "fact", "severity": "high"},
+    {"kind": "policy_violation", "summary": "store.go breaks forbid_edge store-no-http: store calls net/http.", "path": "store.go", "evidence": "store.go:12 calls http.Get (exact confidence)", "confidence": "exact", "standing": "fact", "severity": "high"},
+    {"kind": "broken_caller", "summary": "Place in service.go calls Save, which this change changed the signature of, and service.go was not changed.", "path": "service.go", "symbol": "Place", "evidence": "service.go:3 calls Save (exact confidence); Save at store.go:3: parameter count changed from 1 to 2", "confidence": "exact", "standing": "fact", "severity": "high"},
+    {"kind": "broken_caller", "summary": "Checkout in web/cart.go calls Save, which this change changed the signature of, and web/cart.go was not changed.", "path": "web/cart.go", "symbol": "Checkout", "evidence": "web/cart.go:88 calls Save (high confidence); Save at store.go:3: parameter count changed from 1 to 2", "confidence": "high", "standing": "lead", "severity": "medium"},
+    {"kind": "broken_caller", "summary": "Retry in jobs/retry.go calls Save, which this change changed the signature of.", "path": "jobs/retry.go", "symbol": "Retry", "evidence": "jobs/retry.go:17 calls Save (medium confidence); see @maintainers <img src=x> [docs](https://example.invalid)", "confidence": "medium", "standing": "lead", "severity": "medium"},
+    {"kind": "untested_change", "summary": "Refund in store.go changed, and no test reaches it.", "path": "store.go", "symbol": "Refund", "evidence": "the index finds no test covering Refund (store.go) other than ones this change edited, and no edited test names it or a caller of it", "confidence": "low", "standing": "lead", "severity": "medium"},
+    {"kind": "unreached_test", "summary": "TestLoad in store_test.go was edited, and it reaches none of the 2 definition(s) this change edited.", "path": "store_test.go", "symbol": "TestLoad", "evidence": "store_test.go:5 as edited names none of Refund, Save, nor anything the index says calls them", "confidence": "low", "standing": "lead", "severity": "low"},
+    {"kind": "new_table_write", "summary": "Save in store.go now writes table payments.", "path": "store.go", "symbol": "Save", "evidence": "store.go:7 writes payments; the version before this change did not", "confidence": "high", "standing": "lead", "severity": "medium"},
+    {"kind": "new_config_key", "summary": "store.go now uses configuration key SAVE_MODE.", "path": "store.go", "symbol": "SAVE_MODE", "evidence": "store.go:6 names key SAVE_MODE; the version before this change did not (the value is never read)", "confidence": "high", "standing": "lead", "severity": "low"}
+  ],
+  "excluded": [
+    {"reason": "callers of a changed signature reached across edges weaker than the \"medium\" floor", "count": 2}
+  ],
+  "unknowns": [
+    "1 changed definition(s) existed before this change but are not in the index (or no index was supplied), so the tests that reach them are unresolved, not absent."
+  ],
+  "checked": {"changed_files": 3, "scope_entries": 0, "out_of_scope_entries": 0, "blast_radius_symbols": 0, "named_tests": 0, "declared_changed_files": 0, "changed_scope_symbols": 0, "attributed_violations": 0, "architecture_consulted": true},
+  "questions": [],
+  "changed_files": [".env", "service.go", "store.go"],
+  "test_plan": {
+    "commands": [
+      {"runner": "go", "dir": ".", "command": "go test -race . -run '^(TestPlace)$'", "tests": ["TestPlace"], "files": ["service_test.go"], "signal": "graph", "confidence": "exact"},
+      {"runner": "go", "dir": "web", "command": "go test -race ./cart -run '^(TestCheckout)$'", "tests": ["TestCheckout"], "files": ["web/cart/cart_test.go"], "signal": "naming_convention", "confidence": "medium"}
+    ],
+    "unplanned": [{"test": "test_refund", "file": "py/test_refund.py", "reason": "no runner detected"}]
+  }
+}

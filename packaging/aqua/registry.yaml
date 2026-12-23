@@ -1,0 +1,31 @@
+# aqua registry entry for GraphLume: the file to submit as
+# pkgs/sutrakam/graphlume/registry.yaml in a pull request to
+# https://github.com/aquaproj/aqua-registry (see docs/operations/distribution.md).
+# It needs no change per release: aqua reads the version from the tag and the
+# checksums from the release's SHA256SUMS. mise reads aqua's registry too.
+packages:
+  - type: github_release
+    repo_owner: sutrakam
+    repo_name: graphlume
+    description: Compiler-proven code intelligence for AI coding agents, served locally over MCP.
+    files:
+      - name: graphlume
+    asset: graphlume_{{.Version}}_{{.OS}}_{{.Arch}}.{{.Format}}
+    format: tar.xz
+    overrides:
+      - goos: windows
+        format: zip
+    # From v1.1.0 the macOS and Linux archives are .tar.xz; v1.0.0's are .tar.gz.
+    version_constraint: semver(">= 1.1.0")
+    version_overrides:
+      - version_constraint: "true"
+        format: tar.gz
+    supported_envs:
+      - darwin
+      - linux
+      - windows/amd64
+      - windows/arm64
+    checksum:
+      type: github_release
+      asset: SHA256SUMS
+      algorithm: sha256

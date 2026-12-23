@@ -222,7 +222,11 @@ func packedRepo(tb testing.TB) *Repo {
 // screen for a portal that runs out of file descriptors after a few hundred
 // requests, which is a slower and far less obvious failure.
 func TestPooledWalkReleasesItsDescriptors(t *testing.T) {
-	t.Parallel()
+	// Not parallel: the probe below reads the lowest free descriptor of the
+	// whole process, and the package's parallel tests open and close their
+	// own repositories meanwhile (a reading of 18 before and 5 after was seen
+	// among them, 4 and 4 alone). A sequential test runs while every parallel
+	// one is paused, so the count is this walk's alone.
 	if runtime.GOOS == "windows" {
 		t.Skip("this counts descriptors by their number, which is a POSIX property")
 	}

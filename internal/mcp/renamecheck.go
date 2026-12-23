@@ -1,7 +1,10 @@
 package mcp
 
 import (
+	"context"
 	"fmt"
+	"path"
+	"sort"
 	"strings"
 	"unicode"
 )
@@ -142,4 +145,56 @@ func displayLanguage(lang string) string {
 		return "this language"
 	}
 	return strings.ToUpper(lang[:1]) + lang[1:]
+}
+
+// renameHazards lists what a rename to newName would break that the proven
+// sites alone do not show: a definition of newName already in the target's
+// package and owner, and, in Go, a change of the name's first-letter case,
+// which flips its export and breaks every file outside the package that
+// refers to it. Each entry is a note; none refuses the plan.
+func (s *Server) renameHazards(ctx context.Context, lookup refLookup, newName string) []string {
+	var notes []string
+	t := lookup.Target
+	dir := path.Dir(t.FilePath)
+	if others, _, err := s.deps.Registry.SymbolCandidates(ctx, lookup.RunID, newName, maxSelectRows); err == nil {
+		for _, o := range others {
+			if o.ID == t.ID || path.Dir(o.FilePath) != dir || o.Owner != t.Owner {
+				continue
+			}
+			notes = append(notes, fmt.Sprintf(
+				"Collision: this package already defines %s (%s at %s:%d); renaming %s to it would redeclare the name.",
+				newName, o.Kind, o.FilePath, o.StartLine, t.Name))
+			break
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(t.Language), "go") && isExportedGo(t.Name) != isExportedGo(newName) {
+		seen := map[string]bool{}
+		var files []string
+		for _, it := range lookup.Items {
+			if path.Dir(it.Path) != dir && !seen[it.Path] {
+				seen[it.Path] = true
+				files = append(files, it.Path)
+			}
+		}
+		sort.Strings(files)
+		msg := fmt.Sprintf("Export change: renaming %s to %s changes whether %s is exported.", t.Name, newName, t.Name)
+		if len(files) == 0 {
+			msg += " No file outside its package refers to it in the index."
+		} else {
+			if len(files) > 10 {
+				files = append(files[:10], "...")
+			}
+			msg += " Files in other packages that would stop compiling: " + strings.Join(files, ", ") + "."
+		}
+		notes = append(notes, msg)
+	}
+	return notes
+}
+
+// isExportedGo reports whether a Go identifier starts with an upper-case letter.
+func isExportedGo(name string) bool {
+	for _, r := range name {
+		return unicode.IsUpper(r)
+	}
+	return false
 }

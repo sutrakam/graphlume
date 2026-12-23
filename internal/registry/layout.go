@@ -56,3 +56,27 @@ func (r *Registry) RunLayout(ctx context.Context, runID int64) (paths, dependenc
 	}
 	return paths, dependencies, rows.Err()
 }
+
+// RunDependencyManifests maps each dependency name the run's manifests
+// declare to the paths of the manifests that declare it. A Go module's
+// requirements hold for that module only: a repository whose example
+// directory is a module of its own requiring the repository's root module
+// does not make the root module a dependency of itself.
+func (r *Registry) RunDependencyManifests(ctx context.Context, runID int64) (map[string][]string, error) {
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT DISTINCT s.name, f.path FROM symbols s NOT INDEXED JOIN files f ON f.id = s.file_id
+		 WHERE s.index_run_id = ? AND s.kind = 'dependency' ORDER BY s.name, f.path`, runID)
+	if err != nil {
+		return nil, fmt.Errorf("registry: run dependency manifests: %w", err)
+	}
+	defer rows.Close()
+	out := map[string][]string{}
+	for rows.Next() {
+		var name, p string
+		if err := rows.Scan(&name, &p); err != nil {
+			return nil, err
+		}
+		out[name] = append(out[name], p)
+	}
+	return out, rows.Err()
+}

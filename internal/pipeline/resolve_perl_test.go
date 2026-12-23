@@ -52,6 +52,8 @@ func TestPerlResolution(t *testing.T) {
 		// A sub the package inherits through `use parent`, called on `$self` or as `SUPER::`.
 		{"lib/Shop/Cart.pm:Shop::Cart.new", "lib/Shop/Base.pm:Shop::Base.new", high},
 		{"lib/Shop/Cart.pm:Shop::Cart.total", "lib/Shop/Base.pm:Shop::Base.describe", high},
+		// `use parent` is the relation itself.
+		{"lib/Shop/Cart.pm:Shop::Cart", "lib/Shop/Base.pm:Shop::Base", model.ConfidenceMedium},
 	}
 	forbid := []want{
 		// Shop::Other is named only for its add, and has no zero or new that is called.

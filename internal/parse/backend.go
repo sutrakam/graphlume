@@ -12,7 +12,7 @@ package parse
 //
 // It is also the largest single-point dependency risk in the codebase. The
 // module was first published on 2026-02-20, and 3,426 of its roughly 3,500
-// commits come from one author. Every one of the 206 languages GraphLume claims
+// commits come from one author. Every one of the 202 languages GraphLume claims
 // to support degrades at once if that module stalls, and profiling showed its
 // GLR parser allocating gigabytes of node arena on real corpora (the numbers
 // are in the MaxSourceBytes comment in generic.go).
@@ -25,7 +25,11 @@ package parse
 //
 // WHY THE SEAM IS THIS NARROW
 //
-// A Backend takes a language name and source bytes and returns tagged symbols.
+// A Backend takes a language name and source bytes and returns tagged symbols,
+// and through Facts the references and imports it read as well: a reference's
+// name, tag kind and range, an import's path, alias and range. It still carries
+// no receivers, arity, flags or FQNs; those come from genericParser's own
+// queries and have no counterpart a second runtime could be checked against.
 // It does not see paths, timeouts, pooling, confidence, provenance or status —
 // those are policy that belongs to exactly one place, genericParser, and
 // duplicating them per backend would mean two implementations of GraphLume's
@@ -38,9 +42,8 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/sutrakam/graphlume/internal/grammarset"
 	"github.com/sutrakam/graphlume/pkg/model"
-
-	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 // TaggedSymbol is one definition a backend found, before GraphLume attaches
@@ -69,7 +72,7 @@ type Backend interface {
 	Name() string
 
 	// Supports reports whether this backend has a grammar for lang. The
-	// pure-Go backend covers all 206 embedded grammars; the CGO backend
+	// pure-Go backend covers all 202 embedded grammars; the CGO backend
 	// covers only the languages whose grammar packages are compiled in.
 	Supports(lang string) bool
 
@@ -80,6 +83,60 @@ type Backend interface {
 	// error, not an empty result — silently returning nothing would let a
 	// missing grammar look like an empty file.
 	Symbols(ctx context.Context, lang string, src []byte) ([]TaggedSymbol, error)
+
+	// Facts extracts definitions, references and imports from src, filtered
+	// by filterFacts. An unsupported language is an error, as for Symbols.
+	Facts(ctx context.Context, lang string, src []byte) (*Facts, error)
+}
+
+// Facts is everything a backend read from one file.
+//
+// References carry Name, Kind ("reference.call", ...) and Range only; Imports
+// carry Path, Alias and Range only. Every other field is genericParser policy.
+type Facts struct {
+	Symbols    []TaggedSymbol
+	References []Reference
+	Imports    []Import
+}
+
+// filterFacts applies the drops genericParser applies, so that either runtime's
+// reading of a file is held to the same rules: a symbol named by a blank
+// identifier or a keyword, a reference with no name or a keyword name, and an
+// import with no path are dropped; imports are sorted by path and de-duplicated
+// as genericParser de-duplicates them; symbols are sorted and de-duplicated.
+func filterFacts(lang string, f *Facts) *Facts {
+	if f == nil {
+		return nil
+	}
+	out := &Facts{}
+	for _, s := range f.Symbols {
+		// An empty name is dropped as well: no tag genericParser keeps has one,
+		// and a symbol without a name cannot be looked up or bound to.
+		if s.Name == "" || isAnonymousName(s.Name) || isKeywordName(lang, s.Name) {
+			continue
+		}
+		out.Symbols = append(out.Symbols, s)
+	}
+	sortSymbols(out.Symbols)
+	out.Symbols = dedupeTagged(out.Symbols)
+	for _, r := range f.References {
+		if r.Name == "" || isKeywordName(lang, r.Name) {
+			continue
+		}
+		out.References = append(out.References, r)
+	}
+	for _, i := range f.Imports {
+		if i.Path != "" {
+			out.Imports = append(out.Imports, i)
+		}
+	}
+	sort.SliceStable(out.Imports, func(a, b int) bool { return out.Imports[a].Path < out.Imports[b].Path })
+	if keepsEveryDirective[lang] {
+		out.Imports = dedupeDirectives(out.Imports)
+	} else {
+		out.Imports = dedupeImports(out.Imports)
+	}
+	return out
 }
 
 // pureGoBackend is the default runtime, expressed through the same seam as the
@@ -104,11 +161,11 @@ func PureGoBackend() Backend {
 func (b *pureGoBackend) Name() string { return "purego" }
 
 func (b *pureGoBackend) Supports(lang string) bool {
-	return grammars.DetectLanguageByName(lang) != nil
+	return grammarset.DetectLanguageByName(lang) != nil
 }
 
 func (b *pureGoBackend) Languages() []string {
-	all := grammars.AllLanguages()
+	all := grammarset.AllLanguages()
 	out := make([]string, 0, len(all))
 	for _, e := range all {
 		out = append(out, e.Name)
@@ -125,7 +182,7 @@ func (b *pureGoBackend) Symbols(ctx context.Context, lang string, src []byte) ([
 
 	// The path argument is only a label for diagnostics; genericParser selects
 	// its grammar from the entry it was built with, not from the extension.
-	res, err := p.Parse(ctx, lang, src)
+	res, err := p.parseFile(ctx, lang, src)
 	if err != nil {
 		return nil, err
 	}
@@ -133,6 +190,11 @@ func (b *pureGoBackend) Symbols(ctx context.Context, lang string, src []byte) ([
 		return nil, fmt.Errorf("purego backend failed on %s: %w", lang, res.Err)
 	}
 
+	return taggedFrom(res), nil
+}
+
+// taggedFrom maps genericParser's symbols onto the seam's TaggedSymbol.
+func taggedFrom(res *Result) []TaggedSymbol {
 	out := make([]TaggedSymbol, 0, len(res.Symbols))
 	for _, s := range res.Symbols {
 		out = append(out, TaggedSymbol{
@@ -145,7 +207,29 @@ func (b *pureGoBackend) Symbols(ctx context.Context, lang string, src []byte) ([
 			Range:   s.Range,
 		})
 	}
-	return out, nil
+	return out
+}
+
+func (b *pureGoBackend) Facts(ctx context.Context, lang string, src []byte) (*Facts, error) {
+	p, err := b.parserFor(lang)
+	if err != nil {
+		return nil, err
+	}
+	res, err := p.parseFile(ctx, lang, src)
+	if err != nil {
+		return nil, err
+	}
+	if res.Status == StatusFailed {
+		return nil, fmt.Errorf("purego backend failed on %s: %w", lang, res.Err)
+	}
+	f := &Facts{Symbols: taggedFrom(res)}
+	for _, r := range res.References {
+		f.References = append(f.References, Reference{Name: r.Name, Kind: r.Kind, Range: r.Range})
+	}
+	for _, i := range res.Imports {
+		f.Imports = append(f.Imports, Import{Path: i.Path, Alias: i.Alias, Range: i.Range})
+	}
+	return filterFacts(lang, f), nil
 }
 
 func (b *pureGoBackend) parserFor(lang string) (*genericParser, error) {
@@ -155,7 +239,7 @@ func (b *pureGoBackend) parserFor(lang string) (*genericParser, error) {
 	if p, ok := b.parsers[lang]; ok {
 		return p, nil
 	}
-	entry := grammars.DetectLanguageByName(lang)
+	entry := grammarset.DetectLanguageByName(lang)
 	if entry == nil {
 		return nil, fmt.Errorf("purego backend has no grammar for %q", lang)
 	}
@@ -165,4 +249,57 @@ func (b *pureGoBackend) parserFor(lang string) (*genericParser, error) {
 	}
 	b.parsers[lang] = p
 	return p, nil
+}
+
+// sortSymbols orders tags so that dedupeTagged, which compares neighbours and
+// keeps the first of a run, keeps the RIGHT one.
+//
+// It mirrors dedupeSymbols on the pure-Go side and must keep mirroring it. The
+// ordering is position, then name, then kind SPECIFICITY DESCENDING — never
+// alphabetical. Overlapping patterns tag one declaration twice: a Go interface
+// matches both the specific (type_spec ... type: (interface_type)) rule and the
+// general (type_spec ...) rule, arriving as both `interface` and `class`. Sort
+// them the wrong way round and this backend reports `class` while the pure-Go
+// backend reports `interface`, which is either a differential failure with no
+// real cause or, worse, a genuine divergence in what the two runtimes claim
+// about the same code.
+//
+// This function is required: without it the cgo_parser build does not compile, so
+// the differential test — the gate that exists specifically to catch a
+// gotreesitter regression — cannot run. It is needed because the
+// backends cannot be verified in sync without it.
+func sortSymbols(in []TaggedSymbol) {
+	sort.SliceStable(in, func(i, j int) bool {
+		a, b := in[i], in[j]
+		if a.Range.Start.Line != b.Range.Start.Line {
+			return a.Range.Start.Line < b.Range.Start.Line
+		}
+		if a.Range.Start.Col != b.Range.Start.Col {
+			return a.Range.Start.Col < b.Range.Start.Col
+		}
+		if a.Name != b.Name {
+			return a.Name < b.Name
+		}
+		return kindSpecificity(a.Kind) > kindSpecificity(b.Kind)
+	})
+}
+
+// dedupeTagged collapses symbols captured by more than one pattern, mirroring
+// dedupeSymbols. Input must already be sorted.
+func dedupeTagged(in []TaggedSymbol) []TaggedSymbol {
+	if len(in) < 2 {
+		return in
+	}
+	out := in[:0]
+	var prev TaggedSymbol
+	for i, s := range in {
+		if i > 0 && s.Name == prev.Name &&
+			s.Range.Start.Line == prev.Range.Start.Line &&
+			s.Range.Start.Col == prev.Range.Start.Col {
+			continue
+		}
+		out = append(out, s)
+		prev = s
+	}
+	return out
 }

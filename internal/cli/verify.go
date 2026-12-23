@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -18,11 +19,14 @@ import (
 	"github.com/sutrakam/graphlume/internal/capability/tests"
 	"github.com/sutrakam/graphlume/internal/compile"
 	"github.com/sutrakam/graphlume/internal/graph"
+	"github.com/sutrakam/graphlume/internal/parse"
+	"github.com/sutrakam/graphlume/internal/proofsource"
 	"github.com/sutrakam/graphlume/internal/verify"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
-// newVerifyCmd checks a completed change against the contract it was given.
+// newVerifyCmd checks a change against the code, the index and, when one is
+// given, the contract it was compiled from.
 //
 // This is the half of the loop that did not exist. `graphlume compile` states
 // what a task is; nothing then asked whether the change that followed honoured
@@ -31,29 +35,37 @@ import (
 func newVerifyCmd(g *Global) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "verify",
-		Short: "Check a completed change against the task contract it was given",
-		Long: `Reads a contract produced by 'graphlume compile --json' and a list of changed
-files, and answers four questions:
+		Short: "Check a change against the code, the index and, optionally, its task contract",
+		Long: `Reads what changed (by default the working tree against HEAD, from git status
+-z with renames; --base <rev> measures from another revision; --changed names
+the files instead) and, optionally, a contract produced by
+'graphlume compile --json' or by the prompt tool, and answers:
 
-  1. Did the change stay inside the contract's declared scope?
-  2. Did it violate a declared architecture rule?
-  3. Did it miss a caller the blast radius flagged?
-  4. Do the tests the contract named still cover the changed symbols?
+  A. Did a signature change or removal leave a caller in an untouched file?
+     A caller a compiler proved (exact) is a fact; high and below are leads.
+  B. Does a test reach each changed definition, and each edited test reach one?
+  C. Does the change newly write a table, or use a new configuration key name?
+     Key names only: a value is never read.
+  D. Does it break a declared policy rule, or touch a credential file?
+  E. With a contract: did the change stay inside its declared scope, and do
+     the contract's blast radius, tests and architecture rules still hold?
 
 Every finding carries its evidence and says whether it is a FACT or a LEAD. A
 violation on a compiler-proven edge is a fact; one on a heuristic edge is a
 lead, because the edge itself may be wrong. Presenting the two identically makes
 the report either alarmist or ignorable, and both end with it switched off.
 
+  graphlume verify
   graphlume compile "Add idempotency to payment callbacks" --json > contract.json
-  graphlume verify --contract contract.json --changed $(git diff --name-only | paste -sd, -)
+  graphlume verify --contract contract.json
+  graphlume verify --base origin/main
 
 Exit codes are the point of the command:
 
   0  pass       every question asked, nothing found
   0  advisory   findings exist, all of them leads
   1  fail       at least one fact
-  2  unverified there was nothing to check against
+  3  unverified there was nothing to check against
 
 'unverified' is deliberately not 'pass'. "We looked and found nothing" and
 "there was nothing to look at" must not render the same, or the gate stops
@@ -64,34 +76,50 @@ gating on the day contract generation breaks and nobody notices.`,
 		},
 	}
 
-	cmd.Flags().String("contract", "", "path to a contract from 'graphlume compile --json' (required)")
-	cmd.Flags().String("changed", "", "comma-separated changed file paths")
+	cmd.Flags().String("contract", "", "path to a contract from 'graphlume compile --json' or the prompt tool; without one, scope drift is not checked")
+	cmd.Flags().String("base", "", "revision the change is measured from (default HEAD: the uncommitted working tree)")
+	cmd.Flags().String("changed", "", "comma-separated changed file paths (default: read from git)")
 	cmd.Flags().String("changed-from", "", "file holding one changed path per line ('-' for stdin)")
-	cmd.Flags().String("min-confidence", "", "raise the contract's confidence floor (exact|high|medium|low)")
+	cmd.Flags().String("min-confidence", "", "raise the confidence floor findings rest on (exact|high|medium|low)")
+	cmd.Flags().Bool("local-proof-only", false, "refuse to verify against compiler proof pulled from CI or a snapshot; exact must mean proved on this machine")
+	cmd.Flags().String("evidence", "", "also write the edges the answer relied on, with tiers, both ends as file:line, the index commit and proof provenance, to this JSON file (schema graphlume.evidence/v1)")
 	cmd.Flags().Bool("fail-on-leads", false, "exit non-zero when only leads were found")
+	addFailOnGate(cmd, "fail-on-leads", "leads")
 	return cmd
 }
 
 func runVerify(cmd *cobra.Command, g *Global) error {
 	ctx := cmd.Context()
 
-	contractPath, _ := cmd.Flags().GetString("contract")
-	if contractPath == "" {
-		return errors.New("--contract is required: verify checks a change against a contract, and cannot invent one")
+	// No contract is a contract with no scope: the contract questions say
+	// they could not be asked, and the diff checks run on their own.
+	var contract compile.Contract
+	if contractPath, _ := cmd.Flags().GetString("contract"); contractPath != "" {
+		raw, err := os.ReadFile(contractPath) //nolint:gosec // operator-supplied path
+		if err != nil {
+			return fmt.Errorf("verify: read contract %s: %w", contractPath, err)
+		}
+		if err := json.Unmarshal(raw, &contract); err != nil {
+			return fmt.Errorf("verify: parse contract %s (expected the output of 'graphlume compile --json'): %w",
+				contractPath, err)
+		}
 	}
-	changed, err := changedPaths(cmd)
+	if localOnly, _ := cmd.Flags().GetBool("local-proof-only"); localOnly {
+		dir := filepath.Dir(g.DBPath())
+		if rec, ok := proofsource.Load(dir); ok {
+			return fmt.Errorf("%w: --local-proof-only: this index's compiler proof was %s; rebuild it here "+
+				"('graphlume index --full' then 'graphlume resolve') and remove %s",
+				errInvalidArgument, rec.Label(), proofsource.Path(dir))
+		}
+	}
+	explicit, err := explicitChanged(cmd)
 	if err != nil {
 		return err
 	}
-
-	var contract compile.Contract
-	raw, err := os.ReadFile(contractPath) //nolint:gosec // operator-supplied path
-	if err != nil {
-		return fmt.Errorf("verify: read contract %s: %w", contractPath, err)
-	}
-	if err := json.Unmarshal(raw, &contract); err != nil {
-		return fmt.Errorf("verify: parse contract %s (expected the output of 'graphlume compile --json'): %w",
-			contractPath, err)
+	base, _ := cmd.Flags().GetString("base")
+	base = strings.TrimSpace(base)
+	if strings.HasPrefix(base, "-") {
+		return fmt.Errorf("--base %q is a revision, not an option", base)
 	}
 
 	s, err := openQuery(ctx, g)
@@ -100,8 +128,29 @@ func runVerify(cmd *cobra.Command, g *Global) error {
 	}
 	defer s.close()
 
+	changes, err := readChangeSet(ctx, g.Config().RepoRoot, base, explicit)
+	if err != nil {
+		return err
+	}
+
+	evidencePath, _ := cmd.Flags().GetString("evidence")
+	var edges *edgeRecorder
+	if evidencePath != "" {
+		edges = &edgeRecorder{}
+	}
+
+	var found []tests.TestHit
 	opts := []verify.Option{
 		verify.WithArchitecture(archSource{reg: s.reg, model: g.Config().Architecture}, s.runID),
+		verify.WithChanges(changes, sourceReader{parsers: parse.NewRegistry()}),
+		verify.WithIndexGraph(indexGraph{
+			deps:  capability.NewDeps(s.reg, graph.NewForRun(s.db, s.runID)),
+			graph: graph.NewForRun(s.db, s.runID),
+			runID: s.runID,
+			found: &found,
+			edges: edges,
+		}),
+		verify.WithPolicy(policySource{g: g, s: s}),
 	}
 	if raw, _ := cmd.Flags().GetString("min-confidence"); raw != "" {
 		c := model.Confidence(raw)
@@ -111,17 +160,40 @@ func runVerify(cmd *cobra.Command, g *Global) error {
 		opts = append(opts, verify.WithMinConfidence(c))
 	}
 
+	changed := changedPathsOf(changes)
 	rep, err := verify.New(opts...).Verify(ctx, contract, changed)
 	if err != nil {
 		return fmt.Errorf("verify: %w", err)
 	}
+	if edges != nil {
+		floor := edges.floor
+		if floor == "" {
+			// Neither index question was asked; the floor is the one they
+			// would have used.
+			floor = model.ConfidenceMedium
+			if raw, _ := cmd.Flags().GetString("min-confidence"); model.Confidence(raw).Rank() > floor.Rank() {
+				floor = model.Confidence(raw)
+			}
+		}
+		doc, err := verifyEvidence(ctx, g, s, base, floor, edges)
+		if err != nil {
+			return fmt.Errorf("verify: %w", err)
+		}
+		if err := writeEvidenceFile(evidencePath, doc); err != nil {
+			return fmt.Errorf("verify: %w", err)
+		}
+	}
+	// What to run: the tests the index found reaching the changed
+	// definitions, each once, in the fewest runner commands.
+	plan := tests.MinimalCommands(tests.StrongestPerTest(found), tests.RootWorkspace(g.Config().RepoRoot))
 
 	if jsonOut, _ := cmd.Flags().GetBool("json"); jsonOut {
-		if err := emitJSON(cmd.OutOrStdout(), rep); err != nil {
+		if err := emitJSON(cmd.OutOrStdout(), verifyOutput{Report: rep, ChangedFiles: changed, TestPlan: plan}); err != nil {
 			return err
 		}
 	} else {
 		renderVerify(cmd, rep)
+		writeTestPlan(cmd.OutOrStdout(), plan)
 	}
 
 	code := rep.Disposition.ExitCode()
@@ -132,18 +204,33 @@ func runVerify(cmd *cobra.Command, g *Global) error {
 		// Returned, not os.Exit'd, so the codes are testable — see ExitCodeError.
 		// Silent because the report is already on stdout: the code is the verdict,
 		// and an "error:" line under it would read as a malfunction instead.
-		return &ExitCodeError{Code: code, Silent: true,
+		legacy := code
+		if code == 2 {
+			// Unverified is "could not check", an operational answer.
+			code = exitCodeOperational
+		}
+		return &ExitCodeError{Code: code, Legacy: legacy, Silent: true,
 			Err: fmt.Errorf("verify: %s", rep.Disposition)}
 	}
 	return nil
 }
 
-// changedPaths reads the change set from whichever flag supplied it.
+// verifyOutput is verify --json: the report, the change set it was asked
+// about, and the commands that run the tests found reaching that change.
+// `graphlume report pr --verify` reads it back.
+type verifyOutput struct {
+	verify.Report
+	ChangedFiles []string       `json:"changed_files"`
+	TestPlan     tests.TestPlan `json:"test_plan"`
+}
+
+// explicitChanged reads the change set from whichever flag supplied it, or
+// returns nil when neither did and the change set is to be read from git.
 //
-// Deliberately no git invocation. This package shells out to nothing, and a
-// verify that ran its own `git diff` would silently disagree with the caller
-// about staged, unstaged and untracked files.
-func changedPaths(cmd *cobra.Command) ([]string, error) {
+// git status --porcelain -z covers staged, unstaged and untracked files in
+// one read, so the default and a caller's own list cannot disagree about
+// which of those count; a caller who wants a different set names it.
+func explicitChanged(cmd *cobra.Command) ([]string, error) {
 	inline, _ := cmd.Flags().GetString("changed")
 	from, _ := cmd.Flags().GetString("changed-from")
 
@@ -151,9 +238,9 @@ func changedPaths(cmd *cobra.Command) ([]string, error) {
 	case inline != "" && from != "":
 		return nil, errors.New("pass --changed or --changed-from, not both")
 	case inline != "":
-		return splitNonEmpty(inline, ","), nil
+		return nonNil(splitNonEmpty(inline, ",")), nil
 	case from == "":
-		return nil, errors.New("--changed or --changed-from is required: verify needs to know what changed")
+		return nil, nil
 	}
 
 	var raw []byte
@@ -166,7 +253,15 @@ func changedPaths(cmd *cobra.Command) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("verify: read changed paths: %w", err)
 	}
-	return splitNonEmpty(string(raw), "\n"), nil
+	return nonNil(splitNonEmpty(string(raw), "\n")), nil
+}
+
+// nonNil keeps an empty named change set distinct from "read it from git".
+func nonNil(paths []string) []string {
+	if paths == nil {
+		return []string{}
+	}
+	return paths
 }
 
 func splitNonEmpty(s, sep string) []string {

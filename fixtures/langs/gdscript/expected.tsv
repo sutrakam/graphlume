@@ -39,3 +39,5 @@ player.gd	84	function	_init
 player.gd	87	class	Bag
 player.gd	88	field	size
 player.gd	90	method	_init
+uses.gd	3	function	double
+uses.gd	6	function	run

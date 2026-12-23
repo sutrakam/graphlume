@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "graphlume": {
+      "command": "graphlume",
+      "args": [
+        "serve"
+      ]
+    }
+  }
+}

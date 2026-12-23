@@ -16,6 +16,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/sutrakam/graphlume/internal/childenv"
 )
 
 // ErrClientClosed is returned when operations are attempted on a closed client.
@@ -46,9 +48,14 @@ type ClientOptions struct {
 	Dir        string
 	ServerName string
 	Logger     *slog.Logger
-	// Env is added to the inherited environment, for settings that keep a
+	// Env is added to the child environment, for settings that keep a
 	// server from acting on repository content (GOTOOLCHAIN=local, for one).
 	Env []string
+	// Kind names the server's toolchain for childenv ("go", "rust", ...).
+	Kind string
+	// PassEnv is config indexers.pass_env: variables passed beyond
+	// childenv's allow-list.
+	PassEnv []string
 }
 
 // StartClient spawns the language server binary and begins message processing.
@@ -61,9 +68,9 @@ func StartClient(ctx context.Context, opts ClientOptions) (*Client, error) {
 	if opts.Dir != "" {
 		cmd.Dir = opts.Dir
 	}
-	if len(opts.Env) > 0 {
-		cmd.Env = append(os.Environ(), opts.Env...)
-	}
+	// A language server loads the repository's build files and plugins, so
+	// it gets childenv's allow-list, never this process's credentials.
+	cmd.Env = append(childenv.For(opts.Kind, opts.PassEnv), opts.Env...)
 	configureProcessGroup(cmd)
 
 	stdin, err := cmd.StdinPipe()

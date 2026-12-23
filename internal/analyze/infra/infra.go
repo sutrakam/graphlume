@@ -47,6 +47,10 @@
 //	Helm              Chart.yaml identity, values*.yaml key names; templates are
 //	                  reported as unrendered rather than guessed at
 //	Terraform         resource, data, module and provider blocks; variable names
+//	CloudFormation    resources by logical ID and type, Ref/GetAtt/Sub/DependsOn
+//	                  edges between them; parameter NAMES
+//	GitHub workflows  jobs, needs, triggering events; build/apply commands
+//	GitLab CI         jobs, needs or stage order, includes; build/apply commands
 //
 // # What is not read, and why
 //
@@ -63,11 +67,17 @@
 // the useful side effect that a `password = "…"` in a .tf file has no path into
 // the output at all.
 //
-// Kubernetes manifests written as JSON, .tfvars, CloudFormation, systemd units
-// and CI definitions are not read.
+// CloudFormation is read as keys and references only: a resource's Properties
+// are walked for intrinsic functions, and what survives is a name that is
+// already a logical ID of the same template (see cloudformation.go).
+//
+// Kubernetes manifests written as JSON, .tfvars, systemd units, CI systems
+// other than GitHub Actions and GitLab CI, and infrastructure written as a
+// program (Pulumi, CDK) are not read.
 package infra
 
 import (
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -86,6 +96,12 @@ const (
 	FormatKubernetes Format = "kubernetes"
 	FormatHelm       Format = "helm"
 	FormatTerraform  Format = "terraform"
+	FormatWorkflow   Format = "workflow"
+	// FormatCloudFormation is an AWS CloudFormation or SAM template.
+	FormatCloudFormation Format = "cloudformation"
+	// FormatGitLabCI is a .gitlab-ci.yml pipeline or a file it includes
+	// from .gitlab/ci/.
+	FormatGitLabCI Format = "gitlab-ci"
 )
 
 // EnvSource says where an environment variable's value comes from. The value
@@ -211,11 +227,39 @@ type Unit struct {
 	// service does this code run in" directly, rather than by inference.
 	BuildContext string `json:"build_context,omitempty"`
 	Dockerfile   string `json:"dockerfile,omitempty"`
+	// Target is the Dockerfile stage a compose build stops at (build.target);
+	// "" builds the last stage.
+	Target string `json:"target,omitempty"`
 
 	// Final marks the last stage of a multi-stage Dockerfile — the one that
 	// becomes the image unless a build overrides --target. The earlier stages
 	// are toolchains; reporting them as things that run would be wrong.
 	Final bool `json:"final,omitempty"`
+
+	// Labels are a workload's pod-template labels and Selector a Service's
+	// selector, both as `key=value`. Label values are routing metadata, not
+	// configuration; they are what ties a Service to the workload it fronts.
+	Labels   []string `json:"labels,omitempty"`
+	Selector []string `json:"selector,omitempty"`
+
+	// Events are the workflow events that start a CI workflow, on its
+	// "workflow" unit. Ops are the build, deploy and provision commands a CI
+	// job runs, reduced to the paths and image names they name.
+	Events []string `json:"events,omitempty"`
+	Ops    []Op     `json:"ops,omitempty"`
+}
+
+// Op is one deployment-relevant command a CI job runs. Only the verb and the
+// paths or image it names are kept; the command line itself is not.
+type Op struct {
+	// Verb is "docker-build", "kubectl-apply", "terraform-apply", "run-script"
+	// (Path is the script a step runs) or "uses" (Path is a local action or
+	// reusable workflow, `uses: ./...`).
+	Verb  string `json:"verb"`
+	Path  string `json:"path,omitempty"`  // directory or file applied
+	File  string `json:"file,omitempty"`  // Dockerfile path
+	Image string `json:"image,omitempty"` // image repository, no tag
+	Line  int    `json:"line,omitempty"`
 }
 
 // KeySet is a named collection of configuration keys a deployment supplies: a
@@ -265,6 +309,64 @@ type File struct {
 	Units    []Unit    `json:"units,omitempty"`
 	KeySets  []KeySet  `json:"key_sets,omitempty"`
 	Problems []Problem `json:"problems,omitempty"`
+	// Reads are the places this manifest refers to a configuration key by
+	// name: a Terraform `var.x`, a Helm `.Values.a.b`.
+	Reads []KeyRead `json:"reads,omitempty"`
+}
+
+// KeyRead is one reference to a configuration key from inside a manifest.
+//
+// A NAME and a line, like EnvKey, and for the same reason no value: the
+// reference `var.db_password` names the setting and carries nothing it holds.
+type KeyRead struct {
+	// Name is the key as its declaration spells it: `enable_nat_gateway` for
+	// `var.enable_nat_gateway`, `local.azs`, `output.vpc_id`, `frontend.name`
+	// for `.Values.frontend.name`.
+	Name string `json:"name"`
+	Line int    `json:"line"`
+	// Mechanism is one of the Mechanism constants.
+	Mechanism string `json:"mechanism"`
+	// Block is the Terraform address of the top-level block the reference sits
+	// in (`aws_nat_gateway.this`, `module.vpc`, `output.vpc_id`, `local.azs`),
+	// which is the name the HCL parser gives that block. Empty elsewhere.
+	Block string `json:"block,omitempty"`
+	// EnvName is the container environment variable whose value the reference
+	// supplies, when a Helm template writes it under `- name: ENV`. Empty
+	// otherwise.
+	EnvName string `json:"env_name,omitempty"`
+}
+
+// How a manifest referred to a key. The two that end in " derived" cross a
+// directory boundary by name (a module call's argument to the child module's
+// variable, a module's output read from the caller), which the registry rates
+// medium; the others name a key of their own module or chart.
+const (
+	MechanismTerraformVar          = "terraform-var"
+	MechanismTerraformLocal        = "terraform-local"
+	MechanismTerraformModuleArg    = "terraform-module-arg derived"
+	MechanismTerraformModuleOutput = "terraform-module-output derived"
+	MechanismHelmValues            = "helm-values"
+)
+
+// maxReads bounds the references one file contributes.
+const maxReads = 5000
+
+// addRead records one reference, once per (name, line, mechanism).
+func (f *File) addRead(seen map[string]struct{}, r KeyRead) {
+	if len(f.Reads) >= maxReads {
+		return
+	}
+	name, ok := cleanName(r.Name)
+	if !ok || IsRedacted(name) {
+		return
+	}
+	r.Name = name
+	k := r.Name + "\x00" + r.Mechanism + "\x00" + strconv.Itoa(r.Line)
+	if _, dup := seen[k]; dup {
+		return
+	}
+	seen[k] = struct{}{}
+	f.Reads = append(f.Reads, r)
 }
 
 // Bounds. Every one of these is a correctness bound as much as a safety one:
@@ -302,7 +404,10 @@ const (
 	classHelmChart
 	classHelmValues
 	classHelmTemplate
-	classYAML // needs content to decide: Kubernetes, or an unrelated YAML file
+	classWorkflow // a CI workflow under .github/workflows
+	classCFNJSON  // a CloudFormation template written as JSON
+	classGitLabCI // .gitlab-ci.yml, or a pipeline file under .gitlab/ci
+	classYAML     // needs content to decide: Kubernetes, or an unrelated YAML file
 )
 
 func classify(path string) class {
@@ -325,6 +430,18 @@ func classify(path string) class {
 	}
 
 	yamlish := strings.HasSuffix(base, ".yaml") || strings.HasSuffix(base, ".yml")
+	if yamlish && (strings.HasPrefix(p, ".github/workflows/") || strings.Contains(p, "/.github/workflows/")) {
+		return classWorkflow
+	}
+	if base == ".gitlab-ci.yml" || base == ".gitlab-ci.yaml" ||
+		yamlish && (strings.HasPrefix(p, ".gitlab/ci/") || strings.Contains(p, "/.gitlab/ci/")) {
+		return classGitLabCI
+	}
+	// A JSON template is only a candidate under a template's conventional
+	// names; any other .json is data, and Parse would refuse it anyway.
+	if base == "template.json" || strings.HasSuffix(base, ".template.json") || strings.HasSuffix(base, ".cfn.json") {
+		return classCFNJSON
+	}
 	inTemplates := strings.Contains(p, "/templates/") || strings.HasPrefix(p, "templates/")
 	if !yamlish {
 		// A .tpl only counts inside a chart's templates directory, where Helm
@@ -357,6 +474,12 @@ func formatOf(c class) Format {
 		return FormatCompose
 	case classTerraform:
 		return FormatTerraform
+	case classWorkflow:
+		return FormatWorkflow
+	case classCFNJSON:
+		return FormatCloudFormation
+	case classGitLabCI:
+		return FormatGitLabCI
 	case classHelmChart, classHelmValues, classHelmTemplate:
 		return FormatHelm
 	case classYAML:
@@ -382,7 +505,8 @@ func Parse(path string, src []byte) (File, bool) {
 		// An oversized generic YAML is only reported if it looks like a
 		// manifest. Reporting every large YAML in a repository as an unreadable
 		// Kubernetes file would bury the ones that are.
-		if c == classYAML && !looksKubernetes(src[:min(len(src), 1<<16)]) {
+		head := src[:min(len(src), 1<<16)]
+		if (c == classYAML || c == classCFNJSON) && !looksKubernetes(head) && !looksCloudFormation(head) {
 			return File{}, false
 		}
 		return File{
@@ -396,6 +520,12 @@ func Parse(path string, src []byte) (File, bool) {
 		return parseDockerfile(path, src), true
 	case classTerraform:
 		return parseTerraform(path, src), true
+	case classWorkflow:
+		return parseWorkflow(path, src), true
+	case classCFNJSON:
+		return parseCloudFormationFile(path, src)
+	case classGitLabCI:
+		return parseGitLabCI(path, src), true
 	case classCompose:
 		return parseCompose(path, src), true
 	case classHelmChart:
@@ -432,13 +562,15 @@ func looksTemplated(src []byte) bool { return strings.Contains(string(src), "{{"
 // everywhere — and Redact rather than Detect because these are structured
 // strings. `/app --token=ghp_…` keeps its shape and loses its token, which is
 // the half a reader needs and the half they must not have.
+//
+// Redacted before it is cut: a token the field limit cuts through no longer
+// looks like one, and its first bytes would be kept.
 func safe(s string) string {
-	s = clip(strings.TrimSpace(s), maxFieldBytes)
+	s = strings.TrimSpace(s)
 	if s == "" {
 		return ""
 	}
-	out, _ := security.Redact(s)
-	return out
+	return clip(security.RedactCut(s, maxFieldBytes), maxFieldBytes)
 }
 
 // cleanName normalises a key or identifier and reports whether it is usable.

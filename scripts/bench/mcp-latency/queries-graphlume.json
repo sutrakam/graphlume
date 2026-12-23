@@ -1,0 +1,14 @@
+{
+  "mcp": [
+    {"tool": "overview", "args": {}},
+    {"tool": "search",   "args": {"query": "Resolve"}},
+    {"tool": "symbol",   "args": {"name": "Resolve"}},
+    {"tool": "callers",  "args": {"name": "Resolve"}},
+    {"tool": "explore",  "args": {"name": "Resolve"}},
+    {"tool": "context",  "args": {"task": "Add a retry to the hook ledger write"}}
+  ],
+  "cli": [
+    ["--json", "callers", "Resolve"],
+    ["--json", "search", "Resolve"]
+  ]
+}

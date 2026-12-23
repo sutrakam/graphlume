@@ -43,6 +43,19 @@ Scored against the pack the engine actually produces, so a change to ranking,
 budgeting or extraction shows up here as a number rather than as a surprise in
 an agent session weeks later.
 
+A file whose cases carry a query instead of a task is a symbol lookup bench:
+each query is a name as an agent would type it (part of it, the wrong case,
+snake_case, a typo, Owner.member, package.Name) and expect names the
+definitions it means. The query goes down the ladder the symbol action
+offers (exact name, then Owner.member, then fuzzy) and the report gives
+precision@1, precision@5 and recall@5, with held_out cases apart:
+
+  - id: typo-service
+    query: TransactonService
+    class: typo
+    expect:
+      - TransactionService.java:TransactionService
+
 WHAT THIS DOES NOT MEASURE: whether an agent completed the task. Only whether
 the context contained what a human said it should. Those are different claims
 and conflating them would be the most flattering possible mistake.`,
@@ -54,6 +67,13 @@ and conflating them would be the most flattering possible mistake.`,
 			src, err := os.ReadFile(path) //nolint:gosec // caller-supplied case file
 			if err != nil {
 				return fmt.Errorf("read case file %q: %w", path, err)
+			}
+			lookup, err := bench.IsLookupFile(src)
+			if err != nil {
+				return fmt.Errorf("parse %q: %w", path, err)
+			}
+			if lookup {
+				return runLookupBench(cmd, g, path, src, failOnRegression)
 			}
 			cases, err := bench.LoadCases(src)
 			if err != nil {
@@ -107,6 +127,10 @@ and conflating them would be the most flattering possible mistake.`,
 				if len(r.Violations) > 0 {
 					missing += "  forbidden: " + strings.Join(r.Violations, ", ")
 				}
+				if r.OverBudget {
+					// A failure with nothing missing must still say why.
+					missing = strings.TrimSpace(missing + fmt.Sprintf("  over budget: %d tokens, max_tokens %d", r.TokenEstimate, r.MaxTokens))
+				}
 				if missing == "" {
 					missing = "—"
 				}
@@ -132,12 +156,80 @@ and conflating them would be the most flattering possible mistake.`,
 			}
 
 			if failOnRegression && suite.Passed < suite.Cases {
-				return fmt.Errorf("%d of %d benchmark case(s) failed", suite.Cases-suite.Passed, suite.Cases)
+				return exitVerdict(fmt.Errorf("%d of %d benchmark case(s) failed", suite.Cases-suite.Passed, suite.Cases))
 			}
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&failOnRegression, "fail-on-regression", false,
 		"exit non-zero when any case fails, for CI")
+	addFailOnGate(cmd, "fail-on-regression", "regression")
 	return cmd
+}
+
+// runLookupBench scores a symbol lookup case file against the current index.
+func runLookupBench(cmd *cobra.Command, g *Global, path string, src []byte, failOnRegression bool) error {
+	ctx := cmd.Context()
+	cases, err := bench.LoadLookupCases(src)
+	if err != nil {
+		return fmt.Errorf("parse %q: %w", path, err)
+	}
+	if err := bench.ValidateLookup(cases); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	s, err := openQuery(ctx, g)
+	if err != nil {
+		return err
+	}
+	defer s.close()
+
+	results := make([]bench.LookupResult, 0, len(cases))
+	for _, c := range cases {
+		hits, rung, err := bench.LookupSymbol(ctx, s.reg, s.runID, c.Query)
+		if err != nil {
+			return fmt.Errorf("case %s: %w", c.ID, err)
+		}
+		results = append(results, bench.ScoreLookup(c, hits, rung))
+	}
+	suite := bench.SummariseLookup(results)
+	if g.JSON {
+		return emitJSON(cmd.OutOrStdout(), suite)
+	}
+
+	out := cmd.OutOrStdout()
+	tw := tabwriter.NewWriter(out, 0, 8, 2, ' ', 0)
+	fmt.Fprintln(tw, "CASE\tCLASS\tQUERY\tRUNG\tRANK\tP@1\tP@5\tR@5\tMISSING")
+	for _, r := range suite.Results {
+		id := r.CaseID
+		if r.HeldOut {
+			id += " (held out)"
+		}
+		missing := strings.Join(r.Missing, ", ")
+		if missing == "" {
+			missing = "—"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%.2f\t%.2f\t%.2f\t%s\n",
+			id, r.Class, r.Query, r.Rung, r.Rank, r.PrecisionAt1, r.PrecisionAt5, r.RecallAt5, missing)
+	}
+	_ = tw.Flush()
+
+	fmt.Fprintln(out)
+	tw = tabwriter.NewWriter(out, 0, 8, 2, ' ', 0)
+	fmt.Fprintln(tw, "SET\tCASES\tPASSED\tP@1\tP@5\tR@5")
+	row := func(name string, r bench.LookupRates) {
+		fmt.Fprintf(tw, "%s\t%d\t%d\t%.2f\t%.2f\t%.2f\n", name, r.Cases, r.Passed, r.PrecisionAt1, r.PrecisionAt5, r.RecallAt5)
+	}
+	row("tuning", suite.Tuning)
+	row("held out", suite.HeldOut)
+	row("all", suite.All)
+	for _, c := range suite.Classes {
+		row("class "+c.Class, c.LookupRates)
+	}
+	_ = tw.Flush()
+
+	if failOnRegression && suite.All.Passed < suite.All.Cases {
+		return exitVerdict(fmt.Errorf("%d of %d lookup case(s) missed an expected definition in the top five",
+			suite.All.Cases-suite.All.Passed, suite.All.Cases))
+	}
+	return nil
 }

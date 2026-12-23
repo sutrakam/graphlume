@@ -256,6 +256,9 @@ type ContractReport struct {
 	Summary ContractSummary  `json:"summary"`
 	// Findings are sorted by kind, then strongest first.
 	Findings []ContractFinding `json:"findings"`
+	// Links are matched calls whose route is written in another language,
+	// strongest first, each with the evidence that matched.
+	Links []CrossLanguageLink `json:"links"`
 	// UncalledRoutes is informational and weaker than every finding.
 	UncalledRoutes []UncalledRoute `json:"uncalled_routes"`
 	// NotCompared are calls the index holds too little of to compare.
@@ -302,6 +305,7 @@ func (f *Federator) Contracts(ctx context.Context, members []Member) (*ContractR
 
 	rep := &ContractReport{
 		Findings:           []ContractFinding{},
+		Links:              []CrossLanguageLink{},
 		UncalledRoutes:     []UncalledRoute{},
 		NotCompared:        []UncomparedCall{},
 		UnavailableMembers: []string{},
@@ -318,6 +322,18 @@ func (f *Federator) Contracts(ctx context.Context, members []Member) (*ContractR
 
 	routes := buildRoutes(facts)
 	called := map[routeKey]bool{}
+	callTypes := map[string]map[int64][]string{}
+	routeTypes := map[string]map[int64][]string{}
+	for _, mf := range facts {
+		if !mf.member.Available() {
+			continue
+		}
+		ct, et, err := loadPayloadTypes(ctx, mf.member)
+		if err != nil {
+			return nil, err
+		}
+		callTypes[mf.member.Name], routeTypes[mf.member.Name] = ct, et
+	}
 	weakened := len(rep.Weakeners) > 0
 
 	for _, mf := range facts {
@@ -355,6 +371,14 @@ func (f *Federator) Contracts(ctx context.Context, members []Member) (*ContractR
 				rep.Summary.Matched++
 				if len(v.reached) > 1 {
 					rep.Summary.MatchedSeveralRoutes++
+				}
+				if len(v.reached) == 1 {
+					rt := v.reached[0]
+					if l, ok := linkFor(mf.member.Name, c, rt,
+						callTypes[mf.member.Name][c.CallID],
+						routeTypes[rt.member][rt.endpoint.SymbolID]); ok {
+						rep.Links = append(rep.Links, l)
+					}
 				}
 			case outcomeMatchedByPrefix:
 				rep.Summary.MatchedByPrefix++
@@ -455,6 +479,18 @@ func (f *Federator) boundContract(rep *ContractReport) {
 		kept = append(kept, fd)
 	}
 	rep.Findings = kept
+
+	sort.SliceStable(rep.Links, func(i, j int) bool {
+		a, b := rep.Links[i], rep.Links[j]
+		if a.Confidence != b.Confidence {
+			return a.Confidence.Rank() > b.Confidence.Rank()
+		}
+		return contractCallLess(a.Call, b.Call)
+	})
+	if n := len(rep.Links) - f.maxContractRows; n > 0 {
+		rep.Truncated["links"] = n
+		rep.Links = rep.Links[:f.maxContractRows]
+	}
 
 	sort.SliceStable(rep.NotCompared, func(i, j int) bool {
 		return contractCallLess(rep.NotCompared[i].Call, rep.NotCompared[j].Call)
@@ -1031,7 +1067,7 @@ func (f *Federator) contractCaveats() []string {
 		coverage = fmt.Sprintf("Only what the indexer extracts is compared. Outbound calls: %s. "+
 			"Routes: %s. A call made through any other client, a renamed client instance or a "+
 			"generated SDK, and a route declared any other way (an OpenAPI document, a gateway "+
-			"configuration, gRPC, GraphQL) are invisible, and their absence here is not evidence.",
+			"configuration file such as Kong or nginx) are invisible, and their absence here is not evidence.",
 			orNone(strings.Join(f.extractedClients, ", ")), orNone(strings.Join(f.extractedRoutes, ", ")))
 	}
 	return []string{

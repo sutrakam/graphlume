@@ -65,6 +65,9 @@ const (
 	SkipSymlinkEscape = "symlink_escapes_root"
 	SkipIrregular     = "irregular"
 	SkipUnreadable    = "unreadable"
+	SkipDataDump      = "data_dump"
+	SkipControlChar   = "control_char_in_path"
+	SkipLFSPointer    = "lfs_pointer"
 )
 
 // Discovered is one file found by the walk, with everything needed to decide
@@ -103,6 +106,23 @@ type Discovered struct {
 	// skip) is that pass's and not a fresh reading. Only WalkTrusting sets
 	// it; see trust.go for the rule and what it does not cover.
 	Unread bool `json:"-"`
+
+	// Oversized is true for a text file over the size limit that is read all
+	// the same, up to config.OversizedScanMaxBytes: it is hashed and its text
+	// is indexed for search, but never parsed (see parse.ScanDefinitions).
+	// Not Skipped; the reader must pass ScanLimit to the read.
+	Oversized bool `json:"oversized,omitempty"`
+
+	// HashDeferred is set when the walker ran WithDeferredHash: it read the
+	// head only, and ContentHash is empty until the reader hashes the bytes
+	// it parsed (pipeline.adoptReadHash). Never set on a skipped file.
+	HashDeferred bool `json:"-"`
+
+	// Generated and Vendored are the root .gitattributes' linguist-generated
+	// and linguist-vendored answers for this path (see LinguistClass). Never
+	// set on a skipped file.
+	Generated bool `json:"-"`
+	Vendored  bool `json:"-"`
 }
 
 // Option adjusts a Walker. The knobs here are operational rather than
@@ -110,6 +130,14 @@ type Discovered struct {
 // size ceiling it CAN set (index.max_file_bytes) is validated against a hard
 // maximum in config.Config.Validate before it reaches this package.
 type Option func(*Walker)
+
+// WithDeferredHash makes the walk read only each file's head: enough for the
+// binary sniff and for language detection. The full build hashes the bytes it
+// parses instead (one read per file, not two). Never use it with a Trust: an
+// empty hash is never trusted, so every file would be re-read.
+func WithDeferredHash() Option {
+	return func(w *Walker) { w.deferHash = true }
+}
 
 // WithMaxFileSize overrides DefaultMaxFileSize. A value <= 0 restores the
 // default rather than disabling the limit, because an unbounded limit is a
@@ -138,6 +166,13 @@ func WithWorkers(n int) Option {
 // Walker discovers indexable files beneath a repository root. It is safe for
 // concurrent use and holds no state between calls to Walk.
 type Walker struct {
+	// capture carries only index.capture, for Captures.
+	capture config.Config
+
+	// deferHash makes inspect read only the head of each file; see
+	// WithDeferredHash.
+	deferHash bool
+
 	// root is absolute and fully symlink-resolved. Resolving once, here, is
 	// what makes the containment check in withinRoot meaningful: on macOS
 	// /tmp is itself a symlink to /private/tmp, so an unresolved root would
@@ -145,7 +180,17 @@ type Walker struct {
 	root string
 
 	include []pattern
-	exclude []pattern
+	exclude []excludePattern
+
+	// trackedSourceDirs holds repo-relative slash-separated directory paths
+	// that contain (directly or transitively) a git-tracked file. Default
+	// build-output excludes do not drop these dirs: build output is untracked.
+	trackedSourceDirs map[string]bool
+
+	// gitExcludes are git's exclude files outside the tree (core.excludesFile,
+	// then .git/info/exclude), read at the start of every walk. It waits for
+	// the git runs NewWalker started (startGitExcludeFiles).
+	gitExcludes func() []string
 
 	// detector decides each file's language. It carries the repository's
 	// index.language_overrides, which is why it belongs to the walker rather
@@ -159,7 +204,61 @@ type Walker struct {
 	includeHidden []pattern
 
 	maxFileSize int64
-	workers     int
+	scanBound   int64
+	// includeDataDumps is index.include_data_dumps; see datadump.go.
+	includeDataDumps bool
+	// submodules is index.submodules; see linkedgit.go.
+	submodules bool
+	workers    int
+
+	// nested is what the last finished walk found: the folders below the
+	// root that hold an index of their own. See NestedIndexes.
+	nestedMu sync.Mutex
+	nested   []string
+	// dirs is every folder below the root the last finished walk entered.
+	// See Dirs.
+	dirs []string
+
+	// linguist is the root .gitattributes' linguist-generated and
+	// linguist-vendored rules, read once on first use. See LinguistClass.
+	linguistOnce sync.Once
+	linguist     []linguistRule
+}
+
+// NestedIndexes lists, sorted and slash-separated, the folders below the root
+// that the last finished walk entered and found an index of their own in
+// (a .graphlume folder). A folder the walk left out (excluded, ignored, or
+// inside another index) is not covered by this index and is not listed.
+func (w *Walker) NestedIndexes() []string {
+	w.nestedMu.Lock()
+	defer w.nestedMu.Unlock()
+	return slices.Clone(w.nested)
+}
+
+func (w *Walker) setNested(found []string) {
+	slices.Sort(found)
+	w.nestedMu.Lock()
+	w.nested = found
+	w.nestedMu.Unlock()
+}
+
+// Dirs lists, slash-separated and in no set order, every folder below the
+// root that the last finished walk entered, those holding no file included.
+// A file added to a folder changes that folder's modification time and no
+// other: a check that stats these folders sees a file added where the walk
+// found nothing (internal/cli/diskfresh.go).
+func (w *Walker) Dirs() []string {
+	w.nestedMu.Lock()
+	defer w.nestedMu.Unlock()
+	return slices.Clone(w.dirs)
+}
+
+// finished records what a walk found that outlives it.
+func (w *Walker) finished(st *walkState) {
+	w.setNested(st.nested)
+	w.nestedMu.Lock()
+	w.dirs = st.dirs
+	w.nestedMu.Unlock()
 }
 
 // NewWalker compiles cfg's include/exclude globs and validates root.
@@ -186,11 +285,15 @@ func NewWalker(root string, cfg config.Config, opts ...Option) (*Walker, error) 
 	w := &Walker{
 		root:        filepath.Clean(resolved),
 		maxFileSize: DefaultMaxFileSize,
+		scanBound:   config.OversizedScanMaxBytes,
 		workers:     runtime.NumCPU(),
 	}
 	if cfg.MaxFileBytes > 0 {
 		w.maxFileSize = cfg.MaxFileBytes
 	}
+	w.includeDataDumps = cfg.IncludeDataDumps
+	w.submodules = cfg.Submodules
+	w.capture = config.Config{Capture: cfg.Capture}
 
 	include := cfg.Include
 	if len(include) == 0 {
@@ -210,6 +313,11 @@ func NewWalker(root string, cfg config.Config, opts ...Option) (*Walker, error) 
 		return nil, fmt.Errorf("walker: index.include %v contains no usable pattern", cfg.Include)
 	}
 
+	buildDefaults := make(map[string]bool)
+	for _, pat := range config.DefaultBuildOutputExcludes() {
+		buildDefaults[pat] = true
+	}
+	hasBuildDefault := false
 	for _, g := range cfg.Exclude {
 		p, ok := compilePattern(g, "")
 		if !ok {
@@ -228,9 +336,28 @@ func NewWalker(root string, cfg config.Config, opts ...Option) (*Walker, error) 
 		if p.negate {
 			continue
 		}
-		w.exclude = append(w.exclude, p)
+		isBuild := buildDefaults[g]
+		if isBuild {
+			hasBuildDefault = true
+		}
+		w.exclude = append(w.exclude, excludePattern{p: p, buildDefault: isBuild})
+	}
+	// git's exclude files outside the tree (gitexclude.go): their names are
+	// asked once, in the background while the walker is set up, and their
+	// rules read on every walk.
+	w.gitExcludes = startGitExcludeFiles(w.root)
+
+	if hasBuildDefault {
+		dirs, err := loadTrackedSourceDirs(w.root)
+		if err != nil {
+			return nil, err
+		}
+		w.trackedSourceDirs = dirs
 	}
 
+	if err := langdetect.CheckLanguages(cfg.Languages); err != nil {
+		return nil, fmt.Errorf("walker: %w", err)
+	}
 	overrides := make([]langdetect.Override, 0, len(cfg.LanguageOverrides))
 	for _, o := range cfg.LanguageOverrides {
 		ov := langdetect.Override{Pattern: o.Pattern, Language: o.Language}
@@ -272,14 +399,49 @@ func (w *Walker) Detect(rel string, src []byte) langdetect.Result {
 	}
 	return w.detector.Detect(rel, head, func() langdetect.Neighbours {
 		var n langdetect.Neighbours
-		dir := filepath.Join(w.root, filepath.FromSlash(path.Dir(rel)))
-		entries, err := os.ReadDir(dir)
+		// Listed through the root, as the walk lists it: no component of rel
+		// can lead outside the repository, and a FIFO does not block.
+		root, err := os.OpenRoot(w.root)
+		if err != nil {
+			return n
+		}
+		defer func() { _ = root.Close() }()
+		dir := path.Dir(rel)
+		if dir == "." {
+			dir = ""
+		}
+		entries, err := readDirIn(root, osRel(dir))
 		if err != nil {
 			return n
 		}
 		observeNeighbours(&n, entries)
 		return n
 	})
+}
+
+// DetectUnread decides the language of a file whose content was not read, as
+// the walk decides it for a file it skipped: by name, never by an empty head.
+// Detect(rel, nil) reads nil as an empty file, which is named for certain
+// where an unread one is a guess.
+func (w *Walker) DetectUnread(rel string) langdetect.Result {
+	return w.detector.Detect(rel, nil, nil)
+}
+
+// directoryMayDecide reports whether an unchanged file's language may have
+// changed with the files beside it, so that it must be read rather than
+// trusted. That holds for a header whose content settled nothing (the earlier
+// pass named it by extension or by its neighbours) when the directory as it
+// is now places it differently. The content is unchanged and settled nothing,
+// so a one-byte head no content rule claims stands in for it.
+func (w *Walker) directoryMayDecide(rel string, k Known, siblings func() langdetect.Neighbours) bool {
+	if k.DetectedBy != string(langdetect.ByExtension) && k.DetectedBy != string(langdetect.ByNeighbours) {
+		return false
+	}
+	if !w.detector.NeedsContent(rel) {
+		return false
+	}
+	r := w.detector.Detect(rel, []byte("x"), siblings)
+	return r.Language != k.Language || string(r.Method) != k.DetectedBy
 }
 
 // observeNeighbours summarises the files of one directory. Every entry that
@@ -301,6 +463,39 @@ func (w *Walker) Root() string { return w.root }
 // be given the same one and a skipped file can be recorded with the limit it
 // exceeded.
 func (w *Walker) MaxFileSize() int64 { return w.maxFileSize }
+
+// ScanLimit is the largest file the walk reads: the size limit, or for a
+// text file over it, config.OversizedScanMaxBytes.
+func (w *Walker) ScanLimit() int64 { return max(w.maxFileSize, w.scanBound) }
+
+// WithScanBound overrides config.OversizedScanMaxBytes, the largest text file
+// over the size limit that is still read. A bound at or under the size limit
+// turns the feature off: every file over the limit is too large. For tests.
+func WithScanBound(n int64) Option {
+	return func(w *Walker) { w.scanBound = n }
+}
+
+// Captures reports whether index.capture keeps the named family of nodes and
+// edges (config.CaptureFields, config.CaptureIO).
+func (w *Walker) Captures(group string) bool { return w.capture.CaptureEnabled(group) }
+
+// CaptureSet is index.capture as a run records it: all when every family is
+// kept (the setting unset), and the kept families otherwise.
+func (w *Walker) CaptureSet() (kept []string, all bool) {
+	if w.capture.Capture == nil {
+		return nil, true
+	}
+	kept = []string{}
+	for _, g := range config.CaptureGroups {
+		if w.capture.CaptureEnabled(g) {
+			kept = append(kept, g)
+		}
+	}
+	if len(kept) == len(config.CaptureGroups) {
+		return nil, true
+	}
+	return kept, false
+}
 
 // Walk discovers every indexable file beneath the root.
 //
@@ -336,15 +531,24 @@ func (w *Walker) WalkStreamTrusting(ctx context.Context, trust *Trust, fn func(D
 	// reaches it through the parent.
 	walkCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	st := &walkState{w: w, ctx: walkCtx, done: walkCtx.Done(), trust: trust, onEmit: fn, stop: cancel}
+	root, err := os.OpenRoot(w.root)
+	if err != nil {
+		return fmt.Errorf("read repository root %q: %w", w.root, err)
+	}
+	defer func() { _ = root.Close() }()
+	st := &walkState{w: w, root: root, ctx: walkCtx, done: walkCtx.Done(), trust: trust, onEmit: fn, stop: cancel}
 	if n := w.workers - 1; n > 0 {
 		st.sem = make(chan struct{}, n)
 	}
 
-	st.walkDir(w.root, "", ruleSet{})
+	st.walkDir(w.root, "", gitExcludeRules(w.gitExcludeFiles()))
 	st.wg.Wait()
 
-	return st.firstErr()
+	if err := st.firstErr(); err != nil {
+		return err
+	}
+	w.finished(st)
+	return nil
 }
 
 // WalkTrusting is Walk for a tree an earlier pass has already read. A file
@@ -361,26 +565,37 @@ func (w *Walker) WalkTrusting(ctx context.Context, trust *Trust) ([]Discovered, 
 		return nil, err
 	}
 
-	st := &walkState{w: w, ctx: ctx, done: ctx.Done(), trust: trust}
+	root, err := os.OpenRoot(w.root)
+	if err != nil {
+		return nil, fmt.Errorf("read repository root %q: %w", w.root, err)
+	}
+	defer func() { _ = root.Close() }()
+	st := &walkState{w: w, root: root, ctx: ctx, done: ctx.Done(), trust: trust}
 	// One slot per worker beyond the caller's own goroutine, which does real
 	// work rather than blocking on a queue.
 	if n := w.workers - 1; n > 0 {
 		st.sem = make(chan struct{}, n)
 	}
 
-	st.walkDir(w.root, "", ruleSet{})
+	st.walkDir(w.root, "", gitExcludeRules(w.gitExcludeFiles()))
 	st.wg.Wait()
 
 	if err := st.firstErr(); err != nil {
 		return nil, err
 	}
+	w.finished(st)
 
 	slices.SortFunc(st.out, func(a, b Discovered) int { return strings.Compare(a.Path, b.Path) })
 	return st.out, nil
 }
 
 type walkState struct {
-	w    *Walker
+	w *Walker
+	// root is the repository root, opened once for the walk. Every directory
+	// and file the walk reads is opened through it (rootopen.go), so nothing
+	// swapped in after a listing can lead the read outside the repository.
+	// os.Root is safe for concurrent use.
+	root *os.Root
 	ctx  context.Context
 	done <-chan struct{} // ctx.Done(), hoisted so the hot path never calls it
 
@@ -396,6 +611,8 @@ type walkState struct {
 	mu     sync.Mutex
 	out    []Discovered
 	err    error
+	nested []string // folders below the root holding their own index
+	dirs   []string // folders below the root the walk entered
 	onEmit func(Discovered) error
 
 	// emitMu serialises onEmit calls without holding mu, so a callback that
@@ -403,6 +620,15 @@ type walkState struct {
 	// callback fails.
 	emitMu sync.Mutex
 	stop   context.CancelFunc
+
+	// trackedIgnored is what git tracks that the ignore rules exclude, read
+	// once per walk when the first rule excludes anything (tracked.go). Per
+	// walk, not per walker: watch keeps one walker across updates, and a set
+	// read before .gitignore grew a line dropped the tracked files it newly
+	// covered.
+	trackedIgnoredOnce sync.Once
+	trackedIgnored     *trackedIgnored
+	trackedIgnoredErr  error
 }
 
 func (st *walkState) fail(err error) {
@@ -458,7 +684,7 @@ func (st *walkState) walkDir(dir, rel string, rules ruleSet) {
 		return
 	}
 
-	entries, err := os.ReadDir(dir)
+	entries, err := readDirIn(st.root, osRel(rel))
 	if err != nil {
 		// One unreadable directory must not sink the run, but it must not
 		// vanish either: an index that silently omits a subtree looks identical
@@ -471,7 +697,13 @@ func (st *walkState) walkDir(dir, rel string, rules ruleSet) {
 		return
 	}
 
-	rules = loadDirRules(rules, dir, rel, entries)
+	if rel != "" {
+		st.mu.Lock()
+		st.dirs = append(st.dirs, rel)
+		st.mu.Unlock()
+	}
+
+	rules = loadDirRules(st.root, rules, rel, entries)
 
 	// Computed at most once per directory, and only if a header in it needs
 	// placing by what it sits beside. walkDir handles a directory's entries on
@@ -488,6 +720,23 @@ func (st *walkState) walkDir(dir, rel string, rules ruleSet) {
 		return neighbours
 	}
 
+	// Change times, when the FileInfo has none (Windows): read for the whole
+	// directory at once, only if a file in it is checked against trust.
+	var (
+		dirTimes     map[string]int64
+		haveDirTimes bool
+	)
+	ctimeOf := func(info iofs.FileInfo) (int64, bool) {
+		if t, ok := changeTimeUnix(info); ok {
+			return t, true
+		}
+		if !haveDirTimes {
+			dirTimes, haveDirTimes = dirChangeTimes(dir), true
+		}
+		t, ok := dirTimes[info.Name()]
+		return t, ok
+	}
+
 	for _, entry := range entries {
 		if st.cancelled() {
 			st.fail(st.ctx.Err())
@@ -499,14 +748,15 @@ func (st *walkState) walkDir(dir, rel string, rules ruleSet) {
 		if rel != "" {
 			childRel = rel + "/" + name
 		}
-		childPath := filepath.Join(dir, name)
 		isSymlink := entry.Type()&iofs.ModeSymlink != 0
 		isDir := entry.IsDir() && !isSymlink
+		// One split of the path serves every rule it is tested against below.
+		rp := relPath{rel: childRel}
 
 		// Config exclusions are checked first and cannot be negated; see
 		// NewWalker. Checking them before the repo's own ignore rules also
 		// means a repo cannot make GraphLume spend time inside node_modules.
-		if st.w.configExcluded(childRel, isDir) {
+		if st.w.configExcludedPath(&rp, isDir) {
 			continue
 		}
 		// Hidden entries that are editor or tool state, by the rule in
@@ -514,26 +764,82 @@ func (st *walkState) walkDir(dir, rel string, rules ruleSet) {
 		// for the same reason config exclusions are: nothing a repository
 		// commits should be able to make the walk enter `.git`.
 		if st.w.hiddenExcluded(childRel, name, isDir) {
+			if isDir && name == IndexDirName && rel != "" {
+				st.mu.Lock()
+				st.nested = append(st.nested, rel)
+				st.mu.Unlock()
+			}
 			continue
 		}
+		// Joined only for an entry no exclusion rule has dropped.
+		childPath := filepath.Join(dir, name)
 
 		if isSymlink {
+			if HasControlChar(childRel) {
+				st.emit(st.w.controlPath(childRel))
+				continue
+			}
 			st.emit(st.symlink(childPath, childRel))
 			continue
 		}
 
 		if isDir {
-			if rules.prunes(childRel) {
+			childRules := rules
+			if rules.tracked != nil {
+				// Inside an excluded directory: only where a tracked file is.
+				if !rules.tracked.dirs[childRel] || ownRuleExcludes(rules.prunedBy(&rp)) {
+					continue
+				}
+			} else if p := rules.prunedBy(&rp); p != nil {
+				// A directory the rules exclude is entered when git tracks
+				// something in it, and then only for those files.
+				if p.own {
+					continue
+				}
+				kept, err := st.trackedIgnoredFiles()
+				if err != nil {
+					st.fail(err)
+					return
+				}
+				if !kept.dirs[childRel] {
+					continue
+				}
+				childRules.tracked = kept
+			}
+			if st.w.linkedCheckout(st.root, childRel) {
 				continue
 			}
-			st.descend(childPath, childRel, rules)
+			st.descend(childPath, childRel, childRules)
 			continue
 		}
 
-		if rules.ignored(childRel, false) {
+		if rules.tracked != nil {
+			if !rules.tracked.files[childRel] || ownRuleExcludes(rules.ignoredBy(&rp)) {
+				continue
+			}
+		} else if p := rules.ignoredBy(&rp); p != nil {
+			// A tracked file is not ignored, whatever .gitignore says: that
+			// file only keeps untracked files out (tracked.go).
+			if p.own {
+				continue
+			}
+			kept, err := st.trackedIgnoredFiles()
+			if err != nil {
+				st.fail(err)
+				return
+			}
+			if !kept.files[childRel] {
+				continue
+			}
+		}
+		if !st.w.includedPath(&rp) {
 			continue
 		}
-		if !st.w.included(childRel) {
+		// Not opened: the path itself is the hazard (controlpath.go). A
+		// directory with such a name is still entered, so each file under it
+		// is recorded here with this reason rather than vanishing.
+		if HasControlChar(childRel) {
+			st.emit(st.w.controlPath(childRel))
 			continue
 		}
 
@@ -541,7 +847,7 @@ func (st *walkState) walkDir(dir, rel string, rules ruleSet) {
 		case entry.Type()&iofs.ModeSymlink != 0:
 			st.emit(st.symlink(childPath, childRel))
 		case entry.Type().IsRegular():
-			st.emit(st.w.inspect(childPath, childRel, entry, siblings, st.trust))
+			st.emit(st.w.inspect(st.root, childRel, entry, siblings, st.trust, ctimeOf))
 		default:
 			// Sockets, devices and FIFOs. Opening a FIFO blocks until a writer
 			// appears, which would hang the indexer indefinitely on a
@@ -631,8 +937,8 @@ var headPool = sync.Pool{New: func() any {
 // The language is decided from bytes the hashing loop has already read:
 // detection never opens a file a second time. A file that is skipped before or
 // during the read is identified by name alone. With a trust it stops after the
-// stat when the file provably has not changed.
-func (w *Walker) inspect(full, rel string, entry iofs.DirEntry, siblings func() langdetect.Neighbours, trust *Trust) Discovered {
+// stat when the file provably has not changed. Every read goes through root.
+func (w *Walker) inspect(root *os.Root, rel string, entry iofs.DirEntry, siblings func() langdetect.Neighbours, trust *Trust, ctimeOf func(iofs.FileInfo) (int64, bool)) Discovered {
 	d := Discovered{Path: rel}
 
 	info, err := entry.Info()
@@ -644,15 +950,42 @@ func (w *Walker) inspect(full, rel string, entry iofs.DirEntry, siblings func() 
 	d.SizeBytes = info.Size()
 	d.ModTimeUnix = info.ModTime().Unix()
 
+	limit := w.maxFileSize
 	if d.SizeBytes > w.maxFileSize {
+		if trust != nil {
+			changed, hasChange := ctimeOf(info)
+			if known, ok := trust.unchanged(rel, d.SizeBytes, d.ModTimeUnix, changed, hasChange); ok && known.SkipReason == SkipBinary {
+				d.setDetection(w.detector.Detect(rel, nil, nil))
+				d.Unread = true
+				d.Skipped, d.SkipReason = true, SkipBinary
+				return d
+			}
+		}
+		if reason := w.oversizedReason(root, rel, d.SizeBytes); reason != "" {
+			d.setDetection(w.detector.Detect(rel, nil, siblings))
+			d.Skipped, d.SkipReason = true, reason
+			return d
+		}
+		// Text over the limit: read it, bounded, and mark it.
+		d.Oversized, limit = true, w.ScanLimit()
+	}
+
+	// A SQL file that is only rows is an export, not schema (datadump.go).
+	// Decided before the trust, on every pass: the trust carries a hash
+	// forward, and a file indexed while index.include_data_dumps was on, or
+	// before this rule, would otherwise keep that hash after the setting is
+	// off. The cost is one head read per .sql file. The other direction
+	// needs nothing here: a data_dump skip is never trusted (trust.go), so
+	// turning the setting on reads and hashes the file.
+	if !w.includeDataDumps && sqlHeadIsData(root, rel) {
 		d.setDetection(w.detector.Detect(rel, nil, siblings))
-		d.Skipped, d.SkipReason = true, SkipTooLarge
+		d.Skipped, d.SkipReason = true, SkipDataDump
 		return d
 	}
 
 	if trust != nil {
-		changed, hasChange := changeTimeUnix(info)
-		if known, ok := trust.unchanged(rel, d.SizeBytes, d.ModTimeUnix, changed, hasChange); ok {
+		changed, hasChange := ctimeOf(info)
+		if known, ok := trust.unchanged(rel, d.SizeBytes, d.ModTimeUnix, changed, hasChange); ok && !w.directoryMayDecide(rel, known, siblings) {
 			// Not opened, so identified by name alone. Nothing re-parses an
 			// unchanged file, and the language the index holds for it stands.
 			d.setDetection(w.detector.Detect(rel, nil, nil))
@@ -665,6 +998,16 @@ func (w *Walker) inspect(full, rel string, entry iofs.DirEntry, siblings func() 
 		}
 	}
 
+	// A Git LFS pointer is small, so only a small file is opened for it. A
+	// skip without a hash is never trusted (trust.go), so this runs again on
+	// every walk, at the cost of one short read per small file that was
+	// skipped before.
+	if d.SizeBytes <= lfsPointerMaxSize && lfsPointerHead(root, rel) {
+		d.setDetection(w.detector.Detect(rel, nil, siblings))
+		d.Skipped, d.SkipReason = true, SkipLFSPointer
+		return d
+	}
+
 	var head *[]byte
 	if w.detector.NeedsContent(rel) {
 		head = headPool.Get().(*[]byte) //nolint:errcheck,forcetypeassert // the pool only ever holds *[]byte
@@ -672,16 +1015,29 @@ func (w *Walker) inspect(full, rel string, entry iofs.DirEntry, siblings func() 
 		defer headPool.Put(head)
 	}
 
-	sum, binary, err := hashFileHead(full, w.maxFileSize, head)
+	var (
+		sum    string
+		binary bool
+	)
+	if w.deferHash {
+		binary, err = sniffFileHead(root, rel, head)
+	} else {
+		sum, binary, err = hashFileHead(root, rel, limit, head)
+	}
 	switch {
 	case errors.Is(err, errTooLarge):
 		d.Skipped, d.SkipReason = true, SkipTooLarge
+	case errors.Is(err, errNotRegular):
+		// Listed as a regular file, opened as something else: replaced
+		// during the walk. Recorded as the listing of a FIFO would be.
+		d.Skipped, d.SkipReason = true, SkipIrregular
 	case err != nil:
 		d.Skipped, d.SkipReason = true, SkipUnreadable
 	case binary:
 		d.Skipped, d.SkipReason = true, SkipBinary
 	default:
 		d.ContentHash = sum
+		d.HashDeferred = w.deferHash
 	}
 
 	if head != nil && !d.Skipped {
@@ -689,7 +1045,89 @@ func (w *Walker) inspect(full, rel string, entry iofs.DirEntry, siblings func() 
 	} else {
 		d.setDetection(w.detector.Detect(rel, nil, siblings))
 	}
+	if !d.Skipped {
+		d.Generated, d.Vendored = w.LinguistClass(rel)
+	}
 	return d
+}
+
+// oversizedReason is why a file over the size limit is skipped, or "" when
+// it is read as an oversized text file. A spreadsheet or archive over the
+// limit is binary first: raising the limit would never index it, so "too
+// large" would be the wrong advice. The same sniff as a file under the limit,
+// of its head only. A data file over the limit is a data dump, unless
+// index.include_data_dumps admits those. Text past the scan bound is too large.
+func (w *Walker) oversizedReason(root *os.Root, rel string, size int64) string {
+	switch {
+	case headIsBinary(root, rel):
+		return SkipBinary
+	case !w.includeDataDumps && isDataExt(rel):
+		return SkipDataDump
+	case size > w.ScanLimit():
+		return SkipTooLarge
+	}
+	return ""
+}
+
+// SniffLen is how much of a file's head ContentSkip needs.
+const SniffLen = binarySniffLen
+
+// ContentSkip is the walk's verdict on a file it would skip by its size and
+// head alone: too large, binary or a data dump, or "" when the walk would
+// read it. head is the file's first SniffLen bytes (fewer if it is shorter).
+// A caller handed a bare path (the incremental path) reads the head its own
+// guarded way and asks this, so it records the file as a full walk would.
+func (w *Walker) ContentSkip(rel string, size int64, head []byte) string {
+	if len(head) > SniffLen {
+		head = head[:SniffLen]
+	}
+	if size > w.maxFileSize {
+		switch {
+		case IsBinaryHead(head):
+			return SkipBinary
+		case !w.includeDataDumps && isDataExt(rel):
+			return SkipDataDump
+		case size > w.ScanLimit():
+			return SkipTooLarge
+		}
+		return ""
+	}
+	if !w.includeDataDumps && strings.ToLower(path.Ext(rel)) == ".sql" && headIsRows(head) {
+		return SkipDataDump
+	}
+	if size <= lfsPointerMaxSize && isLFSPointer(head) {
+		return SkipLFSPointer
+	}
+	return ""
+}
+
+// headIsBinary reports whether the first binarySniffLen bytes of a file hold a
+// NUL, the test hashFileHead applies. rel is repo-relative and read through
+// root. A file that cannot be read, or is not a regular file, is not called
+// binary.
+func headIsBinary(root *os.Root, rel string) bool {
+	f, err := openRegular(root, osRel(rel))
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	buf := make([]byte, binarySniffLen)
+	n, _ := io.ReadFull(f, buf)
+	return IsBinaryHead(buf[:n])
+}
+
+// IsBinaryHead reports whether head, the leading bytes of a file, mark it
+// binary: a NUL within the first binarySniffLen bytes, the test the walk
+// applies. A caller that already holds a file's bytes uses it to agree with
+// the walk about a file the walk would have refused.
+func IsBinaryHead(head []byte) bool {
+	if langdetect.IsUTF16(head) {
+		return false
+	}
+	if len(head) > binarySniffLen {
+		head = head[:binarySniffLen]
+	}
+	return bytes.IndexByte(head, 0) >= 0
 }
 
 // errTooLarge signals that a file outgrew the limit between stat and read.
@@ -705,8 +1143,8 @@ var errTooLarge = errors.New("file exceeds size limit")
 // A binary file stops the read at the sniff window instead of hashing to the
 // end. There is nothing to gain from the digest of a file we will not index,
 // and repositories that commit hundreds of megabytes of binaries are common.
-func hashFile(name string, limit int64) (sum string, binary bool, err error) {
-	return hashFileHead(name, limit, nil)
+func hashFile(root *os.Root, rel string, limit int64) (sum string, binary bool, err error) {
+	return hashFileHead(root, rel, limit, nil)
 }
 
 // readBufPool recycles the 32 KB streaming read buffers used during file hashing
@@ -722,8 +1160,11 @@ var readBufPool = sync.Pool{New: func() any {
 // Detection needs a few kilobytes of a file this loop is reading anyway.
 // Handing them over from here is what keeps "look at the content" from
 // meaning "read every ambiguous file twice".
-func hashFileHead(name string, limit int64, head *[]byte) (sum string, binary bool, err error) {
-	f, err := os.Open(name) //nolint:gosec // name comes from a walked directory entry
+//
+// rel is repo-relative and opened through root; anything but a regular file
+// is refused with errNotRegular without blocking.
+func hashFileHead(root *os.Root, rel string, limit int64, head *[]byte) (sum string, binary bool, err error) {
+	f, err := openRegular(root, osRel(rel))
 	if err != nil {
 		return "", false, err
 	}
@@ -744,10 +1185,15 @@ func hashFileHead(name string, limit int64, head *[]byte) (sum string, binary bo
 				if sniffed+int64(len(window)) > binarySniffLen {
 					window = window[:binarySniffLen-sniffed]
 				}
-				if bytes.IndexByte(window, 0) >= 0 {
+				if sniffed == 0 && langdetect.IsUTF16(window) {
+					// UTF-16 text is NUL-rich by construction; its mark
+					// makes it text, decoded where it is parsed.
+					sniffed = binarySniffLen
+				} else if bytes.IndexByte(window, 0) >= 0 {
 					return "", true, nil
+				} else {
+					sniffed += int64(len(window))
 				}
-				sniffed += int64(len(window))
 			}
 			if head != nil && len(*head) < langdetect.HeadBytes {
 				take := chunk
@@ -772,34 +1218,128 @@ func hashFileHead(name string, limit int64, head *[]byte) (sum string, binary bo
 	return hex.EncodeToString(h.Sum(nil)), false, nil
 }
 
+// sniffFileHead is hashFileHead without the hash: it reads at most
+// max(binarySniffLen, langdetect.HeadBytes) bytes, reports a NUL in the first
+// binarySniffLen, and copies the detection head. rel is opened through root
+// as hashFileHead opens it.
+func sniffFileHead(root *os.Root, rel string, head *[]byte) (binary bool, err error) {
+	f, err := openRegular(root, osRel(rel))
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = f.Close() }()
+	n := binarySniffLen
+	if langdetect.HeadBytes > n {
+		n = langdetect.HeadBytes
+	}
+	buf := make([]byte, n)
+	got, rerr := io.ReadFull(f, buf)
+	if rerr != nil && !errors.Is(rerr, io.EOF) && !errors.Is(rerr, io.ErrUnexpectedEOF) {
+		return false, rerr
+	}
+	buf = buf[:got]
+	sniff := buf
+	if len(sniff) > binarySniffLen {
+		sniff = sniff[:binarySniffLen]
+	}
+	if !langdetect.IsUTF16(sniff) && bytes.IndexByte(sniff, 0) >= 0 {
+		return true, nil
+	}
+	if head != nil {
+		take := buf
+		if len(take) > langdetect.HeadBytes {
+			take = take[:langdetect.HeadBytes]
+		}
+		*head = append(*head, take...)
+	}
+	return false, nil
+}
+
 // configExcluded reports whether a config Exclude glob covers the entry. For
 // directories it also honours the "dir/**" form so the subtree is pruned rather
 // than walked and discarded.
 func (w *Walker) configExcluded(rel string, isDir bool) bool {
+	return w.configExcludedPath(&relPath{rel: rel}, isDir)
+}
+
+type excludePattern struct {
+	p            pattern
+	buildDefault bool
+}
+
+func loadTrackedSourceDirs(root string) (map[string]bool, error) {
+	// .git is looked up through the root like every other repository path,
+	// so a root swapped for a link after NewWalker resolved it is not followed.
+	out, ok, err := gitList(root, "ls-files", "-z")
+	if err != nil || !ok {
+		return nil, err
+	}
+	dirs := make(map[string]bool)
+	for _, raw := range bytes.Split(out, []byte{0}) {
+		if len(raw) == 0 {
+			continue
+		}
+		rel := string(raw)
+		for dir := path.Dir(rel); dir != "." && dir != ""; dir = path.Dir(dir) {
+			if dirs[dir] {
+				break
+			}
+			dirs[dir] = true
+		}
+	}
+	return dirs, nil
+}
+
+func (w *Walker) hasTrackedSource(rel string, isDir bool) bool {
+	if len(w.trackedSourceDirs) == 0 {
+		return false
+	}
+	if isDir {
+		return w.trackedSourceDirs[rel]
+	}
+	dir := path.Dir(rel)
+	return dir != "." && w.trackedSourceDirs[dir]
+}
+
+// configExcludedPath is configExcluded for a path whose split is shared with
+// the ignore-file checks that follow it in the walk.
+func (w *Walker) configExcludedPath(rp *relPath, isDir bool) bool {
 	for i := range w.exclude {
+		if w.exclude[i].buildDefault && w.hasTrackedSource(rp.rel, isDir) {
+			continue
+		}
 		if isDir {
-			if w.exclude[i].coversDir(rel) {
+			if w.exclude[i].p.coversDirPath(rp) {
 				return true
 			}
 			continue
 		}
-		if w.exclude[i].match(rel, false) {
+		if w.exclude[i].p.matchPath(rp, false) {
 			return true
 		}
 	}
 	return false
 }
 
-// included reports whether a file matches at least one Include glob.
+// includedPath reports whether a file matches at least one Include glob; the
+// path's split is shared with the exclusion checks before it.
 //
 // Include is only applied to files. A restrictive pattern such as "**/*.go"
 // matches no directory, so testing directories against it would prune the
 // entire tree at depth one.
-func (w *Walker) included(rel string) bool {
+func (w *Walker) includedPath(rp *relPath) bool {
 	for i := range w.include {
-		if w.include[i].match(rel, false) {
+		if w.include[i].matchPath(rp, false) {
 			return true
 		}
 	}
 	return false
+}
+
+// Excluded reports whether rel, repository-relative and slash-separated, is
+// left out by the configured index.exclude patterns: the same rule the walk
+// applies, so a caller planning work on a directory skips exactly what the
+// index skips.
+func (w *Walker) Excluded(rel string, isDir bool) bool {
+	return w.configExcluded(rel, isDir)
 }

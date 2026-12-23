@@ -1,0 +1,13 @@
+apiVersion: v2
+name: graphlume
+description: GraphLume team server: the code index served over MCP and REST behind named, scoped tokens.
+type: application
+version: 0.2.0
+appVersion: "1.1.0"
+kubeVersion: ">=1.25.0-0"
+home: https://github.com/sutrakam/graphlume
+sources:
+  - https://github.com/sutrakam/graphlume
+keywords:
+  - mcp
+  - code-intelligence

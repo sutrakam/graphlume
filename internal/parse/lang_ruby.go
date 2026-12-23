@@ -21,18 +21,21 @@ import "strings"
 //
 // # Methods that are not written with def
 //
-//	attr_reader :a, :b        field a, field b
-//	attr_writer :a            field a
-//	attr_accessor :a          field a
+//	attr_reader :a, :b        method a, method b
+//	attr_writer :a            method a
+//	attr_accessor :a          method a
 //	alias new old             method new
 //	alias :new :old           method new
 //	alias_method :new, :old   method new
 //	define_method(:name) {}   method name
 //	define_method("name") {}  method name
 //
-// An attribute is a field, not a pair of methods: a reader and a writer of one
-// name are one declaration, a call `obj.a` is a use of it, and listing `a` and
-// `a=` would double what the source states once. A name that is not a literal
+// An attribute is one method, not a pair: a reader and a writer of one name are
+// one declaration, and listing `a` and `a=` would double what the source states
+// once. It is a method because that is what the language makes of it, and
+// because a call `obj.a` is a call of it: a field is not something a call can
+// bind to (registry/prune.go), so the reader of an attribute was a call that
+// bound to nothing. A name that is not a literal
 // symbol (`attr_reader name`, `define_method(name)`) is computed at run time and
 // defines nothing here.
 //
@@ -63,7 +66,7 @@ func init() {
 (singleton_method name: (operator) @name) @definition.method
 
 (call !receiver method: (identifier) @_m arguments: (argument_list (simple_symbol) @name)
-  (#any-of? @_m "attr_reader" "attr_writer" "attr_accessor")) @definition.field
+  (#any-of? @_m "attr_reader" "attr_writer" "attr_accessor")) @definition.method
 (alias . (identifier) @name) @definition.method
 (alias . (simple_symbol) @name) @definition.method
 (alias . (setter) @name) @definition.method

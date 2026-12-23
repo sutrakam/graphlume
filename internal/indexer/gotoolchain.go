@@ -1,12 +1,13 @@
 package indexer
 
 import (
-	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/sutrakam/graphlume/internal/relazy"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // Why this file exists.
@@ -62,7 +63,7 @@ import (
 // goDirectivePattern matches the `go` line of a go.mod. Anchored to the start of
 // a line so a `go 1.99` inside a comment or a require block cannot match, and
 // the version is captured as separate digit groups so nothing else can be.
-var goDirectivePattern = regexp.MustCompile(`(?m)^go\s+(\d{1,3})\.(\d{1,3})(?:\.(\d{1,3}))?\s*$`)
+var goDirectivePattern = relazy.New(`(?m)^go\s+(\d{1,3})\.(\d{1,3})(?:\.(\d{1,3}))?\s*$`)
 
 // goVersion is a parsed Go release.
 type goVersion struct{ major, minor, patch int }
@@ -76,6 +77,17 @@ func (v goVersion) String() string {
 }
 
 // newer reports whether v is a strictly later release than other.
+// toolchain is v as a GOTOOLCHAIN value. From Go 1.21 a toolchain is named
+// with its patch release: "go1.26" is a language version, GOTOOLCHAIN=go1.26
+// fails ("is a language version but not a toolchain version"), and a go
+// directive without a patch therefore names the first release, go1.26.0.
+func (v goVersion) toolchain() string {
+	if v.major == 1 && v.minor >= 21 && v.patch == 0 {
+		return "go1." + strconv.Itoa(v.minor) + ".0"
+	}
+	return v.String()
+}
+
 func (v goVersion) newer(other goVersion) bool {
 	switch {
 	case v.major != other.major:
@@ -90,7 +102,7 @@ func (v goVersion) newer(other goVersion) bool {
 // parseGoVersion reads "go1.25.13" or "go1.26". It rejects anything else,
 // including the "devel ..." and "go1.25.13 X:nocoverageredesign" forms
 // runtime.Version() can return on a non-release build.
-var goVersionPattern = regexp.MustCompile(`^go(\d{1,3})\.(\d{1,3})(?:\.(\d{1,3}))?$`)
+var goVersionPattern = relazy.New(`^go(\d{1,3})\.(\d{1,3})(?:\.(\d{1,3}))?$`)
 
 func parseGoVersion(s string) (goVersion, bool) {
 	return fromMatch(goVersionPattern.FindStringSubmatch(s))
@@ -129,7 +141,7 @@ func fromMatch(m []string) (goVersion, bool) {
 // goModRelease reports the release dir's go.mod requires, or ok=false when
 // there is no go.mod, no readable `go` line, or a line that does not parse.
 func goModRelease(dir string) (goVersion, bool) {
-	b, err := os.ReadFile(filepath.Join(dir, "go.mod")) //nolint:gosec // G304: project dir the user named + a fixed filename
+	b, err := security.ReadRegularFile(filepath.Join(dir, "go.mod"), security.MaxManifestBytes)
 	if err != nil {
 		return goVersion{}, false
 	}
@@ -149,9 +161,9 @@ func goIndexToolchain(projectDir string) string {
 	}
 	want, ok := goModRelease(projectDir)
 	if !ok || !want.newer(self) {
-		return self.String()
+		return self.toolchain()
 	}
-	return want.String()
+	return want.toolchain()
 }
 
 // installedGo is the release of the go command on PATH, read from its version
@@ -179,45 +191,7 @@ func installedGo(tc Toolchain) (goVersion, bool) {
 // rebuilt from integers, and the result is never older than the installed Go.
 func goRunToolchain(projectDir string, installed goVersion) string {
 	if want, ok := goModRelease(projectDir); ok && want.newer(installed) {
-		return want.String()
+		return want.toolchain()
 	}
 	return "local"
-}
-
-// GoDownload is a Go release that indexing makes the go command download,
-// because projects ask for a newer Go than the one installed.
-type GoDownload struct {
-	Release   string   // for example "go1.26.1"
-	Installed string   // for example "go1.24.2"
-	Projects  []string // the project directories that ask for it
-}
-
-// GoDownloads lists the Go releases a scip-go run over plan will download,
-// so they can be named before anything is fetched.
-func GoDownloads(plan Plan) []GoDownload {
-	installed, ok := installedGo(plan.Toolchain)
-	if !ok {
-		return nil
-	}
-	by := map[string]*GoDownload{}
-	var order []string
-	for _, p := range plan.Projects {
-		if p.Language != LangGo {
-			continue
-		}
-		v := goRunToolchain(filepath.Join(plan.RepoRoot, filepath.FromSlash(p.Dir)), installed)
-		if v == "local" {
-			continue
-		}
-		if by[v] == nil {
-			by[v] = &GoDownload{Release: v, Installed: installed.String()}
-			order = append(order, v)
-		}
-		by[v].Projects = append(by[v].Projects, p.Dir)
-	}
-	out := make([]GoDownload, 0, len(order))
-	for _, v := range order {
-		out = append(out, *by[v])
-	}
-	return out
 }

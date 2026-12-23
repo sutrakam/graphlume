@@ -38,7 +38,7 @@ func execImpact(t *testing.T, root string, jsonOut bool, args ...string) (string
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
-	cmd.SetArgs(args)
+	cmd.SetArgs(append([]string{}, args...)) // never nil: cobra reads os.Args for nil
 	err := cmd.ExecuteContext(context.Background())
 	return out.String(), err
 }
@@ -153,6 +153,7 @@ func impactFixture(t *testing.T) *impactRepo {
 // The command must reach impact.AnalyzeDiff: seeds drawn from the git diff, and
 // the dependants of those seeds reported as at risk.
 func TestImpactDiffSeedsFromTheGitDiff(t *testing.T) {
+	parallelTest(t)
 	r := impactFixture(t)
 
 	out, err := execImpact(t, r.root, false, "--base", "HEAD~1", "--head", "HEAD")
@@ -177,6 +178,7 @@ func TestImpactDiffSeedsFromTheGitDiff(t *testing.T) {
 // --json is the shape a CI job reads, and it must be the report itself rather
 // than a re-derived summary.
 func TestImpactDiffJSONCarriesTheReport(t *testing.T) {
+	parallelTest(t)
 	r := impactFixture(t)
 
 	out, err := execImpact(t, r.root, true, "--base", "HEAD~1", "--head", "HEAD")
@@ -216,6 +218,7 @@ func TestImpactDiffJSONCarriesTheReport(t *testing.T) {
 // A STALE INDEX is the condition that makes every other number on the report
 // describe different code. It must be impossible to read the report without it.
 func TestImpactDiffDeclaresAStaleIndex(t *testing.T) {
+	parallelTest(t)
 	r := newImpactRepo(t)
 	r.write(t, "svc/repo.go", repoGo)
 	r.write(t, "svc/payment.go", paymentGo)
@@ -241,6 +244,7 @@ func TestImpactDiffDeclaresAStaleIndex(t *testing.T) {
 // --base is not optional and must not default to something plausible: a blast
 // radius computed over the wrong range is a wrong answer, not a partial one.
 func TestImpactDiffRequiresABase(t *testing.T) {
+	parallelTest(t)
 	r := impactFixture(t)
 	out, err := execImpact(t, r.root, false)
 	if err == nil {
@@ -263,6 +267,7 @@ func TestImpactDiffRequiresABase(t *testing.T) {
 // depth-capped walk over N seeds emits N near-identical unexpanded_frontier
 // unknowns that differ only in that number.
 func TestImpactDiffAggregatesSameKindUnknownsThatDifferOnlyByCount(t *testing.T) {
+	parallelTest(t)
 	var rep impact.DiffReport
 	rep.BaseRev, rep.HeadRev = "HEAD~1", "HEAD"
 	rep.RevisionMatchesRange = true
@@ -294,6 +299,7 @@ func TestImpactDiffAggregatesSameKindUnknownsThatDifferOnlyByCount(t *testing.T)
 // different count — must NOT be folded together. Collapsing distinct causes
 // would trade noise for a false claim that only one thing is unknown.
 func TestImpactDiffKeepsGenuinelyDifferentSameKindUnknownsSeparate(t *testing.T) {
+	parallelTest(t)
 	var rep impact.DiffReport
 	rep.BaseRev, rep.HeadRev = "HEAD~1", "HEAD"
 	rep.RevisionMatchesRange = true
@@ -338,6 +344,7 @@ func TestImpactDiffKeepsGenuinelyDifferentSameKindUnknownsSeparate(t *testing.T)
 // more wordings and must be suppressed rather than printed a second and third
 // time.
 func TestImpactDiffStatesCoverageFactOnce(t *testing.T) {
+	parallelTest(t)
 	var rep impact.DiffReport
 	rep.BaseRev, rep.HeadRev = "HEAD~1", "HEAD"
 	rep.RevisionMatchesRange = true
@@ -389,6 +396,7 @@ func multipliers(section string) []string {
 // "(×42)" for the identical fact. A reader has no way to tell which is true,
 // and one of them is not.
 func TestImpactDiffTruncationSectionsAgree(t *testing.T) {
+	parallelTest(t)
 	// The reason as impact's aggregation now emits it: distinct facts joined by
 	// the reserved separator, each stating its own multiplicity once.
 	reason := "depth limit 3 reached, and 5 node(s) at the limit were not expanded (×43); " +
@@ -420,5 +428,75 @@ func TestImpactDiffTruncationSectionsAgree(t *testing.T) {
 	}
 	if len(got) != 3 {
 		t.Fatalf("expected the three aggregated facts to keep their counts, got %v:\n%s", got, out)
+	}
+}
+
+// C-4: on pay-core `impact --json` was 1.7 MB, because each of 200 seeds
+// carried its whole Report. The default names each seed and counts its blast
+// radius; --detail is the old document.
+func TestImpactDiffJSONSummarisesSeedsUnlessDetailed(t *testing.T) {
+	parallelTest(t)
+	r := impactFixture(t)
+
+	out, err := execImpact(t, r.root, true, "--base", "HEAD~1", "--head", "HEAD")
+	if err != nil {
+		t.Fatalf("impact --json: %v\n%s", err, out)
+	}
+	var sum struct {
+		Format string            `json:"format"`
+		Seeds  []json.RawMessage `json:"seeds"`
+		Files  []struct {
+			Seeds []map[string]json.RawMessage `json:"seeds"`
+		} `json:"files"`
+		SeedsTotal    int               `json:"seeds_total"`
+		Impacted      []json.RawMessage `json:"impacted"`
+		ImpactedTotal int               `json:"impacted_total"`
+	}
+	if err := json.Unmarshal([]byte(out), &sum); err != nil {
+		t.Fatalf("parse: %v\n%s", err, out)
+	}
+	if sum.Format != impact.SummaryFormat || sum.Seeds != nil || sum.SeedsTotal == 0 || len(sum.Files) == 0 {
+		t.Fatalf("not an impact-summary/2 answer: format %q, flat seeds %d, total %d, files %d", sum.Format, len(sum.Seeds), sum.SeedsTotal, len(sum.Files))
+	}
+	for _, f := range sum.Files {
+		for _, sd := range f.Seeds {
+			if _, ok := sd["report"]; ok {
+				t.Fatal("a seed carries its full report without --detail")
+			}
+			for _, k := range []string{"name", "direct", "indirect", "risk_level"} {
+				if _, ok := sd[k]; !ok {
+					t.Errorf("seed summary lacks %q: %v", k, sd)
+				}
+			}
+		}
+	}
+	if sum.ImpactedTotal < len(sum.Impacted) {
+		t.Errorf("impacted_total %d < %d rows", sum.ImpactedTotal, len(sum.Impacted))
+	}
+	// report pr reads this file through impact.DecodeDiffJSON.
+	if asReport, _, err := impact.DecodeDiffJSON([]byte(out)); err != nil || asReport.BaseRev != "HEAD~1" {
+		t.Errorf("summary does not decode as a DiffReport: %v", err)
+	}
+
+	detailed, err := execImpact(t, r.root, true, "--base", "HEAD~1", "--head", "HEAD", "--detail")
+	if err != nil {
+		t.Fatalf("impact --json --detail: %v\n%s", err, detailed)
+	}
+	if !strings.Contains(detailed, `"report": {`) {
+		t.Error("--detail dropped the per-seed reports")
+	}
+
+	capped, err := execImpact(t, r.root, true, "--base", "HEAD~1", "--head", "HEAD", "--limit", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c struct {
+		Impacted          []json.RawMessage `json:"impacted"`
+		ImpactedTotal     int               `json:"impacted_total"`
+		ImpactedTruncated bool              `json:"impacted_truncated"`
+	}
+	_ = json.Unmarshal([]byte(capped), &c)
+	if len(c.Impacted) > 1 || (c.ImpactedTotal > 1 && !c.ImpactedTruncated) {
+		t.Errorf("--limit 1: %d rows of %d, truncated %v", len(c.Impacted), c.ImpactedTotal, c.ImpactedTruncated)
 	}
 }

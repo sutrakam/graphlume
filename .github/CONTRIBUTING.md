@@ -9,9 +9,23 @@ Requires **Go 1.26+**. Nothing else — no C compiler, no CGO.
 ```bash
 git clone https://github.com/sutrakam/graphlume && cd graphlume
 go build ./... && go test -race ./...
+# the default run skips the slow end-to-end tests; the release gate runs them:
+# go test -tags slow ./internal/cli
 ```
 
+A default `go test ./internal/cli` must finish within twenty minutes; its
+TestMain fails a run that takes longer. A new CLI test starts with
+`parallelTest(t)` unless it sets the environment, the working directory, a
+package variable or anything in the home directory (a guard test names what
+it touches). An end-to-end test that needs over 20 seconds calls
+`skipUnlessSlow(t)`.
+
 If that works, you have a complete development environment.
+
+On an Apple-silicon Mac, check `go env GOHOSTARCH` says `arm64`. An amd64 Go
+installs and runs without complaint under Rosetta, but test timings and
+benchmarks are then skewed and builds are x86. `scripts/ci-local.sh` warns
+about it. Install the darwin-arm64 Go, or `export GOARCH=arm64` meanwhile.
 
 ## Before opening a PR
 
@@ -25,6 +39,42 @@ the licence inventory, the race-detector tests, an end-to-end run on this
 repository, the fixture benchmark, a `CGO_ENABLED=0` build of all five release
 targets and govulncheck. `--quick` stops after the tests. CI itself is started
 by a maintainer from the Actions tab.
+
+## No secrets in commits
+
+A pull request's new commits are scanned for credentials (the Secret scan
+check, using `.gitleaks.toml` and `.gitleaksignore`). To check before you push:
+
+```bash
+gitleaks git . --log-opts="origin/dev..HEAD" --redact
+```
+
+A test that needs a secret-shaped value uses an obvious fake, such as a
+documentation example key. If the scanner flags a fake you need, add its
+fingerprint to `.gitleaksignore` with a comment saying why. A real secret
+that was pushed is revoked at its provider; removing the commit does not make
+it safe.
+
+## Sign your work (DCO)
+
+Every commit in a pull request must be signed off under the
+[Developer Certificate of Origin](https://developercertificate.org): by adding
+the line, you certify you wrote the change or have the right to submit it
+under the project's licence (Apache-2.0). There is no CLA.
+
+    git commit -s -m "area: what changed"
+
+`-s` adds `Signed-off-by: Your Name <you@example.com>`, which must match the
+commit's author. A check on every pull request refuses a commit without it;
+`git rebase --signoff main` fixes a whole branch.
+
+### How a merged pull request reaches the source
+
+This repository is published from a private tree that differs only in its Go
+module path. A maintainer imports each accepted pull request into that tree
+with your authorship and your `Signed-off-by` kept, adds their own
+`Signed-off-by` (the Linux kernel's chain of custody), and the next
+publication carries your commit. The pull request here is closed as merged.
 
 ## Architecture in one minute
 
@@ -85,7 +135,7 @@ The highest-value contribution, and deliberately well-bounded.
 
 | Tier | What it delivers | Where |
 |---|---|---|
-| 1 | Symbols, imports, outline | free — the generic path already covers 206 grammars |
+| 1 | Symbols, imports, outline | free — the generic path already covers 202 grammars |
 | 2 | Cross-file resolution + confidence | `internal/parse/lang/<lang>/` |
 | 3 | Framework awareness (routes, ORM) | same package |
 
@@ -112,6 +162,6 @@ protecting against.
 ## Before you open a pull request
 
 - A new tool or command follows [naming conventions](../docs/reference/naming-conventions.md); tests enforce them.
-- A capability is implemented once and reaches MCP, REST and the shell through one tool. See "One Tool Surface" in [design and architecture](../docs/DESIGN_AND_ARCHITECTURE.md#35-one-tool-surface).
+- A capability is implemented once and reaches MCP, REST and the shell through one tool. See "One Tool Surface" in [architecture](../docs/architecture.md#one-tool-surface).
 - A change to a query, a traversal or a tool's output is run through the size suite: `go test ./tests/scale/ -v`. See [scale testing](../docs/operations/scale-testing.md).
 - A result that claims something is absent is graded and explained, never asserted.

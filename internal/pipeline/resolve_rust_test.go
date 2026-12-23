@@ -24,6 +24,13 @@ func TestRustResolution(t *testing.T) {
 	got := langEdges(t, rustShopFixture())
 	high := model.ConfidenceHigh
 	wants := []want{
+		// A struct literal builds the struct it names.
+		{"src/cart.rs:Cart.fresh_total", "src/money.rs:Money", high},
+		{"src/cart.rs:Cart.new", "src/cart.rs:Cart", high},
+		{"src/logger.rs:Logger.new", "src/logger.rs:Logger", high},
+		{"src/money.rs:Money.new", "src/money.rs:Money", high},
+		{"src/order.rs:Order.new", "src/order.rs:Order", high},
+		{"src/store.rs:Store.new", "src/store.rs:Store", high},
 		{"src/cart.rs:Cart", "src/cart.rs:Describe", high},
 		{"src/cart.rs:Cart.clone_order", "src/cart.rs:Cart.label", high},
 		{"src/cart.rs:Cart.clone_order", "src/cart.rs:Cart.new", high},
@@ -45,6 +52,9 @@ func TestRustResolution(t *testing.T) {
 		{"src/cart.rs:Cart.save", "src/order.rs:Order.save", high},
 		{"src/cart.rs:Cart.save", "src/order.rs:Order.validate", high},
 		{"src/cart.rs:Money.describe", "src/money.rs:Money.short", high},
+		// `self.total().short()`: total declares that it returns a Money, and the
+		// call is made on that result.
+		{"src/order.rs:Order.save", "src/money.rs:Money.short", high},
 		{"src/money.rs:Money", "src/cart.rs:Describe", high},
 		{"src/money.rs:Money.add", "src/money.rs:Money.new", high},
 		{"src/money.rs:Money.from_float", "src/money.rs:Money.new", high},
@@ -77,6 +87,8 @@ func TestRustResolution(t *testing.T) {
 		{"src/store.rs:Store.run", "src/store.rs:Store.save", high},
 		{"src/store.rs:Store.save", "src/logger.rs:Logger.debug", high},
 		{"src/util.rs:title", "src/util.rs:slug", high},
+		// self.total().short(): total declares it returns Money.
+		{"src/order.rs:Order.save", "src/money.rs:Money.short", high},
 	}
 	forbid := []want{
 		{Src: "src/store.rs:Store.save", Dst: "Logger.save"},
@@ -89,7 +101,6 @@ func TestRustResolution(t *testing.T) {
 	ceilings := []want{
 		{"src/convert.rs:Converter.run", "src/money.rs:Money.short", model.ConfidenceMedium},
 		{"src/convert.rs:Converter.run", "src/order.rs:Order.save", model.ConfidenceMedium},
-		{"src/order.rs:Order.save", "src/money.rs:Money.short", model.ConfidenceLow},
 	}
 	scoreEdges(t, got, wants, forbid, ceilings)
 	capped(t, got, ceilings)

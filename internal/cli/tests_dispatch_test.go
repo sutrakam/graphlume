@@ -41,6 +41,7 @@ class StoreContractTest {
 // It was invisible to tests and to untested_critical: only edges into the
 // implementation were walked.
 func TestTestsFindsATestThatCallsThroughTheInterface(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, dispatchFixture)
 	for _, args := range [][]string{{"init"}, {"index"}, {"resolve", "--accuracy", "fast"}} {
@@ -82,6 +83,7 @@ public class MemStore implements Store {
 
 // --path Store.java chose SqlStore.java, which contains it as a substring.
 func TestPathPrefersWholeFileNames(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, dispatchFixture)
 	for _, args := range [][]string{{"init"}, {"index"}, {"resolve", "--accuracy", "fast"}} {

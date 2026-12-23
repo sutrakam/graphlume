@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="GraphLume">
+  <title>GraphLume</title>
+  <path stroke="#eceef6" d="M16 16 5.67 5.67M16 16 27.46 8.26M16 16 10.86 27.62M16 16 27.62 24.91" fill="none" stroke-width="2.7" stroke-linecap="round"/>
+  <circle stroke="#2dd4bf" cx="16" cy="16" r="9.4" fill="none" stroke-width="2.1" stroke-opacity=".32"/>
+  <circle fill="#eceef6" cx="5.67" cy="5.67" r="3.93"/>
+  <circle fill="#eceef6" cx="27.46" cy="8.26" r="3.36"/>
+  <circle fill="#eceef6" cx="10.86" cy="27.62" r="3.36"/>
+  <circle fill="#eceef6" cx="27.62" cy="24.91" r="3.93"/>
+  <circle fill="#2dd4bf" cx="16" cy="16" r="5.27"/>
+</svg>

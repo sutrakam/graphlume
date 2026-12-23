@@ -46,7 +46,7 @@ func TestExecuteHonoursMaxParallel(t *testing.T) {
 					peak = n
 				}
 				mu.Unlock()
-				time.Sleep(60 * time.Millisecond)
+				time.Sleep(300 * time.Millisecond) // long enough that a loaded -race run still overlaps two
 				atomic.AddInt32(&running, -1)
 				if err := os.WriteFile(flagValue(c.Args, "--output"), minimalSCIPIndex, 0o600); err != nil {
 					return Result{ExitCode: 1}, err

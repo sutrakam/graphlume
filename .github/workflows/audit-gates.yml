@@ -1,0 +1,42 @@
+name: Audit & Optimization Gates
+
+on:
+  pull_request:
+    paths:
+      - 'internal/parse/**'
+      - 'internal/parsecache/**'
+      - 'internal/resolve/**'
+      - 'internal/graph/**'
+      - 'internal/mcp/**'
+      - 'internal/store/**'
+      - 'internal/bench/**'
+      - 'internal/symarena/**'
+      - '.github/workflows/audit-gates.yml'
+      - 'Makefile'
+
+jobs:
+  race-and-bench:
+    name: Race & Allocation Gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run race detector gate
+        run: make race-gate
+      - name: Run hot-path allocation benchmarks
+        run: make bench-hot
+
+  accuracy-and-security:
+    name: Accuracy, Security & Epistemic Gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run audit gate
+        run: make audit-gate

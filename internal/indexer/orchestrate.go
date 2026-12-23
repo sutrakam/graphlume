@@ -8,11 +8,15 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	afs "github.com/sutrakam/graphlume/internal/acquire/fs"
 	"github.com/sutrakam/graphlume/internal/config"
 	"github.com/sutrakam/graphlume/internal/errs"
+	"github.com/sutrakam/graphlume/internal/janitor"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // Options are the caller's decisions. Everything here comes from the CLI
@@ -45,15 +49,17 @@ type Options struct {
 	AssumeYes bool
 
 	// AllowRepoBuild authorises indexers that execute the repository's own
-	// build system on the host.
+	// build system.
 	//
-	// Today that is scip-java under the native runner: indexing a Maven or
-	// Gradle project means running Maven or Gradle, and their plugins and build
-	// scripts are arbitrary code by design. There is no version of that which is
-	// safe on an unread repository, so it is off by default and Java projects
-	// are reported as blocked with the reason spelled out. Under the docker
-	// runner the flag is unnecessary — the build runs in a container — which is
-	// the honest recommendation to give a user who hits this.
+	// For scip-java, indexing a Maven or Gradle project means running Maven
+	// or Gradle, and their plugins and build scripts are arbitrary code by
+	// design. There is no version of that which is safe on an unread
+	// repository, so it is off by default and Java projects are reported as
+	// blocked with the reason spelled out. The docker runner needs it too:
+	// the container keeps the build off the host, not the repository's code
+	// out of the build. A restriction layer that sets allow_repo_build:
+	// false beats this flag under either runner; the plan and the Executor
+	// both apply it, whatever the caller passes here.
 	AllowRepoBuild bool
 
 	// OnStepStart is called when an individual indexer begins running.
@@ -61,6 +67,20 @@ type Options struct {
 
 	// OnStepDone is called when an individual indexer finishes running.
 	OnStepDone func(step Step, current, total int, d time.Duration, err error)
+
+	// OnStepResult, when set, is given each step's outcome as soon as that
+	// step has ended, before Execute returns: exactly one of out and skip is
+	// set, and it is the Execution or the Skip that Results will hold for the
+	// step unless Execute ends with an error (cancelled; in exact mode a
+	// failure ends it so and is not reported here). It is called from the
+	// goroutine that ran the step, so a caller can use one index while the
+	// other indexers are still running.
+	OnStepResult func(step Step, out *Execution, skip *Skip)
+
+	// OnInstall is called before a step's indexer is downloaded or built,
+	// which can take minutes (go install, npm install); the function it
+	// returns is called when the install has ended, either way.
+	OnInstall func(step Step) (done func())
 }
 
 func (o Options) withDefaults() Options {
@@ -91,6 +111,17 @@ type Step struct {
 	// installed before this step could run.
 	NeedsProvision bool
 
+	// ProvisionRefused means the indexer is absent and the configuration
+	// forbids installing it: accuracy.indexers.provision is never, or a
+	// restriction (GRAPHLUME_OFFLINE among them) forbids downloads. Reason
+	// says which.
+	ProvisionRefused bool `json:",omitempty"`
+
+	// NeedsBuildConsent means the step is blocked only because running it
+	// runs the repository's own build, which the user has not agreed to for
+	// this repository. Every tool it needs is present.
+	NeedsBuildConsent bool
+
 	// Advisory is a condition that degrades the index without stopping it.
 	//
 	// It exists because the worst outcome here is not a failure, it is a
@@ -110,6 +141,12 @@ type Step struct {
 	// build opt-in cannot see. They are printed with the run so that a reduced
 	// proof is stated where it happens.
 	Notes []string
+
+	// NeedsManagedNode means the step lacks a usable Node.js (none, or one
+	// older than MinNodeMajor) and is not blocked only because managed_node is
+	// on: Execute installs the managed Node before running it, and skips the
+	// step (or fails, under exact) when that install does not happen.
+	NeedsManagedNode bool `json:",omitempty"`
 
 	// MissingTools are the toolchain gaps blocking this step. A missing
 	// toolchain is not fixable by provisioning: GraphLume will install
@@ -140,14 +177,40 @@ type Plan struct {
 	// policyOrDefault.
 	ProvisionPolicy config.ProvisionPolicy
 
-	Runner    string
-	Timeout   time.Duration
-	Projects  []Project
-	Toolchain Toolchain
-	Steps     []Step
+	// Restrictions are carried from the configuration for the same reason:
+	// what the OS policy, the environment, the user config and the
+	// repository config forbid (downloads, repository builds).
+	Restrictions security.Restrictions
+
+	Runner string
+	// Containers names languages indexed in a container whatever Runner says
+	// (accuracy.indexers.containers). Use RunnerFor.
+	Containers map[Language]bool
+	Timeout    time.Duration
+	Projects   []Project
+	Toolchain  Toolchain
+	Steps      []Step
+
+	// SvelteProjects are the TypeScript projects with a Svelte config file,
+	// and Svelte2TSX the pinned converter that turns their components into
+	// TypeScript for scip-typescript, when it is installed. Both stay empty
+	// under the container runner, where the converter is not run. Not part
+	// of the JSON form, which predates them.
+	SvelteProjects []string  `json:"-"`
+	Svelte2TSX     Installed `json:"-"`
 
 	NodeHeapMB  int
 	MaxParallel int
+
+	// PassEnv is accuracy.indexers.pass_env (user config only): variables
+	// passed to every indexer beyond childenv's allow-list.
+	PassEnv []string
+
+	// ContainerMemory and ContainerCPUs bound every indexer container
+	// (accuracy.indexers.container_memory and container_cpus, user config
+	// only). Empty means the Executor's defaults.
+	ContainerMemory string `json:"-"`
+	ContainerCPUs   string `json:"-"`
 
 	// AllowRepoBuild is the caller's opt-in to indexers that run the
 	// repository's own build, carried so that Execute builds the same
@@ -155,11 +218,31 @@ type Plan struct {
 	// build scripts or procedural macros.
 	AllowRepoBuild bool
 
+	// BuildConsent is the per-language consent from the user config, so
+	// Execute honours what the plan was computed under.
+	BuildConsent map[Language]bool
+
+	// CIProved is the set of languages the user answered "CI only" for in
+	// RepoRoot.
+	CIProved map[Language]bool
+
 	// MountLocalArtifacts carries the user's opt-in to giving a containerised
 	// build the host's artifact cache (~/.m2). USER config only: a repository
 	// must never be able to ask for its own build to be handed the developer's
 	// cache. Off by default.
 	MountLocalArtifacts bool
+
+	// W6 keys copied from config (user config only).
+	NPMInstall        string
+	ManagedNode       bool
+	ContainerWorkcopy bool
+	JavaOffline       bool
+	// JavaNetwork is accuracy.indexers.java_network: the containerised Java
+	// build has a network. Off, it runs with --network=none.
+	JavaNetwork bool
+	// ManagedNodeBin is the bin directory of the managed Node that stands in
+	// for the system one, or "" when none is used.
+	ManagedNodeBin string
 
 	// Sources counts source files per language for the languages whose code
 	// can exist without a project marker (Python, C and C++, C#). It is how
@@ -270,6 +353,11 @@ type Skip struct {
 	MissingTools []Tool
 	Err          error
 
+	// NotInstalled means the step was skipped because what it needed (its
+	// indexer, or the managed Node) could not be installed: a failed install
+	// rather than a toolchain the plan already found missing.
+	NotInstalled bool `json:",omitempty"`
+
 	// Diagnostic is the first lines the indexer printed before failing.
 	//
 	// Captured all along and dropped on the floor: a failed Java index
@@ -317,12 +405,24 @@ func NewPlanWith(ctx context.Context, repoRoot string, cfg config.Config, opts O
 		RepoRoot:            abs,
 		Accuracy:            cfg.Accuracy,
 		ProvisionPolicy:     cfg.ProvisionPolicy,
+		Restrictions:        cfg.Restrictions,
 		Runner:              cfg.IndexerRunner,
+		Containers:          containerLanguages(cfg.IndexerContainers),
 		Timeout:             cfg.IndexerTimeout,
 		MountLocalArtifacts: cfg.IndexerMountLocalArtifacts,
+		NPMInstall:          cfg.IndexerNPMInstall,
+		ManagedNode:         cfg.IndexerManagedNode,
+		ContainerWorkcopy:   cfg.IndexerContainerWorkcopy,
+		JavaOffline:         cfg.IndexerJavaOffline,
+		JavaNetwork:         cfg.IndexerJavaNetwork,
 		NodeHeapMB:          cfg.IndexerNodeHeapMB,
+		PassEnv:             cfg.IndexerPassEnv,
+		ContainerMemory:     cfg.IndexerContainerMemory,
+		ContainerCPUs:       cfg.IndexerContainerCPUs,
 		MaxParallel:         cfg.IndexerMaxParallel,
-		AllowRepoBuild:      opts.AllowRepoBuild,
+		AllowRepoBuild:      cfg.Restrictions.PermitRepoBuild(opts.AllowRepoBuild),
+		BuildConsent:        buildConsentFrom(cfg),
+		CIProved:            ciProvedFrom(cfg),
 	}
 	if plan.Runner == "" {
 		plan.Runner = RunnerNative
@@ -339,7 +439,13 @@ func NewPlanWith(ctx context.Context, repoRoot string, cfg config.Config, opts O
 		return plan, nil
 	}
 
-	projects, sources, err := detect(ctx, abs)
+	// Detection skips what index.exclude leaves out: scip-typescript once ran
+	// over an excluded folder and its index matched nothing.
+	var excluded func(string, bool) bool
+	if w, werr := afs.NewWalker(abs, cfg); werr == nil {
+		excluded = w.Excluded
+	}
+	projects, sources, err := detectFolding(ctx, abs, excluded, cfg.IndexerMaxFoldModules)
 	if err != nil {
 		return plan, err
 	}
@@ -350,16 +456,45 @@ func NewPlanWith(ctx context.Context, repoRoot string, cfg config.Config, opts O
 		return plan, nil
 	}
 
-	plan.Toolchain = Probe(ctx, opts.Runner, opts.Audit, toolsFor(projects, plan.Runner)...)
+	plan.Toolchain = Probe(ctx, opts.Runner, opts.Audit, toolsFor(projects, plan.RunnerFor)...)
+
+	// A managed Node the user turned on stands in for a missing or too-old
+	// system Node. It is only used when already installed here; Execute
+	// installs it.
+	if cfg.IndexerManagedNode {
+		if bin := ManagedNodeBin(); bin != "" {
+			if !plan.Toolchain.Has(ToolNode) || nodeTooOld(plan.Toolchain.Tools[ToolNode].Version) {
+				if plan.Toolchain.Tools == nil {
+					plan.Toolchain.Tools = map[Tool]ToolStatus{}
+				}
+				plan.Toolchain.Tools[ToolNode] = ToolStatus{Tool: ToolNode, Present: true,
+					Path: filepath.Join(bin, nodeExe()), Version: "v" + ManagedNodeVersion}
+				plan.ManagedNodeBin = bin
+			}
+		}
+	}
+	// The probe looks in GraphLume's toolchain directories after PATH, so a
+	// managed Node that is not on PATH is still found and reported present.
+	// The indexers that need it run `exec node`, so its directory has to go
+	// on their PATH too, whatever managed_node says now.
+	if st := plan.Toolchain.Tools[ToolNode]; plan.ManagedNodeBin == "" && st.Present && st.Path != "" {
+		if bin := ManagedNodeBin(); bin != "" && filepath.Dir(st.Path) == bin {
+			plan.ManagedNodeBin = bin
+		}
+	}
 
 	prov := &Provisioner{
-		Runner:     opts.Runner,
-		Policy:     cfg.ProvisionPolicy,
-		Prompt:     opts.Prompt,
-		Audit:      opts.Audit,
-		Timeout:    plan.Timeout,
-		AssumeYes:  opts.AssumeYes,
-		RunnerKind: plan.Runner,
+		NPMInstall:   cfg.IndexerNPMInstall,
+		ManagedNode:  cfg.IndexerManagedNode,
+		Runner:       opts.Runner,
+		Policy:       cfg.ProvisionPolicy,
+		Prompt:       opts.Prompt,
+		Audit:        opts.Audit,
+		Timeout:      plan.Timeout,
+		AssumeYes:    opts.AssumeYes,
+		RunnerKind:   plan.Runner,
+		Containers:   plan.Containers,
+		Restrictions: cfg.Restrictions,
 	}
 
 	allowed := languageFilter(cfg.IndexerLanguages)
@@ -371,6 +506,14 @@ func NewPlanWith(ctx context.Context, repoRoot string, cfg config.Config, opts O
 			continue
 		}
 		plan.Steps = append(plan.Steps, planStep(ctx, p, plan, cfg, allowed, prov, opts, found))
+	}
+	if plan.RunnerFor(LangTypeScript) == RunnerNative {
+		plan.SvelteProjects = svelteProjects(abs, plan.Steps)
+		if len(plan.SvelteProjects) > 0 {
+			if inst, ok := prov.Available(ctx, Svelte2TSXPin()); ok {
+				plan.Svelte2TSX = inst
+			}
+		}
 	}
 	return plan, nil
 }
@@ -390,6 +533,38 @@ func availableOnce(ctx context.Context, prov *Provisioner, pin Pin, found map[In
 		found[pin.Indexer] = inst
 	}
 	return inst, ok
+}
+
+// allowedFor is the plan-time consent for lang. It falls back to
+// cfg.RepoBuildAllowed so direct planStep callers without BuildConsent still
+// honour recorded consent. It applies the restrictions itself: opts carries
+// the raw --allow-repo-build, and a caller that skipped the CLI's clamp must
+// still not get a build a layer forbids.
+func allowedFor(plan Plan, cfg config.Config, opts Options, lang Language) bool {
+	if repoBuildForbiddenBy(plan, cfg) != "" {
+		return false
+	}
+	return opts.AllowRepoBuild || plan.BuildConsent[lang] || cfg.RepoBuildAllowed(string(lang))
+}
+
+// repoBuildForbiddenBy names the restriction layer that forbids repository
+// builds for this plan, or is empty.
+func repoBuildForbiddenBy(plan Plan, cfg config.Config) string {
+	if by := plan.Restrictions.RepoBuildForbiddenBy; by != "" {
+		return by
+	}
+	return cfg.Restrictions.RepoBuildForbiddenBy
+}
+
+// buildBlockReason is why a step that runs the repository's build is
+// blocked: what the build runs, then the way to agree to it, or, when a
+// restriction forbids repository builds, the layer that does, since no
+// consent or flag lifts it.
+func buildBlockReason(plan Plan, cfg config.Config, what, remedy string) string {
+	if by := repoBuildForbiddenBy(plan, cfg); by != "" {
+		return what + "; " + by + " forbids repository builds (allow_repo_build: false), so it is not run"
+	}
+	return what + "; " + remedy
 }
 
 // planStep decides the fate of one project. It calls Provisioner.Available,
@@ -420,10 +595,27 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 		return step
 	}
 
-	if missing := plan.Toolchain.Missing(RequiredTools(p, plan.Runner)...); len(missing) > 0 {
+	// Before the tools: an Android project is not indexed whatever is
+	// installed, so a JDK or Docker offered for it is an errand.
+	if p.Language == LangJava && isAndroidProject(filepath.Join(plan.RepoRoot, p.Dir)) {
+		step.Blocked = true
+		step.Reason = "Android Gradle project detected; scip-java does not index Android builds without the Android SDK. Tree-sitter indexing is active for its Java/Kotlin files."
+		return step
+	}
+
+	if missing := plan.Toolchain.Missing(RequiredTools(p, plan.RunnerFor(p.Language))...); len(missing) > 0 {
 		step.MissingTools = missing
 		step.Blocked = true
-		step.Reason = missingToolsReason(missing, plan.Runner)
+		step.Reason = missingToolsReason(missing, plan.RunnerFor(p.Language))
+	} else {
+		applyNodePreflight(&plan, &step)
+	}
+	if step.Blocked && onlyNodeMissing(step.MissingTools) && managedNodeWillProvision(plan, cfg) {
+		// Node is the only gap and Execute installs the managed Node first.
+		step.Blocked, step.Reason, step.MissingTools = false, "", nil
+		step.NeedsManagedNode = true
+	}
+	if step.Blocked {
 		return step
 	}
 
@@ -442,7 +634,7 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 	// have compiled it, spends their trust on nothing.
 	step.Advisory = dependencyAdvisory(p, filepath.Join(plan.RepoRoot, p.Dir))
 
-	if plan.Runner == RunnerDocker {
+	if plan.RunnerFor(p.Language) == RunnerDocker {
 		if why := releaseMismatch(pin, filepath.Join(plan.RepoRoot, p.Dir)); why != "" {
 			step.Blocked = true
 			step.Reason = why
@@ -450,15 +642,24 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 		}
 	}
 
-	if p.Language == LangCPP && !opts.AllowRepoBuild {
+	if plan.CIProved[p.Language] && needsBuildConsent(p.Language, plan.RunnerFor(p.Language)) && !allowedFor(plan, cfg, opts, p.Language) {
+		// The user chose to build this only in CI. Not a question to ask
+		// again: say where the proof comes from.
+		step.Blocked = true
+		step.Reason = "proved in CI: run `graphlume scip pull` after CI has run to import the compiler index"
+		return step
+	}
+
+	if p.Language == LangCPP && !allowedFor(plan, cfg, opts, LangCPP) {
 		// scip-clang reads the compiler invocations out of the repository's own
 		// compile_commands.json: which compiler, with which flags. That file is
 		// repository-controlled, so what it names is code the repository
 		// chooses, and running it needs the same explicit opt-in as a build.
 		step.Blocked = true
-		step.Reason = "indexing C/C++ runs the compilers and flags named in the repository's " +
-			"compile_commands.json, which executes code the repository chooses; " +
-			"re-run with --allow-repo-build"
+		step.Reason = buildBlockReason(plan, cfg, "indexing C/C++ runs the compilers and flags named in the repository's "+
+			"compile_commands.json, which executes code the repository chooses",
+			"`graphlume init` asks once for this repository, or re-run with --allow-repo-build")
+		step.NeedsBuildConsent = true
 		return step
 	}
 
@@ -467,10 +668,10 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 		// scripts and procedural macros switched off and cargo kept offline,
 		// which executes nothing the repository wrote. The notes say what that
 		// costs the proof; --allow-repo-build runs them.
-		step.Notes = rustNotes(plan.RepoRoot, p, opts.AllowRepoBuild)
+		step.Notes = rustNotes(plan.RepoRoot, p, allowedFor(plan, cfg, opts, LangRust))
 	}
 
-	if p.Language == LangCSharp && !opts.AllowRepoBuild {
+	if p.Language == LangCSharp && !allowedFor(plan, cfg, opts, LangCSharp) {
 		// scip-dotnet opens the project through MSBuild, which evaluates the
 		// repository's project files and runs the targets and tasks they (and
 		// the props and targets they import) define, and it runs
@@ -478,9 +679,11 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 		// network. Neither can be switched off to a point where the repository
 		// has no say, so it needs the same explicit opt-in as a Maven build.
 		step.Blocked = true
-		step.Reason = "indexing C# loads the projects through MSBuild and restores their NuGet packages, " +
-			"which runs targets and tasks the repository defines and fetches packages over the network, " +
-			"which executes code the repository chooses; re-run with --allow-repo-build"
+		step.Reason = buildBlockReason(plan, cfg, "indexing C# loads the projects through MSBuild and restores their NuGet packages, "+
+			"which runs targets and tasks the repository defines and fetches packages over the network, "+
+			"which executes code the repository chooses",
+			"`graphlume init` asks once for this repository, or re-run with --allow-repo-build")
+		step.NeedsBuildConsent = true
 		// Whether the indexer is installed is still worth knowing: it lets
 		// guided setup offer the pinned install, which runs nothing of the
 		// repository's.
@@ -492,23 +695,63 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 		return step
 	}
 
-	if p.Language == LangJava {
-		if isAndroidProject(filepath.Join(plan.RepoRoot, p.Dir)) {
-			step.Blocked = true
-			step.Reason = "Android Gradle project detected; scip-java does not index Android builds without the Android SDK. Tree-sitter indexing is active for its Java/Kotlin files."
-			return step
+	if p.Language == LangJava && !allowedFor(plan, cfg, opts, LangJava) {
+		step.Blocked = true
+		if plan.RunnerFor(LangJava) == RunnerDocker {
+			// The container keeps the build off the host, but Maven or Gradle
+			// still run the repository's build scripts and plugins in it, so
+			// it needs the same yes as the native build, and a layer that
+			// forbids repository builds forbids this one too.
+			step.Reason = buildBlockReason(plan, cfg, "indexing Java runs the repository's own "+javaBuildName(p)+" build, in a container here, "+
+				"which still executes code from the repository",
+				"`graphlume init` asks once for this repository, or resolve with --allow-repo-build")
+		} else {
+			step.Reason = buildBlockReason(plan, cfg, "indexing Java runs the repository's own "+javaBuildName(p)+" build, which executes "+
+				"arbitrary code from the repository",
+				"`graphlume init` asks once for this repository, or resolve with --allow-repo-build")
 		}
-		if plan.Runner != RunnerDocker && !opts.AllowRepoBuild {
-			step.Blocked = true
-			step.Reason = "indexing Java runs the repository's own Maven or Gradle build, which executes " +
-				"arbitrary code from the repository; re-run with the explicit build opt-in, " +
-				"or set accuracy.indexers.runner to docker to run it in a container"
-			return step
+		// Not a consent question while a layer forbids builds: no answer
+		// lifts that.
+		step.NeedsBuildConsent = repoBuildForbiddenBy(plan, cfg) == ""
+		return step
+	}
+
+	if p.Language == LangJava && plan.RunnerFor(LangJava) == RunnerDocker {
+		var adv string
+		switch {
+		case !plan.JavaNetwork:
+			adv = "the Java build container has no network (its JDK is fetched apart, without the repository), " +
+				"so a build that has to download dependencies or a wrapper's distribution fails; " +
+				"accuracy.indexers.java_network: true in your user config gives it one " +
+				"(with container_workcopy: true the downloads are kept, and later runs need none)"
+		case !plan.JavaOffline:
+		case !plan.ContainerWorkcopy:
+			adv = "java_offline needs container_workcopy: true (the offline build uses its persistent cache); running online"
+		case !JVMHomeWarmed():
+			adv = "java_offline: the first run is online, to fill the build cache; later runs have no network"
+		}
+		if adv != "" {
+			if step.Advisory != "" {
+				step.Advisory += "; "
+			}
+			step.Advisory += adv
 		}
 	}
 
-	if inst, available := availableOnce(ctx, prov, pin, found); available {
+	inst, available := availableOnce(ctx, prov, pin, found)
+	if available {
 		step.Installed = inst
+		if inst.ProbeTimedOut {
+			step.Notes = append(step.Notes, probeTimedOutNote(pin))
+		}
+		return step
+	}
+	if inst.ProbeTimedOut {
+		// Found, but it did not answer in time, so whether it can run is
+		// unknown. "Not installed" here sent people to install a tool they
+		// have; nothing is offered or installed for a timeout.
+		step.Blocked = true
+		step.Reason = probeTimedOutReason(pin, inst)
 		return step
 	}
 
@@ -518,7 +761,7 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 		step.Reason = pin.Binary + " is not installed; it is user-installed, and GraphLume does not install it (no pinned release of it): " + pin.InstallHint
 		return step
 	}
-	if pin.Channel == ChannelDocker && plan.Runner != RunnerDocker {
+	if pin.Channel == ChannelDocker && plan.RunnerFor(p.Language) != RunnerDocker {
 		// Installing scip-java natively means letting coursier fetch JVM
 		// artifacts and wiring it into the build — a host mutation with a much
 		// larger surface than `go install` or `npm i -g`, and one this package
@@ -530,7 +773,14 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 	}
 	if cfg.ProvisionPolicy == config.ProvisionNever {
 		step.Blocked = true
+		step.ProvisionRefused = true
 		step.Reason = fmt.Sprintf("%s is not installed and accuracy.indexers.provision is never", pin.Ref())
+		return step
+	}
+	if by := cfg.Restrictions.DownloadsForbiddenBy; by != "" {
+		step.Blocked = true
+		step.ProvisionRefused = true
+		step.Reason = fmt.Sprintf("%s is not installed and %s forbids network downloads; install it yourself", pin.Ref(), by)
 		return step
 	}
 	if err := pin.verifiable(); err != nil {
@@ -563,12 +813,45 @@ func missingToolsReason(missing []Tool, runner string) string {
 			return reason + ": scip-dotnet needs the .NET SDK first (" + dotnetSDKHint + "), then " +
 				"`dotnet tool install --global scip-dotnet`"
 		}
+		if t == ToolSbt {
+			return reason + ": this is an sbt build (build.sbt), and scip-java indexes it by running sbt " +
+				"on a JDK; Gradle and Maven are not used. Install sbt (https://www.scala-sbt.org/download) " +
+				"and run graphlume init --all again"
+		}
+		if t == ToolBazel {
+			return reason + ": this is a Bazel build (MODULE.bazel or WORKSPACE), and scip-java indexes it " +
+				"by running bazel; Gradle and Maven are not used. Install Bazel (https://bazel.build/install) " +
+				"and run graphlume init --all again"
+		}
+	}
+	for _, t := range missing {
 		if t == ToolJava || t == ToolMaven || t == ToolGradle {
-			return reason + ": install it and run resolve again, or set accuracy.indexers.runner to docker, " +
-				"which builds in a container and needs none of them on this machine"
+			return reason + " (looked on PATH and where JDKs, Maven and Gradle are usually installed): " +
+				"install it and run graphlume init --all again, or run Java in a container " +
+				"(accuracy.indexers.containers: [java]), which needs none of them on this machine"
 		}
 	}
 	return reason
+}
+
+// probeTimedOutNote goes with a step whose indexer was found but did not
+// answer its version probe in time: it runs, with its version unknown.
+func probeTimedOutNote(pin Pin) string {
+	return fmt.Sprintf("%s did not answer %s within %s (timed out); its version is unknown for this run",
+		pin.Binary, strings.Join(pin.VersionArgs, " "), probeTimeout)
+}
+
+// probeTimedOutReason is why a step is blocked when the probe that decides
+// whether its indexer can run timed out.
+func probeTimedOutReason(pin Pin, inst Installed) string {
+	if inst.Image != "" {
+		return fmt.Sprintf("docker did not answer `docker image inspect %s` within %s (timed out), so whether the "+
+			"pinned image is present is unknown; nothing was pulled or run: resolve again when the machine is less busy",
+			inst.Image, probeTimeout)
+	}
+	return fmt.Sprintf("%s was found but did not answer %s within %s (timed out), so whether it can run is unknown; "+
+		"nothing was installed or run: resolve again when the machine is less busy",
+		pin.Binary, strings.Join(pin.VersionArgs, " "), probeTimeout)
 }
 
 // languageFilter turns accuracy.indexers.languages into a set. Nil means no
@@ -676,26 +959,77 @@ func Execute(ctx context.Context, plan Plan, opts Options) (res Results, err err
 	}
 
 	prov := &Provisioner{
-		Runner:     opts.Runner,
-		Policy:     policyOrDefault(plan),
-		Prompt:     opts.Prompt,
-		Audit:      opts.Audit,
-		Timeout:    plan.Timeout,
-		AssumeYes:  opts.AssumeYes,
-		RunnerKind: plan.Runner,
+		NPMInstall:   plan.NPMInstall,
+		ManagedNode:  plan.ManagedNode,
+		Runner:       opts.Runner,
+		Policy:       policyOrDefault(plan),
+		Prompt:       opts.Prompt,
+		Audit:        opts.Audit,
+		Timeout:      plan.Timeout,
+		AssumeYes:    opts.AssumeYes,
+		RunnerKind:   plan.Runner,
+		Containers:   plan.Containers,
+		Restrictions: plan.Restrictions,
+	}
+	if v, ok := installedGo(plan.Toolchain); ok {
+		prov.InstalledGo = v.String()
+	}
+	prov.Log = log
+	if plan.ManagedNodeBin == "" && anyNeedsManagedNode(runnable) {
+		bin, nodeErr := prov.EnsureManagedNode(ctx)
+		if nodeErr != nil {
+			if plan.Accuracy == config.AccuracyExact {
+				return res, errs.Wrap(errs.KindOf(nodeErr), "indexer.Execute",
+					fmt.Errorf("accuracy.mode=exact needs Node.js %d or newer for the TypeScript and Python indexers, "+
+						"and the managed Node was not installed: %w", MinNodeMajor, nodeErr))
+			}
+			log.Warn("managed Node was not installed: " + nodeErr.Error())
+			kept := runnable[:0:0]
+			for _, s := range runnable {
+				if !s.NeedsManagedNode {
+					kept = append(kept, s)
+					continue
+				}
+				res.Skipped = append(res.Skipped, Skip{
+					Project: s.Project, Indexer: s.Indexer, MissingTools: []Tool{ToolNode}, Err: nodeErr, NotInstalled: true,
+					Reason: "Node.js " + strconv.Itoa(MinNodeMajor) + " or newer is not installed and the managed Node was not installed: " + nodeErr.Error(),
+				})
+			}
+			runnable = kept
+			if len(runnable) == 0 {
+				return res, nil
+			}
+		} else {
+			plan.ManagedNodeBin = bin
+			plan.Toolchain = plan.Toolchain.with(ToolStatus{Tool: ToolNode, Present: true,
+				Path: filepath.Join(bin, nodeExe()), Version: "v" + ManagedNodeVersion})
+		}
 	}
 	exec := &Executor{
-		AllowRepoBuild:      plan.AllowRepoBuild || opts.AllowRepoBuild,
+		ManagedNodeBin:      plan.ManagedNodeBin,
+		AllowRepoBuild:      plan.Restrictions.PermitRepoBuild(plan.AllowRepoBuild || opts.AllowRepoBuild),
+		BuildAllowedFor:     func(l Language) bool { return plan.BuildConsent[l] },
+		Restrictions:        plan.Restrictions,
 		Runner:              opts.Runner,
 		Audit:               opts.Audit,
 		Timeout:             plan.Timeout,
 		RunnerKind:          plan.Runner,
+		Containers:          plan.Containers,
+		Toolchain:           plan.Toolchain,
 		MountLocalArtifacts: plan.MountLocalArtifacts,
+		ContainerWorkcopy:   plan.ContainerWorkcopy,
+		JavaOffline:         plan.JavaOffline,
+		JavaNetwork:         plan.JavaNetwork,
 		NodeHeapMB:          plan.NodeHeapMB,
+		PassEnv:             plan.PassEnv,
+		ContainerMemory:     plan.ContainerMemory,
+		ContainerCPUs:       plan.ContainerCPUs,
+		NoDownloads:         plan.DownloadsForbiddenBy() != "",
 	}
 	if v, ok := installedGo(plan.Toolchain); ok {
 		exec.InstalledGo = v.String()
 	}
+	exec.Log = log
 
 	if plan.MaxParallel > 1 && len(runnable) > 1 {
 		return executeParallel(ctx, plan, runnable, prov, exec, res, opts, log)
@@ -706,29 +1040,12 @@ func Execute(ctx context.Context, plan Plan, opts Options) (res Results, err err
 			return res, errs.Wrap(errs.KindCancelled, "indexer.Execute", err)
 		}
 
-		inst := s.Installed
-		if inst.Path == "" && inst.Image == "" {
-			var err error
-			inst, err = prov.Ensure(ctx, s.Pin)
-			if err != nil {
-				// In exact mode a failed install is fatal; the plan said this
-				// step was required and it did not happen.
-				if plan.Accuracy == config.AccuracyExact {
-					return res, errs.Wrap(errs.KindOf(err), "indexer.Execute",
-						fmt.Errorf("accuracy.mode=exact needs %s for %s: %w", s.Pin.Indexer, s.Project, err))
-				}
-				res.Skipped = append(res.Skipped, Skip{
-					Project: s.Project, Indexer: s.Indexer,
-					Reason: "could not install " + s.Pin.Ref(), Err: err,
-				})
-				if opts.OnStepDone != nil {
-					opts.OnStepDone(s, idx+1, len(runnable), 0, err)
-				}
-				continue
-			}
-			if !inst.Preexisting {
-				res.Provisioned = append(res.Provisioned, inst)
-			}
+		inst, ran, err := installStep(ctx, plan, s, idx+1, len(runnable), prov, &res, opts)
+		if err != nil {
+			return res, err
+		}
+		if !ran {
+			continue
 		}
 
 		if opts.OnStepStart != nil {
@@ -750,14 +1067,21 @@ func Execute(ctx context.Context, plan Plan, opts Options) (res Results, err err
 			if plan.Accuracy == config.AccuracyExact {
 				return res, errs.Wrap(errs.KindOf(err), "indexer.Execute", err)
 			}
-			res.Skipped = append(res.Skipped, Skip{
+			skip := Skip{
 				Project: s.Project, Indexer: s.Indexer,
 				Reason: failureReason(err), Err: err,
 				Diagnostic: out.Diagnostic,
-			})
+			}
+			res.Skipped = append(res.Skipped, skip)
+			if opts.OnStepResult != nil {
+				opts.OnStepResult(s, nil, &skip)
+			}
 			continue
 		}
 		res.Indexes = append(res.Indexes, out)
+		if opts.OnStepResult != nil {
+			opts.OnStepResult(s, &out, nil)
+		}
 	}
 	return res, nil
 }
@@ -866,7 +1190,7 @@ func pruneOutput(dir string, keep []Execution) error {
 	}
 	var failures []error
 	for _, e := range entries {
-		if kept[e.Name()] {
+		if kept[e.Name()] || e.Name() == janitor.OwnerFile {
 			continue
 		}
 		if rmErr := os.RemoveAll(filepath.Join(dir, e.Name())); rmErr != nil {
@@ -886,7 +1210,7 @@ func isAndroidProject(dir string) bool {
 		}
 	}
 	for _, b := range []string{"build.gradle", "build.gradle.kts", "app/build.gradle", "app/build.gradle.kts"} {
-		data, err := os.ReadFile(filepath.Join(dir, b)) //nolint:gosec // G304: a fixed build file name inside the indexed repository
+		data, err := security.ReadRegularFile(filepath.Join(dir, b), security.MaxManifestBytes)
 		if err == nil {
 			s := string(data)
 			if strings.Contains(s, "com.android.") || strings.Contains(s, "android {") {
@@ -895,4 +1219,19 @@ func isAndroidProject(dir string) bool {
 		}
 	}
 	return false
+}
+
+// RunnerFor is the runner the indexer for lang uses under this plan.
+func (p Plan) RunnerFor(lang Language) string { return runnerFor(p.Runner, p.Containers, lang) }
+
+// containerLanguages reads accuracy.indexers.containers.
+func containerLanguages(names []string) map[Language]bool {
+	if len(names) == 0 {
+		return nil
+	}
+	out := make(map[Language]bool, len(names))
+	for _, n := range names {
+		out[Language(strings.ToLower(strings.TrimSpace(n)))] = true
+	}
+	return out
 }

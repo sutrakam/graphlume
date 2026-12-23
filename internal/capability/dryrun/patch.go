@@ -8,6 +8,7 @@ import (
 	"github.com/sutrakam/graphlume/internal/graph"
 	"github.com/sutrakam/graphlume/internal/parse"
 	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/security"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
@@ -70,6 +71,33 @@ func AnalyzePatch(
 	path string,
 	newContent string,
 ) (*Report, error) {
+	return analyzePatch(ctx, reg, g, runID, path, newContent)
+}
+
+// patchSource is the part of the registry a dry run reads. It is read per
+// patched file, never per run: a run holds every symbol of the repository.
+type patchSource interface {
+	DefinitionsInFiles(ctx context.Context, runID int64, paths []string) (map[string]*registry.FileDefinitions, error)
+	SymbolsByIDs(ctx context.Context, runID int64, ids []int64) (map[int64]registry.SymbolHit, error)
+	FileContent(ctx context.Context, runID int64, path string) (string, error)
+}
+
+// pendingCallers are the callers found for one changed or deleted symbol,
+// resolved to names and paths together with all the others.
+type pendingCallers struct {
+	sym     model.Symbol
+	reason  string
+	callers []graph.Neighbour
+}
+
+func analyzePatch(
+	ctx context.Context,
+	reg patchSource,
+	g *graph.Graph,
+	runID int64,
+	path string,
+	newContent string,
+) (*Report, error) {
 	normPath := strings.TrimPrefix(path, "./")
 	parser := parse.NewRegistry().ForFile(normPath)
 	if parser == nil {
@@ -81,52 +109,48 @@ func AnalyzePatch(
 		return nil, fmt.Errorf("in-memory parse failed: %w", err)
 	}
 
+	// A definition is matched by its qualified name. The bare name is a
+	// fallback only when one definition carries it on each side: methods of
+	// one name on different types (Sq.Area, Circ.Area) are different
+	// definitions and are never compared with each other.
 	newSymsByFQN := make(map[string]model.Symbol, len(parseRes.Symbols))
 	newSymsByName := make(map[string]model.Symbol, len(parseRes.Symbols))
-	newSignatures := make(map[string]string)
-	contentLines := strings.Split(newContent, "\n")
+	newNameCount := make(map[string]int, len(parseRes.Symbols))
+	// Signatures are read from the new content as the index holds the old:
+	// masked (security.RedactFile). A value changed in a .tf is then not a
+	// signature change, and no proposed value reaches the report.
+	served, _ := security.RedactFile(normPath, newContent)
+	contentLines := strings.Split(served, "\n")
 
+	sigByFQN := make(map[string]string, len(parseRes.Symbols))
+	sigByName := make(map[string]string, len(parseRes.Symbols))
 	for _, s := range parseRes.Symbols {
 		sig := s.Signature
 		if sig == "" {
-			sig = extractDeclarationSignature(contentLines, s.Range)
+			sig = DeclarationSignature(contentLines, s.Range)
 		}
-		newSignatures[s.Name] = sig
 		if s.FQN != "" {
 			newSymsByFQN[s.FQN] = s
-			newSignatures[s.FQN] = sig
+			sigByFQN[s.FQN] = sig
 		}
 		newSymsByName[s.Name] = s
+		sigByName[s.Name] = sig
+		newNameCount[s.Name]++
 	}
 
-	files, err := reg.Files(ctx, runID)
+	defs, err := reg.DefinitionsInFiles(ctx, runID, []string{normPath})
 	if err != nil {
-		return nil, fmt.Errorf("read files: %w", err)
+		return nil, fmt.Errorf("read definitions: %w", err)
 	}
-	fileMap := make(map[int64]string, len(files))
-	var existingFileID int64 = -1
-	for _, f := range files {
-		fileMap[f.ID] = f.Path
-		if f.Path == normPath {
-			existingFileID = f.ID
-		}
-	}
-
-	allSyms, err := reg.Symbols(ctx, runID)
-	if err != nil {
-		return nil, fmt.Errorf("read symbols: %w", err)
-	}
-	symByID := make(map[int64]model.Symbol, len(allSyms))
 	var existingSyms []model.Symbol
-	for _, s := range allSyms {
-		symByID[s.ID] = s
-		if s.FileID == existingFileID {
-			existingSyms = append(existingSyms, s)
-		}
+	existingFile := false
+	if fd := defs[normPath]; fd != nil {
+		existingFile = true
+		existingSyms = fd.Symbols
 	}
 
 	var oldLines []string
-	if existingFileID >= 0 {
+	if existingFile {
 		if old, err := reg.FileContent(ctx, runID, normPath); err == nil {
 			oldLines = strings.Split(old, "\n")
 		}
@@ -135,13 +159,24 @@ func AnalyzePatch(
 	var diffs []SymbolDiff
 	var impactedCallers []CallerImpact
 	var incomplete string
-	visitedCallers := make(map[string]bool)
+	var pending []pendingCallers
 
 	// Check existing symbols against new AST
+	oldNameCount := make(map[string]int, len(existingSyms))
+	for _, oldSym := range existingSyms {
+		oldNameCount[oldSym.Name]++
+	}
 	for _, oldSym := range existingSyms {
 		newSym, exists := newSymsByFQN[oldSym.FQN]
-		if !exists {
-			newSym, exists = newSymsByName[oldSym.Name]
+		newSig := sigByFQN[oldSym.FQN]
+		if !exists && newNameCount[oldSym.Name] > 0 {
+			if newNameCount[oldSym.Name] > 1 || oldNameCount[oldSym.Name] > 1 {
+				// The name is still defined, but which definition this one
+				// became is not known: it is neither deleted nor compared.
+				continue
+			}
+			newSym, exists = newSymsByName[oldSym.Name], true
+			newSig = sigByName[oldSym.Name]
 		}
 
 		if !exists {
@@ -153,42 +188,20 @@ func AnalyzePatch(
 				OldSignature: oldSym.Signature,
 				Line:         oldSym.Range.Start.Line,
 			})
-			// Query callers of deleted symbol
 			callers, cerr := callersOf(ctx, g, oldSym.ID, &incomplete)
 			if cerr != nil {
 				return nil, fmt.Errorf("dryrun: callers of %s: %w", oldSym.FQN, cerr)
 			}
-			for _, n := range callers {
-				cSym, ok := symByID[n.SymbolID]
-				if ok {
-					cPath := fileMap[cSym.FileID]
-					key := fmt.Sprintf("%s:%d->%s", cPath, cSym.Range.Start.Line, oldSym.FQN)
-					if !visitedCallers[key] {
-						visitedCallers[key] = true
-						impactedCallers = append(impactedCallers, CallerImpact{
-							CallerName: cSym.Name,
-							CallerPath: cPath,
-							CallerLine: cSym.Range.Start.Line,
-							TargetName: oldSym.Name,
-							TargetFQN:  oldSym.FQN,
-							Reason:     "symbol deleted in proposed edit",
-						})
-					}
-				}
-			}
+			pending = append(pending, pendingCallers{oldSym, "symbol deleted in proposed edit", callers})
 		} else {
-			newSig := newSignatures[newSym.Name]
-			if newSig == "" && newSym.FQN != "" {
-				newSig = newSignatures[newSym.FQN]
-			}
 			oldSig := oldSym.Signature
 			if oldSig == "" {
 				// Most parsers store no signature. Read the declaration
 				// the same way the new content's is read, from the
 				// indexed text, so the two lines can be compared.
-				oldSig = extractDeclarationSignature(oldLines, oldSym.Range)
+				oldSig = DeclarationSignature(oldLines, oldSym.Range)
 			}
-			modified, reason := isSignatureModified(oldSym, newSym, oldSig, newSig)
+			modified, reason := SignatureChanged(oldSym.ParamCount, newSym.ParamCount, oldSig, newSig)
 			if modified {
 				diffs = append(diffs, SymbolDiff{
 					Name:         oldSym.Name,
@@ -199,30 +212,49 @@ func AnalyzePatch(
 					NewSignature: newSig,
 					Line:         newSym.Range.Start.Line,
 				})
-				// Query callers of modified signature
 				callers, cerr := callersOf(ctx, g, oldSym.ID, &incomplete)
 				if cerr != nil {
 					return nil, fmt.Errorf("dryrun: callers of %s: %w", oldSym.FQN, cerr)
 				}
-				for _, n := range callers {
-					cSym, ok := symByID[n.SymbolID]
-					if ok {
-						cPath := fileMap[cSym.FileID]
-						key := fmt.Sprintf("%s:%d->%s", cPath, cSym.Range.Start.Line, oldSym.FQN)
-						if !visitedCallers[key] {
-							visitedCallers[key] = true
-							impactedCallers = append(impactedCallers, CallerImpact{
-								CallerName: cSym.Name,
-								CallerPath: cPath,
-								CallerLine: cSym.Range.Start.Line,
-								TargetName: oldSym.Name,
-								TargetFQN:  oldSym.FQN,
-								Reason:     reason,
-							})
-						}
-					}
-				}
+				pending = append(pending, pendingCallers{oldSym, reason, callers})
 			}
+		}
+	}
+
+	// One batched read names every caller of every changed symbol.
+	var ids []int64
+	for _, p := range pending {
+		for _, n := range p.callers {
+			ids = append(ids, n.SymbolID)
+		}
+	}
+	var hits map[int64]registry.SymbolHit
+	if len(ids) > 0 {
+		if hits, err = reg.SymbolsByIDs(ctx, runID, ids); err != nil {
+			return nil, fmt.Errorf("dryrun: read callers: %w", err)
+		}
+	}
+	visitedCallers := make(map[string]bool)
+	for _, p := range pending {
+		for _, n := range p.callers {
+			h, ok := hits[n.SymbolID]
+			// A file's synthetic top-level caller is not a named caller.
+			if !ok || h.Kind == string(model.KindFile) {
+				continue
+			}
+			key := fmt.Sprintf("%s:%d->%s", h.FilePath, h.StartLine, p.sym.FQN)
+			if visitedCallers[key] {
+				continue
+			}
+			visitedCallers[key] = true
+			impactedCallers = append(impactedCallers, CallerImpact{
+				CallerName: h.Name,
+				CallerPath: h.FilePath,
+				CallerLine: h.StartLine,
+				TargetName: p.sym.Name,
+				TargetFQN:  p.sym.FQN,
+				Reason:     p.reason,
+			})
 		}
 	}
 
@@ -252,7 +284,8 @@ func AnalyzePatch(
 	safe := len(impactedCallers) == 0 && incomplete == ""
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "Speculative Dry-Run for %s (%s):\n", normPath, parser.Language())
+	// The verdict shares the first line, which is the answer's summary.
+	fmt.Fprintf(&b, "Speculative Dry-Run for %s (%s): ", normPath, parser.Language())
 	if safe {
 		fmt.Fprintf(&b, "✓ SAFE: 0 broken callers. %d symbol changes detected.\n", len(diffs))
 	} else if len(impactedCallers) == 0 {
@@ -292,7 +325,11 @@ func callersOf(ctx context.Context, g *graph.Graph, id int64, incomplete *string
 	return res.Neighbours, nil
 }
 
-func extractDeclarationSignature(contentLines []string, rng model.Range) string {
+// DeclarationSignature is a definition's declaration as written: its first
+// line, trimmed, cut before any opening brace. It is what most parsers leave
+// out of model.Symbol.Signature, read from the text instead so two versions
+// of one definition can be compared.
+func DeclarationSignature(contentLines []string, rng model.Range) string {
 	lineIdx := rng.Start.Line - 1
 	if lineIdx < 0 || lineIdx >= len(contentLines) {
 		return ""
@@ -304,9 +341,13 @@ func extractDeclarationSignature(contentLines []string, rng model.Range) string 
 	return line
 }
 
-func isSignatureModified(oldSym, newSym model.Symbol, oldSig, newSig string) (bool, string) {
-	if oldSym.ParamCount.Known() && newSym.ParamCount.Known() && oldSym.ParamCount != newSym.ParamCount {
-		return true, fmt.Sprintf("parameter count changed from %d to %d", oldSym.ParamCount.Count(), newSym.ParamCount.Count())
+// SignatureChanged reports whether a definition's signature differs between
+// two versions, and how: a known parameter count that changed, or a
+// declaration that differs other than in whitespace. Either side unknown is
+// not a change.
+func SignatureChanged(oldParams, newParams model.Arity, oldSig, newSig string) (bool, string) {
+	if oldParams.Known() && newParams.Known() && oldParams != newParams {
+		return true, fmt.Sprintf("parameter count changed from %d to %d", oldParams.Count(), newParams.Count())
 	}
 	if oldSig != "" && newSig != "" && strings.Join(strings.Fields(oldSig), " ") != strings.Join(strings.Fields(newSig), " ") {
 		return true, fmt.Sprintf("signature changed from %q to %q", oldSig, newSig)

@@ -1,6 +1,7 @@
 package infra
 
 import (
+	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -165,10 +166,154 @@ func parseHelmTemplate(path string, src []byte) File {
 			Reason: ReasonTemplated,
 			Detail: "Go template actions; rendering needs helm and a values file",
 		})
+		readHelmTemplateText(&f, path, src)
 		return f
 	}
 	docs, problems := documents(src)
 	f.Problems = append(f.Problems, problems...)
 	readKubernetes(&f, newWalk(), docs)
 	return f
+}
+
+// What an unrendered template still states in plain text.
+//
+// Rendering is out of reach, but two things in a template need no rendering to
+// read, because neither depends on a value:
+//
+//   - `{{ .Values.frontend.cymbalBranding }}` names a key of values.yaml. That
+//     is a reference, by name, and it is the only statement in the chart that
+//     the key is used at all.
+//   - `- name: CYMBAL_BRANDING` followed by `value:` or `valueFrom:` is a
+//     container environment variable. The line is literal YAML whatever the
+//     actions around it do; an `if` can leave it out of one release, which makes
+//     it a variable the chart CAN set, the same claim a values key makes.
+//
+// When the two meet on one entry (`value: {{ .Values.a.b | quote }}`) the
+// reference carries the variable's name, which is the link from a values key to
+// the environment variable the code reads.
+//
+// Nothing else is taken: no object names, no images, no ports. Those are the
+// fields an action usually builds, and a name with a hole in it is not a name.
+
+var (
+	helmValuesRef = regexp.MustCompile(`\.Values\.([A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*)`)
+	helmEnvName   = regexp.MustCompile(`^\s*-\s*name:\s*["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?\s*$`)
+	helmEnvValue  = regexp.MustCompile(`^\s*(?:value|valueFrom):`)
+)
+
+// maxTemplateLines bounds one template.
+const maxTemplateLines = 50000
+
+func readHelmTemplateText(f *File, path string, src []byte) {
+	var (
+		seen     = map[string]struct{}{}
+		env      = KeySet{Name: fileBase(path), Type: "helm-template-env"}
+		declared = map[string]bool{}
+		// Env entry names awaiting their value line. More than one when an
+		// if/else chooses the name and the branches share the value:
+		//
+		//	{{- if … }}
+		//	- name: SPANNER_CONNECTION_STRING
+		//	{{- else }}
+		//	- name: REDIS_ADDR
+		//	{{- end }}
+		//	  value: …
+		pending   []helmPending
+		afterCtrl bool // a control line came after the last pending name
+		inAction  bool // inside {{ … }} carried over from the line before
+	)
+	for i, raw := range strings.Split(string(src), "\n") {
+		if i >= maxTemplateLines {
+			f.Problems = append(f.Problems, Problem{Reason: ReasonLimit, Detail: "template read in part only"})
+			break
+		}
+		var actions string
+		actions, inAction = helmActions(raw, inAction)
+		trimmed := strings.TrimSpace(raw)
+
+		envName := ""
+		switch {
+		case trimmed == "" || strings.HasPrefix(trimmed, "#"):
+		case strings.HasPrefix(trimmed, "{{") && strings.HasSuffix(trimmed, "}}"):
+			// A control line between an entry's name and its value.
+			afterCtrl = len(pending) > 0
+		case len(pending) > 0 && helmEnvValue.MatchString(raw):
+			for _, p := range pending {
+				if k, ok := newEnvKey(p.name, p.line, SourceLiteral, ""); ok && !declared[k.Name] && len(env.Keys) < maxKeys {
+					declared[k.Name] = true
+					if env.Line == 0 {
+						env.Line = p.line
+					}
+					env.Keys = append(env.Keys, k)
+				}
+			}
+			// The value is attributed to a variable only when the name is not
+			// a choice between several.
+			if len(pending) == 1 {
+				if n, ok := cleanName(pending[0].name); ok {
+					envName = n
+				}
+			}
+			pending, afterCtrl = nil, false
+		default:
+			m := helmEnvName.FindStringSubmatch(raw)
+			if m == nil || !afterCtrl || len(pending) >= 8 {
+				pending = nil
+			}
+			afterCtrl = false
+			if m != nil {
+				pending = append(pending, helmPending{m[1], i + 1})
+			}
+		}
+
+		if actions == "" {
+			continue
+		}
+		for _, m := range helmValuesRef.FindAllStringSubmatch(actions, -1) {
+			f.addRead(seen, KeyRead{Name: m[1], Line: i + 1, Mechanism: MechanismHelmValues, EnvName: envName})
+		}
+	}
+	if len(env.Keys) > 0 {
+		f.KeySets = append(f.KeySets, env)
+	}
+}
+
+type helmPending struct {
+	name string
+	line int
+}
+
+// helmActions returns the text of a line that sits inside `{{ … }}`, comments
+// excluded, and whether an action is still open at the end of the line.
+func helmActions(line string, open bool) (string, bool) {
+	if !open && !strings.Contains(line, "{{") {
+		return "", false
+	}
+	var b strings.Builder
+	for i := 0; i < len(line); {
+		if !open {
+			j := strings.Index(line[i:], "{{")
+			if j < 0 {
+				break
+			}
+			i += j + 2
+			open = true
+			continue
+		}
+		j := strings.Index(line[i:], "}}")
+		body := line[i:]
+		if j >= 0 {
+			body = line[i : i+j]
+		}
+		if t := strings.TrimLeft(body, "- \t"); !strings.HasPrefix(t, "/*") {
+			b.WriteString(body)
+			b.WriteByte(' ')
+		}
+		if j < 0 {
+			break
+		}
+		i += j + 2
+		open = false
+	}
+	return b.String(), open
 }

@@ -19,12 +19,6 @@ tell it from the macro name or the base type, so it is not extracted, and the
 file is reported as partial. Plain `typedef enum { ... } Name;` is extracted
 (as `class`). `Shape.h` in this fixture contains an `NS_ENUM` for that reason.
 
-## Method names are the first selector part
-
-`- (double)scaleBy:(double)factor animated:(BOOL)animated` is recorded as
-`scaleBy`. The full selector `scaleBy:animated:` is not a node; only its parts
-are, and a pattern can name one capture.
-
 ## Methods are recorded in the interface and in the implementation
 
 A method declared in `@interface` and defined in `@implementation` is two

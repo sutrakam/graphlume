@@ -64,7 +64,9 @@ func (r *Resolver) viaRenamedImport(spec LanguageSpec, fr registry.FileRefs, imp
 	if edge != model.EdgeCalls && edge != model.EdgeExtends && edge != model.EdgeImplements {
 		return decision{}, false
 	}
-	m := r.scriptModule(fr.Path, imports.imports[ren.entry].raw)
+	// moduleOf: a renamed Python import (`from pkg.mod import A as B`) names a
+	// dotted module, which the ECMAScript reading takes for a package.
+	m := r.moduleOf(spec, fr.Path, imports.imports[ren.entry].raw)
 	if m.where == presenceExternal {
 		return externalCall, true
 	}

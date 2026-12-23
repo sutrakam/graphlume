@@ -31,7 +31,7 @@ func legacyPackageIsDirectory(language string) bool {
 
 func legacyReceiverIsAType(language string) bool {
 	switch language {
-	case "java", "kotlin", "typescript":
+	case "java", "kotlin", "typescript", "tsx":
 		return true
 	default:
 		return false
@@ -52,7 +52,7 @@ func legacyMemberSeparators(language string) []string {
 // legacyLanguages is every language the three switches named, plus the grammars
 // GraphLume parses with a supplement or query, plus names that were in NONE of
 // them — the fallback path is as much a behaviour to preserve as the explicit
-// cases, and it is the one covering roughly 190 of the 206 grammars.
+// cases, and it is the one covering roughly 190 of the 202 grammars.
 var legacyLanguages = []string{
 	"go", "java", "kotlin", "typescript", "tsx", "javascript", "python",
 	"rust", "scala", "ruby", "cpp", "c", "php",

@@ -10,9 +10,13 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sutrakam/graphlume/internal/capability/architecture"
+	"github.com/sutrakam/graphlume/internal/capability/hotspots"
 	"github.com/sutrakam/graphlume/internal/capability/impact"
 	"github.com/sutrakam/graphlume/internal/capability/missed"
+	"github.com/sutrakam/graphlume/internal/compat"
+	"github.com/sutrakam/graphlume/internal/proofsource"
 	"github.com/sutrakam/graphlume/internal/report"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // `graphlume report`: CI artefacts rendered from other commands' --json output.
@@ -24,14 +28,25 @@ func newReportCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "report",
 		Short: "Render SARIF or a pull-request comment from other commands' --json output",
-		Long: `Turns the --json output of arch, missed and impact into CI artefacts.
+		Long: `Turns the --json output of arch, missed, impact, verify and hotspots into CI
+artefacts.
 
   graphlume --json arch   > arch.json
   graphlume --json blindspots > missed.json
   graphlume --json impact --base origin/main --head HEAD > impact.json
+  graphlume --json verify --base origin/main > verify.json
+  graphlume --json hotspots > hotspots.json
 
   graphlume report sarif --arch arch.json --blindspots missed.json --out graphlume.sarif
-  graphlume report pr --impact impact.json --arch arch.json --blindspots missed.json --out comment.md
+  graphlume report pr --impact impact.json --verify verify.json --hotspots hotspots.json \
+    --arch arch.json --blindspots missed.json --out comment.md
+
+The comment states verify's findings as raw factors: broken callers by the
+confidence of the call, new table writes, new configuration key names,
+untested changed symbols, changed hotspots (commits, size, symbols, inbound
+relationships; never the score), policy and credential-file findings, and the
+commands that run the tests found. Nothing is scored, and nothing is asked of
+the index, the network or a model: the files are the whole input.
 
 An input you do not pass is reported as "not run", never as zero findings.`,
 	}
@@ -41,11 +56,21 @@ An input you do not pass is reported as "not run", never as zero findings.`,
 
 type reportInputs struct {
 	impactPath, missedPath, archPath string
+	verifyPath, hotspotsPath         string
+	verdictPath, compatPath          string
+	overlapPath                      string
 }
 
-func (in *reportInputs) bind(cmd *cobra.Command, withImpact bool) {
-	if withImpact {
+// bind registers the input flags. The change inputs (impact, verify,
+// hotspots) belong to the pull-request comment only.
+func (in *reportInputs) bind(cmd *cobra.Command, withChange bool) {
+	if withChange {
 		cmd.Flags().StringVar(&in.impactPath, "impact", "", "output of 'graphlume --json impact'")
+		cmd.Flags().StringVar(&in.verifyPath, "verify", "", "output of 'graphlume --json verify'")
+		cmd.Flags().StringVar(&in.verdictPath, "verdict", "", "output of 'graphlume --json pr-impact' (its verdict is shown at the top)")
+		cmd.Flags().StringVar(&in.compatPath, "compat", "", "output of 'graphlume --json compat'")
+		cmd.Flags().StringVar(&in.hotspotsPath, "hotspots", "", "output of 'graphlume --json hotspots'")
+		cmd.Flags().StringVar(&in.overlapPath, "overlap", "", "output of 'graphlume --json overlap' (other pull requests that change the same symbols)")
 	}
 	cmd.Flags().StringVar(&in.missedPath, "blindspots", "", "output of 'graphlume --json blindspots'")
 	cmd.Flags().StringVar(&in.archPath, "arch", "", "output of 'graphlume --json arch'")
@@ -53,14 +78,60 @@ func (in *reportInputs) bind(cmd *cobra.Command, withImpact bool) {
 
 func (in *reportInputs) load() (report.PRInput, error) {
 	var pr report.PRInput
-	if in.impactPath == "" && in.missedPath == "" && in.archPath == "" {
-		return pr, errors.New("pass at least one of --impact, --blindspots, --arch")
+	if in.impactPath == "" && in.missedPath == "" && in.archPath == "" && in.verifyPath == "" && in.hotspotsPath == "" && in.compatPath == "" && in.verdictPath == "" && in.overlapPath == "" {
+		return pr, errors.New("pass at least one of --impact, --verify, --verdict, --hotspots, --compat, --overlap, --blindspots, --arch")
 	}
 	if in.impactPath != "" {
-		pr.Impact = &impact.DiffReport{}
-		if err := readJSONFile(in.impactPath, "base_rev", pr.Impact); err != nil {
+		// impact --json prints impact-summary/2 (seeds under files), --detail
+		// prints every seed's report, and files saved before summary/2 hold a
+		// flat seeds array: DecodeDiffJSON reads all three.
+		var raw json.RawMessage
+		if err := readJSONFile(in.impactPath, "base_rev", &raw); err != nil {
 			return pr, err
 		}
+		rep, _, err := impact.DecodeDiffJSON(raw)
+		if err != nil {
+			return pr, fmt.Errorf("parse %s: %w", in.impactPath, err)
+		}
+		pr.Impact = &rep
+	}
+	if in.verifyPath != "" {
+		pr.Verify = &report.VerifyInput{}
+		if err := readJSONFile(in.verifyPath, "disposition", pr.Verify); err != nil {
+			return pr, err
+		}
+	}
+	if in.verdictPath != "" {
+		var wrapped struct {
+			Verdict report.Verdict `json:"verdict"`
+		}
+		if err := readJSONFile(in.verdictPath, "verdict", &wrapped); err != nil {
+			return pr, err
+		}
+		pr.Verdict = &wrapped.Verdict
+	}
+	if in.hotspotsPath != "" {
+		pr.Hotspots = &hotspots.Report{}
+		if err := readJSONFile(in.hotspotsPath, "hotspots", pr.Hotspots); err != nil {
+			return pr, err
+		}
+	}
+	if in.compatPath != "" {
+		pr.Compat = &compat.Report{}
+		if err := readJSONFile(in.compatPath, "verdict", pr.Compat); err != nil {
+			return pr, err
+		}
+	}
+	if in.overlapPath != "" {
+		pr.Overlap = &report.OverlapReport{}
+		if err := readJSONFile(in.overlapPath, "overlaps", pr.Overlap); err != nil {
+			return pr, err
+		}
+	}
+	if pr.Verdict != nil && pr.Compat != nil {
+		// The saved verdict did not see compat: a break withholds APPROVE.
+		v := report.ApplyCompat(*pr.Verdict, pr.Compat)
+		pr.Verdict = &v
 	}
 	if in.missedPath != "" {
 		pr.Missed = &missed.Report{}
@@ -112,6 +183,11 @@ func newReportSARIFCmd() *cobra.Command {
 			if pathPrefix != "" {
 				opts = append(opts, report.WithPathPrefix(pathPrefix))
 			}
+			if wd, err := os.Getwd(); err == nil {
+				if rec, ok := proofsource.Load(filepath.Join(wd, IndexDir)); ok {
+					opts = append(opts, report.WithProofSource(rec.Label()))
+				}
+			}
 			data, err := json.MarshalIndent(report.BuildSARIF(Version, findings, opts...), "", "  ")
 			if err != nil {
 				return fmt.Errorf("encode SARIF: %w", err)
@@ -120,7 +196,7 @@ func newReportSARIFCmd() *cobra.Command {
 		},
 	}
 	in.bind(cmd, false)
-	cmd.Flags().StringVar(&out, "out", "-", "output file, or - for stdout")
+	cmd.Flags().StringVarP(&out, "out", "o", "-", "output file, or - for stdout")
 	cmd.Flags().StringVar(&pathPrefix, "path-prefix", "", "prefix joined onto every file path, for an index built from a subdirectory of the repository")
 	return cmd
 }
@@ -134,6 +210,10 @@ func newReportPRCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "pr",
 		Short: "Render the pull-request comment (Markdown, with a sticky marker)",
+		// The comment is Markdown, so --json is refused rather than answered
+		// with text a script cannot parse; ci check --format json is the JSON
+		// form of the same report.
+		Annotations: map[string]string{textOnlyOutput: "true"},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			pr, err := in.load()
 			if err != nil {
@@ -144,16 +224,20 @@ func newReportPRCmd() *cobra.Command {
 		},
 	}
 	in.bind(cmd, true)
-	cmd.Flags().StringVar(&out, "out", "-", "output file, or - for stdout")
+	cmd.Flags().StringVarP(&out, "out", "o", "-", "output file, or - for stdout")
 	cmd.Flags().IntVar(&maxRows, "max-rows", report.DefaultPRRows, "rows per table before the rest are counted")
 	return cmd
 }
+
+// maxReportInputBytes bounds one JSON input of a report; a larger file is
+// refused, not read.
+const maxReportInputBytes = 64 << 20
 
 // readJSONFile decodes path into v after checking that it carries requiredKey.
 // A file handed to the wrong flag would otherwise decode to an all-zero value
 // and render as a clean result.
 func readJSONFile(path, requiredKey string, v any) error {
-	data, err := os.ReadFile(filepath.Clean(path)) //nolint:gosec // explicit CLI argument naming a report file
+	data, err := security.ReadRegularFile(filepath.Clean(path), maxReportInputBytes)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", path, err)
 	}

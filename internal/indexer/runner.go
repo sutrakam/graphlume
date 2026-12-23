@@ -96,6 +96,17 @@ type Command struct {
 	// DefaultMaxOutputBytes; negative means unbounded, which nothing in this
 	// package asks for.
 	MaxOutputBytes int64
+
+	// cleanup, when set, is called by Executor.Run once every attempt with
+	// this command has ended: it removes what building the command made (a
+	// work copy of the repository).
+	cleanup func()
+
+	// fetch, when set, is run by Executor.Run before this command: it puts
+	// what this command needs from the network where it reads it from (the
+	// pinned Node indexer package, dockerNodeCommand; the JDKs of the Java
+	// build, dockerJavaCommand). This command is not started if it fails.
+	fetch *toolFetch
 }
 
 // Argv returns the full argument vector, for audit records and error messages.
@@ -144,7 +155,10 @@ type Result struct {
 	// HEAD of the stream: a tool that cannot start says so in its first line,
 	// and that is the failure this package has to diagnose most often.
 	Stdout []byte
-	Stderr []byte
+	// PeakRSS is the process's peak resident memory in bytes, 0 when the OS
+	// does not report it.
+	PeakRSS int64
+	Stderr  []byte
 
 	// StdoutDropped and StderrDropped count bytes discarded past the cap.
 	// Non-zero means what you are reading is a prefix; say so before quoting
@@ -171,15 +185,58 @@ func (r Result) Diagnostic() string {
 	if s == "" {
 		return ""
 	}
-	lines := strings.Split(s, "\n")
-	if len(lines) > 10 {
-		lines = lines[:10]
+	all := strings.Split(s, "\n")
+	lines := all
+	if len(all) > 10 {
+		// A build tool's failure is at the end of its output, after a banner
+		// and progress: the first ten lines of a failed Maven build are all
+		// "[INFO]", and the reason (and so failureHint's match) was cut off.
+		// Keep the first three lines, then the lines that state a failure,
+		// or the last seven when none does.
+		lines = append([]string(nil), all[:3]...)
+		var failing []string
+		follow := 0
+		for _, l := range all[3:] {
+			keep := statesFailure(l) || (follow > 0 && strings.TrimSpace(l) != "")
+			if follow > 0 && strings.TrimSpace(l) != "" {
+				follow--
+			}
+			if strings.Contains(l, "What went wrong") {
+				// Gradle states the reason on the lines after this one,
+				// in words no marker matches.
+				follow = 2
+			}
+			if keep && len(failing) < 12 {
+				failing = append(failing, l)
+			}
+		}
+		if len(failing) == 0 {
+			failing = all[len(all)-7:]
+		}
+		lines = append(append(lines, "…"), failing...)
 	}
 	out := strings.Join(lines, "\n")
-	if r.Truncated() || len(lines) < len(strings.Split(s, "\n")) {
+	if r.Truncated() || len(lines) < len(all) {
 		out += "\n… (output truncated)"
 	}
 	return out
+}
+
+// statesFailure is a line that says what went wrong, not a build tool's
+// banner, progress or advice on getting more output.
+func statesFailure(l string) bool {
+	lower := strings.ToLower(strings.TrimSpace(l))
+	if rest := strings.TrimSpace(strings.TrimPrefix(lower, "[error]")); rest == "" || strings.HasPrefix(rest, "[help") ||
+		strings.Contains(rest, "to see the full stack trace") || strings.Contains(rest, "re-run maven") ||
+		strings.Contains(rest, "for more information about the errors") {
+		return false
+	}
+	for _, mark := range []string{"[error]", "error:", "exception", "failed", "fatal", "unbound variable", "failure:", "what went wrong"} {
+		if strings.Contains(lower, mark) {
+			return true
+		}
+	}
+	return false
 }
 
 // Runner is the only way this package reaches the operating system.
@@ -229,7 +286,13 @@ func (r ExecRunner) LookPath(file string) (string, error) {
 		}
 		return p, nil
 	}
-	for _, binDir := range []string{GraphlumeBinDir(), npmBinDir(), DotnetToolDir()} {
+	// Only after PATH: npmBinDir also holds peer commands (tsc, tsserver)
+	// that must not shadow the user's own. See npmBinDir.
+	// Pinned toolchains first, then the 1.0 locations, which stay searched for
+	// this one release so an existing install keeps working until it is
+	// migrated (indexers fix --safe, or the next standalone install).
+	dirs := append(toolchainBinDirs(), GraphlumeBinDir(), npmBinDir(), DotnetToolDir())
+	for _, binDir := range dirs {
 		if binDir == "" {
 			continue
 		}
@@ -283,10 +346,12 @@ func (r ExecRunner) Run(ctx context.Context, c Command) (Result, error) {
 
 	start := time.Now()
 	err := cmd.Run()
+	peak := peakRSS(cmd.ProcessState)
 	res := Result{
 		Argv:          c.Argv(),
 		Dir:           c.Dir,
 		Duration:      time.Since(start),
+		PeakRSS:       peak,
 		Stdout:        stdout.bytes(),
 		Stderr:        stderr.bytes(),
 		StdoutDropped: stdout.droppedBytes(),
@@ -429,7 +494,14 @@ func envWith(base []string, kv ...string) []string {
 // They are cleared rather than merely defaulted because they are inherited from
 // the user's environment, where they may be set for unrelated reasons.
 func goEnv(extra ...string) []string {
-	base := envWith(os.Environ(),
+	return goEnvFrom(os.Environ(), extra...)
+}
+
+// goEnvFrom is goEnv over an explicit base environment: the scip-go run
+// passes childenv.For's, so the repository's packages never see this
+// process's credentials.
+func goEnvFrom(env []string, extra ...string) []string {
+	base := envWith(env,
 		"GOTOOLCHAIN="+runtime.Version(),
 		"GOFLAGS=",
 		"GOPRIVATE=",

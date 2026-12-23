@@ -323,7 +323,36 @@ func infraEdges(f infra.File, symbolID func(fqn string) int64) []model.Edge {
 			})
 		}
 	}
+	// Relationships between two units of this one file: a Service to the
+	// workload it selects, a workflow job to the job it needs. Relations whose
+	// far end is in another file or is only named (an image, an event) are
+	// derived by infra.Links over the whole scan and are not written here.
+	for _, l := range infra.Links([]infra.File{f}) {
+		kind, ok := infraRelKind[l.Rel]
+		if !ok || l.From.Kind != infra.NodeUnit || l.To.Kind != infra.NodeUnit {
+			continue
+		}
+		emit(model.Edge{
+			SrcID: symbolID(infra.UnitFQN(l.From.Path, l.From.Name)),
+			DstID: symbolID(infra.UnitFQN(l.To.Path, l.To.Name)),
+			Kind:  kind, Confidence: model.Confidence(l.Confidence),
+			Evidence: model.Evidence{
+				FilePath: f.Path,
+				Range:    model.Range{Start: model.Position{Line: l.Line}},
+				Source:   model.SourceConfig,
+				Detail:   l.Detail,
+			},
+		})
+	}
 	return out
+}
+
+// infraRelKind maps a derived deployment relationship to its edge kind.
+var infraRelKind = map[infra.Rel]model.EdgeKind{
+	infra.RelDeploys:    model.EdgeDeploys,
+	infra.RelBuilds:     model.EdgeBuilds,
+	infra.RelProvisions: model.EdgeProvisions,
+	infra.RelTriggers:   model.EdgeTriggers,
 }
 
 type edgeKey struct {
@@ -347,4 +376,33 @@ func bindInfra(ctx context.Context, reg *registry.Registry, runID int64) (InfraB
 		return st, fmt.Errorf("bind deployment units: %w", err)
 	}
 	return st, nil
+}
+
+// infraConfigReads turns the key references a manifest makes into the same
+// staged configuration reads source code produces, so one binder joins both to
+// the declaration: a Terraform `var.x` to the variable block, a Helm
+// `.Values.a.b` to the values.yaml key.
+//
+// The reader is the thing the reference sits in. For Terraform that is the
+// enclosing block under the name the HCL parser gives it; for a Helm value
+// written under a container's `- name: ENV` it is that environment variable's
+// own key, which is what joins a values key to the variable code reads.
+func infraConfigReads(f infra.File) []analyze.ConfigRead {
+	if len(f.Reads) == 0 {
+		return nil
+	}
+	out := make([]analyze.ConfigRead, 0, len(f.Reads))
+	for _, r := range f.Reads {
+		var src string
+		switch {
+		case r.EnvName != "":
+			src = analyze.ConfigFQN(r.EnvName)
+		case r.Block != "":
+			src = model.DefaultFQN(f.Path, r.Block)
+		}
+		out = append(out, analyze.ConfigRead{
+			Key: r.Name, Mechanism: r.Mechanism, SrcSymbolFQN: src, Line: r.Line,
+		})
+	}
+	return out
 }

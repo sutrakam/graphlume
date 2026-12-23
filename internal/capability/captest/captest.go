@@ -51,6 +51,10 @@ type Sym struct {
 	// file, but it is a property of the file: every symbol sharing the path
 	// sees the same status.
 	Partial bool
+
+	// Start and End are the lines the definition spans. Zero Start places it
+	// on the line equal to its position in the fixture, with no end recorded.
+	Start, End int
 }
 
 // S is the common case: a function, FQN derived from path and name.
@@ -67,20 +71,20 @@ func (s Sym) WithKind(k string) Sym { s.Kind = k; return s }
 // WithFQN overrides the fully-qualified name.
 func (s Sym) WithFQN(fqn string) Sym { s.FQN = fqn; return s }
 
-// PartialParse marks this symbol's file as partially parsed, so a test can
-// exercise the path where a count is a floor rather than a total.
-//
-// Real repositories make this awkward to reach: a file whose parse failed
-// usually yields no symbols at all, so it never appears in a view that draws
-// symbol-bearing files — which is exactly why the true branch needs a fixture
-// to be testable at all.
-func (s Sym) PartialParse() Sym { s.Partial = true; return s }
+// Lines places the definition on lines start to end, so a reference seeded
+// with NamedRef can be inside it or outside it.
+func (s Sym) Lines(start, end int) Sym { s.Start, s.End = start, end; return s }
 
 // Edge is one relationship to seed.
 type Edge struct {
 	Src, Dst int64
 	Kind     model.EdgeKind
 	Conf     model.Confidence
+
+	// Path and Line place the edge's evidence; empty Path is the synthetic
+	// "edge.go" at the edge's position in the fixture.
+	Path string
+	Line int
 }
 
 // E is the common case: a high-confidence CALLS edge.
@@ -93,6 +97,10 @@ func (e Edge) WithConf(c model.Confidence) Edge { e.Conf = c; return e }
 
 // WithKind overrides the edge kind.
 func (e Edge) WithKind(k model.EdgeKind) Edge { e.Kind = k; return e }
+
+// At places the edge's evidence at path:line, where a NamedRef can stand
+// for the reference behind it. path must be some seeded symbol's path.
+func (e Edge) At(path string, line int) Edge { e.Path, e.Line = path, line; return e }
 
 // Refs are reference-resolution outcomes to seed, so a report's completeness
 // block has real numbers behind it instead of zeros.
@@ -122,6 +130,14 @@ type NamedRef struct {
 	// Target is the symbol id a resolved reference is bound to. Zero for an
 	// unbound one.
 	Target int64
+
+	// Kind is the reference kind; empty is "reference.call". TypeArgs is the
+	// generic argument list recorded on it (migration 0045).
+	Kind     string
+	TypeArgs string
+
+	// Receiver is the receiver recorded on a call; empty for none.
+	Receiver string
 }
 
 // Build creates a committed run holding syms and edges and returns Deps over
@@ -144,7 +160,7 @@ func seedRun(tb testing.TB, db *store.DB, syms []Sym, edges []Edge, refs Refs) i
 	tb.Helper()
 	ctx := context.Background()
 
-	res, err := db.ExecContext(ctx,
+	res, err := db.ExecWrite(ctx,
 		`INSERT INTO index_runs (status, committed, started_unix) VALUES ('ready', 1, 0)`)
 	if err != nil {
 		tb.Fatalf("insert run: %v", err)
@@ -174,8 +190,8 @@ func seedRun(tb testing.TB, db *store.DB, syms []Sym, edges []Edge, refs Refs) i
 	inTx(tb, db, func(tx *sql.Tx) error {
 		st, err := tx.PrepareContext(ctx, `
 			INSERT INTO symbols (id, index_run_id, file_id, kind, name, fqn,
-			                     start_line, exported, confidence, source)
-			VALUES (?,?,?,?,?,?,?,?,'high','source_code')`)
+			                     start_line, end_line, exported, confidence, source)
+			VALUES (?,?,?,?,?,?,?,?,?,'high','source_code')`)
 		if err != nil {
 			return err
 		}
@@ -193,8 +209,12 @@ func seedRun(tb testing.TB, db *store.DB, syms []Sym, edges []Edge, refs Refs) i
 			if fqn == "" {
 				fqn = s.Path + "#" + s.Name
 			}
+			start := s.Start
+			if start == 0 {
+				start = i + 1
+			}
 			if _, err := st.ExecContext(ctx, s.ID, runID, fileID(s.Path), kind,
-				s.Name, fqn, i+1, exported); err != nil {
+				s.Name, fqn, start, s.End, exported); err != nil {
 				return fmt.Errorf("symbol %d (%s): %w", s.ID, s.Name, err)
 			}
 		}
@@ -203,7 +223,7 @@ func seedRun(tb testing.TB, db *store.DB, syms []Sym, edges []Edge, refs Refs) i
 
 	inTx(tb, db, func(tx *sql.Tx) error {
 		st, err := tx.PrepareContext(ctx, `
-			INSERT INTO edges (index_run_id, src_id, dst_id, kind, confidence,
+			INSERT INTO edges_v (index_run_id, src_id, dst_id, kind, confidence,
 			                   evidence_file, evidence_line, evidence_col, source)
 			VALUES (?,?,?,?,?,?,?,0,?)`)
 		if err != nil {
@@ -225,8 +245,12 @@ func seedRun(tb testing.TB, db *store.DB, syms []Sym, edges []Edge, refs Refs) i
 			if conf == "" {
 				conf = model.ConfidenceHigh
 			}
+			evFile, evLine := "edge.go", i+1
+			if e.Path != "" {
+				evFile, evLine = e.Path, e.Line
+			}
 			if _, err := st.ExecContext(ctx, runID, e.Src, e.Dst, string(kind), string(conf),
-				"edge.go", i+1, string(source)); err != nil {
+				evFile, evLine, string(source)); err != nil {
 				return fmt.Errorf("edge %d->%d: %w", e.Src, e.Dst, err)
 			}
 		}
@@ -286,7 +310,7 @@ func insertFiles(tb testing.TB, db *store.DB, runID int64, paths []string, parti
 				"1 error node and 0 missing tokens, first at line 1; "+
 					"definitions inside the regions the parser could not read may be missing")
 		}
-		r, err := db.ExecContext(ctx,
+		r, err := db.ExecWrite(ctx,
 			`INSERT INTO files (index_run_id, path, language, content_hash, parse_status, parse_error) VALUES (?,?,?,?,?,?)`,
 			runID, p, langOf(p), "hash-"+p, status, reason)
 		if err != nil {
@@ -343,8 +367,8 @@ func seedNamedRefs(tb testing.TB, db *store.DB, runID int64, fileID func(string)
 	inTx(tb, db, func(tx *sql.Tx) error {
 		st, err := tx.PrepareContext(ctx, `
 			INSERT INTO symbol_references (index_run_id, file_id, name, kind, start_line,
-			                               resolution, resolved_symbol_id)
-			VALUES (?,?,?, 'reference.call', ?, ?, ?)`)
+			                               resolution, resolved_symbol_id, type_args, receiver)
+			VALUES (?,?,?,?,?,?,?,?,?)`)
 		if err != nil {
 			return err
 		}
@@ -358,8 +382,12 @@ func seedNamedRefs(tb testing.TB, db *store.DB, runID int64, fileID func(string)
 			if r.Target != 0 {
 				target = r.Target
 			}
-			if _, err := st.ExecContext(ctx, runID, fileID(p), r.Name, r.Line,
-				string(r.Resolution), target); err != nil {
+			kind := r.Kind
+			if kind == "" {
+				kind = "reference.call"
+			}
+			if _, err := st.ExecContext(ctx, runID, fileID(p), r.Name, kind, r.Line,
+				string(r.Resolution), target, r.TypeArgs, r.Receiver); err != nil {
 				return err
 			}
 		}
@@ -369,7 +397,7 @@ func seedNamedRefs(tb testing.TB, db *store.DB, runID int64, fileID func(string)
 
 func inTx(tb testing.TB, db *store.DB, fn func(*sql.Tx) error) {
 	tb.Helper()
-	tx, err := db.BeginTx(context.Background(), nil)
+	tx, err := db.BeginWrite(context.Background())
 	if err != nil {
 		tb.Fatalf("begin: %v", err)
 	}
@@ -392,6 +420,8 @@ func langOf(p string) string {
 		return "typescript"
 	case ".java":
 		return "java"
+	case ".cs":
+		return "c_sharp"
 	case ".kt":
 		return "kotlin"
 	case ".php":

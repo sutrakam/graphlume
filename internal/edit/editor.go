@@ -244,8 +244,10 @@ func (e *Editor) prepareOne(ctx context.Context, root *os.Root, fe FileEdit) (Pr
 }
 
 // PrepareDirect prepares an in-place full-file replacement of filePath with newData.
-// It verifies that the file inside the project root matches wantHash (if non-empty),
-// is regular and writable, and does not exceed maxBytes.
+// It verifies that the file inside the project root matches wantHash, the hash
+// the index recorded, is regular and writable, and does not exceed maxBytes. An
+// empty wantHash is refused: a write with nothing to compare against could
+// land on a file that changed since its edit was computed.
 func (e *Editor) PrepareDirect(ctx context.Context, filePath, wantHash string, newData []byte) (Prepared, []Problem, error) {
 	root, err := os.OpenRoot(e.root)
 	if err != nil {
@@ -266,7 +268,7 @@ func (e *Editor) PrepareDirect(ctx context.Context, filePath, wantHash string, n
 		return fail("cannot be read inside the project root: "+err.Error(), err)
 	}
 	rel = onDiskSpelling(root, rel)
-	if wantHash != "" && afs.HashBytes(src) != wantHash {
+	if wantHash == "" || afs.HashBytes(src) != wantHash {
 		return fail("changed since it was indexed; run 'graphlume index' and try again", ErrStale)
 	}
 	if mode&0o200 == 0 {

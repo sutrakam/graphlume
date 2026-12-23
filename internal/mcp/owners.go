@@ -29,7 +29,7 @@ import (
 
 type ownersArgs struct {
 	Symbol string `json:"symbol" jsonschema:"The symbol you are changing, e.g. 'updateStatus' or 'TransactionService'."`
-	Path   string `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between symbols that share the name."`
+	Path   string `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between namesakes."`
 	lineArg
 	Limit  int `json:"limit,omitempty" jsonschema:"Most people to list. Default 5."`
 	Months int `json:"months,omitempty" jsonschema:"How many months of history to read, counted back from the newest commit. Default 12 (at most 5000 commits)."`
@@ -111,6 +111,10 @@ func (s *Server) findOwners(ctx context.Context, req *sdk.CallToolRequest, args 
 	cov := s.coverageFor(ctx, runID, blast.Target.Language, blast.Target.FilePath, blast.Binding, aboutCallers)
 	s.applyCoverage(resp, cov, "the reach this ranking is drawn from")
 	for _, p := range rep.People {
+		name := p.Name
+		if idx := strings.Index(name, "@"); idx >= 0 {
+			name = name[:idx]
+		}
 		why := fmt.Sprintf("changed %d of the reached symbol(s) (%.0f%%) across %d file(s), in %d commit(s)",
 			p.Symbols, 100*p.Share, p.FilesTouched, p.CommitCount)
 		if p.LastTouchUnix > 0 {
@@ -121,8 +125,16 @@ func (s *Server) findOwners(ctx context.Context, req *sdk.CallToolRequest, args 
 		if len(p.Files) > 0 {
 			path = p.Files[0]
 		}
-		resp.Items = append(resp.Items, Item{Kind: "person", Name: p.Name, Path: path, Why: why})
+		resp.Items = append(resp.Items, Item{Kind: "person", Name: name, Path: path, Why: why})
 	}
+
+	reached := []string{sel.Target.FilePath}
+	for _, group := range [][]impact.Impacted{blast.Direct, blast.Indirect} {
+		for _, im := range group {
+			reached = append(reached, im.FilePath)
+		}
+	}
+	s.attachCodeowners(resp, reached)
 
 	resp.Notes = append(resp.Notes,
 		"This is who has recently CHANGED the code, not who owns it or who must approve. "+

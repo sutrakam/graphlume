@@ -45,7 +45,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/sutrakam/graphlume/internal/grammarset"
 )
 
 // HeadBytes is how much of a file the content rules may look at.
@@ -201,6 +201,25 @@ func New(overrides []Override) (*Detector, error) {
 	return d, nil
 }
 
+// CheckLanguages refuses a top-level `languages:` list that names a language
+// no grammar exists for. The list is not consulted yet, but the guide promises
+// it is validated, and a misspelt name accepted today is one that silently
+// does nothing once the list is read.
+func CheckLanguages(names []string) error {
+	var errs []error
+	for _, n := range names {
+		if strings.EqualFold(strings.TrimSpace(n), NoLanguage) {
+			errs = append(errs, fmt.Errorf("languages: %q is not a language", n))
+			continue
+		}
+		if _, ok := resolveLanguage(n); !ok {
+			errs = append(errs, fmt.Errorf(
+				"languages: %q names no language GraphLume has a grammar for; `graphlume languages --verbose` lists them", n))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // resolveLanguage maps a name a person would write to a grammar name.
 func resolveLanguage(name string) (string, bool) {
 	name = strings.TrimSpace(name)
@@ -210,7 +229,7 @@ func resolveLanguage(name string) (string, bool) {
 	if name == "" {
 		return "", false
 	}
-	if e := grammars.DetectLanguageByName(name); e != nil {
+	if e := grammarset.DetectLanguageByName(name); e != nil {
 		return e.Name, true
 	}
 	// The library's alias table follows Linguist's display names and misses a
@@ -278,7 +297,7 @@ func (d *Detector) Detect(rel string, head []byte, neighbours func() Neighbours)
 		if byName != "" {
 			return Result{Language: byName, Method: ByExtension}
 		}
-		if lang := shebangLanguage(head); lang != "" {
+		if lang := shebangLanguage(bytes.TrimPrefix(head, utf8BOM)); lang != "" {
 			return Result{Language: lang, Method: ByShebang}
 		}
 		return Result{}
@@ -367,7 +386,7 @@ func libraryName(base string) string {
 	if g, ok := upperCaseExtensions[ext]; ok {
 		return g
 	}
-	if e := grammars.DetectLanguage(base); e != nil {
+	if e := grammarset.DetectLanguage(base); e != nil {
 		return e.Name
 	}
 	lower := strings.ToLower(ext)
@@ -375,7 +394,7 @@ func libraryName(base string) string {
 		return g
 	}
 	if lower != ext {
-		if e := grammars.DetectLanguage("x" + lower); e != nil {
+		if e := grammarset.DetectLanguage("x" + lower); e != nil {
 			return e.Name
 		}
 	}
@@ -400,6 +419,18 @@ var extraExtensions = map[string]string{
 	".plsql": "sql",
 	".pgsql": "sql",
 	".vh":    "verilog",
+	// A Jupyter notebook's code is Python; the parser reads it through
+	// internal/notebook, which keeps every line where the notebook has it.
+	".ipynb": "python",
+	// Files that are markup with another language embedded. Each is read as
+	// its host grammar; internal/parse splits the embedded code out by the
+	// file name (embedded.go).
+	".mdx":        "markdown",
+	".razor":      "html",
+	".cshtml":     "html",
+	".hbs":        "html",
+	".handlebars": "html",
+	".gotmpl":     "html",
 }
 
 // extDefaults caches what the library says for a bare extension, so that the

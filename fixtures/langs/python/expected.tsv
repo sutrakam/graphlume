@@ -1,4 +1,4 @@
-# Python: classes, functions and methods (all listed as functions: a method is a function whose qualified name carries its class), and module-level constants.
+# Python: classes, functions, methods (a def directly in a class body, decorated or not; a def nested in a function or method is a function), and module-level constants.
 # Functions decorated @overload / @typing.overload are signatures, not definitions: they fold into the implementation that follows them, which is one definition starting at the first signature
 # (convert_type, K.get). A property getter and its setter stay two definitions; two plain definitions of one name (helper) stay two. Not definitions: imports, calls, base classes.
 sample.py	4	constant	T
@@ -12,8 +12,12 @@ sample.py	31	class	P3
 sample.py	35	class	Multi
 sample.py	40	function	convert_type
 sample.py	49	class	K
-sample.py	51	function	get
-sample.py	58	function	val
-sample.py	62	function	val
+sample.py	51	method	get
+sample.py	58	method	val
+sample.py	62	method	val
 sample.py	66	function	helper
 sample.py	67	function	helper
+sample.py	71	type_alias	Pair2
+sample.py	72	type_alias	Listing
+uses.py	4	function	base
+uses.py	8	function	show

@@ -1,6 +1,6 @@
 package parse
 
-import "regexp"
+import "github.com/sutrakam/graphlume/internal/relazy"
 
 // TOML. What the index holds, see fixtures/langs/toml/expected.tsv: every
 // table header [a.b] as a package named by its dotted path without the
@@ -36,7 +36,7 @@ const tomlDefinitions = `
   (#not-match? @name "(^|[.])(dev-|build-)?dependencies([.]|$)")) @definition.module
 `
 
-var tomlDotSpaces = regexp.MustCompile(`\s*\.\s*`)
+var tomlDotSpaces = relazy.New(`\s*\.\s*`)
 
 // tomlTableName removes the white space TOML allows around the dots of a
 // dotted key: `[ logging . file ]` is the table logging.file.

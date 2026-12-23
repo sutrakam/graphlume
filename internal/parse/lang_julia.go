@@ -1,8 +1,8 @@
 package parse
 
 import (
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"path"
-	"regexp"
 	"strings"
 
 	ts "github.com/odvcencio/gotreesitter"
@@ -192,18 +192,19 @@ func juliaDefinitionHead(after []byte) bool {
 	return juliaHeadTail.Match(after[:n])
 }
 
-var juliaHeadTail = regexp.MustCompile(`^[ \t]*(::[^=\n]*)?([ \t]+where[ \t][^=\n]*)?[ \t]*=([^=>]|$)`)
+var juliaHeadTail = relazy.New(`^[ \t]*(::[^=\n]*)?([ \t]+where[ \t][^=\n]*)?[ \t]*=([^=>]|$)`)
 
 // juliaOwners says which modules every definition is in: the names of the
 // `module` blocks around it, outermost first, joined with dots. A module is
 // qualified by the ones around it and not by itself.
 func juliaOwners(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
 	var fixes map[uint32]definitionFix
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if !strings.HasPrefix(tag.Kind, "definition.") {
 			continue
 		}
-		n := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		n := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		isModule := kindFromTag(tag.Kind) == model.KindPackage
 		var chain []string
 		for p := n; p != nil; p = p.Parent() {
@@ -211,8 +212,8 @@ func juliaOwners(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []
 				continue
 			}
 			var name *ts.Node
-			for i := 0; i < p.ChildCount(); i++ {
-				if c := p.Child(i); c != nil && c.Type(lang) == "identifier" {
+			for _, kid := range p.Children() {
+				if c := kid; c != nil && c.Type(lang) == "identifier" {
 					name = c
 					break
 				}
@@ -226,15 +227,32 @@ func juliaOwners(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []
 			}
 			chain = append([]string{name.Text(src)}, chain...)
 		}
-		if len(chain) == 0 {
+		flags := 0
+		if kindFromTag(tag.Kind) == model.KindFunction && juliaQualifiedName(src, tag.NameRange.StartByte) {
+			// `function Base.length(itr::T)`: a method of Base's length.
+			flags = model.SymbolFlagAddsMethod
+		}
+		if len(chain) == 0 && flags == 0 {
 			continue
 		}
 		if fixes == nil {
 			fixes = map[uint32]definitionFix{}
 		}
-		fixes[tag.NameRange.StartByte] = definitionFix{owner: strings.Join(chain, ".")}
+		fixes[tag.NameRange.StartByte] = definitionFix{owner: strings.Join(chain, "."), flags: flags}
 	}
 	return fixes
+}
+
+// juliaQualifiedName reports whether the definition name at start is written
+// on a module path: `Base.length`, `Base.:+`, `Base.:(==)`. What precedes it
+// is the path's dot, with the colon and parenthesis of an operator between.
+func juliaQualifiedName(src []byte, start uint32) bool {
+	i := int(start) - 1
+	for i >= 0 && (src[i] == '(' || src[i] == ':') {
+		i--
+	}
+	return i > 0 && src[i] == '.' && src[i-1] != '.' && (src[i-1] == '_' || src[i-1] >= '0' && src[i-1] <= '9' ||
+		src[i-1] >= 'a' && src[i-1] <= 'z' || src[i-1] >= 'A' && src[i-1] <= 'Z')
 }
 
 // The import rows of a Julia file name a module by what it is called, or a file
@@ -252,10 +270,10 @@ func juliaOwners(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []
 // A name imported under another name (`import Money: add as plus`) is dropped:
 // the row does not carry which name it stood for.
 var (
-	juliaStatement = regexp.MustCompile(`(?s)^(using|import)\s+(.*)$`)
-	juliaInclude   = regexp.MustCompile(`^include\(\s*(?:joinpath\(\s*(?:@__DIR__\s*,\s*)?)?((?:"[^"]*"\s*,?\s*)+)\)?`)
-	juliaQuoted    = regexp.MustCompile(`"([^"]*)"`)
-	juliaModuleRef = regexp.MustCompile(`^\.*([A-Za-z_][A-Za-z0-9_!]*(?:\.[A-Za-z_][A-Za-z0-9_!]*)*)`)
+	juliaStatement = relazy.New(`(?s)^(using|import)\s+(.*)$`)
+	juliaInclude   = relazy.New(`^include\(\s*(?:joinpath\(\s*(?:@__DIR__\s*,\s*)?)?((?:"[^"]*"\s*,?\s*)+)\)?`)
+	juliaQuoted    = relazy.New(`"([^"]*)"`)
+	juliaModuleRef = relazy.New(`^\.*([A-Za-z_][A-Za-z0-9_!]*(?:\.[A-Za-z_][A-Za-z0-9_!]*)*)`)
 )
 
 func juliaImport(filePath string, imp Import) []Import {

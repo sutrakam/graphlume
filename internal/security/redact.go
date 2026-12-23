@@ -17,6 +17,12 @@ import (
 // backward key walk, checks for it.
 const redactPrefix = "[REDACTED:"
 
+// RedactorVersion identifies the set of rules Redact applies. An index records
+// the version its stored text was redacted with, and text redacted under an
+// older version is redacted again. Bump it whenever a detector is added or a
+// pattern widened.
+const RedactorVersion = 2
+
 const (
 	// minValueLen is the shortest literal treated as a credential. Below this a
 	// "value" is punctuation or a type name, and redacting it only damages the
@@ -117,18 +123,29 @@ func Detect(text string) []Finding {
 // wholesale and replaced with a statement of what was suppressed — which is
 // still useful to an agent ("this service is configured by a .env with 14
 // entries") and cannot leak.
-func RedactFile(path, content string) (string, []Finding) {
-	if !IsSensitivePath(path) {
-		return Redact(content)
-	}
+// SuppressedNotice is what is served in place of a file whose content is
+// never served: its path and size, nothing of what is in it.
+func SuppressedNotice(path, content string) string {
 	lines := strings.Count(content, "\n")
 	if content != "" && !strings.HasSuffix(content, "\n") {
 		lines++ // a final line with no terminator still counts
 	}
-	notice := fmt.Sprintf("%s%s] %s suppressed in full: %d lines, %d bytes. "+
+	return fmt.Sprintf("%s%s] %s suppressed in full: %d lines, %d bytes. "+
 		"Files of this kind are credentials end to end, so GraphLume never serves their contents.",
 		redactPrefix, CategorySensitiveFile, path, lines, len(content))
-	return notice, []Finding{{Category: CategorySensitiveFile, Line: 1, Col: 0, Length: len(content)}}
+}
+
+func RedactFile(path, content string) (string, []Finding) {
+	if !IsSensitivePath(path) {
+		// The value literals of a configuration language go first
+		// (valuemask.go), so Redact sees only what is left: keys and code.
+		// The masked literals are not Findings. They are values never kept,
+		// not credentials found, and counting them would turn every .tf
+		// file into a report of leaked secrets.
+		masked, _ := MaskValues(path, content)
+		return Redact(masked)
+	}
+	return SuppressedNotice(path, content), []Finding{{Category: CategorySensitiveFile, Line: 1, Col: 0, Length: len(content)}}
 }
 
 // span is a byte range of text that must not be served.
@@ -212,6 +229,10 @@ func appendAnchored(out []span, text string, d *detector) []span {
 			break
 		}
 		p += base
+		if d.boundary && p > 0 && isWordByte(text[p-1]) {
+			base = p + len(d.anchor)
+			continue
+		}
 		m := d.re.FindStringSubmatchIndex(text[p:])
 		if m == nil {
 			base = p + len(d.anchor)
@@ -223,6 +244,11 @@ func appendAnchored(out []span, text string, d *detector) []span {
 		base = p + m[1]
 	}
 	return out
+}
+
+// isWordByte reports whether c is a regexp word byte: [A-Za-z0-9_].
+func isWordByte(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
 // acceptStandalone rejects a vendor-pattern match that is, or contains, output

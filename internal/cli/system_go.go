@@ -133,7 +133,7 @@ func runSystemCallers(cmd *cobra.Command, arg string) error {
 		pick.list(out)
 	}
 	if !rep.Complete() {
-		return &ExitCodeError{Code: systemExitIncomplete, Silent: true,
+		return &ExitCodeError{Code: systemExitIncomplete, Legacy: 2, Silent: true,
 			Err: fmt.Errorf("system callers: %d member(s) could not be read; the callers are a floor",
 				len(rep.UnavailableMembers))}
 	}
@@ -197,7 +197,7 @@ func runSystemImpact(cmd *cobra.Command, arg string) error {
 		pick.list(out)
 	}
 	if !rep.Complete() {
-		return &ExitCodeError{Code: systemExitIncomplete, Silent: true,
+		return &ExitCodeError{Code: systemExitIncomplete, Legacy: 2, Silent: true,
 			Err: fmt.Errorf("system impact: %d member(s) could not be read; the blast radius is a floor",
 				len(rep.UnavailableMembers))}
 	}

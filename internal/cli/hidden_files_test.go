@@ -31,6 +31,7 @@ func indexedPaths(t *testing.T, root string) []string {
 // configuration is indexed, hidden tool state is not, and `.graphlume.yml`
 // moves the line in both directions.
 func TestHiddenScratchFilesAreNotIndexed(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"main.go":                  "package main\n\nfunc main() {}\n",

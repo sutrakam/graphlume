@@ -49,8 +49,9 @@ build rather than being noticed months later.`,
 		},
 	}
 
-	cmd.Flags().String("out", "", "write ARCHITECTURE.md and CAPABILITIES.md to this directory (default: stdout)")
+	cmd.Flags().StringP("out", "o", "", "write ARCHITECTURE.md and CAPABILITIES.md to this directory (default: stdout)")
 	cmd.Flags().Bool("check", false, "regenerate and compare against the files in --out; exit non-zero on drift")
+	addFailOnCheck(cmd, "check", "drift")
 	cmd.Flags().Int("max-components", 0, "cap declared components in the output (0 = default)")
 	cmd.Flags().Int("max-endpoints", 0, "cap endpoint flow diagrams in the output (0 = default)")
 	cmd.Flags().Int("max-depth", 0, "cap call depth followed from a handler (0 = default)")
@@ -112,7 +113,7 @@ func runDocs(cmd *cobra.Command, g *Global) error {
 	}
 
 	if check {
-		return checkDocsDrift(cmd, out, files)
+		return softenGate(cmd, checkDocsDrift(cmd, out, files))
 	}
 	return writeDocs(ctx, cmd, out, files)
 }
@@ -144,8 +145,8 @@ func checkDocsDrift(cmd *cobra.Command, dir string, files map[string]string) err
 	for _, name := range drifted {
 		fmt.Fprintf(cmd.ErrOrStderr(), "drifted: %s\n", name)
 	}
-	return fmt.Errorf("%d generated document(s) differ from the index; run 'graphlume docs --out %s'",
-		len(drifted), dir)
+	return exitVerdict(fmt.Errorf("%d generated document(s) differ from the index; run 'graphlume docs --out %s'",
+		len(drifted), dir))
 }
 
 func writeDocs(_ stdctx.Context, cmd *cobra.Command, dir string, files map[string]string) error {
@@ -154,7 +155,7 @@ func writeDocs(_ stdctx.Context, cmd *cobra.Command, dir string, files map[strin
 	}
 	for _, name := range []string{"ARCHITECTURE.md", "CAPABILITIES.md"} {
 		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte(files[name]), 0o600); err != nil {
+		if err := writeFileAtomic(path, []byte(files[name])); err != nil {
 			return fmt.Errorf("docs: write %s: %w", path, err)
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "wrote %s\n", path)

@@ -28,6 +28,7 @@ func (f fakeDocs) FindSymbolsByName(_ context.Context, _ int64, n, _ string, _ i
 }
 
 func TestFindMentionsFormsAndFences(t *testing.T) {
+	parallelTest(t)
 	text := "Intro about the TransactionService.\n" + // distinctive prose
 		"Use `TransactionService` here.\n" + // inline code
 		"```go\nsvc := TransactionService{}\n```\n" + // fenced
@@ -42,6 +43,7 @@ func TestFindMentionsFormsAndFences(t *testing.T) {
 }
 
 func TestPlainWordsAreNotMentionsUnlessCoded(t *testing.T) {
+	parallelTest(t)
 	text := "The service handles orders.\nCall `service` directly.\n"
 	got := findMentions(text, "service")
 	if len(got) != 1 || got[0].Form != formCode {
@@ -53,6 +55,7 @@ func TestPlainWordsAreNotMentionsUnlessCoded(t *testing.T) {
 }
 
 func TestDocsMentioningOrdersAndNamesSections(t *testing.T) {
+	parallelTest(t)
 	f := fakeDocs{
 		files: []registry.DocFile{{ID: 1, Path: "docs/b.md"}, {ID: 2, Path: "docs/a.md"}},
 		text: map[string]string{
@@ -79,6 +82,7 @@ func TestDocsMentioningOrdersAndNamesSections(t *testing.T) {
 }
 
 func TestSymbolsInDocSeparatesCleanFromAmbiguous(t *testing.T) {
+	parallelTest(t)
 	f := fakeDocs{
 		text: map[string]string{"adr.md": "We chose `RetryPolicy`, `SaveOrder` and `data`.\n```\n`Ignored` in fence\n```\nAlso `Missing` and `RetryPolicy()`.\n"},
 		defs: map[string][]registry.SymbolHit{

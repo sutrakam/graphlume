@@ -6,10 +6,12 @@ import (
 	"testing"
 )
 
-// A Swift file with a misread function-type attribute is retried with the
-// attribute blanked; one that also has a hundred errors the mask cannot reach
+// A Swift file with a function-type attribute and an error is retried with
+// the attribute blanked; one that has a hundred errors the mask cannot reach
 // is not: the retry parses the whole file again for nothing (see
-// maskRetryErrorLimit).
+// maskRetryErrorLimit). From gotreesitter v0.59 the grammar reads the
+// attribute itself, so the small file carries one error of its own to be
+// retried at all.
 func TestSwiftMaskRetryIsSkippedForAFileWithManyErrors(t *testing.T) {
 	if raceEnabled {
 		t.Skip("wall-clock sensitive: the race detector slows parsing past the allowance on small CI runners; CI runs this test without -race")
@@ -30,9 +32,9 @@ func TestSwiftMaskRetryIsSkippedForAFileWithManyErrors(t *testing.T) {
 		}
 	}
 
-	parse(attr)
+	parse(attr + "let a = = 1\n")
 	if len(seen) != 1 {
-		t.Fatalf("a small file with the attribute was retried %d times, want once", len(seen))
+		t.Fatalf("a small file with the attribute and one error was retried %d times, want once", len(seen))
 	}
 
 	saved := maskRetryErrorLimit["swift"]

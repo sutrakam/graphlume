@@ -6,17 +6,18 @@ import (
 )
 
 // The wall-clock allowance grows with the file: a small file gets seconds, a
-// 120 KB one never the full 60 s ceiling, and only the largest reach it.
+// 120 KB one never the full 60 s ceiling, and only the largest reach it. Under
+// the race detector every size-scaled allowance is stretched by probeScale.
 func TestParseAllowanceScalesWithSize(t *testing.T) {
 	c := defaultParserConfig
-	if got := c.budget("css", 1<<10); got != budgetBase+budgetPerKiB {
+	if got := c.budget("css", 1<<10); got != (budgetBase+budgetPerKiB)*probeScale {
 		t.Errorf("1 KiB css: %s", got)
 	}
-	if got := c.budget("css", 120_000); got >= 10*time.Second {
+	if got := c.budget("css", 120_000); got >= 10*time.Second*probeScale {
 		t.Errorf("120 KB css is allowed %s; it held a worker 60 s before", got)
 	}
-	if got := c.budget("c_sharp", 2<<20); got <= c.budget("c_sharp", 1<<20) {
-		t.Errorf("allowance does not grow: %s for 2 MiB, %s for 1 MiB", got, c.budget("c_sharp", 1<<20))
+	if got := c.budget("c_sharp", 200<<10); got <= c.budget("c_sharp", 100<<10) {
+		t.Errorf("allowance does not grow: %s for 200 KiB, %s for 100 KiB", got, c.budget("c_sharp", 100<<10))
 	}
 	if got := c.budget("c", 100<<20); got != DefaultParseCeiling {
 		t.Errorf("a huge file is allowed %s, want the ceiling %s", got, DefaultParseCeiling)

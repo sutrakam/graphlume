@@ -1,0 +1,9 @@
+# The docs site toolchain (mkdocs.yml). Exact versions; requirements-docs.txt
+# is the hash-pinned lock generated from this file:
+#   .venv-docs/bin/pip-compile --generate-hashes --allow-unsafe --strip-extras \
+#     --output-file requirements-docs.txt requirements-docs.in
+# Generate it with the Python version pages.yml uses (3.13).
+mkdocs==1.6.1
+mkdocs-material==9.8.2
+mkdocs-git-revision-date-localized-plugin==1.8.0
+pymdown-extensions==14.0

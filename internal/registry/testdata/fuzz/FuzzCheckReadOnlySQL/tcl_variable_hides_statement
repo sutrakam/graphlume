@@ -1,0 +1,2 @@
+go test fuzz v1
+string("SELECT $a(\x27) ; DELETE FROM symbols; --\x27")

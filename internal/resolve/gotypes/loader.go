@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // Options configures one Check.
@@ -56,6 +58,48 @@ type Options struct {
 	// Result.TypeErrors, for a caller that needs to know what does not
 	// compile and where.
 	CollectErrors bool
+
+	// CacheDir is where checked dependency packages are kept between runs.
+	// Empty means the user cache directory. It is a place, not a switch: the
+	// cache is always used, and a directory that cannot be read or written
+	// leaves the run exactly as it would be without one.
+	CacheDir string
+
+	// Workers is how many repository packages are checked at once (resolve
+	// --workers); zero means GRAPHLUME_GOTYPES_WORKERS, else GOMAXPROCS. The
+	// memory budget may hold it lower.
+	Workers int
+
+	// Session, when set, keeps the dependency and standard-library packages
+	// this check loads for the next check of the same session, and answers
+	// from what an earlier one kept. Long-lived processes (watch, serve) hold
+	// one; nil checks as if no earlier check had run. See Session.
+	Session *Session
+
+	// ExtraGOOS and ExtraTags name build configurations to check besides the
+	// host's (index.go_goos, index.go_build_tags). Each GOOS is one more
+	// check with the tags added; tags alone make one more check on the host
+	// GOOS. A file that only a variant accepts gets facts from it; the host
+	// check's facts are never replaced. Files no checked configuration
+	// accepts are listed in Result.Unchecked.
+	ExtraGOOS []string
+	ExtraTags []string
+
+	// noCache runs the uncached check, the reference the cache is proved
+	// against. Tests only.
+	noCache bool
+	// workers overrides how many repository packages are checked at once:
+	// 1 is the serial path, the reference the concurrent one is proved
+	// against; 0 means GRAPHLUME_GOTYPES_WORKERS, else GOMAXPROCS.
+	workers int
+	// adm overrides the admission repository packages are checked under
+	// (see admission.go); nil means one on the machine-wide budget.
+	adm *admission
+	// cacheLimit overrides the cache's size bound; tests use it.
+	cacheLimit int64
+	// ctxOverride adjusts the build contexts before anything is read. Tests
+	// use it to check another GOOS on this machine.
+	ctxOverride func(*build.Context)
 }
 
 const (
@@ -100,6 +144,132 @@ func Check(ctx context.Context, opts Options) (*Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	workers := checkWorkers(opts, env)
+	res, mixed := runCheck(ctx, opts, root, env, limit, timeout, workers)
+	if mixed && ctx.Err() == nil {
+		// A concurrent phase checked a package of another module's build
+		// list (see concurrency.go): its answer could depend on scheduling,
+		// so it is replaced by the serial run's.
+		res, _ = runCheck(ctx, opts, root, env, limit, timeout, 1)
+	}
+	checkVariants(ctx, opts, root, env, limit, timeout, res)
+	res.Stats.Elapsed = time.Since(start)
+	return res, nil
+}
+
+// checkVariants runs the configured extra GOOS and tag variants after the
+// host check and folds in what only they can prove: the facts of files the
+// host configuration rejects. The host's own facts, stats and errors stand.
+// Result.Unchecked keeps the files no variant accepted either.
+func checkVariants(ctx context.Context, opts Options, root string, env func(string) string, limit uint64, timeout time.Duration, res *Result) {
+	if len(opts.ExtraGOOS) == 0 && len(opts.ExtraTags) == 0 {
+		return
+	}
+	goos := opts.ExtraGOOS
+	if len(goos) == 0 {
+		goos = []string{""} // the host's, with the extra tags
+	}
+	have := map[string]bool{}
+	for _, f := range res.Files {
+		have[f.Path] = true
+	}
+	stillOut := map[string]bool{}
+	for _, f := range res.Unchecked {
+		stillOut[f] = true
+	}
+	for _, g := range goos {
+		if ctx.Err() != nil {
+			return
+		}
+		vo := opts
+		vo.ExtraGOOS, vo.ExtraTags = nil, nil
+		vo.Session = nil // its packages belong to the host configuration
+		vo.CollectErrors = false
+		prev := opts.ctxOverride
+		tags := opts.ExtraTags
+		vo.ctxOverride = func(c *build.Context) {
+			if prev != nil {
+				prev(c)
+			}
+			if g != "" && g != c.GOOS {
+				c.GOOS = g
+				c.CgoEnabled = false
+			}
+			c.BuildTags = append(append([]string(nil), c.BuildTags...), tags...)
+		}
+		vres, _ := runCheck(ctx, vo, root, env, limit, timeout, 1)
+		if ctx.Err() != nil {
+			return
+		}
+		accepted := map[string]bool{}
+		for f := range stillOut {
+			accepted[f] = true
+		}
+		for _, f := range vres.Unchecked {
+			delete(accepted, f)
+		}
+		for _, f := range vres.Files {
+			if accepted[f.Path] && !have[f.Path] {
+				res.Files = append(res.Files, f)
+				have[f.Path] = true
+			}
+		}
+		for f := range accepted {
+			delete(stillOut, f)
+		}
+	}
+	res.Unchecked = res.Unchecked[:0]
+	for f := range stillOut {
+		res.Unchecked = append(res.Unchecked, f)
+	}
+	res.Unchecked = sortedUnique(res.Unchecked)
+}
+
+// runCheck is one whole check with the given number of workers. mixed reports
+// that a concurrent phase strayed outside its module's build list.
+func runCheck(ctx context.Context, opts Options, root string, env func(string) string, limit uint64, timeout time.Duration, workers int) (res *Result, mixed bool) {
+	l := newLoader(ctx, opts, root, env, limit)
+	if opts.Session != nil {
+		l.session = opts.Session
+		l.fset, l.sessionGen = opts.Session.begin()
+	}
+	l.cache = newExportCache(l, opts.CacheDir)
+	if opts.noCache {
+		l.cache.dir = ""
+	}
+	if opts.cacheLimit > 0 {
+		l.cache.limit = opts.cacheLimit
+	}
+
+	l.work = loadWorkspace(root)
+	l.discover(opts.Files)
+	l.goroot = findGoroot(env, l.modcache, l.requiredGo())
+	l.stats.Goroot = l.goroot
+
+	l.checkUnits(workers)
+	if ctx.Err() != nil {
+		l.stats.Aborted = fmt.Sprintf("stopped at the %s time ceiling; packages not yet checked keep their heuristic edges", timeout)
+	}
+	l.mergeSinks()
+
+	l.implementations()
+	l.cache.trim()
+
+	for _, u := range l.units {
+		l.stats.tally(u)
+	}
+	l.stats.finish(l.missing)
+	res = l.out.result()
+	res.Stats = l.stats
+	res.TypeErrors = l.typeErrs
+	res.Unjudged = l.unjudged.sorted()
+	res.Unchecked = sortedUnique(l.unchecked)
+	return res, l.cc.mixed.Load()
+}
+
+// newLoader is the loader a Check and an Unparsed both start from: the build
+// contexts, the overlay and the file limit, with nothing discovered yet.
+func newLoader(ctx context.Context, opts Options, root string, env func(string) string, limit uint64) *loader {
 	l := &loader{
 		ctx:       ctx,
 		root:      root,
@@ -107,16 +277,17 @@ func Check(ctx context.Context, opts Options) (*Result, error) {
 		env:       env,
 		limit:     limit,
 		modcache:  findModCache(env),
-		ext:       map[string]*extEntry{},
-		inprog:    map[string]bool{},
 		stubs:     map[string]*types.Package{},
-		stubSet:   map[*types.Package]bool{},
 		missing:   map[string]struct{}{},
 		repoFile:  map[string]string{},
 		localDefs: map[string]bool{},
 		report:    map[string]bool{},
 		allPath:   map[string]*unit{},
 		out:       newBuilder(),
+		adm:       opts.adm,
+	}
+	if l.adm == nil {
+		l.adm = newAdmission(nil)
 	}
 	if len(opts.Overlay) > 0 {
 		l.overlay = make(map[string][]byte, len(opts.Overlay))
@@ -131,49 +302,45 @@ func Check(ctx context.Context, opts Options) (*Result, error) {
 	l.stats.GOOS, l.stats.GOARCH = l.host.GOOS, l.host.GOARCH
 	l.stats.ModCache = l.modcache
 	l.sizes = types.SizesFor("gc", l.host.GOARCH)
+	if opts.ctxOverride != nil {
+		opts.ctxOverride(&l.host)
+		opts.ctxOverride(&l.pure)
+		l.stats.GOOS, l.stats.GOARCH = l.host.GOOS, l.host.GOARCH
+		l.sizes = types.SizesFor("gc", l.host.GOARCH)
+	}
+	if l.overlay != nil {
+		// Build constraints are read from the overlay's text where it has one,
+		// so a patch that adds or removes a //go:build line is judged as it
+		// will be built.
+		l.host.OpenFile = func(name string) (io.ReadCloser, error) {
+			if src, ok := l.overlay[name]; ok {
+				return io.NopCloser(bytes.NewReader(src)), nil
+			}
+			return os.Open(name) //nolint:gosec // a file of the repository, as build.Context would open it
+		}
+	}
 	if opts.Files != nil {
 		l.only = make(map[string]bool, len(opts.Files))
 		for _, f := range opts.Files {
 			l.only[f] = true
 		}
 	}
-
-	l.work = loadWorkspace(root)
-	l.discover(opts.Files)
-	l.goroot = findGoroot(env, l.modcache, l.requiredGo())
-	l.stats.Goroot = l.goroot
-
-	for _, u := range l.units {
-		if ctx.Err() != nil {
-			break
-		}
-		l.process(u)
-	}
-	if ctx.Err() != nil {
-		l.stats.Aborted = fmt.Sprintf("stopped at the %s time ceiling; packages not yet checked keep their heuristic edges", timeout)
-	}
-
-	l.implementations()
-
-	for _, u := range l.units {
-		l.stats.tally(u)
-	}
-	l.stats.finish(l.missing)
-	l.stats.Elapsed = time.Since(start)
-	res := l.out.result()
-	res.Stats = l.stats
-	res.TypeErrors = l.typeErrs
-	return res, nil
+	return l
 }
 
-// loader holds one run's state. Nothing here is shared between runs.
+// loader holds one run's state. Nothing here is shared between runs except
+// what a Session keeps: its file set and the dependency packages in it.
 type loader struct {
-	ctx      context.Context
-	root     string
-	overlay  map[string][]byte // by absolute path
-	collect  bool
-	typeErrs []TypeError
-	errMu    sync.Mutex
+	unchecked   []string // files the build constraints left out
+	uncheckedMu sync.Mutex
+	ctx         context.Context
+	root        string
+	overlay     map[string][]byte // by absolute path
+	collect     bool
+	typeErrs    []TypeError
+	// seenErr holds the errors already in typeErrs: a package's own file is
+	// checked again with its in-package tests, and says the same thing.
+	seenErr  map[TypeError]bool
 	fset     *token.FileSet
 	env      func(string) string
 	limit    uint64
@@ -189,25 +356,38 @@ type loader struct {
 	units   []*unit
 	allPath map[string]*unit // import path -> unit, first module wins
 
-	ext     map[string]*extEntry // directory -> dependency package
-	inprog  map[string]bool
-	stubs   map[string]*types.Package
-	stubSet map[*types.Package]bool
-	missing map[string]struct{}
+	stubs   map[string]*types.Package // guarded by cc.stubMu; see isStub
+	missing map[string]struct{}       // guarded by cc.stubMu
 
 	localDefs map[string]bool
-	repoFile  map[string]string // absolute filename -> repo-relative, every file of every unit
-	report    map[string]bool   // repo-relative files that may carry facts
+	// repoFile and report are complete before checking starts and are not
+	// written while workers run; a unit made lazily meanwhile records its
+	// files beside them (see addRepoFile, relOf).
+	repoFile map[string]string // absolute filename -> repo-relative, every file of every unit
+	report   map[string]bool   // repo-relative files that may carry facts
 
-	extCount   int
-	heapTick   int
+	cc  concurrency // what lets units be checked at once; see concurrency.go
+	adm *admission  // the memory budget packages are checked under; see admission.go
+
+	heapTick   int // heapTick to memStopped: guarded by cc.memMu
 	heapPeak   uint64
 	lastGC     time.Time
 	memStopped bool
 
-	stats Stats
-	out   *builder
-	impl  []implCandidate
+	unjudged Unjudged
+
+	// origins says which declarations are typed by a stubbed package, for the
+	// packages that import them (stuborigin.go).
+	origins originStore
+
+	cache *exportCache
+	// session, when set, keeps dependency packages across the checks of one
+	// process; sessionGen is the generation this check began in (session.go).
+	session    *Session
+	sessionGen int
+	stats      Stats
+	out        *builder
+	impl       []implCandidate
 }
 
 type module struct {
@@ -249,11 +429,12 @@ type unit struct {
 	rejected int      // .go files the host's build constraints exclude
 	pkgName  string
 
-	splitDone  bool
+	split      sync.Once
 	inPkgTests []string
 	xtestTests []string
 
-	res [3]*variantResult
+	res   [3]*variantResult
+	sinks [3]*sink // what each variant's check found, merged in unit order
 
 	parseFailed bool
 	stubbed     bool
@@ -321,7 +502,7 @@ func (l *loader) discover(files []string) {
 			return m
 		}
 		var m *module
-		if data, err := os.ReadFile(filepath.Join(dir, "go.mod")); err == nil { //nolint:gosec // the repository's own go.mod
+		if data, err := security.ReadRegularFile(filepath.Join(dir, "go.mod"), security.MaxManifestBytes); err == nil {
 			mf := parseGoMod(data)
 			m = &module{dir: dir, file: mf, byPath: map[string]*unit{}, notfound: map[string]bool{}}
 			m.goVersion = l.langVersion(mf.GoVersion)
@@ -339,6 +520,7 @@ func (l *loader) discover(files []string) {
 		return m
 	}
 
+	l.prescan(rels)
 	for _, rel := range rels {
 		dir := filepath.Join(l.root, filepath.FromSlash(rel))
 		m := findMod(dir)
@@ -362,6 +544,24 @@ func (l *loader) discover(files []string) {
 		}
 		if _, dup := l.allPath[u.importPath]; !dup {
 			l.allPath[u.importPath] = u
+		}
+	}
+	// Every module the go.work uses is part of the build, whether or not a
+	// listed file is in it: with files set only their directories were seen,
+	// and lazyUnit finds an imported repository package only in l.mods, so an
+	// import of a sibling workspace module would otherwise be stubbed. Only a
+	// directory with a go.mod: findMod would walk up from anything else, and
+	// a `use` may point outside the root.
+	if l.work != nil {
+		uses := make([]string, 0, len(l.work.dirs))
+		for d := range l.work.dirs {
+			uses = append(uses, d)
+		}
+		sort.Strings(uses)
+		for _, d := range uses {
+			if fi, err := os.Stat(filepath.Join(d, "go.mod")); err == nil && !fi.IsDir() {
+				findMod(d)
+			}
 		}
 	}
 	sort.Slice(l.units, func(i, j int) bool {
@@ -418,8 +618,7 @@ func (l *loader) scanDir(u *unit) bool {
 		if e.IsDir() || !strings.HasSuffix(n, ".go") {
 			continue
 		}
-		ok, err := l.host.MatchFile(u.dir, n)
-		if err != nil || !ok {
+		if !regularFile(u.dir, e) {
 			u.rejected++
 			continue
 		}
@@ -428,10 +627,15 @@ func (l *loader) scanDir(u *unit) bool {
 		if u.rel == "." {
 			rel = n
 		}
-		l.repoFile[abs] = rel
-		if l.only == nil || l.only[rel] {
-			l.report[rel] = true
+		ok, err := l.matchFile(u.dir, n)
+		if err != nil || !ok {
+			u.rejected++
+			if err == nil && (l.only == nil || l.only[rel]) {
+				l.noteUnchecked(rel)
+			}
+			continue
 		}
+		l.addRepoFile(abs, rel)
 		name, cgo := l.packageName(abs)
 		if name == "" {
 			continue
@@ -460,18 +664,18 @@ func (l *loader) scanDir(u *unit) bool {
 	return best != ""
 }
 
+// noteUnchecked records a repository file the build constraints of this
+// configuration left out.
+func (l *loader) noteUnchecked(rel string) {
+	l.uncheckedMu.Lock()
+	l.unchecked = append(l.unchecked, rel)
+	l.uncheckedMu.Unlock()
+}
+
 // packageName reads only the package clause and the imports of a file.
 func (l *loader) packageName(file string) (name string, cgo bool) {
-	f, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.ImportsOnly)
-	if f == nil || (err != nil && f.Name == nil) {
-		return "", false
-	}
-	for _, im := range f.Imports {
-		if im.Path != nil && im.Path.Value == `"C"` {
-			cgo = true
-		}
-	}
-	return f.Name.Name, cgo
+	h := l.fileHead(file)
+	return h.name, h.cgo
 }
 
 // langVersion turns a go.mod `go` line into a go/types language version the
@@ -497,19 +701,27 @@ func (l *loader) langVersion(v string) string {
 func (l *loader) pos(p token.Pos) token.Position { return l.fset.PositionFor(p, false) }
 
 // process runs the checks of one directory and extracts the facts.
-func (l *loader) process(u *unit) {
+func (l *loader) process(j *job, u *unit) {
 	if u.parseFailed {
 		return
 	}
 	if len(u.srcFiles) > 0 {
-		l.checkPkg(u)
+		l.checkPkg(j, u)
 	}
 	if u.parseFailed {
 		return
 	}
 	inPkg, xtest := l.splitTests(u)
 	if len(inPkg) > 0 {
-		l.checkVariant(u, varTest, nil, true)
+		l.checkVariant(j, u, varTest, nil, true)
+	}
+	if len(xtest) > 0 && u.parseFailed {
+		// The in-package tests did not parse. The go tool builds the external
+		// test against the package with those tests, so it cannot be built
+		// either; checking it against the package without them would judge a
+		// program that does not exist.
+		l.noteXTestUnjudged(&l.sinkFor(u, varXTest).unjudged, u)
+		return
 	}
 	if len(xtest) > 0 {
 		under := u.res[varTest]
@@ -518,7 +730,10 @@ func (l *loader) process(u *unit) {
 		}
 		if under != nil && under.pkg != nil {
 			ov := &override{path: u.importPath, pkg: under.pkg, rebuilt: map[string]*types.Package{}}
-			l.checkVariant(u, varXTest, ov, true)
+			l.checkVariant(j, u, varXTest, ov, true)
+		} else if len(u.srcFiles) == 0 && len(inPkg) == 0 {
+			// No package under test: nothing to override, check it as it stands.
+			l.checkVariant(j, u, varXTest, nil, true)
 		}
 	}
 }
@@ -526,35 +741,38 @@ func (l *loader) process(u *unit) {
 // splitTests separates a unit's test files into the in-package ones and the
 // external `_test` package's, by package clause.
 func (l *loader) splitTests(u *unit) (inPkg, xtest []string) {
-	if u.splitDone {
-		return u.inPkgTests, u.xtestTests
-	}
-	defer func() { u.splitDone, u.inPkgTests, u.xtestTests = true, inPkg, xtest }()
-	for _, f := range u.tstFiles {
-		name, _ := l.packageName(f)
-		switch name {
-		case u.pkgName:
-			inPkg = append(inPkg, f)
-		case u.pkgName + "_test":
-			xtest = append(xtest, f)
+	// Once: a dependant re-checked against an external test asks for its
+	// files from whichever worker does that.
+	u.split.Do(func() {
+		for _, f := range u.tstFiles {
+			name, _ := l.packageName(f)
+			switch name {
+			case u.pkgName:
+				u.inPkgTests = append(u.inPkgTests, f)
+			case u.pkgName + "_test":
+				u.xtestTests = append(u.xtestTests, f)
+			}
 		}
-	}
-	return inPkg, xtest
+	})
+	return u.inPkgTests, u.xtestTests
 }
 
 // checkPkg type-checks the non-test files of a unit once, with cycle
-// detection. It is what an importer receives.
-func (l *loader) checkPkg(u *unit) *variantResult {
-	if r := u.res[varPkg]; r != nil {
-		return r
+// detection. It is what an importer receives. A worker that needs a unit
+// another is checking waits for it (see flights.enter).
+func (l *loader) checkPkg(j *job, u *unit) *variantResult {
+	f, own := l.cc.fl.enter(j, u)
+	if f == nil {
+		return nil // an import cycle: this stack is already checking u
 	}
-	key := "unit:" + u.dir
-	if l.inprog[key] {
-		return nil
+	if !own {
+		return u.res[varPkg]
 	}
-	l.inprog[key] = true
-	defer delete(l.inprog, key)
-	return l.checkVariant(u, varPkg, nil, true)
+	defer l.cc.fl.finish(f)
+	if j.src != nil && srcOf(u.mod) != j.src {
+		l.cc.mixed.Store(true)
+	}
+	return l.checkVariant(j, u, varPkg, nil, true)
 }
 
 // checkVariant is one go/types run over one variant of a unit.
@@ -562,14 +780,16 @@ func (l *loader) checkPkg(u *unit) *variantResult {
 // override, when set, is an external test's view of the world: the package
 // under test is the test-augmented one, and anything that imports it is
 // re-checked against it, as the go tool recompiles dependants.
-func (l *loader) checkVariant(u *unit, v variant, ov *override, extract bool) *variantResult {
+func (l *loader) checkVariant(j *job, u *unit, v variant, ov *override, extract bool) *variantResult {
 	if extract && u.res[v] != nil {
 		return u.res[v]
 	}
 	files, reportFiles := l.variantFiles(u, v)
 	r := &variantResult{}
+	var sk *sink // what this check finds; merged in unit order after the run
 	if extract {
 		u.res[v] = r
+		sk = l.sinkFor(u, v)
 	}
 	if len(files) == 0 {
 		r.failed = true
@@ -580,17 +800,20 @@ func (l *loader) checkVariant(u *unit, v variant, ov *override, extract bool) *v
 		r.failed = true
 		if extract {
 			u.parseFailed = true
-			l.stats.SkippedParse++
+			sk.n.SkippedParse++
+			l.noteUnjudged(&sk.unjudged, u, v, reportFiles)
 		}
 		return r
 	}
 
+	l.prefetchImports(j, u.mod, asts)
 	flags := &importFlags{}
-	imp := &importer{l: l, mod: u.mod, flags: flags, ov: ov, self: u}
+	imp := &importer{l: l, job: j, mod: u.mod, flags: flags, ov: ov, self: u}
 	info := &types.Info{
 		Defs:       map[*ast.Ident]types.Object{},
 		Uses:       map[*ast.Ident]types.Object{},
 		Selections: map[*ast.SelectorExpr]*types.Selection{},
+		Implicits:  map[ast.Node]types.Object{},
 	}
 	hard := 0
 	conf := types.Config{
@@ -605,15 +828,15 @@ func (l *loader) checkVariant(u *unit, v variant, ov *override, extract bool) *v
 			}
 			hard++
 			if l.collect && extract && errors.As(err, &te) {
-				pos := te.Fset.Position(te.Pos)
+				// Unadjusted, as l.pos: a //line directive would move the
+				// error to the generator's file, often outside the root.
+				pos := te.Fset.PositionFor(te.Pos, false)
 				if rel, rerr := filepath.Rel(l.root, pos.Filename); rerr == nil && !strings.HasPrefix(rel, "..") {
-					l.errMu.Lock()
-					l.typeErrs = append(l.typeErrs, TypeError{Path: filepath.ToSlash(rel), Line: pos.Line, Col: pos.Column, Msg: te.Msg})
-					l.errMu.Unlock()
+					sk.errs = append(sk.errs, TypeError{Path: filepath.ToSlash(rel), Line: pos.Line, Col: pos.Column, Msg: te.Msg})
 				}
 			}
-			if len(l.stats.ErrorSamples) < 8 && extract {
-				l.stats.ErrorSamples = append(l.stats.ErrorSamples, err.Error())
+			if extract && len(sk.samples) < 8 {
+				sk.samples = append(sk.samples, err.Error())
 			}
 		},
 	}
@@ -621,32 +844,43 @@ func (l *loader) checkVariant(u *unit, v variant, ov *override, extract bool) *v
 	if v == varXTest {
 		pkgPath += "_test"
 	}
-	pkg := l.safeCheck(&conf, pkgPath, asts, info, &hard)
+	pkg := l.safeCheck(&conf, pkgPath, asts, info, &hard, sk)
 	r.pkg = pkg
+	origins := l.newOrigins(pkg, asts, info, hard > 0 || flags.stubbed)
 	if extract {
 		u.errors += hard
 		if flags.stubbed {
 			u.stubbed = true
 		}
-		l.stats.FilesChecked += len(files)
+		// The files this variant reports, not every file it checked: the
+		// in-package test variant re-checks the package's own files, and
+		// counting them again printed more files than the repository holds.
+		sk.n.FilesChecked += len(reportFiles)
 	}
 	if extract && pkg != nil {
-		x := &extractor{l: l, info: info, pkg: pkg}
+		x := &extractor{l: l, s: sk, info: info, pkg: pkg, origins: origins}
 		x.run(asts, reportFiles)
-		l.collectImplCandidates(u, v, pkg)
+		// An external test sees the package under test as ov.pkg; its types
+		// implement that package object's interfaces, not the plain one's.
+		world := pkg
+		if ov != nil {
+			world = ov.pkg
+		}
+		// Collected when the sinks are merged, in unit order (mergeSinks).
+		sk.implPkg, sk.implWorld = pkg, world
 	}
 	return r
 }
 
 // safeCheck runs the checker and turns a panic inside it into an error count:
 // a repository must not be able to take the whole resolve down.
-func (l *loader) safeCheck(conf *types.Config, path string, files []*ast.File, info *types.Info, hard *int) (pkg *types.Package) {
+// The sample goes to sk, or, with none (a dependency, a re-check against an
+// external test), to the run's own list.
+func (l *loader) safeCheck(conf *types.Config, path string, files []*ast.File, info *types.Info, hard *int, sk *sink) (pkg *types.Package) {
 	defer func() {
 		if r := recover(); r != nil {
 			*hard++
-			if len(l.stats.ErrorSamples) < 8 {
-				l.stats.ErrorSamples = append(l.stats.ErrorSamples, fmt.Sprintf("go/types panicked on %s: %v", path, r))
-			}
+			l.sample(sk, fmt.Sprintf("go/types panicked on %s: %v", path, r))
 		}
 	}()
 	pkg, _ = conf.Check(path, l.fset, files, info)
@@ -701,7 +935,7 @@ func (l *loader) parseAll(files []string, strip bool, data map[string][]byte) ([
 			}
 			if !ok {
 				var err error
-				src, err = os.ReadFile(f) //nolint:gosec // a file of the repository or of the Go toolchain/module cache
+				src, err = security.ReadRegularFile(f, security.MaxSourceBytes)
 				if err != nil {
 					bad[i] = true
 					return
@@ -749,6 +983,7 @@ type importFlags struct{ stubbed bool }
 
 type importer struct {
 	l     *loader
+	job   *job // the worker whose stack this import is on
 	mod   *module
 	flags *importFlags
 	ov    *override
@@ -783,6 +1018,9 @@ func (i *importer) ImportFrom(p, _ string, _ types.ImportMode) (*types.Package, 
 }
 
 func (i *importer) repoUnit(p string) *unit {
+	// Held across lazyUnit: it adds to a module's byPath and records files.
+	i.l.cc.unitMu.Lock()
+	defer i.l.cc.unitMu.Unlock()
 	if i.mod != nil {
 		if u := i.mod.byPath[p]; u != nil {
 			return u
@@ -791,7 +1029,11 @@ func (i *importer) repoUnit(p string) *unit {
 	if u := i.l.allPath[p]; u != nil {
 		return u
 	}
-	return i.l.lazyUnit(i.mod, p)
+	u := i.l.lazyUnit(i.mod, p)
+	if u != nil {
+		i.l.cc.lazy = append(i.l.cc.lazy, u)
+	}
+	return u
 }
 
 // lazyUnit makes a unit for a package of a repository module that the index
@@ -841,19 +1083,21 @@ func (i *importer) importRepo(u *unit, p string) *types.Package {
 		if pkg, ok := i.ov.rebuilt[p]; ok {
 			return pkg
 		}
-		if r := l.checkPkg(u); r != nil && r.pkg != nil && dependsOn(r.pkg, i.ov.path, map[*types.Package]bool{}) {
+		if r := l.checkPkg(i.job, u); r != nil && r.pkg != nil && dependsOn(r.pkg, i.ov.path, map[*types.Package]bool{}) {
+			// The override and its rebuilt packages belong to this worker
+			// alone, so a cycle among them is this job's stack.
 			key := "rebuild:" + p
-			if l.inprog[key] {
+			if i.job.inprog[key] {
 				return nil
 			}
-			l.inprog[key] = true
-			defer delete(l.inprog, key)
-			r2 := l.checkVariant(u, varPkg, i.ov, false)
+			i.job.inprog[key] = true
+			defer delete(i.job.inprog, key)
+			r2 := l.checkVariant(i.job, u, varPkg, i.ov, false)
 			i.ov.rebuilt[p] = r2.pkg
 			return r2.pkg
 		}
 	}
-	r := l.checkPkg(u)
+	r := l.checkPkg(i.job, u)
 	if r == nil || r.pkg == nil {
 		return nil
 	}
@@ -881,6 +1125,8 @@ func (i *importer) stub(p string) *types.Package {
 	if i.flags != nil {
 		i.flags.stubbed = true
 	}
+	l.cc.stubMu.Lock()
+	defer l.cc.stubMu.Unlock()
 	l.missing[p] = struct{}{}
 	if s, ok := l.stubs[p]; ok {
 		return s
@@ -888,7 +1134,7 @@ func (i *importer) stub(p string) *types.Package {
 	s := types.NewPackage(p, guessName(p))
 	s.MarkComplete()
 	l.stubs[p] = s
-	l.stubSet[s] = true
+	l.addStub(s)
 	return s
 }
 
@@ -920,7 +1166,7 @@ func guessName(p string) string {
 func (l *loader) locate(p string, i *importer) (dir string, std bool) {
 	if l.goroot != "" {
 		if i.std {
-			if d := filepath.Join(l.goroot, "src", "vendor", filepath.FromSlash(p)); hasGoFiles(d) {
+			if d := filepath.Join(l.goroot, "src", "vendor", filepath.FromSlash(p)); l.hasGo(d) {
 				return d, true
 			}
 		}
@@ -929,7 +1175,7 @@ func (l *loader) locate(p string, i *importer) (dir string, std bool) {
 			first = p[:k]
 		}
 		if !strings.Contains(first, ".") {
-			if d := filepath.Join(l.goroot, "src", filepath.FromSlash(p)); hasGoFiles(d) {
+			if d := filepath.Join(l.goroot, "src", filepath.FromSlash(p)); l.hasGo(d) {
 				return d, true
 			}
 		}
@@ -938,7 +1184,7 @@ func (l *loader) locate(p string, i *importer) (dir string, std bool) {
 		return "", false
 	}
 	if i.mod.vendor != "" {
-		if d := filepath.Join(i.mod.vendor, filepath.FromSlash(p)); hasGoFiles(d) {
+		if d := filepath.Join(i.mod.vendor, filepath.FromSlash(p)); l.hasGo(d) {
 			return d, false
 		}
 	}
@@ -964,7 +1210,11 @@ func (l *loader) moduleDir(m *module, p string) string {
 				if strings.HasPrefix(r.New, "./") || strings.HasPrefix(r.New, "../") || filepath.IsAbs(r.New) {
 					local = r.New
 					if !filepath.IsAbs(local) {
-						local = filepath.Join(m.dir, local)
+						from := m.dir
+						if r.Dir != "" {
+							from = r.Dir
+						}
+						local = filepath.Join(from, local)
 					}
 				} else {
 					modPath, modVer = r.New, r.NewVersion
@@ -980,7 +1230,7 @@ func (l *loader) moduleDir(m *module, p string) string {
 			}
 			if base != "" {
 				d := filepath.Join(base, filepath.FromSlash(suffix))
-				if hasGoFiles(d) {
+				if l.hasGo(d) {
 					return d
 				}
 			}
@@ -992,6 +1242,22 @@ func (l *loader) moduleDir(m *module, p string) string {
 		cand = cand[:k]
 	}
 	return ""
+}
+
+// regularFile reports whether a directory entry is a regular file, following
+// a symlink. A FIFO, socket or device named *.go is not source, and opening a
+// FIFO blocks in open(2) until a writer appears: neither the context nor the
+// run's Timeout can interrupt that, so such entries are never opened.
+func regularFile(dir string, e os.DirEntry) bool {
+	t := e.Type()
+	if t.IsRegular() {
+		return true
+	}
+	if t&os.ModeSymlink == 0 {
+		return false
+	}
+	fi, err := os.Stat(filepath.Join(dir, e.Name()))
+	return err == nil && fi.Mode().IsRegular()
 }
 
 func hasGoFiles(dir string) bool {
@@ -1008,27 +1274,47 @@ func hasGoFiles(dir string) bool {
 }
 
 // loadExt type-checks a dependency or standard-library package from source,
-// declarations only. Results are shared by directory.
+// declarations only. Results are shared by directory: one worker loads a
+// directory, any other that needs it meanwhile waits for it.
 func (l *loader) loadExt(dir, p string, std bool, from *importer) *types.Package {
-	if e, ok := l.ext[dir]; ok {
-		if e.err != nil {
+	f, own := l.cc.fl.enter(from.job, dir)
+	if f == nil {
+		return nil // a cycle: this stack is already loading dir
+	}
+	if !own {
+		if f.ext == nil || f.ext.err != nil {
 			return nil
 		}
-		return e.pkg
+		return f.ext.pkg
 	}
-	if l.inprog[dir] {
+	var e *extEntry
+	defer func() {
+		if e == nil || l.ctx.Err() != nil {
+			l.cc.fl.abandon(dir, f) // not remembered: a later import tries again
+			return
+		}
+		f.ext = e
+		l.cc.fl.finish(f)
+	}()
+	e = l.loadExtOwned(from.job, dir, p, std, from)
+	if e == nil || e.err != nil {
 		return nil
 	}
+	return e.pkg
+}
+
+// loadExtOwned is loadExt for the worker that owns dir's load. nil means the
+// memory ceiling refused it.
+func (l *loader) loadExtOwned(j *job, dir, p string, std bool, from *importer) *extEntry {
 	if l.memoryExceeded() {
 		return nil
 	}
-	l.inprog[dir] = true
-	defer delete(l.inprog, dir)
+	l.depEnter(j)
+	defer l.depExit(j)
 
 	ents, err := os.ReadDir(dir)
 	if err != nil {
-		l.ext[dir] = &extEntry{err: err}
-		return nil
+		return &extEntry{err: err}
 	}
 	// Every candidate file is read ONCE: the build-constraint check and the
 	// parse both work from these bytes. A closure of hundreds of packages is
@@ -1037,7 +1323,7 @@ func (l *loader) loadExt(dir, p string, std bool, from *importer) *types.Package
 	var cands []string
 	for _, e := range ents {
 		n := e.Name()
-		if e.IsDir() || !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") {
+		if e.IsDir() || !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") || !regularFile(dir, e) {
 			continue
 		}
 		cands = append(cands, n)
@@ -1057,13 +1343,46 @@ func (l *loader) loadExt(dir, p string, std bool, from *importer) *types.Package
 		}
 		files = append(files, filepath.Join(dir, n))
 	}
-	asts, _ := l.parseAll(files, true, data)
+	// With a cache, the direct imports are loaded first, through the normal
+	// importer, so the key can name them and a hit can be read against them.
+	var deps map[string]*types.Package
+	var key string
+	if l.cache.on() {
+		deps = map[string]*types.Package{}
+		var depsMu sync.Mutex
+		l.prefetch(j, directImports(files, data), func(kid *job, q string) {
+			di := &importer{l: l, job: kid, mod: from.mod, flags: nil, std: std}
+			if pkg, err := di.ImportFrom(q, "", 0); err == nil && pkg != nil {
+				depsMu.Lock()
+				deps[q] = pkg
+				depsMu.Unlock()
+			}
+		})
+		key = l.cache.key(p, std, files, data, deps)
+		if key != "" && l.session != nil {
+			if pkg := l.session.get(l.sessionGen, key, p, deps); pkg != nil {
+				l.count(func(s *Stats) { s.Dependencies++; s.SessionHits++ })
+				l.cache.setKey(pkg, key)
+				return &extEntry{pkg: pkg}
+			}
+		}
+		if key != "" {
+			if pkg := l.cache.read(key, p, deps); pkg != nil {
+				l.count(func(s *Stats) { s.Dependencies++; s.CacheHits++ })
+				l.cache.setKey(pkg, key)
+				if l.session != nil {
+					l.session.put(l.sessionGen, key, pkg)
+				}
+				return &extEntry{pkg: pkg}
+			}
+		}
+	}
+	asts, parsed := l.parseAll(files, true, data)
 	asts = majorityPackage(asts)
 	if len(asts) == 0 {
-		l.ext[dir] = &extEntry{err: fmt.Errorf("no Go files")}
-		return nil
+		return &extEntry{err: fmt.Errorf("no Go files")}
 	}
-	imp := &importer{l: l, mod: from.mod, flags: nil, std: std}
+	imp := &importer{l: l, job: j, mod: from.mod, flags: nil, std: std}
 	errs := 0
 	conf := types.Config{
 		Importer:         imp,
@@ -1072,14 +1391,21 @@ func (l *loader) loadExt(dir, p string, std bool, from *importer) *types.Package
 		Sizes:            l.sizes,
 		Error:            func(error) { errs++ },
 	}
-	pkg := l.safeCheck(&conf, p, asts, &types.Info{}, &errs)
-	l.extCount++
-	l.stats.Dependencies++
-	if errs > 0 {
-		l.stats.DependencyErrors++
+	pkg := l.safeCheck(&conf, p, asts, &types.Info{}, &errs, nil)
+	l.count(func(s *Stats) {
+		s.Dependencies++
+		if errs > 0 {
+			s.DependencyErrors++
+		}
+	})
+	if l.cache.on() && key != "" && pkg != nil && parsed && errs == 0 && l.ctx.Err() == nil && !l.memoryStopped() && pkg.Complete() && cleanImports(l, pkg, deps) {
+		l.cache.setKey(pkg, key)
+		l.cache.write(key, pkg)
+		if l.session != nil {
+			l.session.put(l.sessionGen, key, pkg)
+		}
 	}
-	l.ext[dir] = &extEntry{pkg: pkg}
-	return pkg
+	return &extEntry{pkg: pkg}
 }
 
 // readAll reads the named files of a directory in parallel, keyed by the path
@@ -1136,6 +1462,8 @@ func majorityPackage(fs []*ast.File) []*ast.File {
 // still over the limit stops further loading (the rest become stubs, and the
 // result says so).
 func (l *loader) memoryExceeded() bool {
+	l.cc.memMu.Lock()
+	defer l.cc.memMu.Unlock()
 	if l.memStopped {
 		return true
 	}
@@ -1165,4 +1493,91 @@ func (l *loader) memoryExceeded() bool {
 		return true
 	}
 	return false
+}
+
+// noteUnjudged records that variant v of u did not parse. Its report files
+// carry no facts; and when it is the package's own variant, every call into
+// the package is one the run could not prove either.
+func (l *loader) noteUnjudged(dst *Unjudged, u *unit, v variant, report map[string]bool) {
+	for abs := range report {
+		if rel, ok := l.relOf(abs); ok {
+			dst.Files = append(dst.Files, rel)
+		}
+	}
+	if v != varPkg {
+		return
+	}
+	for _, abs := range u.srcFiles {
+		if rel, ok := l.relOf(abs); ok {
+			dst.Targets = append(dst.Targets, rel)
+		}
+	}
+}
+
+// Unparsed finds, without type-checking anything, what a Check of the same
+// options could not judge because a package did not parse: the same discovery,
+// the same build constraints and the same parse as Check's, so the two agree
+// on which packages are skipped. It is what a full index asks before it has
+// run a type check, to carry the last build's proof for those packages.
+func Unparsed(ctx context.Context, opts Options) (Unjudged, error) {
+	if opts.Root == "" {
+		return Unjudged{}, fmt.Errorf("gotypes: no repository root")
+	}
+	root, err := filepath.Abs(opts.Root)
+	if err != nil {
+		return Unjudged{}, fmt.Errorf("gotypes: %w", err)
+	}
+	env := opts.Env
+	if env == nil {
+		env = os.Getenv
+	}
+	l := newLoader(ctx, opts, root, env, 0)
+	l.work = loadWorkspace(root)
+	l.discover(opts.Files)
+	for _, u := range l.units {
+		if err := ctx.Err(); err != nil {
+			return Unjudged{}, fmt.Errorf("gotypes: %w", err) // a partial answer would carry too little
+		}
+		l.probe(u)
+	}
+	return l.unjudged.sorted(), nil
+}
+
+// probe parses the variants of u that process would check, and records the
+// ones that do not parse.
+func (l *loader) probe(u *unit) {
+	try := func(v variant) bool {
+		files, report := l.variantFiles(u, v)
+		if len(files) == 0 {
+			return true
+		}
+		if _, ok := l.parseAll(files, false, nil); ok {
+			return true
+		}
+		l.noteUnjudged(&l.unjudged, u, v, report)
+		return false
+	}
+	if len(u.srcFiles) > 0 && !try(varPkg) {
+		return
+	}
+	inPkg, xtest := l.splitTests(u)
+	testOK := true
+	if len(inPkg) > 0 {
+		testOK = try(varTest)
+	}
+	if len(xtest) > 0 {
+		if testOK {
+			try(varXTest)
+		} else {
+			l.noteXTestUnjudged(&l.unjudged, u) // as process does
+		}
+	}
+}
+
+// noteXTestUnjudged records u's external test files as unjudged, for a unit
+// whose in-package tests did not parse.
+func (l *loader) noteXTestUnjudged(dst *Unjudged, u *unit) {
+	if _, report := l.variantFiles(u, varXTest); len(report) > 0 {
+		l.noteUnjudged(dst, u, varXTest, report)
+	}
 }

@@ -32,21 +32,23 @@ Includes an ASCII directory tree, token counts, and automated secret redaction.
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 
-			s, err := openQuery(ctx, g)
-			if err != nil {
-				return err
-			}
-			defer s.close()
-
 			var fmtChoice export.PackFormat
 			switch strings.ToLower(strings.TrimSpace(formatStr)) {
 			case "md", "markdown":
 				fmtChoice = export.PackFormatMarkdown
 			case "json":
 				fmtChoice = export.PackFormatJSON
-			default:
+			case "xml":
 				fmtChoice = export.PackFormatXML
+			default:
+				return exitUsage(fmt.Errorf("pack: --format %q: want xml, markdown or json", formatStr))
 			}
+
+			s, err := openQuery(ctx, g)
+			if err != nil {
+				return err
+			}
+			defer s.close()
 
 			if maxFileKB <= 0 {
 				maxFileKB = 500
@@ -79,10 +81,10 @@ Includes an ASCII directory tree, token counts, and automated secret redaction.
 				if err != nil {
 					return fmt.Errorf("pack: stream to %s: %w", outPath, err)
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "Packed %d files (~%d tokens) to %s\n",
+				fmt.Fprintf(cmd.OutOrStdout(), donePrefix(cmd.OutOrStdout())+"Packed %d files (~%d tokens) to %s\n",
 					res.FileCount, res.EstimatedTokens, outPath)
 				if res.RedactedCount > 0 {
-					fmt.Fprintf(cmd.OutOrStdout(), "Note: redacted %d credential(s) from pack\n", res.RedactedCount)
+					noteLine(cmd.OutOrStdout(), "Note: ", fmt.Sprintf("redacted %d credential(s) from pack", res.RedactedCount))
 				}
 				return nil
 			}
@@ -97,7 +99,7 @@ Includes an ASCII directory tree, token counts, and automated secret redaction.
 
 	cmd.Flags().StringVar(&formatStr, "format", "xml", "pack format: xml, markdown, or json")
 	cmd.Flags().BoolVar(&includeTree, "tree", true, "include directory structure tree")
-	cmd.Flags().StringVar(&outPath, "out", "", "write bundle to file instead of stdout")
+	cmd.Flags().StringVarP(&outPath, "out", "o", "", "write bundle to file instead of stdout")
 	cmd.Flags().StringVar(&prefix, "prefix", "", "filter to files under a specific path prefix")
 	cmd.Flags().BoolVar(&noRedact, "no-redact", false, "disable automated secret/credential redaction")
 	cmd.Flags().Int64Var(&maxFileKB, "max-file-kb", 500, "maximum size per file in KB")

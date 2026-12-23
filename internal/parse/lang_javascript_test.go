@@ -150,3 +150,81 @@ func TestStemName(t *testing.T) {
 		}
 	}
 }
+
+// TestScriptDestructuredAliases pins which names a top-level destructuring
+// defines: one read from an object the repository does not define, that the
+// file calls or exports. It is flagged an alias.
+func TestScriptDestructuredAliases(t *testing.T) {
+	src := `import { helpers } from './helpers'
+const local = { run() {} }
+const { assign, keys: listKeys, freeze } = Object
+export const { parse } = JSON
+const { now } = globalThis.performance
+const { join } = require('path')
+const { run } = local
+const { fmt } = helpers
+const { other } = Reflect
+function f(assign) { assign(1) }
+function g() { assign({}, {}); listKeys({}); now(); join('a'); run(); fmt() }
+`
+	for _, language := range []string{"javascript", "typescript", "tsx"} {
+		res := parseScript(t, language, "src/a.ts", src)
+		got := map[string]bool{}
+		for _, s := range res.Symbols {
+			if s.Kind == "constant" || s.Kind == "variable" {
+				got[s.Name] = s.Alias
+			}
+		}
+		for _, name := range []string{"assign", "listKeys", "parse", "now"} {
+			if alias, ok := got[name]; !ok || !alias {
+				t.Errorf("%s: %s is a destructured alias (defined %v, alias %v)", language, name, ok, alias)
+			}
+		}
+		// freeze and other are never called or exported; join comes from a
+		// require; run from an object the file defines; fmt from an import.
+		for _, name := range []string{"freeze", "other", "join", "run", "fmt", "keys"} {
+			if _, ok := got[name]; ok {
+				t.Errorf("%s: %s is no definition", language, name)
+			}
+		}
+	}
+}
+
+// TestScriptModuleSingletons pins the shared instance a module hands to other
+// files: `const db = knex(cfg); module.exports = db` and `const prisma =
+// global.prisma || new PrismaClient(); export default prisma` each define the
+// name, so a lookup of it reaches the module and not a manifest key. A
+// constant re-exporting what it required, a literal or object literal, and
+// one no export names, define nothing.
+func TestScriptModuleSingletons(t *testing.T) {
+	cases := []struct {
+		language, file, src string
+		want, absent        []string
+	}{
+		{"javascript", "src/lib/db.js", "const knex = require(\"knex\")\nconst knexfile = require(\"../../knexfile\")\nconst db = knex(knexfile)\nconst unused = make()\n\nmodule.exports = db\n",
+			[]string{"db"}, []string{"knex", "knexfile", "unused"}},
+		{"typescript", "src/prisma/prisma-client.ts", "import { PrismaClient } from '@prisma/client';\nconst prisma = global.prisma || new PrismaClient();\nconst other = new PrismaClient();\nexport default prisma;\n",
+			[]string{"prisma"}, []string{"other", "PrismaClient"}},
+		{"javascript", "src/pool.js", "const pg = require('pg')\nconst pool = new pg.Pool()\nconst cache = new Map()\nconst again = require('./x')\nconst table = { a: 1 }\nconst limit = 5\nmodule.exports = { pool, cache: cache, again, table, limit }\nexports.extra = pool\n",
+			[]string{"pool", "cache"}, []string{"pg", "again", "table", "limit"}},
+		{"javascript", "src/svc.js", "const svc = createService()\nmodule.exports.svc = svc\n",
+			[]string{"svc"}, nil},
+	}
+	for _, c := range cases {
+		res := parseScript(t, c.language, c.file, c.src)
+		got := map[string]string{}
+		for _, s := range res.Symbols {
+			got[s.Name] = string(s.Kind)
+		}
+		for _, name := range c.want {
+			if got[name] != "constant" {
+				t.Errorf("%s: %s is a module singleton and defines a constant, got %q (all: %v)", c.file, name, got[name], got)
+			}
+		}
+		for _, name := range c.absent {
+			if k, ok := got[name]; ok {
+				t.Errorf("%s: %s is no definition, got %q", c.file, name, k)
+			}
+		}
+	}
+}

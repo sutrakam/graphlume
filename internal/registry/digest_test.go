@@ -235,7 +235,7 @@ func TestDigestTreatsNullAndEmptyAlike(t *testing.T) {
 	writeContent(t, r, run.ID, files, edges)
 	for _, stmt := range []string{
 		`UPDATE symbols SET signature = '', doc = '' WHERE index_run_id = ?`,
-		`UPDATE edges   SET detail = ''             WHERE index_run_id = ?`,
+		`UPDATE edges_v   SET detail = ''             WHERE index_run_id = ?`,
 		`UPDATE files   SET parse_error = ''        WHERE index_run_id = ?`,
 	} {
 		if _, err := db.ExecContext(ctx, stmt, run.ID); err != nil {

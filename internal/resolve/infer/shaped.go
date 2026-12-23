@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/parse"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
@@ -71,6 +72,24 @@ const (
 type decision struct {
 	verdict verdict
 	best    candidate
+
+	// typeConf is how sure the binding is of the TYPE that declares the callee,
+	// where that is surer than the binding itself: a call to one of several
+	// overloads that the call does not choose between is low, and the type all
+	// of them are declared on is still what the rule found. Empty where the
+	// two are the same. A call on the value that call returns reads it
+	// (returned.go): when every overload returns one type, which overload was
+	// taken does not change the receiver's type.
+	typeConf model.Confidence
+}
+
+// ownerConfidence is how sure a bound decision is of the type its callee is
+// declared on.
+func (d decision) ownerConfidence() model.Confidence {
+	if d.typeConf != "" {
+		return d.typeConf
+	}
+	return d.best.confidence
 }
 
 func bound(c candidate) decision { return decision{verdict: verdictBound, best: c} }
@@ -87,6 +106,8 @@ var (
 const (
 	ruleEnclosingScope    = "defined in the enclosing scope"
 	ruleSameFile          = "defined in the same file"
+	ruleDeclaredGlobal    = "a global declared in a declaration file, the only one of that name"
+	ruleNamespace         = "defined in a file that declares the namespace the call names"
 	ruleSameFileSeveral   = "several definitions in the same file"
 	ruleSameFileOtherType = "the only method of this name in the file; which object receives the call is decided at run time"
 	ruleRequiredOtherType = "a method of this name in a required file; which object receives the call is decided at run time"
@@ -139,6 +160,11 @@ type call struct {
 	produced   producedBy
 	typesNamed func(name string) []registry.SymbolIndexEntry
 
+	// producedOwner is, for a call in produced bound to one of several
+	// overloads by choice, how sure that binding is of the type the overloads
+	// are declared on (decision.typeConf). nil where produced is.
+	producedOwner map[[2]int]model.Confidence
+
 	// facts are the file's own directives and blocks, built once per file
 	// (filefacts.go); nil outside ResolveFile, where factsOf builds them.
 	facts *fileFacts
@@ -149,6 +175,10 @@ type call struct {
 	// then says what the variable is and the variable's name does not outrank it.
 	// See rustReturnWins.
 	producerStatesType bool
+
+	// aliasHops counts the Kotlin type aliases bindMember has followed to the
+	// type they stand for (kotlinext.go), which bounds a cycle of them.
+	aliasHops int
 }
 
 // isConstructorDelegation reports whether the call is `this(...)` written in a
@@ -240,6 +270,13 @@ func (c call) capVariants(d decision) decision {
 			several = several || n > 1
 		}
 	}
+	// In C the calling file's own definition, written once and under no `#if`,
+	// is in the translation unit in every build, and a call there reaches it
+	// whatever another file defines under a conditional of its own.
+	if c.spec.Name == "c" && c.fr.Path != "" && d.best.entry.FilePath == c.fr.Path && !d.best.entry.Conditional &&
+		perFile[[2]string{d.best.entry.FilePath, d.best.entry.FQN}] == 1 && onlyDefinitionInFile(c.cands, d.best.entry) {
+		return d
+	}
 	// Several imported files each define the name: `cbm_fopen` in a header's
 	// implementation for each platform. The first by path is an arbitrary one.
 	// pickImported says medium and C and C++ measured 6.2% right at that tier.
@@ -249,6 +286,18 @@ func (c call) capVariants(d decision) decision {
 		d.best.reason += "; one of several definitions the preprocessor chooses between"
 	}
 	return d
+}
+
+// onlyDefinitionInFile reports whether best is the one callable of its name
+// that its file defines, whatever its qualified name.
+func onlyDefinitionInFile(cands []registry.SymbolIndexEntry, best registry.SymbolIndexEntry) bool {
+	n := 0
+	for _, s := range cands {
+		if s.Name == best.Name && s.FilePath == best.FilePath && isCallableKind(s.Kind) {
+			n++
+		}
+	}
+	return n == 1
 }
 
 // resolveShaped is resolveCall before the preprocessor's caveat.
@@ -286,9 +335,16 @@ func (r *Resolver) resolveShaped(c call, stats *Stats) decision {
 		return r.callGDScript(c, stats)
 	}
 	if fileModuleLanguages[c.spec.Name] {
-		// Nim and D reach a name through the module (a file) that declares it: see
-		// filemodules.go. Their constructions, which are asked before the rest, are too.
+		// D reaches a name through the module (a file) that declares it: see
+		// filemodules.go. Its constructions, which are asked before the rest, are too.
 		return r.callFileModule(c, stats)
+	}
+	if d, ok := r.phpSelfConstruction(c, stats); ok {
+		return d
+	}
+	if isPHPQualified(c, c.ref.Receiver) && (c.ref.ReceiverKind == model.ReceiverScope || c.ref.ReceiverKind == model.ReceiverType) {
+		// `new Http\Request()`, `Http\Utils::modify()`: phpqualified.go.
+		return r.callPHPQualified(c, stats)
 	}
 	if isConstruction(c.ref.Kind) {
 		return r.callNew(c, stats)
@@ -298,7 +354,7 @@ func (r *Resolver) resolveShaped(c call, stats *Stats) decision {
 		// still cannot denote one.
 		kept := c.cands[:0:0]
 		for _, s := range c.cands {
-			if !isConstructibleKind(s.Kind) {
+			if !isConstructible(s) {
 				kept = append(kept, s)
 			}
 		}
@@ -364,9 +420,25 @@ func (r *Resolver) resolveShaped(c call, stats *Stats) decision {
 		if d, ok := r.callReturned(c, stats); ok {
 			return d
 		}
+		if d, ok := c.memberOfProducerFile(); ok {
+			stats.ProducerMember++
+			return d
+		}
+		if c.producedByBuiltin() {
+			return externalCall
+		}
 		c.producerStatesType = rustReturnWins(c)
 		return r.memberByName(c, model.ConfidenceHigh, stats)
 	default:
+		// A call on the value of another call (`newReq().set(1)`): typed by what
+		// that call declares it returns, as a variable assigned from it is
+		// (internal/parse/chain.go). The receiver stays an expression with no
+		// name to every rule below, which is what it is when no link binds.
+		if c.ref.ReceiverKind == model.ReceiverExpr && c.ref.ValueLine != 0 {
+			if d, ok := r.callReturned(c, stats); ok {
+				return d
+			}
+		}
 		// An expression with no name, or a shape nothing recorded.
 		return r.memberByName(c, model.ConfidenceLow, stats)
 	}
@@ -386,6 +458,10 @@ type typeRef struct {
 	// false when all that is known is that one type in the repository has the
 	// name.
 	strong bool
+
+	// module is true when the definition identified is a package (a module
+	// or namespace), not a class, interface or alias.
+	module bool
 }
 
 // enclosingType is the type the call is written in.
@@ -408,14 +484,34 @@ func (c call) enclosingType() (typeRef, bool) {
 // identified or not — a caller needs it to tell "defined nowhere here" from
 // "defined several times, and nothing chooses".
 func (r *Resolver) typeNamed(c call, name string) (t typeRef, found, known bool) {
+	return r.typeNamedOf(c, name, false)
+}
+
+// typeNamedOf is typeNamed; with noModules a package of the name is not a
+// candidate, so a module neither identifies the name nor makes it ambiguous.
+func (r *Resolver) typeNamedOf(c call, name string, noModules bool) (t typeRef, found, known bool) {
 	var types []registry.SymbolIndexEntry
 	for _, s := range c.symbols[name] {
-		if isTypeKind(s.Kind) && c.spec.canBind(s, model.EdgeReferences) {
+		if noModules && s.Kind == string(model.KindPackage) {
+			continue
+		}
+		if isTypeKind(s.Kind) && c.spec.canBind(s, model.EdgeReferences) && (c.spec.Name != "kotlin" || !kotlinSetUnreachable(c.fr.Path, s)) {
 			types = append(types, s)
 		}
 	}
 	if len(types) == 0 {
 		return typeRef{}, false, false
+	}
+	if c.spec.Name == "kotlin" {
+		types = kotlinExpectActual(c.fr.Path, types)
+	}
+	if c.spec.Name == "c_sharp" {
+		types = c.nestedVisible(types)
+	}
+	if c.spec.Name == "objc" {
+		// Foo.h's @interface and Foo.m's @implementation are one class, in
+		// whatever directories the two files sit.
+		types = objcOneClass(types)
 	}
 	pick := func(group []registry.SymbolIndexEntry, strong bool) (typeRef, bool) {
 		if len(group) == 0 {
@@ -428,7 +524,8 @@ func (r *Resolver) typeNamed(c call, name string) (t typeRef, found, known bool)
 			}
 		}
 		qual, _ := strings.CutPrefix(first.FQN, first.FilePath+":")
-		return typeRef{name: name, fileID: first.FileID, filePath: first.FilePath, qual: qual, strong: strong}, true
+		return typeRef{name: name, fileID: first.FileID, filePath: first.FilePath, qual: qual, strong: strong,
+			module: first.Kind == string(model.KindPackage)}, true
 	}
 
 	var local, sameDir []registry.SymbolIndexEntry
@@ -442,6 +539,12 @@ func (r *Resolver) typeNamed(c call, name string) (t typeRef, found, known bool)
 		}
 	}
 	if t, ok := pick(innermost(local), true); ok {
+		return t, true, true
+	}
+	// Rust: a type is in scope through the `use` that names its path, and a
+	// type of the same name elsewhere in the crate (or in a demo beside it)
+	// is not.
+	if t, ok := pick(r.rustUsedTypes(c, name, types)); ok {
 		return t, true, true
 	}
 	// A class the file imports by name is the one it means, before any class
@@ -588,6 +691,20 @@ func (r *Resolver) importedBare(c call, reach []registry.SymbolIndexEntry) (deci
 		if _, nested := c.nestedType(qual); nested {
 			return decision{}, false
 		}
+		// A function declared in an enclosing type is a member in scope,
+		// nearer than the import: `private fun AsyncTimeout(value: Long)`
+		// in a test that imports the class AsyncTimeout. A call with no
+		// arguments, where the member declares parameters, is left to the
+		// import: `AsyncTimeout()` inside that member constructs. So is any
+		// call whose count the member's parameters cannot take, defaults
+		// included: `fun AsyncTimeout(value: Long, setTimeoutAt: Boolean =
+		// true)` takes one or two.
+		for _, s := range c.cands {
+			if s.FileID == c.fr.FileID && isCallableKind(s.Kind) && ownerQual(s) == qual &&
+				(!c.ref.ArgCount.Known() || s.ParamCount.Allows(c.ref.ArgCount.Count())) {
+				return decision{}, false
+			}
+		}
 	}
 	for _, e := range c.imports.imports {
 		if importsFromPackage(e, c.ref.Name) && r.layout.Known() && !r.layout.HasDirEnding(e.segments[:len(e.segments)-1]) {
@@ -595,8 +712,8 @@ func (r *Resolver) importedBare(c call, reach []registry.SymbolIndexEntry) (deci
 		}
 	}
 	if group := r.importedByName(c, c.ref.Name, reach); len(group) > 0 {
-		if first, ok := callableFirst(c.ref, group); ok {
-			return bound(candidate{first, model.ConfidenceHigh, ruleImportedByName}), true
+		if cand, ok := callableFirst(c, group, ruleImportedByName); ok {
+			return bound(cand), true
 		}
 		return ambiguousCall, true
 	}
@@ -610,6 +727,20 @@ func (r *Resolver) importedBare(c call, reach []registry.SymbolIndexEntry) (deci
 // file has no such import.
 func (r *Resolver) importedByName(c call, name string, among []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
 	for _, e := range c.imports.imports {
+		if e.alias == "" && lastRawSegment(e.raw) == name {
+			if targets := r.psr4Files(c.imports, e.raw); len(targets) > 0 {
+				var out []registry.SymbolIndexEntry
+				for _, s := range among {
+					if isModuleLevel(s) && psr4Has(targets, s.FilePath) {
+						out = append(out, s)
+					}
+				}
+				if len(out) > 0 {
+					return out
+				}
+				continue
+			}
+		}
 		if !importsFromPackage(e, name) {
 			continue
 		}
@@ -771,8 +902,27 @@ func oneDeclaration(spec LanguageSpec, ref registry.Reference, group []registry.
 // bindMember binds the call to the member of a type, if the type declares one.
 func (c call) bindMember(t typeRef, rule string) (decision, bool) {
 	group, rank := membersOf(c.spec, t, c.cands)
+	if g, at, ok := c.swiftLabelled(t, group); ok {
+		group, rank = g, at
+	}
 	if len(group) == 0 {
-		return decision{}, false
+		// Kotlin: a member of the type an alias stands for, or an extension
+		// function declared on the type (kotlinext.go).
+		// Members first, along the whole chain of aliases, as the language
+		// prefers a member to an extension; then the extension declared on
+		// the nearest type of the chain.
+		if target, ok := c.aliasTarget(t); ok && c.aliasHops < maxAliasHops {
+			through := c
+			through.aliasHops++
+			if d, ok := through.bindMember(target, rule); ok && d.verdict == verdictBound {
+				d.best.reason += ", through the alias " + t.name
+				return d, true
+			}
+		}
+		if c.aliasHops > 0 {
+			return decision{}, false
+		}
+		return c.bindExtension(t, rule)
 	}
 	// A Ruby class has `def self.start` and `def start` under one qualified
 	// name. A bare call, or a call on self, written in an instance method
@@ -787,20 +937,31 @@ func (c call) bindMember(t typeRef, rule string) (decision, bool) {
 	if !ok {
 		return ambiguousCall, true
 	}
+	o = o.notWithin(c.within, c.ref, group)
+	if c.spec.Name == "c_sharp" && c.spec.isObjectMemberName(c.ref.Name) &&
+		c.ref.ArgCount.Known() && len(narrowByArity(c.ref, group)) == 0 {
+		// `Equals(left, right)` in a type whose own Equals takes one
+		// argument: no declaration here takes the count, and System.Object's
+		// static Equals(object, object), which every type inherits, does. On
+		// a value, `name.Equals(x, StringComparison.Ordinal)` is likewise a
+		// library type's own overload, whatever type the value was taken for.
+		return externalCall, true
+	}
 	first := o.first
 	confidence := model.ConfidenceHigh
 	reason := rule + " (" + t.name + ")"
 	switch {
-	case o.overloaded():
-		// The type is right. Which of its methods of this name is a choice the
-		// argument count did not make, and the first declaration is the one
-		// called less than half the time: 49 right of 92 across Java, C# and
-		// C++.
-		confidence = model.ConfidenceLow
-		reason = overloadedReason(rule, t.name, o)
 	case !t.strong:
 		confidence = c.spec.Calls.Measured.uniqueTypeName()
 		reason = rule + ", the only type of that name (" + t.name + ")"
+		if ns, ok := c.libraryTypeInScope(t.name); ok && confidence != model.ConfidenceLow {
+			// The file imports a library namespace that exports a type of
+			// this name, and nothing shows the repository's type is in scope
+			// instead: which of the two the call means is not known.
+			confidence = model.ConfidenceMedium
+			reason = rule + ", the only type of that name in the repository, but the file imports " +
+				ns + ", which has one too (" + t.name + ")"
+		}
 	case crossKind:
 		// Only the other kind of method of that name is declared here: a
 		// class method called from an instance method, or the reverse. Ruby
@@ -816,7 +977,7 @@ func (c call) bindMember(t typeRef, rule string) (decision, bool) {
 		// `low`, as the same name defined twice in one file is.
 		confidence = model.ConfidenceLow
 		reason = rule + ", one of several definitions (" + t.name + ")"
-	case rank == 2:
+	case rank == 2 && !c.membersSplitFromType(t):
 		// Declared on a type of this name somewhere else. One such type is
 		// evidence; it is not a statement — and in a language whose types are
 		// reopened anywhere and whose class and instance methods share a
@@ -827,7 +988,71 @@ func (c call) bindMember(t typeRef, rule string) (decision, bool) {
 		}
 		reason = rule + ", declared in another directory (" + t.name + ")"
 	}
+	if confidence == model.ConfidenceHigh && c.spec.Name == "swift" && rank < 2 && c.overloadedInAnotherExtension(t, first, group) {
+		// Swift declares one type's members across extensions in any file,
+		// and overloads by argument label: `validate(with:)` in a test's
+		// extension of DataRequest and `validate(_:)` in the library's. The
+		// nearest is not shown to be the one the labels pick.
+		confidence = model.ConfidenceMedium
+		reason = rule + ", overloaded in another extension of the type (" + t.name + ")"
+	}
+	if c.spec.Name == "swift" && labelsRuleOut(c.ref, first) && confidence != model.ConfidenceLow {
+		// The type's only declaration of the name takes other labels: the callee
+		// is inherited, or an overload the index does not hold.
+		confidence = model.ConfidenceLow
+		reason = rule + ", but its argument labels are not the call's (" + t.name + ")"
+	}
+	if crate, ok := c.rustExternalType(t.name); ok && (confidence == model.ConfidenceHigh || confidence == model.ConfidenceExact) {
+		// `use indicatif::ProgressBar;` and a field of that type: the call is
+		// on the library's type, whatever this repository declares of the name.
+		confidence = model.ConfidenceMedium
+		reason = rule + ", but the file imports " + t.name + " from the crate " + crate + ", which has one too (" + t.name + ")"
+	}
+	if o.overloaded() {
+		// The type is right. Which of its methods of this name is a choice the
+		// argument count did not make, and the first declaration is the one
+		// called less than half the time: 49 right of 92 across Java, C# and
+		// C++. How sure the type is stays with the decision (typeConf).
+		d := bound(candidate{first, o.tier(), overloadedReason(rule, t.name, o)})
+		d.typeConf = confidence
+		return d, true
+	}
 	return bound(candidate{first, confidence, reason}), true
+}
+
+// membersSplitFromType reports that a C++ type's members are defined in another
+// directory than the type is declared in because that is how the language is
+// laid out: the class in include/ and its out-of-line members in src/. It is
+// the ordinary case, not a sign that the members belong to another type of the
+// same name, whenever the repository declares one type of that name.
+func (c call) membersSplitFromType(t typeRef) bool {
+	if c.spec.Name != "cpp" && c.spec.Name != "cuda" {
+		return false
+	}
+	n := 0
+	for _, s := range c.symbols[t.name] {
+		if isTypeKind(s.Kind) && s.Kind != string(model.KindPackage) {
+			n++
+		}
+	}
+	return n == 1
+}
+
+// libraryTypeInScope reports the namespace through which the file imports a
+// library type called name (LibraryTypes), or false.
+func (c call) libraryTypeInScope(name string) (string, bool) {
+	if len(c.spec.Calls.LibraryTypes) == 0 {
+		return "", false
+	}
+	for _, imp := range c.imports.imports {
+		if imp.alias != "" {
+			continue
+		}
+		if containsString(c.spec.Calls.LibraryTypes[imp.raw], name) {
+			return imp.raw, true
+		}
+	}
+	return "", false
 }
 
 // redefined reports whether the group holds two members of one kind: the same
@@ -872,7 +1097,9 @@ func (r *Resolver) inherit(c call, t typeRef, super bool, fallback decision, sta
 	// call whose name the repository does not define at all is settled now.
 	declared := false
 	for _, s := range c.cands {
-		if _, isMember := memberOwner(s); isMember && isCallableKind(s.Kind) {
+		if _, isMember := memberOwner(s); (isMember || c.spec.Calls.ExtensionCalls) && isCallableKind(s.Kind) {
+			// Where a function can extend a type (Kotlin), a free function of
+			// the name is as much a reason to ask the ancestors as a member is.
 			declared = true
 			break
 		}
@@ -882,6 +1109,7 @@ func (r *Resolver) inherit(c call, t typeRef, super bool, fallback decision, sta
 	}
 	has := fallback.verdict == verdictBound && fallback.best.confidence.AtLeast(r.opts.MinConfidence)
 	if r.deferStatic(c.spec, c.fr, c.ref, sr, fallback.best, has, stats) {
+		c.provisionalProducer(fallback, has)
 		if fallback.verdict == verdictUnresolved {
 			// If the ancestors do not answer, the call is bound to nothing —
 			// which is unresolved, not a choice nobody could make.
@@ -915,14 +1143,43 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 		if _, isMember := memberOwner(s); isMember {
 			continue
 		}
+		if s.Private && s.Language == "lua" && s.FileID != c.fr.FileID {
+			// `local function f` is a local of its own chunk: no other
+			// file calls it by its bare name (a module hands it out
+			// through a table, and that call has a receiver).
+			continue
+		}
 		reach = append(reach, s)
 		if s.FileID == c.fr.FileID && !c.spec.isObjectMember(s) {
 			local = append(local, s)
 		}
 	}
 
+	if !anyLocalScope(local) {
+		// Kotlin: in the body of an extension function its receiver is `this`
+		// (kotlinext.go). A function declared in an enclosing function is
+		// nearer still.
+		if d, ok := r.bareOnExtensionReceiver(c); ok {
+			return d
+		}
+	}
+
+	if c.spec.Name == "lua" && len(local) == 0 {
+		// `local P = test_env.P` at the top of the file, and no definition of
+		// P in it.
+		if d, ok := r.luaFieldCall(c); ok {
+			return d
+		}
+	}
 	if d, ok := r.importedBare(c, reach); ok {
-		return d
+		return r.bareExtensionByName(c, d, stats)
+	}
+	if c.rubyArgumentlessHook() {
+		// `before do ... end`: the test framework's hook, run against the
+		// example group. A `def before` of the file belongs to some class
+		// written in a block there (`Class.new(Middleware) do def before`), and
+		// the one `before` some other class declares is not it either.
+		return unresolvedCall
 	}
 
 	// The enclosing scope, innermost first, then the file.
@@ -933,6 +1190,14 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 				rule = ruleEnclosingScope
 			}
 			switch {
+			case len(near) > 1 && sameNameIsSeveralDefinitions[c.spec.Name]:
+				// One qualified name declared several times in one file is
+				// several functions here: Dart has neither overloads nor
+				// prototypes, and its local functions in closures, and the
+				// members of an extension type, are written with no
+				// container in the name. The one nearest the call is the
+				// likeliest in scope; no one of them is shown to be.
+				return bound(candidate{nearestDeclaration(c.ref.Line, near), model.ConfidenceMedium, ruleSameFileSeveral + " (the nearest)"})
 			case len(near) > 1 && c.spec.Calls.Overloads:
 				// Several declarations of one name where the language has
 				// overloads are several functions, or a prototype and its
@@ -942,11 +1207,11 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 				// is known - C++ today - a prototype cannot be told from an
 				// overload either, and the first declaration was the callee
 				// 3 times in 30 on google/benchmark (FormatKV).
-				o := chooseOverload(c.ref, near)
+				o := chooseOverload(c.ref, near).notWithin(c.within, c.ref, near)
 				if o.chosen {
 					return bound(candidate{o.first, model.ConfidenceHigh, rule})
 				}
-				return bound(candidate{o.first, model.ConfidenceLow, overloadedReason(rule, "", o)})
+				return bound(candidate{o.first, o.tier(), overloadedReason(rule, "", o)})
 			case c.spec.Calls.DynamicSelf && c.within == first.ID:
 				// A helper that shares its name with the method it wraps:
 				// `def respond_to; app { respond_to(...) } end`. Inside the
@@ -992,7 +1257,19 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 			if d, ok := c.nestedType(qual); ok {
 				return d
 			}
+			if c.spec.Calls.DynamicSelf && qual != c.class && !c.classExtends(lastQualSegment(qual)) {
+				// Ruby sends a bare name to self: a class nested in another
+				// does not reach the outer one's methods, only its constants,
+				// unless it also inherits from it (`class Declaration;
+				// class Dynamic < Declaration`).
+				continue
+			}
 			t := typeRef{name: lastQualSegment(qual), fileID: c.fr.FileID, filePath: c.fr.Path, qual: qual, strong: true}
+			if c.memberArityRulesOut(t) {
+				// Kotlin: no member of this name here takes the call's argument
+				// count, so the call is not to one of them (kotlinext.go).
+				continue
+			}
 			if d, ok := c.bindMember(t, ruleEnclosingType); ok {
 				return d
 			}
@@ -1005,8 +1282,14 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 		// Not declared on it: inherited, statically imported, or a free
 		// function. Its ancestors are asked first, and what the name alone
 		// answers is what stands if they say nothing.
+		fallback := r.bareBeyondType(c, reach, stats)
+		if capped := c.capBareExtension(fallback); capped.best.reason != fallback.best.reason {
+			// An extension found by name, on a type `this` is not shown to be:
+			// the ancestors of the innermost type are asked (kotlinext.go).
+			return r.bareExtensionByName(c, fallback, stats)
+		}
 		t, _ := c.enclosingType()
-		return r.inherit(c, t, false, r.bareBeyondType(c, reach, stats), stats)
+		return r.inherit(c, t, false, fallback, stats)
 	}
 	if d, ok := r.callBareObject(c); ok {
 		return d
@@ -1014,7 +1297,56 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 	if c.spec.Calls.DynamicSelf {
 		return r.bareBeyondType(c, reach, stats)
 	}
-	return r.bareByName(c, reach, stats)
+	return c.capBareExtension(r.bareByName(c, reach, stats))
+}
+
+// ruleLuaField is the reason a bare Lua call of a local taken from a required
+// module's table carries.
+const ruleLuaField = "the field of the required module the local is taken from"
+
+// luaFieldCall binds a bare Lua call of a local the file took from a required
+// module's table at its top (`local P = test_env.P`, recorded by the parser as
+// a member row of the module) to the module's definition of that field: a
+// function declared on the table (`function test_env.write_file`), or the one
+// local function of the name (`local function P`), which the module hands out
+// through its table (`test_env.P = P`). That assignment is not recorded, so a
+// local function is medium. A local of the calling file's own of the name
+// comes first. luarocks: 53 calls of P and V in its specs lost their edge to
+// spec/util/test_env.lua once a bare call stopped reaching another file's
+// local function; every one was correct.
+func (r *Resolver) luaFieldCall(c call) (decision, bool) {
+	f, ok := c.imports.luaFields[c.ref.Name]
+	if !ok {
+		return decision{}, false
+	}
+	m := r.moduleOf(c.spec, c.fr.Path, f.path)
+	if m.where == presenceExternal {
+		return externalCall, true
+	}
+	if m.contains == nil {
+		return decision{}, false
+	}
+	var onTable, local []registry.SymbolIndexEntry
+	for _, s := range c.symbols[f.field] {
+		if s.Language != "lua" || !isCallableKind(s.Kind) || !isModuleLevel(s) || !m.contains(s) {
+			continue
+		}
+		if _, isLocal := localScope(s); isLocal {
+			continue
+		}
+		if s.Private {
+			local = append(local, s)
+		} else {
+			onTable = append(onTable, s)
+		}
+	}
+	if len(onTable) == 1 {
+		return bound(candidate{onTable[0], model.ConfidenceHigh, ruleLuaField}), true
+	}
+	if len(onTable) == 0 && len(local) == 1 {
+		return bound(candidate{local[0], model.ConfidenceMedium, ruleLuaField + ", a local function the module's table holds"}), true
+	}
+	return decision{}, false
 }
 
 // shadowsLibraryMethod reports whether a name defined as a function in the
@@ -1057,7 +1389,7 @@ func (c call) nestedType(qual string) (decision, bool) {
 	}
 	var nested []registry.SymbolIndexEntry
 	for _, s := range c.cands {
-		if isConstructibleKind(s.Kind) && s.FileID == c.fr.FileID && ownerQual(s) == qual {
+		if isConstructible(s) && s.FileID == c.fr.FileID && ownerQual(s) == qual {
 			nested = append(nested, s)
 		}
 	}
@@ -1090,10 +1422,181 @@ func (r *Resolver) bareBeyondType(c call, reach []registry.SymbolIndexEntry, sta
 			return d
 		}
 	}
+	if c.spec.Name == "c_sharp" {
+		c.cands = c.staticallyInScope()
+	}
 	if viaName := r.memberByName(c, model.ConfidenceLow, stats); viaName.verdict == verdictBound {
 		return viaName
 	}
 	return rest
+}
+
+// rubyHooks are the hooks RSpec and Minitest::Spec register by passing a
+// block, with no argument or with a scope (`before(:each)`).
+var rubyHooks = map[string]bool{"before": true, "after": true, "around": true,
+	"prepend_before": true, "append_before": true, "prepend_after": true, "append_after": true}
+
+// rubyArgumentlessHook reports whether a bare Ruby call is a test hook written
+// with a block and no argument list: `before do ... end`, `after { ... }`. A
+// DSL of the repository that registers callbacks by the same name takes the
+// event as an argument (`before(:create) { ... }`), which this leaves alone.
+func (c call) rubyArgumentlessHook() bool {
+	if c.spec.Name != "ruby" || !c.ref.Block || !rubyHooks[c.ref.Name] || c.ref.ReceiverKind != model.ReceiverBare {
+		return false
+	}
+	return !c.ref.ArgCount.Known() || c.ref.ArgCount.Count() == 0
+}
+
+// staticallyInScope is the candidates a C# bare call can still reach once the
+// enclosing types and their ancestors have not declared it: the members of a
+// type a `using static` directive names, and of the enclosing types
+// themselves, declared in another file as parts of a partial class. A method
+// of any other class is named through its class or an instance; an extension
+// method is called on a receiver. Neither is what `Lambda(...)` written under
+// `using static System.Linq.Expressions.Expression` calls.
+func (c call) staticallyInScope() []registry.SymbolIndexEntry {
+	owners := map[string]bool{}
+	for qual := c.class; qual != ""; qual = outerQual(qual) {
+		owners[lastQualSegment(qual)] = true
+	}
+	for _, e := range c.imports.imports {
+		owners[lastSegment(e.raw)] = true
+	}
+	var kept []registry.SymbolIndexEntry
+	for _, s := range c.cands {
+		o, ok := memberOwner(s)
+		if !ok {
+			kept = append(kept, s)
+			continue
+		}
+		if !owners[o] {
+			continue
+		}
+		if s.Extension && !c.inEnclosingChain(o) {
+			// `using static` does not bring a class's extension methods
+			// into scope by their simple name.
+			continue
+		}
+		kept = append(kept, s)
+	}
+	return kept
+}
+
+// inEnclosingChain reports whether a type of this name is the one the call is
+// written in or one enclosing it.
+func (c call) inEnclosingChain(owner string) bool {
+	for qual := c.class; qual != ""; qual = outerQual(qual) {
+		if lastQualSegment(qual) == owner {
+			return true
+		}
+	}
+	return false
+}
+
+// csharpCanReach reports whether a C# member could be what a call reaches
+// when the receiver's type is not known, by what its declaration says:
+//
+//   - a private member is reachable only from inside the top-level type that
+//     declares it (all its partial parts, and the types nested in it);
+//   - a static method that is not an extension method is called through
+//     its type's name, so a call on a value, `this` or an expression is not
+//     a call of it.
+func (c call) csharpCanReach(s registry.SymbolIndexEntry) bool {
+	if s.Private {
+		qual, ok := strings.CutPrefix(s.FQN, s.FilePath+":")
+		if ok && topQual(qual) != topQual(c.class) {
+			return false
+		}
+	}
+	if s.Static && !s.Extension {
+		switch c.ref.ReceiverKind {
+		case model.ReceiverValue, model.ReceiverExpr, model.ReceiverType, model.ReceiverSelf:
+			return false
+		}
+	}
+	return true
+}
+
+// onReceiver states what a call written on the receiver (`x.F(a)`) passes to
+// each C# extension method of group: everything but the `this` parameter. The
+// parser records `this` as a parameter a call may leave out, because the
+// static form `Ext.F(x, a)` passes it, so the range is one wider than either
+// form; written on the receiver, the top of it is out of reach. Copies, so
+// nothing the index holds is changed.
+func onReceiver(group []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
+	out := make([]registry.SymbolIndexEntry, len(group))
+	for i, s := range group {
+		out[i] = s
+		min, max, ok := s.ParamCount.Range()
+		if !s.Extension || !ok || !s.ParamCount.IsRange() {
+			continue
+		}
+		if max != model.ArityUnbounded {
+			max--
+		}
+		out[i].ParamCount = model.RangeArity(min, max)
+	}
+	return out
+}
+
+// original is the entry of group with the ID of s: the declaration as the
+// index holds it, after a choice made over copies.
+func original(s registry.SymbolIndexEntry, group []registry.SymbolIndexEntry) registry.SymbolIndexEntry {
+	for _, g := range group {
+		if g.ID == s.ID {
+			return g
+		}
+	}
+	return s
+}
+
+// csharpExtensionOn binds a call on a value of a type the repository does not
+// declare (`new Action(...).ShouldThrowException<E>(...)`, a value of a
+// library type) to the repository's extension method declared on that type by
+// name: the library type has no member the repository could declare, so an
+// extension is the only thing of the repository's such a call can reach. One
+// type's declarations of the name are overloads, as anywhere; extensions of
+// one name on that type in two classes are not chosen between.
+//
+// An extension written under `#if` is left out: that is how a library method
+// some target frameworks lack is filled in (`#if NET40 ... GetTypeInfo(this
+// Type type)`), and on every other target the call is the library's own.
+func (c call) csharpExtensionOn(typeName string) (decision, bool) {
+	var group []registry.SymbolIndexEntry
+	for _, s := range c.cands {
+		if s.Extension && s.ThisType == typeName && isCallableKind(s.Kind) && !s.Conditional {
+			group = append(group, s)
+		}
+	}
+	o, ok := oneDeclaration(c.spec, c.ref, onReceiver(group))
+	if !ok {
+		return decision{}, false
+	}
+	o.first = original(o.first, group)
+	reason := ruleExtensionOnType + " (" + typeName + ")"
+	if o.overloaded() {
+		return bound(candidate{o.first, o.tier(), overloadedReason(ruleExtensionOnType, typeName, o)}), true
+	}
+	if o.first.ThisClosed {
+		// `Add(this List<ValueTransformerConfiguration> v, ...)` extends one
+		// List, and `types.Add(t)` on a List<Type> is List's own Add: the
+		// plain name the receiver's type was matched by says nothing of the
+		// type arguments.
+		return bound(candidate{o.first, model.ConfidenceMedium, reason + ruleClosedGenericThis}), true
+	}
+	return bound(candidate{o.first, model.ConfidenceHigh, reason}), true
+}
+
+// ruleClosedGenericThis is appended to a binding to a C# extension declared
+// on a generic type for particular type arguments.
+const ruleClosedGenericThis = ", declared for particular type arguments the call's are not checked against"
+
+// topQual is the outermost segment of a qualified name.
+func topQual(qual string) string {
+	if i := strings.IndexByte(qual, '.'); i >= 0 {
+		return qual[:i]
+	}
+	return qual
 }
 
 // bareOnOtherType weighs a bare name against methods of types the call is not
@@ -1113,13 +1616,16 @@ func (r *Resolver) bareOnOtherType(c call, stats *Stats) decision {
 	if len(methods) == 0 {
 		return unresolvedCall
 	}
-	// Both rules below read as guesses and measured as better than that on
-	// sinatra: 24 right of 25 each, which is the `high` floor with room. The
-	// file's own definitions and its `require` lines are evidence about what a
-	// block will be evaluated against, and in Ruby they are most of the
-	// evidence there is.
+	// Both rules below are guesses about the object a call is sent to, and
+	// that object is decided at run time: the file's own definitions and its
+	// `require` lines are evidence about what a block will be evaluated
+	// against, and in Ruby they are most of the evidence there is, but they
+	// are not a binding a reader can act on unchecked. sinatra
+	// lib/sinatra/base.rb:213, `status` in Sinatra::Response#drop_body?, is
+	// Rack::Response#status, and the one `def status` of the file is
+	// Sinatra::Helpers'. 369 edges of sinatra took this rule at `high`.
 	if len(here) == 1 {
-		return bound(candidate{here[0], model.ConfidenceHigh, ruleSameFileOtherType})
+		return bound(candidate{here[0], model.ConfidenceMedium, ruleSameFileOtherType})
 	}
 	if len(methods) > c.spec.MaxCandidates {
 		return ambiguousCall
@@ -1187,10 +1693,29 @@ func (r *Resolver) bareByName(c call, reach []registry.SymbolIndexEntry, stats *
 			}
 			if o, ok := oneDeclaration(c.spec, c.ref, imported); ok {
 				if o.overloaded() {
-					return bound(candidate{o.first, model.ConfidenceLow, overloadedReason(ruleStaticImport, owner, o)})
+					return bound(candidate{o.first, o.tier(), overloadedReason(ruleStaticImport, owner, o)})
 				}
 				return bound(candidate{o.first, model.ConfidenceHigh, ruleStaticImport + " (" + owner + ")"})
 			}
+		}
+	}
+
+	if esLanguage(c.spec.Name) && len(c.fr.Imports) > 0 {
+		// A file that imports or exports is a module, and a module sees
+		// another file's names only through what it imports: a top-level
+		// function of another module is local to it, exported or not. What
+		// is left is a global, declared in a declaration file. mocha's
+		// `before(...)` in a test that requires express is the test
+		// runner's global, not the `exports.before` of an example app.
+		var global []registry.SymbolIndexEntry
+		for _, s := range reach {
+			if s.FileID == c.fr.FileID || isDeclarationFile(s.FilePath) {
+				global = append(global, s)
+			}
+		}
+		reach = global
+		if len(reach) == 1 && isDeclarationFile(reach[0].FilePath) {
+			return bound(candidate{reach[0], model.ConfidenceMedium, ruleDeclaredGlobal})
 		}
 	}
 
@@ -1248,6 +1773,15 @@ func (r *Resolver) bareByName(c call, reach []registry.SymbolIndexEntry, stats *
 			return bound(candidate{pkg[0], model.ConfidenceMedium, ruleSamePackage + " (several)"})
 		}
 	}
+	if c.spec.Calls.Imports == ImportsNameDirectories {
+		// Go: past its own package a bare identifier reaches only the exported
+		// names of a dot import (`import . "pkg"`). A function of that name in
+		// any other package, imported by name or not, is not in scope.
+		reach = r.goDotImported(c.imports, reach)
+		if len(reach) == 0 {
+			return unresolvedCall
+		}
+	}
 
 	if c.spec.Calls.NoFreeFunctions {
 		// Every function here belongs to a type. A candidate that seems to
@@ -1266,6 +1800,9 @@ func (r *Resolver) bareByName(c call, reach []registry.SymbolIndexEntry, stats *
 	if best, ok := r.pickImported(c.imports, c.ref, reach); ok {
 		return bound(best)
 	}
+	if best, ok := pickImplemented(c.imports, reach); ok && !r.callsTestHelper(c, best.entry) {
+		return bound(best)
+	}
 	if !c.spec.PackageIsDirectory {
 		if best, ok := r.pickSameDir(c.spec, c.fr, reach); ok && !r.callsTestHelper(c, best.entry) {
 			best.confidence = weaker(best.confidence, c.spec.Calls.Measured.neighbour())
@@ -1276,10 +1813,131 @@ func (r *Resolver) bareByName(c call, reach []registry.SymbolIndexEntry, stats *
 		// TypesAreGlobal: the one class of that name is the class meant.
 		return bound(candidate{reach[0], model.ConfidenceHigh, "a type global by name, the only one of that name"})
 	}
-	if len(reach) == 1 && reach[0].Exported && !r.specs.IsGenericName(c.ref.Name) && !r.callsTestHelper(c, reach[0]) {
+	if len(reach) == 1 && reachableByName(c, reach[0]) && !r.specs.IsGenericName(c.ref.Name) && !r.callsTestHelper(c, reach[0]) {
 		return bound(candidate{reach[0], model.ConfidenceLow, "unique name in repository, no import evidence"})
 	}
+	if d, ok := r.cppOneFileByArity(c, reach); ok {
+		return d
+	}
 	return ambiguousCall
+}
+
+// sameNameIsSeveralDefinitions are the languages where one qualified name
+// declared more than once in a file is several definitions, never a prototype
+// and its body or the signatures of one overloaded function. pkgs/http2
+// test/client_test.dart has 18 local functions `clientFun` in separate test
+// closures, and `clientFun()` at :329 was bound at high to the first (:53);
+// the one in scope is :302.
+var sameNameIsSeveralDefinitions = map[string]bool{"dart": true}
+
+// nearestDeclaration is the declaration whose line is nearest to line, the
+// earlier one on a tie (a local function is declared before it is called).
+func nearestDeclaration(line int, cs []registry.SymbolIndexEntry) registry.SymbolIndexEntry {
+	best := cs[0]
+	dist := func(s registry.SymbolIndexEntry) int {
+		d := line - s.Line
+		if d < 0 {
+			return -d*2 + 1
+		}
+		return d * 2
+	}
+	for _, s := range cs[1:] {
+		if dist(s) < dist(best) || (dist(s) == dist(best) && registry.CandidateBefore(s, best)) {
+			best = s
+		}
+	}
+	return best
+}
+
+// isDeclarationFile reports a TypeScript declaration file (`.d.ts`,
+// `.d.mts`, `.d.cts`), where `declare function f` declares a global.
+func isDeclarationFile(p string) bool {
+	return strings.HasSuffix(p, ".d.ts") || strings.HasSuffix(p, ".d.mts") || strings.HasSuffix(p, ".d.cts")
+}
+
+// reachableByName reports whether a definition the call's file does not reach
+// through an import may still be the one a unique name means. The index's
+// exported flag is Go's rule, an upper-case first letter (capability.ExportedKnown);
+// for C++ it is a naming style, and logkit's `throw_log_ex` is as external
+// as yaml-cpp's `Load`. A C++ function another file cannot name has internal
+// linkage, which the parser reads as private (and unreachablePrivate has
+// already dropped from the candidates when it is in another source file).
+//
+// Not in a member function when a class of the repository has a member of the
+// name: there a bare call is as likely that member, inherited through a base
+// the index could not read (WindowImplWin32 calling WindowImpl's
+// pushEvent, beside a free pushEvent in another backend), and the rules after
+// this one weigh it. A capitalised name keeps the rule it always had.
+func reachableByName(c call, s registry.SymbolIndexEntry) bool {
+	if s.Exported || c.spec.Name != "cpp" {
+		// CUDA is left out: its parser does not read `static` as private.
+		return s.Exported
+	}
+	if s.Private {
+		return false
+	}
+	switch s.Language {
+	case "c", "cpp":
+	default:
+		// An Objective-C++ method of another platform's backend is not a
+		// function a C++ file names by uniqueness.
+		return false
+	}
+	if c.class != "" {
+		for _, m := range c.cands {
+			if _, isMember := memberOwner(m); isMember && isCallableKind(m.Kind) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// ruleOneFileByArity is the reason cppOneFileByArity binds with.
+const ruleOneFileByArity = "the only file whose functions of this name take the argument count, no import evidence"
+
+// cppOneFileByArity binds a bare C++ call that several files define the name
+// for, and that nothing the file includes or sits beside settles, to the one
+// file whose functions of the name can take the call's argument count.
+//
+// In C++ the count is a fact of the language, not a hint: `Comment("c")` cannot
+// call a `Comment()` that takes nothing. yaml-cpp's tests call `Comment("c")`,
+// which is YAML::Comment(const std::string&) in emittermanip.h, and
+// YAML::Exp::Comment() also exists, in exp.cpp; they call `Load(text)`, three
+// overloads in one file. Neither header is one the test includes itself, so
+// the unique-name rule above had two candidates, or three, and gave up.
+//
+// It is the unique-name rule widened to an overload set in one file, and as
+// weak: `low`. A declaration whose parameter count the parser did not read
+// (a default argument, a variadic, a class constructed by the call) is left
+// in, since it may take the count, and so stops the rule unless it is in the
+// same file. A name generic enough that the index's boundary decides its
+// uniqueness (IsGenericName) is not bound, as there.
+func (r *Resolver) cppOneFileByArity(c call, reach []registry.SymbolIndexEntry) (decision, bool) {
+	if c.spec.Name != "cpp" && c.spec.Name != "cuda" || len(reach) < 2 || !c.ref.ArgCount.Known() || r.specs.IsGenericName(c.ref.Name) {
+		return decision{}, false
+	}
+	var fns []registry.SymbolIndexEntry
+	for _, s := range reach {
+		if isCallableKind(s.Kind) || isConstructible(s) {
+			fns = append(fns, s)
+		}
+	}
+	left := narrowByArity(c.ref, fns)
+	if len(left) == 0 {
+		return decision{}, false
+	}
+	for _, s := range left {
+		if s.FileID != left[0].FileID || !reachableByName(c, s) || !isCallableKind(s.Kind) || r.callsTestHelper(c, s) {
+			return decision{}, false
+		}
+	}
+	o := chooseOverload(c.ref, left)
+	reason := ruleOneFileByArity
+	if o.overloaded() {
+		reason = overloadedReason(ruleOneFileByArity, "", o)
+	}
+	return bound(candidate{o.first, model.ConfidenceLow, reason}), true
 }
 
 // bindInModule binds the call to what a module defines under the call's name:
@@ -1287,10 +1945,26 @@ func (r *Resolver) bareByName(c call, reach []registry.SymbolIndexEntry, stats *
 // in exactly one file beneath it.
 func bindInModule(c call, m module, among []registry.SymbolIndexEntry, ruleDefines, ruleReExports string) (decision, bool) {
 	var defined, beneath []registry.SymbolIndexEntry
+	// An ECMAScript module exports declarations; a method written in an
+	// object literal (`Object.assign(inst, { array() {} })`) is indexed at
+	// the file's top level but is no export of it while a declaration of
+	// the name is there. Alone, it may be one: CommonJS exports an object
+	// literal (`module.exports = { cjsAlpha() {} }`).
+	skipMethods := false
+	if esLanguage(c.spec.Name) {
+		for _, s := range among {
+			if isModuleLevel(s) && s.Kind != "method" && isCallableKind(s.Kind) {
+				skipMethods = true
+				break
+			}
+		}
+	}
+	var exported []registry.SymbolIndexEntry
 	for _, s := range among {
-		if !isModuleLevel(s) {
+		if !isModuleLevel(s) || (skipMethods && s.Kind == "method") {
 			continue
 		}
+		exported = append(exported, s)
 		switch {
 		case m.contains != nil && m.contains(s):
 			defined = append(defined, s)
@@ -1299,16 +1973,29 @@ func bindInModule(c call, m module, among []registry.SymbolIndexEntry, ruleDefin
 		}
 	}
 	if len(defined) > 0 {
-		if first, ok := callableFirst(c.ref, defined); ok {
-			return bound(candidate{first, model.ConfidenceHigh, ruleDefines}), true
+		if cand, ok := callableFirst(c, defined, ruleDefines); ok {
+			return bound(cand), true
 		}
 		return ambiguousCall, true
 	}
 	if len(beneath) > 0 {
-		if first, ok := callableFirst(c.ref, beneath); ok {
-			return bound(candidate{first, model.ConfidenceHigh, ruleReExports}), true
+		// The module's own `export *` rows name the file a name comes from
+		// when several files beneath it define it (zod's v4 index reaches
+		// classic/schemas.ts, not mini/schemas.ts, though both are beneath).
+		if group := reexportedFrom(m, beneath); len(group) > 0 {
+			if cand, ok := callableFirst(c, group, ruleReExports); ok {
+				return bound(cand), true
+			}
+		}
+		if cand, ok := callableFirst(c, beneath, ruleReExports); ok {
+			return bound(cand), true
 		}
 		return ambiguousCall, true
+	}
+	if group := reexportedFrom(m, exported); len(group) > 0 {
+		if cand, ok := callableFirst(c, group, ruleReExports); ok {
+			return bound(cand), true
+		}
 	}
 	return decision{}, false
 }
@@ -1317,7 +2004,13 @@ func bindInModule(c call, m module, among []registry.SymbolIndexEntry, ruleDefin
 // in one module: a function before a type of the same name (TypeScript
 // declares both under one name, and a call invokes the function), and among
 // several declarations of one function the one the argument count selects.
-func callableFirst(ref registry.Reference, group []registry.SymbolIndexEntry) (registry.SymbolIndexEntry, bool) {
+//
+// Where the language's declarations of one name are different functions
+// (CallTraits.Overloads) and the argument count does not leave one, the first
+// is a choice, and the binding is `low` with a reason saying it is overloaded,
+// as bindMember records a member overload. Otherwise the binding is `high`
+// under rule.
+func callableFirst(c call, group []registry.SymbolIndexEntry, rule string) (candidate, bool) {
 	var callables []registry.SymbolIndexEntry
 	for _, s := range group {
 		if isCallableKind(s.Kind) {
@@ -1327,19 +2020,32 @@ func callableFirst(ref registry.Reference, group []registry.SymbolIndexEntry) (r
 	if len(callables) > 0 {
 		group = callables
 	}
-	if first, ok := firstDeclaration(group); ok {
-		if len(group) > 1 {
-			if s, picked := preferByArity(ref, group); picked {
-				return s, true
-			}
-		}
-		return first, true
+	first, ok := firstDeclaration(group)
+	if !ok {
+		return candidate{}, false
 	}
-	return registry.SymbolIndexEntry{}, false
+	if len(group) > 1 {
+		if c.spec.Calls.Overloads {
+			o := chooseOverload(c.ref, group)
+			if o.overloaded() {
+				return candidate{o.first, o.tier(), overloadedReason(rule, "", o)}, true
+			}
+			return candidate{o.first, model.ConfidenceHigh, rule}, true
+		}
+		if s, picked := preferByArity(c.ref, group); picked {
+			return candidate{s, model.ConfidenceHigh, rule}, true
+		}
+	}
+	return candidate{first, model.ConfidenceHigh, rule}, true
 }
 
 // callSelf binds `self.f()` and `this.f()`.
 func (r *Resolver) callSelf(c call, stats *Stats) decision {
+	if c.spec.Name == "lua" {
+		if d, ok := luaSelfMethod(c); ok {
+			return d
+		}
+	}
 	t, ok := c.enclosingType()
 	if !ok {
 		// An ES5 constructor is a type whose methods are assigned to its
@@ -1350,6 +2056,9 @@ func (r *Resolver) callSelf(c call, stats *Stats) decision {
 			if d, found := c.bindMember(ctor, ruleEnclosingType); found {
 				return d
 			}
+		}
+		if d, ok := c.siblingObjectMethod(); ok {
+			return d
 		}
 		// `this` in a function that belongs to no type the index knows: an
 		// object literal's method, a callback. A value of unknown type.
@@ -1376,6 +2085,9 @@ func (r *Resolver) callSuper(c call, stats *Stats) decision {
 
 // callTyped binds `x.f()` where the source states x's type.
 func (r *Resolver) callTyped(c call, stats *Stats) decision {
+	if c.spec.Name == "objc" && c.ref.Receiver == parse.ObjCOwnInstance {
+		return r.objcOwnClass(c, true, stats)
+	}
 	segs := receiverSegments(c.ref.Receiver)
 	if len(segs) == 0 {
 		return r.memberByName(c, model.ConfidenceLow, stats)
@@ -1405,12 +2117,38 @@ func (r *Resolver) callTyped(c call, stats *Stats) decision {
 		}
 	}
 
+	if t, ok := r.nestedTypeNamed(c, segs); ok {
+		// `Option.Builder`: the nested type of that outer type, which the bare
+		// name `Builder` does not choose among the several types so named.
+		if d, ok := c.bindMember(t, ruleStatedType); ok {
+			return d
+		}
+		return r.inherit(c, t, false, unresolvedCall, stats)
+	}
 	t, found, known := r.typeNamed(c, name)
 	if found && !qualifierFits(c.spec, segs, t) {
 		// `fs::DirEntry` is not this repository's DirEntry.
 		return unresolvedCall
 	}
 	if !found {
+		if d, ok := c.builtinImplMember(name); ok {
+			return d
+		}
+		if !known && c.spec.Name == "c_sharp" {
+			if d, ok := c.csharpExtensionOn(name); ok {
+				return d
+			}
+		}
+		if !known {
+			if d, ok := c.extensionOnOutsideType(name); ok {
+				return d
+			}
+		}
+		if !known {
+			if d, ok := c.objcCategoryOn(name, false); ok {
+				return d
+			}
+		}
 		if r.importedFromOutside(c, name) || c.spec.isBuiltinType(name) {
 			return externalCall
 		}
@@ -1425,7 +2163,28 @@ func (r *Resolver) callTyped(c call, stats *Stats) decision {
 	if d, ok := c.bindMember(t, ruleStatedType); ok {
 		return d
 	}
-	return r.inherit(c, t, false, unresolvedCall, stats)
+	return r.inherit(c, t, false, c.csharpExtensionFallback(t), stats)
+}
+
+// csharpExtensionFallback is what a C# call on a value of a type the
+// repository declares binds to when neither the type nor its ancestors
+// declare the member: the extension method declared on that type
+// (`todo.AsTodoItem()` with `AsTodoItem(this Todo todo)`). An instance member
+// wins over an extension in C#, so this is the ancestry pass's fallback, used
+// only once no ancestor answers. A type matched by its name alone, not by a
+// declaration the file reaches, gives no more than medium.
+func (c call) csharpExtensionFallback(t typeRef) decision {
+	if c.spec.Name != "c_sharp" {
+		return unresolvedCall
+	}
+	d, ok := c.csharpExtensionOn(t.name)
+	if !ok {
+		return unresolvedCall
+	}
+	if !t.strong && d.verdict == verdictBound {
+		d.best.confidence = weaker(d.best.confidence, model.ConfidenceMedium)
+	}
+	return d
 }
 
 // memberOfTypeIn binds the call to a member of the type `name` declared in a
@@ -1434,18 +2193,27 @@ func (r *Resolver) memberOfTypeIn(c call, m module, name string, stats *Stats) d
 	if m.contains == nil {
 		return unresolvedCall
 	}
+	// A package can declare a type more than once, one declaration per build
+	// tag (FileLock in flock_unix.go and flock_windows.go). The first by file
+	// path stands for them, as in typeNamed, and never the first by id: ids
+	// number definitions in the order files were written, which is not a
+	// property of the source.
+	var first registry.SymbolIndexEntry
+	found := false
 	for _, s := range c.symbols[name] {
-		if !isTypeKind(s.Kind) || !m.contains(s) {
-			continue
+		if isTypeKind(s.Kind) && m.contains(s) && (!found || declaredBefore(s, first)) {
+			first, found = s, true
 		}
-		qual, _ := strings.CutPrefix(s.FQN, s.FilePath+":")
-		t := typeRef{name: name, fileID: s.FileID, filePath: s.FilePath, qual: qual, strong: true}
-		if d, ok := c.bindMember(t, ruleStatedType); ok {
-			return d
-		}
-		return r.inherit(c, t, false, unresolvedCall, stats)
 	}
-	return unresolvedCall
+	if !found {
+		return unresolvedCall
+	}
+	qual, _ := strings.CutPrefix(first.FQN, first.FilePath+":")
+	t := typeRef{name: name, fileID: first.FileID, filePath: first.FilePath, qual: qual, strong: true}
+	if d, ok := c.bindMember(t, ruleStatedType); ok {
+		return d
+	}
+	return r.inherit(c, t, false, unresolvedCall, stats)
 }
 
 // importedFromOutside reports whether the file's imports show a name comes
@@ -1509,6 +2277,9 @@ func (r *Resolver) callNamed(c call, stats *Stats) decision {
 			// re-exports. A class is found below, as a type. A namespace is
 			// the file of that name beneath the module.
 			if _, isType, _ := r.typeNamed(c, name); !isType {
+				if d, ok := r.instanceImported(c, m, name); ok {
+					return d
+				}
 				if d, ok := ownedByImported(c, m, name); ok {
 					return d
 				}
@@ -1516,7 +2287,103 @@ func (r *Resolver) callNamed(c call, stats *Stats) decision {
 			}
 		}
 	}
+	if c.spec.Name == "lua" {
+		if d, ok := luaOwnTable(c, name); ok {
+			return d
+		}
+	}
 	return r.callOnTypeOrValue(c, name, stats)
+}
+
+// luaOwnTable binds `T.f()` and `T:f()` where T is a table the file itself
+// declares (`local T = {}`, the module or class object, see parse/lang_lua.go)
+// and the file defines one function f: `function T.f` hangs f off T. The
+// parser does not record which table a function was written on, so two
+// functions f of the file are two tables' and neither is chosen.
+func luaOwnTable(c call, name string) (decision, bool) {
+	table := false
+	for _, s := range c.symbols[name] {
+		if s.FileID == c.fr.FileID && s.Kind == string(model.KindVariable) {
+			table = true
+			break
+		}
+	}
+	if !table {
+		return decision{}, false
+	}
+	var here []registry.SymbolIndexEntry
+	for _, s := range c.cands {
+		if s.FileID != c.fr.FileID || !isCallableKind(s.Kind) {
+			continue
+		}
+		if _, isLocal := localScope(s); isLocal {
+			continue
+		}
+		here = append(here, s)
+	}
+	if len(here) != 1 {
+		return decision{}, false
+	}
+	return bound(candidate{here[0], model.ConfidenceHigh, ruleSameFile + " on the table the receiver names"}), true
+}
+
+// luaSelfMethod binds `self:f()` to the one method f the file declares with
+// `function T:f`. A Lua class is a table, and the methods of the class a
+// method is written in are the file's own; with two methods f in the file
+// (two classes) neither is chosen, and a plain function f is not a method of
+// anything.
+func luaSelfMethod(c call) (decision, bool) {
+	var here []registry.SymbolIndexEntry
+	for _, s := range c.cands {
+		if s.FileID == c.fr.FileID && s.Kind == string(model.KindMethod) {
+			here = append(here, s)
+		}
+	}
+	if len(here) != 1 {
+		return decision{}, false
+	}
+	return bound(candidate{here[0], model.ConfidenceHigh, ruleSameFile + ", the only method of this name"}), true
+}
+
+// ruleImportedInstance is the reason an edge bound through an imported
+// instance carries.
+const ruleImportedInstance = "declared on the class of the instance the receiver imports"
+
+// instanceImported binds `store.save()` where store was imported by name from
+// a module that declares it at its top level as an instance of one class:
+// `export const store = new Store()` (the parser records Store as the
+// constant's ReturnType, parse/returns.go). The class is found from where the
+// constant is, as a return type is, and the call binds its member. Nothing is
+// claimed when the module declares no such constant, or more than one.
+func (r *Resolver) instanceImported(c call, m module, local string) (decision, bool) {
+	exported := local
+	if ren, ok := c.imports.renamed[local]; ok {
+		exported = ren.exported
+	}
+	var held []registry.SymbolIndexEntry
+	for _, s := range c.symbols[exported] {
+		if s.ReturnType == "" || !isModuleLevel(s) || (s.Kind != string(model.KindConstant) && s.Kind != string(model.KindVariable)) {
+			continue
+		}
+		if (m.contains != nil && m.contains(s)) || (m.beneath != nil && m.beneath(s)) {
+			held = append(held, s)
+		}
+	}
+	if len(held) != 1 {
+		return decision{}, false
+	}
+	t, ok := c.returnedType(held[0])
+	if !ok {
+		return decision{}, false
+	}
+	d, ok := c.bindMember(t, ruleImportedInstance+" ("+exported+")")
+	if !ok || d.verdict != verdictBound {
+		return decision{}, false
+	}
+	if d.best.confidence == model.ConfidenceExact {
+		d.best.confidence = model.ConfidenceHigh
+	}
+	return d, true
 }
 
 // ownExports binds `exports.f()` and `module.exports.f()`: the module is the
@@ -1530,8 +2397,8 @@ func ownExports(c call) decision {
 			here = append(here, s)
 		}
 	}
-	if first, ok := callableFirst(c.ref, here); ok {
-		return bound(candidate{first, model.ConfidenceHigh, ruleOwnExports})
+	if cand, ok := callableFirst(c, here, ruleOwnExports); ok {
+		return bound(cand)
 	}
 	return unresolvedCall
 }
@@ -1586,8 +2453,8 @@ func namespaceBeneath(c call, m module, namespace string) decision {
 			inFile = append(inFile, s)
 		}
 	}
-	if first, ok := callableFirst(c.ref, inFile); ok {
-		return bound(candidate{first, model.ConfidenceHigh, ruleQualifiedPackage})
+	if cand, ok := callableFirst(c, inFile, ruleQualifiedPackage); ok {
+		return bound(cand)
 	}
 	if len(inFile) > 0 {
 		return ambiguousCall
@@ -1604,7 +2471,13 @@ func (r *Resolver) callOnTypeOrValue(c call, name string, stats *Stats) decision
 	if d, ok := r.callInObject(c, []string{name}); ok {
 		return d
 	}
-	t, found, known := r.typeNamed(c, name)
+	// A Rust module is reached with `::`, never with `.`: `stats.add_matches()`
+	// is a call on the value stats, whatever `mod stats;` the crate declares.
+	t, found, known := r.typeNamedOf(c, name, c.spec.Name == "rust" && c.ref.ReceiverKind == model.ReceiverName)
+	if c.spec.Name == "c_sharp" && c.ref.ReceiverKind == model.ReceiverName {
+		// `Policy.Handle()` and `Policy<int>.Handle()` (csharp_partial.go).
+		c.cands = c.withoutTwinMembers(name)
+	}
 	if found {
 		if d, ok := c.bindMember(t, ruleNamedType); ok {
 			return d
@@ -1619,7 +2492,19 @@ func (r *Resolver) callOnTypeOrValue(c call, name string, stats *Stats) decision
 		return r.inherit(c, t, false, unresolvedCall, stats)
 	}
 	if known {
+		if d, ok := r.partialAcrossDirs(c, name); ok {
+			return d
+		}
 		return ambiguousCall
+	}
+	if d, ok := r.callOnKotlinObject(c, name); ok {
+		return d
+	}
+	if d, ok := c.builtinImplMember(name); ok {
+		return d
+	}
+	if d, ok := c.objcCategoryOn(name, capitalised(name)); ok {
+		return d
 	}
 	if r.importedFromOutside(c, name) || c.spec.isBuiltinType(name) {
 		return externalCall
@@ -1682,6 +2567,11 @@ func (r *Resolver) callNew(c call, stats *Stats) decision {
 		if len(segs) > 0 && !newQualifierFits(segs, t) {
 			return unresolvedCall
 		}
+		if len(segs) == 0 && !t.strong && c.spec.Calls.Imports == ImportsNameDirectories {
+			// Go: a bare `T{}` names a type of its own package. The one type
+			// of that name elsewhere in the repository is not in scope.
+			return unresolvedCall
+		}
 		if d, ok := r.constructs(c, t); ok {
 			if !t.strong {
 				// Identified only as the one type of that name: the tier
@@ -1700,6 +2590,55 @@ func (r *Resolver) callNew(c call, stats *Stats) decision {
 		return externalCall
 	}
 	return unresolvedCall
+}
+
+// nestedVisible narrows a C# type name to the types a simple name can denote
+// where the call is written.
+//
+// A type nested in a class is in scope by its simple name inside that class
+// (and its nested classes), where it shadows any type of the namespace; outside
+// it, it is named Outer.Inner. Test suites declare a `Source` and a `Destination`
+// inside every fixture class, hundreds of them, and a top-level helper of a
+// name that some other fixture also nests privately: the first by position is
+// none of them. So:
+//
+//   - a type nested in the type the call is written in, or in one enclosing
+//     it, is the one meant — the innermost such;
+//   - otherwise a type declared at namespace level (or local to a method)
+//     is, and the types nested in unrelated classes are dropped;
+//   - with neither, the list is kept as it was: a derived class sees the
+//     nested types of its base by simple name, which is not followed here.
+func (c call) nestedVisible(types []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
+	var chain, open []registry.SymbolIndexEntry
+	depth := -1
+	for _, s := range types {
+		qual, ok := strings.CutPrefix(s.FQN, s.FilePath+":")
+		if !ok || strings.Contains(qual, localsInfix) {
+			open = append(open, s)
+			continue
+		}
+		i := strings.LastIndexByte(qual, '.')
+		if i < 0 {
+			open = append(open, s)
+			continue
+		}
+		outer := qual[:i]
+		if c.class == outer || strings.HasPrefix(c.class, outer+".") {
+			switch d := strings.Count(outer, ".") + 1; {
+			case d > depth:
+				chain, depth = append(chain[:0:0], s), d
+			case d == depth:
+				chain = append(chain, s)
+			}
+		}
+	}
+	if len(chain) > 0 {
+		return chain
+	}
+	if len(open) > 0 {
+		return open
+	}
+	return types
 }
 
 // newQualifierFits reports whether the qualifier written before a constructed
@@ -1732,8 +2671,15 @@ func newQualifierFits(segs []string, t typeRef) bool {
 
 // constructs binds `Type.new` to the type itself, as an instantiation.
 func (r *Resolver) constructs(c call, t typeRef) (decision, bool) {
+	if s, ok := genericTwin(c, t); ok {
+		confidence := model.ConfidenceHigh
+		if !t.strong {
+			confidence = model.ConfidenceMedium
+		}
+		return bound(candidate{s, confidence, ruleConstructs + " (" + t.name + ")"}), true
+	}
 	for _, s := range c.symbols[t.name] {
-		if s.FileID == t.fileID && isConstructibleKind(s.Kind) && s.FQN == t.filePath+":"+t.qual {
+		if s.FileID == t.fileID && isConstructible(s) && s.FQN == t.filePath+":"+t.qual {
 			confidence := model.ConfidenceHigh
 			if !t.strong {
 				confidence = model.ConfidenceMedium
@@ -1754,10 +2700,17 @@ func (r *Resolver) callScoped(c call, stats *Stats) decision {
 	if d, ok := r.rustScopedCall(c, segs); ok {
 		return d
 	}
+	if d, ok := r.rustPathTypeCall(c, segs, stats); ok {
+		return d
+	}
 	if c.spec.hasExternalRoot(segs) {
 		return externalCall
 	}
 	last := segs[len(segs)-1]
+
+	if d, ok := r.cppNamespaceCall(c, segs); ok {
+		return d
+	}
 
 	// `ledger::deposit()` in a package named ledger: a call into the
 	// repository's own package, whose functions are the files of its R/.
@@ -1777,8 +2730,8 @@ func (r *Resolver) callScoped(c call, stats *Stats) decision {
 				here = append(here, s)
 			}
 		}
-		if first, ok := callableFirst(c.ref, here); ok {
-			return bound(candidate{first, model.ConfidenceHigh, ruleQualifiedFile})
+		if cand, ok := callableFirst(c, here, ruleQualifiedFile); ok {
+			return bound(cand)
 		}
 		if last == "self" {
 			return unresolvedCall
@@ -1789,7 +2742,23 @@ func (r *Resolver) callScoped(c call, stats *Stats) decision {
 	}
 
 	// A type: `Status::OK()`, `SearcherBuilder::new()`, `Rack::Mutex.new`.
-	if t, found, known := r.typeNamed(c, last); found || known {
+	t, found, known := r.typeNamed(c, last)
+	if c.spec.Name == "rust" && (t.module || (known && !found)) {
+		// A Rust module the crate declares: an inline `mod name { ... }`
+		// holds its functions, and binds them here. A `mod name;` has its
+		// body in name.rs or name/mod.rs, which the file rule below reads, so
+		// the declaration neither answers the call nor makes the name
+		// ambiguous. ripgrep: `version::generate_digits()` and
+		// `crate::messages::set_messages()` went unbound once `mod version;`
+		// and `mod messages;` were definitions.
+		if found {
+			if d, ok := c.bindMember(t, ruleNamedType); ok && d.verdict == verdictBound {
+				return d
+			}
+		}
+		t, found, known = r.typeNamedOf(c, last, true)
+	}
+	if found || known {
 		if !found {
 			return ambiguousCall
 		}
@@ -1963,6 +2932,17 @@ func (r *Resolver) callPath(c call, stats *Stats) decision {
 		return d
 	}
 
+	if d, ok := r.callOnStaticProperty(c, segs); ok {
+		return d
+	}
+
+	if c.spec.Name == "objc" && c.ref.Receiver == parse.ObjCOwnClass {
+		return r.objcOwnClass(c, false, stats)
+	}
+	if d, ok := c.objcSelfProperty(segs); ok {
+		return d
+	}
+
 	// `a.b.Util.stat()`, `Outer.Inner.make()`: the tail names a type.
 	if c.spec.Calls.TypesAreCapitalised && capitalised(last) {
 		return r.callOnTypeOrValue(c, last, stats)
@@ -1982,7 +2962,9 @@ func (r *Resolver) callPath(c call, stats *Stats) decision {
 // expression with no name is never more than `low`. Below that limit the tier
 // is the one the language's measurement earned (CallTraits.Measured).
 func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) decision {
-	var members []registry.SymbolIndexEntry
+	// The Resolver's scratch slice (see Resolver.memberScratch): nothing below
+	// keeps members past this call.
+	members := r.memberScratch[:0]
 	delegating := false
 	for _, s := range c.cands {
 		if !isCallableKind(s.Kind) {
@@ -1990,6 +2972,12 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 		}
 		if s.ID == c.within {
 			delegating = true
+			continue
+		}
+		if c.spec.Calls.DynamicSelf && !rubyReachable(c.fr.Path, s.FilePath) {
+			continue
+		}
+		if c.spec.Name == "c_sharp" && !c.csharpCanReach(s) {
 			continue
 		}
 		// A method written in an object literal is a member of some object, and
@@ -2000,6 +2988,7 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 			members = append(members, s)
 		}
 	}
+	r.memberScratch = members[:0]
 	if len(members) == 0 {
 		if c.spec.Calls.ExtensionCalls {
 			return r.extensionFunction(c)
@@ -2016,7 +3005,7 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 
 	// A receiver named after a type is evidence about its type: `request` is
 	// usually a Request. It chooses between types that declare the member.
-	if hint := namingHint(c.ref); hint != "" && !c.producerStatesType {
+	if hint := namingHint(c.ref); hint != "" && !c.producerStatesType && !c.spec.isObjectMemberName(c.ref.Name) {
 		var named []registry.SymbolIndexEntry
 		for _, s := range members {
 			if owner, _ := memberOwner(s); strings.EqualFold(owner, hint) {
@@ -2036,20 +3025,39 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 				tier = weaker(tier, model.ConfidenceMedium)
 			}
 			tier = rustValueNameTier(c, tier)
+			if c.spec.Calls.Imports == ImportsNameDirectories && !r.goTypeInReach(c, o.first) {
+				// Go: no package the file is in or imports declares the type,
+				// so only the name ties the value to it.
+				tier = weaker(tier, model.ConfidenceMedium)
+			}
 			reason := ruleNamedAfterType
+			typeTier := tier
 			if o.overloaded() {
-				tier, reason = weaker(tier, model.ConfidenceLow), overloadedReason(ruleNamedAfterType, hint, o)
+				tier, reason = weaker(tier, o.tier()), overloadedReason(ruleNamedAfterType, hint, o)
 			}
 			best := candidate{o.first, tier, reason}
 			if r.deferOverride(c, best, members) {
 				return deferredCall
 			}
-			return bound(best)
+			d := bound(best)
+			if typeTier != tier {
+				d.typeConf = typeTier
+			}
+			return d
+		}
+		if len(named) == 0 && r.deferNamedAncestor(c, hint, stats) {
+			return deferredCall
 		}
 	}
 
 	if o, ok := oneDeclaration(c.spec, c.ref, members); ok {
 		first := o.first
+		if c.callableFieldNamed() {
+			// A field of this name may hold a function (a Go field of a func
+			// type, model.Symbol.Callable), and the call may be made through it:
+			// the method is not the only thing of the name a call reaches.
+			return ambiguousCall
+		}
 		if r.specs.IsGenericName(c.ref.Name) || c.spec.isCoreMember(c.ref.Name) {
 			// One `get` in a repository says nothing about what a `get(...)`
 			// meant; the others are in libraries that were never indexed. The
@@ -2066,7 +3074,7 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 			// The type is the only one to declare the name, and it declares it
 			// several times. "The only member" would be a false statement.
 			owner, _ := memberOwner(first)
-			return bound(candidate{first, weaker(weaker(c.spec.Calls.Measured.unknownReceiver(), limit), model.ConfidenceLow),
+			return bound(candidate{first, weaker(weaker(c.spec.Calls.Measured.unknownReceiver(), limit), o.tier()),
 				overloadedReason(ruleOnlyType, owner, o)})
 		}
 		reason := ruleOnlyMember
@@ -2080,6 +3088,69 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 		stats.CapDropped++
 	}
 	return ambiguousCall
+}
+
+// classExtends reports whether the class the call is written in names name as
+// a supertype where it is declared (`class Dynamic < Declaration`).
+func (c call) classExtends(name string) bool {
+	start := -1
+	for _, s := range c.fr.Symbols {
+		if s.FQN == c.fr.Path+":"+c.class {
+			start = s.StartLine
+			break
+		}
+	}
+	if start < 0 {
+		return false
+	}
+	for _, r := range c.fr.Refs {
+		if r.Line == start && r.Name == name && strings.Contains(r.Kind, "extend") {
+			return true
+		}
+	}
+	return false
+}
+
+// rubyReachable reports whether Ruby code in file from can call a method
+// defined in file to without a require that says so. Ruby loads nothing
+// implicitly: what a file reaches is what is required, the load path (lib/,
+// and app/ where a framework autoloads it) and, for a test, its own tree's
+// helpers. A script in benchmark/ is required by nothing, and library code
+// does not call into spec/.
+func rubyReachable(from, to string) bool {
+	if firstSegment(from) == firstSegment(to) {
+		return true
+	}
+	for _, seg := range strings.Split(path.Dir(to), "/") {
+		if seg == "lib" || seg == "app" {
+			return true
+		}
+	}
+	return false
+}
+
+// firstSegment is a path's top directory, "" for a file at the root.
+func firstSegment(p string) string {
+	if i := strings.IndexByte(p, '/'); i >= 0 {
+		return p[:i]
+	}
+	return ""
+}
+
+// callableFieldNamed reports whether the repository declares, in the calling
+// file's language, a field of the call's name that a call may be made through
+// (model.Symbol.Callable). The candidates a call is bound among hold no field,
+// so the field is looked up by name.
+func (c call) callableFieldNamed() bool {
+	if c.typesNamed == nil {
+		return false
+	}
+	for _, s := range c.typesNamed(c.ref.Name) {
+		if s.Callable && s.Kind == string(model.KindField) && s.Language == c.spec.Name {
+			return true
+		}
+	}
+	return false
 }
 
 // extensionFunction binds `x.f()` to a function that is not a member of any
@@ -2111,10 +3182,27 @@ func (r *Resolver) extensionFunction(c call) decision {
 		}
 		free = append(free, s)
 	}
-	if len(free) != 1 || r.specs.IsGenericName(c.ref.Name) || c.spec.isCoreMember(c.ref.Name) || r.callsTestHelper(c, free[0]) {
+	if len(free) == 0 || r.specs.IsGenericName(c.ref.Name) || c.spec.isCoreMember(c.ref.Name) || r.callsTestHelper(c, free[0]) {
 		return unresolvedCall
 	}
-	return bound(candidate{free[0], c.spec.Calls.Measured.extension(), ruleExtension})
+	if len(free) == 1 {
+		return bound(candidate{free[0], c.spec.Calls.Measured.extension(), ruleExtension})
+	}
+	// One name written once for each receiver type it extends (`fun
+	// RawOption.int()`, `fun RawArgument.int()`), all in one file: the index
+	// does not say which type this call's receiver is, but the file is the same
+	// whichever it is, so the call is bound to the first and held below the
+	// tier of a name that is written once. Written in two files, nothing says
+	// which one the call reaches.
+	for _, s := range free[1:] {
+		if s.FileID != free[0].FileID {
+			return unresolvedCall
+		}
+	}
+	first := candidate{free[0], model.ConfidenceMedium,
+		ruleExtension + fmt.Sprintf(", written %d times in one file for different receiver types; the first (%s) is its definition", len(free), free[0].FQN)}
+	first.confidence = weaker(first.confidence, c.spec.Calls.Measured.extension())
+	return bound(first)
 }
 
 // namingHint is the receiver as a type's name might be spelled: the last
@@ -2161,4 +3249,245 @@ func weaker(a, b model.Confidence) model.Confidence {
 		return b
 	}
 	return a
+}
+
+// genericTwin picks between a C# class and the generic class of the same name
+// (`RetryStrategyOptions` and `RetryStrategyOptions<TResult>`) that sit in one
+// directory, which the type lookup otherwise takes for one type declared in
+// parts. `new T(...)` with no type arguments written constructs the
+// non-generic one, and `new T<X>(...)` the generic one; a target-typed
+// `new()` names no type and never reaches here. It answers only when the
+// directory holds both kinds and exactly one matches the call, so a partial
+// class (all parts alike) is left to the ordinary pick.
+func genericTwin(c call, t typeRef) (registry.SymbolIndexEntry, bool) {
+	if c.spec.Name != "c_sharp" {
+		return registry.SymbolIndexEntry{}, false
+	}
+	wantGeneric := c.ref.TypeArgs != ""
+	dir := path.Dir(t.filePath)
+	var match []registry.SymbolIndexEntry
+	generic, plain := false, false
+	for _, s := range c.symbols[t.name] {
+		if !isConstructible(s) || path.Dir(s.FilePath) != dir || s.FQN != s.FilePath+":"+t.qual {
+			continue
+		}
+		if s.Generic {
+			generic = true
+		} else {
+			plain = true
+		}
+		if s.Generic == wantGeneric {
+			match = append(match, s)
+		}
+	}
+	if !generic || !plain || len(match) == 0 {
+		return registry.SymbolIndexEntry{}, false
+	}
+	first := match[0]
+	for _, s := range match[1:] {
+		if declaredBefore(s, first) {
+			first = s
+		}
+	}
+	return first, true
+}
+
+// builtinImplMember binds a call on a value of a builtin type (`u8`, `String`)
+// to a member the repository gives that very type: `impl Trait for u8 { fn
+// m() }` is declared under the owner `u8`, and `b.m()` on a u8 reaches it.
+// The language defines the type, so the repository has no declaration of it;
+// what it has is the impl, and a call counts as the standard library's only
+// when no impl of the repository's gives that type the method.
+func (c call) builtinImplMember(name string) (decision, bool) {
+	// Only Rust lets a repository add a method to a builtin type: an `impl`
+	// of its own trait for it. Elsewhere a repository's declaration of a
+	// platform type's member (a TypeScript `interface Response`) is a
+	// declaration of the platform's, not an addition to it.
+	if languageOfFile(c.fr) != "rust" || !c.spec.isBuiltinType(name) {
+		return decision{}, false
+	}
+	for _, s := range c.cands {
+		if s.Name != c.ref.Name || strings.TrimPrefix(s.FQN, s.FilePath+":") != name+"."+c.ref.Name {
+			continue
+		}
+		t := typeRef{name: name, fileID: s.FileID, filePath: s.FilePath, qual: name, strong: true}
+		if d, ok := c.bindMember(t, ruleStatedType); ok {
+			return d, true
+		}
+	}
+	return decision{}, false
+}
+
+// nestedTypeNamed identifies a nested type written with its outer type,
+// `Option.Builder`, in the languages that declare one type inside another and
+// name it that way. It is the one type whose qualified name ends in what was
+// written; two of them (an outer type of that name in two packages) leave it
+// open.
+func (r *Resolver) nestedTypeNamed(c call, segs []string) (typeRef, bool) {
+	if len(segs) != 2 || (c.spec.Name != "java" && c.spec.Name != "c_sharp") || !capitalised(segs[0]) || !capitalised(segs[1]) {
+		return typeRef{}, false
+	}
+	// The outer type must be one this file can see: an outer type from a
+	// library that has a Builder of its own is not the repository's.
+	outer, ok, _ := r.typeNamed(c, segs[0])
+	if !ok {
+		return typeRef{}, false
+	}
+	want := segs[0] + "." + segs[1]
+	var found typeRef
+	n := 0
+	for _, s := range c.symbols[segs[1]] {
+		if !isTypeKind(s.Kind) || !c.spec.canBind(s, model.EdgeReferences) {
+			continue
+		}
+		qual, _ := strings.CutPrefix(s.FQN, s.FilePath+":")
+		if qual != want && !strings.HasSuffix(qual, "."+want) {
+			continue
+		}
+		if s.FileID != outer.fileID {
+			continue
+		}
+		n++
+		found = typeRef{name: segs[1], fileID: s.FileID, filePath: s.FilePath, qual: qual, strong: true}
+	}
+	return found, n == 1
+}
+
+// ruleSiblingMethod is the reason of siblingObjectMethod's edges.
+const ruleSiblingMethod = "a method declared beside the one the call is written in"
+
+// siblingObjectMethod binds `this.m()` written in a method of an object
+// literal (`{ a() { this.m() }, m() {} }`: no class encloses it) to the one
+// method m declared in the same scope of the same file, the methods of a
+// literal being qualified alike (`setup.<locals>.a`, `setup.<locals>.m`; at
+// the top of a file, `a` and `m`). Called as the object's method, `this` is
+// that object; a framework that calls it with another `this` (a store, a
+// component instance) gives it the literal's methods too. That is not proven,
+// so the edge is `medium`, and two methods of the name in that scope (two
+// literals) are a choice the rule does not make. JavaScript and TypeScript
+// only.
+func (c call) siblingObjectMethod() (decision, bool) {
+	if !esLanguage(c.spec.Name) || c.within == 0 {
+		return decision{}, false
+	}
+	inMethod := false
+	for _, s := range c.fr.Symbols {
+		if s.ID == c.within {
+			inMethod = s.Kind == string(model.KindMethod)
+			break
+		}
+	}
+	if !inMethod {
+		return decision{}, false
+	}
+	parent := ""
+	if i := strings.LastIndexByte(c.scope, '.'); i >= 0 {
+		parent = c.scope[:i]
+	}
+	var found []registry.SymbolIndexEntry
+	for _, s := range c.cands {
+		if s.FileID != c.fr.FileID || s.Kind != string(model.KindMethod) {
+			continue
+		}
+		qual, ok := strings.CutPrefix(s.FQN, s.FilePath+":")
+		if !ok || qual != s.Name && !strings.HasSuffix(qual, "."+s.Name) {
+			continue
+		}
+		if strings.TrimSuffix(strings.TrimSuffix(qual, s.Name), ".") != parent {
+			continue
+		}
+		found = append(found, s)
+	}
+	if len(found) != 1 {
+		return decision{}, false
+	}
+	return bound(candidate{found[0], model.ConfidenceMedium, ruleSiblingMethod}), true
+}
+
+// swiftLabelled is the members of a Swift type the call's argument labels fit,
+// where they fit none of the nearest group: `r.validate(with: x)` on a type
+// whose own file declares `validate(_:)` and an extension elsewhere
+// `validate(with:)`. So it is where the call's trailing closure has no
+// parameter to fill in the nearest group. The rank is membersOf's.
+func (c call) swiftLabelled(t typeRef, group []registry.SymbolIndexEntry) ([]registry.SymbolIndexEntry, int, bool) {
+	if c.spec.Name != "swift" || len(group) == 0 {
+		return nil, 0, false
+	}
+	labels := true // the labels rule out all of the group
+	for _, g := range group {
+		if labelsRuleOut(c.ref, g) {
+			continue
+		}
+		if labels = false; !closureRulesOut(c.ref, g) {
+			return nil, 0, false
+		}
+	}
+	var fit, takes []registry.SymbolIndexEntry
+	for _, s := range c.cands {
+		if labelsFit(c.ref, s) {
+			fit = append(fit, s)
+			if !closureRulesOut(c.ref, s) {
+				takes = append(takes, s)
+			}
+		}
+	}
+	if got, rank := membersOf(c.spec, t, takes); len(got) > 0 {
+		return got, rank, true
+	}
+	if !labels {
+		return nil, 0, false
+	}
+	fit, rank := membersOf(c.spec, t, fit)
+	return fit, rank, len(fit) > 0
+}
+
+// overloadedInAnotherExtension reports whether a type has a callable member of
+// the call's name declared outside the group bindMember chose: in another file
+// or directory, under the same owner. One whose argument labels the call's
+// cannot be, or that cannot take its trailing closure, is not an alternative
+// to a member that fits.
+func (c call) overloadedInAnotherExtension(t typeRef, chosen registry.SymbolIndexEntry, group []registry.SymbolIndexEntry) bool {
+	in := make(map[int64]bool, len(group))
+	for _, g := range group {
+		in[g.ID] = true
+	}
+	fits := labelsFit(c.ref, chosen)
+	takes := fits && !closureRulesOut(c.ref, chosen)
+	for _, s := range c.cands {
+		if fits && labelsRuleOut(c.ref, s) || takes && closureRulesOut(c.ref, s) {
+			continue
+		}
+		if !in[s.ID] && s.Name == c.ref.Name && isCallableKind(s.Kind) && ownerQual(s) == t.qual {
+			return true
+		}
+	}
+	return false
+}
+
+// producedByBuiltin reports, for Ruby, whether the local the call is made on
+// was assigned from a call on a class the language defines and the repository
+// does not reopen with this member: `f = File.open(path); f.each_line {...}`
+// is a call on a core File (or whatever its block returns), not on the one
+// repository class with an each_line. Measured on a Ruby fixture, where it was
+// bound to that class at medium. A repository definition of the member on a
+// type of the builtin's name (`class File; def each_line`) keeps the name rules.
+func (c call) producedByBuiltin() bool {
+	if c.spec.Name != "ruby" || c.ref.ValueLine == 0 {
+		return false
+	}
+	for _, p := range c.fr.Refs {
+		if p.Line != c.ref.ValueLine || p.Col != c.ref.ValueCol {
+			continue
+		}
+		if p.ReceiverKind != model.ReceiverName || !c.spec.isBuiltinType(p.Receiver) {
+			return false
+		}
+		for _, s := range c.cands {
+			if ownerName := lastQualSegment(ownerQual(s)); ownerName == p.Receiver {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }

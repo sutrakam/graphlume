@@ -34,7 +34,7 @@ func TestHashBytesMatchesHashFile(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			streamed, binary, err := hashFile(path, DefaultMaxFileSize)
+			streamed, binary, err := hashFile(openTestRoot(t, dir), name, DefaultMaxFileSize)
 			if err != nil {
 				t.Fatalf("hashFile: %v", err)
 			}

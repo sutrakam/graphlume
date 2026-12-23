@@ -1,6 +1,6 @@
 # Objective-C: @interface and @implementation (class), categories (class, named by the
 # category), @protocol (interface), methods declared or defined (method, named by the
-# first selector part), properties and instance variables (field), C functions,
+# whole selector, `scaleBy:animated:`), properties and instance variables (field), C functions,
 # typedefs (struct/enum/union class, others type_alias), file-level variables
 # (constant when const). Extensions, extern declarations, prototypes, macros and
 # NS_ENUM typedefs are not listed; see KNOWN_GAPS.md.
@@ -15,9 +15,9 @@ Shape.h	28	class	Shape
 Shape.h	30	field	name
 Shape.h	31	field	area
 Shape.h	32	field	kind
-Shape.h	34	method	shapeWithName
-Shape.h	35	method	initWithName
-Shape.h	36	method	scaleBy
+Shape.h	34	method	shapeWithName:
+Shape.h	35	method	initWithName:kind:
+Shape.h	36	method	scaleBy:animated:
 Shape.h	38	method	reset
 Shape.h	42	class	Printing
 Shape.h	43	method	printSummary
@@ -27,16 +27,16 @@ Shape.h	49	field	radius
 Shape.h	56	class	Registry
 Shape.h	57	field	items
 Shape.h	58	field	onChange
-Shape.h	59	method	addObject
+Shape.h	59	method	addObject:
 Shape.m	3	variable	shapeCounter
 Shape.m	4	constant	ShapeDefaultSize
 Shape.m	6	function	logShape
 Shape.m	11	field	history
 Shape.m	12	method	recordChange
 Shape.m	15	class	Shape
-Shape.m	19	method	shapeWithName
-Shape.m	24	method	initWithName
-Shape.m	33	method	scaleBy
+Shape.m	19	method	shapeWithName:
+Shape.m	24	method	initWithName:kind:
+Shape.m	33	method	scaleBy:animated:
 Shape.m	39	method	reset
 Shape.m	43	method	draw
 Shape.m	47	method	recordChange
@@ -50,19 +50,19 @@ Shape.m	81	constant	kDefaultName
 Shape.m	83	class	Cell
 Shape.m	87	function	ShapeName
 Shape.m	91	class	Registry
-Shape.m	93	method	addObject
+Shape.m	93	method	addObject:
 Session.h	11	interface	SessionDelegate
-Session.h	13	method	session
-Session.h	16	method	session
+Session.h	13	method	session:didFinish:
+Session.h	16	method	session:shouldRetry:
 Session.h	20	class	Session
 Session.h	22	field	session
 Session.h	23	field	name
 Session.h	24	field	completion
-Session.h	26	method	initWithName
+Session.h	26	method	initWithName:
 Session.h	28	method	init
 Session.h	30	method	new
-Session.h	32	method	invalidateAndCancel
-Session.h	34	method	taskWithRequest
+Session.h	32	method	invalidateAndCancel:
+Session.h	34	method	taskWithRequest:completion:
 Session.h	37	method	legacyStart
 Session.h	39	method	oldStart
 Session.h	41	method	start

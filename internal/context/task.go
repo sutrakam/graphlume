@@ -24,6 +24,25 @@ type Term struct {
 	// source of surprises, and the only job here is to bridge the plural and
 	// gerund forms that separate English prose from code identifiers.
 	Stem string
+
+	// Rarity is the share of Weight the term keeps as TEXT evidence, from how
+	// few of the index's files contain it (see weighByRarity); 0 means it was
+	// not measured, and counts as 1.
+	Rarity float64
+}
+
+// textWeight is the term's weight as text evidence: its weight in the
+// sentence scaled by its rarity in the repository.
+//
+// Names are scored by Weight alone. A name is already specific in a way text
+// is not — the task naming FindTests outright is strong evidence however
+// common "find" and "tests" are — and nameCoverage is what tells a whole-name
+// match from a common word inside a long one.
+func (t Term) textWeight() float64 {
+	if t.Rarity <= 0 {
+		return t.Weight
+	}
+	return t.Weight * t.Rarity
 }
 
 // Intent is a task normalised into something retrievable.
@@ -39,6 +58,11 @@ type Intent struct {
 	// Verbs are the recognised action words, kept for Interpretation rather
 	// than for retrieval.
 	Verbs []string
+
+	// Lexicon lists the terms the domain lexicon added, in sorted order. They
+	// are also in Terms, at weightLexicon. Empty for any task that names an
+	// identifier.
+	Lexicon []string
 }
 
 // Weights assigned during extraction. Exported as constants rather than tuning
@@ -74,6 +98,16 @@ var stopwords = map[string]bool{
 	"so": true, "if": true, "not": true, "no": true, "all": true, "any": true,
 	"should": true, "must": true, "can": true, "will": true, "would": true,
 	"new": true, "old": true, "code": true, "please": true,
+	// The grammar of a question. A task is as often asked as ordered ("why
+	// does indexing twice differ", "make sure we never print a password"),
+	// and these words are its scaffolding: on a large repository the rare
+	// ones ("sure", "whether") outranked the task's subject as text evidence,
+	// because rarity cannot tell an idiom from a noun.
+	"why": true, "how": true, "what": true, "where": true, "which": true,
+	"who": true, "does": true, "did": true, "are": true, "was": true,
+	"sure": true, "whether": true, "about": true, "through": true,
+	"you": true, "your": true, "they": true, "their": true, "there": true,
+	"than": true, "then": true, "also": true, "just": true,
 }
 
 // minTermRunes drops one- and two-character fragments. They match almost
@@ -130,7 +164,19 @@ func ParseTask(task string) Intent {
 		}
 	}
 
-	expandConcepts(strings.ToLower(task), note)
+	// The lexicon only helps a task written as a question in prose; a task
+	// that names code already says what it means. A word the task itself
+	// supplied is not a lexicon term.
+	if len(in.Identifiers) == 0 {
+		for _, term := range expandConcepts(conceptRules, strings.ToLower(task), maxLexiconTerms) {
+			if _, ok := weights[term]; ok || len([]rune(term)) < minTermRunes || stopwords[term] {
+				continue
+			}
+			note(term, weightLexicon)
+			in.Lexicon = append(in.Lexicon, term)
+		}
+		sort.Strings(in.Lexicon)
+	}
 
 	in.Terms = make([]Term, 0, len(weights))
 	for text, w := range weights {
@@ -175,6 +221,15 @@ func (in Intent) TotalWeight() float64 {
 	var total float64
 	for _, t := range in.Terms {
 		total += t.Weight
+	}
+	return total
+}
+
+// textTotal is the denominator for text coverage, in textWeight.
+func (in Intent) textTotal() float64 {
+	var total float64
+	for _, t := range in.Terms {
+		total += t.textWeight()
 	}
 	return total
 }

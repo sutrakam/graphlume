@@ -3,9 +3,8 @@ package multirepo
 import (
 	"testing"
 
-	"github.com/odvcencio/gotreesitter/grammars"
-
 	"github.com/sutrakam/graphlume/internal/analyze/api"
+	"github.com/sutrakam/graphlume/internal/grammarset"
 )
 
 // everySpelling is one source text carrying a call and a route in each
@@ -14,6 +13,9 @@ import (
 // is the one thing the table in contract_coverage.go has to agree with.
 const everySpelling = `
 fetch("/api/a");
+requests.get("/api/a")
+_http.GetAsync("/api/a");
+$client->get('/api/a');
 resp, err := http.Get("/api/a")
 app.get("/api/a", handler);
 mux.HandleFunc("GET /api/a", handler)
@@ -51,7 +53,7 @@ func TestCoverageTableMatchesTheExtractors(t *testing.T) {
 	}
 	for _, row := range rows {
 		t.Run(row.file, func(t *testing.T) {
-			entry := grammars.DetectLanguage(row.file)
+			entry := grammarset.DetectLanguage(row.file)
 			if entry == nil {
 				t.Fatalf("the indexer recognises no language for %s, so the name %q in the "+
 					"coverage table can never match a member's file counts", row.file, row.language)
@@ -85,13 +87,28 @@ func TestCoverageTableMatchesTheExtractors(t *testing.T) {
 func TestDataLanguagesGetNoCoverageWarning(t *testing.T) {
 	read, notRead := splitLanguages(map[string]int{
 		"yaml": 40, "json": 12, "markdown": 9, "gomod": 1, "sql": 3, "dockerfile": 1,
-		"go": 7, "java": 5,
+		"go": 7, "swift": 5,
 	}, clientCallLanguage)
 
 	if len(read) != 1 || read[0] != (LanguageFiles{Language: "go", Files: 7}) {
 		t.Errorf("read = %+v, want only go", read)
 	}
-	if len(notRead) != 1 || notRead[0] != (LanguageFiles{Language: "java", Files: 5}) {
-		t.Errorf("notRead = %+v, want only java", notRead)
+	if len(notRead) != 1 || notRead[0] != (LanguageFiles{Language: "swift", Files: 5}) {
+		t.Errorf("notRead = %+v, want only swift", notRead)
+	}
+}
+
+// TestUnreadServiceLanguagePremise: internal/cli's
+// TestSystemContractsSayWhenAMembersCallsAreNotExtracted needs a service
+// language whose outbound calls are not extracted. It used Java until Java
+// calls became extracted, and then failed on every run; this names the
+// premise, so the next such change fails here with the reason.
+func TestUnreadServiceLanguagePremise(t *testing.T) {
+	if !serviceLanguage("scala") || clientCallLanguage("scala") {
+		t.Fatal("scala is no longer a service language whose calls are unread; " +
+			"change the member language in TestSystemContractsSayWhenAMembersCallsAreNotExtracted")
+	}
+	if !clientCallLanguage("java") {
+		t.Fatal("java client calls are extracted (RestTemplate, WebClient, Feign)")
 	}
 }

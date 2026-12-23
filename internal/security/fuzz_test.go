@@ -54,6 +54,11 @@ func FuzzRedact(f *testing.F) {
 		"password:\r\nsecret:\r\n",
 		strings.Repeat("eyJ", 400),
 		strings.Repeat("AKIA", 400),
+		strings.Repeat("SK"+strings.Repeat("a1b2c3d4", 4), 50),
+		strings.Repeat("sk-"+strings.Repeat("A1b2", 12), 20),
+		strings.Repeat("SG."+strings.Repeat("aB3d", 6), 50),
+		"AccountKey=" + strings.Repeat("Ab3+", 30) + "===",
+		strings.Repeat("hf_", 100) + strings.Repeat("aB3d", 20),
 		"\n\n\n\n=\n:\n-----\n",
 	}
 	for _, s := range seeds {
@@ -174,4 +179,53 @@ func indexLines(text string) []int {
 		}
 	}
 	return starts
+}
+
+// FuzzMaskHCLValues holds the masker to its two structural promises: every
+// input line is an output line, and masking masked text changes nothing.
+func FuzzMaskHCLValues(f *testing.F) {
+	for _, s := range []string{
+		terraformValues, "a = \"x${b}\"\n", "x = <<EOT\nv\nEOT\n", "0[0", `A 0"${#0}"0`,
+		"k = { \"a\" = 1, b: \"c\" }\n", "v = \"$${raw}\"\n", "/* open\n", "s = \"unterminated\n",
+	} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		out, _ := maskHCLValues(s)
+		if strings.Count(out, "\n") != strings.Count(s, "\n") {
+			t.Fatalf("line count changed: %q -> %q", s, out)
+		}
+		if again, _ := maskHCLValues(out); again != out {
+			t.Fatalf("not idempotent: %q -> %q -> %q", s, out, again)
+		}
+	})
+}
+
+// FuzzMaskHCLPlantedValue plants a value after an `=` behind arbitrary text.
+// The text may hold no quote, comment or heredoc marker, which could turn the
+// planted line into a comment. The value must never survive.
+func FuzzMaskHCLPlantedValue(f *testing.F) {
+	f.Add("resource \"a\" \"b\" {\n", "hunter2")
+	f.Add("x = [\n  {\n", "plainvalue9")
+	f.Fuzz(func(t *testing.T, prefix, value string) {
+		prefix = strings.Map(func(r rune) rune {
+			if strings.ContainsRune("/#<\"\\", r) {
+				return -1
+			}
+			return r
+		}, prefix)
+		value = strings.Map(func(r rune) rune {
+			if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+				return r
+			}
+			return -1
+		}, value)
+		if len(value) < 6 || strings.Contains(prefix, value) {
+			return
+		}
+		out, _ := maskHCLValues(prefix + "\nk = \"" + value + "\"\n")
+		if strings.Contains(out, value) {
+			t.Fatalf("value %q survived in %q", value, out)
+		}
+	})
 }

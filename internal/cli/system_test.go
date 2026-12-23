@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,43 +10,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
-
 	"github.com/sutrakam/graphlume/internal/multirepo"
 	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // runSystemCLI executes `graphlume system` in-process.
-//
-// The command is assembled here rather than fetched out of NewRoot so the test
-// exercises newSystemCmd itself and does not depend on where in the root tree
-// the command happens to be registered — the same reason runDiffCLI does it.
 func runSystemCLI(t *testing.T, projectRoot string, args ...string) (string, error) {
 	t.Helper()
-
-	g := &Global{}
-	root := &cobra.Command{
-		Use:           "graphlume",
-		SilenceUsage:  true,
-		SilenceErrors: true,
-		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			return g.setup(cmd)
-		},
-	}
-	pf := root.PersistentFlags()
-	pf.BoolVar(&g.JSON, "json", false, "emit machine-readable JSON on stdout")
-	pf.BoolVarP(&g.Verbose, "verbose", "v", false, "verbose logging")
-	pf.BoolVarP(&g.Quiet, "quiet", "q", false, "suppress all logging")
-	pf.StringVar(&g.Project, "project", "", "project root")
-	root.AddCommand(newSystemCmd(g))
-
-	var out bytes.Buffer
-	root.SetOut(&out)
-	root.SetErr(&out)
-	root.SetArgs(append([]string{"--project", projectRoot, "--quiet", "system"}, args...))
-
-	err := root.ExecuteContext(context.Background())
-	return out.String(), err
+	return runAlone(t, projectRoot, "system", newSystemCmd, args...)
 }
 
 // execSeed applies raw INSERTs to a freshly initialised index.
@@ -163,13 +133,13 @@ func apiIndex(t *testing.T) string {
 		   VALUES(205,1,20,'function','Purge','internal/http/routes.go:Purge',
 		          82,90,'high','source_code')`,
 
-		`INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence,
+		`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence,
 		                   evidence_file, evidence_line, source, detail)
 		   VALUES(1,200,201,'EXPOSES','medium','internal/http/routes.go',31,'source_code','chi router')`,
-		`INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence,
+		`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence,
 		                   evidence_file, evidence_line, source, detail)
 		   VALUES(1,202,203,'EXPOSES','high','internal/http/routes.go',32,'source_code','chi router')`,
-		`INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence,
+		`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence,
 		                   evidence_file, evidence_line, source, detail)
 		   VALUES(1,204,205,'EXPOSES','high','internal/http/routes.go',33,'source_code','chi router')`,
 	})
@@ -178,6 +148,7 @@ func apiIndex(t *testing.T) string {
 // TestSystemJoinsCallToEndpointAcrossTwoIndexes is the capability itself: two
 // separate databases, one answer.
 func TestSystemJoinsCallToEndpointAcrossTwoIndexes(t *testing.T) {
+	parallelTest(t)
 	web, api := webIndex(t), apiIndex(t)
 	here := isolate(t)
 
@@ -232,6 +203,7 @@ func TestSystemJoinsCallToEndpointAcrossTwoIndexes(t *testing.T) {
 // TestSystemEdgeCarriesTheMinimumAndIsNeverExact is the honesty rule the whole
 // product is differentiated on, asserted end to end rather than on the engine.
 func TestSystemEdgeCarriesTheMinimumAndIsNeverExact(t *testing.T) {
+	parallelTest(t)
 	web, api := webIndex(t), apiIndex(t)
 	here := isolate(t)
 	rep := systemJSON(t, here, "--member", "web="+web, "--member", "api="+api)
@@ -281,6 +253,7 @@ func TestSystemEdgeCarriesTheMinimumAndIsNeverExact(t *testing.T) {
 // TestSystemReportsWhatItCouldNotJoin: a dropped call is an invisible gap, and
 // an invisible gap in a federated view reads as completeness.
 func TestSystemReportsWhatItCouldNotJoin(t *testing.T) {
+	parallelTest(t)
 	web, api := webIndex(t), apiIndex(t)
 	here := isolate(t)
 
@@ -320,6 +293,7 @@ func TestSystemReportsWhatItCouldNotJoin(t *testing.T) {
 // never built contributes nothing, and without this the report would be a
 // smaller system rendered as a complete one.
 func TestSystemAbsentMemberIsReportedAndChangesTheExitCode(t *testing.T) {
+	parallelTest(t)
 	web, api := webIndex(t), apiIndex(t)
 	here := isolate(t)
 	missing := filepath.Join(t.TempDir(), "billing", IndexDir, IndexFile)
@@ -374,6 +348,7 @@ func TestSystemAbsentMemberIsReportedAndChangesTheExitCode(t *testing.T) {
 // identical to somebody staring at a member with no edges, and each has a
 // different fix.
 func TestSystemUncommittedMemberIsDistinguishedFromAnAbsentOne(t *testing.T) {
+	parallelTest(t)
 	web := webIndex(t)
 	empty := seedMember(t, nil) // initialised schema, nothing indexed
 	here := isolate(t)
@@ -391,6 +366,7 @@ func TestSystemUncommittedMemberIsDistinguishedFromAnAbsentOne(t *testing.T) {
 // TestSystemMemberProvenanceIsReported: an index written by another build holds
 // edges this build would not produce, and nothing on disk announces that.
 func TestSystemMemberProvenanceIsReported(t *testing.T) {
+	parallelTest(t)
 	web := webIndex(t)
 	old := seedMember(t, []string{
 		`INSERT INTO index_runs(id, status, committed, started_unix, finished_unix,
@@ -428,6 +404,7 @@ func TestSystemMemberProvenanceIsReported(t *testing.T) {
 // its member list; if it disagreed with the flags it would be a second source
 // of truth rather than a convenience.
 func TestSystemEstateFileIsEquivalentToFlags(t *testing.T) {
+	parallelTest(t)
 	web, api := webIndex(t), apiIndex(t)
 	here := isolate(t)
 
@@ -455,6 +432,7 @@ func TestSystemEstateFileIsEquivalentToFlags(t *testing.T) {
 // reading, and picking one silently is how a tool answers a question nobody
 // asked.
 func TestSystemRefusesDegenerateInvocations(t *testing.T) {
+	parallelTest(t)
 	web := webIndex(t)
 	here := isolate(t)
 

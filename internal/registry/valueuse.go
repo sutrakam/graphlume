@@ -98,7 +98,7 @@ func (r *Registry) unrecordedMentions(ctx context.Context, runID int64, name str
 
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT f.path, sr.start_line
-		  FROM symbol_references sr INDEXED BY idx_refs_run_name
+		  FROM symbol_references sr INDEXED BY idx_refs_name_binding
 		  JOIN files f ON f.id = sr.file_id
 		 WHERE sr.index_run_id = ? AND sr.name = ?
 		 LIMIT ?`, runID, name, refLineCap+1)
@@ -130,7 +130,7 @@ func (r *Registry) unrecordedMentions(ctx context.Context, runID int64, name str
 	// references listed them, and lowered impact's certainty for it.
 	erows, err := r.db.QueryContext(ctx, `
 		SELECT e.evidence_file, e.evidence_line
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN symbols d ON d.id = e.dst_id
 		 WHERE e.index_run_id = ? AND d.index_run_id = ? AND d.name = ?
 		 LIMIT ?`, runID, runID, name, refLineCap+1)
@@ -242,11 +242,10 @@ func (r *Registry) mentionFiles(ctx context.Context, runID int64, name string, l
 	}
 	args = append(args, limit)
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT f.path, f.language, files_fts.content
-		  FROM files_fts
-		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  JOIN files f         ON f.id = m.file_id
-		 WHERE files_fts MATCH ?
+		SELECT f.path, f.language, gl_file_blob(fb.zstd, fb.raw_len)
+		  FROM files f
+		  JOIN file_blobs fb ON fb.file_id = f.id
+		 WHERE f.id IN (`+ftsMatchedFiles+`)
 		   AND f.index_run_id = ?
 		   AND f.language IN (`+ph+`)
 		 LIMIT ?`, args...)

@@ -133,26 +133,32 @@ func TestJPAEntityDeclaresTableAndColumns(t *testing.T) {
 // TestJPARepositoryAccesses is the case that makes JPA worth doing: a Spring
 // Data interface contains no query text at all, and every fact about it is in
 // its type parameter and its method names.
+//
+// The Payment entity is declared in another file (Payment.java), which is
+// where an @Table(name=…) would be, so each access is staged as a reference
+// to the entity, carrying the naming strategy's table (`payment`) for a
+// repository whose entity no file declares. The whole-run pass binds it:
+// TestRegistryBindsORMUsesAcrossFiles in internal/pipeline.
 func TestJPARepositoryAccesses(t *testing.T) {
 	checkFixture(t, "PaymentRepository.java", []wantAccess{
 		{
 			// Extending JpaRepository IS the declaration of CRUD on Payment.
 			line: 8, verb: "jpa.JpaRepository", access: AccessReadWrite,
-			tables: []string{"payment"}, certain: true, symbol: "PaymentRepository",
+			tables: []string{"@entity:~payment:payment"}, certain: true, symbol: "PaymentRepository",
 		},
 		{
 			line: 10, verb: "jpa.findByMerchantId", access: AccessRead,
-			tables: []string{"payment"}, certain: true, symbol: "findByMerchantId",
+			tables: []string{"@entity:~payment:payment"}, certain: true, symbol: "findByMerchantId",
 		},
 		{
 			line: 12, verb: "jpa.countByStatus", access: AccessRead,
-			tables: []string{"payment"}, certain: true, symbol: "countByStatus",
+			tables: []string{"@entity:~payment:payment"}, certain: true, symbol: "countByStatus",
 		},
 		{
 			// `deleteBy` is a write. Classified from the Spring Data subject
 			// keyword, which is a declaration, not a guess about a name.
 			line: 14, verb: "jpa.deleteByCreatedAtBefore", access: AccessWrite,
-			tables: []string{"payment"}, certain: true, symbol: "deleteByCreatedAtBefore",
+			tables: []string{"@entity:~payment:payment"}, certain: true, symbol: "deleteByCreatedAtBefore",
 		},
 	})
 }
@@ -161,11 +167,11 @@ func TestJPAEntityManagerAccesses(t *testing.T) {
 	checkFixture(t, "PaymentDao.java", []wantAccess{
 		{
 			line: 12, verb: "jpa.find", access: AccessRead,
-			tables: []string{"payment"}, certain: true, symbol: "load",
+			tables: []string{"@entity:~payment:payment"}, certain: true, symbol: "load",
 		},
 		{
 			line: 16, verb: "jpa.persist", access: AccessWrite,
-			tables: []string{"payment"}, certain: true, symbol: "store",
+			tables: []string{"@entity:~payment:payment"}, certain: true, symbol: "store",
 		},
 	})
 }
@@ -228,14 +234,14 @@ func TestNonORMFilesYieldNothing(t *testing.T) {
 	}
 }
 
-// TestUnknownLanguagesAreNotGuessedAt: the three ecosystems chosen are the
-// three implemented. A Ruby or TypeScript file must produce nothing rather than
-// a partial answer, because a partial answer is indistinguishable from a
+// TestUnknownLanguagesAreNotGuessedAt: a file whose ecosystem is not
+// implemented, or that never names a framework base class or import, must
+// produce nothing rather than a partial answer, because a partial answer is indistinguishable from a
 // complete one downstream.
 func TestUnknownLanguagesAreNotGuessedAt(t *testing.T) {
-	src := []byte(`class Order < ActiveRecord::Base; end
+	src := []byte(`class Order < Base; end
 Order.where(status: "paid").destroy_all`)
-	for _, path := range []string{"order.rb", "order.ts", "order.php", "Order.kt", "order"} {
+	for _, path := range []string{"order.ts", "order.php", "Order.kt", "order.swift", "order"} {
 		if got := ORMStatements(path, src); len(got) != 0 {
 			t.Errorf("%s: got %d accesses, want none — that ecosystem is not implemented", path, len(got))
 		}
@@ -554,5 +560,34 @@ const p = service.payment.create();
 		if len(stmts) != 0 {
 			t.Fatalf("expected 0 statements for non-prisma file, got %d", len(stmts))
 		}
+	})
+}
+
+// TestJPAKotlinEntities: a Kotlin entity, repository and EntityManager call are
+// read the way their Java forms are.
+func TestJPAKotlinEntities(t *testing.T) {
+	checkFixture(t, "Invoice.kt", []wantAccess{
+		{
+			line: 11, verb: "jpa.@Entity", access: AccessDDL,
+			tables:  []string{"invoices"},
+			columns: []string{"invoice_id", "merchant_id"},
+			certain: true, symbol: "Invoice",
+		},
+		{
+			line: 17, verb: "jpa.JpaRepository", access: AccessReadWrite,
+			tables: []string{"invoices"}, certain: true,
+		},
+		{
+			line: 18, verb: "jpa.findByMerchantId", access: AccessRead,
+			tables: []string{"invoices"}, certain: true,
+		},
+		{
+			line: 19, verb: "jpa.deleteByStatus", access: AccessWrite,
+			tables: []string{"invoices"}, certain: true,
+		},
+		{
+			line: 24, verb: "jpa.find", access: AccessRead,
+			tables: []string{"invoices"}, certain: true, symbol: "load",
+		},
 	})
 }

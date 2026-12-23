@@ -88,11 +88,26 @@ type callShape struct {
 	// none. See producerOf.
 	from uint32
 
+	// member is true for an indirect call of a name destructured from a
+	// call's result (`const { save } = useStore(); save()`): from names that
+	// call, and the callee is the member of its result named like the local.
+	// See DestructuredCallSuffix.
+	member bool
+
 	// reassigns is true for a call on a local value that is the whole right
 	// side of an assignment back to that value (`x = x.f(a)`), where the value
 	// still carries the call it was initialised from (from != 0). The resolver
 	// keeps that producer only if f returns the type the producer's result has.
 	reassigns bool
+
+	// chain is true for a call on the value of another call (from names that
+	// call): such a call is recorded at its own name, not at the start of the
+	// expression, which every call of the chain shares. See chain.go.
+	chain bool
+
+	// typeArgs is, for a model.ReceiverType call on a variable, the generic
+	// arguments of the type the source states for it. See Reference.TypeArgs.
+	typeArgs string
 }
 
 // shapeFacts is everything the walk reports about one file.
@@ -127,6 +142,21 @@ type shBinding struct {
 	// declaration assigns, when it states no type; 0 otherwise. Withdrawn, as
 	// typ is, by a second declaration that disagrees. See producerOf.
 	from uint32
+
+	// args is the canonical generic argument list of the stated type, for a
+	// language in typeArgLanguages; "" when unknown or when two declarations
+	// disagree. argsSeen marks that one declaration has set it.
+	args     string
+	argsSeen bool
+
+	// member is true when the name was destructured, under its own name,
+	// from the result of the call from names (`const { save } = use()`):
+	// it holds the member save of what that call returns, not the result.
+	member bool
+
+	// once is true for a module-level const assigned from the call from: no
+	// other assignment can change what it holds. See declare.
+	once bool
 }
 
 type shScope struct {
@@ -147,6 +177,10 @@ type shScope struct {
 	owner string
 
 	decls map[string]shBinding
+
+	// generics maps the type parameters a Rust function, impl or trait declares
+	// to the trait that bounds each (shape_rust_bounds.go); nil elsewhere.
+	generics map[string]string
 }
 
 type shWalker struct {
@@ -181,10 +215,31 @@ type shWalker struct {
 	// callStarts holds callEnds' keys in order.
 	callStarts []uint32
 
+	// callByRange maps the byte range of a call expression to the start of the
+	// name it calls, in the languages whose chains are linked. See chain.go.
+	callByRange map[[2]uint32]uint32
+
 	// selfCalls holds the name start of each call that is the whole right side
 	// of an assignment back to the variable it is called on: `x = x.f(a)`.
 	// See reassigned.
 	selfCalls map[uint32]struct{}
+
+	// producerKeys holds, for each producing call producerOf accepted, the text
+	// of its callee. Two declarations of one name whose producers are the same
+	// callee (`let mut set = Set::empty();` written twice in a test) state the
+	// same thing, and are not a disagreement.
+	producerKeys map[uint32]string
+
+	// zigLiterals maps the name start of a Zig decl-literal call
+	// (`var eds: std.ArrayList(T) = try .initCapacity(a, n)`) to the type the
+	// declaration states: the call is a member of that type.
+	zigLiterals map[uint32]string
+
+	// zigUnsure holds, per scope, the Zig names some declaration there gives
+	// no type: blocks are not scopes here, so `const ty = f() orelse ...` in
+	// one switch prong and `const ty: InternPool.Index = ...` in another are
+	// one name of one function, and the stated type is not every ty's.
+	zigUnsure map[int]map[string]bool
 }
 
 type shFlags uint8
@@ -211,6 +266,19 @@ var implicitThisLanguages = map[string]bool{
 // namespaces — `JsonReader reader = reader(json)` calls the METHOD — and a
 // Ruby local is invoked with `.call`, never with parentheses.
 var callsNeverReachVariables = map[string]bool{"java": true, "ruby": true}
+
+// returnedCallLanguages are the languages whose indirect call of a local
+// carries the call that initialised the local (callShape.from), so that a
+// local holding the function another function returns (`const use = make();
+// use()`) can be followed to it. JavaScript and TypeScript, in which a
+// factory returning a function it declares is an everyday shape.
+var returnedCallLanguages = map[string]bool{"javascript": true, "typescript": true, "tsx": true}
+
+// producerOnlyLanguages record, on a call made on a local, the call the local
+// was assigned from, with no return type read for it: in Ruby the resolver
+// reads that `f = File.open(path)` holds a core File, whatever each_line the
+// repository defines (infer/shaped.go producedByBuiltin).
+var producerOnlyLanguages = map[string]bool{"ruby": true}
 
 // callConstructsLanguages are the languages that construct an object by
 // calling its type with no keyword: `val q = Queue()`.
@@ -251,7 +319,7 @@ func (p *genericParser) analyzeShapes(tree *ts.Tree, src []byte, tags []ts.Tag) 
 	for _, tag := range tags {
 		w.want[tag.NameRange.StartByte] = struct{}{}
 	}
-	if returnsTypes(w.language) {
+	if returnsTypes(w.language) || returnedCallLanguages[w.language] || producerOnlyLanguages[w.language] {
 		w.callEnds = make(map[uint32]uint32, len(tags))
 		for _, tag := range tags {
 			if isCallTag(tag.Kind) {
@@ -273,12 +341,28 @@ func (p *genericParser) analyzeShapes(tree *ts.Tree, src []byte, tags []ts.Tag) 
 	}
 
 	w.visit(tree.RootNode(), 0, 0, "", 0, false)
+	w.indexCallRanges(tags, facts)
 
+	byRange := newDescIndex(tree.RootNode())
 	for _, tag := range tags {
 		at := tag.NameRange.StartByte
 		switch {
 		case isCallTag(tag.Kind):
 			facts.calls[at] = w.typedShape(facts.calls[at], w.scopeOf(at), tag.Name)
+			if sh := facts.calls[at]; sh.kind == model.ReceiverExpr && sh.from == 0 {
+				if inner := w.chainOf(tag); inner != 0 {
+					sh.from, sh.chain = inner, true
+					facts.calls[at] = sh
+				}
+			} else if w.language == "kotlin" && sh.kind == model.ReceiverType && !sh.chain && w.chainOf(tag) != 0 {
+				// `C().withEnv()`: typed by the construction it is made on, and
+				// still a link of a chain, recorded at its own name as every
+				// link is. At the start of the chain it shares its position
+				// with `C()`, and the call made on it (`.parse()`) could not
+				// name it apart from the construction (chain.go).
+				sh.chain = true
+				facts.calls[at] = sh
+			}
 			if facts.calls[at].from != 0 {
 				facts.producers = true
 				if _, self := w.selfCalls[at]; self {
@@ -287,8 +371,11 @@ func (p *genericParser) analyzeShapes(tree *ts.Tree, src []byte, tags []ts.Tag) 
 					facts.calls[at] = sh
 				}
 			}
+			if typ, ok := w.zigLiterals[at]; ok {
+				facts.calls[at] = callShape{kind: model.ReceiverType, receiver: typ}
+			}
 			if shadowLanguages[p.entry.Name] && facts.calls[at].kind == model.ReceiverBare &&
-				shadowedByLocal(p.entry.Name, tree.RootNode(), p.lang, src, at, tag.NameRange.EndByte, tag.Name) {
+				shadowedByLocal(p.entry.Name, byRange, p.lang, src, at, tag.NameRange.EndByte, tag.Name) {
 				sh := facts.calls[at]
 				sh.indirect = true
 				facts.calls[at] = sh
@@ -298,6 +385,12 @@ func (p *genericParser) analyzeShapes(tree *ts.Tree, src []byte, tags []ts.Tag) 
 				facts.quals[at] = q
 			}
 		}
+	}
+	if w.language == "rust" {
+		w.linkRustChains(tree.RootNode(), tags, facts)
+	}
+	if w.language == "cpp" {
+		w.qualifyUsingDeclared(tree.RootNode(), tags, facts)
 	}
 	w.adoptOrphans(tags, facts)
 	return facts
@@ -404,6 +497,10 @@ func (w *shWalker) textualShape(tag ts.Tag) callShape {
 		// dartCallShape.
 		return dartCallShape(w.src, int(nameStart))
 	}
+	if w.language == "elixir" && start > 0 && w.src[start-1] == '@' {
+		// `@spec ...`, `@derive [...]`, `@timeout 5_000`: a module attribute.
+		return callShape{notCall: true}
+	}
 	if w.language == "elixir" && elixirClauseHead(w.src, int(start)) {
 		// `total(c)` in `def total(c)` and in `@spec total(t) :: number` names
 		// what is declared, not something called.
@@ -422,8 +519,17 @@ func (w *shWalker) textualShape(tag ts.Tag) callShape {
 		return callShape{notCall: true}
 	}
 
-	// A Lisp writes the call's own parenthesis before the callee.
-	pre = strings.TrimLeft(pre, "( \t\r\n")
+	// A Lisp writes the call's own parenthesis before the callee. A parenthesis
+	// that closes before the callee is not one: `(new Request('GET'))->send()`
+	// is a call on the parenthesised construction.
+	for strings.HasPrefix(pre, "(") && balancedEndQuoted(w.language, pre, 0) < 0 {
+		pre = strings.TrimLeft(pre[1:], " \t\r\n")
+	}
+	if w.language == "php" {
+		if shape, ok := phpQualifiedShape(pre, tag.Kind, string(w.src[nameStart:nameEnd])); ok {
+			return shape
+		}
+	}
 	if w.language == "clojure" {
 		// `#(f %)` opens with a reader dispatch character as well.
 		pre = strings.TrimLeft(pre, "#( \t\r\n")
@@ -507,13 +613,18 @@ func followedByMember(post []byte) bool {
 	rest := post[i:]
 	switch {
 	case len(rest) >= 2 && rest[0] == ':' && rest[1] == ':':
-		return true
+		// Rust's `f::<T>(x)` names its type arguments after the callee: the name
+		// is the callee, not a qualifier, when the arguments are followed by the
+		// call's own parenthesis.
+		return !turbofishCall(rest[2:])
 	case len(rest) >= 2 && rest[0] == '-' && rest[1] == '>':
 		return true
 	case len(rest) >= 2 && (rest[0] == '?' || rest[0] == '&' || rest[0] == '!') && rest[1] == '.':
 		// `a?.b()`, `a&.b`, `a!.b()`. Not `a ? .5 : x`, which no call node
 		// contains after its own callee.
-		return len(rest) < 3 || rest[2] < '0' || rest[2] > '9'
+		//
+		// `a?.(x)` calls a itself, if it is there to call.
+		return len(rest) < 3 || (rest[2] != '(' && (rest[2] < '0' || rest[2] > '9'))
 	case len(rest) >= 1 && rest[0] == '.':
 		// A range (`a..b`) and a float (`.5`) are not member access.
 		return len(rest) < 2 || (rest[1] != '.' && (rest[1] < '0' || rest[1] > '9'))
@@ -536,6 +647,18 @@ func classifyReceiver(language, text, op string) callShape {
 	// `new GsonBuilder().create()`, `Client{}.Do()`, `Queue.new.push(x)`.
 	if typ := constructedReceiver(language, text); typ != "" {
 		return callShape{kind: model.ReceiverType, receiver: typ}
+	}
+	// `static_cast<T&>(x).m()`: a named cast states it too.
+	if language == "cpp" {
+		if typ := cppCastType(text); typ != "" {
+			return callShape{kind: model.ReceiverType, receiver: typ}
+		}
+	}
+	// `v.(*T).m()`: the assertion states the type, as a construction does.
+	if language == "go" {
+		if typ := goAssertedType(strings.TrimSpace(text)); typ != "" {
+			return callShape{kind: model.ReceiverType, receiver: typ}
+		}
 	}
 
 	// Type arguments first: they may hold spaces and commas that are not part
@@ -587,6 +710,41 @@ func classifyReceiver(language, text, op string) callShape {
 	return callShape{kind: model.ReceiverPath, receiver: text}
 }
 
+// cppCasts are the C++ casts that name the type of their result.
+var cppCasts = []string{"static_cast", "dynamic_cast", "reinterpret_cast", "const_cast"}
+
+// cppCastType returns the type a receiver written as a named cast states,
+// `static_cast<const Foo&>(x)` → Foo, or "" when the text is not one whole
+// cast expression.
+func cppCastType(text string) string {
+	t := strings.TrimSpace(text)
+	for strings.HasPrefix(t, "(") && strings.HasSuffix(t, ")") && balancedEndQuoted("cpp", t, 0) == len(t) {
+		t = strings.TrimSpace(t[1 : len(t)-1])
+	}
+	for _, kw := range cppCasts {
+		rest, ok := strings.CutPrefix(t, kw)
+		if !ok {
+			continue
+		}
+		rest = strings.TrimSpace(rest)
+		if !strings.HasPrefix(rest, "<") {
+			return ""
+		}
+		end := balancedEnd(rest, 0)
+		if end < 0 {
+			return ""
+		}
+		typ, tail := rest[1:end-1], strings.TrimSpace(rest[end:])
+		if !strings.HasPrefix(tail, "(") || balancedEndQuoted("cpp", tail, 0) != len(tail) {
+			return ""
+		}
+		// Template arguments are cut here: normalizeType reads some outer
+		// names (Box, Rc) as another language's transparent wrappers.
+		return normalizeType(stripTypeArguments(typ))
+	}
+	return ""
+}
+
 // literalConstructs are the languages in which `T{...}` is a value of type T.
 var literalConstructs = map[string]bool{"go": true, "rust": true, "cpp": true}
 
@@ -596,7 +754,7 @@ var literalConstructs = map[string]bool{"go": true, "rust": true, "cpp": true}
 // construction qualifies.
 func constructedReceiver(language, text string) string {
 	t := strings.TrimSpace(text)
-	for strings.HasPrefix(t, "(") && strings.HasSuffix(t, ")") && balancedEnd(t, 0) == len(t) {
+	for strings.HasPrefix(t, "(") && strings.HasSuffix(t, ")") && balancedEndQuoted(language, t, 0) == len(t) {
 		t = strings.TrimSpace(t[1 : len(t)-1])
 	}
 	t = strings.TrimSpace(strings.TrimPrefix(t, "&"))
@@ -604,6 +762,9 @@ func constructedReceiver(language, text string) string {
 	case strings.HasPrefix(t, "new ") && language != "ruby":
 		rest := strings.TrimSpace(t[len("new "):])
 		name := leadingTypeName(rest)
+		if language == "php" {
+			name = phpLeadingClassName(rest)
+		}
 		if name == "" {
 			return ""
 		}
@@ -616,7 +777,8 @@ func constructedReceiver(language, text string) string {
 			tail = strings.TrimSpace(tail[end:])
 		}
 		if strings.HasPrefix(tail, "(") {
-			end := balancedEnd(tail, 0)
+			// The arguments may hold strings, and a string may hold a bracket.
+			end := balancedEndQuoted(language, tail, 0)
 			if end < 0 {
 				return ""
 			}
@@ -633,6 +795,9 @@ func constructedReceiver(language, text string) string {
 		if tail != "" {
 			return ""
 		}
+		if language == "php" && strings.Contains(name, `\`) {
+			return name
+		}
 		return normalizeType(name)
 	case literalConstructs[language]:
 		name := leadingTypeName(t)
@@ -641,6 +806,29 @@ func constructedReceiver(language, text string) string {
 		}
 		tail := strings.TrimSpace(t[len(name):])
 		if !strings.HasPrefix(tail, "{") || balancedEnd(tail, 0) != len(tail) {
+			return ""
+		}
+		return normalizeType(name)
+	case language == "kotlin":
+		// `Cmd().parse(x)`, `app.Cmd<T>(1).run()`: Kotlin writes a construction as
+		// a call of the class, and a call of a capitalised name is one by the
+		// language's own naming convention.
+		name := leadingTypeName(t)
+		if name == "" || len(name) == len(t) {
+			return ""
+		}
+		if last := name[strings.LastIndexAny(name, ".:")+1:]; last == "" || last[0] < 'A' || last[0] > 'Z' {
+			return ""
+		}
+		tail := strings.TrimSpace(t[len(name):])
+		if strings.HasPrefix(tail, "<") {
+			end := balancedEnd(tail, 0)
+			if end < 0 {
+				return ""
+			}
+			tail = strings.TrimSpace(tail[end:])
+		}
+		if !strings.HasPrefix(tail, "(") || balancedEnd(tail, 0) != len(tail) {
 			return ""
 		}
 		return normalizeType(name)
@@ -898,6 +1086,13 @@ func classifyNodeType(language, typ string) shFlags {
 		// Its name says "method", which reads as a function; it is a declaration.
 		return shMaybeDecl
 	}
+	if language == "c_sharp" && (typ == "local_function_statement" || typ == "constructor_declaration") {
+		// A C# local function is a function whose grammar name says
+		// statement, and a constructor one whose name holds "struct": read
+		// as a type, the locals of a constructor were members of a type
+		// named after the class, nested in it (`A.A.x`).
+		return shMaybeFunc
+	}
 	switch {
 	case has("identifier", "expression", "literal", "_body", "heritage", "clause",
 		"modifier", "variant", "argument", "statement", "comment", "string"):
@@ -913,6 +1108,13 @@ func classifyNodeType(language, typ string) shFlags {
 	case typ == "type_spec", typ == "impl_item", typ == "object_declaration",
 		typ == "object_definition" && language == "scala",
 		typ == "module" && language == "ruby",
+		// Dart's extension type: "_type" is what rules out a type annotation
+		// below. Its members had no container, so two extension types'
+		// `show` shared a name.
+		typ == "extension_type_declaration" && language == "dart",
+		// A Dart mixin's members were not named under it either: a mixin's
+		// `walk` and a class's `walk` in one file shared a name.
+		language == "dart" && isDartMixin(typ),
 		has("class", "struct", "interface", "trait_", "enum", "record", "protocol", "extension") &&
 			!has("_type", "constant", "member", "pattern", "_list", "parameter", "field"):
 		f |= shMaybeClass
@@ -945,6 +1147,15 @@ func (w *shWalker) visit(n *ts.Node, scope, depth int, hint string, hintStart ui
 		}
 		return
 	}
+	if w.language == "cpp" && n.Type(w.lang) == "operator_cast" {
+		// A conversion operator's name is this whole node, `operator bool()
+		// const`, which has named children; its scope is the one it sits in.
+		if _, wanted := w.want[n.StartByte()]; wanted {
+			if _, seen := w.scopeAt[n.StartByte()]; !seen {
+				w.scopeAt[n.StartByte()] = scope
+			}
+		}
+	}
 
 	flags := w.flagsOf(n)
 	if w.language == "dart" && n.Type(w.lang) == "function_body" {
@@ -953,11 +1164,17 @@ func (w *shWalker) visit(n *ts.Node, scope, depth int, hint string, hintStart ui
 		// declared in it is local, which is what lets a local carry the call it
 		// was initialised from, and keeps it out of the class's fields.
 		scope = w.push(shScope{parent: scope, kind: shFunc})
+		w.declareDartParameters(n, scope)
 	}
 	switch {
 	case flags&shMaybeClass != 0:
 		if name, at, ok := w.classNameOf(n); ok {
-			scope = w.push(shScope{parent: scope, kind: shClass, name: name, nameStart: at, hasName: true})
+			for _, outer := range w.rubyPathPrefix(n) {
+				// `class Rake::NameSpace` is the NameSpace of Rake, as if written
+				// inside `module Rake`: its members are Rake.NameSpace.x.
+				scope = w.push(shScope{parent: scope, kind: shClass, name: outer, hasName: true})
+			}
+			scope = w.push(shScope{parent: scope, kind: shClass, name: name, nameStart: at, hasName: true, generics: w.genericsOf(n)})
 		}
 	case flags&shMaybeFunc != 0:
 		if w.field(n, "body") != nil {
@@ -970,6 +1187,7 @@ func (w *shWalker) visit(n *ts.Node, scope, depth int, hint string, hintStart ui
 			if recv := w.field(n, "receiver"); recv != nil {
 				s.owner = w.receiverType(recv)
 			}
+			s.generics = w.genericsOf(n)
 			scope = w.push(s)
 		}
 	case flags&shMaybeDecl != 0:
@@ -987,9 +1205,17 @@ func (w *shWalker) visit(n *ts.Node, scope, depth int, hint string, hintStart ui
 		}
 	}
 
-	for i := 0; i < n.ChildCount(); i++ {
-		c := n.Child(i)
+	for _, c := range n.Children() {
 		if c == nil || !c.IsNamed() {
+			if c != nil && w.language == "swift" {
+				// `init`, `deinit` and `subscript` are named by their keyword,
+				// a token: without this they were members of no type.
+				if _, wanted := w.want[c.StartByte()]; wanted {
+					if _, seen := w.scopeAt[c.StartByte()]; !seen {
+						w.scopeAt[c.StartByte()] = scope
+					}
+				}
+			}
 			continue
 		}
 		if c == valueChild {
@@ -1025,8 +1251,8 @@ func (w *shWalker) field(n *ts.Node, name string) *ts.Node {
 		// declared in it (`Store *store = ...`) was bound in the class's, where a
 		// call in another method could not see it and this one could not use it.
 		if name == "body" && n.Type(w.lang) == "method_definition" {
-			for i := 0; i < n.ChildCount(); i++ {
-				if c := n.Child(i); c != nil && c.Type(w.lang) == "compound_statement" {
+			for _, kid := range n.Children() {
+				if c := kid; c != nil && c.Type(w.lang) == "compound_statement" {
 					return c
 				}
 			}
@@ -1050,13 +1276,32 @@ func (w *shWalker) classNameOf(n *ts.Node) (string, uint32, bool) {
 		// whose members they are.
 		switch typ {
 		case "class_interface", "class_implementation", "protocol_declaration":
-			for i := 0; i < n.ChildCount(); i++ {
-				if c := n.Child(i); c != nil && c.IsNamed() && c.Type(w.lang) == "identifier" {
+			for _, kid := range n.Children() {
+				if c := kid; c != nil && c.IsNamed() && c.Type(w.lang) == "identifier" {
 					return w.text(c), c.StartByte(), true
 				}
 			}
 		}
 		return "", 0, false
+	}
+	if w.language == "dart" && isDartMixin(typ) {
+		// `mixin Walker on Animal { ... }` has no `name` or `body` field: the
+		// first identifier is the mixin and the class_body holds its members.
+		var name *ts.Node
+		body := false
+		for _, kid := range n.Children() {
+			switch {
+			case kid == nil:
+			case name == nil && kid.Type(w.lang) == "identifier":
+				name = kid
+			case kid.Type(w.lang) == "class_body":
+				body = true
+			}
+		}
+		if name == nil || !body {
+			return "", 0, false
+		}
+		return w.text(name), name.StartByte(), true
 	}
 	nameNode := w.field(n, "name")
 	switch typ {
@@ -1076,6 +1321,13 @@ func (w *shWalker) classNameOf(n *ts.Node) (string, uint32, bool) {
 	}
 	if nameNode == nil {
 		return "", 0, false
+	}
+	if w.language == "ruby" && nameNode.Type(w.lang) == "scope_resolution" {
+		// `class Rake::NameSpace`: the class is NameSpace, and the name the
+		// definition's tag points at is the last constant, not the path.
+		if last := w.field(nameNode, "name"); last != nil {
+			nameNode = last
+		}
 	}
 	var name string
 	if raw := w.text(nameNode); w.language == "kotlin" && strings.HasPrefix(raw, "`") {
@@ -1097,8 +1349,7 @@ func (w *shWalker) classNameOf(n *ts.Node) (string, uint32, bool) {
 
 // receiverType reads the type out of a Go method's receiver list.
 func (w *shWalker) receiverType(recv *ts.Node) string {
-	for i := 0; i < recv.ChildCount(); i++ {
-		c := recv.Child(i)
+	for _, c := range recv.Children() {
 		if c == nil || !c.IsNamed() {
 			continue
 		}
@@ -1129,6 +1380,9 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 		w.declareDart(n, scope)
 		return
 	}
+	if w.language == "zig" && w.declareZig(n, scope) {
+		return
+	}
 	if w.field(n, "parameters") != nil || w.field(n, "body") != nil {
 		// A function prototype or a nested definition, not a variable.
 		return
@@ -1145,8 +1399,8 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 			}
 			fallthrough
 		case "parameter":
-			for i := 0; i < n.ChildCount(); i++ {
-				if c := n.Child(i); c != nil && c.Type(w.lang) == "simple_identifier" {
+			for _, kid := range n.Children() {
+				if c := kid; c != nil && c.Type(w.lang) == "simple_identifier" {
 					names = append(names, shName{text: w.text(c), at: c.StartByte()})
 					break
 				}
@@ -1155,18 +1409,44 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 	}
 	if w.language == "kotlin" && n.Type(w.lang) == "property_declaration" {
 		// The name and any stated type are in the variable_declaration child.
-		for i := 0; i < n.ChildCount(); i++ {
-			vd := n.Child(i)
+		for _, kid := range n.Children() {
+			vd := kid
 			if vd == nil || vd.Type(w.lang) != "variable_declaration" {
 				continue
 			}
-			for j := 0; j < vd.ChildCount(); j++ {
-				if c := vd.Child(j); c != nil && c.Type(w.lang) == "simple_identifier" {
+			for _, kid := range vd.Children() {
+				if c := kid; c != nil && c.Type(w.lang) == "simple_identifier" {
 					names = append(names, shName{text: w.text(c), at: c.StartByte()})
 				}
 			}
 		}
 	}
+	if w.language == "php" && n.Type(w.lang) == "property_element" {
+		// Declared by its property_declaration, below, which holds the type.
+		// Read again here with none, the property would be two declarations
+		// that disagree, which is no type at all.
+		return
+	}
+	if w.language == "php" && n.Type(w.lang) == "property_declaration" {
+		// `private CachingStream $body;`: the names are the variables of the
+		// property_element children, without the sigil a `$this->body` path
+		// drops.
+		for _, kid := range n.Children() {
+			el := kid
+			if el == nil || el.Type(w.lang) != "property_element" {
+				continue
+			}
+			for _, kid := range el.Children() {
+				if v := kid; v != nil && v.Type(w.lang) == "variable_name" {
+					names = append(names, shName{text: strings.TrimPrefix(w.text(v), "$"), at: v.StartByte()})
+					break
+				}
+			}
+		}
+	}
+	// destructured is 1 for an object pattern, 2 for one that takes exactly
+	// one member under its own name (`const { save } = ...`).
+	destructured := 0
 	for i := 0; i < n.ChildCount(); i++ {
 		c := n.Child(i)
 		if c == nil || !c.IsNamed() {
@@ -1174,6 +1454,13 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 		}
 		switch n.FieldNameForChild(i, w.lang) {
 		case "name", "pattern", "declarator", "left":
+			if returnedCallLanguages[w.language] && c.Type(w.lang) == "object_pattern" {
+				destructured = 1
+				if c.NamedChildCount() == 1 && c.NamedChild(0) != nil &&
+					c.NamedChild(0).Type(w.lang) == "shorthand_property_identifier_pattern" {
+					destructured = 2
+				}
+			}
 			// The Swift grammar gives a parameter's TYPE the field `name` as well as
 			// its name: `item: Item` declares `item` and, read by field alone, `Item`.
 			// A local called `Item` made every `Item(...)` in the function an
@@ -1191,8 +1478,7 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 	}
 	if len(names) == 0 && typeNode != nil {
 		// A grammar that puts the declarator beside the type with no field.
-		for i := 0; i < n.ChildCount(); i++ {
-			c := n.Child(i)
+		for _, c := range n.Children() {
 			if c != nil && c.IsNamed() && strings.Contains(c.Type(w.lang), "declarator") {
 				names = w.declaredNames(c, names, 0)
 			}
@@ -1202,24 +1488,60 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 		return
 	}
 
-	typ := ""
+	typ, args := "", ""
 	if typeNode != nil {
 		typ = normalizeType(w.text(typeNode))
+		args = w.statedTypeArgs(w.text(typeNode), typ)
+		if bound := w.rustBoundOf(n, typ); bound != "" {
+			typ, args = bound, ""
+		}
+	}
+	if w.language == "go" && typeNode == nil && len(names) > 1 {
+		w.declareGoValues(n, names, scope, isField)
+		return
 	}
 	value := w.valueOf(n)
 	if typ == "" && value != nil {
-		if w.flagsOf(value)&shMaybeFunc != 0 && value.NamedChildCount() > 0 {
+		if w.flagsOf(value)&shMaybeFunc != 0 && value.NamedChildCount() > 0 && w.language != "cpp" {
 			// `const run = () => {...}` declares a function, which the tags
-			// query reports as a definition. It is not a local value.
+			// query reports as a definition. It is not a local value. A C++
+			// lambda is no definition (`auto f = [](int e) {...};`): the
+			// variable holds it, and a call of f is a call of that value.
 			return
 		}
 		typ = w.constructedType(value)
+	}
+	if typ == "" && w.language == "php" && len(names) == 1 {
+		typ = w.phpDocblockVar(n, names[0].text)
 	}
 	target := w.bindingScope(scope, isField)
 	var from uint32
 	if typ == "" && value != nil && w.scopes[target].kind == shFunc {
 		// Only a local: a field may be assigned again by any method.
 		from = w.producerOf(value)
+	}
+	// once is true for a module-level `const x = f()` of a script: assigned
+	// once, so every call on x in the module is made on what f returned
+	// (`const userStore = useUserStore()` in a Vue <script setup>, then
+	// `userStore.updateUser(u)` in a handler). A `let` may be assigned again
+	// anywhere in the module and is left as it was.
+	once := false
+	if from == 0 && destructured == 0 && typ == "" && value != nil && !isField &&
+		returnedCallLanguages[w.language] && w.scopes[target].kind == shFile && w.isConstDeclarator(n) {
+		from = w.producerOf(value)
+		once = from != 0
+	}
+	member := false
+	if destructured > 0 {
+		// A destructured name holds a member of the call's result, never the
+		// result. `const { save } = useStore()` at the top of a module (a
+		// Vue <script setup>, a component file) is read like a local: a
+		// const is assigned once.
+		from = 0
+		if destructured == 2 && typ == "" && value != nil && !isField {
+			from = w.producerOf(value)
+			member = from != 0
+		}
 	}
 	for _, name := range names {
 		if _, done := w.declared[name.at]; done {
@@ -1228,10 +1550,17 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 		w.declared[name.at] = struct{}{}
 		if len(names) == 1 {
 			w.bindFrom(target, name.text, typ, from)
+			if member || once {
+				if b, ok := w.scopes[target].decls[name.text]; ok && b.from == from {
+					b.member, b.once = member, once
+					w.scopes[target].decls[name.text] = b
+				}
+			}
 		} else {
 			// `let (a, b) = pair()`: neither name holds what the call returns.
 			w.bind(target, name.text, typ)
 		}
+		w.bindArgs(target, name.text, typ, args)
 		if w.scopes[target].kind == shClass && (isField || w.scopes[scope].kind == shClass) {
 			w.bindField(w.scopes[target].name, name.text, typ)
 		}
@@ -1347,8 +1676,8 @@ func (w *shWalker) selfCall(n, target *ts.Node, name string) (uint32, bool) {
 }
 
 func (w *shWalker) hasAccessModifier(n *ts.Node) bool {
-	for i := 0; i < n.ChildCount(); i++ {
-		if c := n.Child(i); c != nil && c.IsNamed() && c.Type(w.lang) == "accessibility_modifier" {
+	for _, kid := range n.Children() {
+		if c := kid; c != nil && c.IsNamed() && c.Type(w.lang) == "accessibility_modifier" {
 			return true
 		}
 	}
@@ -1415,8 +1744,9 @@ func (w *shWalker) valueOf(n *ts.Node) *ts.Node {
 	if w.language == "kotlin" && n.Type(w.lang) == "property_declaration" {
 		// Kotlin has no value field: the initialiser is the last named child that
 		// is not the declared name or its type.
-		for i := n.ChildCount() - 1; i >= 0; i-- {
-			if c := n.Child(i); c != nil && c.IsNamed() {
+		kids := n.Children()
+		for i := len(kids) - 1; i >= 0; i-- {
+			if c := kids[i]; c != nil && c.IsNamed() {
 				if t := c.Type(w.lang); t != "variable_declaration" && t != "binding_pattern_kind" {
 					return c
 				}
@@ -1462,6 +1792,11 @@ func (w *shWalker) constructedType(value *ts.Node) string {
 	// Go's expression_list wraps a single value.
 	text = strings.TrimPrefix(text, "&")
 	text = strings.TrimSpace(text)
+	if w.language == "go" {
+		if typ := goAssertedType(text); typ != "" {
+			return typ
+		}
+	}
 	switch {
 	case w.language == "ruby":
 		// `Queue.new`, `Rack::Mutex.new(arg)`: the same reading a receiver gets.
@@ -1469,6 +1804,13 @@ func (w *shWalker) constructedType(value *ts.Node) string {
 	case w.language == "rust" && rustConstructorCall(text) != "":
 		// `let x = Cart::new(...)` is a Cart by the language's own convention.
 		return rustConstructorCall(text)
+	case w.language == "php" && strings.HasPrefix(text, "new "):
+		// `new Http\Request()`: the class with the namespace it is written with.
+		name := phpLeadingClassName(strings.TrimSpace(text[len("new "):]))
+		if strings.Contains(name, `\`) {
+			return name
+		}
+		return normalizeType(name)
 	case strings.HasPrefix(text, "new "):
 		return normalizeType(leadingTypeName(strings.TrimSpace(text[len("new "):])))
 	case strings.HasPrefix(text, "new("):
@@ -1493,12 +1835,103 @@ func (w *shWalker) constructedType(value *ts.Node) string {
 		// in a capitalised name (`Money(...)`, `Outer.Inner(...)`) states the type.
 		// Otherwise it would type `sum` in `var sum = Money.zero()` as a type that does not
 		// exist, so `sum.adding(x)` would name a type nothing declares and be dropped.
-		if (w.language == "swift" || w.language == "dart") && !isCapitalised(name[strings.LastIndexByte(name, '.')+1:]) {
+		// Kotlin's `FunSpec.builder("x")` is a companion's function in the same way,
+		// and `val b = FunSpec.builder("x")` is what it returns, not a `FunSpec.builder`.
+		if (w.language == "swift" || w.language == "dart" || w.language == "kotlin") && !isCapitalised(name[strings.LastIndexByte(name, '.')+1:]) {
 			return ""
 		}
 		return normalizeType(name)
 	}
 	return ""
+}
+
+// declareGoValues binds the names of a Go declaration of several names with
+// no stated type: `a, b := x, y` and `res, err := f()`. With one value per
+// name, each name holds its own value, read as a single declaration's is
+// (`a, b := X{}, Y{}` makes b a Y, not an X). With one value for several
+// names, the value is a call, a type assertion, a map index or a channel
+// receive, and only the first name holds what the expression states: a call's
+// first result (returns.go reads a function's first result as its return
+// type) or an assertion's type (`r, ok := v.(*T)`). The other names hold an
+// error, a bool or a later result, which nothing here reads.
+//
+// A Go variable keeps the type it was declared with, so an assignment later in
+// the function (`res, err = g()`) cannot make it another type, and no later
+// assignment withdraws what is bound here.
+func (w *shWalker) declareGoValues(n *ts.Node, names []shName, scope int, isField bool) {
+	var values []*ts.Node
+	if value := w.valueOf(n); value != nil {
+		if value.Type(w.lang) == "expression_list" {
+			for i := 0; i < value.NamedChildCount(); i++ {
+				if c := value.NamedChild(i); c != nil {
+					values = append(values, c)
+				}
+			}
+		} else {
+			values = append(values, value)
+		}
+	}
+	target := w.bindingScope(scope, isField)
+	for i, name := range names {
+		if _, done := w.declared[name.at]; done {
+			continue
+		}
+		w.declared[name.at] = struct{}{}
+		typ, from := "", uint32(0)
+		switch {
+		case len(values) == len(names):
+			v := values[i]
+			if w.flagsOf(v)&shMaybeFunc != 0 && v.NamedChildCount() > 0 {
+				// A function literal is a value of a func type, no named type.
+				break
+			}
+			typ = w.constructedType(v)
+			if typ == "" && w.scopes[target].kind == shFunc {
+				from = w.producerOf(v)
+			}
+		case len(values) == 1 && i == 0:
+			typ = goAssertedType(strings.TrimSpace(w.text(values[0])))
+			if typ == "" && w.scopes[target].kind == shFunc {
+				from = w.producerOf(values[0])
+			}
+		}
+		w.bindFrom(target, name.text, typ, from)
+	}
+}
+
+// goAssertedType returns T for a Go type assertion `v.(T)` or `v.(*T)`, and ""
+// for anything else. The language panics (or, in the comma-ok form, yields a
+// zero T) when the value is not a T, so a call on the result is a call on T.
+// A qualified type (`v.(*http.Request)`) names a type of another package that
+// one of the repository's may share a name with, and is refused, as a
+// qualified result type is (plainGoReturnType); so is a generic instantiation,
+// a predeclared type and `v.(type)`.
+func goAssertedType(text string) string {
+	if !strings.HasSuffix(text, ")") {
+		return ""
+	}
+	depth := 0
+	open := -1
+	for i := len(text) - 1; i >= 0 && open < 0; i-- {
+		switch text[i] {
+		case ')':
+			depth++
+		case '(':
+			depth--
+			if depth == 0 {
+				open = i
+			}
+		}
+	}
+	if open < 2 || text[open-1] != '.' {
+		return ""
+	}
+	inner := strings.TrimSpace(text[open+1 : len(text)-1])
+	inner = strings.TrimSpace(strings.TrimPrefix(inner, "*"))
+	if !isIdentifier(inner) || inner == "type" || goPredeclared[inner] {
+		return ""
+	}
+	return inner
 }
 
 // rustConstructorCall returns the type of a value that is exactly one call of
@@ -1636,6 +2069,12 @@ func (w *shWalker) bindFrom(scope int, name, typ string, from uint32) {
 	if s.decls == nil {
 		s.decls = make(map[string]shBinding, 8)
 	}
+	if prev, seen := s.decls[name]; seen && prev.typ == typ && prev.from != from && prev.from != 0 && from != 0 &&
+		w.producerKeys[from] != "" && w.producerKeys[from] == w.producerKeys[prev.from] {
+		// The same callee, called again: the variable is shadowed by a value the
+		// same function makes. The first producer stands for both.
+		return
+	}
 	if prev, seen := s.decls[name]; seen && (prev.typ != typ || prev.from != from) {
 		s.decls[name] = shBinding{typ: prev.typ}
 		if prev.typ != typ {
@@ -1643,7 +2082,40 @@ func (w *shWalker) bindFrom(scope int, name, typ string, from uint32) {
 		}
 		return
 	}
-	s.decls[name] = shBinding{typ: typ, from: from}
+	prev := s.decls[name]
+	s.decls[name] = shBinding{typ: typ, from: from, args: prev.args, argsSeen: prev.argsSeen}
+}
+
+// statedTypeArgs is the canonical generic argument list of a stated type, for
+// a language whose arguments are kept, when normalizeType kept the type the
+// arguments belong to (it unwraps `Optional<Foo>` to Foo, whose arguments
+// those are not).
+func (w *shWalker) statedTypeArgs(text, typ string) string {
+	if typ == "" || !typeArgLanguages[w.language] {
+		return ""
+	}
+	t := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), ":"))
+	i := strings.IndexByte(t, '<')
+	if i <= 0 || normalizeType(t[:i]) != typ {
+		return ""
+	}
+	return typeArgumentsOf(t)
+}
+
+// bindArgs records the generic arguments of the type a declaration of name
+// states, when that declaration's type is the one bound. A second declaration
+// with other arguments withdraws them.
+func (w *shWalker) bindArgs(scope int, name, typ, args string) {
+	b, ok := w.scopes[scope].decls[name]
+	if !ok || typ == "" || b.typ != typ {
+		return
+	}
+	if b.argsSeen && b.args != args {
+		b.args = ""
+	} else if !b.argsSeen {
+		b.args, b.argsSeen = args, true
+	}
+	w.scopes[scope].decls[name] = b
 }
 
 func (w *shWalker) bindField(class, name, typ string) {
@@ -1691,14 +2163,29 @@ func (w *shWalker) typedShape(shape callShape, scope int, name string) callShape
 	case model.ReceiverBare:
 		// `callback()` where callback is a parameter names no definition —
 		// in a language where a variable can be called at all.
-		if _, found, local := w.lookup(scope, name); found && local && !callsNeverReachVariables[w.language] {
+		if b, found, _ := w.lookupBinding(scope, name); found && b.member && b.from != 0 {
+			// `const { save } = useStore(); save()`: the member save of what
+			// useStore returns (infer/destructured.go).
+			shape.indirect, shape.member, shape.from = true, true, b.from
+			break
+		}
+		if b, found, local := w.lookupBinding(scope, name); found && local && !callsNeverReachVariables[w.language] {
 			shape.indirect = true
+			if returnedCallLanguages[w.language] {
+				// `const use = make(); use()`: the local holds what make
+				// returned, which the resolver may know (returned.go in
+				// internal/resolve/infer).
+				shape.from = b.from
+			}
 		}
 	case model.ReceiverName:
 		b, found, local := w.lookupBinding(scope, strings.TrimLeft(shape.receiver, "$@"))
 		switch {
+		case b.typ != "" && w.language == "kotlin" && w.genericBound(scope, b.typ) != "":
+			// `root: T` where the function declares `<T : Cmd>`: a Cmd.
+			return callShape{kind: model.ReceiverType, receiver: w.genericBound(scope, b.typ)}
 		case b.typ != "":
-			return callShape{kind: model.ReceiverType, receiver: b.typ}
+			return callShape{kind: model.ReceiverType, receiver: b.typ, typeArgs: b.args}
 		case found:
 			// Declared, with no type the source states: a value, which rules
 			// out reading the name as an import, a module or a type. A local
@@ -1706,10 +2193,16 @@ func (w *shWalker) typedShape(shape callShape, scope int, name string) callShape
 			// the resolver may know (returned.go). A field does not: another
 			// method may assign it.
 			sh := callShape{kind: model.ReceiverValue, receiver: shape.receiver}
-			if local {
+			if (local || b.once) && !b.member {
 				sh.from = b.from
 			}
 			return sh
+		}
+	case model.ReceiverScope:
+		// `V::splat(x)` where V is a type parameter bounded by a trait: a call
+		// of the trait's function, as `Vector::splat(x)` is.
+		if bound := w.genericBound(scope, shape.receiver); bound != "" {
+			return callShape{kind: model.ReceiverType, receiver: bound}
 		}
 	case model.ReceiverPath:
 		segments := strings.Split(shape.receiver, ".")
@@ -1733,6 +2226,10 @@ func (w *shWalker) typedShape(shape callShape, scope int, name string) callShape
 				return shape
 			}
 			typ = w.fields[lastTypeSegment(typ)][strings.TrimLeft(field, "$@")].typ
+		}
+		if bound := w.genericBound(scope, typ); bound != "" {
+			// `self.aut.f()` where the field's type is a parameter the impl bounds.
+			typ = bound
 		}
 		if typ != "" {
 			return callShape{kind: model.ReceiverType, receiver: typ}
@@ -1899,7 +2396,7 @@ func normalizeType(text string) string {
 	}
 	if i := strings.IndexByte(t, '<'); i > 0 && strings.HasSuffix(t, ">") {
 		outer, inner := t[:i], t[i+1:len(t)-1]
-		if transparentWrappers[outer] && !strings.ContainsAny(inner, ",") {
+		if (transparentWrappers[outer] || transparentWrappers[pathWrapperName(outer)]) && !strings.ContainsAny(inner, ",") {
 			return normalizeType(inner)
 		}
 		t = outer
@@ -1929,14 +2426,37 @@ func isCapitalised(s string) bool { return s != "" && s[0] >= 'A' && s[0] <= 'Z'
 func objcReceiver(text string) callShape {
 	if inner, ok := strings.CutPrefix(text, "["); ok && strings.HasSuffix(inner, "]") {
 		// [Item alloc] and [Item new] state that the value is an Item.
-		fields := strings.Fields(strings.TrimSuffix(inner, "]"))
+		body := strings.TrimSuffix(inner, "]")
+		if rest, ok := strings.CutPrefix(body, "[self class]"); ok {
+			body = "self.class" + rest
+		}
+		fields := strings.Fields(body)
 		if len(fields) == 2 && (fields[1] == "alloc" || fields[1] == "new") && isCapitalised(fields[0]) && isIdentifier(fields[0]) {
 			return callShape{kind: model.ReceiverType, receiver: fields[0]}
+		}
+		// [self class] is the class the method is written in, as self.class is.
+		if len(fields) == 2 && fields[0] == "self" && fields[1] == "class" {
+			return callShape{kind: model.ReceiverPath, receiver: ObjCOwnClass}
+		}
+		// [self alloc], [self new], [self.class alloc] and [[self class] alloc]
+		// make an instance of that class.
+		if len(fields) == 2 && (fields[1] == "alloc" || fields[1] == "new") &&
+			(fields[0] == "self" || fields[0] == "self.class") {
+			return callShape{kind: model.ReceiverType, receiver: ObjCOwnInstance}
 		}
 		return callShape{kind: model.ReceiverExpr, receiver: model.OpaqueReceiver}
 	}
 	return classifyReceiver("objc", text, ".")
 }
+
+// ObjCOwnClass and ObjCOwnInstance are the receivers recorded for a message to
+// the class an Objective-C method is written in (`[self.class make]`, `[[self
+// class] make]`) and to a new instance of it (`[[self alloc] initWith:x]`).
+// Neither names the class: the resolver reads it from where the call is.
+const (
+	ObjCOwnClass    = "self.class"
+	ObjCOwnInstance = "self"
+)
 
 // declareObjcParameter records a method parameter, `:(Item *)item`. The grammar
 // gives it no fields: the type is the type_identifier inside its method_type
@@ -1945,8 +2465,8 @@ func objcReceiver(text string) callShape {
 func (w *shWalker) declareObjcParameter(n *ts.Node, scope int) {
 	var name *ts.Node
 	typ := ""
-	for i := 0; i < n.ChildCount(); i++ {
-		c := n.Child(i)
+	for _, kid := range n.Children() {
+		c := kid
 		if c == nil || !c.IsNamed() {
 			continue
 		}
@@ -1954,13 +2474,13 @@ func (w *shWalker) declareObjcParameter(n *ts.Node, scope int) {
 		case "identifier":
 			name = c
 		case "method_type":
-			for j := 0; j < c.ChildCount(); j++ {
-				tn := c.Child(j)
+			for _, kid := range c.Children() {
+				tn := kid
 				if tn == nil || tn.Type(w.lang) != "type_name" {
 					continue
 				}
-				for k := 0; k < tn.ChildCount(); k++ {
-					if id := tn.Child(k); id != nil && id.Type(w.lang) == "type_identifier" {
+				for _, kid := range tn.Children() {
+					if id := kid; id != nil && id.Type(w.lang) == "type_identifier" {
 						typ = w.text(id)
 					}
 				}
@@ -1983,6 +2503,197 @@ func (w *shWalker) declareObjcParameter(n *ts.Node, scope int) {
 // the type_identifier written before the name, and `var` and `final` with no
 // type state none.
 func (w *shWalker) declareDart(n *ts.Node, scope int) {
+	if n.Type(w.lang) == "formal_parameter" && !dartIsLocal(n, w.lang) {
+		// A parameter of a method or a top-level function: declared in the scope
+		// of the body it belongs to (declareDartParameters), not in the class,
+		// where it read as a field.
+		return
+	}
+	w.declareDartNames(n, scope)
+}
+
+// declareZig binds a Zig `var`/`const` or parameter to the type it states:
+// `var eds: std.ArrayList(T) = ...` and `list: *std.ArrayList(u8)` are values of
+// std.ArrayList, so `eds.append(x)` is a call into the standard library and
+// not of a repository method that happens to be named append. Without a stated
+// type, a value made by a call on a `std.` path (`std.ArrayList(u8).init(a)`)
+// is a standard-library value too. A declaration that states neither is left
+// to the general reading (false), which links it to the call that made it. The
+// name is the first identifier, the type follows `:` and the value `=`.
+//
+// Measured on zigtools/zls: `eds.appendAssumeCapacity(...)` (src/diff.zig:49)
+// was bound to Completions.appendAssumeCapacity, and `stack.pop()`
+// (src/features/selection_range.zig:54) to the repository's Stack.pop at
+// medium, both on a std.ArrayList declared a few lines up.
+func (w *shWalker) declareZig(n *ts.Node, scope int) bool {
+	switch n.Type(w.lang) {
+	case "variable_declaration", "parameter":
+	default:
+		return false
+	}
+	var name, typeNode, value *ts.Node
+	after := ""
+	for _, c := range n.Children() {
+		if c == nil {
+			continue
+		}
+		if !c.IsNamed() {
+			switch t := strings.TrimSpace(w.text(c)); t {
+			case ":", "=":
+				after = t
+			}
+			continue
+		}
+		switch {
+		case name == nil && c.Type(w.lang) == "identifier" && after == "":
+			name = c
+		case after == ":" && typeNode == nil:
+			typeNode = c
+		case after == "=" && value == nil:
+			value = c
+		}
+	}
+	if name == nil || (value != nil && strings.HasPrefix(strings.TrimSpace(w.text(value)), "@import")) {
+		return false
+	}
+	if _, done := w.declared[name.StartByte()]; done {
+		return true
+	}
+	typ := ""
+	if typeNode != nil {
+		typ = zigTypeName(w.text(typeNode))
+	} else if value != nil {
+		typ = w.zigMadeByStd(value)
+	}
+	target := w.bindingScope(scope, false)
+	text := w.text(name)
+	if w.zigUnsure == nil {
+		w.zigUnsure = map[int]map[string]bool{}
+	}
+	if w.zigUnsure[target] == nil {
+		w.zigUnsure[target] = map[string]bool{}
+	}
+	decls := w.scopes[target].decls
+	prev, typed := decls[text]
+	typed = typed && prev.typ != ""
+	if typ == "" || w.zigUnsure[target][text] || (typed && prev.typ != typ) {
+		// No type stated and none made by std, or a name the function
+		// declares more than one way: the general reading, which links a
+		// local to the call it was initialised from, and no stated type.
+		w.zigUnsure[target][text] = true
+		if typed {
+			delete(decls, text)
+		}
+		return false
+	}
+	w.declared[name.StartByte()] = struct{}{}
+	w.bind(target, text, typ)
+	if value == nil {
+		return true
+	}
+	// `= try .initCapacity(a, n)` and `= .empty`: a decl literal, resolved in
+	// the declared type.
+	v := value
+	if v.Type(w.lang) == "try_expression" && v.NamedChildCount() == 1 {
+		v = v.NamedChild(0)
+	}
+	if v.Type(w.lang) != "call_expression" || v.NamedChildCount() == 0 {
+		return true
+	}
+	fn := v.NamedChild(0)
+	if fn.Type(w.lang) != "field_expression" || fn.NamedChildCount() != 1 || !strings.HasPrefix(strings.TrimSpace(w.text(fn)), ".") {
+		return true
+	}
+	if w.zigLiterals == nil {
+		w.zigLiterals = map[uint32]string{}
+	}
+	w.zigLiterals[fn.NamedChild(0).StartByte()] = typ
+	return true
+}
+
+// zigTypeName is the type a Zig type expression names, without the pointer,
+// optional and const in front and the arguments of a type function after:
+// `*const std.ArrayList(u8)` is std.ArrayList. "" for anything else (a slice,
+// an array, an error union, an anonymous container).
+func zigTypeName(text string) string {
+	t := strings.TrimSpace(text)
+	for changed := true; changed; {
+		changed = false
+		for _, p := range []string{"*", "?", "const ", "volatile "} {
+			if strings.HasPrefix(t, p) {
+				t, changed = strings.TrimSpace(t[len(p):]), true
+			}
+		}
+	}
+	if i := strings.IndexByte(t, '('); i > 0 && strings.HasSuffix(t, ")") {
+		t = t[:i]
+	}
+	for _, r := range t {
+		if r != '.' && r != '_' && (r < '0' || r > '9') && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') {
+			return ""
+		}
+	}
+	if t == "" || t[0] == '.' || strings.HasSuffix(t, ".") {
+		return ""
+	}
+	return t
+}
+
+// zigMadeByStd is the standard-library type a value is made by, for a value
+// that is a call on a `std.` path (`std.ArrayList(u8).init(a)`,
+// `std.StringHashMap(V).init(a)`, `try std.fs.cwd().openFile(p, .{})`): the
+// path up to its first call. "" for anything else. Whatever such a call
+// returns is a value of the standard library, never of the repository.
+func zigMadeByStd(text string) string {
+	t := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), "try "))
+	if !strings.HasPrefix(t, "std.") {
+		return ""
+	}
+	if i := strings.IndexByte(t, '('); i > 0 {
+		t = t[:i]
+	}
+	return zigTypeName(t)
+}
+
+func (w *shWalker) zigMadeByStd(value *ts.Node) string { return zigMadeByStd(w.text(value)) }
+
+// declareDartParameters declares the parameters of the signature written
+// before a Dart function body in the body's scope. The grammar makes the
+// signature and the body siblings, so the walk meets the parameters outside the
+// function; a call of one (`orElse()`, `callback(x)`) is a call of a value.
+// The parameters of a function-typed parameter (`R Function(int v) f`,
+// `void cb(int a)`) are not the function's own and are left out.
+func (w *shWalker) declareDartParameters(body *ts.Node, scope int) {
+	sig := body.PrevSibling()
+	for sig != nil && !sig.IsNamed() {
+		sig = sig.PrevSibling()
+	}
+	if sig == nil {
+		return
+	}
+	var walk func(n *ts.Node)
+	walk = func(n *ts.Node) {
+		for i := 0; i < n.NamedChildCount(); i++ {
+			c := n.NamedChild(i)
+			if c == nil {
+				continue
+			}
+			switch c.Type(w.lang) {
+			case "formal_parameter":
+				w.declareDartNames(c, scope)
+			case "formal_parameter_list", "optional_formal_parameters", "function_signature",
+				"method_signature", "constructor_signature", "factory_constructor_signature",
+				"constant_constructor_signature", "operator_signature", "getter_signature", "setter_signature":
+				walk(c)
+			}
+		}
+	}
+	// A lambda, `(x) { ... }`, writes its parameter list right before its body:
+	// a formal_parameter_list is walked as any signature is.
+	walk(sig)
+}
+
+func (w *shWalker) declareDartNames(n *ts.Node, scope int) {
 	var names []*ts.Node
 	typ, constructed := "", ""
 	var from uint32 // the call a local was initialised from, when it is a bare call
@@ -1995,10 +2706,11 @@ func (w *shWalker) declareDart(n *ts.Node, scope int) {
 		case "type_identifier":
 			typ = w.text(c)
 		case "identifier":
-			switch n.FieldNameForChild(i, w.lang) {
-			case "name":
+			switch field := n.FieldNameForChild(i, w.lang); {
+			case field == "name", field == "" && n.Type(w.lang) == "formal_parameter":
+				// A function-typed parameter, `R orElse()`, gives its name no field.
 				names = append(names, c)
-			case "value":
+			case field == "value":
 				// `var cart = Cart(store)`: a capitalised name called at once, with
 				// nothing chained after the argument list, constructs that type. The
 				// grammar spreads the call over siblings (the name, then a selector
@@ -2014,10 +2726,10 @@ func (w *shWalker) declareDart(n *ts.Node, scope int) {
 				}
 			}
 		case "initialized_identifier_list":
-			for j := 0; j < c.ChildCount(); j++ {
-				if ii := c.Child(j); ii != nil && ii.Type(w.lang) == "initialized_identifier" {
-					for k := 0; k < ii.ChildCount(); k++ {
-						if id := ii.Child(k); id != nil && id.Type(w.lang) == "identifier" {
+			for _, kid := range c.Children() {
+				if ii := kid; ii != nil && ii.Type(w.lang) == "initialized_identifier" {
+					for _, kid := range ii.Children() {
+						if id := kid; id != nil && id.Type(w.lang) == "identifier" {
 							names = append(names, id)
 							break
 						}
@@ -2068,8 +2780,8 @@ func elixirClauseHead(src []byte, start int) bool {
 
 // kotlinHasValOrVar reports whether a constructor parameter declares a property.
 func kotlinHasValOrVar(n *ts.Node, w *shWalker) bool {
-	for i := 0; i < n.ChildCount(); i++ {
-		if c := n.Child(i); c != nil && c.Type(w.lang) == "binding_pattern_kind" {
+	for _, kid := range n.Children() {
+		if c := kid; c != nil && c.Type(w.lang) == "binding_pattern_kind" {
 			return true
 		}
 	}
@@ -2084,8 +2796,8 @@ func (w *shWalker) kotlinStatedType(n *ts.Node) *ts.Node {
 	holder := n
 	if n.Type(w.lang) == "property_declaration" {
 		holder = nil
-		for i := 0; i < n.ChildCount(); i++ {
-			if c := n.Child(i); c != nil && c.Type(w.lang) == "variable_declaration" {
+		for _, kid := range n.Children() {
+			if c := kid; c != nil && c.Type(w.lang) == "variable_declaration" {
 				holder = c
 				break
 			}
@@ -2094,8 +2806,7 @@ func (w *shWalker) kotlinStatedType(n *ts.Node) *ts.Node {
 			return nil
 		}
 	}
-	for i := 0; i < holder.ChildCount(); i++ {
-		c := holder.Child(i)
+	for _, c := range holder.Children() {
 		if c == nil {
 			continue
 		}
@@ -2104,6 +2815,20 @@ func (w *shWalker) kotlinStatedType(n *ts.Node) *ts.Node {
 		}
 	}
 	return nil
+}
+
+// isConstDeclarator reports whether a JavaScript or TypeScript declarator is
+// one of a `const` declaration.
+func (w *shWalker) isConstDeclarator(n *ts.Node) bool {
+	if n.Type(w.lang) != "variable_declarator" {
+		return false
+	}
+	p := n.Parent()
+	if p == nil || p.Type(w.lang) != "lexical_declaration" || p.ChildCount() == 0 {
+		return false
+	}
+	first := p.Child(0)
+	return first != nil && w.text(first) == "const"
 }
 
 // dartIsLocal reports whether a Dart declaration is inside a function body. Dart's
@@ -2118,4 +2843,72 @@ func dartIsLocal(n *ts.Node, lang *ts.Language) bool {
 		}
 	}
 	return false
+}
+
+// rubyPathPrefix returns the namespaces a Ruby `class A::B::C` or
+// `module A::B` names in front of the type it declares ([A B]), and nil for a
+// plain name or another language.
+func (w *shWalker) rubyPathPrefix(n *ts.Node) []string {
+	if w.language != "ruby" {
+		return nil
+	}
+	name := w.field(n, "name")
+	if name == nil || name.Type(w.lang) != "scope_resolution" {
+		return nil
+	}
+	parts := strings.Split(strings.TrimPrefix(w.text(name), "::"), "::")
+	if len(parts) < 2 {
+		return nil
+	}
+	out := make([]string, 0, len(parts)-1)
+	for _, p := range parts[:len(parts)-1] {
+		if p = strings.TrimSpace(p); p == "" || !isIdentifier(p) {
+			return nil
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// turbofishCall reports whether text, which follows a `::`, is a type argument
+// list and then the opening parenthesis of a call: `<Foo<u8>>(x)`.
+func turbofishCall(text []byte) bool {
+	if len(text) == 0 || text[0] != '<' {
+		return false
+	}
+	depth := 0
+	for i, c := range text {
+		switch c {
+		case '<':
+			depth++
+		case '>':
+			depth--
+			if depth == 0 {
+				rest := text[i+1:]
+				j := 0
+				for j < len(rest) && (rest[j] == ' ' || rest[j] == '\t' || rest[j] == '\r' || rest[j] == '\n') {
+					j++
+				}
+				return j < len(rest) && rest[j] == '('
+			}
+		case ';', '{', '}':
+			return false
+		}
+	}
+	return false
+}
+
+// pathWrapperName returns the wrapper a written path names when it is a path to
+// one of Rust's smart pointers (`std::sync::Arc`, `alloc::boxed::Box`), "" for
+// anything else. A bare `Arc` is looked up as it is.
+func pathWrapperName(outer string) string {
+	i := strings.LastIndex(outer, "::")
+	if i < 0 {
+		return ""
+	}
+	switch last := outer[i+2:]; last {
+	case "Box", "Rc", "Arc":
+		return last
+	}
+	return ""
 }

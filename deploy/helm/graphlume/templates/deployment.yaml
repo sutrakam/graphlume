@@ -1,0 +1,147 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "graphlume.name" . }}
+  labels:
+    {{- include "graphlume.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    type: Recreate   # a ReadWriteOnce volume cannot be mounted by old and new pod at once
+  selector:
+    matchLabels:
+      {{- include "graphlume.labels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "graphlume.labels" . | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.securityContext | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if or .Values.indexOnStart .Values.extraInitContainers }}
+      initContainers:
+        {{- with .Values.extraInitContainers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if .Values.indexOnStart }}
+        - name: index
+          image: "{{ include "graphlume.image" . }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - index
+            - --project=/workspace
+          {{- if .Values.offline }}
+          env:
+            - { name: GRAPHLUME_OFFLINE, value: "1" }
+          {{- end }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            {{- include "graphlume.mounts" . | nindent 12 }}
+        {{- end }}
+      {{- end }}
+      containers:
+        - name: graphlume
+          image: "{{ include "graphlume.image" . }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - serve
+            - --project=/workspace
+            - --http=0.0.0.0:{{ .Values.service.port }}
+            - --allow-remote
+            - --tokens-file=/etc/graphlume/tokens.json
+            {{- if .Values.server.readOnly }}
+            - --read-only
+            {{- end }}
+            {{- if .Values.server.stateless }}
+            - --stateless
+            {{- end }}
+            {{- if not .Values.server.checkEdits }}
+            - --check-edits=false
+            {{- end }}
+            {{- if .Values.server.watch }}
+            - --watch
+            {{- end }}
+            {{- if .Values.server.auditLog }}
+            - --audit-log=/workspace/.graphlume/audit.jsonl
+            {{- end }}
+            {{- if .Values.server.profile }}
+            - --profile={{ .Values.server.profile }}
+            {{- end }}
+            {{- range .Values.allowedHosts }}
+            - --allowed-host={{ . }}
+            {{- end }}
+            {{- range .Values.server.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+          {{- if .Values.offline }}
+          env:
+            - { name: GRAPHLUME_OFFLINE, value: "1" }
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.port }}
+          # The server checks Host before it answers a probe, and the kubelet
+          # sends the pod's IP, which it refuses. localhost is always accepted.
+          startupProbe:
+            httpGet: { path: /healthz, port: http, httpHeaders: [{ name: Host, value: localhost }] }
+            periodSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: { path: /healthz, port: http, httpHeaders: [{ name: Host, value: localhost }] }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /readyz, port: http, httpHeaders: [{ name: Host, value: localhost }] }
+            periodSeconds: 10
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            {{- include "graphlume.mounts" . | nindent 12 }}
+      volumes:
+        - name: workspace
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.existingClaim | default (include "graphlume.name" .) }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: home
+          {{- if .Values.state.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.state.existingClaim | default (printf "%s-state" (include "graphlume.name" .)) }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: tmp
+          emptyDir: {}
+        - name: tokens
+          secret:
+            secretName: {{ .Values.tokensSecret }}
+            defaultMode: 0440   # with fsGroup the server's group reads it; 0400 would be unreadable to it
+            items:
+              - { key: {{ .Values.tokensKey }}, path: tokens.json }
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

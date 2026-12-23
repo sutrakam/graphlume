@@ -1,9 +1,11 @@
 package cli
 
 import (
+	stdctx "context"
 	"sort"
 
 	"github.com/sutrakam/graphlume/internal/analyze/licenses"
+	"github.com/sutrakam/graphlume/internal/registry"
 
 	"github.com/spf13/cobra"
 )
@@ -49,26 +51,10 @@ func licenseReport(cmd *cobra.Command, g *Global) error {
 	}
 	defer s.close()
 
-	list, err := s.reg.DependencyReport(ctx, s.runID, nil)
+	list, found, st, err := resolveProjectLicenses(ctx, s, g)
 	if err != nil {
 		return err
 	}
-	sort.SliceStable(list, func(i, j int) bool {
-		a, b := list[i], list[j]
-		if a.Ecosystem != b.Ecosystem {
-			return a.Ecosystem < b.Ecosystem
-		}
-		if a.Name != b.Name {
-			return a.Name < b.Name
-		}
-		return a.Manifest < b.Manifest
-	})
-
-	in := make([]licenses.Dependency, len(list))
-	for i, d := range list {
-		in[i] = licenses.Dependency{Name: d.Name, Version: d.Version, Ecosystem: d.Ecosystem, Manifest: d.Manifest}
-	}
-	found, st := licenses.Resolve(ctx, licenses.EnvFromOS(g.Config().RepoRoot), in)
 
 	out := licenseReportOut{
 		IndexRevision: s.runID, Total: len(list), ByEcosystem: map[string]int{}, LicensesRead: true,
@@ -83,4 +69,29 @@ func licenseReport(cmd *cobra.Command, g *Global) error {
 		})
 	}
 	return emitJSON(cmd.OutOrStdout(), out)
+}
+
+// resolveProjectLicenses lists the declared dependencies in report order and
+// finds the licence of each from files on this machine.
+func resolveProjectLicenses(ctx stdctx.Context, s *session, g *Global) ([]registry.DependencyUsage, []licenses.Result, licenses.Stats, error) {
+	list, err := s.reg.DependencyReport(ctx, s.runID, nil)
+	if err != nil {
+		return nil, nil, licenses.Stats{}, err
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		a, b := list[i], list[j]
+		if a.Ecosystem != b.Ecosystem {
+			return a.Ecosystem < b.Ecosystem
+		}
+		if a.Name != b.Name {
+			return a.Name < b.Name
+		}
+		return a.Manifest < b.Manifest
+	})
+	in := make([]licenses.Dependency, len(list))
+	for i, d := range list {
+		in[i] = licenses.Dependency{Name: d.Name, Version: d.Version, Ecosystem: d.Ecosystem, Manifest: d.Manifest}
+	}
+	found, st := licenses.Resolve(ctx, licenses.EnvFromOS(g.Config().RepoRoot), in)
+	return list, found, st, nil
 }

@@ -11,6 +11,8 @@ import (
 	"path"
 	"sort"
 	"strings"
+
+	"github.com/sutrakam/graphlume/internal/engine"
 )
 
 const (
@@ -43,6 +45,8 @@ type SARIFRun struct {
 	Tool        SARIFTool         `json:"tool"`
 	Invocations []SARIFInvocation `json:"invocations,omitempty"`
 	Results     []SARIFResult     `json:"results"`
+	// Properties is the run's property bag.
+	Properties map[string]string `json:"properties,omitempty"`
 }
 
 // SARIFInvocation carries run-level notifications.
@@ -105,12 +109,19 @@ type SARIFRegion struct {
 // SARIFOption configures BuildSARIF.
 type SARIFOption func(*sarifConfig)
 
-type sarifConfig struct{ pathPrefix string }
+type sarifConfig struct{ pathPrefix, proofSource string }
 
 // WithPathPrefix prepends prefix to every finding path, for repositories
 // analysed from a subdirectory. Joined with forward slashes.
 func WithPathPrefix(prefix string) SARIFOption {
 	return func(c *sarifConfig) { c.pathPrefix = prefix }
+}
+
+// WithProofSource records, as a run property, where the index's compiler
+// proof came from when it was pulled (internal/proofsource), so a reviewer
+// can tell local proof from CI's.
+func WithProofSource(label string) SARIFOption {
+	return func(c *sarifConfig) { c.proofSource = label }
 }
 
 // BuildSARIF returns a single-run SARIF log. Findings are sorted so the same
@@ -172,7 +183,7 @@ func BuildSARIF(toolVersion string, findings []Finding, opts ...SARIFOption) SAR
 			loc.PhysicalLocation.Region = &SARIFRegion{StartLine: f.Line}
 		}
 		res := SARIFResult{
-			RuleID: f.RuleID, Level: sarifLevel(f.Severity), Message: SARIFText{Text: f.Message},
+			RuleID: f.RuleID, Level: cappedLevel(sarifLevel(f.Severity), f.Confidence), Message: SARIFText{Text: f.Message},
 			Locations: []SARIFLocation{loc},
 		}
 		if f.Confidence != "" {
@@ -184,6 +195,9 @@ func BuildSARIF(toolVersion string, findings []Finding, opts ...SARIFOption) SAR
 	run := SARIFRun{
 		Tool:    SARIFTool{Driver: SARIFDriver{Name: toolName, Version: toolVersion, InformationURI: toolURI, Rules: rules}},
 		Results: results,
+	}
+	if cfg.proofSource != "" {
+		run.Properties = map[string]string{"graphlume.proofSource": cfg.proofSource}
 	}
 	if locationless > 0 {
 		run.Invocations = []SARIFInvocation{{
@@ -209,4 +223,26 @@ func sarifLevel(severity string) string {
 	default:
 		return "note"
 	}
+}
+
+// cappedLevel lowers a SARIF level an edge of conf cannot carry: a finding
+// that rests on a low-confidence guess is a note, a medium one at most a
+// warning. A code scanning gate set to fail on error then fails only on
+// findings the index would act on itself. The low cap holds whatever
+// engine.edge_correctness says (SARIF never fails on a `low` edge); the
+// medium cap applies only with the switch on.
+func cappedLevel(level, conf string) string {
+	if conf == "low" {
+		return "note"
+	}
+	if !engine.EdgeCorrectness() {
+		return level
+	}
+	switch conf {
+	case "medium":
+		if level == "error" {
+			return "warning"
+		}
+	}
+	return level
 }

@@ -16,25 +16,28 @@ import "sort"
 // The names are the grammar names the indexer stores in files.language.
 
 // clientCallLanguage reports whether outbound HTTP calls are extracted from
-// source in this language (fetch and axios in the JavaScript family, net/http
-// in Go).
+// source in this language: fetch and axios in the JavaScript family, net/http
+// in Go, requests/httpx/aiohttp in Python, RestTemplate/WebClient/Feign/Ktor in
+// Java and Kotlin, HttpClient in C#, HTTParty/Faraday in Ruby, Guzzle and
+// Laravel's Http in PHP, reqwest in Rust (see internal/analyze/api).
 func clientCallLanguage(lang string) bool {
 	switch lang {
-	case "go", "javascript", "typescript", "tsx", "vue", "svelte", "astro":
+	case "go", "javascript", "typescript", "tsx", "vue", "svelte", "astro",
+		"python", "java", "kotlin", "c_sharp", "ruby", "php", "rust":
 		return true
 	}
 	return false
 }
 
 // routeLanguage reports whether route declarations are extracted from source
-// in this language. A superset of clientCallLanguage: Spring and the three
-// Python frameworks declare routes this tool reads, and make calls it does not.
+// in this language. Kotlin is read through the same Spring mapping
+// annotations as Java (see internal/analyze/api/routes.go).
 func routeLanguage(lang string) bool {
 	switch lang {
-	case "java", "python":
+	case "go", "javascript", "typescript", "tsx", "vue", "svelte", "astro", "java", "kotlin", "python":
 		return true
 	}
-	return clientCallLanguage(lang)
+	return false
 }
 
 // serviceLanguage reports whether a language is one services and their clients

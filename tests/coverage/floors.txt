@@ -1,0 +1,24 @@
+# Statement coverage floors, cross-package (go test -coverpkg=./...).
+# First set 2026-11-30 on audit-remediation@0c3abb8, about one point below
+# what was measured; raised after plan 6's tests (measured on 32935c7,
+# darwin/arm64: TOTAL 86.0, 191 functions at 0%) to the plan's targets where
+# the measurement reached them, and just under the measurement where not.
+# Raise a floor when a package's coverage rises; never lower one to pass.
+TOTAL                         85.5
+internal/cli                  77.5
+internal/mcp                  86
+internal/registry             81.5
+internal/policy               90
+internal/policy/check         89.5
+internal/resolve/infer        88
+internal/capability/missed    84
+internal/capability/impact    87    # target 88; measured 87.7 (the rest is small helpers across enumerate, fromdiff and risk)
+internal/capability/captest   74
+internal/enrich               82    # target 85; measured 82.8 (Save's chmod/write/sync/rename failure paths)
+internal/lsp                  75
+internal/procreg              83.5  # target 90; measured 84.4 (the sort needs two live GraphLume processes; UserConfigPath failures)
+internal/store                80.5
+internal/uihub                87.5
+internal/portal               96.5
+internal/restapi              94.5
+pkg/model                     92

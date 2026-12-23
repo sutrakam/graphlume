@@ -20,17 +20,21 @@ type FileText struct {
 // Found through the full-text index, so the cost follows the number of such
 // files (a handful) rather than the size of the repository. The tokenizer
 // splits on '_', so the phrase "include router" is include_router; a file that
-// merely says the words is filtered out by the caller's own parse.
+// merely says the words is filtered out by the caller's own parse. A
+// sub-application mount (app.mount) is looked for in files that name FastAPI.
 func (r *Registry) PythonMountFiles(ctx context.Context, runID int64) ([]FileText, error) {
+	whole, err := r.chunkedFilesHoldingJSON(ctx, runID, [][]string{{"include router"}, {"register blueprint"}, {"urlpatterns", "include"}, {"mount", "FastAPI"}})
+	if err != nil {
+		return nil, fmt.Errorf("registry: python mount files: %w", err)
+	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT f.path, files_fts.content
-		  FROM files_fts
-		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  JOIN files f         ON f.id = m.file_id
-		 WHERE files_fts MATCH ?
+		SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len)
+		  FROM files f
+		  JOIN file_blobs fb ON fb.file_id = f.id
+		 WHERE (f.id IN (`+ftsMatchedFiles+`) OR f.id IN (SELECT value FROM json_each(?)))
 		   AND f.index_run_id = ?
 		 ORDER BY f.path`,
-		`content : "include router" OR content : "register blueprint"`, runID)
+		`content : "include router" OR content : "register blueprint" OR (content : "urlpatterns" AND content : "include") OR (content : "mount" AND content : "FastAPI")`, whole, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: python mount files: %w", err)
 	}
@@ -68,7 +72,7 @@ func (r *Registry) PythonEndpoints(ctx context.Context, runID int64) ([]Endpoint
 		       COALESCE(s.signature, ''), COALESCE(s.doc, ''), s.confidence
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
-		 WHERE s.index_run_id = ? AND s.kind = ? AND f.path LIKE '%.py'
+		 WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package') AND f.path LIKE '%.py'
 		 ORDER BY f.path, s.start_line, s.id`,
 		runID, string(model.KindEndpoint))
 	if err != nil {
@@ -91,16 +95,19 @@ func (r *Registry) PythonEndpoints(ctx context.Context, runID int64) ([]Endpoint
 // so the extension is filtered in SQL rather than after every matching file's
 // text has been read.
 func (r *Registry) ExpressMountFiles(ctx context.Context, runID int64) ([]FileText, error) {
+	whole, err := r.chunkedFilesHoldingJSON(ctx, runID, [][]string{{"use", "require"}, {"use", "import"}})
+	if err != nil {
+		return nil, fmt.Errorf("registry: express mount files: %w", err)
+	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT f.path, files_fts.content
-		  FROM files_fts
-		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  JOIN files f         ON f.id = m.file_id
-		 WHERE files_fts MATCH ?
+		SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len)
+		  FROM files f
+		  JOIN file_blobs fb ON fb.file_id = f.id
+		 WHERE (f.id IN (`+ftsMatchedFiles+`) OR f.id IN (SELECT value FROM json_each(?)))
 		   AND f.index_run_id = ?
 		   AND `+jsPathSQL+`
 		 ORDER BY f.path`,
-		`content : "use" AND (content : "require" OR content : "import")`, runID)
+		`content : "use" AND (content : "require" OR content : "import")`, whole, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: express mount files: %w", err)
 	}
@@ -124,7 +131,7 @@ func (r *Registry) ExpressEndpoints(ctx context.Context, runID int64) ([]Endpoin
 		SELECT s.id, s.name, s.fqn, f.path, s.start_line
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
-		 WHERE s.index_run_id = ? AND s.kind = ?
+		 WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package')
 		   AND `+jsPathSQL+`
 		 ORDER BY f.path, s.start_line, s.id`,
 		runID, string(model.KindEndpoint))
@@ -166,30 +173,40 @@ func IsJSPath(p string) bool {
 }
 
 // RenameEndpoints sets the display name of endpoint symbols, by id. The FQN,
-// which is the symbol's identity, is left alone.
+// which is the symbol's identity, is left alone. The name is embedded text,
+// so a renamed endpoint's vector goes in the same transaction
+// (dropChangedVectors); a name that is already right is not written.
 func (r *Registry) RenameEndpoints(ctx context.Context, names map[int64]string) error {
 	if len(names) == 0 {
 		return nil
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: rename endpoints: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	stmt, err := tx.PrepareContext(ctx, `UPDATE symbols SET name = ? WHERE id = ? AND kind = ?`)
+	stmt, err := tx.PrepareContext(ctx, `UPDATE symbols SET name = ? WHERE id = ? AND kind = ? AND name <> ?`)
 	if err != nil {
 		return fmt.Errorf("registry: rename endpoints: prepare: %w", err)
 	}
 	defer func() { _ = stmt.Close() }()
+	var renamed []int64
 	for id, name := range names {
-		if _, err := stmt.ExecContext(ctx, name, id, string(model.KindEndpoint)); err != nil {
+		res, err := stmt.ExecContext(ctx, name, id, string(model.KindEndpoint), name)
+		if err != nil {
 			return fmt.Errorf("registry: rename endpoint %d: %w", id, err)
 		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			renamed = append(renamed, id)
+		}
+	}
+	if err := dropChangedVectors(ctx, tx, renamed); err != nil {
+		return fmt.Errorf("registry: rename endpoints: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE index_runs 
 		   SET mutation_seq = mutation_seq + 1 
-		 WHERE id IN (SELECT DISTINCT index_run_id FROM symbols WHERE kind = ?)`,
+		 WHERE id IN (SELECT DISTINCT index_run_id FROM symbols WHERE kind = ? AND kind IN ('endpoint', 'event', 'table', 'package'))`,
 		string(model.KindEndpoint)); err != nil {
 		return fmt.Errorf("registry: rename endpoints: bump mutation_seq: %w", err)
 	}
@@ -202,11 +219,10 @@ func (r *Registry) RenameEndpoints(ctx context.Context, names map[int64]string) 
 // importing github.com/gin-gonic/gin holds the token "gin".
 func (r *Registry) GoRouterFiles(ctx context.Context, runID int64) ([]FileText, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT f.path, files_fts.content
-		  FROM files_fts
-		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  JOIN files f         ON f.id = m.file_id
-		 WHERE files_fts MATCH ?
+		SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len)
+		  FROM files f
+		  JOIN file_blobs fb ON fb.file_id = f.id
+		 WHERE f.id IN (`+ftsMatchedFiles+`)
 		   AND f.index_run_id = ?
 		   AND (f.path LIKE '%.go' OR f.path = 'go.mod' OR f.path LIKE '%/go.mod')
 		 ORDER BY f.path`,
@@ -232,7 +248,7 @@ func (r *Registry) GoEndpoints(ctx context.Context, runID int64) ([]EndpointRow,
 		SELECT s.id, s.name, s.fqn, f.path, s.start_line
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
-		 WHERE s.index_run_id = ? AND s.kind = ? AND f.path LIKE '%.go'
+		 WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package') AND f.path LIKE '%.go'
 		 ORDER BY f.path, s.start_line, s.id`,
 		runID, string(model.KindEndpoint))
 	if err != nil {
@@ -254,11 +270,10 @@ func (r *Registry) GoEndpoints(ctx context.Context, runID int64) ([]EndpointRow,
 // with their text.
 func (r *Registry) JSFilesMatching(ctx context.Context, runID int64, query string) ([]FileText, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT f.path, files_fts.content
-		  FROM files_fts
-		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  JOIN files f         ON f.id = m.file_id
-		 WHERE files_fts MATCH ?
+		SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len)
+		  FROM files f
+		  JOIN file_blobs fb ON fb.file_id = f.id
+		 WHERE f.id IN (`+ftsMatchedFiles+`)
 		   AND f.index_run_id = ?
 		   AND `+jsPathSQL+`
 		 ORDER BY f.path`, query, runID)
@@ -315,11 +330,10 @@ func (r *Registry) FilesImporting(ctx context.Context, runID int64, importPaths 
 // full-text query, with their text.
 func (r *Registry) PythonFilesMatching(ctx context.Context, runID int64, query string) ([]FileText, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT f.path, files_fts.content
-		  FROM files_fts
-		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  JOIN files f         ON f.id = m.file_id
-		 WHERE files_fts MATCH ?
+		SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len)
+		  FROM files f
+		  JOIN file_blobs fb ON fb.file_id = f.id
+		 WHERE f.id IN (`+ftsMatchedFiles+`)
 		   AND f.index_run_id = ?
 		   AND f.path LIKE '%.py'
 		 ORDER BY f.path`, query, runID)
@@ -361,22 +375,39 @@ type DerivedEndpoint struct {
 // derives them idempotent: a call site removed, or a factory changed, takes
 // its endpoints with it.
 func (r *Registry) ReplaceDerivedEndpoints(ctx context.Context, runID int64, marker string, eps []DerivedEndpoint) (int, error) {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("registry: derived endpoints: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	// The derived endpoints' vectors go with them; semantic_meta follows in
+	// this transaction, and the next embedding pass embeds the new ones.
+	meta, err := readSemanticMeta(ctx, tx)
+	if err != nil {
+		return 0, fmt.Errorf("registry: derived endpoints: %w", err)
+	}
+	var removedVectors int64
+	if err := tx.QueryRowContext(ctx, `
+		SELECT count(*) FROM symbol_embeddings e JOIN symbols s ON s.id = e.symbol_id
+		 WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package') AND instr(s.fqn, ?) > 0`,
+		runID, string(model.KindEndpoint), marker).Scan(&removedVectors); err != nil {
+		return 0, fmt.Errorf("registry: derived endpoints: count vectors: %w", err)
+	}
 	res, err := tx.ExecContext(ctx, `
 		DELETE FROM symbols
-		 WHERE index_run_id = ? AND kind = ? AND instr(fqn, ?) > 0`,
+		 WHERE index_run_id = ? AND kind = ? AND kind IN ('endpoint', 'event', 'table', 'package') AND instr(fqn, ?) > 0`,
 		runID, string(model.KindEndpoint), marker)
 	if err != nil {
 		return 0, fmt.Errorf("registry: derived endpoints: delete: %w", err)
 	}
 	removed, _ := res.RowsAffected()
+	if err := noteVectorChange(ctx, tx, meta, runID, removedVectors, 0); err != nil {
+		return 0, fmt.Errorf("registry: derived endpoints: %w", err)
+	}
 
 	fileIDs := map[string]int64{}
+	st := newTxStmts(tx)
 	written := 0
 	for _, e := range eps {
 		if e.Confidence == model.ConfidenceExact {
@@ -384,13 +415,13 @@ func (r *Registry) ReplaceDerivedEndpoints(ctx context.Context, runID int64, mar
 		}
 		id, ok := fileIDs[e.Path]
 		if !ok {
-			err := tx.QueryRowContext(ctx, `SELECT id FROM files WHERE index_run_id = ? AND path = ?`, runID, e.Path).Scan(&id)
+			err := st.queryRow(ctx, `SELECT id FROM files WHERE index_run_id = ? AND path = ?`, runID, e.Path).Scan(&id)
 			if err != nil {
 				return 0, fmt.Errorf("registry: derived endpoint file %s: %w", e.Path, err)
 			}
 			fileIDs[e.Path] = id
 		}
-		res, err := tx.ExecContext(ctx, `
+		res, err := st.exec(ctx, `
 			INSERT OR IGNORE INTO symbols
 				(index_run_id, file_id, kind, name, fqn, start_line, end_line,
 				 signature, doc, exported, confidence, source)
@@ -408,16 +439,16 @@ func (r *Registry) ReplaceDerivedEndpoints(ctx context.Context, runID int64, mar
 			return 0, err
 		}
 		written++
-		if _, err := tx.ExecContext(ctx, `
+		if _, err := st.exec(ctx, `
 			INSERT OR IGNORE INTO edges
-				(index_run_id, src_id, dst_id, kind, confidence,
-				 evidence_file, evidence_line, source, detail)
-			SELECT index_run_id, ?, dst_id, kind,
+				(index_run_id, src_id, dst_id, kind_id, confidence,
+				 evidence_file_id, evidence_line, source_id, detail)
+			SELECT index_run_id, ?, dst_id, kind_id,
 			       CASE WHEN confidence IN ('exact', 'high') AND ? = 'medium' THEN 'medium' ELSE confidence END,
-			       ?, ?, source, detail
+			       ?, ?, source_id, detail
 			  FROM edges
 			 WHERE index_run_id = ? AND src_id = ? AND confidence <> 'exact'`,
-			newID, string(e.Confidence), e.Path, e.Line, runID, e.Template); err != nil {
+			newID, string(e.Confidence), id, e.Line, runID, e.Template); err != nil {
 			return 0, fmt.Errorf("registry: derived endpoint %s: edges: %w", e.FQN, err)
 		}
 	}
@@ -430,25 +461,36 @@ func (r *Registry) ReplaceDerivedEndpoints(ctx context.Context, runID int64, mar
 	return written, tx.Commit()
 }
 
-// SetEndpointDocs sets the doc of endpoint symbols, by id.
+// SetEndpointDocs sets the doc of endpoint symbols, by id. As with
+// RenameEndpoints, an endpoint whose doc changes loses its vector in the same
+// transaction, and one whose doc is already right is not written.
 func (r *Registry) SetEndpointDocs(ctx context.Context, docs map[int64]string) error {
 	if len(docs) == 0 {
 		return nil
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: endpoint docs: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	stmt, err := tx.PrepareContext(ctx, `UPDATE symbols SET doc = ? WHERE id = ? AND kind = ?`)
+	stmt, err := tx.PrepareContext(ctx,
+		`UPDATE symbols SET doc = ? WHERE id = ? AND kind = ? AND COALESCE(doc, '') <> ?`)
 	if err != nil {
 		return fmt.Errorf("registry: endpoint docs: prepare: %w", err)
 	}
 	defer func() { _ = stmt.Close() }()
+	var changed []int64
 	for id, doc := range docs {
-		if _, err := stmt.ExecContext(ctx, doc, id, string(model.KindEndpoint)); err != nil {
+		res, err := stmt.ExecContext(ctx, doc, id, string(model.KindEndpoint), doc)
+		if err != nil {
 			return fmt.Errorf("registry: endpoint doc %d: %w", id, err)
 		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			changed = append(changed, id)
+		}
+	}
+	if err := dropChangedVectors(ctx, tx, changed); err != nil {
+		return fmt.Errorf("registry: endpoint docs: %w", err)
 	}
 	return tx.Commit()
 }
@@ -460,7 +502,7 @@ func (r *Registry) SetEndpointConfidence(ctx context.Context, conf map[int64]mod
 	if len(conf) == 0 {
 		return nil
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: endpoint confidence: begin: %w", err)
 	}
@@ -484,7 +526,7 @@ func (r *Registry) RuntimeRoutes(ctx context.Context, runID int64, doc string) (
 		SELECT s.id, s.name, s.fqn, f.path, s.start_line
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
-		 WHERE s.index_run_id = ? AND s.kind = ? AND s.doc = ?
+		 WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package') AND s.doc = ?
 		 ORDER BY f.path, s.start_line, s.id`,
 		runID, string(model.KindEndpoint), doc)
 	if err != nil {
@@ -498,6 +540,58 @@ func (r *Registry) RuntimeRoutes(ctx context.Context, runID int64, doc string) (
 			return nil, err
 		}
 		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// CSharpEndpoints returns every endpoint the run's C# files declare, with
+// the handler as the route wrote it in Handler.
+func (r *Registry) CSharpEndpoints(ctx context.Context, runID int64) ([]EndpointRow, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT s.id, s.name, s.fqn, f.path, s.start_line, COALESCE(s.signature, '')
+		  FROM symbols s
+		  JOIN files f ON f.id = s.file_id
+		 WHERE s.index_run_id = ? AND s.kind = ? AND f.path LIKE '%.cs'
+		 ORDER BY f.path, s.start_line, s.id`,
+		runID, string(model.KindEndpoint))
+	if err != nil {
+		return nil, fmt.Errorf("registry: c# endpoints: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []EndpointRow
+	for rows.Next() {
+		var e EndpointRow
+		if err := rows.Scan(&e.ID, &e.Name, &e.FQN, &e.Path, &e.Line, &e.Handler); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// CSharpFilesMatching returns the run's C# files whose text matches an FTS
+// query, with their content, sorted by path, each once however many of its
+// files_fts rows match.
+func (r *Registry) CSharpFilesMatching(ctx context.Context, runID int64, query string) ([]FileText, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len)
+		  FROM files f
+		  JOIN file_blobs fb ON fb.file_id = f.id
+		 WHERE f.id IN (`+ftsMatchedFiles+`)
+		   AND f.index_run_id = ?
+		   AND f.path LIKE '%.cs'
+		 ORDER BY f.path`, query, runID)
+	if err != nil {
+		return nil, fmt.Errorf("registry: c# files matching: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []FileText
+	for rows.Next() {
+		var ft FileText
+		if err := rows.Scan(&ft.Path, &ft.Content); err != nil {
+			return nil, err
+		}
+		out = append(out, ft)
 	}
 	return out, rows.Err()
 }

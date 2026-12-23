@@ -1,0 +1,53 @@
+package npm @acme/payments 2.3.1 (module @acme/payments, 1 files skipped)
+  interface Charge [high] resources/charges.d.ts:2
+    sig: export interface Charge
+    doc: A charge.
+  interface ChargeCreateParams [high] resources/charges.d.ts:8
+    sig: export interface ChargeCreateParams
+    doc: 
+  class Charges [high] resources/charges.d.ts:14
+    sig: export declare class Charges
+    doc: 
+  package Charges [high] resources/charges.d.ts:22
+    sig: export declare namespace Charges
+    doc: 
+  interface ClientOptions [high] index.d.ts:4
+    sig: export interface ClientOptions
+    doc: Options for a client.
+  type_alias Currency [high] index.d.ts:27
+    sig: export type Currency = "usd" | "eur"
+    doc: 
+  class Payments [high] index.d.ts:11
+    sig: export declare class Payments
+    doc: Payments is the entry point to the API.
+  function createClient [high] index.d.ts:22
+    sig: export declare function createClient(apiKey: string, options?: ClientOptions): Payments
+    doc: createClient makes a client with the default options.
+  interface Charges.ListParams [high] resources/charges.d.ts:24
+    sig: interface ListParams
+    doc: Parameters of a list call.
+  method Charges.capture [high] resources/charges.d.ts:18
+    sig: capture(id: string, amount?: number): Promise<Charge>
+    doc: Captures an authorised charge, for at most its amount.
+  method Charges.create [high] resources/charges.d.ts:16
+    sig: create(params: ChargeCreateParams): Promise<Charge>
+    doc: Creates a charge.
+  method Charges.retrieve [high] resources/charges.d.ts:19
+    sig: retrieve(id: string): Promise<Charge>
+    doc: 
+  field Payments.VERSION [high] index.d.ts:16
+    sig: static readonly VERSION: string
+    doc: 
+  field Payments.charges [high] index.d.ts:14
+    sig: readonly charges: Charges
+    doc: The charges resource.
+  method Payments.constructor [high] index.d.ts:12
+    sig: constructor(apiKey: string, options?: ClientOptions)
+    doc: 
+package npm tiny-js 1.0.0 (module tiny-js, 0 files skipped)
+  constant VERSION [high] lib/main.js:9
+    sig: export const VERSION = "1.0.0"
+    doc: Version is this library's version.
+  function add [high] lib/main.js:2
+    sig: export function add(a, b)
+    doc: add returns a plus b.

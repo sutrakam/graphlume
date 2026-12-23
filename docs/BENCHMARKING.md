@@ -317,6 +317,83 @@ never drained on a 1,262-file Go repository and the threshold *was* the peak;
 and `MaxInFlightBytes` does not bound memory despite having said so — it bounds
 admission, while the drain threshold bounds memory.
 
+### Storage and update cost over several repositories
+
+`scripts/bench/multirepo.sh` measures what the storage work is judged by, on a
+list of local repositories:
+
+```bash
+go build -o /tmp/gl ./cmd/graphlume
+scripts/bench/multirepo.sh --bin /tmp/gl repos.txt    # [--edits 20] [--out multirepo-results]
+```
+
+The binary must be built for the machine's own CPU. `go build` targets the Go
+toolchain's arch, so an Intel toolchain on an Apple Silicon Mac builds an
+`amd64` binary that runs translated and slower; build with `GOARCH=arm64` there.
+The script reads the arch from `graphlume version`, refuses a binary built for
+another one, and records `binary_arch` and `host_arch` in the JSON.
+
+`repos.txt` holds one git repository or git worktree per line (absolute, or
+relative to the directory you run the script from), optionally followed by the file to edit, relative to that repository (an absolute path or
+one with `..` is refused); blank lines and `#` lines are skipped. Each
+repository is copied into a scratch directory and indexed there, with a scratch
+`HOME` and offline, so the listed ones are never touched; a worktree's git data
+is copied too, so git in the copy writes nothing back. For each it records:
+
+| Column | What it is |
+|---|---|
+| `full_s`, `full_MB` | `init -q`, then `index --full`: wall time and peak RSS |
+| `update_p50_ms`, `update_p95_ms` | 20 times: append to one file, then `index`; nearest-rank p50 and p95 of the wall time, process start included |
+| `upd_MB` | the highest peak RSS over those updates |
+| `db_MB` | `.graphlume/index.db` after the updates |
+
+What is appended depends on the file's extension, and the JSON records it per
+repository as `edit_kind`:
+
+| Extension | Appended each time (`edit_kind`) |
+|---|---|
+| `.go`, `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.py`, `.kt`, `.rs`, `.rb`, `.sh`, `.c`, `.h`, `.cc`, `.cpp`, `.swift` | a new top-level function (`definition`) |
+| `.java`, `.cs` | a new top-level class with one method (`definition`) |
+| any other | a one-line comment (`comment`) |
+
+A comment-only edit changes no definition, so work that skips unchanged
+definitions makes it cheaper than a `definition` edit; compare runs of the same
+`edit_kind`.
+
+It prints a table and writes `multirepo-results/bench-<date>.json`, which names each
+repository by its directory name only (a repeated name gets `-2`, `-3`, ...)
+and keeps every update's time. Compare a run before and after a storage
+change.
+
+### Cost of `index --pdg`
+
+`index --pdg` adds a pass after the index is written: every Go, TypeScript,
+JavaScript, Python and Java file is parsed again from the index's copy of its
+text and each function's program dependence graph is built and dropped. Only
+`.graphlume/pdg.json` is kept (counts, the time taken and up to 200 skipped
+functions), so `index.db` does not grow; `gates` and `flows_to` rebuild the one
+function they are asked about. `BenchmarkSurveyNetHTTP` in
+`internal/analyze/pdg` measures the pass on Go's own `net/http` sources, the
+corpus the storage bench's parse figures come from:
+
+```bash
+go test ./internal/analyze/pdg/ -run XXX -bench SurveyNetHTTP -benchtime 3x
+```
+
+| Measured (2026-12-10) | Value |
+|---|---|
+| files, functions | 72, 3,719 |
+| graph nodes built | 33,106 |
+| functions skipped (`pdg_skipped`) | 0 at the default budget of 60,000 work units |
+| time per pass | 5.4 s, about 93% of it in the second parse; the graphs and their dataflow are about 0.25 s |
+| allocated per pass | 1.08 GB (garbage, not resident) |
+| size on disk | `pdg.json`, under 1 KB here; `index.db` unchanged |
+
+That run used an `amd64` toolchain translated on an Apple Silicon Mac, so the
+times are high for the machine; the share that is parsing is what carries
+over. The pass is off by default for this reason: it costs about one more
+parse of the supported sources on every `index --pdg`.
+
 ---
 
 ## 5. Agent benchmark
@@ -884,6 +961,73 @@ scripts/bench/cold-index.sh /tmp/bench/graphlume /tmp/bench/linux
 machine if you can: the figures in performance.md were taken on a shared one and
 say so.
 
+## Token claims
+
+A sentence anywhere in the docs that puts a number on tokens saved links here
+or states its `n` (the docs test enforces it). Three kinds of figure are
+allowed, each with its own label:
+
+1. **Paired agent result**: the mean paired difference in total tokens
+   between an arm and control, from a paired agent evaluation, with its
+   95% interval from a bootstrap over tasks and `n` = tasks. Only this kind
+   may be called "saves tokens in agent sessions".
+2. **Net read savings**: `graphlume gain`'s figure net of the reads that
+   followed an outline (the PostToolUse recorder, `hook post-tool`), labelled
+   "upper bound, n=<reads>". It counts bytes not read, not tokens the model
+   would have spent.
+3. **Schema size**: `graphlume tool list --profile <p>`. A standing cost per
+   request, not a saving, and an upper bound when the client defers schemas.
+
+Not allowed: a saving computed from one task, a figure from a run whose arms
+were chosen after the results, or a byte count presented as tokens without
+saying how it was converted.
+
+## Bytes read to start a task: grep and whole files versus one answer
+
+`scripts/bench/agent-tokens` counts the bytes of text an agent reads to start
+10 fixed tasks on GraphLume's own source (task set:
+`scripts/bench/agent-tokens/tasks.json`, n = 10). Seven are exploration tasks,
+measured against one `pack` answer at a 4000-token budget; three are review
+tasks, measured against one `changes` answer with `view=review`.
+
+The baseline for an exploration task is the output of `git grep -n -E` for the
+symbol the task names, plus the whole file that holds it. The baseline for a
+review task is `git diff <base>` plus the whole changed non-test Go files. Both
+sides are bytes, not tokens: no conversion is applied, and this is not a paired
+agent result, so it supports no sentence saying agent sessions use fewer tokens.
+The script exits non-zero unless the GraphLume answer is smaller on at least 8
+of the 10 tasks.
+
+```sh
+go build -o graphlume ./cmd/graphlume && ./graphlume index
+go run ./scripts/bench/agent-tokens -bin ./graphlume -project . > agent-tokens.json
+```
+
+Result (build `dev`, tree at `fc34250c` plus the bench; bytes read by the
+baseline, bytes of the GraphLume answer, answer over baseline):
+
+| Task | Kind | Baseline | GraphLume | Ratio |
+|---|---|---:|---:|---:|
+| e1 pack's identifier reader | explore | 9,609 | 13,881 | 1.44 |
+| e2 `estimateTokens` ratio | explore | 5,371 | 16,849 | 3.14 |
+| e3 `findTestsForFiles` filter | explore | 6,533 | 3,541 | 0.54 |
+| e4 `doctorChecks` new check | explore | 123,096 | 16,707 | 0.14 |
+| e5 `checkBrokenCallers` text | explore | 25,329 | 17,071 | 0.67 |
+| e6 `FindTestsForTarget` option | explore | 36,231 | 16,713 | 0.46 |
+| e7 `markTruncated` reason | explore | 75,315 | 16,833 | 0.22 |
+| r1 review, last commit | review | 251,768 | 29,339 | 0.12 |
+| r2 review, last two commits | review | 337,283 | 30,126 | 0.09 |
+| r3 review, last three commits | review | 343,719 | 30,126 | 0.09 |
+| Total | | 1,214,254 | 191,186 | 0.16 |
+
+The answer is smaller on 8 of 10 tasks. It is larger on e1 and e2, where the
+file the grep leads to is small (under 10 KB): a `pack` fills its budget with
+the surrounding callers and declarations, so it only pays when the whole-file
+read is bigger than the budget. The review baselines include every file changed
+between the base and the working tree, which is more than the last commits'
+own files (the tree is the batch worktree); the numbers are for this tree, not
+a general ratio.
+
 ## Pitfalls
 
 ### Pitfall 1: check your `GOARCH` before you benchmark anything
@@ -956,7 +1100,7 @@ worse than no diff at all.
 ### Pitfall 5: a filter that removes candidates is not automatically safe
 
 Recorded here because it will recur, and because it was learned by measurement
-rather than review. Two resolver changes adopted from a competitor both looked
+rather than review. Two resolver changes both looked
 plainly safe and neither survived measurement:
 
 - "A bare call cannot name a method in Go or Rust" — true of the languages,
@@ -990,6 +1134,27 @@ than this binary would produce. Re-index to refresh."
 
 Re-index rather than reasoning past it. `-q` silences the warning and does not
 fix the cause.
+
+---
+
+## Index size by `index.capture` family
+
+`index.capture` (see the [user guide](USER_GUIDE.md#25-configuration-reference)) leaves families of nodes and edges out of
+the index. Measured on a synthetic repository of 300 TypeScript classes with 12
+fields each and 300 Go files with two table accesses each, indexed from scratch
+with `graphlume init` then `graphlume index`, `index.db` size on disk:
+
+| `index.capture` | `index.db` | Left out |
+|---|---|---|
+| unset (every family) | 2600 KB | nothing |
+| `[fields, io]` | 2600 KB | nothing |
+| `[fields]` | 2520 KB | io: table accesses, event bindings, outbound calls |
+| `[io]` | 1696 KB | fields: member nodes |
+| `[]` | 1624 KB | both |
+
+Field nodes dominate here because the fixture is member-heavy; a repository of
+plain functions saves little. The synthetic fixture shows the order of the cost,
+not a figure for any real repository.
 
 ---
 

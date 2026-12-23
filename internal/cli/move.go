@@ -291,7 +291,7 @@ func runMove(cmd *cobra.Command, g *Global, o moveOptions) error {
 	case !applied:
 		return fmt.Errorf("move: %s", msg)
 	case msg != "":
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", msg)
+		warnLine(cmd.ErrOrStderr(), "warning: ", msg)
 	}
 	rep.Applied = true
 	rep.Files = []string{dst.Path, src.Path}
@@ -411,7 +411,11 @@ func finishMove(cmd *cobra.Command, g *Global, rep moveReport, code int) error {
 		return nil
 	}
 	// Silent: the report is the explanation; the code is the verdict.
-	return &ExitCodeError{Code: code, Silent: true, Err: fmt.Errorf("move: exit %d", code)}
+	legacy := code
+	if code == moveExitRefused {
+		legacy = 2
+	}
+	return &ExitCodeError{Code: code, Legacy: legacy, Silent: true, Err: fmt.Errorf("move: exit %d", code)}
 }
 
 func renderMove(w io.Writer, rep moveReport) error {

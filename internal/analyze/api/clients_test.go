@@ -2,6 +2,7 @@ package api
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -192,6 +193,31 @@ func init() {
 	}
 }
 
+// TestExtractCallsSkipsGoAndJSTestFiles. The test-path filter once sat only in
+// the default branch, so a Go *_test.go or a JS/TS *.test.ts / __tests__ file
+// still reported its fixture requests as the service's outbound calls.
+func TestExtractCallsSkipsGoAndJSTestFiles(t *testing.T) {
+	const goSrc = `http.Get("https://ledger.internal/health")`
+	const jsSrc = `fetch("/api/users")`
+	for path, src := range map[string]string{
+		"svc/client_test.go":   goSrc,
+		"web/api.test.ts":      jsSrc,
+		"web/__tests__/api.ts": jsSrc,
+		"web/api.spec.js":      jsSrc,
+	} {
+		if got := ExtractCalls(path, []byte(src)); len(got) != 0 {
+			t.Errorf("%s: test file produced calls %v", path, callSignatures(got))
+		}
+	}
+	// The same sources under production names still yield their call, so the
+	// assertion above is about the path and not about an unreadable source.
+	for path, src := range map[string]string{"svc/client.go": goSrc, "web/api.ts": jsSrc} {
+		if got := ExtractCalls(path, []byte(src)); len(got) == 0 {
+			t.Errorf("%s: production file produced no call", path)
+		}
+	}
+}
+
 func TestExtractCallsIgnoresUnsupportedLanguages(t *testing.T) {
 	// Java and Python declare routes here; their clients are not covered, and
 	// an empty result is what SupportedClients promises.
@@ -256,7 +282,9 @@ func extractFixture(t *testing.T, path string) []Call {
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
 	}
-	return ExtractCalls(path, src)
+	// The fixture lives under testdata/, which IsTestPath reads as test code;
+	// the file stands for production source, so it is named by its base name.
+	return ExtractCalls(filepath.Base(path), src)
 }
 
 func assertCall(t *testing.T, calls []Call, signature, caller string, client Client) {

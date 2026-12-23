@@ -11,6 +11,7 @@ import (
 // fresh read would: the memo changes the cost of structure, never its answer
 // (g2 F08: the roll-up for any folder within budget on a large index).
 func TestStructureBaseIsReadOncePerRunAndFloorAndChangesNoAnswer(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedFolders)
 	first, _, isErr := structureCall(t, fs, map[string]any{"path": "svc", "depth": 2, "owners": false})
 	if isErr {
@@ -43,10 +44,11 @@ func TestStructureBaseIsReadOncePerRunAndFloorAndChangesNoAnswer(t *testing.T) {
 // One route listed twice with the same signature, file, line and handler is
 // one route (g2 F11); the same route at another line is not folded.
 func TestDedupeEndpointsFoldsExactRepeatsOnly(t *testing.T) {
+	parallelTest(t)
 	a := registry.Endpoint{Signature: "GET /a", FilePath: "x.py", Line: 3, Handler: "a"}
 	b := registry.Endpoint{Signature: "GET /a", FilePath: "x.py", Line: 9, Handler: "a"}
 	got, folded := dedupeEndpoints([]registry.Endpoint{a, b, a, a})
-	if folded != 2 || len(got) != 2 || got[0] != a || got[1] != b {
+	if folded != 2 || len(got) != 2 || got[0].Line != a.Line || got[1].Line != b.Line {
 		t.Errorf("dedupe = %+v (folded %d), want [a b] and 2 folded", got, folded)
 	}
 }

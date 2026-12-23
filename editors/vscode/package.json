@@ -2,7 +2,7 @@
   "name": "graphlume-vscode",
   "displayName": "GraphLume",
   "description": "Callers, impact, tests and implementations for the symbol under the cursor, read from the local GraphLume index. Every row carries its confidence tier.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "publisher": "graphlume",
   "license": "Apache-2.0",
   "private": true,
@@ -16,18 +16,33 @@
   },
   "homepage": "https://github.com/sutrakam/graphlume/blob/main/docs/guides/editor-extension.md",
   "engines": {
-    "vscode": "^1.125.0"
+    "vscode": "^1.90.0"
   },
   "categories": [
     "Programming Languages",
     "Other"
   ],
   "keywords": [
-    "graphlume",
-    "code graph",
-    "call graph",
-    "impact analysis",
-    "callers"
+    "code-intelligence",
+    "scip",
+    "mcp-server",
+    "mcp",
+    "model-context-protocol",
+    "claude-code",
+    "codex",
+    "cursor",
+    "coding-agents",
+    "ai-coding",
+    "knowledge-graph",
+    "code-graph",
+    "call-graph",
+    "impact-analysis",
+    "static-analysis",
+    "tree-sitter",
+    "context-engineering",
+    "local-first",
+    "developer-tools",
+    "gemini-cli-extension"
   ],
   "main": "./out/src/extension.js",
   "extensionKind": [
@@ -45,6 +60,8 @@
   },
   "activationEvents": [
     "onCommand:graphlume.showCallers",
+    "onCommand:graphlume.showCallees",
+    "onCommand:graphlume.exploreSymbol",
     "onCommand:graphlume.showImpact",
     "onCommand:graphlume.showTests",
     "onCommand:graphlume.showImplementations",
@@ -56,10 +73,26 @@
     "workspaceContains:.graphlume/index.db"
   ],
   "contributes": {
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "graphlume.mcpServer",
+        "label": "GraphLume"
+      }
+    ],
     "commands": [
       {
         "command": "graphlume.showCallers",
         "title": "Show callers",
+        "category": "GraphLume"
+      },
+      {
+        "command": "graphlume.showCallees",
+        "title": "Show callees",
+        "category": "GraphLume"
+      },
+      {
+        "command": "graphlume.exploreSymbol",
+        "title": "Explore symbol",
         "category": "GraphLume"
       },
       {
@@ -108,19 +141,29 @@
           "group": "4_graphlume@1"
         },
         {
-          "command": "graphlume.showImpact",
+          "command": "graphlume.showCallees",
           "when": "editorTextFocus && resourceScheme == file",
           "group": "4_graphlume@2"
         },
         {
-          "command": "graphlume.showTests",
+          "command": "graphlume.exploreSymbol",
           "when": "editorTextFocus && resourceScheme == file",
           "group": "4_graphlume@3"
         },
         {
-          "command": "graphlume.showImplementations",
+          "command": "graphlume.showImpact",
           "when": "editorTextFocus && resourceScheme == file",
           "group": "4_graphlume@4"
+        },
+        {
+          "command": "graphlume.showTests",
+          "when": "editorTextFocus && resourceScheme == file",
+          "group": "4_graphlume@5"
+        },
+        {
+          "command": "graphlume.showImplementations",
+          "when": "editorTextFocus && resourceScheme == file",
+          "group": "4_graphlume@6"
         }
       ],
       "view/title": [
@@ -225,8 +268,8 @@
     "package": "npx @vscode/vsce package --no-dependencies"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
-    "@types/vscode": "~1.125.0",
-    "typescript": "^5.9.0"
+    "@types/node": "^22.20.8",
+    "@types/vscode": "~1.90.0",
+    "typescript": "^7.0.2"
   }
 }

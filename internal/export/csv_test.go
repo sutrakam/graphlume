@@ -42,7 +42,7 @@ func TestCSVDeclaresItselfLossy(t *testing.T) {
 // weight.
 func TestCSVLossyValue(t *testing.T) {
 	e, _ := ForFormat(FormatCSV)
-	want := "edge list only: nodes with no edges are omitted, node kind is not carried, edge weight is not carried, and a cell starting with =, +, -, or @ is prefixed with a quote to block spreadsheet formula injection"
+	want := "edge list only: nodes with no edges are omitted, node kind is not carried, edge weight is not carried, and a cell starting with =, +, -, @, a tab or a carriage return (or a full-width =, +, - or @) is prefixed with a quote to block spreadsheet formula injection"
 	if got := e.Lossy(); got != want {
 		t.Fatalf("Lossy() = %q, want %q", got, want)
 	}

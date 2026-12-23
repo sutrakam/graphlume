@@ -23,10 +23,12 @@ import (
 //   - Crystal: the `private` keyword before a def or a type;
 //   - D: the `private` attribute, written on the declaration or as a `private:`
 //     section before it (a private name is the module's own, which is the file);
-//   - Nim: a name written without the export marker (`proc f()`, not `proc f*()`),
-//     which is the module's own;
 //   - C: `static` on a function definition, which gives it internal linkage.
-//     The same keyword on a C++ member is a different thing and is not read.
+//     The same keyword on a C++ member is a different thing and is not read;
+//   - C++: `static` on a function that is not a member of a class, and any
+//     definition written inside an unnamed namespace, both of which have
+//     internal linkage: no other translation unit can name them. A class
+//     defined in an unnamed namespace has internal linkage with its members;
 //
 // Left unread: everything else. Absent is "not read as private", never
 // "public".
@@ -51,10 +53,8 @@ var privateDefNodes = map[string]map[string]bool{
 		"trait_declaration": true,
 	},
 	"c": {"function_definition": true},
-	"nim": {
-		"proc_declaration": true, "func_declaration": true, "method_declaration": true, "iterator_declaration": true,
-		"template_declaration": true, "macro_declaration": true, "converter_declaration": true,
-		"type_symbol_declaration": true, "variable_declaration": true,
+	"cpp": {
+		"function_definition": true, "class_specifier": true, "struct_specifier": true, "enum_specifier": true,
 	},
 	"clojure": {"list_lit": true},
 	"crystal": {"method_def": true, "class_def": true, "struct_def": true, "module_def": true, "enum_def": true},
@@ -71,19 +71,29 @@ var privateDefNodes = map[string]map[string]bool{
 		"static_item": true, "mod_item": true,
 	},
 	"ruby": {"method": true, "singleton_method": true},
+	// Objective-C marks nothing private; what it reads is a `+` method
+	// (objcClassMethod), declared or defined.
+	"objc": {"method_definition": true, "method_declaration": true},
+	// `local function f()` and `local f = function`: the name is a local of
+	// the chunk (or of the function it is written in), which another file
+	// never sees by that name.
+	"lua": {"function_declaration": true, "variable_declaration": true},
 }
 
 // definitionFlags returns, keyed by the start byte of a definition's name, the
 // model.SymbolFlag bits the tree gives it: private, for PHP a trait, for Ruby a
-// singleton method, and for C and C++ a definition under a preprocessor
+// singleton method, and for C, C++ and C# a definition under a preprocessor
 // conditional. Nil when no definition has any.
 //
 // orig is the source as it was written. src may be the masked text of a retry
 // (cond.go), whose directive lines are blanked, so the conditionals are read
 // from orig; every byte offset is the same in both.
 func (p *genericParser) definitionFlags(tree *ts.Tree, src, orig []byte, tags []ts.Tag) (out map[uint32]int) {
-	if p.entry.Name == "c" || p.entry.Name == "cpp" {
-		out = conditionalDefinitions(orig, tags)
+	if p.entry.Name == "c" || p.entry.Name == "cpp" || p.entry.Name == "c_sharp" {
+		out = conditionalDefinitions(orig, tags, p.entry.Name == "c_sharp")
+	}
+	if p.entry.Name == "go" {
+		out = goCallableFields(tree, p.lang, src, tags)
 	}
 	nodes := privateDefNodes[p.entry.Name]
 	if nodes == nil || tree == nil {
@@ -97,11 +107,12 @@ func (p *genericParser) definitionFlags(tree *ts.Tree, src, orig []byte, tags []
 		}
 	}()
 	root := tree.RootNode()
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if !strings.HasPrefix(tag.Kind, "definition") {
 			continue
 		}
-		name := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		name := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		def := name
 		for i := 0; def != nil && i < 6; i++ {
 			if nodes[def.Type(p.lang)] {
@@ -128,6 +139,9 @@ func (p *genericParser) definitionFlags(tree *ts.Tree, src, orig []byte, tags []
 		if p.entry.Name == "ruby" && rubySingleton(def, p.lang) {
 			flags |= model.SymbolFlagSingleton
 		}
+		if p.entry.Name == "objc" && objcClassMethod(def, src) {
+			flags |= model.SymbolFlagSingleton
+		}
 		if flags != 0 {
 			if out == nil {
 				out = make(map[uint32]int, 8)
@@ -144,29 +158,29 @@ func (p *genericParser) privateMarker(def, name *ts.Node, src []byte) bool {
 	case "java":
 		return childWords(def, p.lang, src, "modifiers")["private"]
 	case "kotlin":
-		for i := 0; i < def.ChildCount(); i++ {
-			m := def.Child(i)
+		for _, kid := range def.Children() {
+			m := kid
 			if m == nil || m.Type(p.lang) != "modifiers" {
 				continue
 			}
-			for j := 0; j < m.ChildCount(); j++ {
-				if v := m.Child(j); v != nil && v.Type(p.lang) == "visibility_modifier" && strings.TrimSpace(v.Text(src)) == "private" {
+			for _, kid := range m.Children() {
+				if v := kid; v != nil && v.Type(p.lang) == "visibility_modifier" && strings.TrimSpace(v.Text(src)) == "private" {
 					return true
 				}
 			}
 		}
 		return false
 	case "php":
-		for i := 0; i < def.ChildCount(); i++ {
-			if v := def.Child(i); v != nil && v.Type(p.lang) == "visibility_modifier" && strings.TrimSpace(v.Text(src)) == "private" {
+		for _, kid := range def.Children() {
+			if v := kid; v != nil && v.Type(p.lang) == "visibility_modifier" && strings.TrimSpace(v.Text(src)) == "private" {
 				return true
 			}
 		}
 		return false
 	case "c_sharp":
 		words := map[string]bool{}
-		for i := 0; i < def.ChildCount(); i++ {
-			if m := def.Child(i); m != nil && m.Type(p.lang) == "modifier" {
+		for _, kid := range def.Children() {
+			if m := kid; m != nil && m.Type(p.lang) == "modifier" {
 				words[strings.TrimSpace(m.Text(src))] = true
 			}
 		}
@@ -192,34 +206,53 @@ func (p *genericParser) privateMarker(def, name *ts.Node, src []byte) bool {
 		}
 		return false
 	case "c":
-		for i := 0; i < def.ChildCount(); i++ {
-			if s := def.Child(i); s != nil && s.Type(p.lang) == "storage_class_specifier" && strings.TrimSpace(s.Text(src)) == "static" {
+		for _, kid := range def.Children() {
+			if s := kid; s != nil && s.Type(p.lang) == "storage_class_specifier" && strings.TrimSpace(s.Text(src)) == "static" {
 				return true
 			}
 		}
 		return false
+	case "cpp":
+		return cppInternalLinkage(def, p.lang, src)
 	case "clojure":
 		return clojurePrivate(def, name, p.lang, src)
 	case "crystal":
 		// `private def f` and `private class C`: private to the file, or for a method
 		// to the type (it is called without a receiver).
-		for i := 0; i < def.ChildCount(); i++ {
-			if c := def.Child(i); c != nil && c.Type(p.lang) == "private" {
+		for _, kid := range def.Children() {
+			if c := kid; c != nil && c.Type(p.lang) == "private" {
 				return true
 			}
 		}
 		return false
 	case "d":
 		return dPrivate(def, p.lang, src)
-	case "nim":
-		// A name carries the export marker (`proc add*`) or does not, and a name that
-		// does not is the module's own: no importer sees it.
-		for n := name; n != nil && n != def; n = n.Parent() {
-			if n.Type(p.lang) == "exported_symbol" {
-				return false
-			}
+	case "lua":
+		return luaLocal(def.Text(src), name.Text(src))
+	}
+	return false
+}
+
+// luaLocal reports whether a Lua declaration makes name a local:
+// `local function name` or `local name = ...` (also `local a, name = ...`).
+// A function in a table field of a local table (`local M = { f = function }`)
+// is reached through M and is not itself a local.
+func luaLocal(def, name string) bool {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(def), "local")
+	if !ok || rest == "" || (rest[0] != ' ' && rest[0] != '\t') {
+		return false
+	}
+	rest = strings.TrimSpace(rest)
+	if fn, ok := strings.CutPrefix(rest, "function"); ok && (fn == "" || fn[0] == ' ' || fn[0] == '\t') {
+		head := strings.TrimSpace(fn)
+		return strings.HasPrefix(head, name) && (len(head) == len(name) || strings.IndexByte(" \t(", head[len(name)]) >= 0)
+	}
+	names, _, _ := strings.Cut(rest, "=")
+	for _, n := range strings.Split(names, ",") {
+		n, _, _ = strings.Cut(strings.TrimSpace(n), "<") // Lua 5.4 attributes: local x <const> = ...
+		if strings.TrimSpace(n) == name {
+			return true
 		}
-		return true
 	}
 	return false
 }
@@ -245,6 +278,16 @@ func rubySingleton(def *ts.Node, lang *ts.Language) bool {
 	return false
 }
 
+// objcClassMethod reports whether an Objective-C method is a class method,
+// `+ (id)make`, rather than an instance method, `- (id)make`. The index names
+// both `Class.make`, and a class may define one of each: `[Class make]` reaches
+// the first and `[obj make]` the second.
+func objcClassMethod(def *ts.Node, src []byte) bool {
+	// The sign is the first token of the method, before its return type.
+	text := strings.TrimSpace(def.Text(src))
+	return strings.HasPrefix(text, "+")
+}
+
 // rubyCallBlocks returns, keyed by the start byte of a call's name, the calls of
 // a Ruby file that are written with a block: `patch do ... end`,
 // `resource("x") { ... }`, `a.each do |x| ... end`. The block is a child of the
@@ -262,11 +305,12 @@ func (p *genericParser) rubyCallBlocks(tree *ts.Tree, tags []ts.Tag) (out map[ui
 		}
 	}()
 	root := tree.RootNode()
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if !isCallTag(tag.Kind) {
 			continue
 		}
-		name := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		name := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		if name == nil {
 			continue
 		}
@@ -277,8 +321,8 @@ func (p *genericParser) rubyCallBlocks(tree *ts.Tree, tags []ts.Tag) (out map[ui
 		if m := call.ChildByFieldName("method", p.lang); m == nil || m.StartByte() != name.StartByte() {
 			continue
 		}
-		for i := 0; i < call.ChildCount(); i++ {
-			if c := call.Child(i); c != nil {
+		for _, kid := range call.Children() {
+			if c := kid; c != nil {
 				if t := c.Type(p.lang); t == "block" || t == "do_block" {
 					if out == nil {
 						out = make(map[uint32]bool, 8)
@@ -308,8 +352,12 @@ func (p *genericParser) rubyCallBlocks(tree *ts.Tree, tags []ts.Tag) (out map[ui
 // guard (`#ifndef X` and then `#define X`), and a group that names
 // `__cplusplus`, which wraps `extern "C" {` and defines nothing of its own. An
 // `#ifdef _WIN32` around a whole platform file is neither, and is read.
-func conditionalDefinitions(src []byte, tags []ts.Tag) map[uint32]int {
-	groups := buildCondGroups(scanCondDirectives(src, false))
+//
+// C# is read too (csharp): `#if NET40` around a class fills in a library
+// method some target frameworks lack, and the resolver does not bind a call
+// on a library type to such a stand-in.
+func conditionalDefinitions(src []byte, tags []ts.Tag, csharp bool) map[uint32]int {
+	groups := buildCondGroups(scanCondDirectives(src, csharp))
 	if len(groups) == 0 {
 		return nil
 	}
@@ -383,8 +431,8 @@ func mentionsCplusplus(g *condGroup) bool {
 // direct child of the given type.
 func childWords(def *ts.Node, lang *ts.Language, src []byte, childType string) map[string]bool {
 	out := map[string]bool{}
-	for i := 0; i < def.ChildCount(); i++ {
-		if c := def.Child(i); c != nil && c.Type(lang) == childType {
+	for _, kid := range def.Children() {
+		if c := kid; c != nil && c.Type(lang) == childType {
 			for _, w := range strings.Fields(c.Text(src)) {
 				out[w] = true
 			}
@@ -424,6 +472,30 @@ func clojurePrivate(def, name *ts.Node, lang *ts.Language, src []byte) bool {
 			}
 		}
 		break
+	}
+	return false
+}
+
+// cppInternalLinkage reports whether a C++ definition has internal linkage: it
+// is written inside an unnamed namespace, or it is a `static` function that is
+// not a member of a class (`static` on a member means no `this`, and the
+// member is reachable wherever its class is).
+func cppInternalLinkage(def *ts.Node, lang *ts.Language, src []byte) bool {
+	for n := def.Parent(); n != nil; n = n.Parent() {
+		if n.Type(lang) == "namespace_definition" && n.ChildByFieldName("name", lang) == nil {
+			return true
+		}
+	}
+	if def.Type(lang) != "function_definition" {
+		return false
+	}
+	if p := def.Parent(); p == nil || p.Type(lang) == "field_declaration_list" {
+		return false
+	}
+	for _, kid := range def.Children() {
+		if s := kid; s != nil && s.Type(lang) == "storage_class_specifier" && strings.TrimSpace(s.Text(src)) == "static" {
+			return true
+		}
 	}
 	return false
 }

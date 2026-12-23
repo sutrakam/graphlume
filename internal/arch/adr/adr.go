@@ -19,9 +19,12 @@
 // invites exactly the re-litigation the feature exists to prevent. Freshness is
 // a human judgement and stays one.
 //
-// It does not link ADRs to code. There is no path from "Use Postgres" to the
-// packages that talk to it that does not rest on guessing, and a fabricated edge
-// in a dependency graph is indistinguishable from a real one downstream.
+// It does not link ADRs to code by meaning. There is no path from "Use
+// Postgres" to the packages that talk to it that does not rest on guessing,
+// and a fabricated edge in a dependency graph is indistinguishable from a real
+// one downstream. What a record names outright, a file path or an identifier
+// in backticks, is linked by pipeline.LinkSpecsAndDecisions: high for an exact
+// path or a name one definition has, low when several share it.
 //
 // It does not resolve supersession into a graph. [Record.Supersedes] reports the
 // numbers a record CLAIMS to replace, exactly as written. Whether those records
@@ -35,10 +38,11 @@
 package adr
 
 import (
-	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/sutrakam/graphlume/internal/relazy"
 )
 
 // Record is one architecture decision record.
@@ -116,7 +120,7 @@ var adrDirectories = [][]string{
 var (
 	// fileNumber reads the sequence number off a filename. Leading zeros are
 	// stripped by 0* so 0001 and 1 are the same record number.
-	fileNumber = regexp.MustCompile(`(?i)^(?:adr[-_])?0*(\d{1,6})(?:[-_.]|$)`)
+	fileNumber = relazy.New(`(?i)^(?:adr[-_])?0*(\d{1,6})(?:[-_.]|$)`)
 
 	// datePrefixed rejects 2024-01-15-post.md from the numbered-filename rule.
 	// A date-stamped filename is the blog and changelog convention, and its
@@ -126,38 +130,38 @@ var (
 	// A year-month prefix (2024-09-release.md) is the same convention one
 	// field shorter, and read as a number it made a runbook "ADR 2026". It is
 	// limited to plausible years and real months so 0001-02-... stays a record.
-	datePrefixed = regexp.MustCompile(`^(?:\d{4}-\d{2}-\d{2}|(?:19|20)\d{2}-(?:0[1-9]|1[0-2]))[-_.]`)
+	datePrefixed = relazy.New(`^(?:\d{4}-\d{2}-\d{2}|(?:19|20)\d{2}-(?:0[1-9]|1[0-2]))[-_.]`)
 
 	// bareNumberedFile is the unprefixed convention. Three digits minimum —
 	// see numberedFilename for why one is not enough outside an ADR directory.
-	bareNumberedFile = regexp.MustCompile(`^\d{3,6}[-_]`)
+	bareNumberedFile = relazy.New(`^\d{3,6}[-_]`)
 
 	// titleOrdinal splits "1. Use Postgres" and "ADR-0001: Use Postgres".
 	//
 	// The separator is REQUIRED. With it optional, the title "2023 was a bad
 	// year for the mailer" parses as record 2023 and loses its first word.
-	titleOrdinal = regexp.MustCompile(`^(?:(?i:adr)[-_ ]?)?0*(\d{1,6})\s*[.):\-\x{2013}\x{2014}]\s*(.+)$`)
+	titleOrdinal = relazy.New(`^(?:(?i:adr)[-_ ]?)?0*(\d{1,6})\s*[.):\-\x{2013}\x{2014}]\s*(.+)$`)
 
 	// statusInline matches "Status: Accepted" and "**Status**: Accepted" —
 	// the form used by templates that carry status as a field rather than a
 	// section heading.
-	statusInline = regexp.MustCompile(`(?i)^[\s>*\-+#]*(?:\*\*)?status(?:\*\*)?\s*:\s*(.+)$`)
+	statusInline = relazy.New(`(?i)^[\s>*\-+#]*(?:\*\*)?status(?:\*\*)?\s*:\s*(.+)$`)
 
-	dateInline = regexp.MustCompile(`(?i)^[\s>*\-+#]*(?:\*\*)?date(?:\*\*)?\s*:\s*(.+)$`)
+	dateInline = relazy.New(`(?i)^[\s>*\-+#]*(?:\*\*)?date(?:\*\*)?\s*:\s*(.+)$`)
 
 	// supersedesLine requires the word boundary so that "Superseded by ADR-5"
 	// — a statement about THIS record, pointing forward — is not read as a
 	// claim to replace ADR-5, which points backward. Conflating the two
 	// reverses the arrow.
-	supersedesLine = regexp.MustCompile(`(?i)^[\s>*\-+#]*(?:\*\*)?supersedes\b(?:\*\*)?\s*:?\s*(.*)$`)
+	supersedesLine = relazy.New(`(?i)^[\s>*\-+#]*(?:\*\*)?supersedes\b(?:\*\*)?\s*:?\s*(.*)$`)
 
 	// adrReference prefers an explicitly labelled record number over any bare
 	// integer on the line. "Supersedes ADR-0001 and ADR-0002 (2019-05-04)"
 	// contains five integers and two record numbers.
-	adrReference = regexp.MustCompile(`(?i)adr[-_ ]?0*(\d{1,6})`)
-	bareNumber   = regexp.MustCompile(`\b0*(\d{1,4})\b`)
+	adrReference = relazy.New(`(?i)adr[-_ ]?0*(\d{1,6})`)
+	bareNumber   = relazy.New(`\b0*(\d{1,4})\b`)
 
-	isoDate = regexp.MustCompile(`\d{4}-\d{2}-\d{2}`)
+	isoDate = relazy.New(`\d{4}-\d{2}-\d{2}`)
 )
 
 // knownStatuses are the five states the ADR conventions actually define.

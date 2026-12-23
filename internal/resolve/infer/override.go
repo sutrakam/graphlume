@@ -63,8 +63,8 @@ func (r *Resolver) deferOverride(c call, best candidate, members []registry.Symb
 		named:       named,
 		overriders:  others,
 	}
-	d.srcID, d.hasSrc = callerOf(c.fr, c.ref.Line)
-	r.deferred = append(r.deferred, d)
+	d.srcID, d.hasSrc = callerOfRef(c.fr, c.ref)
+	r.park(d)
 	return true
 }
 

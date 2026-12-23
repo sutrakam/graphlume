@@ -33,6 +33,17 @@ type ConfigBindStats struct {
 
 // BindConfigUsages links configuration reads to the keys that declare them.
 func (r *Registry) BindConfigUsages(ctx context.Context, runID int64) (ConfigBindStats, error) {
+	return r.bindConfigUsages(ctx, runID, nil, false)
+}
+
+// BindConfigUsagesIn binds the configuration reads of the given files only,
+// for an incremental pass in which no configuration key was declared or
+// removed.
+func (r *Registry) BindConfigUsagesIn(ctx context.Context, runID int64, fileIDs []int64) (ConfigBindStats, error) {
+	return r.bindConfigUsages(ctx, runID, fileIDs, true)
+}
+
+func (r *Registry) bindConfigUsages(ctx context.Context, runID int64, fileIDs []int64, scoped bool) (ConfigBindStats, error) {
 	var st ConfigBindStats
 
 	keys, err := r.symbolsByName(ctx, runID, model.KindConfiguration)
@@ -44,9 +55,15 @@ func (r *Registry) BindConfigUsages(ctx context.Context, runID int64) (ConfigBin
 		return st, err
 	}
 
-	rows, err := r.db.QueryContext(ctx, `
+	q := `
 		SELECT id, key_name, mechanism, COALESCE(src_symbol_id, 0), start_line, file_id
-		  FROM config_usages WHERE index_run_id = ?`, runID)
+		  FROM config_usages WHERE index_run_id = ?`
+	args := []any{runID}
+	if scoped {
+		q += ` AND file_id IN (SELECT value FROM json_each(?))`
+		args = append(args, jsonIDs(fileIDs))
+	}
+	rows, err := r.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return st, fmt.Errorf("registry: read config usages: %w", err)
 	}
@@ -81,7 +98,7 @@ func (r *Registry) BindConfigUsages(ctx context.Context, runID int64) (ConfigBin
 		}
 		edges = append(edges, model.Edge{
 			SrcID: srcID, DstID: keyID, Kind: model.EdgeConfigures,
-			Confidence: model.ConfidenceHigh,
+			Confidence: ConfigReadConfidence(mechanism),
 			Evidence: model.Evidence{
 				FilePath: filePaths[fileID],
 				Range:    model.Range{Start: model.Position{Line: line}},
@@ -104,6 +121,20 @@ func (r *Registry) BindConfigUsages(ctx context.Context, runID int64) (ConfigBin
 		return st, err
 	}
 	return st, nil
+}
+
+// configDerived ends the mechanism of a read whose key was not written out at
+// the read: built from a field name, passed through a wrapper, or carried
+// across a module boundary by name.
+const configDerived = " derived"
+
+// ConfigReadConfidence is the confidence a configuration read earns: high when
+// the key is a literal at the read, medium when it was derived.
+func ConfigReadConfidence(mechanism string) model.Confidence {
+	if strings.HasSuffix(mechanism, configDerived) {
+		return model.ConfidenceMedium
+	}
+	return model.ConfidenceHigh
 }
 
 // matchConfigKey resolves a key as written at a call site to a declared key.
@@ -179,55 +210,52 @@ func (r *Registry) symbolsByName(ctx context.Context, runID int64, kind model.En
 }
 
 func (r *Registry) markConfigBindings(ctx context.Context, bindings []accessBinding) error {
-	if len(bindings) == 0 {
-		return nil
-	}
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("registry: mark config bindings: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	stmt, err := tx.PrepareContext(ctx,
-		`UPDATE config_usages SET bound_symbol_id = ?, binding = ? WHERE id = ?`)
-	if err != nil {
-		return fmt.Errorf("registry: mark config bindings: prepare: %w", err)
-	}
-	defer func() { _ = stmt.Close() }()
-
-	for _, b := range bindings {
-		var target any
-		status := "unbound"
-		if b.boundTo > 0 {
-			target = b.boundTo
-			status = "bound"
-		}
-		if _, err := stmt.ExecContext(ctx, target, status, b.id); err != nil {
-			return fmt.Errorf("registry: mark config binding %d: %w", b.id, err)
-		}
-	}
-	return tx.Commit()
+	return r.writeBindings(ctx, "config bindings",
+		`UPDATE config_usages SET bound_symbol_id = ?, binding = ? WHERE id = ?`, bindings)
 }
 
 // ConfigKeyUsage is one configuration key and how it is used.
 type ConfigKeyUsage struct {
-	SymbolID int64
-	Name     string
-	FilePath string
-	Line     int
+	SymbolID int64  `json:"symbol_id"`
+	Name     string `json:"name"`
+	FilePath string `json:"file_path"`
+	Line     int    `json:"line"`
 	// Secret is true when the key's NAME indicates a credential. No value was
 	// ever read to determine it.
-	Secret bool
+	Secret bool `json:"secret"`
 	// Readers is how many code sites read this key.
-	Readers int
+	Readers int `json:"readers"`
 	// Declared is false for a key read by code that no configuration file
 	// declares — the case that breaks a deployment at start-up.
-	Declared bool
+	Declared bool `json:"declared"`
 	// ReadBy names who reads the key when it is not application code: "graphlume"
 	// for the tool's own configuration, "docker" for a Compose file. Empty for
 	// an ordinary key. A key with a ReadBy must never be reported as "declared
 	// and never read": no source line will ever read it, by design.
 	ReadBy string `json:"read_by,omitempty"`
+	// ReadPath and ReadLine are the first code site that reads the key, in
+	// path and line order; empty when nothing reads it.
+	ReadPath string `json:"read_path,omitempty"`
+	ReadLine int    `json:"read_line,omitempty"`
+	// Declarations is every place the key is declared, first in repository
+	// order (FilePath and Line repeat the first). One name declared in a .env,
+	// a Deployment and a compose file is one key with three declarations, and
+	// a read bound to any of them is a read of this key.
+	Declarations []ConfigSite `json:"declarations,omitempty"`
+}
+
+// firstRead keeps the earlier of the key's first read site and path:line.
+func (u *ConfigKeyUsage) firstRead(path string, line int) {
+	if u.ReadPath == "" || path < u.ReadPath || path == u.ReadPath && line < u.ReadLine {
+		u.ReadPath, u.ReadLine = path, line
+	}
+}
+
+// ConfigSite is one place a configuration key is declared.
+type ConfigSite struct {
+	SymbolID int64  `json:"symbol_id"`
+	FilePath string `json:"file_path"`
+	Line     int    `json:"line"`
 }
 
 // toolReader says who reads a configuration file other than the project's own
@@ -274,25 +302,47 @@ func (r *Registry) ConfigReport(ctx context.Context, runID int64) ([]ConfigKeyUs
 	if err != nil {
 		return nil, fmt.Errorf("registry: config report: %w", err)
 	}
+	// Every declaration's symbol ID leads to its key's one entry, so a read the
+	// binder joined to any declaration of a name counts for that name. Keeping
+	// one entry per declaration and indexing only the last lost every read
+	// bound to another: a key declared in seven manifests and read in two
+	// languages was reported "declared and never read".
+	byID := map[int64]*ConfigKeyUsage{}
 	for rows.Next() {
 		var u ConfigKeyUsage
 		if err := rows.Scan(&u.SymbolID, &u.Name, &u.FilePath, &u.Line); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
+		site := ConfigSite{SymbolID: u.SymbolID, FilePath: u.FilePath, Line: u.Line}
+		if e, ok := out[u.Name]; ok {
+			e.Declarations = append(e.Declarations, site)
+			if e.ReadBy != "" && toolReader(u.FilePath) == "" {
+				// Declared for a tool and for the application: code may read it.
+				e.ReadBy = ""
+			}
+			byID[u.SymbolID] = e
+			continue
+		}
 		u.Declared = true
 		u.ReadBy = toolReader(u.FilePath)
 		u.Secret = isSecret(u.Name)
+		u.Declarations = []ConfigSite{site}
 		cp := u
 		out[u.Name] = &cp
+		byID[u.SymbolID] = &cp
 	}
 	_ = rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 
+	// The first read site of each group, as one (path, line) pair: the path
+	// and the line taken by two independent MAX()es could name a line of one
+	// file in another.
 	useRows, err := r.db.QueryContext(ctx, `
-		SELECT u.key_name, COUNT(*), COALESCE(u.bound_symbol_id, 0), COALESCE(MAX(f.path), ''), MAX(u.start_line)
+		SELECT u.key_name, COUNT(*), COALESCE(u.bound_symbol_id, 0),
+		       MIN(f.path || char(0) || printf('%010d', u.start_line))
 		  FROM config_usages u JOIN files f ON f.id = u.file_id
 		 WHERE u.index_run_id = ?
 		 GROUP BY u.key_name, u.bound_symbol_id`, runID)
@@ -301,41 +351,35 @@ func (r *Registry) ConfigReport(ctx context.Context, runID int64) ([]ConfigKeyUs
 	}
 	defer func() { _ = useRows.Close() }()
 
-	// The entry that carries each symbol ID, for binding usages to it. This
-	// was a scan of every entry per usage group; the map holds exactly the
-	// entries that scan could find (one per name, the last declaration).
-	byID := make(map[int64]*ConfigKeyUsage, len(out))
-	for _, u := range out {
-		byID[u.SymbolID] = u
-	}
-
 	for useRows.Next() {
 		var (
 			key     string
 			count   int
 			boundID int64
-			path    string
-			line    int
+			first   string
 		)
-		if err := useRows.Scan(&key, &count, &boundID, &path, &line); err != nil {
+		if err := useRows.Scan(&key, &count, &boundID, &first); err != nil {
 			return nil, err
 		}
+		path, line := splitSite(first)
 		if boundID > 0 {
 			if u, ok := byID[boundID]; ok {
 				u.Readers += count
+				u.firstRead(path, line)
+				continue
 			}
-			continue
 		}
 		// Read but bound to nothing: a key no committed configuration file
 		// declares. Recorded as its own entry rather than dropped — this is the
 		// finding that catches a deployment about to fail at start-up.
 		if existing, ok := out[key]; ok {
 			existing.Readers += count
+			existing.firstRead(path, line)
 			continue
 		}
 		out[key] = &ConfigKeyUsage{
 			Name: key, FilePath: path, Line: line, Readers: count,
-			Secret: isSecret(key), Declared: false,
+			Secret: isSecret(key), Declared: false, ReadPath: path, ReadLine: line,
 		}
 	}
 	if err := useRows.Err(); err != nil {
@@ -366,7 +410,7 @@ func (r *Registry) UndeclaredConfigReads(ctx context.Context, runID int64, limit
 		limit = -1 // SQLite: no limit
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT u.key_name, COUNT(*), COALESCE(MAX(f.path), ''), MAX(u.start_line)
+		SELECT u.key_name, COUNT(*), MIN(f.path || char(0) || printf('%010d', u.start_line))
 		  FROM config_usages u JOIN files f ON f.id = u.file_id
 		 WHERE u.index_run_id = ? AND u.bound_symbol_id IS NULL
 		   AND NOT EXISTS (SELECT 1 FROM symbols s
@@ -381,12 +425,83 @@ func (r *Registry) UndeclaredConfigReads(ctx context.Context, runID int64, limit
 	defer func() { _ = rows.Close() }()
 	var out []ConfigKeyUsage
 	for rows.Next() {
-		var u ConfigKeyUsage
-		if err := rows.Scan(&u.Name, &u.Readers, &u.FilePath, &u.Line); err != nil {
+		var (
+			u     ConfigKeyUsage
+			first string
+		)
+		if err := rows.Scan(&u.Name, &u.Readers, &first); err != nil {
 			return nil, err
 		}
+		u.FilePath, u.Line = splitSite(first)
+		u.ReadPath, u.ReadLine = u.FilePath, u.Line
 		u.Secret = isSecretKeyName(u.Name)
 		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// splitSite undoes the `path NUL zero-padded-line` pair the report queries
+// build so that one MIN() picks a path and its own line together.
+func splitSite(s string) (string, int) {
+	i := strings.LastIndexByte(s, 0)
+	if i < 0 {
+		return s, 0
+	}
+	n := 0
+	for _, c := range s[i+1:] {
+		if c < '0' || c > '9' {
+			return s[:i], 0
+		}
+		n = n*10 + int(c-'0')
+	}
+	return s[:i], n
+}
+
+// ConfigReader is one code or manifest site that reads a configuration key.
+type ConfigReader struct {
+	Key        string           `json:"key"`
+	Mechanism  string           `json:"mechanism"`
+	FilePath   string           `json:"file_path"`
+	Line       int              `json:"line"`
+	Symbol     string           `json:"symbol,omitempty"`
+	Confidence model.Confidence `json:"confidence"`
+	// Bound is false for a read no declaration was joined to.
+	Bound bool `json:"bound"`
+}
+
+// ConfigReaders lists the sites that read one key: every read the binder
+// joined to any declaration of that name, and every unbound read written
+// with that name (case ignored), in path and line order, at most limit
+// (0: all).
+func (r *Registry) ConfigReaders(ctx context.Context, runID int64, name string, limit int) ([]ConfigReader, error) {
+	if limit <= 0 {
+		limit = -1
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT u.key_name, u.mechanism, f.path, u.start_line,
+		       COALESCE(src.name, ''), u.bound_symbol_id IS NOT NULL
+		  FROM config_usages u
+		  JOIN files f ON f.id = u.file_id
+		  LEFT JOIN symbols src ON src.id = u.src_symbol_id
+		 WHERE u.index_run_id = ?
+		   AND (u.bound_symbol_id IN (SELECT s.id FROM symbols s
+		                               WHERE s.index_run_id = ? AND s.kind = ?
+		                                 AND s.name = ? COLLATE NOCASE)
+		        OR (u.bound_symbol_id IS NULL AND u.key_name = ? COLLATE NOCASE))
+		 ORDER BY f.path, u.start_line, u.id
+		 LIMIT ?`, runID, runID, string(model.KindConfiguration), name, name, limit)
+	if err != nil {
+		return nil, fmt.Errorf("registry: config readers: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []ConfigReader
+	for rows.Next() {
+		var c ConfigReader
+		if err := rows.Scan(&c.Key, &c.Mechanism, &c.FilePath, &c.Line, &c.Symbol, &c.Bound); err != nil {
+			return nil, err
+		}
+		c.Confidence = ConfigReadConfidence(c.Mechanism)
+		out = append(out, c)
 	}
 	return out, rows.Err()
 }

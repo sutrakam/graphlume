@@ -86,7 +86,7 @@ const coverageKinds = `('function','method','class')`
 // one file's lines on another's functions.
 func (r *Registry) ImportCoverage(ctx context.Context, runID int64, in CoverageInput) (CoverageImportResult, error) {
 	var res CoverageImportResult
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return res, fmt.Errorf("registry: import coverage: begin: %w", err)
 	}

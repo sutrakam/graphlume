@@ -96,6 +96,13 @@ func runArch(cmd *cobra.Command, g *Global) error {
 	defer s.close()
 
 	cfg := g.Config()
+	if failOn != "" {
+		if why, err := indexBehindHead(ctx, s, headResolver(cfg.RepoRoot), "HEAD"); err != nil {
+			return err
+		} else if why != "" {
+			return refuseStaleGate("arch --fail-on", why)
+		}
+	}
 	rep, err := architecture.Check(ctx, s.reg, s.runID, cfg.Architecture, min)
 	if errors.Is(err, architecture.ErrNoModel) {
 		out := cmd.OutOrStdout()
@@ -142,8 +149,8 @@ func runArch(cmd *cobra.Command, g *Global) error {
 
 	if failOn != "" {
 		if worst := rep.HighestSeverity(); worst != "" && severityRank(worst) <= severityRank(failOn) {
-			return fmt.Errorf("%d architecture violation(s), worst severity %q (--fail-on %s)",
-				len(rep.Violations), worst, failOn)
+			return exitVerdict(fmt.Errorf("%d architecture violation(s), worst severity %q (--fail-on %s)",
+				len(rep.Violations), worst, failOn))
 		}
 	}
 	return nil

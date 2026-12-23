@@ -65,6 +65,8 @@ class A {
 		"reference.call short recv=m/value args=0",
 		"reference.call.new Order recv=/bare args=?",
 		"reference.call.new Repo recv=/bare args=?",
+		// A parameter's type is a use of the type (wiring_types_test.go).
+		"reference.type Money recv=/ args=?",
 	})
 }
 
@@ -110,5 +112,56 @@ func TestRustStatedReceivers(t *testing.T) {
 		"reference.call save recv=b/value args=0",
 		"reference.call save recv=d/value args=0",
 		"reference.call unwrap recv=?/expr args=0",
+	})
+}
+
+// `/** @var Adapter $a */` above `$a = $this->adapter();` states what the
+// local holds when the call cannot: PHP's own convention for typing a local.
+// Only a docblock that names the assigned variable and one class counts: a
+// union, an array, a generic, or a tag naming another variable states nothing
+// about it.
+func TestPHPDocblockVarStatesLocal(t *testing.T) {
+	res := parse(t, "a.php", `<?php
+class A {
+    public function run() {
+        /** @var Adapter $a */
+        $a = $this->adapter();
+        $a->write();
+        /** @var ?Http\Client $c */
+        $c = $this->client();
+        $c->send();
+        /** @var Other $zz */
+        $b = $this->b();
+        $b->one();
+        /** @var Foo|Bar $u */
+        $u = $this->u();
+        $u->two();
+        /** @var Foo[] $l */
+        $l = $this->l();
+        $l->three();
+        // @var Foo $p
+        $p = $this->p();
+        $p->four();
+        /** @var mixed $m */
+        $m = $this->m();
+        $m->five();
+    }
+}
+`)
+	wantList(t, "receivers", refRows(res), []string{
+		"reference.call adapter recv=this/self args=0",
+		"reference.call b recv=this/self args=0",
+		"reference.call client recv=this/self args=0",
+		"reference.call five recv=m/value args=0",
+		"reference.call four recv=p/value args=0",
+		"reference.call l recv=this/self args=0",
+		"reference.call m recv=this/self args=0",
+		"reference.call one recv=b/value args=0",
+		"reference.call p recv=this/self args=0",
+		"reference.call send recv=Http\\Client/type args=0",
+		"reference.call three recv=l/value args=0",
+		"reference.call two recv=u/value args=0",
+		"reference.call u recv=this/self args=0",
+		"reference.call write recv=Adapter/type args=0",
 	})
 }

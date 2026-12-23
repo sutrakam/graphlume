@@ -75,6 +75,7 @@ func provenanceAge(t *testing.T, root string) int64 {
 // to change: a pass that looked at every file and found nothing has made the
 // index exactly as current as one that found something.
 func TestAnIncrementalIndexMovesTheIndexAge(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	built := ageRun(t, root)
 
@@ -100,7 +101,7 @@ func TestAnIncrementalIndexMovesTheIndexAge(t *testing.T) {
 			if err := os.WriteFile(path, append(body, "\nfunc Extra() {}\n"...), 0o600); err != nil {
 				t.Fatal(err)
 			}
-		}, "Modified:  1"},
+		}, "Modified:       1"},
 	} {
 		ageRun(t, root)
 		step.edit()
@@ -122,6 +123,7 @@ func TestAnIncrementalIndexMovesTheIndexAge(t *testing.T) {
 // --rehash and --full answer different questions and are refused together; on
 // its own --rehash is an ordinary update that happens to read every file.
 func TestIndexRehashIsAnIncrementalUpdate(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	out, err := run(t, root, "index", "--rehash")
 	if err != nil || !strings.Contains(out, "is up to date") {

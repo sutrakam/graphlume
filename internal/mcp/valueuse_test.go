@@ -32,6 +32,7 @@ func passedByName(b *indexBuilder) {
 // every question about `respond` said 1 caller, no test, certainty high, and the
 // whole suite goes through it.
 func TestAFunctionPassedAsAValueIsNotReportedAsHavingNoCallers(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, passedByName)
 
 	impact := mustAnswer(t, fs, "impact", map[string]any{"symbol": "respond"})
@@ -91,6 +92,7 @@ func TestAFunctionPassedAsAValueIsNotReportedAsHavingNoCallers(t *testing.T) {
 // every answer into a doubt. `respond` as a target has its definition and one
 // recorded call and nothing else.
 func TestANameUsedOnlyWhereACallIsRecordedIsLeftAlone(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, passedByName)
 	callers := mustAnswer(t, fs, "callers", map[string]any{"name": "respond"})
 	if first := firstLine(callers); strings.Contains(first, leadIncomplete) || strings.Contains(first, "passed as a value") {
@@ -101,6 +103,7 @@ func TestANameUsedOnlyWhereACallIsRecordedIsLeftAlone(t *testing.T) {
 // TestARecursiveCallAndAnImportAreNotUsesAsAValue: a mention inside the
 // function's own span, and an import line, are not a use by something else.
 func TestARecursiveCallAndAnImportAreNotUsesAsAValue(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, func(b *indexBuilder) {
 		b.fileText("lib/walk.js", "javascript", strings.Join([]string{
 			"import { walk } from './other'",
@@ -120,6 +123,7 @@ func TestARecursiveCallAndAnImportAreNotUsesAsAValue(t *testing.T) {
 // TestAConstructorIsNotAFunctionPassedAsAValue: serilog's LoggerConfiguration is
 // a method spelled like the class, and the class is written everywhere.
 func TestAConstructorIsNotAFunctionPassedAsAValue(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, func(b *indexBuilder) {
 		b.fileText("src/Config.cs", "c_sharp", strings.Join([]string{
 			"class Config {",
@@ -154,6 +158,7 @@ func belowTheFloor(b *indexBuilder) {
 // line of an answer about a function with three callers, and the disclosure was
 // after the sixth line.
 func TestAZeroThatIsOnlyTheFloorIsNotReportedAsZero(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, belowTheFloor)
 	text := mustAnswer(t, fs, "impact", map[string]any{"symbol": "IsZero"})
 	first := firstLine(text)
@@ -182,6 +187,7 @@ func TestAZeroThatIsOnlyTheFloorIsNotReportedAsZero(t *testing.T) {
 // TestTheFloorIsOnTheFirstLineWhenItHidesMore: callers shown and more at low
 // confidence beyond them.
 func TestTheFloorIsOnTheFirstLineWhenItHidesMore(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, func(b *indexBuilder) {
 		belowTheFloor(b)
 		b.call(symKey("src/b.cc", "Strong", 50), symKey("src/b.cc", "IsZero", 1), "IsZero", "", "src/b.cc", 52, model.ConfidenceHigh)
@@ -221,6 +227,7 @@ func cutAtTheDepthLimit(b *indexBuilder) {
 // TestALowRiskOnACutAnalysisIsAFloor: "Risk low" was printed over four nodes at
 // the depth limit that were never expanded.
 func TestALowRiskOnACutAnalysisIsAFloor(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, cutAtTheDepthLimit)
 	text := mustAnswer(t, fs, "impact", map[string]any{"symbol": "target"})
 	first := firstLine(text)

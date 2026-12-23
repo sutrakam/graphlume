@@ -15,22 +15,33 @@ import (
 type Category string
 
 const (
-	CategoryPrivateKey       Category = "private-key"
-	CategoryConnectionString Category = "connection-string"
-	CategoryAWSAccessKey     Category = "aws-access-key"
-	CategoryAWSSecretKey     Category = "aws-secret-key"
-	CategoryGitHubToken      Category = "github-token"
-	CategorySlackToken       Category = "slack-token"
-	CategorySlackWebhook     Category = "slack-webhook"
-	CategoryStripeKey        Category = "stripe-key"
-	CategoryGoogleAPIKey     Category = "google-api-key"
-	CategoryJWT              Category = "jwt"
-	CategoryPassword         Category = "generic-password"
-	CategoryAPIKey           Category = "generic-api-key"
-	CategoryToken            Category = "generic-token"
-	CategorySecret           Category = "generic-secret"
-	CategoryHighEntropy      Category = "high-entropy"
-	CategorySensitiveFile    Category = "sensitive-file"
+	CategoryPrivateKey        Category = "private-key"
+	CategoryConnectionString  Category = "connection-string"
+	CategoryAWSAccessKey      Category = "aws-access-key"
+	CategoryAWSSecretKey      Category = "aws-secret-key"
+	CategoryGitHubToken       Category = "github-token"
+	CategorySlackToken        Category = "slack-token"
+	CategorySlackWebhook      Category = "slack-webhook"
+	CategoryStripeKey         Category = "stripe-key"
+	CategoryGoogleAPIKey      Category = "google-api-key"
+	CategoryOpenAIKey         Category = "openai-key"
+	CategoryAnthropicKey      Category = "anthropic-key"
+	CategoryGitLabToken       Category = "gitlab-token"
+	CategoryNPMToken          Category = "npm-token"
+	CategoryPyPIToken         Category = "pypi-token"
+	CategoryHuggingFaceToken  Category = "huggingface-token"
+	CategorySendGridKey       Category = "sendgrid-key"
+	CategoryDigitalOceanToken Category = "digitalocean-token"
+	CategoryShopifyToken      Category = "shopify-token"
+	CategoryAzureStorageKey   Category = "azure-storage-key"
+	CategoryTwilioKey         Category = "twilio-key"
+	CategoryJWT               Category = "jwt"
+	CategoryPassword          Category = "generic-password"
+	CategoryAPIKey            Category = "generic-api-key"
+	CategoryToken             Category = "generic-token"
+	CategorySecret            Category = "generic-secret"
+	CategoryHighEntropy       Category = "high-entropy"
+	CategorySensitiveFile     Category = "sensitive-file"
 )
 
 // signals are the cheap facts about a piece of text, gathered in ONE pass over
@@ -79,7 +90,11 @@ type detector struct {
 	// anchor, when set, is a literal that every match must begin with. The
 	// regexp is then applied only at occurrences of it and must start with ^.
 	anchor string
-	guard  func(text string, sig signals) bool
+	// boundary, for an anchored detector, requires that the byte before the
+	// anchor is not a word byte. For a short prefix that also ends ordinary
+	// words: "SK" inside "TASK", "sk-" inside "task-".
+	boundary bool
+	guard    func(text string, sig signals) bool
 	// accept, when set, must also approve the captured value. For a pattern
 	// whose shape alone is too loose ("Bearer" followed by any word).
 	accept func(val string) bool
@@ -121,6 +136,21 @@ var detectors = []detector{
 		guard: func(t string, s signals) bool {
 			return s.at && strings.Contains(t, "://")
 		},
+	},
+
+	// The same "user:secret@host" shape with no scheme in front, as in an SQL
+	// seed ('admin:Sup3rS3cretPassw0rd@x') or a DSN written without one (E2E
+	// D14). Without "://" the shape alone is loose ("npm:lodash@4",
+	// "Contact:alice@example.com"), so the value must read as a password: 8 to
+	// 128 bytes holding both a letter and a digit. The literal ':' leads the
+	// pattern so the scan can jump between colons.
+	//
+	// Guard: a match contains '@'. Sound.
+	{
+		cat:    CategoryConnectionString,
+		re:     regexp.MustCompile(`:([^:@/\s"'<>()\[\]{},;=]{8,128})@[A-Za-z0-9]`),
+		guard:  func(t string, s signals) bool { return s.at },
+		accept: hasLetterAndDigit,
 	},
 
 	// Guard: every AWS key ID is a four-character prefix plus sixteen more
@@ -192,6 +222,106 @@ var detectors = []detector{
 		cat:   CategoryGoogleAPIKey,
 		re:    regexp.MustCompile(`(AIza[A-Za-z0-9_\-]{35})`),
 		guard: func(t string, s signals) bool { return strings.Contains(t, "AIza") },
+	},
+
+	// Vendor tokens with a published literal prefix. Each is anchored on its
+	// prefix, so the guard (the prefix itself) is sound by construction and the
+	// regexp runs only where the prefix occurs. Every capture includes the
+	// prefix: the placeholder names the vendor, so the prefix adds nothing.
+	//
+	// The Anthropic pattern comes before the OpenAI one, which would otherwise
+	// match the same span under the wrong name (see the OpenAI accept).
+	{
+		cat:      CategoryAnthropicKey,
+		re:       regexp.MustCompile(`^(sk-ant-[A-Za-z0-9_\-]{80,})`),
+		anchor:   "sk-ant-",
+		boundary: true,
+		guard:    func(t string, s signals) bool { return strings.Contains(t, "sk-ant-") },
+		accept:   hasLetterAndDigit,
+	},
+	// "sk-" alone is a common CSS and kebab-case prefix, so the body must be
+	// forty characters mixing letters and digits, and "sk-" must start a word.
+	{
+		cat:      CategoryOpenAIKey,
+		re:       regexp.MustCompile(`^(sk-[A-Za-z0-9_\-]{40,})`),
+		anchor:   "sk-",
+		boundary: true,
+		guard:    func(t string, s signals) bool { return strings.Contains(t, "sk-") },
+		// A long enough "sk-ant-" key is the Anthropic detector's, which matches
+		// the same span; a shorter one is still redacted, under this name.
+		accept: func(v string) bool {
+			return hasLetterAndDigit(v) && (!strings.HasPrefix(v, "sk-ant-") || len(v) < len("sk-ant-")+80)
+		},
+	},
+	{
+		cat:    CategoryGitLabToken,
+		re:     regexp.MustCompile(`^(glpat-[A-Za-z0-9_\-]{20,})`),
+		anchor: "glpat-",
+		guard:  func(t string, s signals) bool { return strings.Contains(t, "glpat-") },
+	},
+	{
+		cat:      CategoryNPMToken,
+		re:       regexp.MustCompile(`^(npm_[A-Za-z0-9]{36,})`),
+		anchor:   "npm_",
+		boundary: true,
+		guard:    func(t string, s signals) bool { return strings.Contains(t, "npm_") },
+		accept:   hasLetterAndDigit,
+	},
+	// "AgEIcHlwaS5vcmc" is the fixed base64 header every PyPI upload token
+	// carries, which is what makes the prefix distinctive.
+	{
+		cat:    CategoryPyPIToken,
+		re:     regexp.MustCompile(`^(pypi-AgEIcHlwaS5vcmc[A-Za-z0-9_\-]{50,})`),
+		anchor: "pypi-AgEIcHlwaS5vcmc",
+		guard:  func(t string, s signals) bool { return strings.Contains(t, "pypi-AgEIcHlwaS5vcmc") },
+	},
+	// The trailing \b keeps a long identifier that continues past the run with
+	// an underscore ("hf_someLongName_x") out; the body is variable length, so
+	// the boundary costs no idempotence.
+	{
+		cat:      CategoryHuggingFaceToken,
+		re:       regexp.MustCompile(`^(hf_[A-Za-z0-9]{34,})\b`),
+		anchor:   "hf_",
+		boundary: true,
+		guard:    func(t string, s signals) bool { return strings.Contains(t, "hf_") },
+	},
+	{
+		cat:    CategorySendGridKey,
+		re:     regexp.MustCompile(`^(SG\.[\w\-]{22}\.[\w\-]{43})`),
+		anchor: "SG.",
+		guard:  func(t string, s signals) bool { return strings.Contains(t, "SG.") },
+	},
+	{
+		cat:    CategoryDigitalOceanToken,
+		re:     regexp.MustCompile(`^(dop_v1_[a-f0-9]{64})`),
+		anchor: "dop_v1_",
+		guard:  func(t string, s signals) bool { return strings.Contains(t, "dop_v1_") },
+	},
+	{
+		cat:    CategoryShopifyToken,
+		re:     regexp.MustCompile(`^(shpat_[a-fA-F0-9]{32})`),
+		anchor: "shpat_",
+		guard:  func(t string, s signals) bool { return strings.Contains(t, "shpat_") },
+	},
+	// Only the key is captured: the rest of the connection string (protocol,
+	// account name, endpoint suffix) is architecture, as with the URL
+	// credentials above.
+	{
+		cat:    CategoryAzureStorageKey,
+		re:     regexp.MustCompile(`^AccountKey=([A-Za-z0-9+/]{80,}={0,2})`),
+		anchor: "AccountKey=",
+		guard:  func(t string, s signals) bool { return strings.Contains(t, "AccountKey=") },
+	},
+	// A Twilio API key SID. "SK" ends many upper-case words, so it must start
+	// one, and the fixed-length body must end one: with both boundaries only a
+	// whole word can match, which keeps redaction idempotent inside a longer
+	// hex run.
+	{
+		cat:      CategoryTwilioKey,
+		re:       regexp.MustCompile(`^(SK[a-f0-9]{32})\b`),
+		anchor:   "SK",
+		boundary: true,
+		guard:    func(t string, s signals) bool { return strings.Contains(t, "SK") },
 	},
 
 	// A bearer or basic credential in an Authorization value or a curl line:

@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "schema": "graphlume.evidence/v1",
+  "command": "pr-impact",
+  "index": {
+    "commit": "abc"
+  },
+  "range": {
+    "base": "origin/main",
+    "head": "HEAD"
+  },
+  "changed": [
+    {
+      "symbol": "ChargeCard",
+      "fqn": "pay.ChargeCard",
+      "file": "pay/charge.go",
+      "line": 10
+    },
+    {
+      "symbol": "Refund",
+      "fqn": "pay.Refund",
+      "file": "pay/refund.go",
+      "line": 5
+    }
+  ],
+  "confidence_floor": "medium",
+  "edge_count": 1,
+  "edges": [
+    {
+      "kind": "CALLS",
+      "confidence": "exact",
+      "from": {
+        "symbol": "Checkout",
+        "fqn": "shop.Checkout",
+        "file": "shop/checkout.go",
+        "line": 20
+      },
+      "to": {
+        "symbol": "ChargeCard",
+        "fqn": "pay.ChargeCard",
+        "file": "pay/charge.go",
+        "line": 10
+      },
+      "site": {
+        "file": "shop/checkout.go",
+        "line": 21
+      },
+      "provenance": {
+        "source": "compiler"
+      }
+    }
+  ]
+}

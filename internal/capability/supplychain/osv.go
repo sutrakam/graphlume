@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/sutrakam/graphlume/internal/analyze/deps"
 )
@@ -103,6 +104,8 @@ type AdvisorySet struct {
 	// OtherEcosystems counts affected entries per ecosystem this tool does
 	// not match dependencies for.
 	OtherEcosystems map[string]int
+	// Sources is what was found at each path the caller supplied.
+	Sources []AdvisorySource
 }
 
 // maxAdvisoryBytes bounds one advisory file. An OSV record is kilobytes; a
@@ -110,57 +113,81 @@ type AdvisorySet struct {
 // is reported as unreadable rather than silently skipped.
 const maxAdvisoryBytes = 256 << 20
 
+// advisoryLoader accumulates one LoadAdvisories call.
+type advisoryLoader struct {
+	set  AdvisorySet
+	seen map[string]bool
+}
+
+// take adds one document's records to the set and credits them to src.
+func (l *advisoryLoader) take(src *AdvisorySource, origin string, records []osvRecord, kind docKind, mtime time.Time) {
+	if kind == docQuery {
+		src.QueryResults++
+		if mtime.After(src.QueryResultTime) {
+			src.QueryResultTime = mtime.UTC()
+		}
+	}
+	for _, rec := range records {
+		if rec.ID == "" {
+			continue
+		}
+		src.Records++
+		if t, ok := parseModified(rec.Modified); ok && t.After(src.NewestModified) {
+			src.NewestModified = t
+		}
+		if rec.Withdrawn != "" {
+			l.set.Withdrawn++
+			continue
+		}
+		src.Usable++
+		if l.seen[rec.ID] {
+			l.set.Duplicates++
+			continue
+		}
+		l.seen[rec.ID] = true
+		adv := rec.advisory(origin)
+		for _, a := range adv.Affected {
+			if a.Ecosystem == "" && a.RawEcosystem != "" {
+				l.set.OtherEcosystems[a.RawEcosystem]++
+			}
+		}
+		l.set.Advisories = append(l.set.Advisories, adv)
+	}
+}
+
+// missingDB wraps a load failure as the missing_db status.
+func missingDB(err error) error { return fmt.Errorf("advisories: %w: %w", ErrMissingDB, err) }
+
 // LoadAdvisories reads OSV records from files and directories.
 //
 // A path the user NAMED must exist and, if it is a file, must parse: a typo in
 // a CI configuration should fail the job, not produce a clean report. Inside a
 // directory the rule is softer, because an OSV dump is thousands of files and
 // one stray document should not discard the rest — but every file that could
-// not be used is counted and returned, never dropped.
+// not be used is counted and returned, never dropped. Every failure here
+// wraps ErrMissingDB; a directory that loads but holds nothing usable is
+// judged missing by EvaluateAdvisoryData.
 func LoadAdvisories(paths []string) (AdvisorySet, error) {
-	set := AdvisorySet{OtherEcosystems: map[string]int{}}
-	seen := map[string]bool{}
-
-	add := func(records []osvRecord, source string) {
-		for _, rec := range records {
-			if rec.ID == "" {
-				continue
-			}
-			if rec.Withdrawn != "" {
-				set.Withdrawn++
-				continue
-			}
-			if seen[rec.ID] {
-				set.Duplicates++
-				continue
-			}
-			seen[rec.ID] = true
-			adv := rec.advisory(source)
-			for _, a := range adv.Affected {
-				if a.Ecosystem == "" && a.RawEcosystem != "" {
-					set.OtherEcosystems[a.RawEcosystem]++
-				}
-			}
-			set.Advisories = append(set.Advisories, adv)
-		}
-	}
-
+	l := &advisoryLoader{set: AdvisorySet{OtherEcosystems: map[string]int{}}, seen: map[string]bool{}}
+	set := &l.set
 	for _, p := range paths {
+		src := AdvisorySource{Path: p}
 		info, err := os.Stat(p)
 		if err != nil {
-			return set, fmt.Errorf("advisories: %w", err)
+			return *set, missingDB(err)
 		}
 		if !info.IsDir() {
 			set.Files++
-			records, recognised, err := readAdvisoryFile(p)
+			records, kind, mtime, err := readAdvisoryFile(p)
 			if err != nil {
-				return set, fmt.Errorf("advisories: %s: %w", p, err)
+				return *set, missingDB(fmt.Errorf("%s: %w", p, err))
 			}
-			if !recognised {
-				return set, fmt.Errorf("advisories: %s holds no OSV record (expected an object with "+
-					"\"id\" and \"affected\", an array of them, or osv-scanner's JSON report)", p)
+			if kind == docUnrecognised {
+				return *set, missingDB(fmt.Errorf("%s holds no OSV record (expected an object with "+
+					"\"id\" and \"affected\", an array of them, or osv-scanner's JSON report)", p))
 			}
-			add(records, p)
+			l.take(&src, p, records, kind, mtime)
+			set.Sources = append(set.Sources, src)
 			continue
 		}
 		// The walk only collects names; the files are read after it. WalkDir
@@ -180,74 +207,71 @@ func LoadAdvisories(paths []string) (AdvisorySet, error) {
 			return nil
 		})
 		if walkErr != nil {
-			return set, fmt.Errorf("advisories: %s: %w", p, walkErr)
+			return *set, missingDB(fmt.Errorf("%s: %w", p, walkErr))
 		}
-		// A directory with no JSON file in it is the wrong directory, or an
-		// archive nobody unpacked. Reporting "0 advisories, nothing found"
-		// for it would be a clean bill of health for a check that read nothing.
 		if len(found) == 0 {
-			return set, fmt.Errorf("advisories: %s holds no .json file (an OSV dump must be unzipped first)", p)
+			return *set, missingDB(fmt.Errorf("%s holds no .json file (an OSV dump must be unzipped first)", p))
 		}
 		for _, file := range found {
 			set.Files++
-			records, recognised, err := readAdvisoryFile(file)
+			records, kind, mtime, err := readAdvisoryFile(file)
 			switch {
 			case err != nil:
 				set.Unreadable = append(set.Unreadable, LoadProblem{Path: file, Reason: err.Error()})
-			case !recognised:
+			case kind == docUnrecognised:
 				set.NotOSV++
 			default:
-				add(records, file)
+				l.take(&src, file, records, kind, mtime)
 			}
 		}
+		set.Sources = append(set.Sources, src)
 	}
-
 	sort.SliceStable(set.Advisories, func(i, j int) bool { return set.Advisories[i].ID < set.Advisories[j].ID })
 	sort.Slice(set.Unreadable, func(i, j int) bool { return set.Unreadable[i].Path < set.Unreadable[j].Path })
-	return set, nil
+	return *set, nil
 }
 
-func readAdvisoryFile(path string) (records []osvRecord, recognised bool, err error) {
+func readAdvisoryFile(path string) (records []osvRecord, kind docKind, mtime time.Time, err error) {
 	info, err := os.Stat(path)
 	if err != nil {
-		return nil, false, err
+		return nil, docUnrecognised, time.Time{}, err
 	}
 	if info.Size() > maxAdvisoryBytes {
-		return nil, false, fmt.Errorf("larger than %d MB; split it into one record per file", maxAdvisoryBytes>>20)
+		return nil, docUnrecognised, time.Time{}, fmt.Errorf("larger than %d MB; split it into one record per file", maxAdvisoryBytes>>20)
 	}
 	src, err := os.ReadFile(path) //nolint:gosec // G304: the path is the user's own --advisories argument, or a file beneath it
 	if err != nil {
-		return nil, false, err
+		return nil, docUnrecognised, time.Time{}, err
 	}
-	return parseAdvisoryJSON(src)
+	records, kind, err = parseAdvisoryJSON(src)
+	return records, kind, info.ModTime(), err
 }
 
-// parseAdvisoryJSON decodes one JSON document into OSV records. It accepts:
-//
-//   - one OSV record
-//   - a JSON array of records
-//   - an OSV API response: {"vulns": [...]}
-//   - osv-scanner's JSON report: results[].packages[].vulnerabilities[]
-//
-// recognised says whether the document is one of those shapes at all. It is
-// separate from the record count because a scanner that found nothing writes
-// a report with no records in it, and that file is a usable answer, not a
-// mistake. A document of some other shape is recognised=false with no error;
-// invalid JSON, or a recognised document with a field of the wrong type, is
-// an error — it may be an advisory that could not be read.
-func parseAdvisoryJSON(src []byte) (records []osvRecord, recognised bool, err error) {
+// docKind is what a JSON document turned out to be.
+type docKind int
+
+const (
+	docUnrecognised docKind = iota
+	// docRecords: one record, or an array of them; database content.
+	docRecords
+	// docQuery: an OSV API response or osv-scanner's report; the answer to a
+	// query, which may rightly hold no record.
+	docQuery
+)
+
+func parseAdvisoryJSON(src []byte) (records []osvRecord, kind docKind, err error) {
 	src = bytes.TrimSpace(bytes.TrimPrefix(src, []byte("\xef\xbb\xbf")))
 	if len(src) == 0 {
-		return nil, false, errors.New("empty file")
+		return nil, docUnrecognised, errors.New("empty file")
 	}
 	if !json.Valid(src) {
-		return nil, false, errors.New("not valid JSON")
+		return nil, docUnrecognised, errors.New("not valid JSON")
 	}
 	switch src[0] {
 	case '[':
 		var elements []json.RawMessage
 		if err := json.Unmarshal(src, &elements); err != nil {
-			return nil, false, fmt.Errorf("not valid OSV JSON: %w", err)
+			return nil, docUnrecognised, fmt.Errorf("not valid OSV JSON: %w", err)
 		}
 		for _, el := range elements {
 			if !looksLikeOSV(el) {
@@ -255,16 +279,17 @@ func parseAdvisoryJSON(src []byte) (records []osvRecord, recognised bool, err er
 			}
 			var rec osvRecord
 			if err := json.Unmarshal(el, &rec); err != nil {
-				return nil, true, fmt.Errorf("not valid OSV JSON: %w", err)
+				return nil, docRecords, fmt.Errorf("not valid OSV JSON: %w", err)
 			}
 			records = append(records, rec)
 		}
-		// An empty array is an empty result; an array of something else is
-		// not an advisory file.
-		return records, len(elements) == 0 || len(records) > 0, nil
+		if len(elements) == 0 || len(records) > 0 {
+			return records, docRecords, nil
+		}
+		return nil, docUnrecognised, nil
 	case '{':
 		if !looksLikeOSV(src) {
-			return nil, false, nil
+			return nil, docUnrecognised, nil
 		}
 		var env struct {
 			osvRecord
@@ -276,7 +301,11 @@ func parseAdvisoryJSON(src []byte) (records []osvRecord, recognised bool, err er
 			} `json:"results"`
 		}
 		if err := json.Unmarshal(src, &env); err != nil {
-			return nil, true, fmt.Errorf("not valid OSV JSON: %w", err)
+			return nil, docRecords, fmt.Errorf("not valid OSV JSON: %w", err)
+		}
+		kind = docRecords
+		if env.ID == "" && (env.Vulns != nil || env.Results != nil) {
+			kind = docQuery
 		}
 		if env.ID != "" {
 			records = append(records, env.osvRecord)
@@ -287,13 +316,11 @@ func parseAdvisoryJSON(src []byte) (records []osvRecord, recognised bool, err er
 				records = append(records, p.Vulnerabilities...)
 			}
 		}
-		return records, true, nil
+		return records, kind, nil
 	}
-	return nil, false, nil
+	return nil, docUnrecognised, nil
 }
 
-// looksLikeOSV reports whether a JSON object has one of the keys that mark a
-// record, an API response or a scanner report.
 func looksLikeOSV(src []byte) bool {
 	var keys map[string]json.RawMessage
 	if json.Unmarshal(src, &keys) != nil {
@@ -315,6 +342,7 @@ type osvRecord struct {
 	Aliases   []string `json:"aliases"`
 	Summary   string   `json:"summary"`
 	Withdrawn string   `json:"withdrawn"`
+	Modified  string   `json:"modified"`
 	Severity  []struct {
 		Type  string `json:"type"`
 		Score string `json:"score"`

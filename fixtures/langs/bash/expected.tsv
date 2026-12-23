@@ -58,3 +58,5 @@ append.sh	13	variable	counter
 append.sh	16	variable	total
 append.sh	17	variable	EXTRA_FLAGS
 append.sh	20	function	register
+uses.sh	3	function	greet
+uses.sh	7	function	main

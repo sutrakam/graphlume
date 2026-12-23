@@ -1,0 +1,98 @@
+# GraphLume team server. Every key here is described in README.md and checked
+# against values.schema.json; tests/deploy holds both to the templates.
+
+image:
+  repository: ghcr.io/sutrakam/graphlume
+  tag: ""            # empty: the chart's appVersion
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+replicaCount: 1      # one writer owns the store; do not raise without a read-only store per replica
+
+# The repository the server indexes and answers from, mounted at /workspace.
+# The index lives in /workspace/.graphlume. The chart does not clone anything:
+# fill the volume yourself (extraInitContainers, a Job, or kubectl cp).
+persistence:
+  enabled: true
+  size: 5Gi
+  storageClass: ""
+  existingClaim: ""
+
+# The server's HOME (/home/graphlume). It holds ~/.graphlume, where the key that
+# stamps every index this server builds lives. Without a volume that survives a
+# restart the key is made again and the existing index is treated as foreign
+# and rebuilt, so keep this enabled.
+state:
+  enabled: true
+  size: 128Mi
+  storageClass: ""
+  existingClaim: ""
+
+# Secret holding the named tokens (see `graphlume serve create-token`), under
+# the key tokensKey. Mounted read-only at /etc/graphlume/tokens.json.
+tokensSecret: graphlume-tokens
+tokensKey: tokens.json
+
+# Host names a reverse proxy or ingress presents; the server refuses any other
+# Host or Origin (403). Without one, only the pod's own address is accepted.
+allowedHosts: []
+
+server:
+  profile: ""          # minimal | standard | full | compact; empty keeps the server default
+  readOnly: true       # --read-only: never list the edit tool
+  stateless: false     # --stateless: no sessions, for clients negotiating MCP 2026-07-28
+  checkEdits: true     # --check-edits: re-index changed files before an answer
+  watch: false         # --watch: keep the index current between questions
+  auditLog: true       # --audit-log /workspace/.graphlume/audit.jsonl, one line per call, never arguments or answers
+  extraArgs: []        # further `graphlume serve` flags, one per item
+
+# GRAPHLUME_OFFLINE=1: every download is refused. A team server needs none.
+# Audit export to a network collector (audit.syslog udp/tcp, audit.otlp_endpoint)
+# is refused while it is set.
+offline: true
+
+# Build the index with `graphlume index` before the server starts, from an
+# init container. `graphlume serve --http` exits when there is no index, so
+# either turn this on or build the index yourself before the first start.
+indexOnStart: false
+
+# Init containers run before indexOnStart, with the same volumes mounted:
+# the place to clone the repository into /workspace.
+extraInitContainers: []
+
+service:
+  type: ClusterIP
+  port: 7788
+  annotations: {}
+
+# Pod level. 65532 is the user the image runs as.
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+# Container level. The root filesystem is read-only; /tmp is an emptyDir.
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+resources:
+  requests: { cpu: 100m, memory: 256Mi }
+  limits: { memory: 1Gi }
+
+# Ingress to the pod only from the peers listed, and no egress at all.
+# ingressFrom is a list of NetworkPolicyPeer objects; empty means any source.
+networkPolicy:
+  enabled: false
+  ingressFrom: []
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

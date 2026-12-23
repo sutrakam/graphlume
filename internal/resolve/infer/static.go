@@ -204,17 +204,16 @@ func firstDeclaration(cs []registry.SymbolIndexEntry) (registry.SymbolIndexEntry
 	return first, true
 }
 
-// declaredBefore orders the declarations of one definition. Within a file the
-// first by position (symbol ids follow it); across files, by path. Ids alone
-// were not an order across files: files are indexed in parallel, so whether
-// Item.h or Item.m received the lower id changed from run to run, and so did
-// the target of every call to an Objective-C method declared in both
-// (TestObjCResolution failed about one run in six).
+// declaredBefore orders the declarations of one definition: by path, then by
+// position in the file (registry.CandidateBefore), and by id only at one
+// position. Ids alone were not an order across files: files are indexed in
+// parallel, so whether Item.h or Item.m received the lower id changed from run
+// to run, and so did the target of every call to an Objective-C method
+// declared in both (TestObjCResolution failed about one run in six). Nor are
+// they one within a file over time: an incremental index numbers a re-indexed
+// file's definitions after every other file's.
 func declaredBefore(a, b registry.SymbolIndexEntry) bool {
-	if a.FilePath != b.FilePath {
-		return a.FilePath < b.FilePath
-	}
-	return a.ID < b.ID
+	return registry.CandidateBefore(a, b)
 }
 
 func (s LanguageSpec) isClassSelfName(r string) bool {
@@ -680,7 +679,7 @@ func (r *Resolver) sharedLibraryAlsoDefines(cands []registry.SymbolIndexEntry, p
 			continue
 		}
 		for _, seg := range strings.Split(path.Dir(filepath.ToSlash(c.FilePath)), "/") {
-			if sharedLibraryFolders[seg] {
+			if sharedLibraryFolders[strings.ToLower(seg)] {
 				return true
 			}
 		}
@@ -690,11 +689,13 @@ func (r *Resolver) sharedLibraryAlsoDefines(cands []registry.SymbolIndexEntry, p
 
 // subprojectOf returns the top-level service or package prefix for a file path in a monorepo,
 // or "" if the path does not belong to a recognized multi-project structure.
+// The top-level folder is matched without regard to case, as Layout.ProjectOf
+// reads directories; the prefix returned keeps the path's own case.
 func subprojectOf(p string) string {
 	clean := filepath.ToSlash(p)
 	parts := strings.Split(clean, "/")
 	if len(parts) >= 2 {
-		switch parts[0] {
+		switch strings.ToLower(parts[0]) {
 		case "services", "packages", "apps", "frontend", "modules", "components", "libs", "plugins", "microservices", "mobile", "projects", "clients", "tools":
 			return parts[0] + "/" + parts[1]
 		case "backend":
@@ -705,6 +706,22 @@ func subprojectOf(p string) string {
 		}
 	}
 	return ""
+}
+
+// pathPrefixOf returns the leading directories of file that proj names,
+// spelled as file spells them. A scope from Layout.ProjectOf is lower case,
+// and a registry query by path prefix compares bytes. When file does not lie
+// under proj, proj is returned as it is.
+func pathPrefixOf(file, proj string) string {
+	n := strings.Count(proj, "/") + 1
+	parts := strings.SplitN(filepath.ToSlash(file), "/", n+1)
+	if len(parts) <= n {
+		return proj
+	}
+	if prefix := strings.Join(parts[:n], "/"); strings.EqualFold(prefix, proj) {
+		return prefix
+	}
+	return proj
 }
 
 // isPythonTest reports whether a file path points to a Python test file.
@@ -842,7 +859,13 @@ func pickModuleMember(
 	}
 	var modules []module
 	for _, i := range imports.members[ref.Receiver] {
-		modules = append(modules, module{imports.imports[i], []string{ref.Receiver}})
+		// `from app.services import non_po_reasons as svc`: the receiver is
+		// the local name, and the module is the name it was exported under.
+		seg := ref.Receiver
+		if ren, ok := imports.renamed[ref.Receiver]; ok && ren.entry == i {
+			seg = strings.ToLower(ren.exported)
+		}
+		modules = append(modules, module{imports.imports[i], []string{seg}})
 	}
 	if len(modules) == 0 {
 		// `import httpx`: the receiver is the whole of an absolute import path.

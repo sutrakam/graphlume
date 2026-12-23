@@ -1,0 +1,242 @@
+{
+ "oracle": [
+  "go",
+  "typescript",
+  "python",
+  "java",
+  "rust",
+  "kotlin",
+  "csharp",
+  "ruby"
+ ],
+ "verified": "2026-12-03: every sha was checked to exist upstream (git fetch of the sha); bbolt, zustand, spring-petclinic and commons-lang are no longer HEAD but the pinned commits are intact, so the pins were kept for reproducibility.",
+ "notes": "Java ran on 2026-12-04 with --allow-repo-build on disposable copies, JDK 17 (JAVA_HOME). scip-java produced compiler truth for spring-petclinic, gson, junit4, jsoup and slf4j (slf4j partial: its integration module fails in an Ant step). javapoet (javac 'bad class file java.io.IOException' under JDK 17, 21 and 25) and commons-lang (scip-java 'No SCIP shards found') were replaced because they never built under scip-java; apache/commons-collections 4.5.0 fails the same way as commons-lang. mybatis-3 was started but stopped once two replacements built. Every other language is unchanged since 2026-12-03. 2026-12-13: added Rust (rust-analyzer scip), Kotlin (scip-java via Gradle), C# (scip-dotnet) and Ruby (scip-ruby) repositories, pinned to their default-branch HEAD on that date; not yet run. PHP and Swift repositories were added the same day for the deterministic track only: GraphLume has no compiler indexer for either (internal/indexer/heuristiconly.go), so they are not in oracle and calibrate skips them. 2026-12-14: kotlinx-cli was replaced by kotlinpoet because its build needs a JetBrains plugin repository that no longer serves the plugin (kotlinx.team.infra 0.3.0-dev-64).",
+ "repos": [
+  {
+   "name": "cobra",
+   "url": "https://github.com/spf13/cobra.git",
+   "sha": "adbc8813901bba65827259daa8e22ff94ec1f30e",
+   "language": "go"
+  },
+  {
+   "name": "gin",
+   "url": "https://github.com/gin-gonic/gin.git",
+   "sha": "eb4d4b52e5a0cf794e915ac2a62f0b0e3c631fa8",
+   "language": "go"
+  },
+  {
+   "name": "chi",
+   "url": "https://github.com/go-chi/chi.git",
+   "sha": "c64ed7d6635f33a8b2feaff7dcfa55677023ac7d",
+   "language": "go"
+  },
+  {
+   "name": "bbolt",
+   "url": "https://github.com/etcd-io/bbolt.git",
+   "sha": "74c0f46a3014dbb9f73af1f66bbb3bf2f206d968",
+   "language": "go"
+  },
+  {
+   "name": "logrus",
+   "url": "https://github.com/sirupsen/logrus.git",
+   "sha": "954b418844d9dd2b6321f3fa09f8aad97e3015de",
+   "language": "go"
+  },
+  {
+   "name": "ky",
+   "url": "https://github.com/sindresorhus/ky.git",
+   "sha": "3541888878c4d303a8bc2ad61815f4e048f55a5d",
+   "language": "typescript"
+  },
+  {
+   "name": "zustand",
+   "url": "https://github.com/pmndrs/zustand.git",
+   "sha": "5d66d53be80363b94491868b41325ea058fd16bb",
+   "language": "typescript"
+  },
+  {
+   "name": "zod",
+   "url": "https://github.com/colinhacks/zod.git",
+   "sha": "9758cb66f47e82328f80ca59974dad0707f9ed48",
+   "language": "typescript"
+  },
+  {
+   "name": "hono",
+   "url": "https://github.com/honojs/hono.git",
+   "sha": "717dc17cb80bff270ddc557614fe3c3e1b916a1f",
+   "language": "typescript"
+  },
+  {
+   "name": "immer",
+   "url": "https://github.com/immerjs/immer.git",
+   "sha": "b80ac34777bbab332d0aa3ded8dc81dc246c1eb9",
+   "language": "typescript"
+  },
+  {
+   "name": "requests",
+   "url": "https://github.com/psf/requests.git",
+   "sha": "3c7baaa05ab4aa49cc819ce3a819d260de19c157",
+   "language": "python"
+  },
+  {
+   "name": "click",
+   "url": "https://github.com/pallets/click.git",
+   "sha": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
+   "language": "python"
+  },
+  {
+   "name": "flask",
+   "url": "https://github.com/pallets/flask.git",
+   "sha": "49943b5a94413a530761350f04e896f76e8d620e",
+   "language": "python"
+  },
+  {
+   "name": "httpx",
+   "url": "https://github.com/encode/httpx.git",
+   "sha": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+   "language": "python"
+  },
+  {
+   "name": "typer",
+   "url": "https://github.com/fastapi/typer.git",
+   "sha": "ee53314c1a832640a440b857f74d3f886ca521d5",
+   "language": "python"
+  },
+  {
+   "name": "spring-petclinic",
+   "url": "https://github.com/spring-projects/spring-petclinic.git",
+   "sha": "89f56936c2e0449de24d7656a6072c04277314de",
+   "language": "java"
+  },
+  {
+   "name": "gson",
+   "url": "https://github.com/google/gson.git",
+   "sha": "ed271aa1fd9948f24e0b68f0db2cf9ed7fa52400",
+   "language": "java"
+  },
+  {
+   "name": "junit4",
+   "url": "https://github.com/junit-team/junit4.git",
+   "sha": "890f3c972647de378f25e7271d8fbbd9d3456b79",
+   "language": "java"
+  },
+  {
+   "name": "jsoup",
+   "url": "https://github.com/jhy/jsoup.git",
+   "sha": "5e3c2843106967cba8ac1b12e6f821518fb2f5d2",
+   "language": "java",
+   "license": "MIT",
+   "why": "tag jsoup-1.24.1, single-module Maven, builds under scip-java with JDK 17 (105 files, 5,716 calls proven); a real object-oriented parser and DOM with deep call chains. Replaces javapoet."
+  },
+  {
+   "name": "slf4j",
+   "url": "https://github.com/qos-ch/slf4j.git",
+   "sha": "58d80a4fe8f2e811707fcfba4d292b5d62fc2fe9",
+   "language": "java",
+   "license": "MIT",
+   "why": "tag v_2.0.20, multi-module Maven; scip-java indexes 12 of its modules under JDK 17 (154 files, 975 calls proven), the integration module's Ant step fails and is skipped, so truth is partial. Interface and adapter heavy API, a different shape from jsoup. Replaces commons-lang."
+  },
+  {
+   "name": "anyhow",
+   "url": "https://github.com/dtolnay/anyhow.git",
+   "sha": "d31ea48146d747359f550c4df79914b9c75aeefe",
+   "language": "rust"
+  },
+  {
+   "name": "walkdir",
+   "url": "https://github.com/BurntSushi/walkdir.git",
+   "sha": "b060d3a17dc1cae51281120a711aa24c55487899",
+   "language": "rust"
+  },
+  {
+   "name": "log",
+   "url": "https://github.com/rust-lang/log.git",
+   "sha": "38d4dd42bac93ebca745e1d5e935205275ae8861",
+   "language": "rust"
+  },
+  {
+   "name": "serde_json",
+   "url": "https://github.com/serde-rs/json.git",
+   "sha": "fb0e0849a5f39efdf2847519d762fd130ec9f290",
+   "language": "rust"
+  },
+  {
+   "name": "moshi",
+   "url": "https://github.com/square/moshi.git",
+   "sha": "fda59acd68a0fc884c16f659fcaa899d67d3e7ec",
+   "language": "kotlin"
+  },
+  {
+   "name": "serilog",
+   "url": "https://github.com/serilog/serilog.git",
+   "sha": "09cc8b7a086d53e0bf71dadabdea8c4fddcd3b67",
+   "language": "csharp"
+  },
+  {
+   "name": "polly",
+   "url": "https://github.com/App-vNext/Polly.git",
+   "sha": "c1ef2cfe03998ea6f62747e02d60b1337f2046aa",
+   "language": "csharp"
+  },
+  {
+   "name": "rack",
+   "url": "https://github.com/rack/rack.git",
+   "sha": "11a10ea694235e387bbb95e0c2b593eda0166083",
+   "language": "ruby"
+  },
+  {
+   "name": "sinatra",
+   "url": "https://github.com/sinatra/sinatra.git",
+   "sha": "2e3f79139154b8bfdaad7ad516f35dcb0e70446a",
+   "language": "ruby"
+  },
+  {
+   "name": "rake",
+   "url": "https://github.com/ruby/rake.git",
+   "sha": "a98d61dda21bea752c722c60aea9672969494145",
+   "language": "ruby"
+  },
+  {
+   "name": "guzzle",
+   "url": "https://github.com/guzzle/guzzle.git",
+   "sha": "d86665b8a65bcc39f59d92dc075a0b95cfb8e367",
+   "language": "php"
+  },
+  {
+   "name": "monolog",
+   "url": "https://github.com/Seldaek/monolog.git",
+   "sha": "daf2f4f652e85687434322173714cb8968c35ef0",
+   "language": "php"
+  },
+  {
+   "name": "flysystem",
+   "url": "https://github.com/thephpleague/flysystem.git",
+   "sha": "53fd5d4aa1946d00b12406ad21743146b952aa79",
+   "language": "php"
+  },
+  {
+   "name": "swift-argument-parser",
+   "url": "https://github.com/apple/swift-argument-parser.git",
+   "sha": "56a2bc5f22e05cce8d3dfddda6112bd7aca01141",
+   "language": "swift"
+  },
+  {
+   "name": "alamofire",
+   "url": "https://github.com/Alamofire/Alamofire.git",
+   "sha": "e2b7fd322870326a017e5612c99d66862e4256d2",
+   "language": "swift"
+  },
+  {
+   "name": "swift-collections",
+   "url": "https://github.com/apple/swift-collections.git",
+   "sha": "c33ed4ebffe1a598ab71ea1fe0be6d397d1180d0",
+   "language": "swift"
+  },
+  {
+   "name": "kotlinpoet",
+   "url": "https://github.com/square/kotlinpoet.git",
+   "sha": "e6133202a47d4c9f67f4602e92ea7f4a1fb5690e",
+   "language": "kotlin"
+  }
+ ]
+}

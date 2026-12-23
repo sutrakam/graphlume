@@ -2,7 +2,9 @@ package indexer
 
 import (
 	"context"
+	"errors"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -28,6 +30,11 @@ const (
 	// ToolDotnet is the .NET SDK's driver. scip-dotnet is a .NET tool: it is
 	// installed with it and loads the project through it.
 	ToolDotnet Tool = "dotnet"
+	// ToolSbt and ToolBazel are the build tools scip-java drives for an sbt
+	// or a Bazel project (see javaBuildTool). Neither is Gradle, and a plan
+	// that asked for Gradle there named a tool the project does not use.
+	ToolSbt   Tool = "sbt"
+	ToolBazel Tool = "bazel"
 )
 
 // probeTimeout bounds a version probe. A version flag that has not answered in
@@ -60,6 +67,9 @@ var probes = map[Tool]probe{
 	ToolPython: {args: []string{"--version"}, cheap: true},
 	ToolMaven:  {args: []string{"-v"}, cheap: false},
 	ToolGradle: {args: []string{"--version"}, cheap: false},
+	// sbt starts a JVM and resolves its own launcher; bazel starts a server.
+	ToolSbt:    {args: []string{"--version"}, cheap: false},
+	ToolBazel:  {args: []string{"--version"}, cheap: false},
 	ToolCargo:  {args: []string{"--version"}, cheap: true},
 	ToolDotnet: {args: []string{"--version"}, cheap: true},
 
@@ -91,11 +101,32 @@ type ToolStatus struct {
 	// ProbeErr explains a version probe that did not work. It is diagnostic
 	// only: a tool whose banner could not be parsed is still present.
 	ProbeErr string
+
+	// TimedOut means the probe did not answer within probeTimeout. A tool on
+	// PATH stays Present (only its version is unknown); Docker, whose probe
+	// is the proof of use, is not usable. Either way it is said as a timeout.
+	TimedOut bool
+
+	// OffPath is true for a JDK, Maven or Gradle found where it is usually
+	// installed rather than on PATH (jvmtools.go); a run is given its
+	// directory.
+	OffPath bool
 }
 
 // Toolchain is the result of probing.
 type Toolchain struct {
 	Tools map[Tool]ToolStatus
+}
+
+// with returns a copy of tc with st recorded for st.Tool. The map is copied,
+// so a Plan passed by value does not change its caller's toolchain.
+func (tc Toolchain) with(st ToolStatus) Toolchain {
+	tools := make(map[Tool]ToolStatus, len(tc.Tools)+1)
+	for k, v := range tc.Tools {
+		tools[k] = v
+	}
+	tools[st.Tool] = st
+	return Toolchain{Tools: tools}
 }
 
 // Has reports whether t is usable.
@@ -134,10 +165,14 @@ func (tc Toolchain) Summary() string {
 	for _, n := range names {
 		st := tc.Tools[Tool(n)]
 		switch {
+		case !st.Present && st.TimedOut:
+			parts = append(parts, n+": timed out (no answer within "+probeTimeout.String()+")")
 		case !st.Present:
 			parts = append(parts, n+": missing")
 		case st.Version != "":
 			parts = append(parts, n+": "+st.Version)
+		case st.TimedOut:
+			parts = append(parts, n+": present, version probe timed out")
 		default:
 			parts = append(parts, n+": present")
 		}
@@ -166,12 +201,52 @@ func Probe(ctx context.Context, r Runner, audit AuditSink, tools ...Tool) Toolch
 	return tc
 }
 
+// probeCommand is a version query that asks about what is installed, from a
+// directory that is not the project, and is never allowed to fetch anything.
+// `go version` and `scip-go --version` (which runs `go list -m`) inside a
+// project whose go.mod wants a newer Go switch toolchains: they download one
+// (a network fetch, against no-network-by-default) or stall until the probe
+// timeout, 10 s on every resolve. cargo and rust-analyzer are usually rustup
+// proxies, which read a rust-toolchain file in the working directory and
+// install the toolchain it names.
+//
+// A managed Node, when one is installed, goes first on PATH, as it does for
+// the run itself: scip-typescript and scip-python are scripts that run
+// `exec node`, and without it their probe fails where their run would not.
+func probeCommand(path string, args []string) Command {
+	env := envWith(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "RUSTUP_AUTO_INSTALL=0")
+	if bin := ManagedNodeBin(); bin != "" {
+		env = prependEnv(env, "PATH", bin, filepath.ListSeparator)
+	}
+	return Command{
+		Path: path, Args: args, Timeout: probeTimeout,
+		Env: env,
+		Dir: os.TempDir(),
+	}
+}
+
+// probeTimedOut reports whether a probe was stopped by its deadline rather
+// than answering. Runner.Run marks the Result and wraps
+// context.DeadlineExceeded; either is enough, since a fake runner may set one.
+// A tool that is slow to answer on a busy machine is not a tool that is
+// absent, and the two are never reported the same way.
+func probeTimedOut(res Result, err error) bool {
+	return res.TimedOut || errors.Is(err, context.DeadlineExceeded)
+}
+
 func probeOne(ctx context.Context, r Runner, audit AuditSink, t Tool) ToolStatus {
 	st := ToolStatus{Tool: t}
 	pathTo, err := r.LookPath(string(t))
 	if err != nil {
-		st.ProbeErr = "not found on PATH"
-		return st
+		off := ""
+		if searchesOffPath(r) {
+			off = findOffPath(t)
+		}
+		if off == "" {
+			st.ProbeErr = "not found on PATH"
+			return st
+		}
+		pathTo, st.OffPath = off, true
 	}
 	st.Path = pathTo
 	st.Present = true
@@ -181,18 +256,12 @@ func probeOne(ctx context.Context, r Runner, audit AuditSink, t Tool) ToolStatus
 		return st
 	}
 
-	cmd := Command{Path: pathTo, Args: p.args, Timeout: probeTimeout, Env: nil}
-	if t == ToolGo {
-		// Asked from inside a project whose go.mod wants a newer Go, `go
-		// version` switches toolchains: it downloads one, or fails, and the
-		// installed release reads as unknown. Ask about the installed Go only.
-		cmd.Env = envWith(os.Environ(), "GOTOOLCHAIN=local")
-		cmd.Dir = os.TempDir()
-	}
+	cmd := probeCommand(pathTo, p.args)
 	res, runErr := r.Run(ctx, cmd)
 	recordErr(audit, ActionProbe, AuditRecord{Tool: t, Result: res}, runErr)
 	if runErr != nil {
 		st.ProbeErr = runErr.Error()
+		st.TimedOut = probeTimedOut(res, runErr)
 		if p.requiresSuccess {
 			st.Present = false
 		}
@@ -305,11 +374,19 @@ func RequiredTools(p Project, runner string) []Tool {
 		// required to parse and type-check the source.
 		return nil
 	case LangJava:
-		if p.hasMarker("pom.xml") {
+		// The build tool is the one javaBuildTool hands to scip-java, so the
+		// plan asks for what the run will start: an sbt project needs sbt,
+		// not Gradle.
+		switch javaBuildTool(p) {
+		case "maven":
 			if p.hasMarker("mvnw") {
 				return []Tool{ToolJava}
 			}
 			return []Tool{ToolJava, ToolMaven}
+		case "sbt":
+			return []Tool{ToolJava, ToolSbt}
+		case "bazel":
+			return []Tool{ToolJava, ToolBazel}
 		}
 		if p.hasMarker("gradlew") {
 			return []Tool{ToolJava}
@@ -321,7 +398,7 @@ func RequiredTools(p Project, runner string) []Tool {
 
 // toolsFor collects every tool a set of projects could need, so that Probe runs
 // once per tool rather than once per project.
-func toolsFor(projects []Project, runner string) []Tool {
+func toolsFor(projects []Project, runnerFor func(Language) string) []Tool {
 	seen := map[Tool]bool{}
 	var out []Tool
 	add := func(t Tool) {
@@ -331,8 +408,14 @@ func toolsFor(projects []Project, runner string) []Tool {
 		}
 	}
 	for _, p := range projects {
-		for _, t := range RequiredTools(p, runner) {
+		for _, t := range RequiredTools(p, runnerFor(p.Language)) {
 			add(t)
+		}
+		if p.Language == LangJava {
+			// Whether a Docker daemon answers decides whether Java can be
+			// offered in a container (guide.go), so it is asked even when
+			// Java would run natively.
+			add(ToolDocker)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })

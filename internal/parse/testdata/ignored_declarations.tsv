@@ -1,0 +1,165 @@
+# Declaration-like node types of Typed and Resolved grammars that are not extracted, each with the reason.
+# Read by TestEveryDeclarationNodeIsExtractedOrIgnored (grammar_contract_test.go).
+# A reason starting "recall gap" is a declaration a developer would expect in the index that is not extracted yet, with why;
+# the others are not definitions, or are wrappers whose inner declaration is extracted.
+# Columns: language, node type, reason (tab-separated).
+apex	accessor_declaration	a get/set accessor: part of the property it belongs to
+bash	case_item	one branch of a case statement, declares nothing
+c	attribute_declaration	an attribute list ([[...]]) on a declaration, not a declaration
+c	field_declaration	a field: this language's fixture does not list fields (fixtures/langs/README.md leaves fields to each language)
+c	parameter_declaration	a parameter: local to its function, not a definition
+c_sharp	accessor_declaration	a get/set accessor: part of the property it belongs to
+c_sharp	catch_declaration	the exception variable of a catch clause: a local
+c_sharp	conversion_operator_declaration	not listed by the C# fixture rule: a conversion operator is named only by the type it converts to
+c_sharp	extension_declaration	a C# 14 extension block has no name (its receiver_parameter names a type and a parameter); its members are extracted, qualified under the static class that declares them, the name C# calls them by
+c_sharp	indexer_declaration	not a definition by the C# fixture rule: an indexer has no name
+cmake	block_def	a block() scope, declares nothing
+cpp	attribute_declaration	an attribute list ([[...]]) on a declaration, not a declaration
+cpp	consteval_block_declaration	a consteval block, declares nothing
+cpp	explicit_object_parameter_declaration	a parameter: local to its function, not a definition
+cpp	export_declaration	a wrapper: the declaration it exports is extracted from the node inside it
+cpp	field_declaration	a field: this language's fixture does not list fields (fixtures/langs/README.md leaves fields to each language)
+cpp	friend_declaration	grants access to a declaration made elsewhere; declares nothing new
+cpp	global_module_fragment_declaration	a C++20 module fragment marker, declares nothing
+cpp	import_declaration	an import: the import query reads its path from the nodes inside it
+cpp	module_declaration	a module header: names the file's module, read as an import or package, not a definition
+cpp	namespace_alias_definition	names a namespace declared elsewhere (fixtures/langs/cpp/KNOWN_GAPS.md)
+cpp	optional_parameter_declaration	a parameter: local to its function, not a definition
+cpp	optional_type_parameter_declaration	a generic type parameter: local to its declaration, not a definition
+cpp	private_module_fragment_declaration	a C++20 module fragment marker, declares nothing
+cpp	static_assert_declaration	a compile-time assertion, declares nothing
+cpp	template_declaration	a wrapper: the templated function or class inside it is extracted
+cpp	template_template_parameter_declaration	a generic type parameter: local to its declaration, not a definition
+cpp	type_parameter_declaration	a generic type parameter: local to its declaration, not a definition
+cpp	variadic_parameter_declaration	a parameter: local to its function, not a definition
+cpp	variadic_type_parameter_declaration	a generic type parameter: local to its declaration, not a definition
+cuda	attribute_declaration	an attribute list ([[...]]) on a declaration, not a declaration
+cuda	field_declaration	a field: this language's fixture does not list fields (fixtures/langs/README.md leaves fields to each language)
+cuda	friend_declaration	grants access to a declaration made elsewhere; declares nothing new
+cuda	namespace_alias_definition	names a namespace declared elsewhere, as in C++
+cuda	optional_parameter_declaration	a parameter: local to its function, not a definition
+cuda	optional_type_parameter_declaration	a generic type parameter: local to its declaration, not a definition
+cuda	parameter_declaration	a parameter: local to its function, not a definition
+cuda	preproc_def	an object-like macro: not recorded for this grammar (C and C++ record one that has a value as a constant)
+cuda	preproc_function_def	not recorded: C and C++ record a function-like macro as a function, this grammar does not; whether to is a policy decision left open (most macros in these languages are not an API)
+cuda	static_assert_declaration	a compile-time assertion, declares nothing
+cuda	template_declaration	a wrapper: the templated function or class inside it is extracted
+cuda	template_template_parameter_declaration	a generic type parameter: local to its declaration, not a definition
+cuda	type_parameter_declaration	a generic type parameter: local to its declaration, not a definition
+cuda	using_declaration	brings a name declared elsewhere into scope, like an import
+cuda	variadic_parameter_declaration	a parameter: local to its function, not a definition
+cuda	variadic_type_parameter_declaration	a generic type parameter: local to its declaration, not a definition
+d	anonymous_enum_declaration	its members are enum members, not definitions by the D fixture rule
+d	conditional_declaration	a version/static if block: its declarations are extracted from inside it
+d	invariant_declaration	a class invariant block, declares nothing
+d	mixin_declaration	a mixin expansion: code inserted from elsewhere, not a definition
+d	mixin_template_declaration	a wrapper: the template_declaration inside it is extracted (a package, named after the template)
+d	module_declaration	the module header: read as the file's package, not a definition
+d	pragma_declaration	a pragma, declares nothing
+d	static_foreach_declaration	a static foreach: generated declarations a static index cannot name
+d	unittest_declaration	a unittest block, anonymous
+dart	local_variable_declaration	a local variable
+dart	pattern_variable_declaration	a pattern binding: local
+dart	representation_declaration	the representation field of an extension type: part of the type, which is extracted
+erlang	ssr_definition	a parse-transform (SSR) template construct, declares nothing
+fortran	cray_pointer_declaration	a Cray pointer statement: a variable attribute, not a definition
+fortran	preproc_def	an object-like macro: not recorded for this grammar (C and C++ record one that has a value as a constant)
+fortran	preproc_function_def	not recorded: C and C++ record a function-like macro as a function, this grammar does not; whether to is a policy decision left open (most macros in these languages are not an API)
+fsharp	compiler_directive_decl	a compiler directive (#nowarn ...), declares nothing
+fsharp	fsi_directive_decl	an F# Interactive directive (#r, #load), declares nothing
+fsharp	type_declaration	a type with no body (`[<Measure>] type m`): the name the v0.59 grammar reads for it runs on over the line break after it, so its span depends on the line endings
+glsl	attribute_declaration	an attribute list ([[...]]) on a declaration, not a declaration
+glsl	field_declaration	a field: this language's fixture does not list fields (fixtures/langs/README.md leaves fields to each language)
+glsl	parameter_declaration	a parameter: local to its function, not a definition
+glsl	preproc_def	an object-like macro: not recorded for this grammar (C and C++ record one that has a value as a constant)
+glsl	preproc_function_def	not recorded: C and C++ record a function-like macro as a function, this grammar does not; whether to is a policy decision left open (most macros in these languages are not an API)
+go	import_declaration	an import: the import query reads its path from the nodes inside it
+go	parameter_declaration	a parameter: local to its function, not a definition
+go	short_var_declaration	a local variable (:=)
+go	type_declaration	a wrapper: each type_spec and type_alias inside it is extracted
+go	type_parameter_declaration	a generic type parameter: local to its declaration, not a definition
+go	variadic_parameter_declaration	a parameter: local to its function, not a definition
+graphql	arguments_definition	the argument list of a field: arguments are parameters
+graphql	enum_value_definition	an enum value: not listed
+graphql	enum_values_definition	the value list of an enum: enum values are not listed
+graphql	executable_definition	a grouping node: the operation or fragment inside it is extracted
+graphql	field_definition	a field of a type: fields are not listed
+graphql	fields_definition	the field list of a type: fields are not listed
+graphql	input_fields_definition	the field list of an input type: fields are not listed
+graphql	input_value_definition	an argument or input field: not listed
+graphql	root_operation_type_definition	one entry of the schema block, names a type extracted elsewhere
+graphql	schema_definition	the schema block: maps operation kinds to types, which are extracted
+graphql	type_definition	a grouping node: the object, interface, enum, input, union or scalar inside it is extracted
+graphql	type_system_definition	a grouping node: the type inside it is extracted
+graphql	variable_definition	a variable of an operation: a parameter
+groovy	map_item	an entry of a map literal, declares nothing
+hlsl	attribute_declaration	an attribute list ([[...]]) on a declaration, not a declaration
+hlsl	export_declaration	a wrapper: the declaration it exports is extracted from the node inside it
+hlsl	field_declaration	a field: this language's fixture does not list fields (fixtures/langs/README.md leaves fields to each language)
+hlsl	friend_declaration	grants access to a declaration made elsewhere; declares nothing new
+hlsl	global_module_fragment_declaration	a C++20 module fragment marker, declares nothing
+hlsl	import_declaration	an import: the import query reads its path from the nodes inside it
+hlsl	module_declaration	a module header: names the file's module, read as an import or package, not a definition
+hlsl	namespace_alias_definition	names a namespace declared elsewhere, as in C++
+hlsl	optional_parameter_declaration	a parameter: local to its function, not a definition
+hlsl	optional_type_parameter_declaration	a generic type parameter: local to its declaration, not a definition
+hlsl	parameter_declaration	a parameter: local to its function, not a definition
+hlsl	preproc_def	an object-like macro: not recorded for this grammar (C and C++ record one that has a value as a constant)
+hlsl	preproc_function_def	not recorded: C and C++ record a function-like macro as a function, this grammar does not; whether to is a policy decision left open (most macros in these languages are not an API)
+hlsl	private_module_fragment_declaration	a C++20 module fragment marker, declares nothing
+hlsl	static_assert_declaration	a compile-time assertion, declares nothing
+hlsl	template_declaration	a wrapper: the templated function or class inside it is extracted
+hlsl	template_template_parameter_declaration	a generic type parameter: local to its declaration, not a definition
+hlsl	type_parameter_declaration	a generic type parameter: local to its declaration, not a definition
+hlsl	using_declaration	brings a name declared elsewhere into scope, like an import
+hlsl	variadic_parameter_declaration	a parameter: local to its function, not a definition
+hlsl	variadic_type_parameter_declaration	a generic type parameter: local to its declaration, not a definition
+java	compact_constructor_declaration	the compact constructor of a record: the record is extracted, and the constructor has no name of its own
+java	module_declaration	module-info.java: describes a module, declares no code a call can reach
+java	package_declaration	the package header: read as the file's package, not a definition
+javascript	using_declaration	a `using` resource declaration: a block-scoped local in practice, like `let`
+kotlin	destructuring_declaration	binds several names from one value: a local in practice
+kotlin	multi_variable_declaration	binds several names from one value: a local in practice
+lua	implicit_variable_declaration	an assignment the grammar reads as a declaration; globals are not listed
+objc	atomic_declaration	an atomic qualifier, declares nothing
+objc	attribute_declaration	an attribute list ([[...]]) on a declaration, not a declaration
+objc	compatibility_alias_declaration	the bundled grammar reads `@compatibility_alias A B;` as an error, so there is no node to extract
+objc	field_declaration	a field: this language's fixture does not list fields (fixtures/langs/README.md leaves fields to each language)
+objc	implementation_definition	a member inside @implementation: methods in it are extracted by their own node
+objc	parameter_declaration	a parameter: local to its function, not a definition
+objc	preproc_def	an object-like macro: not recorded for this grammar (C and C++ record one that has a value as a constant)
+objc	preproc_function_def	not recorded: C and C++ record a function-like macro as a function, this grammar does not; whether to is a policy decision left open (most macros in these languages are not an API)
+objc	property_attributes_declaration	the attribute list of a @property, part of it
+objc	protocol_forward_declaration	@protocol P; names a protocol defined elsewhere
+objc	qualified_protocol_interface_declaration	a protocol conformance list, declares nothing
+ocaml	expression_item	a top-level expression, declares nothing
+ocaml	external_declaration	not produced for `external f : t = "c"`: that is node `external`, which is extracted as a function
+ocaml	field_declaration	a field: this language's fixture does not list fields (fixtures/langs/README.md leaves fields to each language)
+ocaml	kind_definition	the kind of a type definition (record/variant body), part of the type
+php	function_static_declaration	a static variable inside a function: a local
+php	global_declaration	a global statement: brings a global into scope, declares nothing
+php	static_variable_declaration	a static variable inside a function: a local
+powershell	class_property_definition	a class property: not a definition by the PowerShell fixture rule
+powershell	function_parameter_declaration	a parameter: local to its function, not a definition
+python	with_item	the target of a with statement: a local
+rescript	polyvar_declaration	a constructor of a polymorphic variant: the type is extracted
+rescript	variant_declaration	a constructor of a variant type: the type is extracted
+rust	extern_crate_declaration	extern crate: an import of a crate
+rust	field_declaration	a field: this language's fixture does not list fields (fixtures/langs/README.md leaves fields to each language)
+rust	foreign_mod_item	an extern block: the functions inside it are extracted
+rust	inner_attribute_item	an inner attribute (#![...]), declares nothing
+scala	export_declaration	an export clause: re-exports members declared elsewhere
+solidity	return_type_definition	the returns (...) list of a function, part of it
+solidity	yul_function_definition	a function in inline assembly: local to the assembly block
+solidity	yul_variable_declaration	a variable in inline assembly: a local
+swift	capture_list_item	an entry of a closure capture list: a local
+swift	external_macro_definition	the #externalMacro body of a macro declaration, part of it
+swift	macro_definition	the `= #externalMacro(...)` body of a macro_declaration, which is extracted as a function
+swift	precedence_group_declaration	a precedencegroup: operator grammar, no code a call can reach
+swift	tuple_type_item	an element of a tuple type, declares nothing
+tsx	ambient_declaration	a wrapper (`declare ...`): the declaration inside it is extracted
+typescript	ambient_declaration	a wrapper (`declare ...`): the declaration inside it is extracted
+zig	asm_input_item	an operand of inline assembly
+zig	asm_output_item	an operand of inline assembly
+zig	comptime_declaration	a top-level comptime block, anonymous
+zig	using_namespace_declaration	usingnamespace: brings declarations from elsewhere into scope, like an import

@@ -215,15 +215,16 @@ func TestDockerNodeCommandForPythonAndTypeScript(t *testing.T) {
 	}
 
 	// TypeScript project without tsconfig
+	tsOut := t.TempDir()
 	tsCmd, err := e.dockerNodeCommand(
 		Installed{Indexer: SCIPTypeScript, Image: "node@sha256:abc"},
 		Project{Language: LangTypeScript, Dir: "frontend", Markers: []string{"package.json"}},
-		"frontend", "/repo", "/tmp/out", "/tmp/out/ts.scip")
+		"frontend", "/repo", tsOut, tsOut+"/ts.scip")
 	if err != nil {
 		t.Fatalf("dockerNodeCommand for ts: %v", err)
 	}
 	tsJoined := strings.Join(tsCmd.Args, " ")
-	if !strings.Contains(tsJoined, "--infer-tsconfig") {
-		t.Errorf("missing --infer-tsconfig for ts project: %s", tsJoined)
+	if !strings.Contains(tsJoined, inferredDirSuffix) {
+		t.Errorf("missing inferred tsconfig for ts project: %s", tsJoined)
 	}
 }

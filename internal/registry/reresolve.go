@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
+
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Reads and writes for choosing which references an incremental pass must
@@ -24,15 +27,23 @@ import (
 // else writes them with source 'source_code' (analysis writes EXPOSES, READS
 // and the rest), which is what lets a reset remove exactly the resolver's
 // output for a file and leave everything else the file produced in place.
-const resolverEdgeKinds = `'CALLS','INSTANTIATES','EXTENDS','IMPLEMENTS','REFERENCES'`
+const resolverEdgeKinds = `'CALLS','INSTANTIATES','EXTENDS','IMPLEMENTS','REFERENCES','DOCUMENTS'`
 
 // idChunk bounds how many ids or names one statement binds.
 const idChunk = 500
 
 // SymbolSignature is what resolution can see of a definition other than its
-// row id: the fields of SymbolIndexEntry that a candidate is judged by. Two
-// versions of a file whose signatures are equal offer every reference the
-// same candidates.
+// row id and position: the fields of SymbolIndexEntry that a candidate is
+// judged by. Two versions of a file whose signatures are equal offer every
+// reference the same candidates.
+//
+// Private, Trait, Singleton, Conditional and RefImpl are the symbols.flags bits
+// the resolver reads: unreachablePrivate and inherited dispatch (Private), trait
+// overrides (Trait), Ruby class-method dispatch (Singleton), and the Rust and C
+// conditional tie-breaks (Conditional, RefImpl). A change to any of them can
+// change which candidate a reference in another file binds to, so it is a
+// signature change. TestSymbolSignatureCoversEveryJudgedField keeps this list
+// whole.
 type SymbolSignature struct {
 	Name       string
 	Kind       string
@@ -40,15 +51,50 @@ type SymbolSignature struct {
 	Exported   bool
 	ParamCount int
 	ReturnType string
+
+	Private, Trait, Singleton, Conditional, RefImpl, Fixture, Callable, Alias, AddsMethod bool
+
+	// SigHash is model.Symbol.SigHash: the declaration as written, which
+	// moves with a parameter's type, a receiver, a type parameter or a
+	// decorator that none of the fields above records. 0 is not computed.
+	SigHash int64
 }
 
 // Key is the signature as one comparable string.
 func (s SymbolSignature) Key() string {
-	exp := "0"
-	if s.Exported {
-		exp = "1"
+	b := func(v bool) string {
+		if v {
+			return "1"
+		}
+		return "0"
 	}
-	return strings.Join([]string{s.Name, s.Kind, s.FQN, exp, fmt.Sprint(s.ParamCount), s.ReturnType}, "\x00")
+	return strings.Join([]string{
+		s.Name, s.Kind, s.FQN, b(s.Exported), fmt.Sprint(s.ParamCount), s.ReturnType,
+		b(s.Private), b(s.Trait), b(s.Singleton), b(s.Conditional), b(s.RefImpl), b(s.Fixture), b(s.Callable), b(s.Alias), b(s.AddsMethod),
+		strconv.FormatInt(s.SigHash, 16),
+	}, "\x00")
+}
+
+// SignatureOf is a parsed symbol as resolution judges it.
+func SignatureOf(s model.Symbol) SymbolSignature {
+	return SymbolSignature{
+		Name: s.Name, Kind: string(s.Kind), FQN: s.FQN, Exported: s.Exported,
+		ParamCount: int(s.ParamCount), ReturnType: s.ReturnType,
+		Private: s.Private, Trait: s.Trait, Singleton: s.Singleton,
+		Conditional: s.Conditional, RefImpl: s.RefImpl, Fixture: s.Fixture, Callable: s.Callable, Alias: s.Alias, AddsMethod: s.AddsMethod, SigHash: s.SigHash,
+	}
+}
+
+// setFlags reads the symbols.flags bit set into the signature, as
+// SymbolIndexEntry.setFlags does for a candidate.
+func (s *SymbolSignature) setFlags(flags int) {
+	s.Private, s.Trait = flags&model.SymbolFlagPrivate != 0, flags&model.SymbolFlagTrait != 0
+	s.Singleton, s.Conditional = flags&model.SymbolFlagSingleton != 0, flags&model.SymbolFlagConditional != 0
+	s.RefImpl = flags&model.SymbolFlagRefImpl != 0
+	s.Fixture = flags&model.SymbolFlagFixture != 0
+	s.Callable = flags&model.SymbolFlagCallable != 0
+	s.Alias = flags&model.SymbolFlagAlias != 0
+	s.AddsMethod = flags&model.SymbolFlagAddsMethod != 0
 }
 
 // FileSnapshot is a file as the committed run holds it, read before an
@@ -75,19 +121,20 @@ func (r *Registry) SnapshotFile(ctx context.Context, runID int64, path string) (
 		return snap, false, fmt.Errorf("registry: snapshot %s: %w", path, err)
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT name, kind, fqn, exported, param_count, return_type
+		SELECT name, kind, fqn, exported, param_count, return_type, flags, COALESCE(sig_hash, 0)
 		  FROM symbols WHERE file_id = ? AND kind <> ?`, fileID, FileCallerKind)
 	if err != nil {
 		return snap, false, fmt.Errorf("registry: snapshot %s: symbols: %w", path, err)
 	}
 	for rows.Next() {
 		var s SymbolSignature
-		var exported int
-		if err := rows.Scan(&s.Name, &s.Kind, &s.FQN, &exported, &s.ParamCount, &s.ReturnType); err != nil {
+		var exported, flags int
+		if err := rows.Scan(&s.Name, &s.Kind, &s.FQN, &exported, &s.ParamCount, &s.ReturnType, &flags, &s.SigHash); err != nil {
 			_ = rows.Close()
 			return snap, false, err
 		}
 		s.Exported = exported == 1
+		s.setFlags(flags)
 		snap.Symbols = append(snap.Symbols, s)
 	}
 	_ = rows.Close()
@@ -113,33 +160,37 @@ func (r *Registry) HeuristicInheritance(ctx context.Context, runID int64, paths 
 	var out []InheritancePair
 	for start := 0; start < len(paths); start += idChunk {
 		chunk := paths[start:min(start+idChunk, len(paths))]
-		args := []any{runID}
-		for _, p := range chunk {
-			args = append(args, p)
-		}
-		args = append(args, runID)
-		for _, p := range chunk {
-			args = append(args, p)
-		}
-		args = append(args, runID)
-		for _, p := range chunk {
-			args = append(args, p)
+		// The edges evidenced in the files are found by the file's id, or by
+		// its path for an edge written while the run held no such file
+		// (store.EdgeAtFile), each through its index. Matching the view's
+		// evidence_file, which is computed per row, read every edge of the
+		// run: 0.4 s a call on a run of 120,000 edges, three calls an update.
+		var args []any
+		for range 4 {
+			args = append(args, runID)
+			for _, p := range chunk {
+				args = append(args, p)
+			}
 		}
 		in := placeholders(len(chunk))
 		rows, err := r.db.QueryContext(ctx, `
 			SELECT e.evidence_file, e.kind, s.name, d.name
-			  FROM edges e
+			  FROM edges_v e
 			  JOIN symbols s ON s.id = e.src_id
 			  JOIN symbols d ON d.id = e.dst_id
 			 WHERE e.id IN (
-			       SELECT id FROM edges WHERE index_run_id = ? AND evidence_file IN (`+in+`)
+			       SELECT e0.id FROM files f JOIN edges e0 ON e0.evidence_file_id = f.id
+			        WHERE f.index_run_id = ? AND f.path IN (`+in+`) AND e0.index_run_id = f.index_run_id
+			       UNION
+			       SELECT e1.id FROM edges e1
+			        WHERE e1.index_run_id = ? AND e1.evidence_path IN (`+in+`) AND e1.evidence_file_id IS NULL
 			       UNION
 			       SELECT e2.id FROM files f JOIN symbols x ON x.file_id = f.id
-			         JOIN edges e2 ON e2.src_id = x.id
+			         JOIN edges_v e2 ON e2.src_id = x.id
 			        WHERE f.index_run_id = ? AND f.path IN (`+in+`)
 			       UNION
 			       SELECT e3.id FROM files f JOIN symbols x ON x.file_id = f.id
-			         JOIN edges e3 ON e3.dst_id = x.id
+			         JOIN edges_v e3 ON e3.dst_id = x.id
 			        WHERE f.index_run_id = ? AND f.path IN (`+in+`))
 			   AND e.kind IN ('EXTENDS','IMPLEMENTS') AND e.source <> 'compiler'`, args...)
 		if err != nil {
@@ -184,12 +235,12 @@ func (r *Registry) EdgeEvidenceTouching(ctx context.Context, runID int64, paths 
 		in := placeholders(len(chunk))
 		rows, err := r.db.QueryContext(ctx, `
 			SELECT DISTINCT e.evidence_file FROM files f JOIN symbols x ON x.file_id = f.id
-			  JOIN edges e ON e.src_id = x.id
+			  JOIN edges_v e ON e.src_id = x.id
 			 WHERE f.index_run_id = ? AND f.path IN (`+in+`)
 			   AND e.source <> 'compiler' AND e.kind IN (`+resolverEdgeKinds+`)
 			UNION
 			SELECT DISTINCT e.evidence_file FROM files f JOIN symbols x ON x.file_id = f.id
-			  JOIN edges e ON e.dst_id = x.id
+			  JOIN edges_v e ON e.dst_id = x.id
 			 WHERE f.index_run_id = ? AND f.path IN (`+in+`)
 			   AND e.source <> 'compiler' AND e.kind IN (`+resolverEdgeKinds+`)`, args...)
 		if err != nil {
@@ -246,7 +297,7 @@ func (r *Registry) FilesWithPendingReferences(ctx context.Context, runID int64) 
 }
 
 // FilesReferencingNames lists the files holding a reference, in any outcome,
-// written with one of the given names. Exact spelling: idx_refs_run_name.
+// written with one of the given names. Exact spelling: idx_refs_name_binding.
 func (r *Registry) FilesReferencingNames(ctx context.Context, runID int64, names []string) ([]int64, error) {
 	return r.chunkedFileIDs(ctx, names, func(n int) string {
 		return `SELECT DISTINCT file_id FROM symbol_references
@@ -276,6 +327,7 @@ func (r *Registry) FilesReferencingNamesFolded(ctx context.Context, runID int64,
 // on. Read from idx_refs_run_receiver (migration 0001), so it costs one pass over that
 // index, not over the table.
 func (r *Registry) DistinctReceivers(ctx context.Context, runID int64) ([]string, error) {
+	runWideNameScans.Add(1)
 	return r.strings(ctx, `
 		SELECT DISTINCT receiver FROM symbol_references INDEXED BY idx_refs_run_receiver
 		 WHERE index_run_id = ? AND receiver <> ''`, runID)
@@ -298,6 +350,7 @@ type ImportRow struct {
 // DistinctImportRows lists every distinct (path, alias) a file of the run
 // imports.
 func (r *Registry) DistinctImportRows(ctx context.Context, runID int64) ([]ImportRow, error) {
+	runWideNameScans.Add(1)
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT DISTINCT path, alias FROM file_imports WHERE index_run_id = ?`, runID)
 	if err != nil {
@@ -360,37 +413,93 @@ func (r *Registry) NamesInFilesDefining(ctx context.Context, runID int64, types 
 	}
 	// Members declared outside the type's own file (a Go method in another
 	// file of the package, an Objective-C category, a C# partial class) are
-	// found by their qualified name. One scan of the run's symbols, and only
-	// when an ancestry changed.
+	// found by their qualified name. A substring of a qualified name has no
+	// index, so this scans the run's symbols; it runs only when an ancestry
+	// changed. The match is made in Go, in one pass over each name
+	// (memberFQNMatcher): testing every pattern with instr in SQL cost one
+	// scan of the name per pattern, 1.2 s for 50 types (200 patterns) on a
+	// 31,000-symbol run, where reading the names is 20 ms.
 	if len(types) > 0 {
+		match := newMemberFQNMatcher(types)
 		rows, err := r.db.QueryContext(ctx,
 			`SELECT name, fqn FROM symbols WHERE index_run_id = ? AND kind <> 'file'`, runID)
 		if err != nil {
 			return nil, fmt.Errorf("registry: member names: %w", err)
 		}
-		want := make([]string, 0, len(types)*2)
-		for _, t := range types {
-			want = append(want, ":"+t+".", "."+t+".", "("+t+")", "*"+t+")")
-		}
+		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var name, fqn string
 			if err := rows.Scan(&name, &fqn); err != nil {
-				_ = rows.Close()
-				return nil, err
+				return nil, fmt.Errorf("registry: member names: %w", err)
 			}
-			for _, w := range want {
-				if strings.Contains(fqn, w) {
-					seen[name] = struct{}{}
-					break
-				}
+			if match.matches(fqn) {
+				seen[name] = struct{}{}
 			}
 		}
-		_ = rows.Close()
 		if err := rows.Err(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("registry: member names: %w", err)
 		}
 	}
 	return sortedKeys(seen), nil
+}
+
+// memberFQNMatcher reports whether a qualified name places a definition inside
+// one of a set of types: whether it contains, for some type T of the set, one
+// of ":T.", ".T.", "(T)" or "*T)". It is the same test as looking for each of
+// those 4*len(types) strings in turn, made in one pass: an occurrence of
+// opener+T+closer starts at an opener byte, so it looks at every opener byte
+// of the name, and for every length a type of the set has, whether the bytes
+// after it are a type of the set followed by that opener's closer.
+type memberFQNMatcher struct {
+	types   map[string]struct{}
+	lengths []int // the distinct lengths of the types, ascending
+}
+
+func newMemberFQNMatcher(types []string) memberFQNMatcher {
+	m := memberFQNMatcher{types: make(map[string]struct{}, len(types))}
+	byLen := map[int]bool{}
+	for _, t := range types {
+		m.types[t] = struct{}{}
+		if !byLen[len(t)] {
+			byLen[len(t)] = true
+			m.lengths = append(m.lengths, len(t))
+		}
+	}
+	sort.Ints(m.lengths)
+	return m
+}
+
+// memberCloser is the byte that must follow the type after each opener.
+func memberCloser(opener byte) (byte, bool) {
+	switch opener {
+	case ':', '.':
+		return '.', true
+	case '(', '*':
+		return ')', true
+	}
+	return 0, false
+}
+
+func (m memberFQNMatcher) matches(fqn string) bool {
+	for i := 0; i < len(fqn); i++ {
+		closer, ok := memberCloser(fqn[i])
+		if !ok {
+			continue
+		}
+		for _, l := range m.lengths {
+			end := i + 1 + l // index of the closer
+			if end >= len(fqn) {
+				break
+			}
+			if fqn[end] != closer {
+				continue
+			}
+			if _, ok := m.types[fqn[i+1:end]]; ok {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // SymbolNamesUnder lists every definition name in the files under dir ("" is
@@ -423,15 +532,28 @@ func (r *Registry) ResetFileResolutions(ctx context.Context, runID int64, fileID
 	if len(fileIDs) == 0 {
 		return 0, 0, nil
 	}
-	ids := append([]int64(nil), fileIDs...)
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return 0, 0, fmt.Errorf("registry: reset file resolutions: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	refs, edges, err = resetFilesTx(ctx, tx, runID, fileIDs)
+	if err != nil {
+		return 0, 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, 0, fmt.Errorf("registry: reset file resolutions: commit: %w", err)
+	}
+	return refs, edges, nil
+}
 
+// resetFilesTx is ResetFileResolutions inside the caller's transaction.
+func resetFilesTx(ctx context.Context, tx *sql.Tx, runID int64, fileIDs []int64) (refs, edges int, err error) {
+	if len(fileIDs) == 0 {
+		return 0, 0, nil
+	}
+	ids := append([]int64(nil), fileIDs...)
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	for start := 0; start < len(ids); start += idChunk {
 		n, err := resetResolutions(ctx, tx, runID, ids[start:min(start+idChunk, len(ids))])
 		if err != nil {
@@ -456,9 +578,6 @@ func (r *Registry) ResetFileResolutions(ctx context.Context, runID int64, fileID
 		m, _ := res.RowsAffected()
 		refs += int(m)
 	}
-	if err := tx.Commit(); err != nil {
-		return 0, 0, fmt.Errorf("registry: reset file resolutions: commit: %w", err)
-	}
 	return refs, edges, nil
 }
 
@@ -466,31 +585,76 @@ func (r *Registry) ResetFileResolutions(ctx context.Context, runID int64, fileID
 // references of the given files (nil: every file of the run), and returns how
 // many went. The references themselves are left to the caller.
 func resetResolutions(ctx context.Context, tx *sql.Tx, runID int64, fileIDs []int64) (int, error) {
-	args := []any{runID}
-	filter := `f.index_run_id = ?`
+	n := -1
 	if fileIDs != nil {
-		filter += ` AND f.id IN (` + placeholders(len(fileIDs)) + `)`
+		n = len(fileIDs)
+	}
+	var args []any
+	for range 2 {
+		args = append(args, runID)
 		for _, id := range fileIDs {
 			args = append(args, id)
 		}
 	}
-	q := `
-		DELETE FROM edges WHERE id IN (
-		  SELECT e.id FROM files f
-		    JOIN edges e ON e.index_run_id = f.index_run_id AND e.evidence_file = f.path
-		   WHERE ` + filter + `
-		     AND e.source <> 'compiler' AND e.kind IN (` + resolverEdgeKinds + `)
-		     AND EXISTS (
-		         SELECT 1 FROM symbol_references sr
-		          WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line
-		            AND sr.resolved_symbol_id = e.dst_id
-		            AND sr.resolution = 'resolved' AND sr.resolution_source <> 'compiler'))`
-	res, err := tx.ExecContext(ctx, q, args...)
+	res, err := tx.ExecContext(ctx, resetResolutionsSQL(n), args...)
 	if err != nil {
 		return 0, fmt.Errorf("registry: reset resolutions: edges: %w", err)
 	}
-	n, _ := res.RowsAffected()
-	return int(n), nil
+	deleted, _ := res.RowsAffected()
+	return int(deleted), nil
+}
+
+// resetResolutionsSQL is the statement resetResolutions runs for n files
+// (n < 0: every file of the run). Its parameters are the run and the file
+// ids, twice over.
+//
+// An edge is found from its file: by the file's id, or by its path for an
+// edge written while the run held no file of that path (store.EdgeAtFile),
+// each through its own index, with the join order fixed. Matching the view's
+// evidence_file, which is computed per row, read every edge of the run for
+// each chunk of files: 54 to 250 ms a chunk on a run of 121,000 edges, where
+// this reads the chunk's own edges in about 1 ms.
+//
+// A reference may write a second edge, to a symbol other than the one it
+// resolved to: a Swift construction's initialiser, the @implementation of an
+// Objective-C method. That one is found by its position, which is the
+// reference's own, unless a compiler decided a reference at the same place:
+// its reference is not resolved again, so nothing would write the edge back.
+//
+// The compiler's edges are left by source_id, which the schema ties to
+// confidence 'exact' (store.SourceCompilerID).
+func resetResolutionsSQL(n int) string {
+	files := `f.index_run_id = ?`
+	if n >= 0 {
+		files += ` AND f.id IN (` + placeholders(n) + `)`
+	}
+	const decided = `
+		     AND e.source_id <> ` + compilerSourceID + `
+		     AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (` + resolverEdgeKinds + `))
+		     AND (EXISTS (
+		         SELECT 1 FROM symbol_references sr
+		          WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line
+		            AND sr.resolved_symbol_id = e.dst_id
+		            AND sr.resolution = 'resolved' AND sr.resolution_source <> 'compiler')
+		       OR (e.source_id = (SELECT id FROM edge_sources WHERE name = 'source_code')
+		         AND EXISTS (
+		           SELECT 1 FROM symbol_references sr
+		            WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.start_col = e.evidence_col
+		              AND sr.resolution_source <> 'compiler')
+		         AND NOT EXISTS (
+		           SELECT 1 FROM symbol_references sr
+		            WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.start_col = e.evidence_col
+		              AND sr.resolution_source = 'compiler')))`
+	return `
+		DELETE FROM edges WHERE id IN (
+		  SELECT e.id FROM files f
+		   CROSS JOIN edges e INDEXED BY idx_edges_evidence ON e.evidence_file_id = f.id
+		   WHERE ` + files + ` AND e.index_run_id = f.index_run_id` + decided + `
+		  UNION ALL
+		  SELECT e.id FROM files f
+		   CROSS JOIN edges e INDEXED BY idx_edges_evidence_path
+		      ON e.evidence_path = f.path AND e.index_run_id = f.index_run_id
+		   WHERE ` + files + decided + `)`
 }
 
 func (r *Registry) fileIDs(ctx context.Context, q string, args ...any) ([]int64, error) {

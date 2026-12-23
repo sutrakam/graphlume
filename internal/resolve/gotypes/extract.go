@@ -12,12 +12,15 @@ import (
 // extractor turns one checked package into facts for its report files.
 type extractor struct {
 	l    *loader
+	s    *sink // where the facts go; never the loader's own builder
 	info *types.Info
 	pkg  *types.Package
 
 	callee    map[*ast.Ident]bool              // identifier is the callee of a call expression
+	callAt    map[*ast.Ident]token.Pos         // where the call expression an identifier is the callee of starts
 	construct map[*ast.Ident]bool              // identifier names the type of a composite literal
 	selOf     map[*ast.Ident]*ast.SelectorExpr // the selector an identifier is the Sel of
+	origins   *origins                         // where what the checker could not type came from; nil when nothing did
 	skip      map[*ast.Ident]bool              // receiver type identifiers: declarations, not uses
 }
 
@@ -28,12 +31,13 @@ func (x *extractor) run(files []*ast.File, report map[string]bool) {
 		if !report[abs] {
 			continue
 		}
-		rel, ok := l.repoFile[abs]
-		if !ok || !l.report[rel] {
+		rel, ok := l.relOf(abs)
+		if !ok || !l.reported(rel) {
 			continue
 		}
-		ff := l.out.file(rel)
+		ff := x.s.out.file(rel)
 		x.callee = map[*ast.Ident]bool{}
+		x.callAt = map[*ast.Ident]token.Pos{}
 		x.construct = map[*ast.Ident]bool{}
 		x.selOf = map[*ast.Ident]*ast.SelectorExpr{}
 		x.skip = map[*ast.Ident]bool{}
@@ -56,17 +60,21 @@ func (x *extractor) run(files []*ast.File, report map[string]bool) {
 	}
 }
 
-// dotImportsStub reports whether a file dot-imports a package this run
+// dotImportsStub reports whether a file dot-imports a package this check
 // stubbed: its unqualified names then resolve nowhere, and an identifier that
-// resolved to something else instead cannot be told from the real one.
+// resolved to something else instead cannot be told from the real one. It asks
+// what this package was given for the path, not whether any check stubbed it,
+// so the answer does not depend on which packages were checked first.
 func (x *extractor) dotImportsStub(f *ast.File) bool {
 	for _, im := range f.Imports {
 		if im.Name == nil || im.Name.Name != "." {
 			continue
 		}
 		p := strings.Trim(im.Path.Value, "\"`")
-		if s, ok := x.l.stubs[p]; ok && x.l.stubSet[s] {
-			return true
+		for _, q := range x.pkg.Imports() {
+			if q.Path() == p && x.l.isStub(q) {
+				return true
+			}
 		}
 	}
 	return false
@@ -80,7 +88,7 @@ func (x *extractor) defs(f *ast.File, rel string, ff *FileFact) {
 		case *ast.FuncDecl:
 			if r, ok := x.declRef(d, rel); ok {
 				ff.Defs = append(ff.Defs, r)
-				x.l.stats.Defs++
+				x.s.n.Defs++
 			}
 		case *ast.GenDecl:
 			for _, s := range d.Specs {
@@ -91,12 +99,12 @@ func (x *extractor) defs(f *ast.File, rel string, ff *FileFact) {
 						kind = model.KindInterface
 					}
 					ff.Defs = append(ff.Defs, x.ref(s.Name, rel, "", kind))
-					x.l.stats.Defs++
+					x.s.n.Defs++
 					if it, ok := s.Type.(*ast.InterfaceType); ok && it.Methods != nil {
 						for _, m := range it.Methods.List {
 							for _, n := range m.Names {
 								ff.Defs = append(ff.Defs, x.ref(n, rel, s.Name.Name, model.KindMethod))
-								x.l.stats.Defs++
+								x.s.n.Defs++
 							}
 						}
 					}
@@ -110,7 +118,7 @@ func (x *extractor) defs(f *ast.File, rel string, ff *FileFact) {
 							continue
 						}
 						ff.Defs = append(ff.Defs, x.ref(n, rel, "", kind))
-						x.l.stats.Defs++
+						x.s.n.Defs++
 					}
 				}
 			}
@@ -197,6 +205,7 @@ func (x *extractor) walk(root ast.Node, haveEncl bool, encl ObjRef, rel string, 
 		case *ast.CallExpr:
 			if id := calleeIdent(n.Fun); id != nil {
 				x.callee[id] = true
+				x.callAt[id] = n.Pos()
 			}
 		case *ast.CompositeLit:
 			if id := calleeIdent(n.Type); id != nil {
@@ -254,6 +263,10 @@ func (x *extractor) use(id *ast.Ident, haveEncl bool, encl ObjRef, rel string, f
 	p := l.pos(id.Pos())
 	isCallee := x.callee[id]
 	site := Callee{Line: p.Line, Col: p.Column - 1, Name: id.Name}
+	if at, ok := x.callAt[id]; ok {
+		cp := l.pos(at)
+		site.CallLine, site.CallCol = cp.Line, cp.Column-1
+	}
 	record := func() {
 		if isCallee {
 			ff.Callees = append(ff.Callees, site)
@@ -261,7 +274,12 @@ func (x *extractor) use(id *ast.Ident, haveEncl bool, encl ObjRef, rel string, f
 	}
 	obj := x.info.Uses[id]
 	if obj == nil {
-		record() // not Known: the checker could not say what this call is
+		if isCallee && x.origins.leavesRepo(x.selOf[id]) {
+			// What it calls is unknown; that it is not the repository's is not.
+			site.Known, site.External = true, true
+			x.s.n.External++
+		}
+		record() // else not Known: the checker could not say what this call is
 		return
 	}
 	site.Known = true
@@ -271,7 +289,8 @@ func (x *extractor) use(id *ast.Ident, haveEncl bool, encl ObjRef, rel string, f
 		return
 	}
 	if !repo {
-		l.stats.External++
+		x.s.n.External++
+		site.External = true
 		record()
 		return
 	}
@@ -282,7 +301,7 @@ func (x *extractor) use(id *ast.Ident, haveEncl bool, encl ObjRef, rel string, f
 				tainted = l.ifaceMemberTainted(s.Recv(), id.Name)
 			}
 			if tainted {
-				l.stats.WithheldTaint++
+				x.s.n.WithheldTaint++
 				site.Known = false
 				record()
 				return
@@ -292,10 +311,10 @@ func (x *extractor) use(id *ast.Ident, haveEncl bool, encl ObjRef, rel string, f
 	site.Dst = target.FQN()
 	record()
 	if target.Kind == model.KindMethod && target.Recv == "" {
-		l.addLocalDef(target)
+		x.s.local = append(x.s.local, target) // added, once, when the sinks are merged
 	}
 	if !haveEncl {
-		l.stats.NoEnclosing++
+		x.s.n.NoEnclosing++
 		return
 	}
 	u := Use{
@@ -306,15 +325,19 @@ func (x *extractor) use(id *ast.Ident, haveEncl bool, encl ObjRef, rel string, f
 	case model.KindFunction, model.KindMethod:
 		u.Call = isCallee
 	case model.KindClass:
-		u.Construct = isCallee || x.construct[id]
+		// A call whose callee is a type is a conversion: it names the type
+		// and builds nothing, so it is a reference, as it is when no
+		// compiler runs (CallTraits.CallConverts). Only a composite literal
+		// constructs.
+		u.Construct = x.construct[id]
 	}
 	ff.Uses = append(ff.Uses, u)
-	l.stats.Uses++
+	x.s.n.Uses++
 	switch u.Rel() {
 	case model.EdgeCalls:
-		l.stats.Calls++
+		x.s.n.Calls++
 	case model.EdgeInstantiates:
-		l.stats.Constructs++
+		x.s.n.Constructs++
 	}
 }
 
@@ -395,7 +418,7 @@ func (l *loader) objRef(obj types.Object) (ref ObjRef, repo, emit bool) {
 		return ObjRef{}, false, false
 	}
 	p := l.pos(obj.Pos())
-	rel, ok := l.repoFile[p.Filename]
+	rel, ok := l.relOf(p.Filename)
 	if !ok {
 		return ObjRef{}, false, true
 	}

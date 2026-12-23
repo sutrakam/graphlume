@@ -826,6 +826,41 @@ the shape a uniform corpus cannot reproduce, and it is why the default stops at
 To go further on a machine with memory to spare, raise the memory limit or pass
 `--workers`, and measure your own tree — the knee moves with average file size.
 
+### The C runtime's pointer registry
+
+The `-tags cgo_parser` build parses through the C tree-sitter binding, and
+every parse registers a handle with the binding's pointer registry (one save,
+one lookup per input read, one release). The upstream registry is one map
+behind one lock, so parallel parse workers could queue on it. The build now
+replaces it with GraphLume's own registry, `internal/thirdparty/gopointer`
+(64 shards, each with its own lock, chosen by the handle's address), through a
+`replace` in `go.mod`. The pure-Go default build never used the registry.
+
+`BenchmarkParseParallel` parses one 11 KB Go file (`internal/parse/backend.go`)
+64 times per iteration, split across 1, 4 or 8 goroutines. Go 1.26.11
+`darwin/amd64` under Rosetta 2, `-benchtime 3s -count 3`, median of three; the
+host was running other builds at the time (load average about 15 on 14
+cores), so the runs vary by up to 25%:
+
+| Goroutines | One lock (parses/s) | 64 shards (parses/s) |
+|---|---|---|
+| 1 | 338 | 312 |
+| 4 | 933 | 1,003 |
+| 8 | 1,171 | 1,300 |
+| 8 ÷ 1 | 3.5× | 4.2× |
+
+**The lock was not the limit.** A mutex profile of the 8-goroutine run on the
+one-lock build (`-mutexprofile`) shows the registry's lock below pprof's
+0.5% cutoff of 3.9 s of contended wait; the wait is in the Go runtime's own
+locks on the cgo callback path (`go_malloc` and `go_free`). The difference
+between the two columns is inside the run-to-run noise. The sharded registry
+stays because it removes a shared lock from every parse at no cost, but the
+C build's parallel scaling is bounded by cgo callbacks, not by this lock.
+
+```
+go test -tags cgo_parser -run '^$' -bench BenchmarkParseParallel -benchtime 3s -count 3 ./internal/parse/
+```
+
 ### What bounds memory instead of the worker count
 
 `pipeline.memBudget`. Workers acquire budget proportional to the bytes they are
@@ -1124,6 +1159,39 @@ A dry run end to end, on a copy of `fixtures/payment-platform` that is already
 indexed and resolved (`graphlume rename updateStatus applyStatus`, five runs):
 wall time 0.09-0.11 s, most of it process start and opening the index. A dry
 run reads the database only.
+
+## Semantic search
+
+Measured on 27 Nov 2026 on the host above (Go 1.26.11, `darwin/amd64`), on a
+private 17,730-file corpus (252,946 symbols, 155,267 of them eligible for a
+vector), with `blink-code-16m-int8`. The host was shared with other builds the whole time
+(load average 9 to 18), so read these as upper bounds; the embedding pass's
+own figures come from its `semantic / embed vectors` span in `--trace-file`.
+
+| What | Measured |
+|---|---|
+| Embedding pass of a cold `index` | 4.95 s, in a 236 s index |
+| Embedding pass of the `resolve` after it | 1.48 s, in a 1,039 s resolve (compiler indexers included) |
+| Both, against `index` + `resolve` with semantic search off (1,511 s) | 6.43 s, 0.43% |
+| `semantic enable` on the built index (every symbol embedded) | 4.23 s |
+| A pass with nothing to do | 0.53 to 0.65 s; 1.95 to 3.92 s before it read only the symbols without a vector |
+| A refresh after a one-file edit | pass 0.48 to 0.61 s, in a 20 to 28 s refresh |
+| A rebuild's pass, reusing the published run's vectors | 2.54 s, against 2.95 to 3.35 s embedding them again (155,028 symbols) |
+| A semantic query (embed, Hamming shortlist, int8 re-rank, top 50), p95 of 200 | 3.26 to 3.38 ms |
+| The `search` tool, p95 of 200: hybrid / lexical | 35.4 ms / 23.7 ms; 29.4 / 21.6 ms for the build before these changes, in the same session |
+| Vector size | 328 bytes a symbol (50,927,576 bytes for 155,267) |
+
+The semantic query is well inside its 20 ms budget. Hybrid search, which adds
+the full-text query and the fusion to it, was not under 20 ms at this load, and
+neither was the full-text query alone; on a quieter run of the same corpus
+before these changes it measured 18.2 ms. A pass reads the text of every
+eligible symbol only when the vectors describe another run, cap or text
+recipe; otherwise it reads the symbols without a vector, which after an update
+are the changed files' (and the update embedded those already, in the
+transaction that wrote them). A rebuild holds the published run's vectors in
+memory for its pass, about 51 MB here, which is what makes reusing them
+cheaper than embedding again: a copy per symbol inside the database was slower
+(4.2 to 4.8 s) than the model.
 
 ## Other measured costs
 

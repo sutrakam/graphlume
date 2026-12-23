@@ -1,5 +1,7 @@
 # Resolution accuracy
 
+Per-language precision and recall against hand-checked ground truth: [accuracy-fixtures.md](accuracy-fixtures.md).
+
 GraphLume labels every relationship with a confidence, and until this document
 existed those labels were a design intention rather than a measurement. This is
 the measurement.
@@ -21,7 +23,7 @@ sections run in order, and "Reproducing" is last.
 ## Result
 
 Heuristic `CALLS` edges adjudicated against a compiler-backed index, across
-three languages and five repositories — **30,975 adjudicated edges**:
+three languages and five repositories — **30,975 adjudicated edges** (judge: compiler, n=30,975):
 
 | Confidence | Go | TypeScript | Python | judged |
 |---|---|---|---|---|
@@ -29,8 +31,10 @@ three languages and five repositories — **30,975 adjudicated edges**:
 | `medium` | **5.7 – 18.5%** | **14.6%** | **37.5%** | 6,473 |
 | `low` | **2.0 – 2.8%** | **0.0%** | **0.0%** | 218 |
 
+judge: compiler (go/types, scip-typescript, scip-python); n = the "judged" column, in edges; unit: heuristic `CALLS` edge.
+
 Java was measured later, separately, on a smaller pool: 100.0% `high` on 82 of
-82 judged edges, 32.7% recall — see "Java: measured" below.
+82 judged edges (judge: scip, n=82), 32.7% recall — see "Java: measured" below.
 
 *Superseded in part, 13 November 2026.* These figures were adjudicated against a
 compiler index on five repositories in three languages and stand for them. The
@@ -266,7 +270,8 @@ A call that constructs a type is an `INSTANTIATES` edge to the type, not a
 `CALLS` edge: `Account(...)` in Python, `Type.new` in Ruby where the type
 writes no `new`, a Go conversion. The choice is the type rather than its
 constructor because several of these languages have no constructor in source
-and a compiler index reports the type. `callers` and `callers` read
+and a compiler index reports the type. A Swift construction has a `CALLS` edge
+beside it, to the one declared `init` its argument labels fit. `callers` and `callers` read
 `CALLS` only; impact analysis, test discovery, data-flow traversal and
 `references` follow both.
 
@@ -482,6 +487,63 @@ declared dependency, and nothing per reference. `tests/scale` passes unchanged.
 
 ## Method
 
+Every figure on this page, in BENCHMARKS.md and in the README says how it was
+judged and on how many items: `(judge: <who>, n=<denominator>)`. A test
+(`internal/cli/docs_precision_claims_test.go`) fails on a figure without both.
+
+| Judge | What decided "correct" | May back a precision claim |
+|---|---|---|
+| `compiler` | Go's type checker, or a compiler-backed SCIP indexer, binding the same call site to one definition | yes |
+| `scip` | an imported SCIP index (same as `compiler`, named when only SCIP ran) | yes |
+| `human` | a person reading the source, on a random sample drawn before looking | yes, with the sample size and the projects named |
+| `heuristic` | a script's rule (for example a name match, or a count of bound references) | **no**: it is a count, not a judgment |
+| `llm` | a language model | **no** |
+
+**The unit.** `n` is the denominator of the figure: adjudicated edges for
+precision, call sites for recall. A figure given as a range by project says
+how many projects. Edges a compiler could not adjudicate are not in `n`;
+their share is the coverage, stated beside it.
+
+**Compiler adjudication.** The resolver's claim is read before any compiler
+upgrade (the edge's `prior_confidence`, or a separate run with
+`--accuracy fast --no-scip`), and joined to the compiler's single callee at
+the same file and line. Same name, same definition (FQN and file): correct.
+Same name, another definition: wrong. No compiler fact for that name there:
+not adjudicated.
+
+**Intervals.** Precision is pooled over a cell's adjudicated edges. Its
+uncertainty is a one-sided 95% lower bound from 10,000 bootstrap resamples of
+**repositories** (seed 20261202), because edges of one repository are not
+independent. A Wilson bound is printed beside it as a cross-check only.
+
+**Calibrated tiers** (`accuracy.calibrated_tiers`, off by default; the table
+is `internal/calibration/table_gen.go`, measured by
+`scripts/bench/calibrate/run.sh` on a pinned corpus of 20 public
+repositories). For each language and resolution rule:
+
+- `high` when the lower bound is at least 0.90, `medium` at least 0.50,
+  otherwise `low`;
+- a tier moves up only when the bound clears the new floor by 0.02, and down
+  only when it falls 0.02 below the current floor;
+- a cell with fewer than 5 repositories, fewer than 200 adjudicated edges or
+  under 30% coverage keeps its tier ("held");
+- a language with no compiler in the corpus is capped at `medium` and marked
+  "uncalibrated"; it never borrows another language's figure.
+
+Every tier change is listed in CHANGELOG with its bound and `n`.
+
+**The `low` tier.** A `low` figure is a precision claim only when judged by a
+compiler with `n` ≥ 200 over at least 5 repositories. A hand-checked `low`
+sample is reported, tagged `judge: human`, and labelled "not a precision
+claim": a reader checking a plausible target accepts more than a compiler
+binding one does, and the two disagree by an order of magnitude (66% by hand,
+0–2.8% by compiler).
+
+**Agent results**, when published, are paired by task, with a bootstrap over
+tasks, and every task reported, under rules fixed before the first run.
+
+### Reproducing the compiler adjudication
+
 ```bash
 graphlume index && graphlume resolve
 scip-go --output index.scip          # compiler ground truth
@@ -680,7 +742,7 @@ entirely. The measurement behind both is under "What the old tiers were worth".
 `fixtures/pycalls` is a small package in which every interesting call site
 states, in a comment, the definition it reaches, or that it is dynamic and
 nothing may claim it at `high`: 57 call sites with a known target and 13
-dynamic ones. It covers the shapes a compiler index cannot adjudicate — the
+dynamic ones (judge: human, n=70; the targets are written in the fixture's comments). It covers the shapes a compiler index cannot adjudicate — the
 target of a call through a parameter is a local value, which SCIP does not
 record — and it is a regression gate (`TestPythonCallGroundTruth`).
 
@@ -1224,7 +1286,7 @@ A synthetic Java corpus was deliberately not used — uniform generated code
 makes resolution easy and would report an inflated precision, which is worse
 than no number.
 
-Two GraphLume defects fell out of the earlier attempts, both fixed before this
+Two GraphLume defects were found in earlier attempts and fixed before this
 measurement:
 
 - `indexers list` printed **`ready`** for a step the planner had blocked,
@@ -1407,7 +1469,7 @@ now pins both halves, so closing that gap is deliberate and widening it fails.
 
 ### Two changes that measured badly and were reverted
 
-Both were adopted from a competitor's resolver, both looked plainly safe, and
+Both looked plainly safe, and
 neither survived measurement. They are recorded because the reasoning that produced
 them will recur.
 
@@ -2025,7 +2087,31 @@ interface that was already extracted.
 No rule measured below its floor, so none was demoted. The sample above found
 nothing at `high` that was wrong.
 
+### Ruby and PHP unknown receivers
+
+A call on a value whose type the source does not state, bound to the only
+member of that name in the repository, was `low` in Ruby (4 / 8 when the tier
+was set) and had no measurement in PHP. A blind sample of call edges, each read
+at its call site by two model reviewers working from the source alone, found:
+
+| Row | Field | Value | Evidence |
+|---|---|---|---|
+| ruby | `UnknownReceiver` | medium | 30 / 34 on rake (88%); the four wrong are `e.message` on exceptions and a test's `run_code`, names the standard library also defines |
+| php | `UnknownReceiver` | medium | 17 / 18 on psr7 (94%) |
+
+Both pass the 60% floor of `medium` with room, and neither the sample size nor
+the call shapes are enough for `high`. Overloaded members on a known type stay
+`low`: the sample counts the call's name, and the first of several overloads is
+the one called less than half the time.
+
 ### Module-level calls
+
+*Current state, 13 December 2026.* The synthetic caller described as "not
+implemented" below exists: `registry.EnsureFileCallers` gives a file that has
+calls outside every definition a symbol of kind `file` named
+`(top level of <path>)`, and `infer.callerOf` attributes such calls to it. The
+corpus `tests/accuracy/corpora/typescript-chains` pins it. The text below is the
+record of how the gap was sized.
 
 A call made outside any function resolves and then produces no edge because an
 edge needs a caller symbol: `bind` in `internal/resolve/infer/resolver.go`
@@ -2707,7 +2793,7 @@ Each is stated with the figure that measured it, from the record or from the com
 
 - **The `low` tier is poor.** Right / judged in round 2: Python 8 / 30, Kotlin 9 / 30, C# 14 / 30, Java 18 / 30. Use `--min-confidence medium` for anything that matters.
 - **Overloads of the same arity.** The binder uses the argument count and not the argument types. Wrong `low` edges in round 2: Java 12 of 30, Kotlin 21 of 30, C# 15 of 30. In C++ google/benchmark's `FormatKV` (47 references) all bind to the first overload, now at `low`.
-- **Go has no interface-implementation edges.** Zero `EXTENDS` or `IMPLEMENTS` edges for Go in both rounds (621 Go definitions in round 1); `implementations` answers `UNKNOWN`.
+- **Go has no interface-implementation edges.** Go has no `implements` keyword and satisfaction is structural, so no `IMPLEMENTS` edge is emitted for Go and `implementations` answers `UNKNOWN`. Zero `EXTENDS` or `IMPLEMENTS` edges for Go in both measured rounds (621 Go definitions in round 1).
 - **A call at module level had no caller symbol** and so made no edge (express 2,015 of 2,180 resolved references, zod 2,952 of 7,540, taxonomy 20 of 429, JavaScript section above). `resolve` now attributes code outside every definition to a symbol of kind `file`, `(top level of <path>)`, per file. What this does not change: a call the parser does not record still has neither a reference nor an edge (on honojs/hono the one site `callers` misses against the TypeScript compiler is `c.req.json<{ name: string }>()` inside `c.text((await ...)['name'])`, `src/middleware/csrf/index.test.ts:7`, where the parser records `text` and not `json`).
 - **Calls on a value need type inference.** On VS Code (build `a75b887`) 426,853 references were left unbound because the name has more candidates than the cap; after the second look at those names (commits `3ca1c04`, `7736265`) the final build leaves 421,929 unbound there, 714,763 on Elasticsearch and 60,054 on the Linux kernel, and binds 59.3%, 66.5% and 43.8% of the references that name something indexed. Calls in a chain that starts from `new` or a call are not extracted in C# (4 of 8 recall sites in one file).
 - **Definitions in languages whose grammar cannot read common constructs.** Correct / expected, build `f783fa5`, before the later fixes and not re-read since: F# 23 / 186, Make 22 / 142, Groovy 72 / 127, Objective-C 80 / 118, OCaml 311 / 408, Swift 179 / 219, Julia 174 / 185. Commits `3152579`, `1235cd5`, `71df469`, `3f24c89`, `9f52948`, `24233f3`, `8cc57c2` address them; Alamofire's `DownloadRequest.swift` went from 13 to 35 of 41 definitions in the last. With the source mask for the two constructs that cost whole files (commits `a5be0b0`, `5298b1f`), the files of the check extract 186 of 186 (F#) and 127 of 127 (Groovy) by count; on two further F# projects the five largest files gave 162 of 333 and 67 of 158, so F# remains the weakest language that is not text-only. The [record](../BENCHMARKS.md) has the tables.

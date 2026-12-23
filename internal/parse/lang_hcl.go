@@ -1,8 +1,8 @@
 package parse
 
 import (
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"path"
-	"regexp"
 	"strings"
 
 	ts "github.com/odvcencio/gotreesitter"
@@ -188,7 +188,7 @@ func hclImport(filePath string, imp Import) []Import {
 	return []Import{imp}
 }
 
-var hclSource = regexp.MustCompile(`(?m)^\s*source\s*=\s*"([^"]*)"`)
+var hclSource = relazy.New(`(?m)^\s*source\s*=\s*"([^"]*)"`)
 
 // hclLabelled is a top-level block with at least one label. HEAD stands for
 // the predicate that selects the block by its keyword.
@@ -211,10 +211,10 @@ var hclDefinitions = strings.Join([]string{
 var (
 	// hclHeader reads a block's keyword and labels. A label is a quoted string
 	// or a bare identifier.
-	hclHeader = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_-]*)((?:\s+(?:"[^"]*"|[A-Za-z_][A-Za-z0-9_-]*))*)\s*\{`)
-	hclLabel  = regexp.MustCompile(`"([^"]*)"|[A-Za-z_][A-Za-z0-9_-]*`)
-	hclEntry  = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_-]*)\s*=`)
-	hclAlias  = regexp.MustCompile(`(?m)^\s*alias\s*=\s*"([^"]*)"`)
+	hclHeader = relazy.New(`^([A-Za-z_][A-Za-z0-9_-]*)((?:\s+(?:"[^"]*"|[A-Za-z_][A-Za-z0-9_-]*))*)\s*\{`)
+	hclLabel  = relazy.New(`"([^"]*)"|[A-Za-z_][A-Za-z0-9_-]*`)
+	hclEntry  = relazy.New(`^([A-Za-z_][A-Za-z0-9_-]*)\s*=`)
+	hclAlias  = relazy.New(`(?m)^\s*alias\s*=\s*"([^"]*)"`)
 )
 
 // hclName turns the text of a captured definition into its name.

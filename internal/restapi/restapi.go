@@ -34,17 +34,24 @@
 // rather than mapped onto a status code: a client that retries on 5xx must not
 // retry a question whose answer is "you asked for a negative limit".
 // Status codes describe the HTTP exchange: 400 for a body that is not a JSON
-// object, 404 for a tool that does not exist, 405 for the wrong method, 413
+// object or holds a number no tool argument can take (one beyond the range of
+// a float64, or a whole number beyond int64 where the tool's schema asks for
+// an integer), 404 for a tool that does not exist, 405 for the wrong method, 413
 // for a body over the limit.
 package restapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"math"
 	"net/http"
+	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/mcp"
@@ -71,11 +78,20 @@ type Info struct {
 	Project string // project name, as configured
 	Version string // binary version
 	Profile string // active tool profile
+	// Log receives failures a client is not told the detail of; nil is
+	// slog.Default().
+	Log *slog.Logger
 }
+
+// SchemaVersion is the schema_version of a call response.
+const SchemaVersion = 1
 
 // CallResponse is the body of a successful tool call.
 type CallResponse struct {
-	Tool string `json:"tool"`
+	// SchemaVersion is the version of this body's shape; fields are only
+	// ever added within one version.
+	SchemaVersion int    `json:"schema_version"`
+	Tool          string `json:"tool"`
 	// Text is the rendered answer, the same text an MCP client receives.
 	Text string `json:"text"`
 	// Result is the same answer as structured data.
@@ -120,15 +136,16 @@ func (h *handler) index(w http.ResponseWriter, r *http.Request) {
 	if !allow(w, r, http.MethodGet) {
 		return
 	}
+	base := prefixOf(r) + BasePath
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name":    "GraphLume",
 		"project": h.info.Project,
 		"version": h.info.Version,
 		"profile": h.info.Profile,
 		"links": map[string]string{
-			"tools":   BasePath + "/tools",
-			"call":    BasePath + "/tools/{name}",
-			"openapi": BasePath + "/openapi.json",
+			"tools":   base + "/tools",
+			"call":    base + "/tools/{name}",
+			"openapi": base + "/openapi.json",
 		},
 	})
 }
@@ -209,6 +226,13 @@ func (h *handler) call(w http.ResponseWriter, r *http.Request, name string) {
 		}
 	}
 
+	if len(args) > 0 {
+		if msg := h.checkNumbers(r.Context(), name, args); msg != "" {
+			writeError(w, http.StatusBadRequest, "bad_request", msg)
+			return
+		}
+	}
+
 	res, err := h.inv.Call(r.Context(), name, args)
 	if err != nil {
 		if errors.Is(err, mcp.ErrUnknownTool) {
@@ -216,8 +240,14 @@ func (h *handler) call(w http.ResponseWriter, r *http.Request, name string) {
 			return
 		}
 		// Anything else is the transport between this handler and the tool
-		// failing. The detail is logged by the server; a client gets a stable
-		// message rather than an internal error string.
+		// failing. The detail is logged here; a client gets a stable message
+		// rather than an internal error string.
+		if r.Context().Err() != nil {
+			// The client went away; nothing failed that it could be told.
+			h.log().Debug("rest api: tool call ended with its request", "tool", name, "error", err)
+		} else {
+			h.log().Error("rest api: tool call failed", "tool", name, "error", err)
+		}
 		writeError(w, http.StatusInternalServerError, "internal", "the tool could not be called")
 		return
 	}
@@ -235,10 +265,11 @@ func (h *handler) call(w http.ResponseWriter, r *http.Request, name string) {
 		return
 	}
 	writeJSON(w, http.StatusOK, CallResponse{
-		Tool:    name,
-		Text:    res.Text,
-		Result:  res.Structured,
-		IsError: res.IsError,
+		Tool:          name,
+		Text:          res.Text,
+		Result:        res.Structured,
+		IsError:       res.IsError,
+		SchemaVersion: SchemaVersion,
 	})
 }
 
@@ -251,7 +282,136 @@ func (h *handler) openAPI(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "could not list tools")
 		return
 	}
-	writeJSON(w, http.StatusOK, OpenAPI(tools, h.info))
+	doc := OpenAPI(tools, h.info)
+	if p := prefixOf(r); p != "" {
+		// The paths are /api/v1/…; mounted under a prefix they are relative
+		// to it.
+		doc["servers"] = []map[string]any{{"url": p}}
+	}
+	writeJSON(w, http.StatusOK, doc)
+}
+
+func (h *handler) log() *slog.Logger {
+	if h.info.Log != nil {
+		return h.info.Log
+	}
+	return slog.Default()
+}
+
+// checkNumbers finds a number in args that no tool argument can take: one
+// beyond a float64 anywhere, or a whole number beyond int64 where the tool's
+// schema asks for an integer. The tool would otherwise fail decoding it, with
+// a 500 or with the decoder's own error text. It returns the message for the
+// client, or "" when the numbers are fine; a fractional number or a wrong
+// type is left to the tool, which names it.
+func (h *handler) checkNumbers(ctx context.Context, name string, args json.RawMessage) string {
+	dec := json.NewDecoder(bytes.NewReader(args))
+	dec.UseNumber()
+	var obj map[string]any
+	if dec.Decode(&obj) != nil {
+		return ""
+	}
+	keys := make([]string, 0, len(obj))
+	for k := range obj {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if bad := hugeNumber(obj[key]); bad != "" {
+			return fmt.Sprintf("argument %q holds the number %s, which is out of range", key, bad)
+		}
+	}
+	var wide []string // whole numbers beyond int64, by argument
+	for _, key := range keys {
+		n, ok := obj[key].(json.Number)
+		if !ok {
+			continue
+		}
+		if _, err := strconv.ParseInt(n.String(), 10, 64); err == nil {
+			continue
+		}
+		if f, err := n.Float64(); err == nil && f == math.Trunc(f) {
+			wide = append(wide, key)
+		}
+	}
+	if len(wide) == 0 {
+		return ""
+	}
+	tools, err := h.inv.Tools(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, t := range tools {
+		if t.Name != name {
+			continue
+		}
+		var schema struct {
+			Properties map[string]struct {
+				Type any `json:"type"`
+			} `json:"properties"`
+		}
+		if json.Unmarshal(t.InputSchema, &schema) != nil {
+			return ""
+		}
+		for _, key := range wide {
+			if p, ok := schema.Properties[key]; ok && typeIs(p.Type, "integer") {
+				return fmt.Sprintf("argument %q is %s, which is out of range for an integer", key, obj[key])
+			}
+		}
+	}
+	return ""
+}
+
+// hugeNumber returns the first number in v, at any depth, that does not fit a
+// float64.
+func hugeNumber(v any) string {
+	switch x := v.(type) {
+	case json.Number:
+		if _, err := strconv.ParseFloat(x.String(), 64); err != nil {
+			return x.String()
+		}
+	case map[string]any:
+		for _, e := range x {
+			if bad := hugeNumber(e); bad != "" {
+				return bad
+			}
+		}
+	case []any:
+		for _, e := range x {
+			if bad := hugeNumber(e); bad != "" {
+				return bad
+			}
+		}
+	}
+	return ""
+}
+
+func typeIs(t any, want string) bool {
+	switch x := t.(type) {
+	case string:
+		return x == want
+	case []any:
+		for _, e := range x {
+			if e == want {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+type prefixKey struct{}
+
+// WithPrefix returns r marked as served under prefix (for example
+// "/p/<id>", already escaped): the API's links and its OpenAPI document then
+// name prefix + BasePath. The hub serves each project's API this way.
+func WithPrefix(r *http.Request, prefix string) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), prefixKey{}, strings.TrimSuffix(prefix, "/")))
+}
+
+func prefixOf(r *http.Request) string {
+	p, _ := r.Context().Value(prefixKey{}).(string)
+	return p
 }
 
 func unknownToolMessage(name, profile string) string {

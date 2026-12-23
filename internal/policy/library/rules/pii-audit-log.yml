@@ -1,0 +1,11 @@
+name: pii-audit-log
+summary: PII handlers must audit-log. They reach the store only through the audited service layer, never directly.
+params:
+  pii: "internal/pii/**"
+  store: "internal/store/**"
+forbid_edge:
+  - name: PII handlers must audit-log
+    from: "{{pii}}"
+    to: "{{store}}"
+    kinds: [CALLS, IMPORTS]
+    min_confidence: high

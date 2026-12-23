@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -26,8 +27,8 @@ import (
 
 // policyExitViolations is the exit status when an error-severity violation
 // exists. It matches `ci check --fail-on-violations`, so a pipeline can treat
-// the two commands alike: 2 is "the policy said no", 1 is "the tool failed".
-const policyExitViolations = 2
+// the two commands alike: 1 is "the policy said no", 3 is "the tool failed".
+const policyExitViolations = exitCodeVerdict
 
 // policyContractRows is how many contract findings the comparison may return.
 // Large because a policy must see every finding it fails on; a cap that cut
@@ -55,7 +56,7 @@ func newPolicyCheckCmd(g *Global) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "check",
-		Short: "Evaluate every configured policy rule; exit 2 when an error-severity rule is violated",
+		Short: "Evaluate every configured policy rule; exit 1 when an error-severity rule is violated",
 		Long: `Evaluates the rules in the policy: block of .graphlume.yml against the change
 between --base and --head and the committed index, and prints each violation
 with its evidence (file:line where the index has one, and the confidence).
@@ -89,6 +90,11 @@ SARIF rule (graphlume.policy.max-blast-radius, .no-new-cycles, .architecture,
 file, because code scanning drops results that have no location.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			// The global --json asks for JSON like every other command does;
+			// an explicit --format (sarif for code scanning) still decides.
+			if g.JSON && !cmd.Flags().Changed("format") {
+				format = "json"
+			}
 			ctx := cmd.Context()
 			cfg := g.Config()
 			if cfg.Policy.Empty() {
@@ -115,6 +121,11 @@ file, because code scanning drops results that have no location.`,
 				return err
 			}
 			defer s.close()
+			if why, err := indexBehindHead(ctx, s, repo.ResolveRevision, head); err != nil {
+				return fmt.Errorf("policy check: %w", err)
+			} else if why != "" {
+				return refuseStaleGate("policy check", why)
+			}
 
 			res, err := evaluatePolicy(ctx, g, s, repo, base, head, nil)
 			if err != nil {
@@ -126,15 +137,16 @@ file, because code scanning drops results that have no location.`,
 	cmd.Flags().StringVar(&base, "base", "", "base git revision (default: origin/main, main, or master)")
 	cmd.Flags().StringVar(&head, "head", "HEAD", "head git revision")
 	cmd.Flags().StringVar(&format, "format", "text", "output format: 'text', 'json' or 'sarif'")
-	cmd.Flags().StringVar(&outPath, "out", "", "write the report to this file instead of stdout")
+	cmd.Flags().StringVarP(&outPath, "out", "o", "", "write the report to this file instead of stdout")
 	return cmd
 }
 
 func newPolicyExplainCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "explain",
-		Short: "List the policy rule types, what each means, and an example policy: block",
-		Args:  cobra.NoArgs,
+		Use:         "explain",
+		Annotations: map[string]string{textOnlyOutput: "true"},
+		Short:       "List the policy rule types, what each means, and an example policy: block",
+		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			w := cmd.OutOrStdout()
 			var example strings.Builder
@@ -189,6 +201,7 @@ func evaluatePolicy(ctx context.Context, g *Global, s *session, repo *acquiregit
 		Reg:        s.reg,
 		RunID:      s.runID,
 		LocalIndex: g.DBPath(),
+		Log:        g.Log(),
 		Diff: func(ctx context.Context, floor model.Confidence) (impact.DiffReport, error) {
 			if pre != nil && pre.diff != nil && pre.diffFloor == floor {
 				return *pre.diff, nil
@@ -206,7 +219,7 @@ func evaluatePolicy(ctx context.Context, g *Global, s *session, repo *acquiregit
 			return architecture.Check(ctx, s.reg, s.runID, cfg.Architecture, model.ConfidenceLow)
 		},
 		Contracts: func(ctx context.Context, estate string) (*multirepo.ContractReport, error) {
-			return policyContracts(ctx, estate)
+			return policyContracts(ctx, cfg, estate)
 		},
 	}
 	return policycheck.Evaluate(ctx, env)
@@ -214,13 +227,13 @@ func evaluatePolicy(ctx context.Context, g *Global, s *session, repo *acquiregit
 
 // policyContracts opens the estate's members read-only and compares them.
 // It uses the same member handling as `system contracts`, so an unreadable
-// member is data in the report rather than an error here.
-func policyContracts(ctx context.Context, estate string) (*multirepo.ContractReport, error) {
-	entries, err := multirepo.LoadEstate(estate)
-	if err != nil {
-		return nil, err
-	}
-	entries, err = normalizeMembers(entries)
+// member is data in the report rather than an error here. The estate is
+// named by the repository's .graphlume.yml, so its members must stay inside
+// the repository unless the user's own config names the same estate file
+// (loadRepoEstateMembers): a cloned repository cannot point policy check at
+// other repositories' indexes on this machine.
+func policyContracts(ctx context.Context, cfg config.Config, estate string) (*multirepo.ContractReport, error) {
+	entries, err := loadRepoEstateMembers(cfg, estate, "policy.contracts.estate")
 	if err != nil {
 		return nil, err
 	}
@@ -283,8 +296,9 @@ func writePolicyResult(cmd *cobra.Command, res policycheck.Result, format, outPa
 	case "sarif":
 		out, err = policySARIF(res)
 	case "json":
-		out, err = json.MarshalIndent(newPolicyReport(res), "", "  ")
-		out = append(out, '\n')
+		var b bytes.Buffer
+		err = emitJSON(&b, newPolicyReport(res))
+		out = b.Bytes()
 	case "text", "":
 		var b strings.Builder
 		renderPolicyText(&b, res)
@@ -306,7 +320,7 @@ func writePolicyResult(cmd *cobra.Command, res policycheck.Result, format, outPa
 	}
 
 	if res.Failed() {
-		return &ExitCodeError{Code: policyExitViolations, Silent: true,
+		return &ExitCodeError{Code: policyExitViolations, Legacy: 2, Silent: true,
 			Err: fmt.Errorf("policy check: %d error-severity violation(s)", res.Count(policy.SeverityError))}
 	}
 	return nil
@@ -348,7 +362,7 @@ func renderPolicyText(w io.Writer, res policycheck.Result) {
 		fmt.Fprintln(w)
 	}
 	for _, n := range res.Notes {
-		fmt.Fprintf(w, "note: %s\n", n)
+		noteLine(w, "note: ", n)
 	}
 	if len(res.Notes) > 0 {
 		fmt.Fprintln(w)

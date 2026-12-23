@@ -248,9 +248,33 @@ func (r *Resolver) importFiles(gf *guidedFiles, spec LanguageSpec, fr registry.F
 	}
 	var out []int
 	if spec.Calls.Imports == ImportsNameModules {
-		m := r.scriptModule(fr.Path, e.raw)
+		// moduleOf, not scriptModule: a Python, Lua, Dart or Zig import is not an
+		// ECMAScript specifier, and read as one names no file at all.
+		m := r.moduleOf(spec, fr.Path, e.raw)
 		if m.contains == nil {
 			return nil
+		}
+		if spec.Name == "python" || spec.Name == "lua" {
+			// A dotted name: the module is a file whose stem is the last
+			// segment, or the package-init file of a directory of that name.
+			last := e.segments[len(e.segments)-1]
+			for _, i := range gf.byStem[last] {
+				if m.contains(registry.SymbolIndexEntry{FilePath: gf.recs[i].Path}) {
+					out = append(out, i)
+				}
+			}
+			if spec.PackageInitStem != "" {
+				for _, d := range gf.dirsByLast[last] {
+					for _, i := range gf.byDir[d] {
+						p := gf.recs[i].Path
+						if fileBaseName(p) == spec.PackageInitStem && m.contains(registry.SymbolIndexEntry{FilePath: p}) {
+							out = append(out, i)
+						}
+					}
+				}
+			}
+			sort.Ints(out)
+			return out
 		}
 		if strings.HasPrefix(e.raw, ".") {
 			// A relative specifier names one file exactly: look the spellings of
@@ -381,7 +405,8 @@ func (g *fileGuide) overlay(
 	return out, nil
 }
 
-// mergeByID is the union of two candidate lists, by id, in id order.
+// mergeByID is the union of two candidate lists, by id, in candidate order
+// (registry.CandidateBefore), the order the lists come in.
 func mergeByID(a, b []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
 	if len(b) == 0 {
 		return a
@@ -396,23 +421,22 @@ func mergeByID(a, b []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
 			}
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	sort.Slice(out, func(i, j int) bool { return registry.CandidateBefore(out[i], out[j]) })
 	return out
 }
 
 // claimsRepositoryUniqueness reports whether a binding's reason asserts that
-// the definition is the only one of its name in the repository. A guided
-// candidate set cannot support that claim, so such a binding is refused.
+// the definition is the only one of its name in the repository, or the only
+// one beneath an imported package. A guided candidate set cannot support
+// either claim: it holds the caller's directory and the files each import
+// names, not every file beneath a package. Such a binding is refused.
+//
+// The package case bound `z.array()` (z a package namespace whose two entry
+// points each define array, so the first look was ambiguous) to a getter
+// `array` in a neighbouring test file, the one definition the guided set held.
 func claimsRepositoryUniqueness(reason string) bool {
-	for _, p := range []string{
-		"unique name in repository",
-		ruleOnlyMember, ruleOnlyType, ruleOnlyFree, ruleExtension,
-	} {
-		if strings.HasPrefix(reason, p) {
-			return true
-		}
-	}
-	return false
+	r := ClassifyReason(reason)
+	return r.ClaimsRepositoryUniqueness() || r.ClaimsPackageUniqueness()
 }
 
 // pickNamedImport binds a reference to the definition an import NAMES, among
@@ -437,7 +461,7 @@ func (r *Resolver) pickNamedImport(
 	switch imports.spec.Calls.Imports {
 	case ImportsNameModules:
 		for _, i := range imports.members[ref.Name] {
-			m := r.scriptModule(fr.Path, imports.imports[i].raw)
+			m := r.moduleOf(imports.spec, fr.Path, imports.imports[i].raw)
 			if m.contains == nil {
 				continue
 			}

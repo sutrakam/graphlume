@@ -27,16 +27,18 @@ import (
 var minConfidenceSurface = map[string]bool{
 	// Confidence-bearing: every item is a definition or a relationship with a
 	// tier attached, so a floor selects a real subset.
-	"symbol":     true,
-	"definition": true,
-	"references": true,
-	"callers":    true,
-	"rename":     true,
-	"context":    true,
-	"tests":      true,
-	"impact":     true,
-	"plan":       true,
-	"explore":    true,
+	"symbol":          true,
+	"definition":      true,
+	"references":      true,
+	"callers":         true,
+	"rename":          true,
+	"context":         true,
+	"tests":           true,
+	"impact":          true,
+	"changes":         true,
+	"implementations": true,
+	"plan":            true,
+	"explore":         true,
 
 	// Not confidence-bearing:
 	//   overview / coverage — counts and rates about
@@ -49,15 +51,23 @@ var minConfidenceSurface = map[string]bool{
 	//     already reported as the run-time-assembled statement count, which is
 	//     a different axis from binding confidence.
 	//   config — a declaration site and a reader count; no tier.
-	"overview":   false,
-	"coverage":   false,
-	"search":     false,
-	"endpoints":  false,
-	"tables":     false,
-	"config":     false,
-	"outline":    false,
-	"diff":       false,
-	"blindspots": false,
+	"overview":      false,
+	"coverage":      false,
+	"search":        false,
+	"endpoints":     false,
+	"tables":        false,
+	"config":        false,
+	"outline":       false,
+	"diff":          false,
+	"compress_diff": false,
+	"blindspots":    false,
+	"prompt":        false,
+	"handoff":       false,
+	"taint":         false,
+	"skeleton":      false,
+	"precheck":      false,
+	"scope":         false,
+	"stacktrace":    false,
 }
 
 // minimalArgsFor is the smallest valid argument set for each tool, so a call
@@ -68,24 +78,34 @@ var minimalArgsFor = map[string]map[string]any{
 	"symbol":   {"name": "Login"},
 	// Two definitions share the name Login in this fixture, and no tool
 	// answers for one of several: the path selects auth's.
-	"definition": {"name": "Login"},
-	"references": {"name": "Login", "path": "auth/Login.java"},
-	"callers":    {"name": "Login", "path": "auth/Login.java"},
-	"rename":     {"name": "Login", "new_name": "SignIn", "path": "auth/Login.java"},
-	"endpoints":  {},
-	"tables":     {},
-	"config":     {"key": "DATABASE_URL"},
-	"coverage":   {},
-	"outline":    {"path": "pkg/model/symbol.go"},
-	"diff":       {"diff": "--- a/foo.go\n+++ b/foo.go\n@@ -1,3 +1,3 @@\n-old\n+new\n"},
-	"context":    {"task": "change the login flow"},
+	"definition":    {"name": "Login"},
+	"references":    {"name": "Login", "path": "auth/Login.java"},
+	"callers":       {"name": "Login", "path": "auth/Login.java"},
+	"rename":        {"name": "Login", "new_name": "SignIn", "path": "auth/Login.java"},
+	"endpoints":     {},
+	"tables":        {},
+	"config":        {"key": "DATABASE_URL"},
+	"coverage":      {},
+	"outline":       {"path": "pkg/model/symbol.go"},
+	"diff":          {"diff": "--- a/foo.go\n+++ b/foo.go\n@@ -1,3 +1,3 @@\n-old\n+new\n"},
+	"compress_diff": {"diff": "--- a/foo.go\n+++ b/foo.go\n@@ -1,3 +1,3 @@\n-old\n+new\n"},
+	"context":       {"task": "change the login flow"},
 	// Fully qualified: two definitions share the bare name in this
 	// fixture, and the capability tools refuse to guess between them.
-	"impact":     {"symbol": "auth.Login"},
-	"tests":      {"symbol": "auth.Login"},
-	"plan":       {"symbol": "auth.Login"},
-	"explore":    {"name": "Login", "path": "auth/Login.java"},
-	"blindspots": {},
+	"impact":          {"symbol": "auth.Login"},
+	"tests":           {"symbol": "auth.Login"},
+	"plan":            {"symbol": "auth.Login"},
+	"explore":         {"name": "Login", "path": "auth/Login.java"},
+	"blindspots":      {},
+	"changes":         {"base": "HEAD"},
+	"implementations": {"name": "Login", "path": "auth/Login.java"},
+	"prompt":          {"task": "fix auth"},
+	"handoff":         {},
+	"taint":           {},
+	"skeleton":        {"path": "pkg/model/symbol.go"},
+	"precheck":        {"file_path": "foo.go", "proposed_content": "package foo"},
+	"scope":           {"task": "fix auth"},
+	"stacktrace":      {"trace": "goroutine 1 [running]:\nauth.Login()\n\t/app/auth/Login.go:1 +0x1\n"},
 }
 
 func argsFor(t *testing.T, name string, extra map[string]any) map[string]any {
@@ -161,7 +181,8 @@ func advertisedMinConfidence(t *testing.T, sess *sdk.ClientSession) map[string]b
 // parseMinConfidence's, so the message content — not just error-or-not — is
 // what this asserts.
 func TestMinConfidenceIsAdvertisedExactlyWhereItIsAccepted(t *testing.T) {
-	sess := newGraphTestServer(t, seedMixedConfidence)
+	parallelTest(t)
+	sess := newGraphTestServerAt(t, t.TempDir(), seedMixedConfidence)
 	advertised := advertisedMinConfidence(t, sess)
 
 	var names []string
@@ -224,6 +245,7 @@ func TestMinConfidenceIsAdvertisedExactlyWhereItIsAccepted(t *testing.T) {
 // way to notice. The error must also NAME the tiers: "invalid value" leaves the
 // caller guessing at the vocabulary.
 func TestInvalidMinConfidenceIsRejectedNamingTheTiers(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedMixedConfidence)
 	for name, takesIt := range minConfidenceSurface {
 		if !takesIt {
@@ -259,6 +281,7 @@ func TestInvalidMinConfidenceIsRejectedNamingTheTiers(t *testing.T) {
 // avoid widening blast radii, and context defaults to medium to
 // suppress ungrounded low-tier guesses.
 func TestOmittingMinConfidenceChangesNothing(t *testing.T) {
+	parallelTest(t)
 	equivalent := map[string]string{
 		"symbol":     "low",
 		"definition": "low",
@@ -288,6 +311,7 @@ func TestOmittingMinConfidenceChangesNothing(t *testing.T) {
 // A filter that silently shrinks the answer is the failure this whole feature
 // exists to avoid: a short list read as "nothing else exists".
 func TestMinConfidenceFiltersWeakResults(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedMixedConfidence)
 	for _, tool := range []string{"symbol", "definition", "references", "callers"} {
 		t.Run(tool, func(t *testing.T) {
@@ -312,6 +336,7 @@ func TestMinConfidenceFiltersWeakResults(t *testing.T) {
 // fire on minConf != low alone, so a floor that admits everything it was
 // handed would still claim an omission that never happened.
 func TestFloorNoteOnlyClaimsRealOmissions(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedMixedConfidence)
 
 	t.Run("symbol: the only match already clears the floor", func(t *testing.T) {
@@ -442,6 +467,7 @@ func seedMixedConfidence(ctx context.Context, reg *registry.Registry, runID int6
 }
 
 func TestWeakConfidenceWarningAdvisoryNote(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedMixedConfidence)
 
 	t.Run("callers warns when low confidence callers are included", func(t *testing.T) {
@@ -479,13 +505,14 @@ func TestWeakConfidenceWarningAdvisoryNote(t *testing.T) {
 }
 
 func TestMinConfidenceParameterDescriptions(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedMixedConfidence)
 	res, err := sess.ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatalf("list tools: %v", err)
 	}
 
-	wantDesc := "Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives."
+	wantDesc := "Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius."
 
 	for _, tool := range res.Tools {
 		if !minConfidenceSurface[tool.Name] {
@@ -507,9 +534,10 @@ func TestMinConfidenceParameterDescriptions(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s should have min_confidence property", tool.Name)
 		}
-		// impact is the one tool whose floor defaults to medium, and it
-		// says so in its own words: see TestImpactFloorIsDocumentedAsItBehaves.
-		if tool.Name == "impact" {
+		// impact, context and plan default to medium, and each says so in its
+		// own schema description (checked by their dedicated tests).
+		// changes defaults to medium and says so too.
+		if tool.Name == "impact" || tool.Name == "context" || tool.Name == "plan" || tool.Name == "changes" {
 			continue
 		}
 		if prop.Description != wantDesc {
@@ -527,6 +555,7 @@ func TestMinConfidenceParameterDescriptions(t *testing.T) {
 // agent that read the schema believed it was seeing name-only relationships
 // and was not.
 func TestImpactFloorIsDocumentedAsItBehaves(t *testing.T) {
+	parallelTest(t)
 	want := "Default " + string(impact.DefaultMinConfidence)
 
 	sess := newGraphTestServer(t, seedMixedConfidence)
@@ -572,5 +601,59 @@ func TestImpactFloorIsDocumentedAsItBehaves(t *testing.T) {
 	if !strings.Contains(row, want) {
 		t.Errorf("docs/reference/mcp-tools.md documents impact min_confidence as %q, want it to say %q",
 			row, want)
+	}
+}
+
+func TestContextMinConfidenceDescriptionMatchesDefault(t *testing.T) {
+	parallelTest(t)
+	got, err := parseContextMinConfidence("")
+	if err != nil {
+		t.Fatalf("parseContextMinConfidence: %v", err)
+	}
+	if got != model.ConfidenceMedium {
+		t.Fatalf("parseContextMinConfidence(\"\") = %q, want %q", got, model.ConfidenceMedium)
+	}
+
+	sess := newGraphTestServer(t, seedMixedConfidence)
+	res, err := sess.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("list tools: %v", err)
+	}
+	var schemaText string
+	for _, tool := range res.Tools {
+		if tool.Name != "context" {
+			continue
+		}
+		b, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		schemaText = string(b)
+	}
+	if !strings.Contains(schemaText, "medium (default)") {
+		t.Errorf("context's schema does not say \"medium (default)\":\n%s", schemaText)
+	}
+}
+
+func TestPlanMinConfidenceDescriptionMatchesDefault(t *testing.T) {
+	parallelTest(t)
+	sess := newGraphTestServer(t, seedMixedConfidence)
+	res, err := sess.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("list tools: %v", err)
+	}
+	var schemaText string
+	for _, tool := range res.Tools {
+		if tool.Name != "plan" {
+			continue
+		}
+		b, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		schemaText = string(b)
+	}
+	if !strings.Contains(schemaText, "medium (default)") {
+		t.Errorf("plan's schema does not say \"medium (default)\":\n%s", schemaText)
 	}
 }

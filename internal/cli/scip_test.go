@@ -14,6 +14,7 @@ import (
 // worse, opening the database and mutating it before noticing — is how a
 // five-second correction becomes an afternoon.
 func TestSCIPImportRejectsBadInputBeforeTouchingTheIndex(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if _, err := run(t, root, "init"); err != nil {
 		t.Fatal(err)
@@ -46,6 +47,7 @@ func TestSCIPImportRejectsBadInputBeforeTouchingTheIndex(t *testing.T) {
 // TestSCIPImportRequiresACommittedIndex: importing before indexing must name
 // the missing step rather than reporting an empty graph.
 func TestSCIPImportRequiresACommittedIndex(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if _, err := run(t, root, "init"); err != nil {
 		t.Fatal(err)
@@ -68,6 +70,7 @@ func TestSCIPImportRequiresACommittedIndex(t *testing.T) {
 // but is never added to the root is invisible, which is a mistake that compiles
 // and passes every unit test in the package.
 func TestSCIPImportIsRegistered(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	out, err := run(t, root, "scip", "--help")
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sutrakam/graphlume/internal/analyze/deps"
 )
@@ -334,8 +335,8 @@ func osv(id, ecosystem, name, rangeType, events, extra string) string {
 	if extra != "" {
 		extra = ", " + extra
 	}
-	return `{"id": "` + id + `", "affected": [{"package": {"ecosystem": "` + ecosystem + `", "name": "` + name +
-		`"}, "ranges": [{"type": "` + rangeType + `", "events": [` + events + `]}]` + extra + `}]}`
+	return `{"id": "` + id + `", "modified": "` + time.Now().UTC().Format(time.RFC3339) + `", "affected": [{"package": {"ecosystem": "` +
+		ecosystem + `", "name": "` + name + `"}, "ranges": [{"type": "` + rangeType + `", "events": [` + events + `]}]` + extra + `}]}`
 }
 
 // analyzeFixture runs the whole report over the fixture with the given

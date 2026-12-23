@@ -66,6 +66,7 @@ public class MarketingReport {
 // ---------------------------------------------------------------- compile
 
 func TestCompileEmitsNoConstraintWithoutEvidence(t *testing.T) {
+	parallelTest(t)
 	root := finalFixture(t)
 
 	out, err := run(t, root, "compile", "Add idempotency to payment callback processing", "--json")
@@ -99,6 +100,7 @@ func TestCompileEmitsNoConstraintWithoutEvidence(t *testing.T) {
 }
 
 func TestCompileDerivesConstraintsFromTheIndex(t *testing.T) {
+	parallelTest(t)
 	root := finalFixture(t)
 	out, err := run(t, root, "compile", "Add idempotency to payment callback processing")
 	if err != nil {
@@ -119,6 +121,7 @@ func TestCompileDerivesConstraintsFromTheIndex(t *testing.T) {
 }
 
 func TestCompileIsDeterministic(t *testing.T) {
+	parallelTest(t)
 	root := finalFixture(t)
 	var first string
 	for i := 0; i < 5; i++ {
@@ -138,6 +141,7 @@ func TestCompileIsDeterministic(t *testing.T) {
 }
 
 func TestCompileRejectsAnEmptyIntent(t *testing.T) {
+	parallelTest(t)
 	root := finalFixture(t)
 	if _, err := run(t, root, "compile", "   "); err == nil {
 		t.Fatal("an empty intent was accepted")
@@ -147,6 +151,7 @@ func TestCompileRejectsAnEmptyIntent(t *testing.T) {
 // ---------------------------------------------------------------- bench
 
 func TestBenchDetectsEveryFailureMode(t *testing.T) {
+	parallelTest(t)
 	root := finalFixture(t)
 	cases := filepath.Join(t.TempDir(), "cases.yml")
 	if err := os.WriteFile(cases, []byte(`
@@ -180,9 +185,14 @@ func TestBenchDetectsEveryFailureMode(t *testing.T) {
 	if !strings.Contains(out, "forbidden") {
 		t.Errorf("a forbidden item retrieved at full recall was not surfaced:\n%s", out)
 	}
+	// A case that fails only on its budget says so: nothing is missing.
+	if !strings.Contains(out, "over budget:") || !strings.Contains(out, "max_tokens 5") {
+		t.Errorf("an over-budget failure gave no reason:\n%s", out)
+	}
 }
 
 func TestBenchFailOnRegressionGatesCI(t *testing.T) {
+	parallelTest(t)
 	root := finalFixture(t)
 	cases := filepath.Join(t.TempDir(), "cases.yml")
 	if err := os.WriteFile(cases, []byte("- id: c\n  task: t\n  expect: [NopeNotHere]\n"), 0o600); err != nil {
@@ -197,6 +207,7 @@ func TestBenchFailOnRegressionGatesCI(t *testing.T) {
 }
 
 func TestBenchRejectsAVacuousCase(t *testing.T) {
+	parallelTest(t)
 	root := finalFixture(t)
 	cases := filepath.Join(t.TempDir(), "cases.yml")
 	// A case with nothing to expect passes vacuously and makes a suite look
@@ -231,6 +242,7 @@ func otelExport(t *testing.T) string {
 }
 
 func TestTraceCorrelatesWithTheGraph(t *testing.T) {
+	parallelTest(t)
 	root := finalFixture(t)
 
 	out, err := run(t, root, "trace", otelExport(t))
@@ -253,6 +265,7 @@ func TestTraceCorrelatesWithTheGraph(t *testing.T) {
 // statements, URLs with tokens and request bodies; only the correlation keys
 // may survive parsing.
 func TestTraceNeverLeaksASpanAttribute(t *testing.T) {
+	parallelTest(t)
 	root := finalFixture(t)
 	export := otelExport(t)
 
@@ -268,6 +281,7 @@ func TestTraceNeverLeaksASpanAttribute(t *testing.T) {
 }
 
 func TestTraceRejectsBadInput(t *testing.T) {
+	parallelTest(t)
 	root := finalFixture(t)
 	dir := t.TempDir()
 

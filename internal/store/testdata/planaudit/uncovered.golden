@@ -1,0 +1,7 @@
+internal/registry/answers.go:679 idx_edges_evidence
+internal/registry/answers.go:679 idx_refs_name_binding
+internal/registry/references.go:1726 idx_edges_evidence
+internal/registry/reresolve.go:648 idx_edges_evidence
+internal/registry/reresolve.go:652 idx_edges_evidence_path
+internal/registry/runstats_files.go:255 idx_symbols_file
+internal/registry/runstats_files.go:272 idx_refs_file_line

@@ -11,7 +11,7 @@ body:
     attributes:
       label: GraphLume Version
       description: Run `graphlume version` and paste the output.
-      placeholder: graphlume v1.0.0 (darwin/arm64)
+      placeholder: graphlume v1.1.0 (darwin/arm64)
     validations:
       required: true
   - type: dropdown

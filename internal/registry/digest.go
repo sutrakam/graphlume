@@ -178,12 +178,22 @@ func digestSymbols(ctx context.Context, q queryer, runID int64, h hash.Hash) err
 }
 
 func digestEdges(ctx context.Context, q queryer, runID int64, h hash.Hash) error {
+	// An index from before migration 0031 has the text columns in edges
+	// itself and no edges_v; the digest of either is the same.
+	table := "edges_v"
+	var views int
+	if err := q.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE type = 'view' AND name = 'edges_v'`).Scan(&views); err != nil {
+		return fmt.Errorf("registry: digest edges: %w", err)
+	}
+	if views == 0 {
+		table = "edges"
+	}
 	rows, err := q.QueryContext(ctx, `
 		SELECT sf.path, ss.fqn, ss.start_line, ss.start_col,
 		       df.path, ds.fqn, ds.start_line, ds.start_col,
 		       e.kind, e.confidence, e.evidence_file, e.evidence_line, e.evidence_col,
 		       e.source, COALESCE(e.detail,'')
-		  FROM edges e
+		  FROM `+table+` e
 		  JOIN symbols ss ON ss.id = e.src_id
 		  JOIN files   sf ON sf.id = ss.file_id
 		  JOIN symbols ds ON ds.id = e.dst_id

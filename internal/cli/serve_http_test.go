@@ -29,6 +29,13 @@ const testToken = "0123456789abcdef0123456789abcdef"
 // through the HTTP handler.
 func httpTestServer(t *testing.T, allowedHosts ...string) (*httptest.Server, []string) {
 	t.Helper()
+	return httpTestServerWith(t, httpServeOptions{AllowedHosts: allowedHosts})
+}
+
+// httpTestServerWith is httpTestServer with the transport options given; the
+// token is always testToken.
+func httpTestServerWith(t *testing.T, opts httpServeOptions) (*httptest.Server, []string) {
+	t.Helper()
 	ctx := context.Background()
 	db, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "index.db")})
 	if err != nil {
@@ -46,8 +53,8 @@ func httpTestServer(t *testing.T, allowedHosts ...string) (*httptest.Server, []s
 	if err != nil {
 		t.Fatalf("build mcp server: %v", err)
 	}
-	h := newHTTPMCPHandler(srv.SDK(), httpServeOptions{Token: testToken, AllowedHosts: allowedHosts},
-		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	opts.Token = testToken
+	h := newHTTPMCPHandler(srv.SDK(), opts, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ts := httptest.NewServer(h)
 	t.Cleanup(ts.Close)
 	return ts, srv.Tools()
@@ -91,6 +98,7 @@ func listedTools(t *testing.T, cs *sdk.ClientSession) []string {
 }
 
 func TestHTTPServesTheSameToolsAsStdio(t *testing.T) {
+	parallelTest(t)
 	ts, want := httpTestServer(t)
 	cs, err := connect(t, ts.URL+mcpPath, map[string]string{"Authorization": "Bearer " + testToken})
 	if err != nil {
@@ -115,6 +123,7 @@ func TestHTTPServesTheSameToolsAsStdio(t *testing.T) {
 }
 
 func TestHTTPAcceptsTheTokenAsAPathSegment(t *testing.T) {
+	parallelTest(t)
 	ts, _ := httpTestServer(t)
 	cs, err := connect(t, ts.URL+mcpPath+"/"+testToken, nil)
 	if err != nil {
@@ -150,6 +159,7 @@ func post(t *testing.T, url string, headers map[string]string) int {
 }
 
 func TestHTTPRejectsMissingOrWrongTokens(t *testing.T) {
+	parallelTest(t)
 	ts, _ := httpTestServer(t)
 	cases := []struct {
 		name    string
@@ -175,6 +185,7 @@ func TestHTTPRejectsMissingOrWrongTokens(t *testing.T) {
 }
 
 func TestHTTPChecksHostAndOrigin(t *testing.T) {
+	parallelTest(t)
 	ts, _ := httpTestServer(t, "graphlume.example.dev")
 	auth := "Bearer " + testToken
 	cases := []struct {
@@ -200,6 +211,7 @@ func TestHTTPChecksHostAndOrigin(t *testing.T) {
 }
 
 func TestCheckListenAddrKeepsTheServerLocalByDefault(t *testing.T) {
+	parallelTest(t)
 	for _, addr := range []string{"127.0.0.1:7788", "localhost:7788", "[::1]:7788"} {
 		if err := checkListenAddr(addr, false); err != nil {
 			t.Errorf("%s: %v", addr, err)
@@ -243,6 +255,7 @@ func TestResolveTokenUsesTheEnvironmentOrGeneratesOne(t *testing.T) {
 }
 
 func TestServeHTTPStopsWithItsContext(t *testing.T) {
+	parallelTest(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	var out strings.Builder
 	done := make(chan error, 1)
@@ -269,6 +282,7 @@ func TestServeHTTPStopsWithItsContext(t *testing.T) {
 }
 
 func TestServeHTTPRefusesARemoteAddressWithoutTheFlag(t *testing.T) {
+	parallelTest(t)
 	err := serveHTTP(context.Background(), sdk.NewServer(&sdk.Implementation{Name: "t", Version: "1"}, nil), nil,
 		httpServeOptions{Addr: "0.0.0.0:0", Token: testToken}, slog.New(slog.NewTextHandler(io.Discard, nil)), io.Discard, "")
 	if err == nil || !strings.Contains(err.Error(), "--allow-remote") {
@@ -277,7 +291,8 @@ func TestServeHTTPRefusesARemoteAddressWithoutTheFlag(t *testing.T) {
 }
 
 func TestServeRejectsHTTPOnlyFlagsWithoutHTTP(t *testing.T) {
-	for _, args := range [][]string{{"serve", "--allow-remote"}, {"serve", "--allowed-host", "x.example"}} {
+	parallelTest(t)
+	for _, args := range [][]string{{"serve", "--allow-remote"}, {"serve", "--allowed-host", "x.example"}, {"serve", "--reuse-token"}, {"serve", "--allow-path-token-remote"}} {
 		root := isolate(t)
 		_, err := run(t, root, args...)
 		if err == nil || !strings.Contains(err.Error(), "--http") {
@@ -286,7 +301,24 @@ func TestServeRejectsHTTPOnlyFlagsWithoutHTTP(t *testing.T) {
 	}
 }
 
+func TestResolveTokenOrReuse(t *testing.T) {
+	t.Setenv(mcpTokenEnv, "")
+	tokenPath := filepath.Join(t.TempDir(), "mcp-token")
+	tok1, gen1, reused1, err := resolveTokenOrReuse(tokenPath, true)
+	if err != nil || !gen1 || reused1 || len(tok1) < minTokenLen {
+		t.Fatalf("first call: tok=%q gen=%v reused=%v err=%v", tok1, gen1, reused1, err)
+	}
+	if err := writeTokenFile(tokenPath, tok1); err != nil {
+		t.Fatal(err)
+	}
+	tok2, gen2, reused2, err := resolveTokenOrReuse(tokenPath, true)
+	if err != nil || gen2 || !reused2 || tok2 != tok1 {
+		t.Fatalf("second call: tok=%q (want %q) gen=%v reused=%v err=%v", tok2, tok1, gen2, reused2, err)
+	}
+}
+
 func TestWriteTokenFileIsPrivate(t *testing.T) {
+	parallelTest(t)
 	path := filepath.Join(t.TempDir(), "mcp-token")
 	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
 		t.Fatal(err)
@@ -302,5 +334,49 @@ func TestWriteTokenFileIsPrivate(t *testing.T) {
 		if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
 			t.Errorf("token file mode %v, want 0600", fi.Mode().Perm())
 		}
+	}
+}
+
+func TestReusedTokenFileMustBePrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("mode bits; the Windows rule is TestCheckSecretSDDL")
+	}
+	t.Setenv(mcpTokenEnv, "")
+	tokenPath := filepath.Join(t.TempDir(), "mcp.token")
+	if err := os.WriteFile(tokenPath, []byte(strings.Repeat("a", minTokenLen)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(tokenPath, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, err := resolveTokenOrReuse(tokenPath, true)
+	if err == nil || !strings.Contains(err.Error(), tokenPath) {
+		t.Fatalf("a world-readable token file was reused: err = %v", err)
+	}
+}
+
+func TestWriteTokenFileReplacesALinkInsteadOfFollowingIt(t *testing.T) {
+	parallelTest(t)
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	dir := t.TempDir()
+	victim := filepath.Join(dir, "victim")
+	if err := os.WriteFile(victim, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tokenPath := filepath.Join(dir, "mcp.token")
+	if err := os.Symlink(victim, tokenPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeTokenFile(tokenPath, strings.Repeat("b", minTokenLen)); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(victim); string(b) != "keep" {
+		t.Fatalf("the token was written through the link into %s: %q", victim, b)
+	}
+	fi, err := os.Lstat(tokenPath)
+	if err != nil || fi.Mode()&os.ModeSymlink != 0 || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("token file is %v (%v), want a regular 0600 file", fi.Mode(), err)
 	}
 }

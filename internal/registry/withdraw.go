@@ -26,7 +26,7 @@ type HeuristicCall struct {
 func (r *Registry) HeuristicCalls(ctx context.Context, runID int64, language string) ([]HeuristicCall, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT e.id, e.dst_id, df.path, d.name, e.evidence_file, e.evidence_line
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN files ef ON ef.index_run_id = e.index_run_id AND ef.path = e.evidence_file
 		  JOIN symbols d ON d.id = e.dst_id
 		  JOIN files df ON df.id = d.file_id
@@ -50,6 +50,23 @@ func (r *Registry) HeuristicCalls(ctx context.Context, runID int64, language str
 	return out, rows.Err()
 }
 
+// Reasons stored in edge_withdrawals.reason.
+const (
+	withdrawnCompilerProvedFalse  = "compiler-proved-false"
+	withdrawnCompilerContradicted = "compiler-contradicted"
+)
+
+// recordWithdrawal copies the resolver's claim of the edges about to be
+// deleted into edge_withdrawals. The caller appends the WHERE predicate over
+// edges e. It is read back by accuracy and precision (accuracy.go).
+const recordWithdrawal = `
+INSERT OR IGNORE INTO edge_withdrawals(index_run_id, evidence_file, evidence_line, src_id, dst_id, kind,
+                                       confidence, source, reason, withdrawn_unix)
+SELECT e.index_run_id, e.evidence_file, e.evidence_line, e.src_id, e.dst_id, e.kind,
+       ` + resolverConfidence + `, ` + resolverSource + `, ?, ?
+  FROM edges_v e
+ WHERE `
+
 // DeleteEdges removes edges by id in one transaction and returns how many
 // went. It is for edges a compiler has PROVEN false; it is not a general
 // purpose delete.
@@ -57,14 +74,31 @@ func (r *Registry) DeleteEdges(ctx context.Context, ids []int64) (int, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("registry: delete edges: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	// Prepared once: modernc compiles a statement again on every ExecContext,
+	// and a compiler import's drop list runs to tens of thousands of edges.
+	// Still one edge at a time, in the order given, so which claim
+	// edge_withdrawals keeps (INSERT OR IGNORE) is what it always was.
+	record, err := tx.PrepareContext(ctx, recordWithdrawal+`e.id = ?`)
+	if err != nil {
+		return 0, fmt.Errorf("registry: delete edges: prepare: %w", err)
+	}
+	defer func() { _ = record.Close() }()
+	del, err := tx.PrepareContext(ctx, `DELETE FROM edges WHERE id = ?`)
+	if err != nil {
+		return 0, fmt.Errorf("registry: delete edges: prepare: %w", err)
+	}
+	defer func() { _ = del.Close() }()
 	n := 0
 	for _, id := range ids {
-		res, err := tx.ExecContext(ctx, `DELETE FROM edges WHERE id = ?`, id)
+		if _, err := record.ExecContext(ctx, withdrawnCompilerProvedFalse, r.now(), id); err != nil {
+			return n, fmt.Errorf("registry: record withdrawn edge %d: %w", id, err)
+		}
+		res, err := del.ExecContext(ctx, id)
 		if err != nil {
 			return n, fmt.Errorf("registry: delete edge %d: %w", id, err)
 		}
@@ -79,17 +113,41 @@ func (r *Registry) DeleteEdges(ctx context.Context, ids []int64) (int, error) {
 }
 
 // GoTypesCoverage reports how much of a run's Go code the built-in type check
-// stands behind: the Go files indexed, the files that carry at least one edge
-// written under detail, and the edge count.
+// stands behind: the Go files indexed, the files that carry at least one exact
+// edge written under detail, and the exact edge count. An edge lowered because
+// its proof predates an edit (StaleDetail) is not counted: ProofPending is.
 func (r *Registry) GoTypesCoverage(ctx context.Context, runID int64, detail string) (goFiles, checkedFiles, edges int64, err error) {
 	if err = r.db.QueryRowContext(ctx,
 		`SELECT count(*) FROM files WHERE index_run_id = ? AND language = 'go'`, runID).Scan(&goFiles); err != nil {
 		return 0, 0, 0, fmt.Errorf("registry: count go files: %w", err)
 	}
 	if err = r.db.QueryRowContext(ctx, `
-		SELECT count(DISTINCT evidence_file), count(*) FROM edges
-		 WHERE index_run_id = ? AND source = 'compiler' AND detail = ?`, runID, detail).Scan(&checkedFiles, &edges); err != nil {
+		SELECT count(DISTINCT evidence_file), count(*) FROM edges_v
+		 WHERE index_run_id = ? AND source = 'compiler' AND confidence = 'exact' AND `+detailIs("detail"), append([]any{runID}, detailArgs(detail)...)...).Scan(&checkedFiles, &edges); err != nil {
 		return 0, 0, 0, fmt.Errorf("registry: count type-checked edges: %w", err)
 	}
 	return goFiles, checkedFiles, edges, nil
+}
+
+// GoFilesWithOnlyGradedCode counts a run's Go files that are the evidence of at
+// least one code edge (a call, reference, instantiation, implementation or
+// extension) and of no edge written under detail: the files whose code the
+// type check left unproven. A file with no code edge has nothing to prove, and
+// SQL or messaging edges are not the Go compiler's to prove.
+func (r *Registry) GoFilesWithOnlyGradedCode(ctx context.Context, runID int64, detail string) (int64, error) {
+	// One pass over the run's Go evidence, grouped by file, rather than two
+	// correlated lookups per file: status runs this on every call.
+	var n int64
+	if err := r.db.QueryRowContext(ctx, `
+		SELECT count(*) FROM (
+		  SELECT e.evidence_file FROM edges_v e
+		   WHERE e.index_run_id = ?
+		     AND e.evidence_file IN (SELECT path FROM files WHERE index_run_id = ? AND language = 'go')
+		   GROUP BY e.evidence_file
+		  HAVING sum(e.kind IN ('CALLS','REFERENCES','INSTANTIATES','IMPLEMENTS','EXTENDS')) > 0
+		     AND sum(e.source = 'compiler' AND `+detailIs("e.detail")+`) = 0)`,
+		append([]any{runID, runID}, detailArgs(detail)...)...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("registry: count go files with only graded code: %w", err)
+	}
+	return n, nil
 }

@@ -3,11 +3,13 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	afs "github.com/sutrakam/graphlume/internal/acquire/fs"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
@@ -142,7 +144,7 @@ func (b *indexBuilder) seed(ctx context.Context, reg *registry.Registry, runID i
 	fileIDs := map[string]int64{}
 	symIDs := map[string]int64{}
 	for _, f := range b.files {
-		mf := model.File{Path: f.path, Language: f.lang, ContentHash: "h-" + f.path, ParseStatus: "ok"}
+		mf := model.File{Path: f.path, Language: f.lang, ContentHash: afs.HashBytes([]byte(f.text)), ParseStatus: "ok"}
 		id, err := w.AddFile(ctx, &mf)
 		if err != nil {
 			panic(err)
@@ -253,12 +255,20 @@ func rowCount(text string) int {
 			inRows = true
 		case strings.HasPrefix(line, "=== "):
 			inRows = false
-		case inRows && strings.HasPrefix(line, "- "):
+		case inRows && strings.HasPrefix(strings.TrimLeft(line, " "), "- "):
+			// A callers or references row under a file line is indented, and
+			// one row can stand for several sites: "path:15,60".
 			n++
+			if m := siteLinesRE.FindString(line); m != "" {
+				n += strings.Count(m, ",")
+			}
 		}
 	}
 	return n
 }
+
+// siteLinesRE matches the line list of a row that stands for several sites.
+var siteLinesRE = regexp.MustCompile(`:\d+(,\d+)+(  |$)`)
 
 // wellBound adds enough bound references in lang that its binding rate clears
 // the coverage floor, so a test about something else is not also a test of the

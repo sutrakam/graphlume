@@ -28,6 +28,16 @@ import (
 // is not a SCIP index at all.
 var ErrNoMetadata = errors.New("scip: index has no metadata before its first document")
 
+// SelfExportTool is the ToolInfo name GraphLume's own `export --format scip`
+// writes (export.SCIPToolName; a test keeps the two equal).
+const SelfExportTool = "graphlume-export"
+
+// ErrSelfExport refuses an index GraphLume exported itself. Its occurrences
+// are the index's own heuristic edges, and a lossy copy of them: importing
+// them as compiler facts would store guesses as exact edges.
+var ErrSelfExport = errors.New("scip: this index was written by graphlume export, not by a compiler; " +
+	"its references are GraphLume's own heuristic edges and cannot be imported as compiler-proven")
+
 // DefaultMaxBytes caps how much of an index will be read. It exists because a
 // .scip file arrives with the repository and is therefore untrusted input; a
 // bogus length prefix should end the ingest rather than stream forever.
@@ -61,6 +71,12 @@ type Options struct {
 	// StrategyExplicit.
 	PathPrefix string
 
+	// Skip, when set, leaves out a document whose repo-relative path it
+	// returns true for, counting it in Stats.DocumentsSkipped. Background
+	// enrichment skips files that changed after the indexer read them: their
+	// positions describe text that is no longer there.
+	Skip func(repoPath string) bool
+
 	// MaxBytes caps the index size. Zero means DefaultMaxBytes; negative means
 	// no cap.
 	MaxBytes int64
@@ -84,6 +100,13 @@ type Options struct {
 	// and the packages its definitions belong to. Off by default: an import
 	// that only writes edges has no use for them and they cost memory.
 	KeepSites bool
+
+	// Text, when set, returns the text GraphLume indexed for a repo-relative
+	// path, and false when it holds none. It is asked only for a document whose
+	// PositionEncoding counts UTF-16 or UTF-32 units, so that its columns can
+	// become the byte columns model.Position.Col promises; lines that are all
+	// ASCII are left as the indexer wrote them. Nothing is read from disk.
+	Text func(repoPath string) (string, bool)
 }
 
 // Stats is the report of one ingest.
@@ -101,11 +124,21 @@ type Stats struct {
 	// toModelRange — so a consumer that needs byte columns can tell when a
 	// conversion is owed.
 	PositionEncoding string
+	// ColumnsConverted counts UTF-16 or UTF-32 documents whose columns were
+	// turned into bytes from the text Options.Text returned (those with a
+	// non-ASCII line). ColumnsUnconverted counts those whose text was not
+	// available, or whose text could not map every position (an occurrence
+	// past its end, or a carriage return used as a line break): some or all
+	// of their columns stay in the indexer's units.
+	ColumnsConverted   int64
+	ColumnsUnconverted int64
 
 	BytesRead int64
 
-	Documents          int64
-	DocumentsMatched   int64
+	Documents        int64
+	DocumentsMatched int64
+	// DocumentsSkipped counts documents Options.Skip left out.
+	DocumentsSkipped   int64
 	DocumentsUnmatched int64
 	// UnmatchedPaths is a bounded sample of document paths that matched no
 	// indexed file, in encounter order.
@@ -124,7 +157,11 @@ type Stats struct {
 	// no source range. Such an occurrence cannot be evidence, and evidence is
 	// the point, so it is dropped — but counted, because a large number here
 	// means the index is malformed rather than that the code has no references.
-	Rangeless        int64
+	Rangeless int64
+	// InvalidRanges counts occurrences dropped because their range has a
+	// negative line or column or ends before it starts. Such a range cannot
+	// point at source text.
+	InvalidRanges    int64
 	Definitions      int64
 	References       int64
 	ImportReferences int64
@@ -325,6 +362,9 @@ func (run *ingestRun) visitMetadata(_ context.Context, m *scippb.Metadata) error
 		// would name "unknown indexer", which is worse than refusing.
 		return ErrNoMetadata
 	}
+	if m.GetToolInfo().GetName() == SelfExportTool {
+		return ErrSelfExport
+	}
 	run.sawMetadata = true
 	run.st.Tool = Tool{Name: m.GetToolInfo().GetName(), Version: m.GetToolInfo().GetVersion()}
 	run.st.ProjectRoot = m.GetProjectRoot()
@@ -336,6 +376,40 @@ func (run *ingestRun) visitMetadata(_ context.Context, m *scippb.Metadata) error
 func (run *ingestRun) visitExternalSymbol(_ context.Context, _ *scippb.SymbolInformation) error {
 	run.st.ExternalSymbols++
 	return nil
+}
+
+// columnsFor is document d's column map, or nil when its columns are already
+// bytes, its text is all ASCII, or its text is not available.
+func (run *ingestRun) columnsFor(d *scippb.Document, repoPath string) *columnMap {
+	enc := d.GetPositionEncoding()
+	if enc != scippb.PositionEncoding_UTF16CodeUnitOffsetFromLineStart &&
+		enc != scippb.PositionEncoding_UTF32CodeUnitOffsetFromLineStart {
+		return nil
+	}
+	var text string
+	ok := false
+	if run.opts.Text != nil {
+		text, ok = run.opts.Text(repoPath)
+	}
+	if !ok {
+		run.st.ColumnsUnconverted++
+		return nil
+	}
+	return newColumnMap(enc, text)
+}
+
+// countColumns records how document d's conversion went, once convert has
+// mapped every position through cols: a map that met a position it could not
+// map counts as unconverted, since some of the document's columns are still
+// in the indexer's units.
+func (run *ingestRun) countColumns(cols *columnMap) {
+	switch {
+	case cols == nil:
+	case cols.unsure:
+		run.st.ColumnsUnconverted++
+	default:
+		run.st.ColumnsConverted++
+	}
 }
 
 func (run *ingestRun) visitDocument(ctx context.Context, d *scippb.Document) error {
@@ -356,13 +430,19 @@ func (run *ingestRun) visitDocument(ctx context.Context, d *scippb.Document) err
 		}
 		return nil
 	}
+	if run.opts.Skip != nil && run.opts.Skip(repoPath) {
+		run.st.DocumentsSkipped++
+		return nil
+	}
 	run.st.DocumentsMatched++
 	run.st.PathStrategies[strategy]++
 	if run.st.PositionEncoding == "" {
 		run.st.PositionEncoding = d.GetPositionEncoding().String()
 	}
 
-	facts := run.convert(d, repoPath)
+	cols := run.columnsFor(d, repoPath)
+	facts := run.convert(d, repoPath, cols)
+	run.countColumns(cols)
 
 	run.emitting = true
 	err := run.emit(ctx, facts)
@@ -444,11 +524,42 @@ type definition struct {
 
 // convert turns one document into FileFacts. Everything it allocates is scoped
 // to this call, which is what bounds ingest memory by document.
-func (run *ingestRun) convert(d *scippb.Document, repoPath string) *FileFacts {
+func (run *ingestRun) convert(d *scippb.Document, repoPath string, cols *columnMap) *FileFacts {
 	facts := &FileFacts{
 		Path:     repoPath,
 		Language: d.GetLanguage(),
 		Tool:     run.st.Tool,
+	}
+
+	// Sized before the passes below rather than grown by them: grown by
+	// append, these three slices were most of the bytes a 144-project
+	// TypeScript import allocated. The counts are bounds (an occurrence with
+	// no range is counted and then skipped), and a document with no reference
+	// gets no Relations or Sites slice, as before.
+	nDefs, nRefs, nImpls := 0, 0, 0
+	for _, occ := range d.GetOccurrences() {
+		if occ.GetSymbol() == "" {
+			continue
+		}
+		if isDefinition(occ.GetSymbolRoles()) {
+			nDefs++
+		} else {
+			nRefs++
+		}
+	}
+	for _, si := range d.GetSymbols() {
+		for _, rel := range si.GetRelationships() {
+			if rel.GetIsImplementation() && rel.GetSymbol() != "" {
+				nImpls++
+			}
+		}
+	}
+	facts.Symbols = make([]model.Symbol, 0, 1+nDefs)
+	if nRefs+nImpls > 0 {
+		facts.Relations = make([]Relation, 0, nRefs+nImpls)
+	}
+	if run.opts.KeepSites && nRefs > 0 {
+		facts.Sites = make([]Site, 0, nRefs)
 	}
 
 	// Placeholder -1 is the file-scope anchor. Every document gets one because
@@ -473,6 +584,7 @@ func (run *ingestRun) convert(d *scippb.Document, repoPath string) *FileFacts {
 	defs := make(map[string]*definition, len(d.GetSymbols()))
 	seen := make(map[definitionKey]struct{}, len(d.GetSymbols()))
 	next := int64(-2)
+	all := make([]*definition, 0, nDefs)
 
 	// Pass 1: definitions. They must all exist before references are attributed,
 	// because a reference may precede the definition it sits inside only in
@@ -492,7 +604,7 @@ func (run *ingestRun) convert(d *scippb.Document, repoPath string) *FileFacts {
 		if roles&int32(scippb.SymbolRole_WriteAccess) != 0 {
 			run.st.WriteAccesses++
 		}
-		if roles&int32(scippb.SymbolRole_Definition) == 0 {
+		if !isDefinition(roles) {
 			continue
 		}
 		rng, hasRange := occ.SourceRange()
@@ -500,6 +612,11 @@ func (run *ingestRun) convert(d *scippb.Document, repoPath string) *FileFacts {
 			run.st.Rangeless++
 			continue
 		}
+		if !validRange(rng) {
+			run.st.InvalidRanges++
+			continue
+		}
+		rng = cols.rng(rng)
 		run.st.Definitions++
 
 		fqn := qualifyFQN(repoPath, sym)
@@ -514,10 +631,15 @@ func (run *ingestRun) convert(d *scippb.Document, repoPath string) *FileFacts {
 		seen[key] = struct{}{}
 
 		def := &definition{fqn: fqn, placeholder: next, name: rng}
-		if enc, ok := occ.EnclosingSourceRange(); ok {
-			def.enclosing, def.hasBody = enc, true
+		if enc, ok := occ.EnclosingSourceRange(); ok && validRange(enc) {
+			def.enclosing, def.hasBody = cols.rng(enc), true
 		}
+		// A symbol defined more than once in one file (a redefined Python
+		// function, say) keeps its last definition in defs, but every body
+		// stays a scope, so a reference inside an earlier body is still
+		// attributed to it.
 		defs[sym] = def
+		all = append(all, def)
 		next--
 		if run.opts.KeepSites {
 			if info := run.symbolInfo(sym); info.pkg != "" && !info.unnamed && !hasString(facts.Packages, info.pkg) {
@@ -529,12 +651,12 @@ func (run *ingestRun) convert(d *scippb.Document, repoPath string) *FileFacts {
 		run.st.Symbols++
 	}
 
-	scopes := buildScopes(defs)
+	scopes := buildScopes(all)
 
 	// Pass 2: references.
 	for _, occ := range d.GetOccurrences() {
 		sym := occ.GetSymbol()
-		if sym == "" || occ.GetSymbolRoles()&int32(scippb.SymbolRole_Definition) != 0 {
+		if sym == "" || isDefinition(occ.GetSymbolRoles()) {
 			continue
 		}
 		rng, ok := occ.SourceRange()
@@ -542,6 +664,11 @@ func (run *ingestRun) convert(d *scippb.Document, repoPath string) *FileFacts {
 			run.st.Rangeless++
 			continue
 		}
+		if !validRange(rng) {
+			run.st.InvalidRanges++
+			continue
+		}
+		rng = cols.rng(rng)
 		run.st.References++
 		kind := edgeKind(occ.GetSymbolRoles())
 		if kind == model.EdgeImports {
@@ -615,6 +742,25 @@ func (run *ingestRun) convert(d *scippb.Document, repoPath string) *FileFacts {
 	return facts
 }
 
+// isDefinition reports whether roles make an occurrence a definition. The
+// Definition bit alone is not enough: an occurrence that also carries
+// ForwardDefinition is a declaration of a symbol defined elsewhere, and is
+// read as a reference (see Ingest).
+func isDefinition(roles int32) bool {
+	return roles&int32(scippb.SymbolRole_Definition) != 0 &&
+		roles&int32(scippb.SymbolRole_ForwardDefinition) == 0
+}
+
+// validRange reports whether r can point at source text: no negative line or
+// column, and an end that does not come before its start. SourceRange does
+// not check this.
+func validRange(r scippb.Range) bool {
+	if r.Start.Line < 0 || r.Start.Character < 0 || r.End.Line < 0 || r.End.Character < 0 {
+		return false
+	}
+	return r.End.Line > r.Start.Line || (r.End.Line == r.Start.Line && r.End.Character >= r.Start.Character)
+}
+
 type definitionKey struct {
 	fqn  string
 	line int32
@@ -652,20 +798,27 @@ type scopeIndex []scope
 // Containment here is not an inference: the enclosing range is what the indexer
 // recorded as the definition's extent. Lexical scopes nest, so scanning
 // backwards from the last scope starting at or before the position and taking
-// the first that contains it yields the innermost enclosing definition.
-func buildScopes(defs map[string]*definition) scopeIndex {
+// the first that contains it yields the innermost enclosing definition —
+// provided that, of scopes starting at the same position, the inner one sorts
+// last, which is why equal starts are ordered by end descending.
+func buildScopes(defs []*definition) scopeIndex {
 	idx := make(scopeIndex, 0, len(defs))
 	for _, d := range defs {
 		if d.hasBody {
 			idx = append(idx, scope{rng: d.enclosing, fqn: d.fqn})
 		}
 	}
-	// Ties broken by FQN so the result does not depend on Go's map iteration
-	// order; two definitions sharing a start position is pathological, but a
-	// non-deterministic index would be worse than a wrong one.
+	// Equal starts (an export's or a decorator's extent beginning where the
+	// definition inside it does) put the wider scope first, so enclosing meets
+	// the innermost first and an outer definition never shadows an inner one.
+	// Only identical ranges fall to the FQN, so the result does not depend on
+	// Go's map iteration order.
 	sort.Slice(idx, func(a, b int) bool {
 		if c := idx[a].rng.Start.Compare(idx[b].rng.Start); c != 0 {
 			return c < 0
+		}
+		if c := idx[a].rng.End.Compare(idx[b].rng.End); c != 0 {
+			return c > 0
 		}
 		return idx[a].fqn < idx[b].fqn
 	})
@@ -719,13 +872,10 @@ func displayName(sym string, si *scippb.SymbolInformation) string {
 
 // toModelRange converts SCIP's 0-indexed lines to model's 1-indexed ones.
 //
-// Columns are passed through unchanged, and that is a known fidelity gap:
-// SCIP characters are counted in the document's PositionEncoding (UTF-16 units
-// for JVM and TypeScript indexers, UTF-8 bytes for Go and Rust ones), while
-// model.Position.Col is documented as a byte column. Converting would require
-// reading every source file, which would undo the streaming property this
-// package exists for. The encoding is reported in Stats so a consumer that
-// needs byte columns knows when a conversion is owed.
+// Columns are passed through as given. convert has already turned a UTF-16
+// or UTF-32 document's columns into bytes where its text was available (see
+// Options.Text and columnMap); where it was not, they stay in the indexer's
+// units and the document is counted in Stats.ColumnsUnconverted.
 func toModelRange(r scippb.Range) model.Range {
 	return model.Range{
 		Start: model.Position{Line: int(r.Start.Line) + 1, Col: int(r.Start.Character)},

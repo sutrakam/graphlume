@@ -33,3 +33,8 @@ func ActiveBackend() Backend { return PureGoBackend() }
 // CGOBackend returns the official C tree-sitter runtime, or an error when it
 // was not compiled in.
 func CGOBackend() (Backend, error) { return nil, ErrCGOBackendNotBuilt }
+
+// fallbackBackend is the runtime a file the pure-Go runtime failed on or ran
+// out of budget for is handed to. The default build has none. A variable so
+// tests can inject one.
+var fallbackBackend = func() Backend { return nil }

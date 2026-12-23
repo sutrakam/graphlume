@@ -95,6 +95,10 @@ type Proof struct {
 	installed map[string]struct{}
 	// installedDocs are the documents that name a symbol of an installed copy.
 	installedDocs map[string]struct{}
+	// keep are the files whose earlier proof Apply leaves as it is: those of
+	// the projects whose index was not imported again because the run already
+	// holds exactly what importing it would write. None is also covered.
+	keep []string
 }
 
 // siteCol is one occurrence's position.
@@ -300,32 +304,88 @@ type ProofStats struct {
 	InstalledCopy int
 }
 
-// Apply writes the proof: the covered files and the ruled-out references. It
-// first clears what an earlier resolve recorded, so the run describes the
-// indexes imported now and no others.
-func (p *Proof) Apply(ctx context.Context, reg *registry.Registry, runID int64) (ProofStats, int, error) {
-	var st ProofStats
-	if err := reg.ClearCompilerProof(ctx, runID); err != nil {
-		return st, 0, err
+// ApplyScoped writes the coverage of the files named, and nothing else: no
+// ruled-out marks, no installed-copy marks, no withdrawals. Those verdicts
+// depend on every index of the pass (Proof.own grows with each import, and a
+// reference ruled out after the first index can be owned after the second), so
+// only Apply writes them, once, at the end. Coverage of a file is final once
+// its project is imported: the file was read. Returns the number of files
+// recorded.
+func (p *Proof) ApplyScoped(ctx context.Context, reg *registry.Registry, runID int64, paths []string) (int, error) {
+	if len(paths) == 0 {
+		return 0, nil
+	}
+	if err := reg.ClearCompilerProofIn(ctx, runID, paths); err != nil {
+		return 0, err
 	}
 	byTool := map[string][]string{}
-	for path, tool := range p.covered {
-		byTool[tool] = append(byTool[tool], path)
+	for _, path := range paths {
+		if tool, ok := p.covered[path]; ok {
+			byTool[tool] = append(byTool[tool], path)
+		}
 	}
 	tools := make([]string, 0, len(byTool))
 	for t := range byTool {
 		tools = append(tools, t)
 	}
 	sort.Strings(tools)
+	total := 0
 	for _, t := range tools {
 		n, err := reg.RecordCompilerCoverage(ctx, runID, t, byTool[t])
 		if err != nil {
-			return st, 0, err
+			return total, err
 		}
-		st.Files += n
+		total += n
 	}
-	if st.Files == 0 {
-		return st, 0, nil
+	return total, nil
+}
+
+// Covered returns a copy of the covered files: repository path to the tool
+// that read it.
+func (p *Proof) Covered() map[string]string {
+	out := make(map[string]string, len(p.covered))
+	for k, v := range p.covered {
+		out[k] = v
+	}
+	return out
+}
+
+// Uncover forgets that paths were read: files changed after their index was
+// imported, whose coverage the final Apply must not record.
+func (p *Proof) Uncover(paths []string) {
+	for _, path := range paths {
+		delete(p.covered, path)
+	}
+}
+
+// Keep marks paths as files whose earlier proof Apply leaves as it is.
+func (p *Proof) Keep(paths []string) {
+	p.keep = append(p.keep, paths...)
+}
+
+// Apply writes the proof: the covered files and the ruled-out references. It
+// first clears what an earlier resolve recorded, so the run describes the
+// indexes imported now and no others, except for the files Keep named.
+func (p *Proof) Apply(ctx context.Context, reg *registry.Registry, runID int64) (ProofStats, int, error) {
+	var st ProofStats
+	byTool := map[string][]string{}
+	paths := make([]string, 0, len(p.covered))
+	for path, tool := range p.covered {
+		byTool[tool] = append(byTool[tool], path)
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	// Everything below until the apply reads the index and computes verdicts
+	// with no write lock held; the one write transaction is ApplyStagedProof.
+	langs, err := reg.LanguagesOfPaths(ctx, runID, paths)
+	if err != nil {
+		return st, 0, err
+	}
+	if len(paths) == 0 {
+		// Nothing covered: the earlier proof is still cleared.
+		res, err := reg.ApplyStagedProofKeeping(ctx, runID, 0, byTool, p.keep)
+		st.Files = res.Files
+		return st, 0, err
 	}
 
 	var (
@@ -410,7 +470,7 @@ func (p *Proof) Apply(ctx context.Context, reg *registry.Registry, runID int64) 
 		}
 		markable, unbound, local, refs, have = markable[:0], unbound[:0], local[:0], 0, false
 	}
-	err := reg.CoveredReferences(ctx, runID, func(r registry.RefSite) error {
+	err = reg.ReferencesInPaths(ctx, runID, paths, func(r registry.RefSite) error {
 		k := siteAt{path: r.Path, line: r.Line, name: r.Name}
 		if have && k != cur {
 			flush()
@@ -442,37 +502,40 @@ func (p *Proof) Apply(ctx context.Context, reg *registry.Registry, runID int64) 
 	if guardErr != nil {
 		return st, 0, guardErr
 	}
-	n, wasBound, err := reg.MarkRuledOut(ctx, marks)
-	st.RuledOut, st.Unbound = n, wasBound
+	drop, err := p.withdrawals(ctx, reg, runID, ruled, langs)
 	if err != nil {
 		return st, 0, err
 	}
-	if st.InstalledCopy, err = reg.MarkInstalledCopy(ctx, installed); err != nil {
+	batch, err := reg.StageProof(ctx, registry.ProofBatch{RuledOut: marks, Installed: installed, Withdraw: drop})
+	if err != nil {
 		return st, 0, err
 	}
-	withdrawn, err := p.withdraw(ctx, reg, runID, ruled)
-	return st, withdrawn, err
+	res, err := reg.ApplyStagedProofKeeping(ctx, runID, batch, byTool, p.keep)
+	if err != nil {
+		_ = reg.DiscardStagedProof(context.WithoutCancel(ctx), batch)
+		return st, 0, err
+	}
+	st.Files, st.RuledOut, st.Unbound, st.InstalledCopy = res.Files, res.RuledOut, res.Unbound, res.InstalledCopy
+	return st, res.Withdrawn, nil
 }
 
-// withdraw deletes the heuristic call edges the compilers proved false: an edge
-// whose call site is in a covered file, whose target is declared in a covered
-// file, and where the compiler resolved every call of that name on that line
-// outside the repository. Same rule, same conditions as the Go type check's
-// withdrawal (see Importer.withdrawContradicted), made with the same test that
-// rules a reference out.
-func (p *Proof) withdraw(ctx context.Context, reg *registry.Registry, runID int64, ruled map[siteAt]struct{}) (int, error) {
+// withdrawals lists the heuristic call edges the compilers proved false: an
+// edge whose call site is in a covered file, whose target is declared in a
+// covered file, and where the compiler resolved every call of that name on that
+// line outside the repository. Same rule, same conditions as the Go type
+// check's withdrawal (see Importer.withdrawContradicted), made with the same
+// test that rules a reference out. langs are the languages of the covered
+// files. Nothing is deleted here; Apply stages the ids and applies them with
+// the rest of the proof.
+func (p *Proof) withdrawals(ctx context.Context, reg *registry.Registry, runID int64, ruled map[siteAt]struct{}, langs []string) ([]int64, error) {
 	if len(ruled) == 0 {
-		return 0, nil
-	}
-	langs, err := reg.CoveredLanguages(ctx, runID)
-	if err != nil {
-		return 0, err
+		return nil, nil
 	}
 	var drop []int64
 	for _, lang := range langs {
 		calls, err := reg.HeuristicCalls(ctx, runID, lang)
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
 		for _, h := range calls {
 			if _, ok := p.covered[h.File]; !ok {
@@ -486,7 +549,7 @@ func (p *Proof) withdraw(ctx context.Context, reg *registry.Registry, runID int6
 			}
 		}
 	}
-	return reg.DeleteEdges(ctx, drop)
+	return drop, nil
 }
 
 // declaredBareCall reports whether a reference is a call with no receiver

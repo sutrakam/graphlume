@@ -22,6 +22,7 @@ package mcp
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/sutrakam/graphlume/pkg/model"
 )
@@ -84,6 +85,34 @@ type Verdict struct {
 	// NextStep is one concrete thing to do. Always set, including when the
 	// answer is good — "nothing further" is itself useful.
 	NextStep string `json:"next_step"`
+
+	// Edit is what the status means for a change an agent would make on this
+	// answer, in three words it can branch on without reading the prose:
+	// "safe" (every row compiler-proven, coverage good, nothing cut),
+	// "blocked" (the patch breaks the build, or coverage is too low for the
+	// rows to stand), and "review" for everything between. Derived from
+	// Status, never computed apart from it, so the two cannot disagree.
+	Edit EditGate `json:"edit"`
+}
+
+// EditGate is Verdict.Edit.
+type EditGate string
+
+const (
+	EditSafe    EditGate = "safe"
+	EditReview  EditGate = "review"
+	EditBlocked EditGate = "blocked"
+)
+
+// EditGateFor maps a verdict status to the edit gate.
+func EditGateFor(s VerdictStatus) EditGate {
+	switch s {
+	case VerdictProven:
+		return EditSafe
+	case VerdictBreaksBuild, VerdictUnreliable:
+		return EditBlocked
+	}
+	return EditReview
 }
 
 // VerdictFor grades an answer set that has no known coverage problem and was
@@ -93,11 +122,13 @@ type Verdict struct {
 // search hit has no provenance to grade — and are excluded from the histogram
 // rather than counted as unknown, which would make every search look weak.
 func VerdictFor(items []Item) *Verdict {
-	return verdictFor(items, nil, false)
+	return verdictFor(items, nil, false, "")
 }
 
-// verdictFor grades an answer set against its coverage and truncation.
-func verdictFor(items []Item, rel *Reliability, truncated bool) *Verdict {
+// verdictFor grades an answer set against its coverage and truncation, and
+// against pending: the clause naming the answer's files that an incremental
+// update has not applied yet, or "".
+func verdictFor(items []Item, rel *Reliability, truncated bool, pending string) *Verdict {
 	counts := map[string]int{}
 	graded := 0
 	for _, it := range items {
@@ -128,7 +159,7 @@ func verdictFor(items []Item, rel *Reliability, truncated bool) *Verdict {
 	if rel != nil {
 		level = rel.Level
 	}
-	status := OverallSignal(SignalInput{Counts: counts, Reliability: level, Truncated: truncated})
+	status := OverallSignal(SignalInput{Counts: counts, Reliability: level, Truncated: truncated, Pending: pending != ""})
 
 	if status == VerdictEmpty {
 		return &Verdict{
@@ -148,24 +179,38 @@ func verdictFor(items []Item, rel *Reliability, truncated bool) *Verdict {
 		v.NextStep = "Every result was compiler-proven. Safe to act on."
 
 	case VerdictStrong:
-		v.NextStep = "No result fell below high confidence, and nothing the index holds says the list is " +
-			"short. High is inferred, not compiler-proven: read each site before an edit, and verify " +
-			"before deleting anything."
+		// On most answers, so kept to what the reader acts on (209 bytes
+		// before, 139 now): the tier floor, that no gap is known, and what
+		// high does not prove.
+		v.NextStep = "Every row is high confidence or better and no gap is known. High is inferred, " +
+			"not compiler-proven: read each site before an edit; verify before deleting."
 
 	case VerdictIncomplete:
 		// The reason is whichever one applied; both can.
 		if truncated {
 			v.Signals = append(v.Signals, "rows exist that this answer does not carry (see truncated)")
 		}
+		short := truncated || rel != nil && rel.Level == ReliabilityIncomplete
 		if rel != nil && rel.Level == ReliabilityIncomplete && rel.Lead != "" {
 			v.Signals = append(v.Signals, rel.Lead)
 		}
-		v.NextStep = "The rows shown are high confidence or better and can be used as they are. " +
-			"The LIST is known to be incomplete, so conclude nothing from what is absent: "
-		if truncated {
-			v.NextStep += "read on with offset, then "
+		if pending != "" {
+			v.Signals = append(v.Signals, pending)
+			v.NextStep = "Rows in a file an update has not applied yet may describe its earlier text: " +
+				"ask again when the update finishes before acting on them."
+			if short {
+				v.NextStep += " The LIST is also known to be incomplete, so conclude nothing from what is absent: "
+			}
+		} else {
+			v.NextStep = "The rows shown are high confidence or better and can be used as they are. " +
+				"The LIST is known to be incomplete, so conclude nothing from what is absent: "
 		}
-		v.NextStep += "run search for the name."
+		if short {
+			if truncated {
+				v.NextStep += "read on with offset, then "
+			}
+			v.NextStep += "run search for the name."
+		}
 
 	case VerdictUnreliable:
 		if rel != nil && rel.Lead != "" {
@@ -213,10 +258,15 @@ func verdictFor(items []Item, rel *Reliability, truncated bool) *Verdict {
 const staleIndexSignal = "the index does not match HEAD; these tiers describe the indexed " +
 	"revision, not your working tree"
 
+// staleDiskSignal is staleIndexSignal for files on disk that differ from the
+// index (Provenance.ChangedOnDisk), committed or not.
+const staleDiskSignal = "files on disk differ from the index; these tiers describe the indexed " +
+	"version of them, not your working tree"
+
 // softenForStaleIndex rewrites a verdict that was graded against an index the
 // working tree has moved past.
-func softenForStaleIndex(v *Verdict) {
-	v.Signals = append(v.Signals, staleIndexSignal)
+func softenForStaleIndex(v *Verdict, signal string) {
+	v.Signals = append(v.Signals, signal)
 	switch v.Status {
 	case VerdictProven:
 		v.NextStep = "Every result was compiler-proven against the indexed revision. " +
@@ -242,9 +292,11 @@ func softenForStaleIndex(v *Verdict) {
 //  2. AFTER Provenance is attached, so a stale index can soften the verdict it
 //     invalidates.
 //
-// It reads Reliability and Truncated off the response, which is what makes the
-// verdict unable to exceed the coverage it rests on: there is no path to a
-// status that does not go through OverallSignal.
+// It reads Reliability, Truncated and the pending clause off the response,
+// the three things Response.lead opens the first line from. That is what
+// makes the verdict unable to exceed the coverage it rests on, or to disagree
+// with the first line: there is no path to a status that does not go through
+// OverallSignal.
 //
 // A response whose items carry no confidence gets NO verdict. A full-text
 // search hit has no binding to grade, and grading it would manufacture a claim
@@ -264,9 +316,44 @@ func (r *Response) gradeSelf() {
 		return
 	}
 
-	v := verdictFor(r.Items, r.Reliability, r.Truncated)
-	if r.Provenance != nil && !r.Provenance.HeadMatchesBuild {
-		softenForStaleIndex(v)
+	// Rows from a family index.capture left out grade as rows an update has
+	// not applied: the answer may be missing some, as its lead says.
+	incomplete := r.pendingClause
+	if r.captureClause != "" {
+		incomplete = strings.TrimPrefix(incomplete+"; "+r.captureClause, "; ")
+	}
+	// Files changed on disk since indexing grade the same way: the rows of
+	// them the answer holds may be gone.
+	if r.staleClause != "" {
+		incomplete = strings.TrimPrefix(incomplete+"; "+r.staleClause, "; ")
+	}
+	v := verdictFor(r.Items, r.Reliability, r.Truncated, incomplete)
+	// An index whose files match the working tree describes it, whatever
+	// commit it was last stamped at (applyDisk made that current).
+	stale := false
+	if p := r.Provenance; p != nil {
+		switch {
+		case p.Freshness == FreshnessStale:
+			softenForStaleIndex(v, staleDiskSignal)
+			stale = true
+		case !p.HeadMatchesBuild && p.Freshness != FreshnessCurrent:
+			softenForStaleIndex(v, staleIndexSignal)
+			stale = true
+		}
+	}
+	// A trace route through a reference is true hop by hop, but it is not
+	// the call chain "how does A reach B" asks for: a proven reference was
+	// graded "proven, safe to act on" while the call between the same two
+	// symbols was medium (E2E D13). The hops keep their tiers; the route is
+	// graded strong at most and says what to ask for.
+	if r.notCallHops != "" && (v.Status == VerdictProven || v.Status == VerdictStrong) {
+		v.Status = VerdictStrong
+		v.Signals = append(v.Signals, "not every hop is a call ("+r.notCallHops+")")
+		v.NextStep = "Every hop is true at its tier, but a hop that is not a call shows that one symbol names " +
+			"the next, not that it calls it. For a call chain, pass kinds=[\"CALLS\"]."
+		if stale {
+			v.NextStep += " Reindex before acting if the working tree has moved."
+		}
 	}
 	// A patch the type checker rejects is not safe or proven, however sure
 	// each row is: the rows are the errors.
@@ -275,5 +362,6 @@ func (r *Response) gradeSelf() {
 		v.Signals = append(v.Signals, fmt.Sprintf("the patch adds %d compile error(s)", n))
 		v.NextStep = "The patch breaks the build. Fix the compile errors listed before applying it."
 	}
+	v.Edit = EditGateFor(v.Status)
 	r.Verdict = v
 }

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/sutrakam/graphlume/internal/indexer"
 )
 
 // A language with many files and no indexer installed is said, not silent: one
@@ -36,9 +38,15 @@ func TestMissingIndexerIsNamedAfterResolveAndInStatus(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve: %v\n%s", err, text)
 	}
+	// With a pinned rust-analyzer for this machine and no rustup on PATH, the
+	// suggestion is GraphLume's own install; otherwise the tool's.
+	wantCmd, wantPinned := "rustup component add rust-analyzer", false
+	if pin, _ := indexer.PinFor(indexer.LangRust); pin.Channel == indexer.ChannelStandaloneRelease {
+		wantCmd, wantPinned = "graphlume indexers install", true
+	}
 	flat := collapse(text)
 	for _, want := range []string{"Suggested:", "rust: 11 files with definitions", "no rust-analyzer installed",
-		"compiler-proven callers and references", "rustup component add rust-analyzer"} {
+		"compiler-proven callers and references", wantCmd} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("resolve output lacks %q:\n%s", want, text)
 		}
@@ -72,7 +80,7 @@ func TestMissingIndexerIsNamedAfterResolveAndInStatus(t *testing.T) {
 		t.Fatalf("resolve --json: %v\n%s", err, raw)
 	}
 	if len(rep.Suggested) != 1 || rep.Suggested[0].Language != "rust" || rep.Suggested[0].Files != 11 ||
-		rep.Suggested[0].Pinned || rep.Suggested[0].Command != "rustup component add rust-analyzer" {
+		rep.Suggested[0].Pinned != wantPinned || rep.Suggested[0].Command != wantCmd {
 		t.Errorf("suggested_indexers = %+v, want the one Rust entry", rep.Suggested)
 	}
 

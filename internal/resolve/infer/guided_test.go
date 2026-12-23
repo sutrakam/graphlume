@@ -166,3 +166,33 @@ func TestADefinitionPastTheCandidateLimitIsStillFoundThroughTheImport(t *testing
 		t.Fatalf("outcome = %+v, want resolved to the definition in lifecycle.ts (1999)", outs[1])
 	}
 }
+
+// TestAGuidedSetNeverClaimsTheOnlyDefinitionBeneathAPackage: `z.array()` where
+// `import * as z from "pkg/v4"` and the name is over the cap. The package holds
+// two definitions of `array` (two entry points re-export one each), so the first
+// look leaves it ambiguous. The guided look reads only the caller's directory,
+// where a neighbouring test declares a getter `array` at its top level; "the one
+// definition beneath the package" is not something that set can show.
+func TestAGuidedSetNeverClaimsTheOnlyDefinitionBeneathAPackage(t *testing.T) {
+	caller := "packages/pkg/src/v4/classic/tests/object.test.ts"
+	neighbour := "packages/pkg/src/v4/classic/tests/recursive.test.ts"
+	defs := manyDefs("array", "function", 11, "packages/pkg/src/v4/classic/schemas.ts")
+	defs[1] = def(1001, "function", "packages/pkg/src/v4/mini/schemas.ts", "array", 101)
+	defs[2] = def(1002, "method", neighbour, "array", 102)
+	idx := map[string][]registry.SymbolIndexEntry{"array": defs}
+	files := []string{caller, neighbour, "packages/pkg/src/v4/classic/schemas.ts", "packages/pkg/src/v4/mini/schemas.ts"}
+	for _, d := range defs[3:] {
+		files = append(files, d.FilePath)
+	}
+	fr := registry.FileRefs{
+		FileID: 1, Path: caller, Language: "typescript",
+		Imports: []registry.Import{{Path: "pkg/v4", Line: 2}, {Path: "pkg/v4", Alias: "z", Line: 2}},
+		Refs:    []registry.Reference{callRef(1, "array", model.ReceiverName, "z", 9)},
+	}
+	layout := NewLayout(files, nil)
+	layout.SetScriptAliases([]ScriptAlias{{Pattern: "pkg/*", Targets: []string{"packages/pkg/src/*"}}})
+	_, outs, _ := resolveOne(t, New(idx, Options{Layout: layout}), fr)
+	if outs[1].SymbolID == 1002 {
+		t.Errorf("z.array(): outcome %+v, bound to the neighbour's getter", outs[1])
+	}
+}

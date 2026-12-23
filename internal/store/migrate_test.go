@@ -6,7 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
 	"testing"
 	"testing/fstest"
 )
@@ -217,7 +221,7 @@ func TestExactRequiresCompilerSource(t *testing.T) {
 	seedRunFileSymbols(t, db.DB)
 
 	_, err = db.ExecContext(ctx, `
-		INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence, source)
+		INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence, source)
 		VALUES(1, 1, 2, 'CALLS', 'exact', 'inferred')`)
 	if err == nil {
 		t.Fatal("SQL CHECK allowed confidence=exact with source=inferred")
@@ -225,7 +229,7 @@ func TestExactRequiresCompilerSource(t *testing.T) {
 	t.Logf("correctly rejected by CHECK: %v", err)
 
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence, source)
+		INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence, source)
 		VALUES(1, 1, 2, 'CALLS', 'exact', 'compiler')`); err != nil {
 		t.Fatalf("legitimate exact edge rejected: %v", err)
 	}
@@ -241,7 +245,7 @@ func TestForeignKeysCascade(t *testing.T) {
 
 	seedRunFileSymbols(t, db.DB)
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence, source)
+		INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence, source)
 		VALUES(1, 1, 2, 'CALLS', 'high', 'source_code')`); err != nil {
 		t.Fatal(err)
 	}
@@ -434,5 +438,57 @@ func TestMigrateRefusesANewerIndex(t *testing.T) {
 	}
 	if v, _ := SchemaVersion(ctx, db.DB); v != next {
 		t.Fatalf("schema version changed to %d, want %d left as found", v, next)
+	}
+}
+
+// TestSchemaErrorsNameTheirFix pins what an upgrading user is told. A v1.1.0
+// index opened by a newer build used to say "run 'graphlume index'", a full
+// rebuild (14 minutes on a 32k-file repository), when 'graphlume migrate'
+// upgrades it in place in under a second. The hub turns the methods into its
+// 409 answer (internal/uihub), so they are part of a contract.
+func TestSchemaErrorsNameTheirFix(t *testing.T) {
+	old := &ErrSchemaOutdated{Found: 5, Wanted: 7}
+	for _, want := range []string{"v5", "v7", "graphlume migrate"} {
+		if !strings.Contains(old.Error(), want) {
+			t.Errorf("outdated: %q lacks %q", old.Error(), want)
+		}
+	}
+	if old.ErrorCode() != "schema_outdated" || old.Fix() != "graphlume migrate" {
+		t.Errorf("outdated: code %q fix %q", old.ErrorCode(), old.Fix())
+	}
+	if f, w := old.Versions(); f != 5 || w != 7 {
+		t.Errorf("outdated versions = %d, %d", f, w)
+	}
+
+	newer := &ErrSchemaNewer{Found: 8, Latest: 7}
+	if newer.ErrorCode() != "schema_newer" {
+		t.Errorf("newer: code %q", newer.ErrorCode())
+	}
+	if strings.Contains(newer.Fix(), "migrate") {
+		t.Errorf("newer: %q offers migrate, which cannot move an index down", newer.Fix())
+	}
+	if f, w := newer.Versions(); f != 8 || w != 7 {
+		t.Errorf("newer versions = %d, %d", f, w)
+	}
+}
+
+// TestChangelogNamesTheCurrentSchema keeps the 1.1.0 upgrade note true: it
+// says which schema version `graphlume migrate` brings an index to.
+func TestChangelogNamesTheCurrentSchema(t *testing.T) {
+	latest, err := LatestVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile("../../CHANGELOG.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	section, _, _ := strings.Cut(string(b), "\n## [1.0.0]")
+	m := regexp.MustCompile(`The index schema is v(\d+)\.`).FindStringSubmatch(section)
+	if m == nil {
+		t.Fatal(`CHANGELOG.md's 1.1.0 section no longer says "The index schema is v<N>."`)
+	}
+	if got, _ := strconv.Atoi(m[1]); got != latest {
+		t.Errorf("CHANGELOG.md says the index schema is v%d; the code's latest migration is %d", got, latest)
 	}
 }

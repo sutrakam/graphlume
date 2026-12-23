@@ -1,5 +1,5 @@
 # Keeps the build context to what `go build ./cmd/graphlume` reads, plus the
-# licence files the image carries. Nothing here is needed to compile.
+# licence files the image carries. Nothing left out is needed to compile.
 .git
 .github
 .claude
@@ -10,8 +10,16 @@ docs
 fixtures
 tests
 packaging
+# cmd/graphlume imports packaging: skills.go and the directories it embeds
+# (its //go:embed line) are needed to compile, and nothing else under it.
+!packaging/skills.go
+!packaging/claude-plugin
+!packaging/cursor
+!packaging/factory
 script
 scripts
+# The build asks this script for the tags that choose the grammars.
+!scripts/grammar-tags.sh
 **/node_modules
 **/*_test.go
 **/testdata
@@ -23,5 +31,6 @@ install.ps1
 smithery.yaml
 server.json
 Dockerfile
+Dockerfile.full
 .dockerignore
 .env*

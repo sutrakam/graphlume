@@ -10,7 +10,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/sutrakam/graphlume/internal/config"
 	"github.com/sutrakam/graphlume/internal/indexer"
@@ -28,7 +30,9 @@ import (
 // repository build run. A toolchain is never installed without a typed yes.
 //
 // A declined offer is remembered in the user config
-// (accuracy.indexers.declined) and not made again until
+// (accuracy.indexers.declined). At a terminal the next run offers it again
+// with no as the default, so Enter keeps it skipped and a typed yes forgets
+// the no; without a terminal it is skipped until
 // `graphlume indexers install --ask-again`. Nothing is ever written into the
 // repository's configuration, and nothing here can stop the onboarding.
 
@@ -53,13 +57,43 @@ func (execSetupRunner) Run(ctx context.Context, dir string, argv []string, out i
 	c.Dir = dir
 	c.Stdout, c.Stderr = out, out
 	c.Stdin = nil
-	if filepath.Base(argv[0]) == "go" && os.Getenv("GOTOOLCHAIN") == "" {
+	extra := setupEnvFrom(ctx)
+	if filepath.Base(argv[0]) == "go" && os.Getenv("GOTOOLCHAIN") == "" && !hasEnvKey(extra, "GOTOOLCHAIN") {
 		// The offer named the dependencies it downloads, not a Go toolchain.
 		// Without this, a go.mod that asks for a newer Go makes the go command
-		// fetch a whole toolchain, unannounced. A user who set GOTOOLCHAIN keeps it.
-		c.Env = append(os.Environ(), "GOTOOLCHAIN=local")
+		// fetch a whole toolchain, unannounced. A user who set GOTOOLCHAIN keeps
+		// it, and an offer that named the Go it downloads sets it (extra).
+		extra = append(extra, "GOTOOLCHAIN=local")
+	}
+	if len(extra) > 0 {
+		c.Env = append(os.Environ(), extra...)
 	}
 	return c.Run()
+}
+
+type setupEnvKey struct{}
+
+// withSetupEnv carries an offer's environment (indexer.SetupItem.Env) to the
+// runner without widening the setupRunner interface.
+func withSetupEnv(ctx context.Context, env []string) context.Context {
+	if len(env) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, setupEnvKey{}, env)
+}
+
+func setupEnvFrom(ctx context.Context) []string {
+	env, _ := ctx.Value(setupEnvKey{}).([]string)
+	return append([]string(nil), env...)
+}
+
+func hasEnvKey(env []string, key string) bool {
+	for _, e := range env {
+		if strings.HasPrefix(e, key+"=") {
+			return true
+		}
+	}
+	return false
 }
 
 // Seams for tests: whether a person is at the terminal, and what runs.
@@ -82,7 +116,10 @@ type guidedSetup struct {
 	allowBuild  bool
 	run         setupRunner
 	declined    map[string]bool
-	configPath  string
+	// again marks the offers declined in an earlier run that this run makes
+	// again at the terminal, with no as the default.
+	again      map[string]bool
+	configPath string
 	// present marks a toolchain offer as satisfied in this run, so the
 	// indexer that depends on it is offered next.
 	present map[string]bool
@@ -97,39 +134,37 @@ func runGuidedSetup(ctx context.Context, g *Global, in io.Reader, out io.Writer,
 	cfg := g.Config()
 	// The scan reads the whole tree and says nothing until it is done, which
 	// on a large repository is long enough to look like a hang.
-	_, _ = fmt.Fprintf(out, "\nLooking for the languages in %s and the compiler indexers they can use...\n", cfg.RepoRoot)
+	stopScan := func() {}
+	if colorSupported(out) {
+		stopScan = busyOn(out, "Looking for the languages and the compiler indexers they can use")
+	} else {
+		_, _ = fmt.Fprintf(out, "\nLooking for the languages in %s and the compiler indexers they can use...\n", cfg.RepoRoot)
+	}
 	plan, err := indexer.NewPlanWith(ctx, cfg.RepoRoot, cfg, indexer.Options{AllowRepoBuild: allowBuild})
+	stopScan()
 	if err != nil {
 		_, _ = fmt.Fprintf(out, "Could not plan compiler indexers (%v); indexing without them.\n", err)
 		return false
 	}
-	// Named before anything is fetched: a Go project that asks for a newer Go
-	// than the installed one makes the go command download that release.
-	for _, d := range indexer.GoDownloads(plan) {
-		for i, p := range d.Projects {
-			if p == "." {
-				d.Projects[i] = "this project"
-			}
-		}
-		where := strings.Join(d.Projects, ", ")
-		if len(d.Projects) > 3 {
-			where = strings.Join(d.Projects[:3], ", ") + fmt.Sprintf(" and %d more", len(d.Projects)-3)
-		}
-		_, _ = fmt.Fprintf(out, "Go: %s %s %s, newer than your %s. To index %s, the go command downloads %s "+
-			"(an official Go release, checksum-verified, about 70 MB).\n",
-			where, plural(len(d.Projects), "asks for", "ask for"), d.Release, d.Installed,
-			plural(len(d.Projects), "it", "them"), d.Release)
-	}
 	run := newSetupRunner()
 	home, _ := os.UserHomeDir()
 	items := indexer.SetupItems(plan, indexer.SetupEnv{GOOS: setupGOOS, LookPath: run.LookPath, Home: home})
+	if by := plan.DownloadsForbiddenBy(); by != "" {
+		_, _ = fmt.Fprintf(out, "Downloads are forbidden (%s), so nothing that downloads an indexer, a toolchain or dependencies is offered.\n", by)
+	} else if cfg.ProvisionPolicy == config.ProvisionNever && provisionWithheld(plan) {
+		// The offers it withholds are left out of the list, so say why
+		// rather than leave the languages graded with no reason.
+		_, _ = fmt.Fprintf(out, "accuracy.indexers.provision is never in your user config, so no compiler indexer or Node.js is downloaded or installed; set it to prompt to be offered them.\n")
+	}
 	if len(items) == 0 {
 		return false
 	}
 	s := &guidedSetup{
 		ctx: ctx, g: g, cfg: cfg, out: out, in: bufio.NewReader(in),
-		interactive: setupInteractive(), yes: yes, allowBuild: allowBuild,
-		run: run, declined: map[string]bool{}, present: map[string]bool{},
+		// Under --json the output is discarded: a question would be
+		// invisible and its read would wait for ever, so nothing is asked.
+		interactive: setupInteractive() && !g.JSON, yes: yes, allowBuild: allowBuild,
+		run: run, declined: map[string]bool{}, again: map[string]bool{}, present: map[string]bool{},
 	}
 	s.configPath, _ = config.UserConfigPath()
 	for _, k := range cfg.IndexerDeclined {
@@ -137,6 +172,23 @@ func runGuidedSetup(ctx context.Context, g *Global, in io.Reader, out io.Writer,
 	}
 	s.walk(items)
 	return s.installed > 0
+}
+
+// provisionWithheld reports whether the plan has an indexer that is not
+// installed and that provisioning would have installed, or a step waiting on
+// a Node.js the managed Node would have provided.
+func provisionWithheld(plan indexer.Plan) bool {
+	for _, st := range plan.Steps {
+		if st.ProvisionRefused {
+			return true
+		}
+		for _, t := range st.MissingTools {
+			if t == indexer.ToolNode {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *guidedSetup) printf(format string, a ...any) { _, _ = fmt.Fprintf(s.out, format, a...) }
@@ -147,7 +199,12 @@ func (s *guidedSetup) walk(items []indexer.SetupItem) {
 		s.printf("For each language below, GraphLume says what is missing and asks before it installs or runs anything.\n")
 	} else {
 		s.printf("No terminal to ask, so this is the plan only.")
+		noDownloads := indexer.DownloadsForbiddenBy(s.cfg.Restrictions) != ""
 		switch {
+		case noDownloads && s.allowBuild:
+			s.printf(" Nothing is downloaded; --allow-repo-build runs the C/C++ build steps.\n")
+		case noDownloads:
+			s.printf(" Nothing is downloaded or installed.\n")
 		case s.yes && s.allowBuild:
 			s.printf(" --yes installs the pinned indexers; --allow-repo-build runs the C/C++ build steps.\n")
 		case s.yes:
@@ -158,13 +215,35 @@ func (s *guidedSetup) walk(items []indexer.SetupItem) {
 			s.printf(" Nothing is installed: re-run with --yes to install the pinned indexers, whose default is yes.\n")
 		}
 	}
+	handled := s.bundle(items)
 	for _, it := range items {
+		if handled[it.Key] {
+			continue
+		}
 		if it.After != "" && !s.present[it.After] {
 			continue
 		}
+		if s.declined[it.Key] && s.interactive {
+			// A person at the terminal gets the choice again; Enter keeps
+			// the earlier no.
+			s.again[it.Key] = true
+			it.DefaultYes = false
+			s.offer(it)
+			continue
+		}
 		if s.declined[it.Key] {
-			s.printf("\n%s: skipped %s; you declined it before (graphlume indexers install --ask-again asks again).\n",
-				it.Language, firstWordLower(it.Missing))
+			ui := NewUI(s.out)
+			if ui.color {
+				s.printf("\n")
+				ui.ActionNotice("warn",
+					fmt.Sprintf("%s: skipped %s", it.Language, firstWordLower(it.Missing)),
+					"you declined it before",
+					nil,
+					"Re-ask & install", "graphlume indexers install --ask-again")
+			} else {
+				s.printf("\n%s: skipped %s; you declined it before (graphlume indexers install --ask-again asks again).\n",
+					it.Language, firstWordLower(it.Missing))
+			}
 			continue
 		}
 		s.offer(it)
@@ -195,7 +274,7 @@ func (s *guidedSetup) describe(it indexer.SetupItem) {
 	row("Download", it.Download)
 	row("From", it.Source)
 	row("Size", it.Size)
-	if it.Kind == indexer.SetupIndexer && it.Install != nil {
+	if (it.Kind == indexer.SetupIndexer || it.Kind == indexer.SetupContainer || it.Kind == indexer.SetupBuildConsent) && it.Install != nil {
 		row("Command", "installs "+it.Install.Ref+" into "+it.Install.Where())
 	} else {
 		row("Command", it.Manual)
@@ -207,13 +286,36 @@ func (s *guidedSetup) describe(it indexer.SetupItem) {
 
 // decide returns whether to act on an offer.
 func (s *guidedSetup) decide(it indexer.SetupItem) bool {
-	if s.yes && (it.Kind == indexer.SetupIndexer || it.Kind == indexer.SetupFetch) {
+	if s.again[it.Key] {
+		// An earlier no is overridden only by a typed yes, never by --yes or
+		// --allow-repo-build.
+		s.printf("    You declined this before; Enter keeps it skipped.\n")
+		// The earlier no is forgotten by offer, once the yes has been
+		// carried out: a failed install leaves the user config as it was.
+		ok, _ := s.ask(it.Question, false)
+		return ok
+	}
+	if s.yes && (it.Kind == indexer.SetupIndexer || it.Kind == indexer.SetupFetch || it.Kind == indexer.SetupContainer || it.Kind == indexer.SetupManagedNode) {
 		return true
 	}
 	if s.allowBuild && it.Kind == indexer.SetupRepoBuild && len(it.Prereq) == 0 {
 		return true
 	}
+	if s.allowBuild && it.Kind == indexer.SetupBuildConsent {
+		return true
+	}
 	if s.interactive {
+		if it.Kind == indexer.SetupBuildConsent {
+			ans, answered := s.askConsent(it.Question)
+			switch {
+			case ans == consentCI:
+				s.recordCIOnly(it)
+				return false
+			case ans == consentNo && answered:
+				s.remember(it.Key)
+			}
+			return ans == consentYes
+		}
 		ok, answered := s.ask(it.Question, it.DefaultYes)
 		if !ok && answered {
 			s.remember(it.Key)
@@ -221,11 +323,13 @@ func (s *guidedSetup) decide(it indexer.SetupItem) bool {
 		return ok
 	}
 	switch it.Kind {
-	case indexer.SetupIndexer, indexer.SetupFetch:
+	case indexer.SetupIndexer, indexer.SetupFetch, indexer.SetupContainer, indexer.SetupManagedNode:
 		if s.yes {
 			return true
 		}
 		s.printf("    Not run: no terminal to ask. --yes accepts it.\n")
+	case indexer.SetupBuildConsent:
+		s.printf("    Not run: running a repository's build needs a yes at a terminal, or --allow-repo-build.\n")
 	case indexer.SetupRepoBuild:
 		if s.allowBuild && len(it.Prereq) == 0 {
 			return true
@@ -244,12 +348,9 @@ func (s *guidedSetup) decide(it indexer.SetupItem) bool {
 // ask prints the question and reads one answer. answered is false when input
 // ended before an answer, which is not remembered as a decline.
 func (s *guidedSetup) ask(q string, def bool) (yes bool, answered bool) {
-	hint := "[y/N]"
-	if def {
-		hint = "[Y/n]"
-	}
+	ui := NewUI(s.out)
 	for {
-		s.printf("  %s %s ", q, hint)
+		ui.Prompt(q, def)
 		line, err := s.readLine()
 		if s.ctx.Err() != nil {
 			// Ctrl-C at the question: stop here, install nothing more.
@@ -275,6 +376,65 @@ func (s *guidedSetup) ask(q string, def bool) (yes bool, answered bool) {
 	}
 }
 
+type consentAnswer int
+
+const (
+	consentNo consentAnswer = iota
+	consentYes
+	consentCI
+)
+
+// askConsent is ask with a third answer: c, build this only in CI.
+func (s *guidedSetup) askConsent(q string) (consentAnswer, bool) {
+	for {
+		s.printf("  ? %s [y/N/c] ", q)
+		line, err := s.readLine()
+		if s.ctx.Err() != nil {
+			s.printf("\n  Stopped. Nothing else was installed.\n")
+			s.interactive = false
+			return consentNo, false
+		}
+		ans := strings.ToLower(strings.TrimSpace(line))
+		if err != nil && ans == "" {
+			s.printf("\n")
+			s.interactive = false
+			return consentNo, false
+		}
+		switch ans {
+		case "", "n", "no":
+			return consentNo, true
+		case "y", "yes":
+			return consentYes, true
+		case "c", "ci":
+			return consentCI, true
+		}
+		s.printf("  Please answer y, n or c (build it in CI only).\n")
+	}
+}
+
+// ciSnippet is the workflow that builds and uploads the compiler index.
+const ciSnippet = `    - uses: sutrakam/graphlume@v1
+      with:
+        upload-scip: true`
+
+// recordCIOnly remembers a "CI only" answer and says how to get the proof.
+func (s *guidedSetup) recordCIOnly(it indexer.SetupItem) {
+	if it.Install == nil {
+		return
+	}
+	lang := string(it.Install.Language)
+	if s.configPath != "" {
+		if err := config.RecordCIProved(s.configPath, s.cfg.RepoRoot, lang); err != nil {
+			s.printf("    Could not record the answer in %s: %v\n", s.configPath, err)
+		}
+	}
+	rb := config.RepoBuild{Path: s.cfg.RepoRoot, Languages: []string{lang}}
+	s.cfg.IndexerCIProved = append(s.cfg.IndexerCIProved, rb)
+	s.g.cfg.IndexerCIProved = append(s.g.cfg.IndexerCIProved, rb)
+	s.printf("    %s is never built on this machine. Add this to a workflow that runs on push:\n\n%s\n\n", it.Language, ciSnippet)
+	s.printf("    Then run graphlume scip pull to import the compiler index CI built.\n")
+}
+
 // readLine reads one answer, or gives up when the context is cancelled: the
 // terminal read itself cannot be interrupted, so it runs on its own goroutine.
 func (s *guidedSetup) readLine() (string, error) {
@@ -295,6 +455,17 @@ func (s *guidedSetup) readLine() (string, error) {
 	}
 }
 
+// forget drops an earlier no the person has just answered yes to.
+func (s *guidedSetup) forget(key string) {
+	delete(s.declined, key)
+	if s.configPath == "" {
+		return
+	}
+	if err := config.ForgetDeclinedKey(s.configPath, key); err != nil {
+		s.printf("    (could not forget the earlier no in %s: %v)\n", s.configPath, err)
+	}
+}
+
 func (s *guidedSetup) remember(key string) {
 	s.declined[key] = true
 	if s.configPath == "" {
@@ -304,7 +475,13 @@ func (s *guidedSetup) remember(key string) {
 		s.printf("    (could not remember this answer in %s: %v)\n", s.configPath, err)
 		return
 	}
-	s.printf("    Remembered in %s; graphlume indexers install --ask-again asks again.\n", s.configPath)
+	ui := NewUI(s.out)
+	if ui.color {
+		s.printf("    %sRemembered in %s%s\n", ansiDim, s.configPath, ansiReset)
+		ui.ActionHint("To re-prompt", "graphlume indexers install --ask-again")
+	} else {
+		s.printf("    Remembered in %s; graphlume indexers install --ask-again asks again.\n", s.configPath)
+	}
 }
 
 // offer describes one item, asks or applies the non-interactive rule, and
@@ -313,6 +490,10 @@ func (s *guidedSetup) offer(it indexer.SetupItem) {
 	s.describe(it)
 	if it.Question == "" {
 		// Nothing GraphLume can run: the description is the advice.
+		return
+	}
+	if why := s.refusal(it); why != "" {
+		s.printf("    Not run: %s.\n", why)
 		return
 	}
 	if (it.Kind == indexer.SetupToolchain || it.Kind == indexer.SetupUserIndexer) && len(it.Commands) == 0 {
@@ -330,31 +511,103 @@ func (s *guidedSetup) offer(it indexer.SetupItem) {
 		s.printf("    %s is indexed without the compiler: graded edges only.\n", it.Language)
 		return
 	}
+	if s.again[it.Key] {
+		s.forget(it.Key)
+	}
 	s.installed++
+}
+
+// refusal says why the restrictions forbid carrying out an offer (brew,
+// rustup, go mod download, an indexer install or a repository build), or is
+// empty when they do not. It is checked here, before the person is asked or
+// anything runs, rather than left to the offer list alone.
+func (s *guidedSetup) refusal(it indexer.SetupItem) string {
+	if it.Downloads() {
+		if by := indexer.DownloadsForbiddenBy(s.cfg.Restrictions); by != "" {
+			return "downloads are forbidden (" + by + ")"
+		}
+	}
+	if it.RunsRepoBuild() && s.cfg.Restrictions.RepoBuildForbidden() {
+		return "repository builds are forbidden (" + s.cfg.Restrictions.RepoBuildForbiddenBy + ")"
+	}
+	return ""
 }
 
 func (s *guidedSetup) carryOut(it indexer.SetupItem) error {
 	switch it.Kind {
+	case indexer.SetupContainer:
+		if it.Install == nil {
+			return fmt.Errorf("GraphLume cannot do this here; %s", it.Manual)
+		}
+		lang := string(it.Install.Language)
+		if s.configPath == "" {
+			return fmt.Errorf("no user config to record this in; %s", it.Manual)
+		}
+		// The image is pulled first and the answer recorded only after: a
+		// failed pull leaves the user config as it was. provision reads the
+		// containers from s.cfg, so the language is added there for it.
+		prev := s.cfg.IndexerContainers
+		s.cfg.IndexerContainers = append(append([]string(nil), prev...), lang)
+		if err := s.provision(it); err != nil {
+			s.cfg.IndexerContainers = prev
+			return err
+		}
+		if err := config.AddContainerLanguage(s.configPath, lang); err != nil {
+			s.cfg.IndexerContainers = prev
+			return fmt.Errorf("record %s in %s: %w", lang, s.configPath, err)
+		}
+		// This run's resolve reads the configuration already loaded.
+		s.g.cfg.IndexerContainers = append(s.g.cfg.IndexerContainers, lang)
+		s.printf("    %s runs in a container from now on (accuracy.indexers.containers in %s).\n", it.Language, s.configPath)
+		// The question that follows it (the build consent) can be asked now.
+		s.present[it.Key] = true
+		return nil
 	case indexer.SetupIndexer:
-		plan := indexer.Plan{ProvisionPolicy: s.cfg.ProvisionPolicy, Runner: s.cfg.IndexerRunner, Timeout: s.cfg.IndexerTimeout}
-		if plan.ProvisionPolicy == config.ProvisionNever {
-			return errors.New("accuracy.indexers.provision is never in your user config")
+		return s.provision(it)
+	case indexer.SetupManagedNode:
+		// The answer to this offer is the consent; the configured provision
+		// policy still applies (never refuses), and managed_node is recorded
+		// only once the Node is installed.
+		ui := NewUI(s.out)
+		stop := whileRunning(ui, "  Downloading Node.js "+indexer.ManagedNodeVersion)
+		prov := indexer.Plan{ManagedNode: true, ProvisionPolicy: s.cfg.ProvisionPolicy, Restrictions: s.cfg.Restrictions, Timeout: s.cfg.IndexerTimeout}.
+			NewProvisioner(true, indexer.LogAudit{Logger: s.g.Log()}, nil)
+		prov.Log = s.g.Log()
+		_, err := prov.EnsureManagedNode(s.ctx)
+		stop()
+		if err != nil {
+			return err
 		}
-		if plan.ProvisionPolicy == "" {
-			plan.ProvisionPolicy = config.ProvisionPrompt
+		if s.configPath == "" {
+			s.printf("    No user config to record accuracy.indexers.managed_node in; this run uses the Node all the same.\n")
+		} else if err := config.EnableManagedNode(s.configPath); err != nil {
+			s.printf("    Could not record accuracy.indexers.managed_node in %s: %v\n", s.configPath, err)
 		}
-		if plan.Runner == "" {
-			plan.Runner = indexer.RunnerNative
+		s.cfg.IndexerManagedNode = true
+		s.g.cfg.IndexerManagedNode = true
+		s.present[it.Key] = true
+		s.printf("    Done. Node.js %s is kept by GraphLume and not added to your PATH.\n", indexer.ManagedNodeVersion)
+		return nil
+	case indexer.SetupBuildConsent:
+		if it.Install == nil {
+			return fmt.Errorf("nothing to install; %s", it.Manual)
 		}
-		done, failed := setupProvision(s.ctx, plan, []indexer.Install{*it.Install}, indexer.Options{
-			AssumeYes: true, Logger: s.g.Log(), Audit: indexer.LogAudit{Logger: s.g.Log()},
-		})
-		if len(failed) > 0 {
-			return fmt.Errorf("could not install %s: %w", failed[0].Install.Indexer, failed[0].Err)
+		lang := string(it.Install.Language)
+		if s.configPath == "" {
+			return fmt.Errorf("no user config to record this in; %s", it.Manual)
 		}
-		for _, d := range done {
-			s.printf("    Installed %s %s.\n", d.Indexer, d.Version)
+		// Installed first, recorded after: a failed install leaves the user
+		// config as it was, and the next run asks again.
+		if err := s.provision(it); err != nil {
+			return err
 		}
+		if err := config.AllowRepoBuild(s.configPath, s.cfg.RepoRoot, lang); err != nil {
+			return fmt.Errorf("record the answer in %s: %w", s.configPath, err)
+		}
+		rb := config.NewRepoBuild(s.cfg.RepoRoot, lang)
+		s.cfg.IndexerRepoBuilds = append(s.cfg.IndexerRepoBuilds, rb)
+		s.g.cfg.IndexerRepoBuilds = append(s.g.cfg.IndexerRepoBuilds, rb)
+		s.printf("    Remembered for this repository in %s.\n", s.configPath)
 		return nil
 	case indexer.SetupToolchain, indexer.SetupUserIndexer, indexer.SetupFetch:
 		if len(it.Commands) == 0 {
@@ -369,6 +622,11 @@ func (s *guidedSetup) carryOut(it indexer.SetupItem) error {
 		dirs := []string{it.Dir}
 		if len(it.Dirs) > 0 {
 			dirs = it.Dirs
+		}
+		if len(it.Env) > 0 {
+			prev := s.ctx
+			s.ctx = withSetupEnv(s.ctx, it.Env)
+			defer func() { s.ctx = prev }()
 		}
 		if len(dirs) == 1 {
 			if err := s.runAll(dirs[0], it.Commands); err != nil {
@@ -415,6 +673,38 @@ func (s *guidedSetup) runAll(dir string, cmds [][]string) error {
 	return nil
 }
 
+// heartbeat prints "<what>, <n>s" every heartbeatEvery until the returned
+// function is called, so a long step never runs silent.
+func (s *guidedSetup) heartbeat(what string) (stop func()) {
+	done := make(chan struct{})
+	finished := make(chan struct{})
+	began := time.Now()
+	ticks, stopTicker := heartbeatTicker(heartbeatEvery)
+	go func() {
+		defer close(finished)
+		defer stopTicker()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticks:
+				s.printf("    %s, %ds\n", what, int(time.Since(began).Seconds()))
+			}
+		}
+	}()
+	return func() { close(done); <-finished }
+}
+
+// heartbeatEvery is how often a long setup step says it is still running, and
+// heartbeatTicker makes the ticks; tests replace it to tick on demand.
+var (
+	heartbeatEvery  = 15 * time.Second
+	heartbeatTicker = func(d time.Duration) (<-chan time.Time, func()) {
+		t := time.NewTicker(d)
+		return t.C, t.Stop
+	}
+)
+
 // runEach runs the same commands in several directories. The command is
 // printed once; after it, one progress line names the directory being worked
 // on: rewritten in place on a terminal, one line per directory otherwise, so
@@ -434,7 +724,7 @@ func (s *guidedSetup) runEach(dirs []string, cmds [][]string) error {
 			rel = d
 		}
 		if live {
-			s.printf("\r\033[K    [%d/%d] %s", i+1, len(dirs), filepath.ToSlash(rel))
+			s.printf(crMark+escMark+"[K    [%d/%d] %s", i+1, len(dirs), filepath.ToSlash(rel))
 		} else {
 			s.printf("    [%d/%d] %s\n", i+1, len(dirs), filepath.ToSlash(rel))
 		}
@@ -460,18 +750,18 @@ func (s *guidedSetup) runEach(dirs []string, cmds [][]string) error {
 		}
 	}
 	if live {
-		s.printf("\r\033[K")
+		s.printf("%s", crMark+escMark+"[K")
 	}
 	if len(failed) == 0 {
 		return nil
 	}
-	// One directory that cannot be prepared does not stop the others: each is
-	// independent, and the rest still gain full type-checking.
-	s.printf("    %d of %d directories could not be prepared; they stay graded rather than proven. First failure: %v\n",
-		len(failed), len(dirs), firstErr)
+	// When every directory failed, the caller reports that one failure; when
+	// only some did, the rest still gained full type-checking, so say which.
 	if len(failed) == len(dirs) {
 		return firstErr
 	}
+	s.printf("    %d of %d directories could not be prepared; they stay graded rather than proven. First failure: %v\n",
+		len(failed), len(dirs), firstErr)
 	return nil
 }
 
@@ -480,7 +770,9 @@ func copyFile(from, to string) error {
 	if err != nil {
 		return fmt.Errorf("read %s: %w", from, err)
 	}
-	if err := os.WriteFile(to, b, 0o600); err != nil { //nolint:gosec // G703: the project directory Detect found under the repository root, plus a fixed name
+	// Replaced atomically: an interrupted copy never leaves a half-written
+	// file in the project directory.
+	if err := writeFileAtomic(to, b); err != nil {
 		return fmt.Errorf("write %s: %w", to, err)
 	}
 	return nil
@@ -494,11 +786,72 @@ func (s *guidedSetup) close() {
 	}
 	graded := indexer.GradedLanguages(plan)
 	if len(graded) == 0 {
-		s.printf("\nEvery detected language has a compiler indexer ready. graphlume indexers list shows this again.\n")
+		ui := NewUI(s.out)
+		if ui.color {
+			// Installed is what is known here; whether each one succeeds is
+			// known only once resolve has run it, and saying "ready" read as
+			// a promise when scip-java then failed on the build.
+			s.printf("\n")
+			ui.Success("Every detected language has its compiler indexer installed; resolve runs them and reports any that fail.")
+			ui.ActionHint("Inspect indexers", "graphlume indexers list")
+		} else {
+			s.printf("\nEvery detected language has its compiler indexer installed; resolve runs them and reports any that fail. graphlume indexers list shows this again.\n")
+		}
+		return
+	}
+	ui := NewUI(s.out)
+	if ui.color {
+		s.printf("\n")
+		langs := joinAnd(graded)
+		names, repoBuild := gradedIndexers(plan)
+		needs := "a compiler indexer"
+		if len(names) > 0 {
+			needs = joinAnd(names)
+		}
+		branches := []string{
+			"Needs:            " + needs,
+			"Check status:     graphlume indexers list",
+		}
+		if repoBuild {
+			branches = append(branches, "Run proof:        graphlume resolve --allow-repo-build")
+		}
+		ui.ActionNotice("warn",
+			fmt.Sprintf("%s %s graded, not proven", langs, plural(len(graded), "stays", "stay")),
+			fmt.Sprintf("until a compiler indexer runs for %s", plural(len(graded), "it", "them")),
+			branches,
+			"Install indexer", "graphlume indexers install")
 		return
 	}
 	s.printf("\n%s %s graded, not proven, until a compiler indexer runs for %s. graphlume indexers list shows this again.\n",
 		joinAnd(graded), plural(len(graded), "stays", "stay"), plural(len(graded), "it", "them"))
+}
+
+// gradedIndexers names the indexers the graded steps are waiting on, and says
+// whether any of them waits only on --allow-repo-build: the warning must not
+// name scip-java for a Python repository, nor offer a build opt-in that
+// changes nothing for it.
+func gradedIndexers(plan indexer.Plan) (names []string, repoBuild bool) {
+	proven := map[indexer.Language]bool{}
+	for _, st := range plan.Steps {
+		if !st.Blocked && !st.NeedsProvision {
+			proven[st.Project.Language] = true
+		}
+	}
+	seen := map[string]bool{}
+	for _, st := range plan.Steps {
+		if st.Project.Language == indexer.LangGo || proven[st.Project.Language] || (!st.Blocked && !st.NeedsProvision) {
+			continue
+		}
+		if n := string(st.Indexer); n != "" && !seen[n] {
+			seen[n] = true
+			names = append(names, n)
+		}
+		if st.NeedsBuildConsent || strings.Contains(st.Reason, "--allow-repo-build") {
+			repoBuild = true
+		}
+	}
+	sort.Strings(names)
+	return names, repoBuild
 }
 
 func joinAnd(xs []string) string {
@@ -535,4 +888,74 @@ func setupHints(ctx context.Context, g *Global, out io.Writer) {
 	_, _ = fmt.Fprintln(out, "\nCompiler indexers would prove most relationships for these languages:")
 	_, _ = fmt.Fprintln(out, strings.Join(lines, "\n"))
 	_, _ = fmt.Fprintln(out, "Run 'graphlume init --indexers' in a terminal to be walked through them, or see 'graphlume indexers list'.")
+}
+
+// provision installs an offer's pinned indexer, saying so first and every
+// heartbeatEvery while it runs: a download can take a minute, and silence
+// that long reads as a hang.
+func (s *guidedSetup) provision(it indexer.SetupItem) error {
+	plan := indexer.Plan{
+		ProvisionPolicy: s.cfg.ProvisionPolicy, Runner: s.cfg.IndexerRunner, Timeout: s.cfg.IndexerTimeout,
+		Restrictions: s.cfg.Restrictions,
+	}
+	for _, l := range s.cfg.IndexerContainers {
+		if plan.Containers == nil {
+			plan.Containers = map[indexer.Language]bool{}
+		}
+		plan.Containers[indexer.Language(l)] = true
+	}
+	if plan.ProvisionPolicy == config.ProvisionNever {
+		return errors.New("accuracy.indexers.provision is never in your user config")
+	}
+	if plan.ProvisionPolicy == "" {
+		plan.ProvisionPolicy = config.ProvisionPrompt
+	}
+	if plan.Runner == "" {
+		plan.Runner = indexer.RunnerNative
+	}
+	// At a terminal: one live line, spinner and elapsed time, replaced by
+	// the result. Elsewhere: the start, a line every heartbeatEvery, the end.
+	ui := NewUI(s.out)
+	var stop func()
+	began := time.Now()
+	if ui.color {
+		live := "Installing " + it.Install.Ref + sizeNote(it.Size)
+		if it.Install.Pin.Channel == indexer.ChannelDocker {
+			live = "Downloading the " + string(it.Install.Indexer) + " image (" + it.Size + ")"
+		}
+		stop = whileRunning(ui, "  "+live)
+	} else {
+		s.printf("    Installing %s%s...\n", it.Install.Ref, sizeNote(it.Size))
+		what := "still installing " + string(it.Install.Indexer)
+		if it.Install.Pin.Channel == indexer.ChannelDocker {
+			// docker pull is run quietly and says nothing for minutes; the size
+			// is what tells a person how long to expect.
+			what = "still downloading the " + string(it.Install.Indexer) + " image (" + it.Size + ")"
+		}
+		stop = s.heartbeat(what)
+	}
+	done, failed := setupProvision(s.ctx, plan, []indexer.Install{*it.Install}, indexer.Options{
+		AssumeYes: true, Logger: s.g.Log(), Audit: indexer.LogAudit{Logger: s.g.Log()},
+	})
+	stop()
+	if len(failed) > 0 {
+		return fmt.Errorf("could not install %s: %w", failed[0].Install.Indexer, failed[0].Err)
+	}
+	for _, d := range done {
+		if ui.color {
+			s.printf("    %s Installed %s %s %s\n", successMark(s.out), d.Indexer, d.Version,
+				dimText("("+roundForPeople(time.Since(began)).Round(time.Second).String()+")"))
+			continue
+		}
+		s.printf("    Installed %s %s.\n", d.Indexer, d.Version)
+	}
+	return nil
+}
+
+// sizeNote is " (<size>)", or nothing when the size is not recorded.
+func sizeNote(size string) string {
+	if size == "" {
+		return ""
+	}
+	return " (" + size + ")"
 }

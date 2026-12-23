@@ -3,14 +3,14 @@
 ## Caveats with an `ipaddress` parameter
 
 `ipaddress` is a SpiceDB caveat type, but this grammar does not know it. A
-caveat that declares one is a syntax error, and the whole file is lost with it:
-the caveat and every definition in the same file, before and after it, are not
-extracted (see `network.zed`). Every other caveat type (`any`, `bool`, `string`,
-`int`, `uint`, `double`, `bytes`, `duration`, `timestamp`, `list<T>`, `map<T>`)
-parses.
+caveat that declares one has its parameter list read as an error; the caveat
+itself and the definitions around it are still extracted (see `network.zed`;
+before gotreesitter v0.59 the whole file was lost with it). Every other caveat
+type (`any`, `bool`, `string`, `int`, `uint`, `double`, `bytes`, `duration`,
+`timestamp`, `list<T>`, `map<T>`) parses.
 
 ```
-caveat in_network(ip ipaddress) { ... }   ->   (ERROR (caveat_literal) (identifier) ...)
+caveat in_network(ip ipaddress) { ... }   ->   (caveat ... (parameters_list (ERROR (identifier) (identifier))) ...)
 ```
 
 ## Any name with a number in it

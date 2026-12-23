@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -39,6 +40,17 @@ func writeTree(t *testing.T, root string, files map[string]string) {
 			t.Fatalf("write %s: %v", rel, err)
 		}
 	}
+}
+
+// openTestRoot opens dir as an os.Root closed when the test ends.
+func openTestRoot(t *testing.T, dir string) *os.Root {
+	t.Helper()
+	r, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+	return r
 }
 
 func walkTree(t *testing.T, root string, cfg config.Config, opts ...Option) []Discovered {
@@ -352,7 +364,7 @@ func TestWalkSkipsOversizedFiles(t *testing.T) {
 		"big.go":   strings.Repeat("x", 4096),
 	})
 
-	got := walkTree(t, root, minimalCfg(), WithMaxFileSize(1024))
+	got := walkTree(t, root, minimalCfg(), WithMaxFileSize(1024), WithScanBound(1))
 
 	big, ok := lookup(got, "big.go")
 	if !ok {
@@ -754,5 +766,196 @@ func TestWalkStreamMatchesWalk(t *testing.T) {
 	}
 	if calls >= len(want) {
 		t.Errorf("the walk did not stop on the callback's error: %d calls for %d files", calls, len(want))
+	}
+}
+
+// TestWalkCallsAnOversizedBinaryBinary: an 18 MiB .xlsx was listed as "too
+// large" with the advice to raise the size limit, which would never index a
+// spreadsheet. Its head is sniffed like any file's, and it is binary. An
+// oversized SQL export is data (U-11), not "too large".
+func TestWalkCallsAnOversizedBinaryBinary(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"export.xlsx": "PK\x03\x04\x14\x00\x00\x00" + strings.Repeat("z", 4096),
+		"dump.sql":    strings.Repeat("INSERT INTO t VALUES (1);\n", 200),
+	})
+	got := walkTree(t, root, minimalCfg(), WithMaxFileSize(1024))
+	if x, _ := lookup(got, "export.xlsx"); x.SkipReason != SkipBinary || x.ContentHash != "" {
+		t.Errorf("export.xlsx: reason %q hash %q, want binary and unhashed", x.SkipReason, x.ContentHash)
+	}
+	if d, _ := lookup(got, "dump.sql"); d.SkipReason != SkipDataDump {
+		t.Errorf("dump.sql: reason %q, want %q", d.SkipReason, SkipDataDump)
+	}
+}
+
+func TestNestedBuildOutputExcluded(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"mod/a/build/x.java":  "class X {}\n",
+		"mod/a/src/Main.java": "class Main {}\n",
+		"sub/target/a.go":     "package a\n",
+		"sub/dist/bundle.js":  "console.log(1)\n",
+		"app/venv/lib/x.py":   "x = 1\n",
+	})
+
+	got := indexedPaths(walkTree(t, root, config.Defaults()))
+	want := []string{"mod/a/src/Main.java"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("indexed = %v, want %v", got, want)
+	}
+}
+
+func TestNestedBuildExcludeKeepsTrackedSourceWhenGitignoreSaysSo(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"cmd/x/bin/main.go":    "package main\nfunc main() {}\n",
+		"mod/a/build/Gen.java": "class Gen {}\n",
+		"mod/a/src/Main.java":  "class Main {}\n",
+		".gitignore":           "build/\n",
+	})
+
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init")
+	git("config", "user.email", "test@example.com")
+	git("config", "user.name", "Test")
+	git("add", "cmd/x/bin/main.go", "mod/a/src/Main.java", ".gitignore")
+	git("commit", "-m", "init")
+
+	got := indexedPaths(walkTree(t, root, config.Defaults()))
+	want := []string{".gitignore", "cmd/x/bin/main.go", "mod/a/src/Main.java"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("indexed = %v, want %v", got, want)
+	}
+}
+
+// TestBinScriptsAreSourceByDefault: bin/ is where Perl, OCaml (dune), shell
+// and Node projects keep the programs they ship, as source. A default
+// any-depth bin/** exclude dropped them in every repository not under git.
+func TestBinScriptsAreSourceByDefault(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"bin/run.pl":      "use strict;\nsub main { 1 }\n",
+		"bin/main.ml":     "let () = print_endline \"hi\"\n",
+		"bin/deploy":      "#!/usr/bin/env bash\necho deploy\n",
+		"sub/target/a.go": "package a\n",
+	})
+
+	got := indexedPaths(walkTree(t, root, config.Defaults()))
+	want := []string{"bin/deploy", "bin/main.ml", "bin/run.pl"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("indexed = %v, want %v", got, want)
+	}
+}
+
+// In a git repository any tracked file marks its directory as source,
+// whatever its language; untracked build output is still left out.
+func TestTrackedFileOfAnyLanguageKeepsBuildNamedDir(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"bin/run.pl":     "print \"hi\\n\";\n",
+		"tools/bin/sync": "#!/bin/sh\necho sync\n",
+		"out/gen.ml":     "let x = 1\n",
+	})
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init")
+	git("config", "user.email", "test@example.com")
+	git("config", "user.name", "Test")
+	git("add", "bin/run.pl", "tools/bin/sync")
+	git("commit", "-m", "init")
+
+	got := indexedPaths(walkTree(t, root, config.Defaults()))
+	want := []string{"bin/run.pl", "tools/bin/sync"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("indexed = %v, want %v", got, want)
+	}
+}
+
+// Text over the size limit, up to the scan bound, is read: hashed, not
+// skipped, and marked Oversized so the pipeline keeps its text and scans its
+// definitions instead of parsing it. Past the bound it is too large; a file
+// with NULs is binary whatever its size.
+func TestWalkReadsOversizedTextUpToTheScanBound(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"small.go": "package main\n",
+		"big.go":   "package main\n" + strings.Repeat("// x\n", 600),
+		"huge.go":  "package main\n" + strings.Repeat("// x\n", 2000),
+		"blob.go":  "\x00" + strings.Repeat("x", 3000),
+	})
+	got := walkTree(t, root, minimalCfg(), WithMaxFileSize(1024), WithScanBound(4096))
+	big, _ := lookup(got, "big.go")
+	if big.Skipped || !big.Oversized || big.ContentHash == "" {
+		t.Errorf("big.go: skipped=%v oversized=%v hash=%q, want read, oversized and hashed", big.Skipped, big.Oversized, big.ContentHash)
+	}
+	if small, _ := lookup(got, "small.go"); small.Oversized {
+		t.Error("small.go marked oversized")
+	}
+	if huge, _ := lookup(got, "huge.go"); !huge.Skipped || huge.SkipReason != SkipTooLarge || huge.Oversized {
+		t.Errorf("huge.go: %+v, want too large past the bound", huge)
+	}
+	if blob, _ := lookup(got, "blob.go"); !blob.Skipped || blob.SkipReason != SkipBinary {
+		t.Errorf("blob.go: %+v, want binary", blob)
+	}
+}
+
+// A tracked file is in the repository whatever .gitignore says; the rule keeps
+// untracked files out. A directory the rules exclude is entered for its tracked
+// files only, and a rule of .graphlumeignore is not overridden.
+func TestTrackedFileIsNotIgnored(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		".gitignore":          "test\n*.gen.c\n",
+		"src/a.c":             "int a(void){return 1;}\n",
+		"src/x.gen.c":         "int x(void){return 1;}\n",
+		"src/y.gen.c":         "int y(void){return 1;}\n",
+		"test/b.c":            "int b(void){return 1;}\n",
+		"test/deep/c.c":       "int c(void){return 1;}\n",
+		"test/untracked.c":    "int u(void){return 1;}\n",
+		"test/deep/skipped.c": "int s(void){return 1;}\n",
+		"other/test/d.c":      "int d(void){return 1;}\n",
+		".graphlumeignore":    "other/test/d.c\n",
+	})
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init")
+	git("config", "user.email", "test@example.com")
+	git("config", "user.name", "Test")
+	git("add", ".gitignore", ".graphlumeignore", "src/a.c")
+	git("add", "-f", "src/x.gen.c", "test/b.c", "test/deep/c.c", "other/test/d.c")
+	git("commit", "-m", "init")
+
+	got := indexedPaths(walkTree(t, root, config.Defaults()))
+	want := []string{".gitignore", ".graphlumeignore", "src/a.c", "src/x.gen.c", "test/b.c", "test/deep/c.c"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("indexed = %v, want %v", got, want)
 	}
 }

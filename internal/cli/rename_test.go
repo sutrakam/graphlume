@@ -51,6 +51,7 @@ func assertUnchanged(t *testing.T, before, after map[string]string) {
 // TestRenameDryRunWritesNothing: on seedVerifyRepo every site is high
 // (measured; no compiler index), so with --floor high the dry run would apply.
 func TestRenameDryRunWritesNothing(t *testing.T) {
+	parallelTest(t)
 	root := seedVerifyRepo(t)
 	before := snapshot(t, root, "store.go", "service.go")
 
@@ -79,6 +80,7 @@ func TestRenameDryRunWritesNothing(t *testing.T) {
 // TestRenameDefaultFloorIsExact: without --floor, a high site is refused, every
 // one is listed, the exit is 2 and nothing is written.
 func TestRenameDefaultFloorIsExact(t *testing.T) {
+	parallelTest(t)
 	root := seedVerifyRepo(t)
 	before := snapshot(t, root, "store.go", "service.go")
 
@@ -113,6 +115,7 @@ func TestRenameDefaultFloorIsExact(t *testing.T) {
 
 // TestRenameStatesItsLimits: the text report names what a rename cannot see.
 func TestRenameStatesItsLimits(t *testing.T) {
+	parallelTest(t)
 	root := seedVerifyRepo(t)
 	out, err := run(t, root, "rename", "CreateOrder", "InsertOrder", "--floor", "high")
 	if err != nil {
@@ -148,6 +151,7 @@ func staleStore(t *testing.T, root string) string {
 // TestRenameRefusesAStaleIndex: the dry run reports exactly the refusal
 // --apply would hit, with the same exit code.
 func TestRenameRefusesAStaleIndex(t *testing.T) {
+	parallelTest(t)
 	root := seedVerifyRepo(t)
 	edited := staleStore(t, root)
 	p := filepath.Join(root, "store.go")
@@ -167,6 +171,7 @@ func TestRenameRefusesAStaleIndex(t *testing.T) {
 }
 
 func TestRenameRejectsBadInput(t *testing.T) {
+	parallelTest(t)
 	root := seedVerifyRepo(t)
 	for _, tc := range []struct {
 		args []string
@@ -186,6 +191,7 @@ func TestRenameRejectsBadInput(t *testing.T) {
 // TestRenameApplyRefusesAStaleIndexAndWritesNothing: --apply on a refused plan
 // exits 2 and leaves every file as it was.
 func TestRenameApplyRefusesAStaleIndexAndWritesNothing(t *testing.T) {
+	parallelTest(t)
 	root := seedVerifyRepo(t)
 	edited := staleStore(t, root)
 	before := snapshot(t, root, "service.go")
@@ -202,6 +208,7 @@ func TestRenameApplyRefusesAStaleIndexAndWritesNothing(t *testing.T) {
 // TestRenameApplyAtTheDefaultFloorWritesNothing: high sites are refused by the
 // exact floor even with --apply, and the user is told what would change that.
 func TestRenameApplyAtTheDefaultFloorWritesNothing(t *testing.T) {
+	parallelTest(t)
 	root := seedVerifyRepo(t)
 	before := snapshot(t, root, "store.go", "service.go")
 
@@ -223,6 +230,7 @@ func TestRenameApplyAtTheDefaultFloorWritesNothing(t *testing.T) {
 // TestRenameApplyRefusesWhileAnotherEditHoldsTheLock: a held lock is a refusal
 // that wrote nothing, so it exits 2 and says how to clear it.
 func TestRenameApplyRefusesWhileAnotherEditHoldsTheLock(t *testing.T) {
+	parallelTest(t)
 	root := seedVerifyRepo(t)
 	before := snapshot(t, root, "store.go", "service.go")
 	if err := os.WriteFile(filepath.Join(root, ".graphlume-edit.lock"), []byte("pid=1\n"), 0o600); err != nil {
@@ -244,6 +252,7 @@ func TestRenameApplyRefusesWhileAnotherEditHoldsTheLock(t *testing.T) {
 // TestRenameCommitOutcome: every Commit failure that left the files as they
 // were is a refusal (2); only a rollback that could not restore is an error.
 func TestRenameCommitOutcome(t *testing.T) {
+	parallelTest(t)
 	unlock := fmt.Errorf("%w .graphlume-edit.lock (delete it by hand): permission denied", edit.ErrLockRelease)
 	for _, tc := range []struct {
 		name    string
@@ -278,6 +287,7 @@ func TestRenameCommitOutcome(t *testing.T) {
 // --floor high every site passes and the rename must apply, write a contract,
 // and verify.
 func TestRenameApplyRewritesProvenSitesAndVerifies(t *testing.T) {
+	parallelTest(t)
 	root := seedVerifyRepo(t)
 
 	dry, code := renameJSON(t, root, "CreateOrder", "InsertOrder", "--floor", "high")
@@ -337,6 +347,7 @@ func TestRenameApplyRewritesProvenSitesAndVerifies(t *testing.T) {
 // TestRenameApplyStatesTheHighFloorBeforeWriting: the opt-in warning comes
 // ahead of the result, once.
 func TestRenameApplyStatesTheHighFloorBeforeWriting(t *testing.T) {
+	parallelTest(t)
 	root := seedVerifyRepo(t)
 	out, err := run(t, root, "rename", "CreateOrder", "InsertOrder", "--floor", "high", "--apply")
 	if code := exitCodeOf(err); code != 0 {
@@ -379,34 +390,7 @@ func fixtureCopyHeuristic(t *testing.T, name string) string {
 
 func fixtureCopyArgs(t *testing.T, name string, edit func(dst string), resolveArgs []string) string {
 	t.Helper()
-	src, err := filepath.Abs(filepath.Join("..", "..", "fixtures", name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	dst := isolate(t)
-	if err := filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(src, p)
-		if err != nil {
-			return err
-		}
-		if d.IsDir() && d.Name() == IndexDir {
-			return filepath.SkipDir
-		}
-		target := filepath.Join(dst, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o750)
-		}
-		b, err := os.ReadFile(p) //nolint:gosec // a fixture inside this repository
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(target, b, 0o600)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	dst := copyFixture(t, name)
 	if edit != nil {
 		edit(dst)
 	}
@@ -433,6 +417,7 @@ func fixtureCopyArgs(t *testing.T, name string, edit func(dst string), resolveAr
 // the resolver will not bind `gateway.updateStatus` to TransactionService on
 // the strength of the name, and must not.
 func TestRenameReportsLeftoversAndNeverPassesWithThem(t *testing.T) {
+	parallelTest(t)
 	const legacy = "src/main/java/com/pay/legacy/LegacyCaller.java"
 	root := fixtureCopyWith(t, "payment-platform", func(dst string) {
 		removeFixtureTests(t, dst)
@@ -502,6 +487,7 @@ func removeFixtureTests(t *testing.T, root string) {
 // and leave these behind unmentioned, which is what happened while they were
 // unbound.
 func TestRenameRefusesASiteBelowTheFloor(t *testing.T) {
+	parallelTest(t)
 	root := fixtureCopy(t, "payment-platform")
 	out, err := run(t, root, "rename", "updateStatus", "applyStatus", "--floor", "high")
 	if code := exitCodeOf(err); code == 0 {
@@ -522,6 +508,7 @@ func TestRenameRefusesASiteBelowTheFloor(t *testing.T) {
 // full-text size limit is recorded but has no searchable text. Its unbound
 // call must still be found, and the apply must exit 3.
 func TestRenameLeftoversIncludeFilesTheIndexHoldsNoTextFor(t *testing.T) {
+	parallelTest(t)
 	root := fixtureCopyWith(t, "payment-platform", func(dst string) {
 		// The fixture's own tests call updateStatus on receivers of unknown
 		// type, which bind below `high` and would stop the rename before the

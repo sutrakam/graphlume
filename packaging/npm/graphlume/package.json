@@ -1,0 +1,56 @@
+{
+  "name": "@sutrakam/graphlume",
+  "version": "0.0.0-dev",
+  "description": "Compiler-proven code intelligence for AI coding agents: callers, blast radius and tests over MCP, each with file:line evidence and a confidence level. Local, one Go binary.",
+  "keywords": [
+    "code-intelligence",
+    "scip",
+    "mcp-server",
+    "mcp",
+    "model-context-protocol",
+    "claude-code",
+    "codex",
+    "cursor",
+    "coding-agents",
+    "ai-coding",
+    "knowledge-graph",
+    "code-graph",
+    "call-graph",
+    "impact-analysis",
+    "static-analysis",
+    "tree-sitter",
+    "context-engineering",
+    "local-first",
+    "developer-tools",
+    "gemini-cli-extension"
+  ],
+  "homepage": "https://github.com/sutrakam/graphlume",
+  "bugs": "https://github.com/sutrakam/graphlume/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sutrakam/graphlume.git"
+  },
+  "license": "Apache-2.0",
+  "mcpName": "io.github.sutrakam/graphlume",
+  "bin": {
+    "graphlume": "bin/graphlume.js",
+    "gl": "bin/graphlume.js"
+  },
+  "files": [
+    "bin/graphlume.js",
+    "LICENSE",
+    "NOTICE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "optionalDependencies": {
+    "@sutrakam/graphlume-darwin-arm64": "0.0.0-dev",
+    "@sutrakam/graphlume-darwin-x64": "0.0.0-dev",
+    "@sutrakam/graphlume-linux-arm64": "0.0.0-dev",
+    "@sutrakam/graphlume-linux-x64": "0.0.0-dev",
+    "@sutrakam/graphlume-win32-arm64": "0.0.0-dev",
+    "@sutrakam/graphlume-win32-x64": "0.0.0-dev"
+  }
+}

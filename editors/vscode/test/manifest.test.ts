@@ -69,6 +69,14 @@ test('the manifest names the publisher, the licence and a compiled entry point',
   assert.equal(types, engine);
 });
 
+test('the extension targets VS Code 1.90, so forks on that release can install it', () => {
+  // I22: 1.90 is the oldest editor the extension is built and checked against.
+  // The typings are pinned to the same release, so `npm run compile` rejects
+  // any API that is newer than the engine it claims to support.
+  assert.equal(manifest.engines.vscode, '^1.90.0');
+  assert.equal(manifest.devDependencies['@types/vscode'], '~1.90.0');
+});
+
 test('the licence text shipped with the extension is the repository licence', () => {
   const repoLicence = path.resolve(EXTENSION_DIR, '..', '..', 'LICENSE');
   const own = fs.readFileSync(path.join(EXTENSION_DIR, 'LICENSE'), 'utf8');
@@ -96,6 +104,8 @@ test('the extension activates on its commands and on a workspace with .graphlume
 test('the four questions and the index command are contributed and registered', () => {
   const titles = Object.fromEntries(manifest.contributes.commands.map((c) => [c.command, c.title]));
   assert.equal(titles['graphlume.showCallers'], 'Show callers');
+  assert.equal(titles['graphlume.showCallees'], 'Show callees');
+  assert.equal(titles['graphlume.exploreSymbol'], 'Explore symbol');
   assert.equal(titles['graphlume.showImpact'], 'Show what this could break');
   assert.equal(titles['graphlume.showTests'], 'Show tests that reach this');
   assert.equal(titles['graphlume.showImplementations'], 'Show implementations');

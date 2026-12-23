@@ -11,14 +11,9 @@ PackageUrl: https://github.com/sutrakam/graphlume
 License: Apache-2.0
 LicenseUrl: https://github.com/sutrakam/graphlume/blob/main/LICENSE
 Copyright: Copyright 2026 The GraphLume Authors
-ShortDescription: Deterministic code intelligence and change safety for AI coding agents.
+ShortDescription: 'Compiler-proven code intelligence for AI coding agents: callers, blast radius and tests over MCP, each with file:line evidence and a confidence level. Local, one Go binary.'
 Description: |-
-  GraphLume indexes a repository into a local SQLite code graph of symbols,
-  references, APIs, database access, tests, configuration and Git history, and
-  serves it to AI coding agents over MCP, a CLI and REST. Every relationship
-  carries a confidence level and the source location that justifies it. It
-  ships as a single binary with no runtime dependencies and keeps its index on
-  the local disk.
+  Compiler-proven code intelligence for AI coding agents. A local MCP server and CLI: callers, blast radius, tests, routes and tables, each with file:line evidence and a confidence level. Exact edges from SCIP and the Go type checker; graded tree-sitter edges elsewhere. One Go binary, no network requests while indexing or answering.
 Moniker: graphlume
 Tags:
 - ai

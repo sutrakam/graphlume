@@ -20,6 +20,7 @@ import (
 // session. Five edits here rather than one, because a bug that only bites on
 // the second write would pass a single-edit test.
 func TestIncrementalEditDoesNotEraseAnalysisFacts(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 
 	src := filepath.Join(root, "src")

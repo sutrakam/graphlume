@@ -4,8 +4,9 @@
 # const (constant) and any var, also threadlocal (variable). Functions (function, or method inside a
 # struct/enum/union); struct and union fields (field); enum variants (constant); string-named
 # test blocks (function, named by the string).
-# A container written as the type of a local variable, or inside a function body, keeps no members
-# (a function there is a function, build.zig 43). Not recorded: @import bindings and "const Self = @This()", locals (declarations in a function
+# A container written as the type of a local variable keeps no members. A named struct, enum, union
+# or opaque declared inside a function body is a class with its members (build.zig 42-43). Not
+# recorded: @import bindings and "const Self = @This()", other locals (declarations in a function
 # body), error set members, "test name {}" doc tests, comptime blocks.
 # A file that is itself a struct (const Self = @This();) declares its fields at file level: each is a field (Store.zig).
 stack.zig	2	constant	mem
@@ -74,7 +75,8 @@ build.zig	21	function	puts
 build.zig	22	function	zig_entry
 build.zig	24	function	build
 build.zig	40	function	addAll
-build.zig	43	function	run
+build.zig	42	class	local_fn
+build.zig	43	method	run
 build.zig	51	constant	@"odd name"
 build.zig	52	variable	global_flag
 build.zig	53	variable	buffer
@@ -95,3 +97,5 @@ Store.zig	19	function	init
 Store.zig	23	function	add
 Store.zig	28	function	reset
 Store.zig	33	function	test "add one"
+uses.zig	3	function	twice
+uses.zig	7	function	run

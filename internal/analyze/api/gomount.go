@@ -2,8 +2,10 @@ package api
 
 import (
 	"path"
-	"regexp"
+	"strconv"
 	"strings"
+
+	"github.com/sutrakam/graphlume/internal/relazy"
 )
 
 // Go routers built in one function and filled in another.
@@ -60,6 +62,36 @@ type GoRouterFunc struct {
 type GoRouterVar struct {
 	Root   string
 	Prefix string
+	// Chain names the groups the expression was derived through after Root,
+	// outermost first, joined with "/": "v1" for `v1 := r.Group("/api")`,
+	// "v1/admin" for `admin := v1.Group("/admin")`, and a closure's router
+	// by its parameter and line ("r@12"). Middleware a group is given runs
+	// for the routes of that group and of groups derived from it, not for
+	// every route whose path happens to start with its prefix: gin's
+	// `testAuth := r.Group("/api/ping")` is not under `v1 := r.Group("/api")`,
+	// and v1.Use(auth) does not run for it.
+	Chain string
+}
+
+// derive is the chain of a group named name made from v.
+func (v GoRouterVar) derive(name string) string {
+	if v.Chain == "" {
+		return name
+	}
+	return v.Chain + "/" + name
+}
+
+// Under reports whether middleware attached to on runs for a route
+// registered on v: the same root, a prefix of v's, and v derived from on.
+func (on GoRouterVar) Under(v GoRouterVar) bool {
+	if on.Root != v.Root {
+		return false
+	}
+	a, b := strings.TrimSuffix(on.Prefix, "/"), strings.TrimSuffix(v.Prefix, "/")
+	if a != "" && a != b && !strings.HasPrefix(b, a+"/") {
+		return false
+	}
+	return on.Chain == "" || on.Chain == v.Chain || strings.HasPrefix(v.Chain, on.Chain+"/")
 }
 
 // GoRouteSite is where a route is registered.
@@ -86,30 +118,43 @@ type GoRouterCall struct {
 }
 
 var (
-	goPackage        = regexp.MustCompile(`^package\s+(\w+)`)
-	goImportOne      = regexp.MustCompile(`^import\s+(?:(\w+|\.|_)\s+)?"([^"]+)"`)
-	goImportLine     = regexp.MustCompile(`^(?:(\w+|\.|_)\s+)?"([^"]+)"`)
-	goRouterFuncDecl = regexp.MustCompile(`^func\s*(?:\(\s*\w*\s*\*?\s*(\w+)(?:\[[^\]]*\])?\s*\)\s*)?(\w+)\s*\(([^)]*)\)`)
-	goRouterType     = regexp.MustCompile(`^\*?(?:gin\.(?:RouterGroup|Engine|IRouter|IRoutes)|chi\.(?:Router|Mux)|echo\.(?:Group|Echo)|fiber\.(?:Router|App)|mux\.Router)\b`)
-	goNewRouter      = regexp.MustCompile(`\b(\w+)\s*:?=\s*(?:gin\.(?:Default|New)|chi\.NewRouter|chi\.NewMux|echo\.New|fiber\.New|mux\.NewRouter)\s*\(`)
-	goGroupVar       = regexp.MustCompile(`\b(\w+)\s*:?=\s*(\w+)\s*\.\s*Group\s*\(\s*"([^"]*)"`)
-	goSubrouter      = regexp.MustCompile(`\b(\w+)\s*:?=\s*(\w+)\s*\.\s*PathPrefix\s*\(\s*"([^"]*)"\s*\)\s*\.\s*Subrouter\s*\(`)
-	goClosure        = regexp.MustCompile(`\b(\w+)\s*\.\s*(?:Route|Group)\s*\(\s*(?:"([^"]*)"\s*,\s*)?func\s*\(\s*(\w+)\s`)
-	goMountCall      = regexp.MustCompile(`\b(\w+)\s*\.\s*Mount\s*\(\s*"([^"]*)"\s*,\s*(?:(?:\w+\s*\.\s*)*(\w+)\s*\.\s*)?(\w+)\s*\(\s*\)\s*\)`)
-	goRouteFunc      = regexp.MustCompile(`\b(\w+)\s*\.\s*Route\s*\(\s*"([^"]*)"\s*,\s*(?:(?:\w+\s*\.\s*)*(\w+)\s*\.\s*)?(\w+)\s*\)`)
-	goPassRouter     = regexp.MustCompile(`(?:^|[^\w.])(?:(?:\w+\s*\.\s*)*(\w+)\s*\.\s*)?(\w+)\s*\(\s*(\w+)(?:\s*\.\s*Group\s*\(\s*"([^"]*)"\s*\))?\s*\)`)
-	goReturnIdent    = regexp.MustCompile(`^return\s+(\w+)\s*$`)
-	goStringLit      = regexp.MustCompile("\"(?:[^\"\\\\]|\\\\.)*\"|`[^`]*`|'(?:[^'\\\\]|\\\\.)*'")
+	goPackage        = relazy.New(`^package\s+(\w+)`)
+	goImportOne      = relazy.New(`^import\s+(?:(\w+|\.|_)\s+)?"([^"]+)"`)
+	goImportLine     = relazy.New(`^(?:(\w+|\.|_)\s+)?"([^"]+)"`)
+	goRouterFuncDecl = relazy.New(`^func\s*(?:\(\s*\w*\s*\*?\s*(\w+)(?:\[[^\]]*\])?\s*\)\s*)?(\w+)\s*\(([^)]*)\)`)
+	goRouterType     = relazy.New(`^\*?(?:gin\.(?:RouterGroup|Engine|IRouter|IRoutes)|chi\.(?:Router|Mux)|echo\.(?:Group|Echo)|fiber\.(?:Router|App)|mux\.Router)\b`)
+	goNewRouter      = relazy.New(`\b(\w+)\s*:?=\s*(?:gin\.(?:Default|New)|chi\.NewRouter|chi\.NewMux|echo\.New|fiber\.New|mux\.NewRouter)\s*\(`)
+	goWrapperNew     = relazy.New(`^(\w+)\s*:?=\s*\w+\s*\.\s*New\w*\s*\(\s*\)`)
+	goGroupVar       = relazy.New(`\b(\w+)\s*:?=\s*(\w+)\s*\.\s*Group\s*\(\s*"([^"]*)"`)
+	goSubrouter      = relazy.New(`\b(\w+)\s*:?=\s*(\w+)\s*\.\s*PathPrefix\s*\(\s*"([^"]*)"\s*\)\s*\.\s*Subrouter\s*\(`)
+	goClosure        = relazy.New(`\b(\w+)\s*\.\s*(?:Route|Group)\s*\(\s*(?:"([^"]*)"\s*,\s*)?func\s*\(\s*(\w+)\s`)
+	goMountCall      = relazy.New(`\b(\w+)\s*\.\s*Mount\s*\(\s*"([^"]*)"\s*,\s*(?:(?:\w+\s*\.\s*)*(\w+)\s*\.\s*)?(\w+)\s*\(\s*\)\s*\)`)
+	goRouteFunc      = relazy.New(`\b(\w+)\s*\.\s*Route\s*\(\s*"([^"]*)"\s*,\s*(?:(?:\w+\s*\.\s*)*(\w+)\s*\.\s*)?(\w+)\s*\)`)
+	goPassRouter     = relazy.New(`(?:^|[^\w.])(?:(?:\w+\s*\.\s*)*(\w+)\s*\.\s*)?(\w+)\s*\(\s*(\w+)(?:\s*\.\s*Group\s*\(\s*"([^"]*)"\s*\))?\s*\)`)
+	goReturnIdent    = relazy.New(`^return\s+(\w+)\s*$`)
+	goStringLit      = relazy.New("\"(?:[^\"\\\\]|\\\\.)*\"|`[^`]*`|'(?:[^'\\\\]|\\\\.)*'")
 )
 
 // GoRouters reads one Go file's router functions, route sites and calls.
 func GoRouters(src []byte) GoRouterFile {
-	lines := strings.Split(string(src), "\n")
+	return walkGoRouterScopes(strings.Split(string(src), "\n"), nil)
+}
+
+// walkGoRouterScopes reads a file's routers as GoRouters does. hook, when set,
+// is called for every line inside a function, after the line's router
+// scopes are opened, with the function's key and the resolver of router
+// names at that line (goguards.go reads middleware through it).
+func walkGoRouterScopes(lines []string, hook func(i int, fn string, resolve func(string) (GoRouterVar, bool))) GoRouterFile {
 	out := GoRouterFile{Imports: map[string]string{}, Funcs: map[string]*GoRouterFunc{}, Routes: map[int]GoRouteSite{}}
 
 	inImports := false
 	var fn *GoRouterFunc
 	var vars map[string]GoRouterVar
+	// Variables the function initialises from a constructor call of another
+	// package (`r := router.New()`): an application's own wrapper around
+	// echo.New or gin.Default. Such a variable is taken for a router once
+	// it is grouped with a literal prefix, `r.Group("/api")`.
+	var made map[string]bool
 	type scope struct {
 		name  string
 		v     GoRouterVar
@@ -165,6 +210,7 @@ func GoRouters(src []byte) GoRouterFile {
 				fn = &GoRouterFunc{Recv: m[1], Name: m[2], Param: routerParam(m[3])}
 				out.Funcs[fn.Key()] = fn
 				vars = map[string]GoRouterVar{}
+				made = map[string]bool{}
 				closures = nil
 				depth = 0
 			}
@@ -183,21 +229,34 @@ func GoRouters(src []byte) GoRouterFile {
 		if m := findIf(strings.Contains(line, "func") && (strings.Contains(line, "Route") || strings.Contains(line, "Group")), goClosure, line); m != nil {
 			if parent, ok := resolve(m[1]); ok {
 				closures = append(closures, scope{name: m[3],
-					v: GoRouterVar{Root: parent.Root, Prefix: joinRoutePath(parent.Prefix, m[2])}, depth: depth})
+					v: GoRouterVar{Root: parent.Root, Prefix: joinRoutePath(parent.Prefix, m[2]),
+						Chain: parent.derive(m[3] + "@" + strconv.Itoa(i+1))}, depth: depth})
 			}
 		}
 		if m := findIf(strings.Contains(line, "New") || strings.Contains(line, "Default"), goNewRouter, line); m != nil {
 			vars[m[1]] = GoRouterVar{Root: m[1]}
 		}
+		if m := findIf(strings.Contains(line, "New"), goWrapperNew, line); m != nil {
+			made[m[1]] = true
+		}
 		if m := findIf(hasQuote && strings.Contains(line, "Group"), goGroupVar, line); m != nil {
+			if _, ok := resolve(m[2]); !ok && made[m[2]] {
+				vars[m[2]] = GoRouterVar{Root: m[2]}
+			}
 			if parent, ok := resolve(m[2]); ok {
-				vars[m[1]] = GoRouterVar{Root: parent.Root, Prefix: joinRoutePath(parent.Prefix, m[3])}
+				vars[m[1]] = GoRouterVar{Root: parent.Root, Prefix: joinRoutePath(parent.Prefix, m[3]), Chain: parent.derive(m[1])}
 			}
 		}
 		if m := findIf(strings.Contains(line, "Subrouter"), goSubrouter, line); m != nil {
 			if parent, ok := resolve(m[2]); ok {
-				vars[m[1]] = GoRouterVar{Root: parent.Root, Prefix: joinRoutePath(parent.Prefix, m[3])}
+				vars[m[1]] = GoRouterVar{Root: parent.Root, Prefix: joinRoutePath(parent.Prefix, m[3]), Chain: parent.derive(m[1])}
 			}
+		}
+		if hook != nil {
+			hook(i, fn.Key(), resolve)
+		}
+		if stripped, _ := goStripWith(line); stripped != line {
+			line = stripped
 		}
 		if m := findIf(hasQuote, goRouterVerb, line); m != nil {
 			if v, ok := resolve(m[1]); ok {
@@ -207,12 +266,12 @@ func GoRouters(src []byte) GoRouterFile {
 		if m := findIf(hasQuote && strings.Contains(line, "Mount"), goMountCall, line); m != nil {
 			if v, ok := resolve(m[1]); ok {
 				fn.Calls = append(fn.Calls, GoRouterCall{Qual: m[3], Func: m[4], Mounted: true,
-					Arg: GoRouterVar{Root: v.Root, Prefix: joinRoutePath(v.Prefix, m[2])}, Line: i + 1})
+					Arg: GoRouterVar{Root: v.Root, Prefix: joinRoutePath(v.Prefix, m[2]), Chain: v.Chain}, Line: i + 1})
 			}
 		} else if m := findIf(hasQuote && strings.Contains(line, "Route"), goRouteFunc, line); m != nil && m[4] != "func" {
 			if v, ok := resolve(m[1]); ok {
 				fn.Calls = append(fn.Calls, GoRouterCall{Qual: m[3], Func: m[4],
-					Arg: GoRouterVar{Root: v.Root, Prefix: joinRoutePath(v.Prefix, m[2])}, Line: i + 1})
+					Arg: GoRouterVar{Root: v.Root, Prefix: joinRoutePath(v.Prefix, m[2]), Chain: v.Chain}, Line: i + 1})
 			}
 		} else if len(vars) > 0 || len(closures) > 0 || (fn != nil && fn.Param != "") {
 			// A call passes a router on only if its argument resolves to one,
@@ -229,7 +288,7 @@ func GoRouters(src []byte) GoRouterFile {
 					continue
 				}
 				fn.Calls = append(fn.Calls, GoRouterCall{Qual: qual, Func: callee,
-					Arg: GoRouterVar{Root: v.Root, Prefix: joinRoutePath(v.Prefix, m[4])}, Line: i + 1})
+					Arg: GoRouterVar{Root: v.Root, Prefix: joinRoutePath(v.Prefix, m[4]), Chain: v.Chain}, Line: i + 1})
 			}
 		}
 		if m := goReturnIdent.FindStringSubmatch(line); m != nil {
@@ -324,7 +383,7 @@ func GoModulePath(gomod string) string {
 
 // findIf is re.FindStringSubmatch when ok, the cheap test of a literal the
 // pattern cannot match without, and nil otherwise.
-func findIf(ok bool, re *regexp.Regexp, line string) []string {
+func findIf(ok bool, re *relazy.Regexp, line string) []string {
 	if !ok {
 		return nil
 	}

@@ -2,7 +2,16 @@
 # on the commit it passed, then run this workflow from that tag (Actions ->
 # Release -> Run workflow -> Use workflow from: Tags -> vX.Y.Z). verify refuses
 # a commit CI has not passed; the jobs after release add
-# signatures, SBOMs, MCP bundles, the container image and the Homebrew formula.
+# signatures, SBOMs, MCP bundles, the container images (lean and full), the
+# Homebrew formula and Scoop and winget manifests, the npm packages and the
+# MCP Registry entry. They are
+# jobs here because a release made with GITHUB_TOKEN starts no `on: release`
+# workflow. A channel whose secret is not set renders its files, says so in a
+# notice and succeeds.
+#
+# The archives are built and attested in build-release.yml, a reusable workflow
+# this one calls, with no build cache; publish releases what it built. The
+# docs say SLSA Build L2 until an external reviewer agrees L3 is met.
 name: Release
 
 on:
@@ -15,7 +24,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  GO_VERSION: "1.26.11"
+  GO_VERSION: "1.26.12"
   IMAGE: ghcr.io/sutrakam/graphlume
 
 jobs:
@@ -23,12 +32,12 @@ jobs:
     name: Verify before publishing
     if: github.triggering_actor == 'satyendrakumarsingh' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
       contents: read
       actions: read # read the CI runs for this commit
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # The release publishes only a commit the CI workflow has already passed.
       # Running the whole suite again here repeated that work on a busier
       # runner, where a timing test could fail a release CI had cleared.
@@ -45,35 +54,45 @@ jobs:
             exit 1
           fi
           echo "CI passed on $sha ($runs run(s))."
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - name: gofmt and vet
         run: |
           test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
           go vet ./...
+      # A release must not ship without the model: no fallback here. It is
+      # rebuilt from the pinned upstream weights and checked against the pin.
+      - name: build the pinned semantic model and check its digest
+        shell: bash
+        run: scripts/release/build-model.sh --out "$RUNNER_TEMP/blink-code-16m-int8.glsm"
+      - name: the gate must fail on a swallowed connection (negative control)
+        shell: bash
+        run: |
+          set +e
+          scripts/verify-zero-egress.sh --model-asset "$RUNNER_TEMP/blink-code-16m-int8.glsm" --strace --negative-control
+          rc=$?
+          set -e
+          [ "$rc" -eq 1 ] || { echo "::error::the zero-egress gate did not catch the negative control (exit $rc)"; exit 1; }
+      - name: no network used
+        run: scripts/verify-zero-egress.sh --model-asset "$RUNNER_TEMP/blink-code-16m-int8.glsm" --strace
 
-  release:
-    name: Build & Publish Release
+  vars:
+    name: Resolve Version and Tag
     needs: verify
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
     permissions:
-      contents: write # create the release and upload its assets
+      contents: read
     outputs:
       version: ${{ steps.vars.outputs.version }}
       tag_name: ${{ steps.vars.outputs.tag_name }}
       is_prerelease: ${{ steps.vars.outputs.is_prerelease }}
+      title: ${{ steps.vars.outputs.title }}
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-
-      - name: Setup Go Environment
-        uses: actions/setup-go@v7
-        with:
-          go-version: "${{ env.GO_VERSION }}"
-          cache: true
 
       - name: Resolve Version and Tag
         id: vars
@@ -107,100 +126,47 @@ jobs:
             echo "title=${TITLE}"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Cross-compile Multi-arch Targets and Create Universal Binary
-        shell: bash
-        env:
-          VERSION: ${{ steps.vars.outputs.version }}
-        run: |
-          set -euo pipefail
-          build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          commit=$(git rev-parse HEAD)
-          pkg="github.com/sutrakam/graphlume/internal/cli"
-          ldflags="-s -w -X ${pkg}.Version=${VERSION} -X ${pkg}.Commit=${commit} -X ${pkg}.BuildTime=${build_time}"
+  # Builds, checks and attests the archives in build-release.yml (SLSA Build L3
+  # through a reusable workflow); publish below releases what it built.
+  build:
+    name: Build Release Archives
+    needs: [verify, vars]
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/build-release.yml
+    with:
+      version: ${{ needs.vars.outputs.version }}
 
-          mkdir -p dist
+  publish:
+    name: Publish Release
+    needs: [vars, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # create the release and upload its assets
+    outputs:
+      version: ${{ needs.vars.outputs.version }}
+      tag_name: ${{ needs.vars.outputs.tag_name }}
+      is_prerelease: ${{ needs.vars.outputs.is_prerelease }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-          echo "==> Building darwin/amd64"
-          mkdir -p dist/darwin_amd64
-          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags "$ldflags" -o dist/darwin_amd64/graphlume ./cmd/graphlume
-          cp LICENSE NOTICE README.md dist/darwin_amd64/
-          tar -czf "dist/graphlume_${VERSION}_darwin_amd64.tar.gz" -C dist/darwin_amd64 graphlume LICENSE NOTICE README.md
-
-          echo "==> Building darwin/arm64"
-          mkdir -p dist/darwin_arm64
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o dist/darwin_arm64/graphlume ./cmd/graphlume
-          cp LICENSE NOTICE README.md dist/darwin_arm64/
-          tar -czf "dist/graphlume_${VERSION}_darwin_arm64.tar.gz" -C dist/darwin_arm64 graphlume LICENSE NOTICE README.md
-
-          echo "==> Creating universal macOS binary (graphlume-mac.zip)"
-          sudo apt-get update && sudo apt-get install -y llvm zip
-          mkdir -p dist/universal_mac
-          lipo="$(command -v llvm-lipo || find /usr/bin /usr/lib/llvm-*/bin -name 'llvm-lipo*' -type f -o -name 'llvm-lipo*' -type l 2>/dev/null | sort -V | tail -n1)"
-          if [ -z "$lipo" ]; then echo "::error::llvm-lipo not found after installing llvm"; exit 1; fi
-          "$lipo" -create -output dist/universal_mac/graphlume dist/darwin_amd64/graphlume dist/darwin_arm64/graphlume
-          cp LICENSE NOTICE README.md dist/universal_mac/
-          (cd dist/universal_mac && zip -qr "../graphlume-mac.zip" graphlume LICENSE NOTICE README.md)
-
-          echo "==> Building linux/amd64"
-          mkdir -p dist/linux_amd64
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$ldflags" -o dist/linux_amd64/graphlume ./cmd/graphlume
-          cp LICENSE NOTICE README.md dist/linux_amd64/
-          tar -czf "dist/graphlume_${VERSION}_linux_amd64.tar.gz" -C dist/linux_amd64 graphlume LICENSE NOTICE README.md
-
-          echo "==> Building linux/arm64"
-          mkdir -p dist/linux_arm64
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o dist/linux_arm64/graphlume ./cmd/graphlume
-          cp LICENSE NOTICE README.md dist/linux_arm64/
-          tar -czf "dist/graphlume_${VERSION}_linux_arm64.tar.gz" -C dist/linux_arm64 graphlume LICENSE NOTICE README.md
-
-          echo "==> Building linux/amd64 (cgo parser)"
-          sudo apt-get install -y gcc-aarch64-linux-gnu
-          mkdir -p dist/linux_amd64_cgo
-          CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -tags cgo_parser -trimpath -ldflags "$ldflags" -o dist/linux_amd64_cgo/graphlume ./cmd/graphlume
-          cp LICENSE NOTICE README.md dist/linux_amd64_cgo/
-          tar -czf "dist/graphlume_${VERSION}_linux_amd64_cgo.tar.gz" -C dist/linux_amd64_cgo graphlume LICENSE NOTICE README.md
-
-          echo "==> Building linux/arm64 (cgo parser)"
-          mkdir -p dist/linux_arm64_cgo
-          CC=aarch64-linux-gnu-gcc CGO_ENABLED=1 GOOS=linux GOARCH=arm64 go build -tags cgo_parser -trimpath -ldflags "$ldflags" -o dist/linux_arm64_cgo/graphlume ./cmd/graphlume
-          cp LICENSE NOTICE README.md dist/linux_arm64_cgo/
-          tar -czf "dist/graphlume_${VERSION}_linux_arm64_cgo.tar.gz" -C dist/linux_arm64_cgo graphlume LICENSE NOTICE README.md
-
-          echo "==> Building windows/amd64"
-          mkdir -p dist/windows_amd64
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$ldflags" -o dist/windows_amd64/graphlume.exe ./cmd/graphlume
-          cp LICENSE NOTICE README.md dist/windows_amd64/
-          (cd dist/windows_amd64 && zip -qr "../graphlume_${VERSION}_windows_amd64.zip" graphlume.exe LICENSE NOTICE README.md)
-          cp dist/windows_amd64/graphlume.exe dist/graphlume.exe
-
-          rm -rf dist/darwin_amd64 dist/darwin_arm64 dist/universal_mac dist/linux_amd64 dist/linux_arm64 dist/linux_amd64_cgo dist/linux_arm64_cgo dist/windows_amd64
-
-          echo "==> Generating SHA256 checksums"
-          # shellcheck disable=SC2035
-          (cd dist && shasum -a 256 *.tar.gz *.zip *.exe > SHA256SUMS)
-          cat dist/SHA256SUMS
-
-      - name: Verify Version Stamp
-        shell: bash
-        env:
-          VERSION: ${{ steps.vars.outputs.version }}
-        run: ./scripts/release/verify-stamp.sh "$VERSION"
-
-      - name: Upload Artifacts
-        uses: actions/upload-artifact@v7
+      - name: Download Release Artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: graphlume-release-${{ steps.vars.outputs.version }}
-          path: |
-            dist/*.tar.gz
-            dist/*.zip
-            dist/graphlume.exe
-            dist/SHA256SUMS
-          if-no-files-found: error
+          name: graphlume-release-${{ needs.vars.outputs.version }}
+          path: dist
+
+      - name: Check Artifacts Against SHA256SUMS
+        run: (cd dist && sha256sum -c SHA256SUMS)
 
       - name: Release Notes from the Changelog
         shell: bash
         env:
-          TAG_NAME: ${{ steps.vars.outputs.tag_name }}
+          TAG_NAME: ${{ needs.vars.outputs.tag_name }}
         run: |
           set -euo pipefail
           v="${TAG_NAME#v}"
@@ -208,14 +174,15 @@ jobs:
           if [ ! -s dist/RELEASE_NOTES.md ]; then echo "::error::CHANGELOG.md has no section for $v"; exit 1; fi
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
-          tag_name: ${{ steps.vars.outputs.tag_name }}
-          name: ${{ steps.vars.outputs.title }}
+          tag_name: ${{ needs.vars.outputs.tag_name }}
+          name: ${{ needs.vars.outputs.title }}
           draft: false
-          prerelease: ${{ steps.vars.outputs.is_prerelease == 'true' }}
+          prerelease: ${{ needs.vars.outputs.is_prerelease == 'true' }}
           body_path: dist/RELEASE_NOTES.md
           files: |
+            dist/*.tar.xz
             dist/*.tar.gz
             dist/*.zip
             dist/graphlume.exe
@@ -223,9 +190,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+
   provenance:
     name: Sign, Attest & SBOM
-    needs: release
+    needs: publish
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -233,18 +201,18 @@ jobs:
       id-token: write # the OIDC token Sigstore exchanges for a signing certificate
       attestations: write # store the build-provenance attestations
     env:
-      VERSION: ${{ needs.release.outputs.version }}
-      TAG_NAME: ${{ needs.release.outputs.tag_name }}
+      VERSION: ${{ needs.publish.outputs.version }}
+      TAG_NAME: ${{ needs.publish.outputs.tag_name }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download Release Artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: graphlume-release-${{ needs.release.outputs.version }}
+          name: graphlume-release-${{ needs.publish.outputs.version }}
           path: dist
 
       - name: Check Artifacts Against SHA256SUMS
@@ -258,7 +226,7 @@ jobs:
       - name: Setup Go Environment
         id: go
         if: ${{ !cancelled() && steps.check.outcome == 'success' }}
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: "${{ env.GO_VERSION }}"
           cache: false
@@ -272,7 +240,7 @@ jobs:
           ./scripts/release/sbom.sh "$VERSION" dist sbom
 
       - name: Attach SBOMs to the Release
-        if: ${{ !cancelled() && steps.sbom.outcome == 'success' && needs.release.outputs.is_prerelease == 'false' }}
+        if: ${{ !cancelled() && steps.sbom.outcome == 'success' && needs.publish.outputs.is_prerelease == 'false' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -281,7 +249,7 @@ jobs:
       - name: Install cosign
         id: cosign
         if: ${{ !cancelled() && steps.check.outcome == 'success' }}
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Sign SHA256SUMS
         if: ${{ !cancelled() && steps.cosign.outcome == 'success' }}
@@ -293,25 +261,16 @@ jobs:
             dist/SHA256SUMS
           gh release upload "$TAG_NAME" dist/SHA256SUMS.sigstore.json --clobber
 
-      - name: Attest Build Provenance (archives)
-        if: ${{ !cancelled() && steps.check.outcome == 'success' }}
-        uses: actions/attest-build-provenance@v4
-        with:
-          subject-path: |
-            dist/*.tar.gz
-            dist/*.zip
-            dist/graphlume.exe
-
       - name: Attest Build Provenance (SBOMs)
-        if: ${{ !cancelled() && steps.sbom.outcome == 'success' && needs.release.outputs.is_prerelease == 'false' }}
-        uses: actions/attest-build-provenance@v4
+        if: ${{ !cancelled() && steps.sbom.outcome == 'success' && needs.publish.outputs.is_prerelease == 'false' }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: sbom/*.cdx.json
 
   bundle:
     name: MCP Bundles
-    needs: release
-    if: ${{ needs.release.outputs.is_prerelease == 'false' }}
+    needs: publish
+    if: ${{ needs.publish.outputs.is_prerelease == 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -319,18 +278,18 @@ jobs:
       id-token: write # the OIDC token Sigstore exchanges for a signing certificate
       attestations: write # store the build-provenance attestation
     env:
-      VERSION: ${{ needs.release.outputs.version }}
-      TAG_NAME: ${{ needs.release.outputs.tag_name }}
+      VERSION: ${{ needs.publish.outputs.version }}
+      TAG_NAME: ${{ needs.publish.outputs.tag_name }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download Release Artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: graphlume-release-${{ needs.release.outputs.version }}
+          name: graphlume-release-${{ needs.publish.outputs.version }}
           path: dist
 
       - name: Build MCP Bundles
@@ -349,29 +308,29 @@ jobs:
 
       - name: Attest Build Provenance (bundles)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: mcpb/*.mcpb
 
   homebrew:
     name: Homebrew Formula
-    needs: release
-    if: ${{ needs.release.outputs.is_prerelease == 'false' }}
+    needs: publish
+    if: ${{ needs.publish.outputs.is_prerelease == 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: {}
     env:
-      TAG_NAME: ${{ needs.release.outputs.tag_name }}
+      TAG_NAME: ${{ needs.publish.outputs.tag_name }}
       TAP: sutrakam/homebrew-tap
       GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download Release Artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: graphlume-release-${{ needs.release.outputs.version }}
+          name: graphlume-release-${{ needs.publish.outputs.version }}
           path: dist
 
       - name: Render the Formula
@@ -412,9 +371,472 @@ jobs:
               --body "Formula rendered from the ${TAG_NAME} SHA256SUMS by the release workflow."
           fi
 
+  scoop:
+    name: Scoop Manifest
+    needs: publish
+    if: ${{ needs.publish.outputs.is_prerelease == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    env:
+      TAG_NAME: ${{ needs.publish.outputs.tag_name }}
+      BUCKET: sutrakam/scoop-bucket
+      GH_TOKEN: ${{ secrets.SCOOP_BUCKET_TOKEN }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Download Release Artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: graphlume-release-${{ needs.publish.outputs.version }}
+          path: dist
+
+      - name: Render the Manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
+          ./scripts/release/update-manifests.sh "$TAG_NAME" dist/SHA256SUMS
+          cp packaging/scoop/graphlume.json "$RUNNER_TEMP/graphlume.json"
+
+      - name: Open the Bump on the Bucket
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::SCOOP_BUCKET_TOKEN is not set; the manifest was rendered and not published."
+            exit 0
+          fi
+          branch="graphlume-${TAG_NAME}"
+          git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${BUCKET}.git" "$RUNNER_TEMP/bucket"
+          cd "$RUNNER_TEMP/bucket"
+          git checkout -b "$branch"
+          mkdir -p bucket
+          cp "$RUNNER_TEMP/graphlume.json" bucket/graphlume.json
+          git add bucket/graphlume.json
+          if git diff --cached --quiet; then
+            echo "The bucket already has this manifest."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "graphlume ${TAG_NAME}"
+          git push -q --force origin "$branch"
+          if gh pr view "$branch" --repo "$BUCKET" >/dev/null 2>&1; then
+            echo "The pull request for ${branch} is already open; its branch was updated."
+          else
+            gh pr create --repo "$BUCKET" --head "$branch" --base main \
+              --title "graphlume ${TAG_NAME}" \
+              --body "Manifest rendered from the ${TAG_NAME} SHA256SUMS by the release workflow."
+          fi
+
+  # Winget. Komac updates a package already in microsoft/winget-pkgs; the first
+  # version goes in by hand (docs/operations/distribution.md#winget). WINGET_TOKEN
+  # is a classic personal access token with public_repo: Komac cannot open the
+  # pull request with a fine-grained one. This job holds that token, so it
+  # checks out and runs nothing from the repository.
+  winget:
+    name: Winget Manifest
+    needs: publish
+    if: ${{ needs.publish.outputs.is_prerelease == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {}
+    env:
+      TAG_NAME: ${{ needs.publish.outputs.tag_name }}
+      KOMAC_VERSION: "2.17.2"
+      KOMAC_SHA256: "b03b020eec98acfb0b53e284a6e21815b884be33de6785b97e7a120f0e748966"
+      GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+    steps:
+      - name: Install Komac (pinned)
+        shell: bash
+        run: |
+          set -euo pipefail
+          a="komac-${KOMAC_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$a" "https://github.com/russellbanks/Komac/releases/download/v${KOMAC_VERSION}/$a"
+          echo "${KOMAC_SHA256}  $RUNNER_TEMP/$a" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/komac" && tar -xzf "$RUNNER_TEMP/$a" -C "$RUNNER_TEMP/komac"
+          komac="$(find "$RUNNER_TEMP/komac" -type f -name komac | head -n1)"
+          [ -x "$komac" ] || { echo "::error::no komac binary in $a"; exit 1; }
+          echo "KOMAC=$komac" >> "$GITHUB_ENV"
+
+      - name: Submit to winget-pkgs
+        shell: bash
+        run: |
+          set -euo pipefail
+          code="$(curl -sS -o /dev/null -w '%{http_code}' https://api.github.com/repos/microsoft/winget-pkgs/contents/manifests/s/Sutrakam/GraphLume)"
+          if [ "$code" = 404 ]; then
+            echo "::notice::Sutrakam.GraphLume is not in winget-pkgs yet; submit the first version by hand (docs/operations/distribution.md#winget)."
+            exit 0
+          fi
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG_NAME}/graphlume_${TAG_NAME}_windows_amd64.zip"
+          args=(update Sutrakam.GraphLume --version "${TAG_NAME#v}" --urls "$url"
+                --release-notes-url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG_NAME}"
+                --output "$RUNNER_TEMP/winget")
+          if [ -z "$GITHUB_TOKEN" ]; then
+            echo "::notice::WINGET_TOKEN is not set; the manifest was not submitted. Run: komac ${args[*]} --submit"
+            exit 0
+          fi
+          "$KOMAC" "${args[@]}" --dry-run
+          "$KOMAC" "${args[@]}" --submit
+
+  # @sutrakam/graphlume and one package per platform, built from the release
+  # archives by scripts/release/build-npm.sh. They are always built and
+  # installed offline on the runner; they are published only when the NPM_TOKEN
+  # secret is set, and a version already on the registry is left alone.
+  npm:
+    name: npm Packages
+    needs: publish
+    if: ${{ needs.publish.outputs.is_prerelease == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read # checkout
+      id-token: write # the OIDC token npm exchanges for a provenance statement
+    env:
+      TAG_NAME: ${{ needs.publish.outputs.tag_name }}
+      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Download Release Artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: graphlume-release-${{ needs.publish.outputs.version }}
+          path: dist
+
+      - name: Build the Packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          npm --version
+          (cd dist && sha256sum -c SHA256SUMS)
+          ./scripts/release/build-npm.sh "$TAG_NAME" dist npm
+          ./scripts/release/smoke-npm.sh "$TAG_NAME" npm
+
+      - name: Publish to npm
+        if: ${{ env.NODE_AUTH_TOKEN != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # npm expands ${NODE_AUTH_TOKEN} when it reads .npmrc, so the token
+          # itself is never written to disk.
+          # shellcheck disable=SC2016
+          npm config set //registry.npmjs.org/:_authToken '${NODE_AUTH_TOKEN}'
+          while IFS= read -r tgz; do
+            spec="$(tar -xOzf "npm/$tgz" package/package.json | jq -r '.name + "@" + .version')"
+            if npm view "$spec" version >/dev/null 2>&1; then
+              echo "::notice::${spec} is already on npm."
+              continue
+            fi
+            npm publish "npm/$tgz" --access public --provenance --ignore-scripts
+          done < npm/NPM_PACKAGES
+
+      - name: No npm Token
+        if: ${{ env.NODE_AUTH_TOKEN == '' }}
+        run: echo "::notice::NPM_TOKEN is not set; the npm packages were built and tested, and not published."
+
+  # Wheels that carry the release binary as a script, for pipx, uv tool and
+  # uvx. Built and checked always; uploaded when PYPI_TOKEN is set.
+  pypi:
+    name: PyPI Wheels
+    needs: publish
+    if: ${{ needs.publish.outputs.is_prerelease == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # checkout
+    env:
+      TAG_NAME: ${{ needs.publish.outputs.tag_name }}
+      TWINE_USERNAME: __token__
+      TWINE_PASSWORD: ${{ secrets.PYPI_TOKEN }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Download Release Artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: graphlume-release-${{ needs.publish.outputs.version }}
+          path: dist
+
+      - name: Build and Check the Wheels
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
+          python3 -I scripts/release/build-pypi.py "$TAG_NAME" dist wheels
+          python3 -m venv /tmp/wheel-check
+          /tmp/wheel-check/bin/pip install --no-index wheels/*manylinux_2_17_x86_64*.whl
+          /tmp/wheel-check/bin/graphlume version
+
+      - name: Publish to PyPI
+        if: ${{ env.TWINE_PASSWORD != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet twine
+          python3 -m twine upload --skip-existing wheels/*.whl
+
+      - name: No PyPI Token
+        if: ${{ env.TWINE_PASSWORD == '' }}
+        run: echo "::notice::PYPI_TOKEN is not set; the wheels were built and checked, and not published."
+
+  # The editor extension, for the VS Code Marketplace and Open VSX (which
+  # Cursor, Windsurf and VSCodium install from). The .vsix is attached to the
+  # release either way; each store is published to when its token is set.
+  vscode:
+    name: VS Code Extension
+    needs: publish
+    if: ${{ needs.publish.outputs.is_prerelease == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # attach the .vsix to the release
+    env:
+      TAG_NAME: ${{ needs.publish.outputs.tag_name }}
+      GH_TOKEN: ${{ github.token }}
+      VSCE_PAT: ${{ secrets.VSCE_PAT }}
+      OVSX_PAT: ${{ secrets.OVSX_PAT }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with: { node-version: "26" }
+
+      - name: Package the Extension
+        shell: bash
+        working-directory: editors/vscode
+        run: |
+          set -euo pipefail
+          npm ci
+          npm version "${TAG_NAME#v}" --no-git-tag-version --allow-same-version
+          npm test
+          npx --yes @vscode/vsce package --no-dependencies -o "graphlume-vscode-${TAG_NAME}.vsix"
+          gh release upload "$TAG_NAME" "graphlume-vscode-${TAG_NAME}.vsix" --clobber
+
+      - name: Publish to the VS Code Marketplace
+        if: ${{ env.VSCE_PAT != '' }}
+        working-directory: editors/vscode
+        run: npx --yes @vscode/vsce publish --no-dependencies --packagePath "graphlume-vscode-${TAG_NAME}.vsix" --pat "$VSCE_PAT"
+
+      - name: Publish to Open VSX
+        if: ${{ env.OVSX_PAT != '' }}
+        working-directory: editors/vscode
+        run: npx --yes ovsx publish "graphlume-vscode-${TAG_NAME}.vsix" --pat "$OVSX_PAT"
+
+  # .deb and .rpm packages of the release binaries, attached to the release.
+  linux-packages:
+    name: deb and rpm Packages
+    needs: publish
+    if: ${{ needs.publish.outputs.is_prerelease == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # attach the packages to the release
+    env:
+      TAG_NAME: ${{ needs.publish.outputs.tag_name }}
+      GH_TOKEN: ${{ github.token }}
+      RPM_GPG_PRIVATE_KEY: ${{ secrets.RPM_GPG_PRIVATE_KEY }}
+      NFPM_RPM_PASSPHRASE: ${{ secrets.RPM_GPG_PASSPHRASE }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: "${{ env.GO_VERSION }}"
+
+      - name: Download Release Artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: graphlume-release-${{ needs.publish.outputs.version }}
+          path: dist
+
+      - name: Build, Check and Attach the Packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
+          extra=()
+          if [ -n "$RPM_GPG_PRIVATE_KEY" ]; then
+            # Sign the .rpm files, and publish the public key users import.
+            printf '%s\n' "$RPM_GPG_PRIVATE_KEY" > "$RUNNER_TEMP/rpm.key"
+            export RPM_SIGNING_KEY_FILE="$RUNNER_TEMP/rpm.key"
+            gpg --batch --import "$RPM_SIGNING_KEY_FILE"
+            gpg --batch --armor --export > linux-packages-key.asc
+            extra+=(linux-packages-key.asc)
+          else
+            echo "::notice::RPM_GPG_PRIVATE_KEY is not set; the .rpm files are unsigned (install them with rpm -i --nosignature)."
+          fi
+          ./scripts/release/build-linux-packages.sh "$TAG_NAME" dist linux-packages
+          sudo dpkg -i linux-packages/graphlume_*_amd64.deb
+          graphlume version
+          gh release upload "$TAG_NAME" linux-packages/*.deb linux-packages/*.rpm linux-packages/LINUX_PACKAGES_SHA256SUMS "${extra[@]}" --clobber
+
+  # The AUR package (graphlume-bin) and the Nix flake's sources.json, both
+  # rendered from SHA256SUMS. The AUR is pushed to when AUR_SSH_KEY is set;
+  # sources.json is proposed as a pull request to this repository.
+  aur-nix:
+    name: AUR and Nix
+    needs: publish
+    if: ${{ needs.publish.outputs.is_prerelease == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # push the sources.json branch and attach the PKGBUILD
+      pull-requests: write # open the sources.json pull request
+    env:
+      TAG_NAME: ${{ needs.publish.outputs.tag_name }}
+      GH_TOKEN: ${{ github.token }}
+      AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Download Release Artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: graphlume-release-${{ needs.publish.outputs.version }}
+          path: dist
+
+      - name: Render
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
+          ./scripts/release/render-aur.sh "$TAG_NAME" dist/SHA256SUMS aur
+          python3 -I scripts/release/render-nix.py "$TAG_NAME" dist/SHA256SUMS > packaging/nix/sources.json
+          cp aur/PKGBUILD "graphlume-bin-${TAG_NAME}.PKGBUILD"
+          gh release upload "$TAG_NAME" "graphlume-bin-${TAG_NAME}.PKGBUILD" --clobber
+
+      - name: Push to the AUR
+        if: ${{ env.AUR_SSH_KEY != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$AUR_SSH_KEY" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          ssh-keyscan -t ed25519 aur.archlinux.org >> ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/aur -o IdentitiesOnly=yes"
+          git clone ssh://aur@aur.archlinux.org/graphlume-bin.git aur-repo
+          cp aur/PKGBUILD aur/.SRCINFO aur-repo/
+          cd aur-repo
+          git add PKGBUILD .SRCINFO
+          if git diff --cached --quiet; then echo "The AUR already has this release."; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "graphlume ${TAG_NAME}"
+          git push -q origin HEAD:master
+
+      - name: Propose the Nix sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- packaging/nix/sources.json; then echo "sources.json already names ${TAG_NAME}."; exit 0; fi
+          branch="nix-${TAG_NAME}"
+          git checkout -b "$branch"
+          git add packaging/nix/sources.json
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "nix: graphlume ${TAG_NAME}"
+          git push -q --force origin "$branch"
+          gh pr view "$branch" >/dev/null 2>&1 || gh pr create --head "$branch" --base main \
+            --title "nix: graphlume ${TAG_NAME}" --body "sources.json rendered from the ${TAG_NAME} SHA256SUMS by the release workflow."
+
+  # The registry checks that the bundles and the image server.json names exist,
+  # so this waits for both. A published version cannot be changed or deleted.
+  mcp-registry:
+    name: MCP Registry
+    needs: [publish, bundle, image, npm, pypi]
+    if: ${{ needs.publish.outputs.is_prerelease == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # checkout
+      id-token: write # the OIDC token that proves ownership of io.github.sutrakam/*
+    env:
+      TAG_NAME: ${{ needs.publish.outputs.tag_name }}
+      MCP_PUBLISHER_VERSION: v1.8.16
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Fill server.json From the Release Checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/release/update-manifests.sh "$TAG_NAME"
+          if grep -q '0\{64\}' server.json; then
+            echo "::error::server.json still has a placeholder fileSha256; MCPB_SHA256SUMS is missing a bundle."
+            exit 1
+          fi
+          v="${TAG_NAME#v}"
+          if [ "$(jq -r .version server.json)" != "$v" ]; then
+            echo "::error::server.json says $(jq -r .version server.json), the tag is ${TAG_NAME}"; exit 1
+          fi
+          if ! jq -e --arg v "$v" --arg t "$TAG_NAME" '[.packages[]
+                | select((.registryType == "oci" and (.identifier | endswith(":" + $v) | not))
+                      or (.registryType == "mcpb" and (.identifier | contains("/" + $t + "/graphlume_" + $t + "_") | not))
+                      or ((.registryType == "npm" or .registryType == "pypi") and .version != $v))] | length == 0' server.json >/dev/null; then
+            echo "::error::a package in server.json does not name ${TAG_NAME}"; exit 1
+          fi
+          # The registry checks that an npm package exists; without NPM_TOKEN
+          # the npm job built the packages and did not publish them.
+          if ! npm view "@sutrakam/graphlume@${v}" version >/dev/null 2>&1; then
+            echo "::notice::@sutrakam/graphlume@${v} is not on npm; listing the registry entry without it."
+            jq 'del(.packages[] | select(.registryType == "npm"))' server.json > server.json.tmp && mv server.json.tmp server.json
+          fi
+          # The same for PyPI: without PYPI_TOKEN the wheels were built and
+          # checked, and not uploaded.
+          if ! curl -fsS -o /dev/null "https://pypi.org/pypi/graphlume/${v}/json"; then
+            echo "::notice::graphlume ${v} is not on PyPI; listing the registry entry without it."
+            jq 'del(.packages[] | select(.registryType == "pypi"))' server.json > server.json.tmp && mv server.json.tmp server.json
+          fi
+
+      - name: Check Whether This Version Is Listed
+        id: listed
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="$(jq -r '.name | @uri' server.json)"
+          version="$(jq -r .version server.json)"
+          code="$(curl -sS -o /dev/null -w '%{http_code}' "https://registry.modelcontextprotocol.io/v0.1/servers/${name}/versions/${version}")"
+          case "$code" in
+            200) echo "listed=true" >> "$GITHUB_OUTPUT"; echo "::notice::${version} is already in the MCP Registry." ;;
+            404) echo "listed=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::the MCP Registry answered ${code}"; exit 1 ;;
+          esac
+
+      - name: Install cosign
+        if: ${{ steps.listed.outputs.listed == 'false' }}
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Publish to the MCP Registry
+        if: ${{ steps.listed.outputs.listed == 'false' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" "$base/$archive"
+          curl -fsSL -o "$RUNNER_TEMP/$archive.sigstore.json" "$base/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$RUNNER_TEMP/$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$RUNNER_TEMP/$archive"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" mcp-publisher
+          "$RUNNER_TEMP/mcp-publisher" login github-oidc
+          "$RUNNER_TEMP/mcp-publisher" publish
+
   image:
     name: Container Image
-    needs: release
+    needs: publish
     if: ${{ startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -425,7 +847,7 @@ jobs:
       attestations: write # store the build-provenance attestation
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Resolve Image Tags
         id: meta
@@ -438,10 +860,26 @@ jobs:
             *-*) ;;
             *) tags="${tags},${IMAGE}:${version%.*},${IMAGE}:latest" ;;
           esac
+          # The image records the commit's time, not the time of the build,
+          # so two builds of one tag carry the same labels and creation date.
           {
             echo "tags=${tags}"
-            echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "build_time=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)"
+            echo "epoch=$(git log -1 --format=%ct)"
           } >> "$GITHUB_OUTPUT"
+
+      # The image's binary carries the semantic model (-tags embedmodel), as
+      # the release archives do; build-model.sh rebuilds it from the pinned
+      # upstream weights and checks it against the pin.
+      - name: Setup Go Environment
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: "${{ env.GO_VERSION }}"
+          cache: false
+
+      - name: Build the Built-in Semantic Model
+        shell: bash
+        run: scripts/release/build-model.sh
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -453,9 +891,49 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Build the image for the runner's own platform into the local daemon and
+      # run it before anything is pushed: as an arbitrary uid (the way
+      # Kubernetes and `docker run --user` run it), print the version, then
+      # index a fixture. A broken image fails the job here, not on the registry.
+      - name: Build lean for the Smoke Test
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: graphlume-smoke:lean
+          provenance: false
+          sbom: false
+          build-args: |
+            GO_VERSION=${{ env.GO_VERSION }}
+            VERSION=${{ github.ref_name }}
+            COMMIT=${{ github.sha }}
+            BUILD_TIME=${{ steps.meta.outputs.build_time }}
+            GO_TAGS=embedmodel
+
+      - name: Smoke Test the Image (lean)
+        shell: bash
+        run: |
+          set -euo pipefail
+          img="graphlume-smoke:lean"
+          fixture="$(mktemp -d)"
+          chmod 777 "$fixture"
+          printf 'package main\n\nfunc main() { helper() }\n\nfunc helper() {}\n' > "$fixture/main.go"
+          printf 'module smoke\n\ngo 1.22\n' > "$fixture/go.mod"
+          chmod 644 "$fixture/main.go" "$fixture/go.mod"
+          docker run --rm --user 12345:12345 "$img" version
+          # An arbitrary uid with the image's own HOME (/home/graphlume, mode
+          # 1777), as shipped; the workspace fixture is world-writable.
+          docker run --rm --user 12345:12345 -v "$fixture:/workspace" "$img" init --index
+
       - name: Build and Push
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -468,11 +946,12 @@ jobs:
             VERSION=${{ github.ref_name }}
             COMMIT=${{ github.sha }}
             BUILD_TIME=${{ steps.meta.outputs.build_time }}
+            GO_TAGS=embedmodel
 
       - name: Install cosign
         id: cosign
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Sign the Image
         if: ${{ !cancelled() && steps.cosign.outcome == 'success' }}
@@ -485,7 +964,151 @@ jobs:
 
       - name: Attest Build Provenance (image)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+  # The full image (Dockerfile.full), with the toolchain pack staged in it:
+  # the lean image's tags with a
+  # -full suffix (X.Y.Z-full, X.Y-full, latest-full), built, signed and attested
+  # the same way. A job of its own, so a failure here leaves the lean image and
+  # the MCP Registry entry, which names only the lean image, untouched.
+  image-full:
+    name: Container Image (full)
+    needs: publish
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60 # every pinned toolchain is downloaded and staged, on each platform
+    permissions:
+      contents: read # checkout
+      packages: write # push to ghcr.io
+      id-token: write # the OIDC token Sigstore exchanges for a signing certificate
+      attestations: write # store the build-provenance attestation
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Resolve Image Tags
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          tags="${IMAGE}:${version}-full"
+          case "$version" in
+            *-*) ;;
+            *) tags="${tags},${IMAGE}:${version%.*}-full,${IMAGE}:latest-full" ;;
+          esac
+          # The image records the commit's time, not the time of the build,
+          # so two builds of one tag carry the same labels and creation date.
+          {
+            echo "tags=${tags}"
+            echo "build_time=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)"
+            echo "epoch=$(git log -1 --format=%ct)"
+          } >> "$GITHUB_OUTPUT"
+
+      # The image's binary carries the semantic model (-tags embedmodel), as
+      # the release archives do; build-model.sh rebuilds it from the pinned
+      # upstream weights and checks it against the pin.
+      - name: Setup Go Environment
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: "${{ env.GO_VERSION }}"
+          cache: false
+
+      - name: Build the Built-in Semantic Model
+        shell: bash
+        run: scripts/release/build-model.sh
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log In to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Build the image for the runner's own platform into the local daemon and
+      # run it before anything is pushed: as an arbitrary uid (the way
+      # Kubernetes and `docker run --user` run it), print the version, then
+      # index a fixture. A broken image fails the job here, not on the registry.
+      - name: Build full for the Smoke Test
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
+        with:
+          context: .
+          file: Dockerfile.full
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: graphlume-smoke:full
+          provenance: false
+          sbom: false
+          build-args: |
+            GO_VERSION=${{ env.GO_VERSION }}
+            VERSION=${{ github.ref_name }}
+            COMMIT=${{ github.sha }}
+            BUILD_TIME=${{ steps.meta.outputs.build_time }}
+            GO_TAGS=embedmodel
+
+      - name: Smoke Test the Image (full)
+        shell: bash
+        run: |
+          set -euo pipefail
+          img="graphlume-smoke:full"
+          fixture="$(mktemp -d)"
+          chmod 777 "$fixture"
+          printf 'package main\n\nfunc main() { helper() }\n\nfunc helper() {}\n' > "$fixture/main.go"
+          printf 'module smoke\n\ngo 1.22\n' > "$fixture/go.mod"
+          chmod 644 "$fixture/main.go" "$fixture/go.mod"
+          docker run --rm --user 12345:12345 "$img" version
+          # An arbitrary uid with the image's own HOME (/home/graphlume, mode
+          # 1777), as shipped; the workspace fixture is world-writable.
+          docker run --rm --user 12345:12345 -v "$fixture:/workspace" "$img" init --index
+
+      - name: Build and Push (full image)
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
+        with:
+          context: .
+          file: Dockerfile.full
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          provenance: false
+          sbom: false
+          build-args: |
+            GO_VERSION=${{ env.GO_VERSION }}
+            VERSION=${{ github.ref_name }}
+            COMMIT=${{ github.sha }}
+            BUILD_TIME=${{ steps.meta.outputs.build_time }}
+            GO_TAGS=embedmodel
+
+      - name: Install cosign
+        id: cosign
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign the Image
+        if: ${{ !cancelled() && steps.cosign.outcome == 'success' }}
+        shell: bash
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          cosign sign --yes "${IMAGE}@${DIGEST}"
+
+      - name: Attest Build Provenance (full image)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.build.outputs.digest }}

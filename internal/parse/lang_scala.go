@@ -31,12 +31,13 @@ import (
 // f is a val), symbolic operators (`a + b`), and string interpolators.
 //
 // An `object` would be indexed as a FUNCTION by the catch-all kind, so a companion
-// would compete with its class for every `Widget(3)`. It is a variable: a
-// singleton value, neither called nor constructed, which beats the function it
-// also produces when the two are merged. Its members are qualified under its
-// name (shape.go), which is what `Widget.make()` finds them by. (A class or a
-// module would make `extends Widget` ambiguous wherever a
-// class has a companion.)
+// would compete with its class for every `Widget(3)`. It is a class flagged
+// singleton (memberkind.go), which beats the function it also produces when the
+// two are merged, and which the resolver neither constructs nor takes for a
+// supertype. Its members are qualified under its name (shape.go), which is what
+// `Widget.make()` finds them by. A companion, an object beside the class, trait
+// or enum of its name, is no symbol of its own, so `extends Widget` and
+// `Widget(3)` find the class alone.
 func init() {
 	registerDefinitions("scala", `
 (call_expression function: (identifier) @name) @reference.call
@@ -47,15 +48,22 @@ func init() {
 (instance_expression (type_identifier) @name @reference.call.new)
 (instance_expression (stable_type_identifier (type_identifier) @name .) @reference.call.new)
 (instance_expression (generic_type type: (type_identifier) @name) @reference.call.new)
-(object_definition name: (identifier) @name) @definition.variable
+(instance_expression (generic_type type: (stable_type_identifier (type_identifier) @name .)) @reference.call.new)
+(object_definition name: (identifier) @name) @definition.class
 (function_definition . (operator_identifier) @name) @definition.function
 (function_declaration . (operator_identifier) @name) @definition.function
 (function_definition (modifiers) . (operator_identifier) @name) @definition.function
 (function_declaration (modifiers) . (operator_identifier) @name) @definition.function
 (type_definition . (type_identifier) @name) @definition.type_alias
 (type_definition (modifiers) . (type_identifier) @name) @definition.type_alias
+(val_declaration . (identifier) @name) @definition.field
+(val_declaration (modifiers) . (identifier) @name) @definition.field
+(var_declaration . (identifier) @name) @definition.field
+(var_declaration (modifiers) . (identifier) @name) @definition.field
+(val_definition pattern: (identifier) @name) @definition.field
+(var_definition pattern: (identifier) @name) @definition.field
 `, false)
-	definitionRefiners["scala"] = dropLocalDefinitions
+	definitionRefiners["scala"] = chainRefiners(dropLocalDefinitions, scalaObjects, memberMethods("scala"))
 }
 
 // Operators, type members, and what is not a member.
@@ -73,17 +81,23 @@ func init() {
 //	def run(a: Int) = { def helper(b: Int) = b + 1; helper(a) }    helper is local
 //	val r = new Runnable { def run(): Unit = () }                  an anonymous class's
 //
+// A `val` or `var` with a value is a field on the same terms: one in the body
+// of a class, object or trait is a member (`Widget.default`), one in a def's
+// block is a local and is dropped. A destructuring `val (a, b) = ...` is not
+// taken: its pattern names several values and none is a declaration's name.
+//
 // A local def cannot be named from outside its block, and the members of an
 // anonymous class are reached only through the type it extends, so neither
 // is a definition; both are dropped, not owned. A named class declared in a
 // block keeps its own members.
 func dropLocalDefinitions(root *ts.Node, lang *ts.Language, _ string, _ []byte, tags []ts.Tag) map[uint32]definitionFix {
 	var fixes map[uint32]definitionFix
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if !strings.HasPrefix(tag.Kind, "definition") {
 			continue
 		}
-		name := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		name := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		if name == nil {
 			continue
 		}
@@ -92,7 +106,7 @@ func dropLocalDefinitions(root *ts.Node, lang *ts.Language, _ string, _ []byte, 
 			continue
 		}
 		switch decl.Type(lang) {
-		case "function_definition", "function_declaration", "type_definition":
+		case "function_definition", "function_declaration", "type_definition", "val_definition", "var_definition":
 		default:
 			continue
 		}
@@ -159,8 +173,8 @@ func (p *genericParser) scalaImports(tree *ts.Tree, src []byte) (out []Import) {
 		if n == nil || depth > 8 {
 			return
 		}
-		for i := 0; i < n.ChildCount(); i++ {
-			ch := n.Child(i)
+		for _, kid := range n.Children() {
+			ch := kid
 			if ch == nil {
 				continue
 			}
@@ -176,8 +190,8 @@ func (p *genericParser) scalaImports(tree *ts.Tree, src []byte) (out []Import) {
 				}
 				wild := false
 				done := false
-				for j := 0; j < ch.ChildCount(); j++ {
-					k := ch.Child(j)
+				for _, kid := range ch.Children() {
+					k := kid
 					if k == nil {
 						continue
 					}
@@ -194,8 +208,8 @@ func (p *genericParser) scalaImports(tree *ts.Tree, src []byte) (out []Import) {
 						wild, done = true, true
 					case "as_renamed_identifier":
 						var parts []string
-						for m := 0; m < k.ChildCount(); m++ {
-							if id := k.Child(m); id != nil && id.IsNamed() && id.Type(lang) == "identifier" {
+						for _, kid := range k.Children() {
+							if id := kid; id != nil && id.IsNamed() && id.Type(lang) == "identifier" {
 								parts = append(parts, id.Text(src))
 							}
 						}
@@ -204,8 +218,8 @@ func (p *genericParser) scalaImports(tree *ts.Tree, src []byte) (out []Import) {
 						}
 						done = true
 					case "namespace_selectors":
-						for m := 0; m < k.ChildCount(); m++ {
-							s := k.Child(m)
+						for _, kid := range k.Children() {
+							s := kid
 							if s == nil || !s.IsNamed() {
 								continue
 							}
@@ -214,8 +228,8 @@ func (p *genericParser) scalaImports(tree *ts.Tree, src []byte) (out []Import) {
 								add(append(append([]string{}, segs...), s.Text(src)), "", ch)
 							case "arrow_renamed_identifier":
 								var parts []string
-								for q := 0; q < s.ChildCount(); q++ {
-									if id := s.Child(q); id != nil && id.IsNamed() && id.Type(lang) == "identifier" {
+								for _, kid := range s.Children() {
+									if id := kid; id != nil && id.IsNamed() && id.Type(lang) == "identifier" {
 										parts = append(parts, id.Text(src))
 									}
 								}

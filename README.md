@@ -3,161 +3,88 @@
 <a id="top"></a>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.png">
-  <img alt="GraphLume shows the function being changed, its callers marked exact, high or medium confidence, and the route, database table and test it reaches" src="docs/assets/hero-light.png" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/graphlume-lockup-dark.svg">
+  <img alt="GraphLume" src="docs/brand/graphlume-lockup-light.svg" width="320">
 </picture>
 
 # GraphLume
 
-**The local code knowledge graph and MCP server for AI coding agents.**
+**GraphLume is a local code knowledge graph and MCP server for AI coding agents.** GraphLume answers who calls this, what breaks and which tests cover it, with `file:line` evidence and a confidence level on every edge.
 
-Callers, blast radius, routes, database tables and tests in one tool call,<br>
-every answer backed by `file:line` evidence and a confidence level.
+*Exact when a compiler proved it. Honest when it didn't.*
+
+Compiler-proven code intelligence for AI coding agents: the change-safety layer for your agent's edits.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.png">
+  <img alt="GraphLume showing the callers of UpdateStatus marked exact, high and medium, and the route, table and test it reaches, each edge with file:line evidence" src="docs/assets/hero-light.png" width="100%">
+</picture>
 
 [![CI](https://img.shields.io/github/actions/workflow/status/sutrakam/graphlume/ci.yml?label=CI&style=flat-square&color=111315)](https://github.com/sutrakam/graphlume/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/sutrakam/graphlume?label=release&style=flat-square&color=0A7468)](https://github.com/sutrakam/graphlume/releases/latest)
-[![Go Reference](https://img.shields.io/badge/go-reference-111315?style=flat-square&logo=go&logoColor=white)](https://pkg.go.dev/github.com/sutrakam/graphlume)
-[![MCP tools](https://img.shields.io/badge/MCP-42_tools-111315?style=flat-square)](docs/reference/mcp-tools.md)
-[![Languages](https://img.shields.io/badge/languages-206-111315?style=flat-square)](#languages)
+[![Release](https://img.shields.io/github/v/release/sutrakam/graphlume?label=release&style=flat-square&color=0a7468)](https://github.com/sutrakam/graphlume/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache--2.0-111315?style=flat-square)](LICENSE)
+[![Signed releases](https://img.shields.io/badge/releases-signed_(Sigstore)-111315?style=flat-square)](docs/operations/verifying-a-release.md)
+[![High-confidence edges](https://img.shields.io/badge/high--confidence_edges-405_of_420_correct-111315?style=flat-square)](BENCHMARKS.md#accuracy)
 
-[Quickstart](#quickstart) · [User guide](docs/USER_GUIDE.md) · [See it](#see-it-in-action) · [How it works](#how-it-works) · [Capabilities](#capabilities) · [Integrations](#interfaces-and-integrations) · [Trust](#why-the-answers-can-be-trusted) · [FAQ](#faq) · [Docs](#documentation)
+[Quickstart](#quickstart) · [Accuracy](#measured-accuracy-and-its-limits) · [Agents](#coding-agents-graphlume-supports) · [Languages](#languages-graphlume-supports) · [Compare](#how-graphlume-compares-with-other-approaches) · [Troubleshooting](#troubleshooting-and-uninstall) · [FAQ](#faq) · [Docs](docs/USER_GUIDE.md) · [Benchmarks](BENCHMARKS.md) · [Discussions](https://github.com/sutrakam/graphlume/discussions)
+
+<sub>Local · no network requests while indexing or answering · one Go binary · Apache-2.0 · by <a href="https://github.com/sutrakam">Sutrakam</a></sub>
 
 </div>
 
----
-
-## Contents
-
-1. [What is GraphLume?](#what-is-graphlume)
-2. [See it in action](#see-it-in-action)
-   - [On the command line](#on-the-command-line)
-   - [In the browser](#in-the-browser)
-3. [Quickstart](#quickstart)
-4. [How it works](#how-it-works)
-5. [Capabilities](#capabilities)
-6. [Interfaces and integrations](#interfaces-and-integrations)
-   - [Coding agents](#coding-agents)
-   - [GitHub Action](#github-action)
-7. [Why the answers can be trusted](#why-the-answers-can-be-trusted)
-8. [How it compares](#how-it-compares)
-9. [Languages](#languages)
-10. [Security and privacy](#security-and-privacy)
-11. [FAQ](#faq)
-12. [Documentation](#documentation)
-13. [Contributing and license](#contributing-and-license)
-
-## What is GraphLume?
-
-GraphLume is an open-source, local-first code intelligence engine. It indexes a repository into a **code knowledge graph** (definitions, calls, imports, HTTP routes, database tables, events, configuration and tests) and serves it to AI coding agents over the [Model Context Protocol (MCP)](https://modelcontextprotocol.io), a CLI and a REST API.
-
-Think of it as the **change-safety layer for AI coding agents**. Agents such as Claude Code, Cursor, Codex, GitHub Copilot, Windsurf and Gemini CLI use it to answer the questions that decide whether a change is safe, without reading the whole codebase. Each relationship records how it was established (`exact`, `high`, `medium` or `low`) and where it was found, so an agent can tell a compiler-proven caller from a name match.
-
-| Your agent asks | GraphLume answers with |
-|---|---|
-| *Who calls `UpdateStatus`?* | Every call site with `file:line`, each marked `exact (compiler)`, `high`, `medium` or `low` |
-| *What breaks if I change it?* | Direct and indirect dependents, the tests that reach them, a risk score, and what it **could not** see |
-| *Where do I start on the webhook retry bug?* | A bounded context pack: the few files, symbols, tests and tables that matter |
-| *Which service calls this endpoint?* | Links between HTTP clients and routes, and between services that share tables, across repositories |
-| *Is this pull request safe to merge?* | A blast-radius report, architecture and policy checks, and SARIF for GitHub code scanning |
-
-## See it in action
-
-Real output from the bundled demo monorepo: Go services, a TypeScript app, SQL migrations and Kafka events (`internal/cli/testdata/demo-workspace`). Long paths are shortened with `…`.
-
-### On the command line
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/cli-tour-dark.png">
-  <img alt="Four terminal sessions: graphlume callers flags an ambiguous name and lists compiler-proven callers; graphlume policy check fails with three architecture violations; graphlume api and db list routes and table reads and writes; graphlume impact reports a blast radius with a risk of 81 out of 100" src="docs/assets/cli-tour-light.png" width="100%">
-</picture>
-
-<details>
-<summary><b>Text version</b>, run on this repository</summary>
-
-Real output from this repository. Every caller below was proved by the Go type checker:
-
-```console
-$ graphlume callers RegisterProject
-10 caller(s) of RegisterProject (internal/multirepo/registry.go:247) are recorded, at 13 call sites.
-
-KIND   SYMBOL                                 EVIDENCE                                 CONFIDENCE
-CALLS  TestCleanCommandDefault                internal/cli/clean_test.go:29            exact (compiler)
-CALLS  newInitCmd                             internal/cli/init.go:106                 exact (compiler)
-CALLS  TestWorkspaceListCLI                   internal/cli/workspace_test.go:80        exact (compiler)
-CALLS  TestProjectsActionIsScopedUnlessLocal  internal/mcp/discovery_scope_test.go:31  exact (compiler)
-CALLS  TestConcurrentRegistryMutations        internal/multirepo/registry_test.go:107  exact (compiler)
-...
-```
-
-The blast radius, as an agent receives it over MCP. It leads with the verdict, then states the limits of what it knows:
-
-```text
-CanonicalPath (internal/multirepo/registry.go:69): 11 direct, 45 indirect.
-Risk moderate or higher (59/100; the analysis was cut at depth 3).
-
-note:  public_api (+25): The target is exported. Callers outside this repository are not indexed.
-note:  observed_tests (-10): 38 of the impacted symbols are test code, so a change here is at least partly guarded.
-note:  NOT VISIBLE (unexpanded_frontier): symbols beyond depth 3 are affected-status unknown, not unaffected.
-note:  This is a LOWER BOUND. Do not treat an empty result as proof that nothing breaks.
-```
-
-</details>
-
-### In the browser
-
-`graphlume ui` opens a local, read-only portal over the same index: pull-request blast radius, event topology, HTTP endpoints, database tables, a visual graph, blind spots and tool activity. It binds to loopback only and never writes to the index.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/portal-dark.png">
-  <img alt="The GraphLume web portal: the PR blast radius page with changed symbols, code within reach, tests and a risk of 81 out of 100, plus the event bus and HTTP endpoints pages" src="docs/assets/portal-light.png" width="100%">
-</picture>
+<!-- mcp-name: io.github.sutrakam/graphlume -->
 
 ## Quickstart
 
-**Requirements:** macOS (Intel or Apple silicon), Linux (x86-64 or ARM64) or Windows (x86-64). Git for history-based answers. Go 1.26+ only if you install with `go install`.
-
-**1. Install**
-
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh | sh
+cd your-project && graphlume init --all
 ```
 
+`gl` is a short name for the same command (`gl init --all`, `gl status`); see [Short name](docs/CLI.md#short-name-gl).
+
+`graphlume init --all` runs five steps for the project it is in:
+
+- **Asks first.** GraphLume asks before it downloads anything (compiler indexers, the optional semantic search model).
+- **Builds the index** in `.graphlume/`.
+- **Registers the MCP server** with the coding agents it finds, and adds a short guidance block to the instruction files you already have (`CLAUDE.md`, `.cursorrules`, ...). GraphLume writes `AGENTS.md` only with `--agents-md`.
+- **Installs Git hooks** that keep the index fresh and, when Claude Code is detected and has no status line, installs GraphLume's.
+- **Does less on request.** Run the single steps instead (`--index`, `--agents`, `--rules`, `--hooks`), skip parts of `--all` with `--no-hooks`, `--no-statusline` and `--no-semantic`, or print every file it would write with `--dry-run`.
+
+Then check the wiring with `graphlume agent --check`, and ask your agent:
+
+> *What breaks if I change `<your function>`?*
+
+**One agent only:** `graphlume install --client claude-code` registers GraphLume with that agent alone. `graphlume install --list` prints every name `--client` accepts (`cursor`, `codex-cli`, `vs-code-copilot`, `gemini-cli` and more) and which agents are detected. Per-agent notes: [coding agents](docs/guides/coding-agents.md).
+
+**Requirements:** macOS (Intel or Apple silicon), Linux (x86-64 or ARM64) or Windows (x86-64 or ARM64). Git for history-based answers. Go 1.26+ only to build from source.
+
 <details>
-<summary>Windows, Go toolchain and container</summary>
+<summary>Windows, Homebrew, Go, container, Nix, AUR, .deb/.rpm, Claude Desktop</summary>
 
 ```powershell
 irm https://raw.githubusercontent.com/sutrakam/graphlume/main/install.ps1 | iex
 ```
 
 ```bash
+brew install sutrakam/tap/graphlume
 go install github.com/sutrakam/graphlume/cmd/graphlume@latest
+nix run github:sutrakam/graphlume -- version
+yay -S graphlume-bin                  # Arch Linux (AUR)
 ```
 
 ```bash
-docker run --rm -v "$PWD:/workspace" ghcr.io/sutrakam/graphlume index
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" ghcr.io/sutrakam/graphlume init --index
 ```
 
-Pinned versions, checksum verification and offline installs: [installation guide](docs/getting-started/installation.md).
+- **From a checkout:** `make build` writes `bin/graphlume` (it passes the grammar build tags; see [development](docs/development.md)).
+- **Linux packages and Claude Desktop:** each release also carries `.deb` and `.rpm` packages (x86-64 and ARM64) and a `.mcpb` bundle for Claude Desktop.
+- **Semantic search model:** release binaries carry it, so nothing is downloaded by default.
+- **Toolchain pack:** `| sh -s -- --full` also installs the offline toolchain pack, which holds every pinned compiler indexer and Node.js for this machine (about 150 MB).
+- **Pinned versions, checksum verification and installs with no network:** [installation guide](docs/getting-started/installation.md).
+
+Upgrading from 1.0? Run `graphlume migrate` once in each indexed project: 1.1.0 reads a newer index schema, and read-only commands and the portal say so until you do.
 </details>
-
-**2. Index the project and connect your agents**
-
-```bash
-cd your-project
-graphlume init --all
-```
-
-This builds the index in `.graphlume/index.db`, registers the MCP server with every coding agent it finds, and adds a short guidance block to `AGENTS.md` so the agent uses GraphLume before it falls back to grep. Optional compiler indexers are offered one at a time, with what each downloads and from where; nothing is installed without your confirmation.
-
-**3. Ask your agent**
-
-> *What breaks if I change `<your function>`?*
-
-Agents get answers about the code as it is now: the server re-indexes edited files before it answers. To remove everything later, run `graphlume clean` (this project) or `graphlume uninstall` (the whole machine); both accept `--dry-run`.
-
-> [!TIP]
-> **Next:** the [user guide](docs/USER_GUIDE.md) walks through setup, connecting each agent and every command by task, with real output.
 
 <details>
 <summary>Let your agent install it</summary>
@@ -169,193 +96,200 @@ Read https://raw.githubusercontent.com/sutrakam/graphlume/main/llms-install.md a
 ```
 </details>
 
-## How it works
+## What an answer looks like
+
+`graphlume callers RegisterProject` on this repository (commit `312aa11c`). Every caller was proved by the Go type checker:
+
+```console
+$ graphlume callers RegisterProject
+23 caller(s) of RegisterProject (internal/multirepo/registry.go:314) are recorded, at 27 call sites.
+
+RegisterProject (function) at internal/multirepo/registry.go:314
+
+KIND   SYMBOL                                                    EVIDENCE                                  CONFIDENCE
+CALLS  cleanJSONProject                                          internal/cli/clean_json_test.go:27        exact (compiler)
+CALLS  TestCleanCommandDefault                                   internal/cli/clean_test.go:30             exact (compiler)
+CALLS  TestCleanDryRunKeepsHooksAndRegistry                      internal/cli/clean_test.go:303            exact (compiler)
+CALLS  newCleanLab                                               internal/cli/cleanup_test.go:59           exact (compiler)
+CALLS  TestCleanRefusesHomeAndSharedNames                        internal/cli/cleanup_test.go:324          exact (compiler)
+...
+```
+
+A blast radius (the code a change can reach, and the tests that reach it), as an agent receives it over MCP. The answer leads with the verdict, then states what it could not see:
+
+```text
+INCOMPLETE — rows 1-50 of 192 are shown. CanonicalPath (internal/multirepo/registry.go:101): 41 direct, 151 indirect.
+Risk high or higher (70/100; the analysis was cut at depth 3).
+
+note:   public_api (+25): The target is exported. Callers outside this repository are not indexed, ...
+note:   observed_tests (+-10): 98 of the impacted symbols are test code, so a change here is at least partly guarded. ...
+note: NOT VISIBLE (unexpanded_frontier): ... Symbols beyond that boundary are affected-status unknown, not unaffected.
+note: This is a LOWER BOUND. Static analysis cannot see reflection, dynamic dispatch or runtime wiring, and
+      unresolved references are listed above. Do not treat an empty result as proof that nothing breaks.
+```
+
+| Level | Meaning | What the agent should do |
+|---|---|---|
+| `exact` | A compiler proved the edge (the Go type checker, or a language's SCIP indexer, which writes compiler facts in the SCIP index format) | Act on it |
+| `high` | A strong resolver rule: a stated type, an import | Act on it |
+| `medium` | Scope and package boundaries | Verify it |
+| `low` | A name exists that might match | Treat it as a lead |
+
+`exact` is reserved for compiler facts, and nothing else may claim it: this is enforced in the code, in the database schema and before a run is published. When a name could mean too many things, GraphLume refuses to guess and says so. More: [what the confidence levels mean](docs/confidence.md) and the [glossary](docs/glossary.md).
+
+## Measured accuracy, and its limits
+
+**405 of 420 `high`-confidence edges were correct (96%), and 450 of 529 calls in the sampled files were found (85%)**, checked by hand on 14 open-source projects the work was not tuned on, on 13 Nov 2026 with build `8748b29` (judge: human, n=420 and n=529).
+
+| What was checked | Result |
+|---|---|
+| Definitions found in 14 languages | **3,081 / 3,106**, with 12 spurious (judge: human, n=3,106) |
+| Kubernetes (16,486 files, 274,838 symbols), build `bdc86c9`, 13 Nov 2026 | Indexed in 260 s; references resolved in 57 s |
+
+<details>
+<summary><b>Limitations</b></summary>
+
+- **A compiler index is not ground truth.** `exact` is as good as the indexer that produced it, and SCIP indexers have bugs of their own.
+- **Some languages have no compiler indexer.** PHP, Swift and Dart stay heuristic (PHP reaches `high` at most). Kotlin reaches `exact` only under a Gradle build.
+- **Static edges miss runtime wiring.** Dependency injection, reflection, decorators and dynamic dispatch are not seen; answers say so in a LOWER BOUND note.
+- **The figures above come from earlier builds.** The hand checks ran on build `8748b29` and the Kubernetes index on build `bdc86c9`, both recorded on 13 Nov 2026. Re-run them on your build with `graphlume accuracy` and the method in [docs/accuracy.md](docs/accuracy.md).
+</details>
+
+Methods, raw results and what is weak: [BENCHMARKS.md](BENCHMARKS.md) and [docs/accuracy.md](docs/accuracy.md).
+
+## What GraphLume answers for coding agents
+
+| Your agent asks | GraphLume answers with |
+|---|---|
+| *Who calls `UpdateStatus`?* | Every call site with `file:line`, each marked `exact (compiler)`, `high`, `medium` or `low` |
+| *What breaks if I change it?* | Direct and indirect dependents, the tests that reach them, a risk score, and what it **could not** see |
+| *Where do I start on the webhook retry bug?* | A bounded context pack: the few files, symbols, tests and tables that matter |
+| *Which service calls this endpoint?* | HTTP, gRPC, GraphQL, WebSocket and MCP calls joined to the route that serves them, down to the tables it reads and writes, across repositories |
+| *Is this pull request safe to merge?* | A blast-radius report, architecture and policy checks, and SARIF for GitHub code scanning |
+
+## When not to use GraphLume
+
+- **When a cold index must be fast.** GraphLume's first index is 2 to 6 times
+  slower than the fastest tool in our comparison (prometheus: 42.7 s against
+  7.6 s; GraphLume's own source: 19.8 s against 8.1 s), because it resolves
+  references across files before it answers. Incremental updates after that
+  are fast. Method, versions and hardware: [BENCHMARKS.md](BENCHMARKS.md).
+- **When grep answers the question.** On a small single-language project, a
+  one-file edit or a string search, `rg` is simpler and has no index to keep.
+- **When you need every edge proven.** Without a compiler for a language,
+  edges are heuristic (`high`, `medium`, `low`) and say so. Go is checked by
+  the built-in type checker; other languages need their SCIP indexer, and for
+  Java, C# and C/C++ that runs your build, which needs your consent.
+- **When you want general refactoring.** GraphLume reports on changes; its
+  only edits are `rename` and Go `move`, limited to sites it can defend. Use
+  your IDE's language server for anything else.
+
+## How GraphLume indexes and resolves code
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-it-works-dark.png">
   <img alt="How GraphLume works: your repository is indexed into a local code graph, which your coding agent queries over MCP" src="docs/assets/how-it-works-light.png" width="100%">
 </picture>
 
-1. **Index.** GraphLume parses the repository with tree-sitter (206 languages) and, where a compiler indexer is available, imports compiler facts (the Go type checker, or SCIP indexers for TypeScript, Java, Python and others).
+1. **Index.** GraphLume parses the repository with tree-sitter and, where a compiler indexer is available, imports compiler facts (the Go type checker, or SCIP indexers for TypeScript, Java, Python and others). The index lives in `.graphlume/` and is refreshed by content hash as files change.
 2. **Resolve.** References are bound to their definitions and graded `exact`, `high`, `medium` or `low`. Ambiguous names are refused, not guessed.
 3. **Answer.** Agents query the graph over MCP. Every answer is bounded and paged, names its evidence, and states what it could not see.
 
-> [!NOTE]
-> The graph lives in `.graphlume/` inside your project and is refreshed by content hash as files change, so there is no full re-index after an edit.
+## Coding agents GraphLume supports
 
-## Capabilities
+`graphlume init --all` (or `graphlume install`) registers itself with 30 agents and editors, and prints the steps for 16 more. `graphlume install --list` shows which are detected on your machine.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/capabilities-dark.png">
-  <img alt="Six capability pillars with their commands: understand the code, change it safely, see the whole system, govern and secure, spend fewer tokens, keep it current and share it" src="docs/assets/capabilities-light.png" width="100%">
-</picture>
+| Agent | `--client` | Hooks |
+|---|---|---|
+| Claude Code | `claude-code` | pre-tool, post-tool and session (`graphlume init --claude`) |
+| Codex CLI | `codex-cli` | none |
+| Cursor | `cursor` | none yet (client hooks are not read) |
+| VS Code (Copilot) | `vs-code-copilot` | none |
+| Windsurf | `windsurf` | none yet (client hooks are not read) |
+| Antigravity | `antigravity` | none |
+| Gemini CLI | `gemini-cli` | none yet (client hooks are not read) |
+| Zed | `zed` | none |
 
-Six pillars, each a set of commands with a matching MCP tool:
+<details>
+<summary>All agents and editors</summary>
+
+**Registered automatically:** Amp, Antigravity, Augment (Auggie), Claude Code, Claude Desktop, Cline CLI, CodeBuddy CLI, Codebuff, Codex CLI, Continue, Copilot CLI, Cursor, Devin Desktop, Factory Droid, Gemini CLI, Goose, Junie (JetBrains), Kilo Code, Kimi Code CLI, Kiro, LM Studio, mcphub.nvim (Neovim: avante, CodeCompanion), Qoder CLI, Qwen Code, Tabnine CLI, VS Code (Copilot), Warp, Windsurf, Windsurf Next and Zed (Visual Studio instead of Zed on Windows). Claude Code, Cursor and VS Code can also be registered for one project only (`--local`); Continue is registered per project.
+
+**Set up by hand** (`install --list` prints the exact step): Amazon Q Developer CLI, Cline (VS Code extension), JetBrains AI Assistant, Crush, Jan, Eclipse (Copilot), OpenCode, Qoder, Lingma, CodeBuddy and Trae IDEs, Raycast, Msty, Cherry Studio, 5ire, and Roo Code.
+
+**No MCP client:** Aider and Plandex use the CLI (`graphlume install --rules` writes `CONVENTIONS.md` for Aider). **Remote MCP only:** ChatGPT and Android Studio, through `graphlume serve --http 127.0.0.1:7788`.
+
+Manual configuration for any `mcp.json` client:
+
+```json
+{ "mcpServers": { "graphlume": { "command": "graphlume", "args": ["serve"] } } }
+```
+
+Per-agent details: [coding agents](docs/guides/coding-agents.md).
+</details>
+
+## Languages GraphLume supports
+
+202 languages in four tiers, so you know what you get for each (`graphlume languages` prints them):
+
+| Tier | Count | What you get |
+|---|---:|---|
+| **Typed** | 13 | Definitions, imports and receiver-aware references that reach `high`: C#, C++, Go, Java, JavaScript, Kotlin, PHP, Python, Ruby, Rust, Scala, TSX, TypeScript |
+| **Resolved** | 36 | Definitions and references bound across files: Swift, Dart, Elixir, Lua, Bash, Zig, Haskell, Solidity, Vue, Svelte and more |
+| **Parsed** | 65 | Definitions and search |
+| **Text only** | 88 | Full-text search |
+
+Where a compiler indexer runs, edges reach `exact`:
+
+| Languages | Reaches `exact` with |
+|---|---|
+| Go | the Go type checker built into GraphLume |
+| TypeScript, JavaScript, TSX, JSX, Vue, Svelte | `scip-typescript` |
+| Python | `scip-python` |
+| Java, Scala, Kotlin (Gradle builds only) | `scip-java` |
+| C, C++ | `scip-clang` (runs your build; asked first) |
+| C# | `scip-dotnet` (runs your build; asked first) |
+| Rust | `rust-analyzer` |
+| Ruby | `scip-ruby` |
+
+PHP, Swift and Dart have no compiler indexer and stay heuristic. `graphlume indexers install` adds the pinned, checksum-verified indexers.
+
+## GraphLume capabilities by task
 
 | Pillar | What it answers | Key commands |
 |---|---|---|
 | **Understand the code** | Who calls this, what it calls, how A reaches B, where to start reading | `callers` `references` `explore` `path` `tour` |
-| **Change it safely** | What a change breaks, which tests to run, whether a finished change matches its task | `impact` `pr-impact` `plan-change` `rename` `compile` → `verify` |
+| **Change it safely** | What a change breaks, which tests to run, what a finished change broke and which tests to run | `scope` `impact` `pr-impact` `plan-change` `rename` `compile` → `verify` `handoff` |
 | **See the whole system** | Routes, tables, events, config and deployments, and links across repositories | `api` `db` `events` `infra` `system` `trace` |
-| **Govern and secure** | Architecture and policy as failing checks, blind spots, owners, dependencies, licences, vulnerabilities, SBOM | `arch` `policy` `ci check` `blindspots` `owners` `vulns` `sbom` |
-| **Spend fewer tokens** | Exactly the context a task needs, within a budget | `context` `pack` `minimize-diff` `serve --profile compact` |
-| **Keep it current, share it** | A fresh index as you edit, a CI-built index, a team server, graph exports and generated docs | `watch` `hooks install` `index pull` `serve --http` `docs` |
+| **Govern and secure** | Architecture and policy as failing checks, blind spots, owners, dependencies, licences, vulnerabilities, SBOM | `arch` `policy` `ci check` `blindspots` `owners` `vulns` `sbom` `stats` |
+| **Bounded context** | The files, symbols and tests a task touches, within a token budget you set | `context` `scope` `pack` `outline` `minimize-diff` `serve --profile compact` |
+| **Keep it current, share it** | A fresh index as you edit, a CI-built index, a team server, graph exports and generated docs | `watch` `hooks install` `index pull` `snapshot` `serve --http` `docs` |
+
+Every command, by task: [capabilities](docs/capabilities.md). The same answers are served over MCP (stdio or Streamable HTTP), a REST API with OpenAPI 3.1, the CLI (`--json` everywhere), the GitHub Action and a local read-only portal (`graphlume ui`).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/portal-dark.png">
+  <img alt="The GraphLume web portal: the PR blast radius page with changed symbols, code within reach, tests and a risk score, plus the event bus and HTTP endpoints pages" src="docs/assets/portal-light.png" width="100%">
+</picture>
 
 <details>
-<summary><b>All commands by pillar</b>, and the MCP tool profiles</summary>
+<summary><b>MCP tool profiles</b></summary>
 
-#### 1. Understand the code
-
-Find any symbol and see how it connects, without reading files end to end.
-
-| Command | Answers |
-|---|---|
-| `search`, `symbol` | Where is it defined? Full-text and exact-name lookup |
-| `callers`, `callees`, `references` | Who calls this, what does it call, and where is it used, each with `file:line` and a confidence |
-| `implementations` | What implements or extends this type, and what it implements |
-| `explore` | Definition, callers, callees and routes for one symbol in a single call |
-| `path` | How does A reach B, hop by hop |
-| `outline` | A file's structure without the function bodies |
-| `tour`, `communities` | Where to start reading, and which files form a module |
-| `mentions` | Which documents name a symbol, and which symbols a document names |
-
-#### 2. Change it safely
-
-Know what a change touches before it is made, and check it after.
-
-| Command | Answers |
-|---|---|
-| `impact`, `pr-impact` | What does this range of commits or pull request put at risk: changed symbols, their dependents and the tests that cover them |
-| `plan-change` | An ordered refactoring plan: callers to update, risk score and the tests to run before and after |
-| `rename`, `move` | Rename a symbol or move a Go declaration, editing only sites GraphLume can defend; a dry run by default |
-| `tests`, `coverage import` | Which tests reach a symbol, and what your coverage reports say about it (Go, LCOV, Cobertura, JaCoCo) |
-| `compile` → `verify` | Turn a one-line request into an explicit task contract, then check the finished change against it: scope, rules and blast radius |
-| `diff` | What changed in the code's facts between two indexed runs |
-
-#### 3. See the whole system
-
-Follow a change past the function boundary into routes, data, events and deployments.
-
-| Command | Answers |
-|---|---|
-| `api` | Which HTTP endpoints this service exposes, and the handler behind each |
-| `db` | Which code reads and writes each database table |
-| `events` | Which topics the code publishes to or consumes from: Kafka, RabbitMQ, SQS, SNS, Pub/Sub |
-| `config` | Where each configuration key is declared and what reads it |
-| `infra` | The services, ports and settings in Dockerfiles, Compose, Kubernetes, Helm and Terraform |
-| `system`, `workspace` | Callers, impact and broken HTTP contracts across several repositories and services |
-| `trace` | Which indexed code an exported OpenTelemetry or Jaeger trace actually reached |
-
-#### 4. Govern and secure
-
-Turn architecture and policy into checks that fail a build, and see the supply chain.
-
-| Command | Answers |
-|---|---|
-| `arch`, `policy`, `ci check` | Does the code respect declared boundaries, blast-radius limits and no-new-cycle rules? Non-zero exit and SARIF on violation |
-| `blindspots` | Where is the index weak: unparsed files, unresolved references, budget timeouts |
-| `dead-code`, `hotspots` | What nothing calls, and which files change most against their size |
-| `owners`, `bus-factor` | Who knows the code a change lands in, and where knowledge sits with one person |
-| `deps`, `licenses`, `vulns`, `sbom` | Declared dependencies and whether they are imported, their licences, advisories that affect them, and a CycloneDX SBOM |
-| `arch adr` | The architecture decision records the repository keeps |
-
-#### 5. Spend fewer tokens
-
-Give the agent exactly what a task needs, and nothing it does not.
-
-| Command | Answers |
-|---|---|
-| `context` | A ranked context pack for a plain-English task, inside a token budget |
-| `pack` | The repository, or part of it, as one XML, Markdown or JSON prompt with secrets redacted |
-| `minimize-diff` | A unified diff compressed for an agent |
-| `lesson` | A local memory of what context missed, so ranking improves over time |
-| `serve --profile compact` | One front-door MCP tool of about 720 tokens instead of the full schema |
-
-> [!TIP]
-> Every answer is bounded and paged, so a function with 5,000 callers never floods the context.
-
-#### 6. Keep it current, share it
-
-Fresh on your machine, shared across your team and CI.
-
-| Command | Answers |
-|---|---|
-| `watch`, `hooks install` | Re-index as you edit, or after every commit, merge and checkout |
-| `index export`, `index pull` | Build the index once in CI and install the verified copy for your commit |
-| `serve --http`, `serve create-token` | A shared server with named, scoped, expiring tokens and an audit log |
-| `export` | The symbol graph as DOT or GraphML for Graphviz, Gephi, yEd or Cytoscape |
-| `docs` | `ARCHITECTURE.md` and `CAPABILITIES.md` generated from the graph, with Mermaid diagrams |
-| `doctor`, `accuracy` | Verify the index's integrity, and measure precision and recall against a compiler index |
-
-#### MCP tool profiles
-
-42 tools in four profiles, so you decide how much schema enters the agent's context:
+8 tools by default (`minimal`), 21 (`standard`), 55 (`full`, 56 over stdio or with an estate), or one front-door tool (`compact`). You decide how much schema enters the agent's context:
 
 | Profile | Tools | Includes |
 |---|---:|---|
 | `minimal` | 8 | `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
-| `standard` | 19 | minimal plus `impact`, `tests`, `plan`, `rename`, `endpoints`, `tables`, `config`, `outline`, `diff`, `coverage`, `blindspots` |
-| `full` | 42 | standard plus `trace`, `callees`, `implementations`, `changes`, `patch`, `owners`, `hotspots`, `deadcode`, `communities`, `structure`, `tour`, `arch`, `policy`, `deps`, `licenses`, `vulns`, `sbom`, `events`, `graph` and more |
-| `compact` | 1 | a single front-door tool of about 720 tokens |
+| `standard` | 21 | minimal plus `impact`, `tests`, `plan`, `rename`, `endpoints`, `tables`, `config`, `outline`, `compress_diff`, `coverage`, `blindspots`, `changes`, `implementations` |
+| `full` | 55 | standard plus `trace`, `callees`, `owners`, `hotspots`, `deadcode`, `arch`, `policy`, `deps`, `vulns`, `sbom`, `events`, the session tools `scope`, `prompt` and `handoff`, `skeleton`, `precheck`, `taint` and more |
+| `compact` | 1 | a single front-door tool of about 1,410 tokens, which also routes `skeleton` and `handoff` |
 
-> [!NOTE]
-> `graphlume serve` uses `minimal` unless told otherwise; `init --all` registers agents with `compact` and `setup` with `standard`. Change it with `--profile <name>` or `mcp.profile` in `.graphlume.yml`. With `graphlume serve --estate`, the `estate` tool adds callers and impact across a multi-repository estate. Full reference: [MCP tools](docs/reference/mcp-tools.md) and [CLI reference](docs/CLI.md).
-
+`serve`, `init`, `install` and `setup` use `minimal` unless told otherwise; change it with `--profile <name>` or `mcp.profile` in `.graphlume.yml`. Reference: [MCP tools](docs/reference/mcp-tools.md) and [CLI reference](docs/CLI.md).
 </details>
 
-## Interfaces and integrations
+## GitHub Action
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/interfaces-dark.png">
-  <img alt="GraphLume serves the same tools over MCP stdio, MCP over HTTP, a REST API with OpenAPI 3.1, the CLI, a GitHub Action and a local web portal" src="docs/assets/interfaces-light.png" width="100%">
-</picture>
-
-Every capability is implemented once and served through each interface with the same arguments and the same answer, so a result you see in the terminal is exactly what your agent receives.
-
-| Interface | Built for | Start it |
-|---|---|---|
-| **MCP over stdio** | Claude Code, Cursor, Codex, Copilot and 40+ other agents | `graphlume serve` (registered for you by `graphlume init --all`) |
-| **MCP over Streamable HTTP** | One shared index for a team, with named, scoped and expiring tokens and an audit log | `graphlume serve --http 127.0.0.1:7788` |
-| **REST API and OpenAPI 3.1** | Scripts and agent frameworks without MCP, such as LangGraph and CrewAI | `POST /api/v1/tools/{name}` with JSON arguments, described at `/api/v1/openapi.json` |
-| **CLI** | People and shell-first agents; every command accepts `--json` | `graphlume callers <symbol> --json`, or any MCP tool with `graphlume tool call <tool>` |
-| **GitHub Action** | Pull-request blast radius as a sticky comment, plus SARIF for code scanning | `uses: sutrakam/graphlume@v1` ([setup](#github-action)) |
-| **Web portal** | Browsing routes, tables, hotspots and blind spots; read-only and loopback-only | `graphlume ui` |
-| **MCP bundle** | One-click install in Claude Desktop | the `.mcpb` file for your platform on each [release](https://github.com/sutrakam/graphlume/releases) |
-
-### Coding agents
-
-`graphlume init --all` (or `graphlume setup`) detects and configures 40+ agents and editors, including Claude Code, Claude Desktop, Cursor, Codex CLI, VS Code with GitHub Copilot, Windsurf, Zed, Gemini CLI, JetBrains AI and Junie, Cline, Roo Code, Kilo Code, Continue, Goose, Amp, Warp, Kiro, OpenCode, Qwen Code, Amazon Q and Augment. Use `--local` to write project-scoped configuration only.
-
-<details>
-<summary>Manual configuration</summary>
-
-**Claude Code**
-```bash
-claude mcp add graphlume -- graphlume serve
-```
-
-**Cursor, Windsurf, Gemini CLI and other `mcp.json` clients**
-```json
-{
-  "mcpServers": {
-    "graphlume": { "command": "graphlume", "args": ["serve"] }
-  }
-}
-```
-
-**Codex CLI** (`~/.codex/config.toml`)
-```toml
-[mcp_servers.graphlume]
-command = "graphlume"
-args = ["serve"]
-```
-
-For HTTP, REST and team servers, see [protocols](docs/guides/protocols.md).
-</details>
-
-### GitHub Action
-
-GraphLume runs as a GitHub Action that reports a pull request's blast radius as a sticky comment, uploads SARIF to code scanning, and fails the check on architecture violations or high-severity blind spots.
+The Action reports a pull request's blast radius and what `verify` found (broken callers by confidence, new table writes and configuration keys, untested changed symbols, policy findings, and the tests to run) as a sticky comment, uploads SARIF to code scanning, and fails the check on architecture violations or high-severity blind spots. Run it on `pull_request`, never on `pull_request_target` with the pull request's head checked out.
 
 ```yaml
 name: GraphLume
@@ -385,139 +319,110 @@ jobs:
           category: graphlume
 ```
 
-<details>
-<summary>Action inputs</summary>
+All inputs and outputs are in [`action.yml`](action.yml). Recipes for [GitLab CI](docs/guides/ci/gitlab.md), [Jenkins](docs/guides/ci/jenkins.md) and [Azure Pipelines](docs/guides/ci/azure.md).
 
-| Input | Default | Purpose |
-|---|---|---|
-| `version` | `v1.0.0` | GraphLume release to run (`latest` is accepted) |
-| `fail-on` | `high` | Lowest severity that fails the check: `high`, `medium`, `low` or `none` |
-| `accuracy` | `auto` | `auto` imports compiler facts first; `fast` uses heuristic edges only |
-| `comment-pr` | `true` | Post or update the sticky pull request report |
-| `upload-index` | `false` | Upload the verified index as an artifact for `graphlume index pull` |
+## How GraphLume compares with other approaches
 
-</details>
+Grep finds text. A language server answers in one editor and one repository. Name-matching code graphs link by name. GraphLume marks which links a compiler proved, grades the rest, and refuses names it cannot resolve.
 
-All inputs and outputs are in [`action.yml`](action.yml).
-
-## Why the answers can be trusted
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/numbers-dark.png">
-  <img alt="GraphLume by the numbers: 96% of high-confidence edges correct (405 of 420) and 85% of calls found (450 of 529); 206 languages: 12 typed, 35 resolved, 68 parsed, 91 text only; 42 MCP tools: minimal 8, standard 19, full 42; no network requests" src="docs/assets/numbers-light.png" width="100%">
-</picture>
-
-> [!IMPORTANT]
-> **Every relationship carries a confidence level and its evidence.** `exact` means a compiler proved it, and nothing else may claim it; this is enforced in the code, in the database schema and at commit time. `high`, `medium` and `low` are graded heuristics. When a name could mean too many things, GraphLume refuses to guess and says so.
-
-An empty answer is reported as "nothing found", never "nothing breaks". Truncated traversals, unresolved references and files that could not be parsed are named in the answer, so the agent knows when to look further.
-
-<details>
-<summary><b>Full measurements</b> (text version of the chart above, plus definitions and scale)</summary>
-
-Measured by hand on 14 open-source projects the work was not tuned on:
-
-| What was checked | Result |
-|---|---|
-| Edges marked `high` that are correct | **405 / 420 (96%)** |
-| Calls in the sampled files that were found | **450 / 529 (85%)** |
-| Definitions found in 14 languages | **3,081 / 3,106**, with 12 spurious |
-| Definitions in 36 further languages | **97% precision**, 85% recall |
-| Kubernetes (16,486 files, 274,838 symbols) | Indexed in 260 s; references resolved in 57 s |
-
-</details>
-
-Methods and limits: [BENCHMARKS.md](BENCHMARKS.md) and [docs/accuracy.md](docs/accuracy.md).
-
-## How it compares
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/comparison-dark.png">
-  <img alt="Comparison of grep, vector RAG, name-matching code graphs and GraphLume across eight capabilities; GraphLume supports all eight" src="docs/assets/comparison-light.png" width="100%">
-</picture>
-
-<details>
-<summary><b>Text version</b></summary>
-
-| | grep / ripgrep | Embeddings / vector RAG | Name-matching code graphs | **GraphLume** |
-|---|:---:|:---:|:---:|:---:|
-| Finds callers through interfaces and methods | ✗ | ✗ | By name only | ✓ compiler-resolved |
-| Says how sure it is, per answer | ✗ | ✗ | ✗ | ✓ four levels |
-| Refuses ambiguous matches instead of guessing | n/a | ✗ | ✗ | ✓ |
-| Blast radius with the tests that cover it | ✗ | ✗ | Partial | ✓ |
-| HTTP routes, database tables and events in the graph | ✗ | ✗ | Partial | ✓ |
-| Links services across repositories | ✗ | ✗ | ✗ | ✓ |
-| Keeps up with edits without a full re-index | ✓ | ✗ | Partial | ✓ content-hash refresh |
-| Runs fully offline, no API keys | ✓ | Usually not | ✓ | ✓ |
-
-</details>
+| | grep / ripgrep | Language servers | Vector search | Name-matching code graphs | Whole-file context | Hosted code graphs | **GraphLume** |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Callers through interfaces and methods | ✗ | ✓ in one editor | ✗ | By name only | ✗ | Varies | ✓ compiler-resolved where an indexer runs |
+| Says how sure it is, per answer | ✗ | ✗ | ✗ | ✗ | ✗ | Varies | ✓ four levels |
+| Refuses ambiguous matches instead of guessing | n/a | n/a (resolved by the compiler) | ✗ | ✗ | n/a | Varies | ✓ |
+| Blast radius with the tests that cover it | ✗ | ✗ | ✗ | Partial | ✗ | Varies | ✓ |
+| Routes, database tables and events in the graph | ✗ | ✗ | ✗ | Partial | ✗ | Varies | ✓ |
+| Across repositories | ✗ | ✗ | ✗ | ✗ | ✗ | Varies | ✓ |
+| Runs with no network requests | ✓ | ✓ | Varies | Varies | ✓ | ✗ | ✓ |
+| **Where it wins** | A one-off string search; nothing to index | Zero setup in one editor | Finding code by meaning when no name says so | Fast to build across many languages | No setup; fine for one small file | A shared index with no local install | A change's reach, graded and with evidence |
 
 Why a graph instead of embeddings: [docs/WHY_NOT_VECTOR_RAG.md](docs/WHY_NOT_VECTOR_RAG.md).
 
-## Languages
+## Security, privacy and verified releases
 
-206 languages in four tiers, so you know what you get for each:
-
-| Tier | Count | What you get |
-|---|---:|---|
-| **Typed** | 12 | Definitions, imports and receiver-aware references that reach `high`, and `exact` with a compiler indexer: Go, TypeScript, JavaScript, Python, Java, Kotlin, C#, C++, Rust, Ruby, PHP, Scala |
-| **Resolved** | 35 | Definitions and references bound across files: Swift, Dart, Elixir, Lua, Bash, Zig, Haskell, Solidity, Vue, Svelte and more |
-| **Parsed** | 68 | Definitions and search |
-| **Text only** | 91 | Full-text search |
-
-`graphlume languages` prints the full list, and `graphlume indexers install` adds compiler indexers.
-
-## Security and privacy
-
-- **No network.** Indexing and queries make no network requests: no telemetry, no cloud service, no API keys.
-- **Secrets are redacted** (`.env*` files, keys and credential patterns) before anything is stored or returned.
-- **Safe on untrusted repositories.** A repository's own `.graphlume.yml` can only choose what to index; running a compiler indexer is allowed only by your user configuration. Reads are confined to the repository root, so symlink escapes, `../` paths and FIFOs are refused.
-- **Verifiable releases.** Every release ships SHA-256 checksums signed with Sigstore, build-provenance attestations and CycloneDX SBOMs. See [verifying a release](docs/operations/verifying-a-release.md).
+- **No network.** Indexing and answering make no network requests: no telemetry, no cloud service, no API keys. A zero-egress gate checks this on every release. Every command that can reach the network, and what forbids it, is in the [egress inventory](docs/operations/egress.md).
+- **Downloads only on your yes.** Compiler indexers are pinned and checksum-verified, offered with what each downloads, and anything that changes your system is asked about on its own. `GRAPHLUME_OFFLINE=1` forbids any download.
+- **Secrets are redacted** (`.env*` files, keys and credential patterns) before anything is stored or returned, and the audit log records a salted hash and the shape of each call's arguments, never the arguments.
+- **Safe on untrusted repositories.** A repository's own `.graphlume.yml` can only choose what to index; running a compiler indexer is allowed only by your user configuration, compiler indexes are kept in your user cache directory, and reads are confined to the repository root.
+- **Verifiable releases.** Every release ships SHA-256 checksums signed with Sigstore, signed build provenance (SLSA Build L2) and CycloneDX SBOMs; the installers verify the signature when cosign or gh is installed. See [verifying a release](docs/operations/verifying-a-release.md).
+- **Self-hosting.** The [threat model](docs/security/threat-model.md) lists each trust boundary, the control in code for every threat and the risks that have none; the [data flow](docs/security/data-flow.md) follows what goes where. The [team server guide](docs/guides/team-server.md) and the [Helm chart](deploy/helm/graphlume/README.md) run it with named, scoped tokens on a read-only root filesystem.
 
 Report a vulnerability privately as described in [SECURITY.md](.github/SECURITY.md). Details: [security model](docs/security.md).
 
+## GraphLume docs and llms.txt for agents
+
+- [`llms.txt`](llms.txt): what GraphLume is and where each document lives, for an agent to read first.
+- [`llms-install.md`](llms-install.md): step-by-step setup an agent can follow.
+- The [user guide](docs/USER_GUIDE.md), [CLI reference](docs/CLI.md) and [MCP tools](docs/reference/mcp-tools.md), all plain Markdown.
+
+## Troubleshooting and uninstall
+
+- **Check the setup.** `graphlume doctor` checks GraphLume's prerequisites and the index. `graphlume agent --check` checks that your agent reaches GraphLume. Error messages and their fixes: [troubleshooting](docs/troubleshooting.md).
+- **Remove one project's index.** `graphlume clean --dry-run` lists what `graphlume clean` would remove from the current project. Run it without `--dry-run` to remove it.
+- **Remove GraphLume from this machine.** `graphlume uninstall` stops GraphLume's processes, unregisters the MCP server from every agent, and removes Git hooks, guidance blocks, each project's `.graphlume/` and `~/.graphlume`. Preview it with `graphlume uninstall --dry-run`. The binary stays unless you add `--self`.
+- **Known issues and planned work:** [roadmap](docs/ROADMAP.md).
+
+
 ## FAQ
 
-**What is GraphLume used for?**
-It gives AI coding agents an accurate map of a codebase: who calls a function, what a change affects, which tests cover it, and how services connect through HTTP routes and shared database tables.
+### When is GraphLume not worth using?
 
-**Does GraphLume send my code anywhere?**
-No. It runs on your machine, stores its index in `.graphlume/` inside the project, and makes no network requests while indexing or answering.
+On a small single-language project, for one-file edits, or when a string search answers the question. See [when not to use GraphLume](#when-not-to-use-graphlume).
 
-**Which AI coding agents does it work with?**
-Any agent that supports MCP, including Claude Code, Cursor, Codex CLI, GitHub Copilot in VS Code, Windsurf, Zed and Gemini CLI. Agents without MCP can call the CLI with `--json` or the REST API.
+### What does `exact` mean?
 
-**How is it different from vector search or RAG over code?**
-Embeddings return text that looks similar. GraphLume returns relationships that exist, resolved by syntax and, where available, a compiler, with a confidence level on each one.
+A compiler proved the edge: the Go type checker built into GraphLume, or a language's SCIP indexer. Nothing else may claim it. Everything else is graded `high`, `medium` or `low`. See [confidence levels](docs/confidence.md).
 
-**Which languages does it support?**
-206 languages in four tiers. Go, TypeScript, JavaScript, Python, Java, Kotlin, C#, C++, Rust, Ruby, PHP and Scala get the deepest analysis.
+### Does GraphLume send my code anywhere?
 
-**Is it free?**
+No. GraphLume runs on your machine, stores its index in `.graphlume/` inside the project, and makes no network requests while indexing or answering.
+
+### Which AI coding agents does GraphLume work with?
+
+Any agent that supports MCP. GraphLume registers itself with 30 agents and editors, including Claude Code, Codex CLI, Cursor, VS Code with Copilot, Windsurf, Antigravity, Gemini CLI and Zed, and prints the steps for 16 more. Agents without MCP can call the CLI with `--json` or the REST API.
+
+### How is GraphLume different from vector search or RAG over code?
+
+Vector search returns text that looks similar. GraphLume returns relationships that exist, resolved by syntax and, where available, a compiler, with a confidence level on each one.
+
+### Is GraphLume a knowledge graph?
+
+Yes. GraphLume stores definitions, calls, routes, database tables and events in one local graph, with a confidence level on every edge.
+
+### How do I install GraphLume?
+
+Run the install script from the [Quickstart](#quickstart), then `graphlume init --all` in your project. Homebrew, Go, Docker and Nix also work.
+
+### Which languages does GraphLume support?
+
+202 languages in four tiers: 13 typed, 36 resolved, 65 parsed and 88 text only. Compiler-proven `exact` edges cover Go, TypeScript, JavaScript, Python, Java, Scala, Kotlin, C, C++, C#, Rust and Ruby. See [languages](#languages-graphlume-supports).
+
+### How does GraphLume connect to my agent over MCP?
+
+`graphlume init --all` registers GraphLume's MCP server with your agents. The default profile exposes 8 tools; the `compact` profile exposes one front-door tool of about 1,410 tokens. See [MCP tools](docs/reference/mcp-tools.md).
+
+### Does GraphLume reduce the context my agent reads?
+
+GraphLume returns bounded, paged answers and budgeted context packs instead of whole files. GraphLume publishes no savings figure until a paired, billed benchmark exists.
+
+### Is GraphLume free?
+
 Yes. GraphLume is open source under the Apache License 2.0.
 
-## Documentation
+More questions: [docs/FAQ.md](docs/FAQ.md).
 
-| | |
-|---|---|
-| **Start** | [Installation](docs/getting-started/installation.md) · [Quickstart](docs/USER_GUIDE.md) · [Agent integration](docs/agent-integration.md) |
-| **Use** | [CLI reference](docs/CLI.md) · [MCP tools](docs/reference/mcp-tools.md) · [HTTP, REST and team servers](docs/guides/protocols.md) · [User guide](docs/USER_GUIDE.md) |
-| **Trust** | [Benchmarks](BENCHMARKS.md) · [Accuracy](docs/accuracy.md) · [Security](docs/security.md) · [Verifying a release](docs/operations/verifying-a-release.md) |
-| **Build** | [Architecture](docs/architecture.md) · [Contributing](.github/CONTRIBUTING.md) · [Changelog](CHANGELOG.md) |
+## Community, contributing and license
 
-## Contributing and license
+Questions go to [Discussions](https://github.com/sutrakam/graphlume/discussions), and bug reports and feature requests to [GitHub Issues](https://github.com/sutrakam/graphlume/issues). Read the [contributing guide](.github/CONTRIBUTING.md) and the [code of conduct](.github/CODE_OF_CONDUCT.md) before opening a pull request. GraphLume follows [Semantic Versioning](https://semver.org), with changes recorded in the [changelog](CHANGELOG.md).
 
-Bug reports and feature requests go through [GitHub Issues](https://github.com/sutrakam/graphlume/issues), and questions through [Discussions](https://github.com/sutrakam/graphlume/discussions). Read the [contributing guide](.github/CONTRIBUTING.md) and the [code of conduct](.github/CODE_OF_CONDUCT.md) before opening a pull request. GraphLume follows [Semantic Versioning](https://semver.org), with changes recorded in the [changelog](CHANGELOG.md).
-
-Licensed under the Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE); third-party components are listed in [THIRD_PARTY.md](THIRD_PARTY.md).
+Licensed under the Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE); third-party components are listed in [THIRD_PARTY.md](THIRD_PARTY.md). GraphLume is maintained by Satyendra Singh for Sutrakam, and the project's authors are listed in [AUTHORS](AUTHORS); the GraphLume name and marks are covered in [TRADEMARKS.md](TRADEMARKS.md).
 
 ---
 
 <div align="center">
 
-<sub>GraphLume is built by <b><a href="https://github.com/sutrakam">Sutrakam</a></b> · <i>Concise tools. Exact work.</i></sub>
+<sub>GraphLume, by <b><a href="https://github.com/sutrakam">Sutrakam</a></b> · <i>Concise tools. Exact work.</i></sub>
 
 [Back to top](#top)
 
 </div>
-

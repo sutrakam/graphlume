@@ -18,5 +18,5 @@ package parse
 // member (`<ui.card>` is always a variable). `<Ctx.Provider>` and
 // `<Ctx.Consumer>` are the context object's, and record a reference to Ctx.
 func init() {
-	registerScriptLanguage("tsx", jsxReferences)
+	registerScriptLanguage("tsx", jsxReferences+tsNonNullCalls+tsTypeReferences)
 }

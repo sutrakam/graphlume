@@ -31,6 +31,24 @@ type Invalidator interface {
 	Invalidate()
 }
 
+// answersBeforeRefresh reports whether a tool answers without the edit
+// check. handoff does: it reads the working tree itself (git diff and status)
+// and maps each changed file on whichever side of the diff the index holds,
+// so an index that has not caught up leaves it correct. On a 19,000-file
+// repository re-indexing one edited file took 7-13 s, which every handoff
+// after an edit waited for. Nor does it start the check in the background:
+// measured there, a check running beside each handoff made the next answers
+// slower (every read pays for the run's figures while a write is in flight,
+// and each finished check reloads the server's caches), p95 13.8 s against
+// the 2 s handoff is budgeted. prompt does too: grounding is a hint read
+// from the index as it stands, inside a 200 ms budget the check ran ahead
+// of, outside it (a 0.15-0.6 s stat walk every few seconds on a 17,700-file
+// repository, so a warm p95 of 248 ms with the check and 133 ms without). A
+// later call of any other tool runs it.
+func answersBeforeRefresh(tool string) bool {
+	return tool == "handoff" || tool == "prompt" || tool == hookToolName
+}
+
 // invalidateIndex tells the server's Refresher, if it can be told, that a
 // file was just written.
 func (s *Server) invalidateIndex() {
@@ -57,6 +75,10 @@ type RefreshOutcome struct {
 	// Err is a check or an update that failed. The answer is then given from
 	// the index as it stands, and says so.
 	Err error
+	// HeldOp names an in-progress git operation (rebase, merge, etc.) when
+	// the edit check deferred so conflict markers and intermediate states are
+	// not indexed.
+	HeldOp string
 }
 
 type refreshKey struct{}
@@ -90,7 +112,12 @@ func applyRefresh(p *Provenance, o RefreshOutcome) {
 	}
 	p.IndexBusy = o.Busy || o.Pending > 0
 	p.RefreshPending = o.Pending
+	if o.Pending > 0 && p.Freshness == FreshnessCurrent {
+		p.Freshness = FreshnessBehind
+	}
 	switch {
+	case o.HeldOp != "":
+		p.Caveat = fmt.Sprintf("index held: %s in progress. ", o.HeldOp) + p.Caveat
 	case o.Pending > 0:
 		noun := "files are"
 		if o.Pending == 1 {
@@ -110,12 +137,17 @@ func applyRefresh(p *Provenance, o RefreshOutcome) {
 	}
 }
 
+// editsSavedPrefix opens editsCheckedCaveat.
+const editsSavedPrefix = "Working-tree edits saved (staged or not) up to "
+
 // editsCheckedCaveat states what a checked index covers. The commit comparison
 // above still holds; what changes is that working-tree edits up to the check
 // are in the index.
 func editsCheckedCaveat(p *Provenance, at time.Time) string {
-	s := "Working-tree edits (saved files, staged or not) were checked at " + at.UTC().Format(time.RFC3339) +
-		" and every file changed by then is in this answer"
+	// Said on every answer, so it is kept to what the reader acts on: which
+	// edits are in, as of when, and which never are. (215 bytes before, 130 now.)
+	s := editsSavedPrefix + at.UTC().Format(time.RFC3339) +
+		" are in this answer"
 	if n := len(p.RefreshedFiles) + p.RefreshedMore; n > 0 {
 		noun := "files"
 		if n == 1 {
@@ -123,7 +155,7 @@ func editsCheckedCaveat(p *Provenance, at time.Time) string {
 		}
 		s += fmt.Sprintf("; %d %s changed since the previous check %s re-indexed first", n, noun, verbBe(n))
 	}
-	return s + ". A file saved after that moment is not, and unsaved editor buffers never are."
+	return s + "; later saves and unsaved editor buffers are not."
 }
 
 func verbBe(n int) string {

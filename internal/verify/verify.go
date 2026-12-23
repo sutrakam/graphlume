@@ -11,14 +11,22 @@
 // catches the tasks that were badly specified and none of the changes that
 // ignored a well-specified one.
 //
-// So this asks four questions and refuses to ask a fifth:
+// So this asks four questions of the contract:
 //
 //  1. Did the change stay inside the declared scope — did it edit a file the
 //     contract explicitly excluded, and if so, what reason did the contract
-//     give for excluding it?
+//     give for excluding it? (Scope drift, check E.)
 //  2. Did it break a declared architecture rule?
 //  3. Did it miss a caller the impact analysis flagged?
 //  4. Do the tests the contract named still cover what changed?
+//
+// and four of the change itself, which need no contract (see change.go):
+//
+//	A. Did a signature change or removal leave a caller in an untouched file?
+//	B. Does a test reach each changed definition, and each edited test reach
+//	   one?
+//	C. Does the change newly write a table, or use a new configuration key?
+//	D. Does it break a declared policy rule, or touch a credential file?
 //
 // It is not a linter, a test runner, or a reviewer. Every other judgement about
 // a diff already has a tool, and a verifier that also had opinions about naming
@@ -39,7 +47,7 @@
 // reason internal/compile does not: a verdict that changed between two runs of
 // the same inputs could not be gated on.
 //
-// It does not run git. The changed files are an INPUT. A verifier that shelled
+// It does not run git. The changed files, and both sides of each, are an INPUT. A verifier that shelled
 // out to `git diff` would work in exactly one situation — a clean checkout of a
 // branch — and not in the one that matters, an agent asking "is what I have in
 // my working tree acceptable" before it writes anything anywhere.
@@ -65,6 +73,7 @@ import (
 
 	"github.com/sutrakam/graphlume/internal/capability/architecture"
 	"github.com/sutrakam/graphlume/internal/compile"
+	"github.com/sutrakam/graphlume/internal/engine"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
@@ -131,8 +140,7 @@ func (d Disposition) ExitCode() int {
 	}
 }
 
-// Kind names which of the four questions produced a finding. There are four,
-// and adding a fifth means this package has started doing something else.
+// Kind names which question produced a finding.
 type Kind string
 
 const (
@@ -140,24 +148,51 @@ const (
 	KindArchitectureViolation Kind = "architecture_violation"
 	KindMissedCaller          Kind = "missed_caller"
 	KindTestCoverageGap       Kind = "test_coverage_gap"
+
+	// KindBrokenCaller (A): a caller of a changed or removed signature.
+	KindBrokenCaller Kind = "broken_caller"
+	// KindUntestedChange and KindUnreachedTest (B).
+	KindUntestedChange Kind = "untested_change"
+	KindUnreachedTest  Kind = "unreached_test"
+	// KindNewTableWrite and KindNewConfigKey (C).
+	KindNewTableWrite Kind = "new_table_write"
+	KindNewConfigKey  Kind = "new_config_key"
+	// KindPolicyViolation and KindSecretPath (D).
+	KindPolicyViolation Kind = "policy_violation"
+	KindSecretPath      Kind = "secret_path"
 )
 
-// kindRank fixes the order findings are reported in: the contract's own
-// boundaries first, then the repository's declared rules, then the
-// consequences, then the checks. Sorting by severity instead would put a
-// heuristic `high` above a compiler-proven scope breach.
+// kindRank fixes the order findings are reported in: the change's own
+// boundaries first (the contract's scope, credential files), then the
+// repository's declared rules, then the consequences, then the checks, then
+// the new facts. Sorting by severity instead would put a heuristic `high`
+// above a compiler-proven scope breach.
 func kindRank(k Kind) int {
 	switch k {
 	case KindOutOfScopeEdit:
 		return 0
-	case KindArchitectureViolation:
+	case KindSecretPath:
 		return 1
-	case KindMissedCaller:
+	case KindArchitectureViolation:
 		return 2
-	case KindTestCoverageGap:
+	case KindPolicyViolation:
 		return 3
-	default:
+	case KindBrokenCaller:
 		return 4
+	case KindMissedCaller:
+		return 5
+	case KindTestCoverageGap:
+		return 6
+	case KindUntestedChange:
+		return 7
+	case KindUnreachedTest:
+		return 8
+	case KindNewTableWrite:
+		return 9
+	case KindNewConfigKey:
+		return 10
+	default:
+		return 11
 	}
 }
 
@@ -240,7 +275,7 @@ type Checked struct {
 	RulesEvaluated int `json:"rules_evaluated,omitempty"`
 }
 
-// Question is one of the four, and what it managed to do with THIS change set.
+// Question is one question, and what it managed to do with THIS change set.
 //
 // # Why "asked" is not enough
 //
@@ -280,12 +315,17 @@ type Question struct {
 	Detail string `json:"detail"`
 }
 
-// The four question ids, in the fixed order they are reported.
+// The question ids, in the fixed order they are reported.
 const (
 	QuestionScope         = "scope"
 	QuestionArchitecture  = "architecture"
 	QuestionMissedCallers = "missed_callers"
 	QuestionTests         = "tests"
+
+	QuestionBrokenCallers   = "broken_callers"
+	QuestionTestReach       = "test_reach"
+	QuestionDataConfig      = "data_and_config"
+	QuestionPolicySensitive = "policy_and_sensitive_files"
 )
 
 // Report is one verification.
@@ -299,7 +339,7 @@ type Report struct {
 	// search, sized where it can be sized.
 	Excluded []Exclusion `json:"excluded,omitempty"`
 
-	// Unknowns are the parts of the four questions that could not be answered
+	// Unknowns are the parts of the questions that could not be answered
 	// from the inputs given. Never suppressed, for the same reason
 	// compile.Contract.Unknowns is not.
 	Unknowns []string `json:"unknowns,omitempty"`
@@ -309,7 +349,8 @@ type Report struct {
 	// Questions is the per-question account of what this run engaged. See the
 	// Question type: it is what makes `unverified` derivable rather than
 	// guessed at, and it is in the fixed order scope, architecture, missed
-	// callers, tests.
+	// callers, tests, broken callers, test reach, data and config, policy and
+	// secrets.
 	Questions []Question `json:"questions"`
 
 	// changedTargets is checkMissedCallers' working figure — how many analysed
@@ -317,9 +358,12 @@ type Report struct {
 	// question summary, not a second public count of the same thing as
 	// Checked.ChangedScopeSymbols.
 	changedTargets int
+
+	// diff is what the diff checks engaged.
+	diff diffCounts
 }
 
-// Answered reports whether ANY of the four questions engaged the change set.
+// Answered reports whether ANY question engaged the change set.
 //
 // The one predicate `pass` depends on. A run where nothing was answered checked
 // nothing about this change, whatever else it did.
@@ -380,6 +424,15 @@ type Verifier struct {
 	arch          ArchitectureSource
 	runID         int64
 	minConfidence model.Confidence
+
+	changes []FileChange
+	reader  SourceReader
+	graph   IndexGraph
+	policy  PolicySource
+
+	// onBroken, when set, is told of each broken caller check A reports
+	// (BrokenCallers).
+	onBroken func(BrokenCaller)
 }
 
 // New returns a Verifier. The zero-option Verifier is useful: it answers
@@ -433,12 +486,23 @@ func (v *Verifier) Verify(ctx context.Context, c compile.Contract, changed []str
 	findings = append(findings, v.checkMissedCallers(c, changedSet, &rep)...)
 	findings = append(findings, v.checkTests(c, changedSet, &rep)...)
 
+	diffFindings, err := v.checkDiff(ctx, files, changedSet, &rep)
+	if err != nil {
+		return Report{}, err
+	}
+	findings = append(findings, diffFindings...)
+
 	rep.Findings = filterAndSort(findings)
 	rep.Questions = summariseQuestions(rep, c)
 	rep.Disposition = disposition(rep, len(files))
+	if len(files) == 0 {
+		rep.Unknowns = append(rep.Unknowns,
+			"The change set is empty, so there was nothing to verify. With no --changed, verify reads the working tree "+
+				"against HEAD (or --base), and it matches.")
+	}
 	if rep.Disposition == DispositionUnverified && len(files) > 0 && !rep.Answered() {
 		rep.Unknowns = append(rep.Unknowns,
-			"None of the four questions engaged this change set, so nothing about this change was "+
+			"None of the questions engaged this change set, so nothing about this change was "+
 				"verified. This is reported as `unverified` (exit 2) rather than `pass` (exit 0): "+
 				"\"we looked and found nothing\" and \"there was nothing to look at\" are different "+
 				"statements, and a gate that treats the second as the first stops gating the day a "+
@@ -489,19 +553,26 @@ func (v *Verifier) checkScope(c compile.Contract, changed map[string]struct{}, r
 			continue
 		}
 		reason := strings.TrimSpace(ex.Why)
+		standing, severity := StandingFact, "high"
+		summary := fmt.Sprintf("%s was edited, and the contract listed it as out of scope.", p)
+		if ex.Origin == compile.OriginRanking && engine.EdgeCorrectness() {
+			// The context pack dropped this file when ranking; nobody said
+			// not to touch it. Worth a look, not a failed contract.
+			standing, severity = StandingLead, "low"
+			summary = fmt.Sprintf("%s was edited; the context pack had left it out when ranking (%s), which is not an instruction.", p, orReason(ex.Why))
+		}
 		out = append(out, Finding{
-			Kind:   KindOutOfScopeEdit,
-			Symbol: ex.Symbol,
-			Path:   p,
-			Summary: fmt.Sprintf(
-				"%s was edited, and the contract listed it as out of scope.", p),
+			Kind:    KindOutOfScopeEdit,
+			Symbol:  ex.Symbol,
+			Path:    p,
+			Summary: summary,
 			// Directly observed: the file is in the change set and in the
 			// contract's exclusion list. Nothing was inferred, so this is a
 			// fact whatever the index believes about anything.
 			Evidence:   fmt.Sprintf("contract out-of-scope entry for %s", excludedRef(ex, p)),
 			Confidence: model.ConfidenceExact,
-			Standing:   StandingFact,
-			Severity:   "high",
+			Standing:   standing,
+			Severity:   severity,
 			// The contract's own words, verbatim. Rewriting the reason would
 			// replace a claim the context engine can defend with one this
 			// package cannot.
@@ -530,6 +601,12 @@ func (v *Verifier) checkScope(c compile.Contract, changed map[string]struct{}, r
 	// would make the report noise on its first real change.
 	undeclared := undeclaredFiles(c, changed)
 	rep.Checked.DeclaredChangedFiles = len(changed) - undeclared
+	if len(c.Scope) == 0 && len(c.OutOfScope) == 0 {
+		rep.Unknowns = append(rep.Unknowns,
+			"No contract scope was supplied, so scope drift was not checked. 'graphlume compile --json', or the "+
+				"prompt tool with contract: true, produces a contract to pass with --contract.")
+		return out
+	}
 	if undeclared > 0 {
 		rep.Unknowns = append(rep.Unknowns, fmt.Sprintf(
 			"%d changed file(s) appear in neither Scope nor Out of scope; the contract took no position on them, so this check has nothing to say about whether they belonged in the change.",
@@ -566,6 +643,13 @@ func excludedRef(ex compile.ScopeItem, p string) string {
 		return ex.Symbol + " (" + p + ")"
 	}
 	return p
+}
+
+func orReason(s string) string {
+	if s = strings.TrimSpace(s); s != "" {
+		return s
+	}
+	return "no reason given"
 }
 
 // ----------------------------------------------------------- architecture
@@ -1033,7 +1117,7 @@ func disposition(rep Report, changedFiles int) Disposition {
 	return DispositionPass
 }
 
-// summariseQuestions is the single place the four questions account for
+// summariseQuestions is the single place the questions account for
 // themselves. Fixed order, one entry each, always present — a question that
 // could not run is a row saying so, never an absent row.
 func summariseQuestions(rep Report, c compile.Contract) []Question {
@@ -1123,7 +1207,7 @@ func summariseQuestions(rep Report, c compile.Contract) []Question {
 			tests.Covered, ck.NamedTests)
 	}
 
-	return []Question{scope, arch, callers, tests}
+	return append([]Question{scope, arch, callers, tests}, diffQuestions(rep, byKind)...)
 }
 
 // ------------------------------------------------------------------ paths

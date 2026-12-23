@@ -1,6 +1,10 @@
 package capability
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/sutrakam/graphlume/internal/engine"
+)
 
 func TestIsTestPath(t *testing.T) {
 	t.Parallel()
@@ -91,8 +95,13 @@ func TestSubjectStemAndSiblingDetection(t *testing.T) {
 		"web/Button.spec.tsx":  "Button",
 		"web/Button.test.ts":   "Button",
 		"src/PaymentTest.java": "Payment",
-		"src/TestPayment.java": "Payment",
-		"svc/status.go":        "", // not a test file at all
+		// The Test-prefix form names a test only inside a test tree; a bare
+		// src/TestPayment.java is as likely a production class as
+		// TestHelperFactory.java is, and the tests capability must not
+		// classify production code as tests.
+		"src/test/java/TestPayment.java": "Payment",
+		"src/TestPayment.java":           "",
+		"svc/status.go":                  "", // not a test file at all
 	}
 	for path, want := range stems {
 		if got := SubjectStem(path); got != want {
@@ -210,6 +219,105 @@ func TestIsRunnableTestFollowsPytestNaming(t *testing.T) {
 	for _, c := range cases {
 		if got := IsRunnableTest(c.kind, c.name, c.path); got != c.want {
 			t.Errorf("IsRunnableTest(%q, %q, %q) = %v, want %v", c.kind, c.name, c.path, got, c.want)
+		}
+	}
+}
+
+// A field of a test class is not a test a runner can run, though it lives
+// in a test file; the test methods beside it are.
+func TestFieldsOfATestClassAreNotRunnable(t *testing.T) {
+	file := "src/test/java/com/pay/service/TransactionServiceTest.java"
+	if IsRunnableTest("field", "service", file) || IsRunnableTest("constant", "AMOUNT", file) {
+		t.Fatal("a field of a test class counted as a runnable test")
+	}
+	if !IsRunnableTest("method", "chargesTheCard", file) {
+		t.Fatal("a test method in a test file is runnable")
+	}
+}
+
+func TestIsTestSymbolStrict(t *testing.T) {
+	defer engine.SwapEdgeCorrectness(true)()
+	cases := []struct {
+		kind, name, path string
+		want             bool
+	}{
+		{"test", "anything", "pkg/a.go", true},          // the parser decided
+		{"function", "TestAdd", "pkg/a_test.go", true},  // test file and test name
+		{"function", "setupDB", "pkg/a_test.go", false}, // helper in a test file
+		{"function", "LoadTest", "pkg/load.go", false},  // test-shaped name in production code
+		{"function", "test_parse", "tests/test_parse.py", true},
+		{"method", "buildFixture", "src/test/java/FooTest.java", false},
+	}
+	for _, c := range cases {
+		if got := IsTestSymbol(c.kind, c.name, c.path); got != c.want {
+			t.Errorf("IsTestSymbol(%q, %q, %q) = %v, want %v", c.kind, c.name, c.path, got, c.want)
+		}
+	}
+}
+
+func TestIsTestSymbolLooseWithTheSwitchOff(t *testing.T) {
+	defer engine.SwapEdgeCorrectness(false)()
+	// Off, a test path alone is still enough: a helper in a test file is test
+	// code under the v1.0 rule.
+	if !IsTestSymbol("function", "setupDB", "pkg/a_test.go") {
+		t.Fatal("the old predicate changed with the switch off")
+	}
+	// The v1.0 rule's other half — a test-shaped name alone — is gone in both
+	// switch positions. It classified production code as tests (LoadTest in
+	// load.go, a Go TestConnection in conn.go that go test never runs), which
+	// breaks the invariant that the tests capability never reports production
+	// code as a test. See TestProductionTestPrefixedNamesAreNotTests.
+	if IsTestSymbol("function", "LoadTest", "pkg/load.go") {
+		t.Fatal("a test-shaped name in a production file counted as a test with the switch off")
+	}
+}
+
+// go test runs functions: a type declared in a _test.go file is a fixture
+// whatever its name, and was listed as a test to run.
+func TestGoTypeInATestFileIsNotRunnable(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		kind, name string
+		want       bool
+	}{
+		{"class", "TestServer", false},
+		{"interface", "TestBackend", false},
+		{"type_alias", "TestID", false},
+		{"class", "ExampleConfig", false},
+		{"function", "TestServer", true},
+		{"function", "BenchmarkServer", true},
+		{"method", "TestLogin", true}, // a suite's test method
+		{"method", "login", false},
+	}
+	for _, c := range cases {
+		if got := IsRunnableTest(c.kind, c.name, "pkg/server_test.go"); got != c.want {
+			t.Errorf("IsRunnableTest(%q, %q) = %v, want %v", c.kind, c.name, got, c.want)
+		}
+	}
+}
+
+// `go test` runs TestXxx whenever the rest does not start with a lower-case
+// letter, so Test_readUntilSafeBoundary is a test, not a helper (E2E D4).
+func TestGoTestNamesFollowTheGoTestRule(t *testing.T) {
+	t.Parallel()
+	cases := map[string]bool{
+		"Test_readUntilSafeBoundary": true,
+		"Test1":                      true,
+		"Benchmark_parse":            true,
+		"Fuzz_x":                     true,
+		"Example_basic":              true,
+		"TestÜber":                   true,
+		"Testing":                    false,
+		"Testify":                    false,
+		"Testüber":                   false,
+		"helper":                     false,
+	}
+	for name, want := range cases {
+		if got := IsRunnableTest("function", name, "sources/common_test.go"); got != want {
+			t.Errorf("IsRunnableTest(%q) = %v, want %v", name, got, want)
+		}
+		if got := IsTestName(name); got != want {
+			t.Errorf("IsTestName(%q) = %v, want %v", name, got, want)
 		}
 	}
 }

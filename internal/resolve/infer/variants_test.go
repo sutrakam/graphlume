@@ -1,6 +1,7 @@
 package infer
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/sutrakam/graphlume/internal/registry"
@@ -241,5 +242,184 @@ func TestMultipleMatchesAmongImportsIsLowInTheCFamily(t *testing.T) {
 	d := bound(candidate{def(1, "function", "a.rb", "f", 10), model.ConfidenceMedium, "multiple matches among imports"})
 	if got := rb.capVariants(d); got.best.confidence != model.ConfidenceMedium {
 		t.Errorf("ruby: %s, want it left alone", got.best.confidence)
+	}
+}
+
+// `before do ... end` with no arguments in a spec is RSpec's hook, run against
+// the example group: the one class of the repository that declares a `before`
+// (a factory DSL's callback registrar here) is not what it calls. With
+// arguments (`before(:create) { ... }`) the call is left to the rules it took
+// before.
+func TestRubyArgumentlessHookWithABlockIsNotTheOnlyMember(t *testing.T) {
+	idx := index(rubyMethod(1, "lib/definition.rb", "Definition.before", 11, false))
+	r := New(idx, Options{})
+	hook := rubyRef(1, "before", 2, true)
+	callback := rubyRef(2, "before", 9, true)
+	callback.ArgCount = model.KnownArity(1)
+	fr := rubyFile("spec/child_spec.rb", enclose(99, "(top level of spec/child_spec.rb)"), nil, hook, callback)
+	fr.FileID = 10
+	edges, _, _ := resolveOne(t, r, fr)
+	by := edgesByLine(edges)
+	if got, ok := by[2]; ok {
+		t.Errorf("an argumentless hook was bound: %+v", got)
+	}
+	if got, ok := by[9]; !ok || got.dst != 1 {
+		t.Errorf("before(:create) was not bound to the callback registrar: %+v (%v)", got, ok)
+	}
+}
+
+// The same hook in a spec that writes `Class.new(Base) do def before ... end`
+// beside it: the file's `before` is that anonymous class's, not the hook.
+func TestRubyArgumentlessHookIsNotTheFilesMethod(t *testing.T) {
+	idx := index(def(1, "function", "spec/api_spec.rb", "before", 10))
+	r := New(idx, Options{})
+	fr := rubyFile("spec/api_spec.rb", enclose(99, "(top level of spec/api_spec.rb)"), nil, rubyRef(1, "before", 30, true))
+	fr.FileID = 10
+	edges, _, _ := resolveOne(t, r, fr)
+	if got, ok := edgesByLine(edges)[30]; ok {
+		t.Errorf("an argumentless hook was bound to the file's method: %+v", got)
+	}
+}
+
+// Ruby resolves a bare method name on self, never lexically: inside
+// `class Router; class BaseRoute; def default; default_response` the
+// `default_response` of Router is not BaseRoute's. Java's inner class reaches
+// its outer one's members; Ruby's nested class does not.
+func TestRubyBareCallDoesNotReachTheLexicallyEnclosingClass(t *testing.T) {
+	idx := index(rubyMethod(1, "lib/router.rb", "Router.default_response", 11, false))
+	r := New(idx, Options{})
+	syms := []registry.EnclosingSymbol{
+		{ID: 50, Name: "Router", StartLine: 1, EndLine: 100, FQN: "lib/router/base_route.rb:Router", Kind: "class"},
+		{ID: 51, Name: "BaseRoute", StartLine: 2, EndLine: 90, FQN: "lib/router/base_route.rb:Router.BaseRoute", Kind: "class"},
+		{ID: 52, Name: "default", StartLine: 10, EndLine: 13, FQN: "lib/router/base_route.rb:Router.BaseRoute.default", Kind: "method"},
+	}
+	fr := rubyFile("lib/router/base_route.rb", syms, nil, rubyRef(1, "default_response", 12, false))
+	fr.FileID = 10
+	edges, _, _ := resolveOne(t, r, fr)
+	for _, e := range edges {
+		if strings.Contains(e.Evidence.Detail, "enclosing type") {
+			t.Errorf("bare call bound as a member of the outer class: %+v", e)
+		}
+	}
+}
+
+// Ruby loads nothing implicitly: a method is reachable from a file that
+// requires it, from the load path (lib/, and app/ where a framework autoloads
+// it), or from the caller's own tree. A spec's `subject.post` is not the one
+// `post` a benchmark script in benchmark/ declares, which nothing requires, and
+// library code does not call into spec/. The name alone binds only within that
+// reach.
+func TestRubyNameOnlyBindingStaysWithinReach(t *testing.T) {
+	cases := []struct {
+		caller, callee string
+		bound          bool
+	}{
+		{"spec/api_spec.rb", "benchmark/profile.rb", false},
+		{"lib/grape/router.rb", "spec/support/helper.rb", false},
+		{"spec/api_spec.rb", "lib/grape/endpoint.rb", true},
+		{"benchmark/run.rb", "lib/grape/endpoint.rb", true},
+		{"spec/api_spec.rb", "spec/support/helper.rb", true},
+		{"gems/a/spec/x_spec.rb", "gems/b/lib/b.rb", true},
+	}
+	for _, tc := range cases {
+		idx := index(rubyMethod(1, tc.callee, "Profile.post_route", 11, false))
+		r := New(idx, Options{})
+		ref := callRef(1, "post_route", model.ReceiverName, "subject", 5)
+		fr := rubyFile(tc.caller, enclose(99, "(top level)"), nil, ref)
+		fr.FileID = 10
+		edges, _, _ := resolveOne(t, r, fr)
+		if _, got := edgesByLine(edges)[5]; got != tc.bound {
+			t.Errorf("%s -> %s: bound %v, want %v", tc.caller, tc.callee, got, tc.bound)
+		}
+	}
+}
+
+// The exception: a nested class that inherits from the class it is nested in
+// (`class Declaration; class Dynamic < Declaration`) reaches its methods.
+func TestRubyNestedSubclassReachesItsEnclosingSuperclass(t *testing.T) {
+	idx := index(rubyMethod(1, "lib/declaration.rb", "Declaration.transient", 11, false))
+	r := New(idx, Options{})
+	syms := []registry.EnclosingSymbol{
+		{ID: 50, Name: "Declaration", StartLine: 1, EndLine: 100, FQN: "lib/declaration/dynamic.rb:Declaration", Kind: "class"},
+		{ID: 51, Name: "Dynamic", StartLine: 2, EndLine: 90, FQN: "lib/declaration/dynamic.rb:Declaration.Dynamic", Kind: "class"},
+		{ID: 52, Name: "==", StartLine: 10, EndLine: 13, FQN: "lib/declaration/dynamic.rb:Declaration.Dynamic.==", Kind: "method"},
+	}
+	ext := registry.Reference{ID: 2, Name: "Declaration", Kind: "reference.extends", Line: 2}
+	fr := rubyFile("lib/declaration/dynamic.rb", syms, nil, ext, rubyRef(1, "transient", 12, false))
+	fr.FileID = 10
+	edges, _, _ := resolveOne(t, r, fr)
+	if got, ok := edgesByLine(edges)[12]; !ok || got.dst != 1 {
+		t.Errorf("nested subclass call to its enclosing superclass's method: %+v (%v)", got, ok)
+	}
+}
+
+// Ruby looks a constant up lexically: `class MultipleParamsBase < Base` inside
+// `module Validators` is Validators::Base, though nine other classes of the
+// repository are called Base. Unresolved, the subclass had no ancestors and
+// every inherited call in it went unbound or was bound by its name alone.
+func TestRubySupertypeIsLookedUpLexically(t *testing.T) {
+	file := "lib/v/validators/multiple_params_base.rb"
+	var bases []registry.SymbolIndexEntry
+	for i, q := range []string{"V.Validators.Base", "V.Middleware.Base", "V.Parser.Base"} {
+		b := def(int64(i+1), "class", "lib/"+q+".rb", q, int64(11+i))
+		b.Exported = true
+		bases = append(bases, b)
+	}
+	idx := index(bases...)
+	r := New(idx, Options{})
+	syms := []registry.EnclosingSymbol{
+		{ID: 50, Name: "V", StartLine: 1, EndLine: 100, FQN: file + ":V", Kind: "module"},
+		{ID: 51, Name: "Validators", StartLine: 2, EndLine: 90, FQN: file + ":V.Validators", Kind: "module"},
+		{ID: 52, Name: "MultipleParamsBase", StartLine: 3, EndLine: 80, FQN: file + ":V.Validators.MultipleParamsBase", Kind: "class"},
+	}
+	ext := registry.Reference{ID: 1, Name: "Base", Kind: "reference.extends", Line: 3}
+	fr := rubyFile(file, syms, nil, ext)
+	fr.FileID = 10
+	edges, _, _ := resolveOne(t, r, fr)
+	if got, ok := edgesByLine(edges)[3]; !ok || got.dst != 1 {
+		t.Errorf("superclass Base: %+v (%v), want V.Validators.Base", got, ok)
+	}
+}
+
+// A function the calling file defines once and unconditionally is the one its
+// calls reach in every build, whatever another file defines under an `#if`: the
+// translation unit holds its own definition. The other file's own calls are to
+// its own conditional definition and stay low.
+func TestCSameFileUnconditionalDefinitionIsNotAVariant(t *testing.T) {
+	idx := index(
+		cFunc(1, "util.c", "minval", 10, false),
+		cFunc(2, "port/win.c", "minval", 11, true),
+	)
+	edges, _, _ := resolveOne(t, New(idx, Options{}), cFile("util.c",
+		callRef(1, "minval", model.ReceiverBare, "", 5)))
+	if got := edgesByLine(edges)[5]; got.dst != 1 || got.confidence != model.ConfidenceHigh {
+		t.Errorf("own unconditional definition: %+v, want util.c's at high", got)
+	}
+	fr := cFile("port/win.c", callRef(2, "minval", model.ReceiverBare, "", 5))
+	fr.FileID = 11
+	edges, _, _ = resolveOne(t, New(idx, Options{}), fr)
+	if got := edgesByLine(edges)[5]; got.confidence != model.ConfidenceLow {
+		t.Errorf("own conditional definition: %+v, want low", got)
+	}
+}
+
+// sinatra lib/sinatra/base.rb:213: `status` inside Sinatra::Response#drop_body?
+// is Rack::Response#status, inherited from a class outside the repository; the
+// file's one `def status` is Sinatra::Helpers#status (:285). Which object a
+// bare call is sent to is decided at run time, so the file's one method of the
+// name is at most medium.
+func TestRubyTheFilesOnlyMethodOnAnotherTypeIsAtMostMedium(t *testing.T) {
+	idx := index(def(1, "method", "lib/sinatra/base.rb", "Sinatra.Helpers.status", 20))
+	r := New(idx, Options{})
+	edges, _, _ := resolveOne(t, r, rubyFile("lib/sinatra/base.rb",
+		[]registry.EnclosingSymbol{{ID: 50, Name: "drop_body?", StartLine: 210, EndLine: 215, FQN: "lib/sinatra/base.rb:Sinatra.Response.drop_body?", Kind: "method"}},
+		nil,
+		rubyRef(1, "status", 213, false)))
+	got, ok := edgesByLine(edges)[213]
+	if !ok {
+		t.Fatalf("no edge; edges %+v", edges)
+	}
+	if got.confidence == model.ConfidenceHigh {
+		t.Errorf("bound to %d at %s, want at most medium", got.dst, got.confidence)
 	}
 }

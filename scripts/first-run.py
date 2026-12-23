@@ -4,11 +4,18 @@ docs/operations/release-checklist.md that a script can check.
 
 Usage: python3 scripts/first-run.py [graphlume-binary] [--only A1,B2,...]
 
+The S journeys (opt-in semantic search) need no internet: they download the
+model from a local http.server through GRAPHLUME_MODEL_MIRROR, so they need the
+pinned asset file blink-code-16m-int8.glsm in a directory named by
+SEMANTIC_ASSETS (build it with go run ./scripts/release/semanticmodel). Without
+it they are skipped.
+
 Every case runs with HOME pointed at a throwaway directory, so nothing here
 touches your own agent configs. Interactive cases run in a real
 pseudo-terminal. Needs git; some cases need network access.
 Exit status: 0 when every case passes, 1 otherwise.
 """
+import http.server
 import json
 import os
 import pty
@@ -19,6 +26,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -26,6 +34,7 @@ SILENCE = float(os.environ.get("SILENCE", "20"))
 REPEAT = int(os.environ.get("REPEAT", "3"))
 QUESTION = re.compile(r"\[(Y/n|y/N)\]")
 ESC = "\x1b["
+CONTROL = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 results = []  # (id, ok, detail)
 
@@ -49,9 +58,12 @@ class Run:
         return max(gaps, default=0.0)
 
     def repeated(self):
+        # Counted as a person reads them: a live line's redraw leaves
+        # fragments that are only control sequences (erase line), which
+        # nobody sees and which are not repeated output.
         seen = {}
         for _, t in self.lines:
-            t = t.strip()
+            t = CONTROL.sub("", t).strip()
             if t:
                 seen[t] = seen.get(t, 0) + 1
         worst = max(seen.items(), key=lambda kv: kv[1], default=("", 0))
@@ -150,6 +162,17 @@ def common_checks(cid, run):
     if "uncommitted changes" in run.text:
         record(cid + "/own-files", False, "warns about uncommitted changes GraphLume made itself")
         ok = False
+    # Within one phase (phases start at "==>" headers), each progress mark once.
+    dup_pct = set()
+    for phase in re.split(r"\n\s*==>", run.text):
+        pcts = re.findall(r"(\d+)% \(", phase)
+        dup_pct |= {p for p in pcts if pcts.count(p) > 1}
+    if dup_pct:
+        record(cid + "/progress", False, f"progress printed twice in one phase for {sorted(dup_pct, key=int)}%")
+        ok = False
+    if "could not be prepared" in run.text and "Failed:" in run.text:
+        record(cid + "/failure-twice", False, "the same setup failure is reported twice")
+        ok = False
     if re.search(r"go: downloading go\d", run.text):
         record(cid + "/download", False, "go downloaded a toolchain")
         ok = False
@@ -180,6 +203,73 @@ class Env:
     def claude(self):
         with open(os.path.join(self.home, ".claude.json")) as f:
             return json.load(f).get("mcpServers", {})
+
+
+SEMANTIC_ASSET = "blink-code-16m-int8.glsm"
+
+
+class Mirror:
+    """A local http.server standing in for the model release: it serves the
+    files in one directory and counts every request it receives."""
+
+    def __init__(self, directory):
+        self.hits = []
+        outer = self
+
+        class Handler(http.server.SimpleHTTPRequestHandler):
+            def __init__(self, *a, **k):
+                super().__init__(*a, directory=directory, **k)
+
+            def log_request(self, code="-", size="-"):
+                outer.hits.append(self.path)
+
+            def log_message(self, *a):
+                pass
+
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.url = "http://127.0.0.1:%d" % self.srv.server_address[1]
+
+    def close(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+def mirror_dir(work, name, asset, corrupt=False):
+    """A directory holding only the pinned asset: linked, or with one flipped
+    byte (same size, wrong SHA-256) when corrupt."""
+    d = os.path.join(work, "mirror-" + name)
+    os.makedirs(d)
+    dst = os.path.join(d, SEMANTIC_ASSET)
+    if corrupt:
+        with open(asset, "rb") as f:
+            data = bytearray(f.read())
+        data[len(data) // 2] ^= 0xFF
+        with open(dst, "wb") as f:
+            f.write(data)
+    else:
+        os.symlink(asset, dst)
+    return d
+
+
+def semantic_env(e, mirror, **extra):
+    env = dict(e.env, GRAPHLUME_MODEL_MIRROR=mirror.url)
+    # No node or npm on the path, so `--yes` has no compiler indexer to
+    # download: these journeys must work with nothing but the mirror.
+    env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
+    env.pop("GRAPHLUME_OFFLINE", None)
+    env.update(extra)
+    return env
+
+
+def model_cache(e):
+    """The model cache's files, leaving out the empty per-asset lock file a
+    download takes (.<asset>.lock): it holds nothing, and stays so that every
+    process locks the same file; `semantic disable --purge-model` removes it."""
+    d = os.path.join(e.home, ".graphlume", "models")
+    if not os.path.isdir(d):
+        return []
+    return sorted(n for n in os.listdir(d) if not (n.startswith(".") and n.endswith(".lock")))
 
 
 def git_init(d):
@@ -348,6 +438,16 @@ def main():
         if want("C2"):
             r2 = run_tty(gl, d, ["init", "--all"], e.env, answer="n")
             record("C2", len(r2.questions()) == 0, f"second run asked {len(r2.questions())}: {[q.strip()[:60] for q in r2.questions()]}")
+    if want("C6"):
+        # Answering yes, the default: the indexers are downloaded and
+        # installed, which takes a minute and must never run silent.
+        e = Env(work, "c6", fresh_machine=True)
+        d = monorepo(work, "c6")
+        r = run_tty(gl, d, ["init", "--all"], e.env, answer="y", timeout=900)
+        ok = common_checks("C6", r)
+        installed = len(re.findall(r"Installed scip-", r.text))
+        record("C6", r.code == 0 and ok and installed >= 2,
+               f"exit {r.code}; {installed} indexer(s) installed; longest silence {r.longest_silence():.0f}s")
     if want("C3"):
         e = Env(work, "c3", fresh_machine=True)
         d = monorepo(work, "c3")
@@ -361,7 +461,7 @@ def main():
 
     # ---------------------------------------------------------------- D
     print("D. Output")
-    if want("D3") or want("D4") or want("D5"):
+    if want("D3") or want("D4") or want("D5") or want("J2"):
         e = Env(work, "d")
         d = sample(work, "d")
         r = run_plain(gl, d, ["init", "--all", "--yes"], e.env)
@@ -379,6 +479,66 @@ def main():
             n = len(re.findall(r"Next Steps|Next steps", r.text))
             record("D5", n <= 1, f"next-steps block shown {n} time(s)")
 
+        if want("J2"):
+            # No terminal: the compiler indexers run before init returns,
+            # never in a background process nobody watches.
+            bg = "in the background" in r.text
+            record("J2", not bg, "foreground without a terminal" if not bg else "background chosen without a terminal")
+
+    # ---------------------------------------------------------------- J
+    print("J. Background enrichment")
+    if want("J1"):
+        # At a terminal: init returns once the graph is usable, the compiler
+        # indexers finish in the background, and status and enrich agree.
+        e = Env(work, "j1", fresh_machine=True)
+        d = monorepo(work, "j1")
+        r = run_tty(gl, d, ["init", "--all"], e.env, answer="y", timeout=900)
+        ok = common_checks("J1", r)
+        bg = "adding proof in the background" in r.text
+        w = run_plain(gl, d, ["enrich", "wait", "--timeout", "10m"], e.env, timeout=700)
+        st = run_plain(gl, d, ["status"], e.env)
+        finished = re.search(r"Compiler enrichment:\s+finished", st.text) is not None
+        es = run_plain(gl, d, ["enrich", "status"], e.env)
+        done = es.text.count(" done ") + es.text.count(" reused ")
+        record("J1", r.code == 0 and ok and bg and w.code == 0 and finished and done >= 1,
+               f"init exit {r.code}; background announced: {bg}; wait exit {w.code}; status finished: {finished}; indexers done: {done}")
+        # Stop and kill -9 while one runs: the index stays consistent and the
+        # next resolve picks it up again. Only checked if an enrichment is
+        # still running when asked (a fast machine may finish first).
+        if want("J3"):
+            subprocess.run([gl, "index", "--full"], cwd=d, env=e.env, capture_output=True)
+            subprocess.run([gl, "resolve", "--foreground", "--accuracy", "fast"], cwd=d, env=e.env, capture_output=True)
+            p = subprocess.Popen([gl, "enrich"], cwd=d, env=e.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            seen_running = False
+            for _ in range(50):
+                js = subprocess.run([gl, "--json", "enrich", "status"], cwd=d, env=e.env, capture_output=True, text=True)
+                if '"running": true' in js.stdout:
+                    seen_running = True
+                    break
+                time.sleep(0.1)
+            if seen_running:
+                stop = run_plain(gl, d, ["enrich", "stop"], e.env)
+                p.wait(timeout=30)
+                es = run_plain(gl, d, ["enrich", "status"], e.env)
+                stopped = "stopped" in es.text
+                p2 = subprocess.Popen([gl, "enrich"], cwd=d, env=e.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                time.sleep(1.0)
+                p2.kill()
+                p2.wait(timeout=10)
+                es2 = run_plain(gl, d, ["enrich", "status"], e.env)
+                doc = run_plain(gl, d, ["doctor", "--verify-index"], e.env)
+                fin = run_plain(gl, d, ["enrich"], e.env, timeout=700)
+                es3 = run_plain(gl, d, ["enrich", "status"], e.env)
+                record("J3", stop.code == 0 and stopped and ("interrupted" in es2.text or "finished" in es2.text)
+                       and doc.code == 0 and fin.code == 0 and "finished" in es3.text,
+                       f"stop exit {stop.code} ({stop.text.strip()[-160:]}), stopped {stopped}; after kill: {es2.text.splitlines()[0][:80] if es2.text else ''}; verify exit {doc.code}; rerun exit {fin.code}")
+            else:
+                p.wait(timeout=700)
+                record("J3", True, "enrichment finished before it could be stopped (not exercised)")
+        again = run_plain(gl, d, ["enrich", "stop"], e.env)
+        record("J1/stop", again.code == 0 and "No compiler enrichment is running" in again.text,
+               "stop after the end says nothing is running" if again.code == 0 else again.text[:120])
+
     # ---------------------------------------------------------------- E
     print("E. Downloads")
     if want("E2"):
@@ -389,9 +549,22 @@ def main():
         open(os.path.join(d, "a.go"), "w").write("package e2\n\nfunc F() {}\n")
         git_init(d)
         r = run_plain(gl, d, ["init", "--all", "--yes"], e.env)
-        announced = re.search(r"Go 1\.99|go1\.99", r.text) is not None
         silent = re.search(r"go: downloading go1\.99", r.text) is not None
-        record("E2", announced and not silent, f"announced: {announced}; silent download: {silent}")
+        record("E2", not silent, "no Go release downloaded" if not silent else "go downloaded Go 1.99 without asking")
+    if want("E4"):
+        # Go read by the built-in type checker runs no go command, so no Go
+        # release may be announced as a download.
+        e = Env(work, "e4")
+        d = os.path.join(work, "e4")
+        os.makedirs(d)
+        open(os.path.join(d, "go.mod"), "w").write("module example.com/e4\n\ngo 1.99\n")
+        open(os.path.join(d, "a.go"), "w").write("package e4\n\nfunc F() {}\n")
+        git_init(d)
+        r = run_plain(gl, d, ["init", "--all", "--yes"], e.env)
+        plan = run_plain(gl, d, ["indexers", "list"], e.env)
+        uses_scip_go = re.search(r"^go\s+scip-go\s", plan.text, re.M) is not None
+        announced = "the go command downloads" in r.text
+        record("E4", announced == uses_scip_go, f"scip-go planned: {uses_scip_go}; download announced: {announced}")
     if want("E3"):
         e = Env(work, "e3")
         d = sample(work, "e3")
@@ -431,6 +604,89 @@ def main():
         if want("G3"):
             run_plain(gl, projects[0], ["clean", "--agents", "--force"], e.env)
             record("G3", set(e.claude()) == {"other"}, f"after clean --agents: {sorted(e.claude())}")
+
+    # ---------------------------------------------------------------- H
+    print("H. Claude Code hook")
+    if any(want(c) for c in ("H1", "H2", "H3", "H4")):
+        e = Env(work, "h")
+        d = sample(work, "h", git=False)
+        # A long file, so a whole-file Read is answered with its outline.
+        long_ = os.path.join(d, "src", "main", "java", "com", "pay", "service", "LedgerMath.java")
+        with open(long_, "w") as f:
+            f.write("package com.pay.service;\n\npublic class LedgerMath {\n")
+            for i in range(60):
+                f.write(f"    public int step{i}(int x) {{\n        int y = x + {i};\n        return y * 2;\n    }}\n\n")
+            f.write("}\n")
+        # A hook of the user's own, which setup must keep.
+        os.makedirs(os.path.join(d, ".claude"))
+        theirs = {"type": "command", "command": "echo mine"}
+        with open(os.path.join(d, ".claude", "settings.json"), "w") as f:
+            json.dump({"hooks": {"PreToolUse": [{"matcher": "Edit", "hooks": [theirs]}]}}, f)
+        git_init(d)
+        r1 = run_plain(gl, d, ["init", "--all", "--yes", "--claude"], e.env)
+        r2 = run_plain(gl, d, ["init", "--all", "--yes", "--claude"], e.env)
+
+        def pre_hooks():
+            with open(os.path.join(d, ".claude", "settings.json")) as f:
+                return [h for m in json.load(f).get("hooks", {}).get("PreToolUse", []) for h in m.get("hooks", [])]
+
+        def hook(tool, inp, session="h", cwd=d, raw=None):
+            payload = raw if raw is not None else json.dumps({
+                "session_id": session, "cwd": cwd, "hook_event_name": "PreToolUse",
+                "permission_mode": "default", "tool_name": tool, "tool_input": inp})
+            t = time.time()
+            p = subprocess.run([gl, "hook", "pre-tool"], input=payload, capture_output=True, text=True,
+                               cwd=cwd, env=e.env, timeout=30)
+            out = {}
+            if p.stdout.strip():
+                try:
+                    out = json.loads(p.stdout).get("hookSpecificOutput", {})
+                except ValueError:
+                    out = {"unparsable": p.stdout[:80]}
+            return p.returncode, out, time.time() - t
+
+        if want("H1"):
+            hs = pre_hooks()
+            ours = [h for h in hs if "graphlume hook pre-tool" in h.get("command", "")]
+            record("H1", r1.code == 0 and r2.code == 0 and len(ours) == 1 and theirs in hs,
+                   f"init exits {r1.code}/{r2.code}; graphlume PreToolUse hooks {len(ours)}; user's own hook {'kept' if theirs in hs else 'lost'}")
+        if want("H2"):
+            c1, g, _ = hook("Grep", {"pattern": "TransactionService"})
+            c2, rd1, _ = hook("Read", {"file_path": long_}, session="h2")
+            c3, rd2, _ = hook("Read", {"file_path": long_}, session="h2")
+            c4, rdl, _ = hook("Read", {"file_path": long_, "offset": 10, "limit": 20}, session="h2b")
+            grep_ok = g.get("permissionDecision") == "deny" and "TransactionService" in g.get("permissionDecisionReason", "")
+            outline_ok = rd1.get("permissionDecision") == "deny" and "step59" in rd1.get("permissionDecisionReason", "")
+            record("H2", (c1, c2, c3, c4) == (0, 0, 0, 0) and grep_ok and outline_ok and not rd2 and not rdl,
+                   f"grep answered from the index: {grep_ok}; long read outlined: {outline_ok}; "
+                   f"repeat read {'passes' if not rd2 else 'blocked'}; ranged read {'passes' if not rdl else 'blocked'}")
+        if want("H3"):
+            c1, gs, _ = hook("Bash", {"command": "git status"})
+            c2, rm, _ = hook("Bash", {"command": "rm -rf build"})
+            c3, ls, _ = hook("Bash", {"command": "ls -la"})
+            wrapped = "git status" in (gs.get("updatedInput") or {}).get("command", "") and \
+                (gs.get("updatedInput") or {}).get("command", "") != "git status"
+            record("H3", (c1, c2, c3) == (0, 0, 0) and wrapped and not rm and not ls,
+                   f"git status wrapped: {wrapped}; excluded rm {'passes' if not rm else 'touched'}; unlisted ls {'passes' if not ls else 'touched'}")
+        if want("H4"):
+            outside = tempfile.mkdtemp(dir=work)
+            cases = {
+                "garbage stdin": hook("", {}, raw="{not json"),
+                "empty stdin": hook("", {}, raw=""),
+                "unknown tool": hook("WebFetch", {"url": "http://127.0.0.1/"}),
+                "outside the project": hook("Read", {"file_path": "/etc/hosts"}),
+                "project with no index": hook("Grep", {"pattern": "anything"}, cwd=outside),
+            }
+            shutil.copytree(d, os.path.join(work, "h-noindex"), symlinks=True)
+            noidx = os.path.join(work, "h-noindex")
+            for n in ("index.db", "index.db-wal", "index.db-shm"):
+                p_ = os.path.join(noidx, ".graphlume", n)
+                if os.path.exists(p_):
+                    os.remove(p_)
+            cases["index deleted"] = hook("Grep", {"pattern": "TransactionService"}, cwd=noidx)
+            bad = [f"{k}: exit {c}, {'output' if o else ''} {s:.1f}s" for k, (c, o, s) in cases.items()
+                   if c != 0 or o or s > 5]
+            record("H4", not bad, "every case passes through, exit 0, under 5 s" if not bad else "; ".join(bad))
 
     # ---------------------------------------------------------------- R
     print("R. Index health and repair")
@@ -473,8 +729,142 @@ def main():
         r = run_plain(gl, d, ["index"], e.env, timeout=600)
         record("R5", r.code == 0, f"index after a killed run: exit {r.code}: {r.lines[-1][1][:100] if r.lines else ''}")
 
+    # ---------------------------------------------------------------- S
+    print("S. Semantic search (opt-in), from a local mirror")
+    assets = os.environ.get("SEMANTIC_ASSETS", "")
+    asset = os.path.join(assets, SEMANTIC_ASSET) if assets else ""
+    wanted_s = [c for c in ("S1", "S2", "S3", "S4", "S5", "S6", "S7") if want(c)]
+    if wanted_s and not os.path.isfile(asset):
+        print("  skip  S1-S7  set SEMANTIC_ASSETS to a directory holding %s" % SEMANTIC_ASSET)
+    elif wanted_s:
+        asset = os.path.realpath(asset)
+        good = mirror_dir(work, "good", asset)
+        bad = mirror_dir(work, "bad", asset, corrupt=True)
+
+        if want("S1"):
+            # No terminal and no --yes: nothing is fetched, one line says how.
+            m = Mirror(good)
+            e = Env(work, "s1")
+            d = sample(work, "s1")
+            r = run_plain(gl, d, ["init", "--all"], semantic_env(e, m))
+            common_checks("S1", r)
+            st = run_plain(gl, d, ["semantic", "status"], semantic_env(e, m))
+            lines = [t for _, t in r.lines if "graphlume semantic enable" in t]
+            record("S1", r.code == 0 and not m.hits and len(lines) == 1 and "off" in st.text and not model_cache(e),
+                   f"exit {r.code}; {len(m.hits)} request(s); {len(lines)} hint line(s); status {st.text.splitlines()[:1]}")
+            m.close()
+        if want("S2"):
+            # Opt in on an index that already exists: no re-index, the run is
+            # unchanged, and a by-meaning search answers.
+            m = Mirror(good)
+            e = Env(work, "s2")
+            env = semantic_env(e, m)
+            d = sample(work, "s2")
+            run_plain(gl, d, ["init", "--index"], env)
+            before = json.loads(run_plain(gl, d, ["--json", "status"], env).text).get("index_run")
+            r = run_plain(gl, d, ["semantic", "enable"], env)
+            common_checks("S2", r)
+            after = json.loads(run_plain(gl, d, ["--json", "status"], env).text)
+            sj = json.loads(run_plain(gl, d, ["--json", "semantic", "status"], env).text)
+            q = run_plain(gl, d, ["tool", "call", "search", "query=charge a customer card", "mode=semantic"], env)
+            record("S2", r.code == 0 and len(m.hits) == 1 and after.get("index_run") == before
+                   and sj.get("vectors_current") and sj.get("embedded_symbols", 0) > 0
+                   and "semantic_seed" in q.text and model_cache(e) == [SEMANTIC_ASSET, SEMANTIC_ASSET + ".LICENSE"],
+                   f"exit {r.code}; {len(m.hits)} request(s); run {before}->{after.get('index_run')}; "
+                   f"{sj.get('embedded_symbols')} of {sj.get('eligible_symbols')} symbols; search tagged: {'semantic_seed' in q.text}")
+            if want("S3"):
+                # Again is a no-op; disable drops the vectors and the consent; purge removes the file.
+                again = run_plain(gl, d, ["semantic", "enable"], env)
+                dis = run_plain(gl, d, ["semantic", "disable", "--purge-model"], env)
+                off = json.loads(run_plain(gl, d, ["--json", "semantic", "status"], env).text)
+                record("S3", again.code == 0 and len(m.hits) == 1 and dis.code == 0 and not off.get("enabled")
+                       and off.get("embedded_symbols") == 0 and not model_cache(e),
+                       f"enable again exit {again.code}, {len(m.hits)} request(s) in all; disable exit {dis.code}; "
+                       f"cache after purge {model_cache(e)}")
+            m.close()
+        if want("S4"):
+            # --all --yes without a terminal downloads, verifies and embeds.
+            m = Mirror(good)
+            e = Env(work, "s4")
+            d = sample(work, "s4")
+            r = run_plain(gl, d, ["init", "--all", "--yes"], semantic_env(e, m))
+            common_checks("S4", r)
+            sj = json.loads(run_plain(gl, d, ["--json", "semantic", "status"], semantic_env(e, m)).text)
+            record("S4", r.code == 0 and len(m.hits) == 1 and sj.get("enabled") and sj.get("vectors_current"),
+                   f"exit {r.code}; {len(m.hits)} request(s); {sj.get('embedded_symbols')} of {sj.get('eligible_symbols')} symbols")
+            m.close()
+        if want("S5"):
+            # At a terminal the question names model, size, source and SHA-256, and yes enables.
+            m = Mirror(good)
+            e = Env(work, "s5")
+            d = sample(work, "s5")
+            r = run_tty(gl, d, ["init", "--all"], semantic_env(e, m), answer="y")
+            # No common_checks here: a terminal redraws the index and resolve
+            # progress bars in one phase whatever the model step does, and
+            # that is not what this journey is about.
+            asked = [q for q in r.questions() if "semantic search" in q.lower()]
+            named = all(t in r.text for t in ("blink-code-16m-int8", " MB", m.url, "SHA-256"))
+            record("S5", r.code == 0 and len(asked) == 1 and named and len(m.hits) == 1 and SEMANTIC_ASSET in model_cache(e),
+                   f"exit {r.code}; {len(asked)} semantic question(s); names model/size/source/sha: {named}; {len(m.hits)} request(s)")
+            m.close()
+        if want("S6"):
+            # A corrupt download is refused: --semantic fails, --all carries on.
+            m = Mirror(bad)
+            e = Env(work, "s6")
+            d1, d2 = sample(work, "s6a"), sample(work, "s6b")
+            r1 = run_plain(gl, d1, ["init", "--semantic"], semantic_env(e, m))
+            r2 = run_plain(gl, d2, ["init", "--all", "--yes"], semantic_env(e, m))
+            idx = os.path.exists(os.path.join(d2, ".graphlume", "index.db"))
+            sj = json.loads(run_plain(gl, d2, ["--json", "semantic", "status"], semantic_env(e, m)).text)
+            record("S6", r1.code != 0 and r2.code == 0 and idx and not sj.get("enabled") and not model_cache(e),
+                   f"--semantic exit {r1.code}; --all --yes exit {r2.code}, indexed: {idx}; enabled: {sj.get('enabled')}; cache {model_cache(e)}")
+            m.close()
+        if want("S7"):
+            # GRAPHLUME_OFFLINE forbids the download; --model-dir installs a copy without the network.
+            m = Mirror(good)
+            e = Env(work, "s7")
+            d = sample(work, "s7")
+            env = semantic_env(e, m, GRAPHLUME_OFFLINE="1")
+            run_plain(gl, d, ["init", "--index"], env)
+            r1 = run_plain(gl, d, ["semantic", "enable"], env)
+            r2 = run_plain(gl, d, ["semantic", "enable", "--model-dir", good], env)
+            sj = json.loads(run_plain(gl, d, ["--json", "semantic", "status"], env).text)
+            record("S7", r1.code != 0 and "GRAPHLUME_OFFLINE" in r1.text and r2.code == 0 and not m.hits
+                   and sj.get("enabled") and sj.get("vectors_current"),
+                   f"offline enable exit {r1.code}; --model-dir exit {r2.code}; {len(m.hits)} request(s)")
+            m.close()
+
     # ---------------------------------------------------------------- P
     print("P. Platforms")
+    image = os.environ.get("GRAPHLUME_IMAGE")
+    if want("P4") and image and shutil.which("docker"):
+        # The container, as the installation guide runs it.
+        d = sample(work, "p4")
+        mount = ["docker", "run", "--rm", "-v", f"{d}:/workspace", image]
+        init = subprocess.run(mount + ["init", "--index"], capture_output=True, text=True)
+        status = subprocess.run(mount + ["status"], capture_output=True, text=True)
+        msgs = "\n".join([
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}',
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}',
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}']) + "\n"
+        p = subprocess.Popen(["docker", "run", "--rm", "-i", "-v", f"{d}:/workspace", image, "serve"],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        p.stdin.write(msgs); p.stdin.flush()
+        tools = 0
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            line = p.stdout.readline()
+            if not line:
+                break
+            m = json.loads(line)
+            if m.get("id") == 2:
+                tools = len(m["result"]["tools"])
+                break
+        p.kill()
+        record("P4", init.returncode == 0 and "READY" in status.stdout and tools > 0,
+               f"init --index exit {init.returncode}; status {'READY' if 'READY' in status.stdout else 'not ready'}; serve listed {tools} tools")
+    elif want("P4"):
+        print("  skip  P4  set GRAPHLUME_IMAGE to an image and have docker running to check the container")
     if want("P1"):
         src = open(os.path.join(REPO, "install.sh")).read()
         record("P1", "proc_translated" in src, "installer detects Rosetta" if "proc_translated" in src else "installer trusts uname -m, which reports x86_64 under Rosetta")

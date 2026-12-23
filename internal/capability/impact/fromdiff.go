@@ -13,6 +13,7 @@ import (
 	"github.com/sutrakam/graphlume/internal/acquire/git"
 	"github.com/sutrakam/graphlume/internal/capability"
 	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/search"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
@@ -205,6 +206,19 @@ type DiffReport struct {
 	// recognise as important. Repo-space, like ChangedFiles.
 	UnindexedFiles []string `json:"unindexed_files,omitempty"`
 
+	// VendoredFiles are changed paths in vendored third-party code. They are
+	// indexed but are not traced: their callers are this repository's code,
+	// and a change there (an upgrade, a local patch) is named here so an
+	// empty blast radius is never read as "the change has no impact".
+	// Repo-space, like ChangedFiles.
+	VendoredFiles []string `json:"vendored_files,omitempty"`
+
+	// UntouchedDefinitionFiles are changed files the index holds definitions
+	// for, none of which the diff's changed lines fall in: a change to a
+	// comment, an import or a blank line. They seed nothing. Index-space,
+	// like Seed.IndexedPath.
+	UntouchedDefinitionFiles []string `json:"untouched_definition_files,omitempty"`
+
 	// IndexRootPrefix is the leading segment stripped from each repo-space path
 	// to reach the index's path space, or "" when the two spaces are the same.
 	//
@@ -382,23 +396,70 @@ func AnalyzeDiff(ctx context.Context, deps capability.Deps, runID int64, req Dif
 	if len(changes) == 0 {
 		// Nothing changed. Returning here rather than falling through with an
 		// empty root set is the guard this function's doc comment describes.
+		rep.Risk = Risk{
+			Level:           LevelNone,
+			Factors:         []Factor{{Name: "no_changes", Detail: "the range changes no file"}},
+			Formula:         riskFormula(),
+			Certainty:       "high",
+			CertaintyReason: "no file changed between the two revisions",
+			LowerBound:      true,
+		}
 		if err := finishDiff(ctx, deps, runID, &rep, idx.Len(), provenance); err != nil {
 			return DiffReport{}, err
 		}
 		return rep, nil
 	}
 
-	seeds, unindexed := seedsFromChanges(idx, inside)
+	seeds, unindexed, vendored := seedsFromChanges(idx, inside)
+	if rep.RevisionMatchesRange {
+		// A modified file seeds the definitions its changed lines fall in,
+		// not every definition it holds.
+		seeds, rep.UntouchedDefinitionFiles = narrowSeedsToLines(ctx, deps.Registry, runID, req, indexedRev, prefix, seeds)
+	}
 	rep.UnindexedFiles = append(unrebase(unindexed, prefix), outside...)
 	sort.Strings(rep.UnindexedFiles)
+	rep.VendoredFiles = unrebase(vendored, prefix)
+	sort.Strings(rep.VendoredFiles)
+	if len(rep.VendoredFiles) > 0 {
+		rep.Unknown = append(rep.Unknown, vendoredChangesUnknown(len(rep.VendoredFiles)))
+	}
 	rep.SeedsFound = len(seeds)
+	if len(seeds) == 0 && len(rep.UntouchedDefinitionFiles) > 0 && len(rep.UnindexedFiles) == 0 {
+		// Every changed line is outside every definition the index holds for
+		// the file, so no definition changed.
+		rep.Risk = Risk{
+			Level: LevelNone,
+			Factors: []Factor{{Name: "changes_outside_definitions",
+				Detail: fmt.Sprintf("%d changed file(s), whose changed lines fall in no indexed definition", len(rep.UntouchedDefinitionFiles))}},
+			Formula:         riskFormula(),
+			Certainty:       "medium",
+			CertaintyReason: "the changed lines are outside every indexed definition (comments, imports or blank lines)",
+			LowerBound:      true,
+		}
+		if err := finishDiff(ctx, deps, runID, &rep, idx.Len(), provenance); err != nil {
+			return DiffReport{}, err
+		}
+		return rep, nil
+	}
 	if len(seeds) == 0 {
 		// Files changed, but the committed run defines no symbol in any of
 		// them. Same guard, different cause. UnindexedFiles names them, and the
 		// Unknown says what a report of "nothing at risk" over a non-empty diff
 		// could mean — including the one cause that is a bug in the caller's
 		// wiring rather than a property of the diff.
-		rep.Unknown = append(rep.Unknown, unindexedChangesUnknown(len(rep.UnindexedFiles), prefix, idx.Len()))
+		if len(rep.UnindexedFiles) > 0 {
+			rep.Unknown = append(rep.Unknown, unindexedChangesUnknown(len(rep.UnindexedFiles), prefix, idx.Len()))
+		}
+		rep.Risk = Risk{
+			Level:        LevelUnknown,
+			Undetermined: "no changed file defines a symbol in the index, so nothing was traced",
+			Factors: []Factor{{Name: "no_indexed_symbols",
+				Detail: fmt.Sprintf("%d changed file(s), none defining an indexed symbol", len(rep.ChangedFiles))}},
+			Formula:         riskFormula(),
+			Certainty:       "low",
+			CertaintyReason: "the changed files are not in the index, or define no symbol",
+			LowerBound:      true,
+		}
 		if err := finishDiff(ctx, deps, runID, &rep, idx.Len(), provenance); err != nil {
 			return DiffReport{}, err
 		}
@@ -629,7 +690,7 @@ func changedPaths(changes []git.Change) []string {
 // Lookup goes through SymbolIndex.InDir rather than a scan of the whole symbol
 // table, so the cost is proportional to the changed directories' contents
 // rather than to repository size.
-func seedsFromChanges(idx *capability.SymbolIndex, changes []git.Change) (seeds []Seed, unindexed []string) {
+func seedsFromChanges(idx *capability.SymbolIndex, changes []git.Change) (seeds []Seed, unindexed, vendored []string) {
 	seen := make(map[int64]struct{})
 	// byDir is filled once per directory, however many of its files changed.
 	byDir := make(map[string][]capability.Symbol)
@@ -651,7 +712,17 @@ func seedsFromChanges(idx *capability.SymbolIndex, changes []git.Change) (seeds 
 
 	for _, c := range changes {
 		found := false
+		isVendored := false
 		for _, p := range indexedNames(c) {
+			// Vendored third-party code is indexed but is not a target: a
+			// change there seeds nothing and is not unindexed either. It is
+			// named in vendored so the report says it was left out, rather
+			// than reading as a change with no impact.
+			if search.VendoredPath(p) {
+				found = true
+				isVendored = true
+				continue
+			}
 			for _, s := range symbolsIn(p) {
 				if _, dup := seen[s.ID]; dup {
 					continue
@@ -663,13 +734,15 @@ func seedsFromChanges(idx *capability.SymbolIndex, changes []git.Change) (seeds 
 		}
 		if !found {
 			unindexed = append(unindexed, c.Path)
+		} else if isVendored {
+			vendored = append(vendored, c.Path)
 		}
 	}
 
 	// Sorted so the MaxSeeds cap takes a deterministic prefix: the same diff
 	// analysed twice must produce the same answer, cap or no cap.
 	sort.Slice(seeds, func(i, j int) bool { return seeds[i].ID < seeds[j].ID })
-	return seeds, unindexed
+	return seeds, unindexed, vendored
 }
 
 // indexedNames are the paths a change's symbols might be filed under.
@@ -835,6 +908,16 @@ func checkIndexedRevision(ctx context.Context, req DiffRequest, runID int64) (st
 			"existed at %s — it does not describe the change you asked about. Re-run `graphlume index` at "+
 			"one end of the range and ask again.", shortRev(revSHA), rangeName, shortRev(revSHA)),
 	}}, nil
+}
+
+// vendoredChangesUnknown states that changed vendored files were not traced.
+func vendoredChangesUnknown(n int) Unknown {
+	return Unknown{
+		Kind: UnknownVendoredChanges,
+		Detail: fmt.Sprintf("%d changed path(s) are vendored third-party code and were not traced; "+
+			"their impact on this repository's code is not in the report (see vendored_files)", n),
+		Count: int64(n),
+	}
 }
 
 // unindexedChangesUnknown states an empty answer over a non-empty diff.
@@ -1147,6 +1230,10 @@ func coChangeHistory(ctx context.Context, hs HistorySource) ([]git.Commit, bool)
 	return commits, true
 }
 
+// maxCoChangeCommitFiles excludes larger commits from co-change companions;
+// it matches hotspots.DefaultMaxCommitFiles.
+const maxCoChangeCommitFiles = 30
+
 func computeCoChangedFiles(commits []git.Commit, changedFiles []string) []CoChangedFile {
 	if len(commits) == 0 {
 		return nil
@@ -1161,6 +1248,13 @@ func computeCoChangedFiles(commits []git.Commit, changedFiles []string) []CoChan
 	coOccur := make(map[string]int)
 
 	for _, c := range commits {
+		// A commit touching hundreds of files (a formatter, a vendored
+		// update, an initial import) says nothing about which files belong
+		// together, and would make every file in it a companion of the change.
+		// The same rule as hotspots' coupling.
+		if len(c.Paths) > maxCoChangeCommitFiles {
+			continue
+		}
 		touchesChanged := false
 		for _, p := range c.Paths {
 			if changedSet[filepath.ToSlash(p)] {

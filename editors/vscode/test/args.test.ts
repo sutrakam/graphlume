@@ -67,6 +67,8 @@ test('every question sends the bare name, the path and line of one definition, a
     min_confidence: 'medium',
   });
   assert.deepEqual(questionArguments('tests', target, 'low'), { symbol: 'New', path: 'internal/web/web.go', line: 309, min_confidence: 'low' });
+  assert.deepEqual(questionArguments('callees', target, 'high'), { name: 'New', path: 'internal/web/web.go', line: 309, min_confidence: 'high' });
+  assert.deepEqual(questionArguments('explore', target, 'medium'), { name: 'New', path: 'internal/web/web.go', line: 309, min_confidence: 'medium' });
 });
 
 test('the line travels as a JSON number, inside the one JSON argument', () => {

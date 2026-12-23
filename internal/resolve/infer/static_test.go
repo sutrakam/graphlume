@@ -768,3 +768,42 @@ func resolvePythonWithLayout(
 	}
 	return byLine
 }
+
+// TestSubprojectFoldersAreMatchedWithoutCase: a monorepo's folder conventions
+// are the same folders whatever their case (`Services/`, `Shared/`), as
+// Layout.ProjectOf reads directories. The prefix keeps the path's own case,
+// since it is also a path to query.
+func TestSubprojectFoldersAreMatchedWithoutCase(t *testing.T) {
+	for _, tc := range []struct{ path, want string }{
+		{"Services/Billing/main.go", "Services/Billing"},
+		{"APPS/web/page.tsx", "APPS/web"},
+		{"Backend/Go/gateway/main.go", "Backend/Go/gateway"},
+	} {
+		if got := subprojectOf(tc.path); got != tc.want {
+			t.Errorf("subprojectOf(%q) = %q, want %q", tc.path, got, tc.want)
+		}
+	}
+	r := New(nil, Options{})
+	cands := []registry.SymbolIndexEntry{
+		{ID: 1, Name: "Format", FilePath: "services/api/format.cs", Exported: true},
+		{ID: 2, Name: "Format", FilePath: "src/Shared/Format.cs", Exported: true},
+	}
+	if !r.sharedLibraryAlsoDefines(cands, "services/api") {
+		t.Error("a definition under Shared/ was not taken for a shared library's")
+	}
+}
+
+// TestPathPrefixKeepsTheFilesCase: a project scope read from Layout is in
+// lower case; the prefix asked of the registry is the file's own.
+func TestPathPrefixKeepsTheFilesCase(t *testing.T) {
+	for _, tc := range []struct{ file, proj, want string }{
+		{"apps/WebApp/src/x.ts", "apps/webapp", "apps/WebApp"},
+		{"apps/web/x.ts", "apps/web", "apps/web"},
+		{"Services/Billing/x.go", "Services/Billing", "Services/Billing"},
+		{"other/x.go", "apps/web", "apps/web"},
+	} {
+		if got := pathPrefixOf(tc.file, tc.proj); got != tc.want {
+			t.Errorf("pathPrefixOf(%q, %q) = %q, want %q", tc.file, tc.proj, got, tc.want)
+		}
+	}
+}

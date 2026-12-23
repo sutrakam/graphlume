@@ -50,6 +50,7 @@ func Unconnected() int { return 1 }
 }
 
 func TestCommunitiesGroupsFilesThatReferToEachOther(t *testing.T) {
+	parallelTest(t)
 	root := communitiesFixture(t)
 	out, err := run(t, root, "communities")
 	if err != nil {
@@ -82,6 +83,7 @@ func TestCommunitiesGroupsFilesThatReferToEachOther(t *testing.T) {
 
 // Two runs over one index print the same bytes: ids, labels and order.
 func TestCommunitiesOutputIsStableAcrossRuns(t *testing.T) {
+	parallelTest(t)
 	root := communitiesFixture(t)
 	first, err := run(t, root, "communities")
 	if err != nil {
@@ -99,6 +101,7 @@ func TestCommunitiesOutputIsStableAcrossRuns(t *testing.T) {
 }
 
 func TestCommunitiesBoundsAreStatedWhenTheyCut(t *testing.T) {
+	parallelTest(t)
 	root := communitiesFixture(t)
 	out, err := run(t, root, "communities", "--limit", "1", "--members", "1")
 	if err != nil {
@@ -127,6 +130,7 @@ func TestCommunitiesBoundsAreStatedWhenTheyCut(t *testing.T) {
 }
 
 func TestCommunitiesPathNarrowsTheGraph(t *testing.T) {
+	parallelTest(t)
 	root := communitiesFixture(t)
 	out, err := run(t, root, "communities", "--path", "shipping/")
 	if err != nil {
@@ -147,6 +151,7 @@ func TestCommunitiesPathNarrowsTheGraph(t *testing.T) {
 }
 
 func TestCommunitiesJSONIsTheReport(t *testing.T) {
+	parallelTest(t)
 	root := communitiesFixture(t)
 	raw, err := run(t, root, "--json", "communities")
 	if err != nil {
@@ -189,6 +194,7 @@ func TestCommunitiesJSONIsTheReport(t *testing.T) {
 }
 
 func TestCommunitiesRejectsBadFlags(t *testing.T) {
+	parallelTest(t)
 	root := communitiesFixture(t)
 	for _, args := range [][]string{
 		{"communities", "--limit", "0"},
@@ -203,6 +209,7 @@ func TestCommunitiesRejectsBadFlags(t *testing.T) {
 }
 
 func TestCommunitiesRefusesWithoutAnIndex(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	out, err := run(t, root, "communities")
 	if err == nil {
@@ -216,6 +223,7 @@ func TestCommunitiesRefusesWithoutAnIndex(t *testing.T) {
 // The agent form of the same answer is reachable from the shell, and agrees
 // with the command about what was found.
 func TestToolCallFindCommunitiesAgreesWithTheCommand(t *testing.T) {
+	parallelTest(t)
 	root := communitiesFixture(t)
 	out, err := run(t, root, "tool", "call", "communities")
 	if err != nil {

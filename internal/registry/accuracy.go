@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"sort"
+
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // The compiler adjudication: every call site whose correct target is known,
@@ -158,6 +160,12 @@ const sameAnswer = `(h.dst_id = t.dst OR (h.ekind = 'INSTANTIATES' AND EXISTS (
                    AND substr(hs3.fqn, instr(hs3.fqn, ':') + 1) = substr(hs2.fqn, instr(hs2.fqn, ':') + 1)))
         )))`
 
+// rankOf orders h.confidence numerically: MIN over the strings would put
+// 'high' < 'low' < 'medium'. The store's CHECK constraint fixes the
+// vocabulary, so the mapping is total. tierByRank inverts it.
+const rankOf = `(CASE h.confidence WHEN 'exact' THEN 0 WHEN 'high' THEN 1
+                                  WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END)`
+
 // accuracyCTE is the shared vocabulary of the whole measurement.
 //
 //   - unambiguous: lines the compiler resolved to EXACTLY ONE target. Same
@@ -214,15 +222,24 @@ const sameAnswer = `(h.dst_id = t.dst OR (h.ekind = 'INSTANTIATES' AND EXISTS (
 //     was right. Ranked numerically because MIN over the confidence strings
 //     would order 'high' < 'low' < 'medium'. The store's CHECK constraint fixes
 //     the vocabulary to exact|high|medium|low, so the mapping is total.
-const accuracyCTE = `
+//   - withdrawn: the resolver's claims a compiler withdrew (edge_withdrawals,
+//     written by DeleteEdges and WithdrawContradictedCalls). They are scored
+//     exactly like live heur rows. Leaving them out scored every false
+//     positive a compiler caught as if the resolver had never made it.
+//   - pairs: truth joined to heur, UNION ALL truth joined to withdrawn, one
+//     row per (site, edge). Union-ing inside heur instead makes SQLite
+//     materialise every edge of the run; this shape keeps both probes on
+//     indexes (idx_edges_evidence, and edge_withdrawals' primary key), and
+//     the only extra plan step is the scan of pairs itself.
+var accuracyCTE = `
 WITH unambiguous AS (
-    SELECT evidence_file AS f, evidence_line AS l, MIN(dst_id) AS dst
+    SELECT evidence_file_id AS fid, evidence_line AS l, MIN(dst_id) AS dst
       FROM edges
-     WHERE index_run_id = ? AND source = 'compiler'
-     GROUP BY evidence_file, evidence_line
+     WHERE index_run_id = ? AND source_id = ` + compilerSourceID + ` AND evidence_file_id IS NOT NULL
+     GROUP BY evidence_file_id, evidence_line
     HAVING COUNT(DISTINCT dst_id) = 1),
 truth AS (
-    SELECT u.f, u.l, COALESCE(NULLIF(fl.language, ''), 'unknown') AS lang, u.dst,
+    SELECT fl.path AS f, fl.id AS fid, u.l, COALESCE(NULLIF(fl.language, ''), 'unknown') AS lang, u.dst,
            ts.name AS name
       -- CROSS JOIN and INDEXED BY pin the plan TestAccuracyQuery* asserts: the run's
       -- files drive, the call sites are found by an automatic index, and each is
@@ -230,33 +247,42 @@ truth AS (
       -- a covering index on the reference's NAME (idx_refs_name_binding) and
       -- reorders the join with it.
       FROM files fl
-     CROSS JOIN unambiguous u ON fl.path = u.f AND fl.index_run_id = ?
+     CROSS JOIN unambiguous u ON fl.id = u.fid AND fl.index_run_id = ?
      CROSS JOIN symbols ts ON ts.id = u.dst
      WHERE EXISTS (SELECT 1 FROM symbol_references r INDEXED BY idx_refs_file_line
                     WHERE r.file_id = fl.id AND r.start_line = u.l
                       AND r.index_run_id = ? AND r.kind LIKE '%call%'
                       AND r.start_line > 0 AND r.name = ts.name)),
 heur AS (
-    SELECT e.evidence_file AS f, e.evidence_line AS l, e.dst_id, e.kind AS ekind,
+    SELECT e.evidence_file_id AS fid, e.evidence_line AS l, e.dst_id, ` + store.EdgeKindName("e") + ` AS ekind,
            ` + resolverConfidence + ` AS confidence
       FROM edges e
-     WHERE e.index_run_id = ? AND e.kind IN ('CALLS', 'INSTANTIATES')
-       AND ` + resolverSource + ` = 'source_code'),
-scored AS (
+     WHERE e.index_run_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('CALLS', 'INSTANTIATES'))
+       AND ` + resolverSourceOfEdge + ` = 'source_code'),
+withdrawn AS (
+    SELECT w.evidence_file AS f, w.evidence_line AS l, w.dst_id, w.kind AS ekind, w.confidence AS confidence
+      FROM edge_withdrawals w
+     WHERE w.index_run_id = ? AND w.kind IN ('CALLS', 'INSTANTIATES') AND w.source = 'source_code' AND w.reason NOT LIKE 'declared-disputed%'),
+pairs AS (
     SELECT t.f AS f, t.l AS l, t.lang AS lang,
-           MAX(CASE WHEN ` + sameAnswer + ` THEN 1 ELSE 0 END) AS correct,
-           MIN(CASE WHEN h.confidence IS NULL THEN NULL ELSE
-               (CASE h.confidence WHEN 'exact' THEN 0 WHEN 'high' THEN 1
-                                  WHEN 'medium' THEN 2 WHEN 'low' THEN 3
-                                  ELSE 4 END) END) AS any_rank,
-           MIN(CASE WHEN ` + sameAnswer + ` THEN
-               (CASE h.confidence WHEN 'exact' THEN 0 WHEN 'high' THEN 1
-                                  WHEN 'medium' THEN 2 WHEN 'low' THEN 3
-                                  ELSE 4 END) ELSE NULL END) AS hit_rank
+           (CASE WHEN ` + sameAnswer + ` THEN 1 ELSE 0 END) AS correct,
+           (CASE WHEN h.confidence IS NULL THEN NULL ELSE ` + rankOf + ` END) AS any_rank,
+           (CASE WHEN ` + sameAnswer + ` THEN ` + rankOf + ` ELSE NULL END) AS hit_rank
       FROM truth t
-      LEFT JOIN heur h ON h.f = t.f AND h.l = t.l
+      LEFT JOIN heur h ON h.fid = t.fid AND h.l = t.l
                       AND (SELECT hs.name FROM symbols hs WHERE hs.id = h.dst_id) = t.name
-     GROUP BY t.f, t.l, t.lang)
+    UNION ALL
+    SELECT t.f, t.l, t.lang,
+           (CASE WHEN ` + sameAnswer + ` THEN 1 ELSE 0 END),
+           ` + rankOf + `,
+           (CASE WHEN ` + sameAnswer + ` THEN ` + rankOf + ` ELSE NULL END)
+      FROM truth t
+     CROSS JOIN withdrawn h ON h.f = t.f AND h.l = t.l
+                      AND (SELECT hs.name FROM symbols hs WHERE hs.id = h.dst_id) = t.name),
+scored AS (
+    SELECT f, l, lang, MAX(correct) AS correct, MIN(any_rank) AS any_rank, MIN(hit_rank) AS hit_rank
+      FROM pairs
+     GROUP BY f, l, lang)
 `
 
 // tierByRank inverts the rank expression in accuracyCTE. The index is the rank;
@@ -324,7 +350,7 @@ func (r *Registry) TruthCallSites(ctx context.Context, runID int64) ([]TruthCall
 		  JOIN symbols ts ON ts.id = t.dst
 		  LEFT JOIN files tf ON tf.id = ts.file_id
 		 ORDER BY t.lang, t.f, t.l`
-	rows, err := r.db.QueryContext(ctx, query, runID, runID, runID, runID)
+	rows, err := r.db.QueryContext(ctx, query, runID, runID, runID, runID, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: truth call sites for run %d: %w", runID, err)
 	}
@@ -352,7 +378,7 @@ func (r *Registry) accuracyOutcomes(ctx context.Context, runID int64) ([]CallSit
 		       COUNT(*)
 		  FROM scored
 		 GROUP BY lang, correct, rank
-		 ORDER BY lang, correct, rank`, runID, runID, runID, runID)
+		 ORDER BY lang, correct, rank`, runID, runID, runID, runID, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: score call sites for run %d: %w", runID, err)
 	}
@@ -390,16 +416,19 @@ func (r *Registry) accuracyCoverage(ctx context.Context, runID int64) (AccuracyC
 		dst   *int64
 		query string
 	}{
-		{&cov.HeuristicEdges, `SELECT COUNT(*) FROM edges e
-		   WHERE e.index_run_id = ? AND e.kind IN ('CALLS', 'INSTANTIATES')
-		     AND ` + resolverSource + ` = 'source_code'`},
-		{&cov.CompilerFacts, `SELECT COUNT(*) FROM edges
+		{&cov.HeuristicEdges, `SELECT
+		     (SELECT COUNT(*) FROM edges_v e
+		       WHERE e.index_run_id = ?1 AND e.kind IN ('CALLS', 'INSTANTIATES')
+		         AND ` + resolverSource + ` = 'source_code')
+		   + (SELECT COUNT(*) FROM edge_withdrawals w
+		       WHERE w.index_run_id = ?1 AND w.kind IN ('CALLS', 'INSTANTIATES') AND w.source = 'source_code' AND w.reason NOT LIKE 'declared-disputed%')`},
+		{&cov.CompilerFacts, `SELECT COUNT(*) FROM edges_v
 		   WHERE index_run_id = ? AND source = 'compiler'`},
 		{&cov.UnambiguousLines, `SELECT COUNT(*) FROM (
-		     SELECT 1 FROM edges WHERE index_run_id = ? AND source = 'compiler'
+		     SELECT 1 FROM edges_v WHERE index_run_id = ? AND source = 'compiler'
 		      GROUP BY evidence_file, evidence_line HAVING COUNT(DISTINCT dst_id) = 1)`},
 		{&cov.AmbiguousLines, `SELECT COUNT(*) FROM (
-		     SELECT 1 FROM edges WHERE index_run_id = ? AND source = 'compiler'
+		     SELECT 1 FROM edges_v WHERE index_run_id = ? AND source = 'compiler'
 		      GROUP BY evidence_file, evidence_line HAVING COUNT(DISTINCT dst_id) > 1)`},
 		{&cov.ParsedCallSites, `SELECT COUNT(*) FROM (
 		     SELECT DISTINCT file_id, start_line FROM symbol_references
@@ -447,12 +476,19 @@ func (r *Registry) accuracyLanguages(ctx context.Context, runID int64) ([]Langua
 		         SUM(CASE WHEN ` + resolverSource + ` = 'source_code'
 		                   AND e.kind IN ('CALLS', 'INSTANTIATES') THEN 1 ELSE 0 END),
 		         SUM(CASE WHEN e.source = 'compiler' THEN 1 ELSE 0 END)
-		    FROM edges e
+		    FROM edges_v e
 		    JOIN symbols s ON s.id = e.src_id
 		    JOIN files f ON f.id = s.file_id
 		   WHERE e.index_run_id = ?
 		   GROUP BY lang`,
 			func(l *LanguageCoverage, a, b int64) { l.HeuristicEdges, l.CompilerFacts = a, b }},
+		{`SELECT COALESCE(NULLIF(f.language, ''), 'unknown') AS lang, COUNT(*), 0
+		    FROM edge_withdrawals w
+		    JOIN symbols s ON s.id = w.src_id
+		    JOIN files f ON f.id = s.file_id
+		   WHERE w.index_run_id = ? AND w.kind IN ('CALLS', 'INSTANTIATES') AND w.source = 'source_code' AND w.reason NOT LIKE 'declared-disputed%'
+		   GROUP BY lang`,
+			func(l *LanguageCoverage, a, _ int64) { l.HeuristicEdges += a }},
 	}
 	for _, q := range queries {
 		if err := r.eachLanguageRow(ctx, q.query, runID, func(lang string, a, b int64) {
@@ -518,7 +554,7 @@ func (r *Registry) accuracyMisses(ctx context.Context, runID int64) ([]CallSiteM
 		             ON r.file_id = fl.id AND r.start_line = s.l AND r.kind LIKE '%call%'
 		     WHERE s.any_rank IS NULL
 		     GROUP BY s.f, s.l)
-		 GROUP BY reason ORDER BY reason`, runID, runID, runID, runID, runID)
+		 GROUP BY reason ORDER BY reason`, runID, runID, runID, runID, runID, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: accuracy miss causes for run %d: %w", runID, err)
 	}

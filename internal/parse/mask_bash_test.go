@@ -1,6 +1,9 @@
 package parse
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 func TestBashForWithoutInDoesNotCostTheRestOfTheScript(t *testing.T) {
 	src := "#!/bin/sh\nmain() {\n  for arg do\n    echo \"$arg\"\n  done\n}\nafter() {\n  echo hi\n}\n"
@@ -71,5 +74,58 @@ func TestBashParamMessageMaskStaysInsideTheMessage(t *testing.T) {
 		if sp.start < 7 || sp.start > 13 {
 			t.Errorf("a character outside the message was masked: %d", sp.start)
 		}
+	}
+}
+
+// Cut from nvm.sh: a case pattern with a glob in front of a single-quoted space
+// read as an error to the end of the file, and nvm.sh lost `nvm` itself and
+// fourteen other functions.
+func TestBashCasePatternGlobQuoteDoesNotCostTheRestOfTheScript(t *testing.T) {
+	src := `nvm_version() {
+  while :; do
+    case "${NVM_PATTERN}" in
+      '--lts '*)
+        NVM_LTS_FILTER='*'
+      ;;
+      --only=*' '*)
+        NVM_ONLY_ALIAS="${NVM_PATTERN%% *}"
+      ;;
+      *) break ;;
+    esac
+    NVM_PATTERN="${NVM_PATTERN#* }"
+  done
+}
+
+nvm_auto() {
+  case "${NVM_DEFAULT_TARGET}" in
+    '--lts '* | --lts=*' '*) NVM_DEFAULT_NEEDS_LTS_STATUS=1 ;;
+    *) ;;
+  esac
+}
+
+nvm() {
+  nvm_version "$@"
+}
+`
+	res := parse(t, "nvm.sh", src)
+	if res.ErrorNodes != 0 {
+		t.Errorf("%d error nodes, want 0", res.ErrorNodes)
+	}
+	wantList(t, "definitions", defList(res), []string{"1 function nvm_version", "16 function nvm_auto", "23 function nvm"})
+}
+
+func TestBashCasePatternGlobQuoteMaskSwapsOnlyThoseQuotes(t *testing.T) {
+	src := "  --only=*' '*)\n  'a b')\n  x*'$v w')\n  echo a*' 'b)\n  -*'a b'|c)\n"
+	var got []int
+	for _, sp := range findBashCaseGlobQuotes([]byte(src)) {
+		if string(sp.repl) != `"` {
+			t.Errorf("span at %d writes %q, want a double quote", sp.start, sp.repl)
+		}
+		got = append(got, sp.start)
+	}
+	// the quotes of `--only=*' '*)` and of `-*'a b'|c)`
+	want := []int{10, 12, 56, 60}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("spans at %v, want %v", got, want)
 	}
 }

@@ -9,6 +9,7 @@ import (
 )
 
 func TestPlanChangeToolPositive(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedMixedConfidence)
 	ctx := context.Background()
 
@@ -32,6 +33,7 @@ func TestPlanChangeToolPositive(t *testing.T) {
 }
 
 func TestPlanChangeToolNegativeEmpty(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, nil)
 	ctx := context.Background()
 
@@ -50,6 +52,7 @@ func TestPlanChangeToolNegativeEmpty(t *testing.T) {
 }
 
 func TestPlanChangeToolNegativeNotFound(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, nil)
 	ctx := context.Background()
 
@@ -69,6 +72,7 @@ func TestPlanChangeToolNegativeNotFound(t *testing.T) {
 }
 
 func TestDetectBlindspotsToolPositive(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, nil)
 	ctx := context.Background()
 

@@ -6,11 +6,13 @@ import "bytes"
 //
 // `(^T: (member GetAwaiter: unit -> ^A) (task))` is how an inline function or
 // a computation-expression builder calls a member on a type chosen at the call
-// site. gotreesitter's F# parser loops on it without consuming a token; the
-// library ends the loop with its no-progress guard and reports an iteration
-// limit, and everything after the call is lost. In FsToolkit.ErrorHandling
-// that is the second half of two builder files. See
-// fixtures/langs/fsharp/KNOWN_GAPS.md and lang_fsharp_test.go.
+// site. Up to v0.58 gotreesitter's F# parser looped on it without consuming
+// a token; the library ended the loop with its no-progress guard and reported
+// an iteration limit, and everything after the call was lost (in
+// FsToolkit.ErrorHandling, the second half of two builder files). From v0.59 it
+// reads the call (lang_fsharp_test.go), so this mask now acts only in a file
+// whose plain parse failed for another construct, where blanking the call is
+// still harmless. See fixtures/langs/fsharp/KNOWN_GAPS.md.
 //
 // The mask overwrites the whole parenthesised expression, from the opening
 // parenthesis before `^T` to its matching closing one (the arguments are
@@ -95,10 +97,11 @@ func init() {
 
 // sourceNormalizers are rewrites made before the first parse, for a construct
 // that costs more than a mask can save: the plain parse itself is the harm. A
-// normalizer returns text of the same length with the same newlines and
-// changes comments only.
+// normalizer returns text of the same length with the same line feeds, and
+// changes only comments and the carriage return of a "\r\n" (crlf.go).
 var sourceNormalizers = map[string]func([]byte) []byte{
-	"fsharp": fsNormalizeBareDocComments,
+	"fsharp":   func(src []byte) []byte { return fsNormalizeBareDocComments(blankCRBeforeLF(src)) },
+	"rescript": blankCRBeforeLF,
 }
 
 // fsNormalizeBareDocComments turns a `///` that has no text after it into

@@ -27,9 +27,11 @@ import (
 // same finding, and collapsing them into one word would lose the distinction
 // this whole package exists to preserve.
 type Risk struct {
-	// Level is low | moderate | high | unknown. Derived from Score by Formula,
-	// except that a level which would be low is LevelUnknown when the callers
-	// of the target could not be determined: see Undetermined.
+	// Level is low | moderate | high | unknown | none. Derived from Score by
+	// Formula, except that a level which would be low is LevelUnknown when the
+	// callers of the target could not be determined: see Undetermined. A diff
+	// report over a range that changes nothing is LevelNone, and one whose
+	// changed files define no indexed symbol is LevelUnknown.
 	Level string `json:"level"`
 
 	// Score is the sum of Factors, clamped to 0..100. It is computed from what
@@ -128,6 +130,7 @@ const (
 	LevelModerate = "moderate"
 	LevelHigh     = "high"
 	LevelUnknown  = "unknown"
+	LevelNone     = "none"
 )
 
 // LevelRank orders levels for "which of these is the riskiest". Unknown sits

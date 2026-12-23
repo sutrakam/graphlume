@@ -195,6 +195,21 @@ test('activation registers every contributed command and shows the index state',
   assert.deepEqual([...seen].sort(), ['--json status', '--json tool call overview --args={}']);
 });
 
+test('provider returns serve definition', { skip: posixOnly }, async () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(EXTENSION_DIR, 'package.json'), 'utf8')) as {
+    contributes: { mcpServerDefinitionProviders: { id: string }[] };
+  };
+  const id = manifest.contributes.mcpServerDefinitionProviders[0]?.id as string;
+  const provider = control.mcpProviders.get(id);
+  assert.ok(provider !== undefined, 'the contributed provider id is registered');
+  const defs = (await provider.provideMcpServerDefinitions()) as { command: string; args: string[]; cwd?: { fsPath: string } }[];
+  assert.equal(defs.length, 1);
+  const root = path.join(work, 'project');
+  assert.equal(defs[0]?.command, stub);
+  assert.deepEqual(defs[0]?.args, [`--project=${root}`, 'serve']);
+  assert.equal(defs[0]?.cwd?.fsPath, root);
+});
+
 test('Show callers: looks the definition up, asks, and fills the view', { skip: posixOnly }, async () => {
   await settle();
   clearLog();

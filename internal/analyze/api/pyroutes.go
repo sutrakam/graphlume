@@ -1,7 +1,7 @@
 package api
 
 import (
-	"regexp"
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"strings"
 )
 
@@ -32,13 +32,13 @@ import (
 
 var (
 	// NAME = "literal" or NAME: str = "literal", at module level.
-	pyStringConst = regexp.MustCompile(`^([A-Za-z_]\w*)\s*(?::\s*[\w\[\]., ]+)?=\s*([rRuU]?(?:"[^"\\]*"|'[^'\\]*'))\s*$`)
+	pyStringConst = relazy.New(`^([A-Za-z_]\w*)\s*(?::\s*[\w\[\]., ]+)?=\s*([rRuU]?(?:"[^"\\]*"|'[^'\\]*'))\s*$`)
 	// router.add_api_route(...), app.add_api_route(...)
-	pyAddAPIRoute = regexp.MustCompile(`^([\w.]+)\.\s*add_api_route\s*\(`)
-	pyModuleDef   = regexp.MustCompile(`^(?:async\s+)?def\s+(\w+)\s*\(`)
-	pyHelperCall  = regexp.MustCompile(`^(\w+)\s*\(`)
-	pyIdent       = regexp.MustCompile(`^[A-Za-z_]\w*$`)
-	pyFStringRef  = regexp.MustCompile(`^[A-Za-z_]\w*$`)
+	pyAddAPIRoute = relazy.New(`^([\w.]+)\.\s*add_api_route\s*\(`)
+	pyModuleDef   = relazy.New(`^(?:async\s+)?def\s+(\w+)\s*\(`)
+	pyHelperCall  = relazy.New(`^(\w+)\s*\(`)
+	pyIdent       = relazy.New(`^[A-Za-z_]\w*$`)
+	pyFStringRef  = relazy.New(`^[A-Za-z_]\w*$`)
 )
 
 // pyCodeLines returns the file's lines with each trailing # comment removed,
@@ -46,10 +46,65 @@ var (
 // quoted string nor unbalances its parentheses. Line numbers are kept.
 func pyCodeLines(lines []string) []string {
 	out := make([]string, len(lines))
+	open := "" // the triple quote a string still open from an earlier line began with
 	for i, l := range lines {
+		l, open = blankTripleQuoted(l, open)
 		out[i] = stripPyLineComment(l)
 	}
 	return out
+}
+
+const (
+	tripleDouble = `"""`
+	tripleSingle = `'''`
+)
+
+// blankTripleQuoted removes the inside of triple-quoted strings from a line,
+// carrying an unclosed one to the next. A docstring that shows how to declare
+// a route (`@router.post("/ageing-sweep")` in a module's usage notes) is
+// documentation, not a route this file serves; reading it as one put an
+// endpoint in the index that nothing serves and bound it to a handler of the
+// same name in another service. Code before an opening quote and after a
+// closing one is kept, so a decorator with a triple-quoted description still
+// declares its route. Line numbers are unchanged.
+//
+// The string's contents become spaces rather than nothing, so every column
+// stays where it was: Python's block structure is read from indentation, and
+// a closing quote moved to the left margin ended the enclosing function there
+// (a router factory lost every route after its first docstring).
+func blankTripleQuoted(l, open string) (string, string) {
+	b := []byte(l)
+	blank := func(from, to int) {
+		for k := from; k < to; k++ {
+			if b[k] != '\t' {
+				b[k] = ' '
+			}
+		}
+	}
+	for i := 0; i < len(l); {
+		if open != "" {
+			j := strings.Index(l[i:], open)
+			if j < 0 {
+				blank(i, len(l))
+				return string(b), open
+			}
+			blank(i, i+j) // the closing quotes themselves are kept
+			i += j + 3
+			open = ""
+			continue
+		}
+		rest := l[i:]
+		j, q := strings.Index(rest, tripleDouble), tripleDouble
+		if js := strings.Index(rest, tripleSingle); js >= 0 && (j < 0 || js < j) {
+			j, q = js, tripleSingle
+		}
+		if j < 0 {
+			break
+		}
+		i += j + 3
+		open = q
+	}
+	return string(b), open
 }
 
 func stripPyLineComment(l string) string {

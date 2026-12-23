@@ -1,0 +1,13 @@
+{
+  "name": "graphlume",
+  "version": "1.1.0",
+  "description": "Compiler-proven code intelligence for AI coding agents: callers, blast radius and tests over MCP, each with file:line evidence and a confidence level. Local, one Go binary.",
+  "mcpServers": {
+    "graphlume": {
+      "command": "graphlume",
+      "args": [
+        "serve"
+      ]
+    }
+  }
+}

@@ -66,13 +66,33 @@ func isUpperMacroName(s string) bool {
 	return true
 }
 
+// # Nested namespace definitions
+//
+// `namespace gfx::priv { ... }` (C++17) is `namespace gfx { namespace priv { ...
+// } }` written on one line. The grammar captures the whole specifier as the
+// name; the symbol is named by its innermost segment, priv, because that is
+// the qualifier a call writes (`priv::f()`, `gfx::priv::f()`) and the one the
+// resolver looks a namespace up by (see cppns.go). `inline` before a segment
+// is dropped with the rest of the path.
 func refineCppMacros(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
 	var fixes map[uint32]definitionFix
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
+		if tag.Kind == "definition.module" && strings.Contains(tag.Name, "::") {
+			last := strings.TrimSpace(tag.Name[strings.LastIndex(tag.Name, "::")+2:])
+			last = strings.TrimSpace(strings.TrimPrefix(last, "inline "))
+			if last != "" {
+				if fixes == nil {
+					fixes = map[uint32]definitionFix{}
+				}
+				fixes[tag.NameRange.StartByte] = definitionFix{name: last}
+			}
+			continue
+		}
 		if !strings.HasPrefix(tag.Kind, "definition") || !isUpperMacroName(tag.Name) {
 			continue
 		}
-		name := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		name := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		if name == nil || name.Type(lang) != "identifier" {
 			continue
 		}

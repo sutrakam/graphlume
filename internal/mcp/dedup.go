@@ -1,10 +1,16 @@
 package mcp
 
 import (
+	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
+
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/security"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -130,6 +136,18 @@ type servedRange struct {
 	// call is the sequence number of the call that last delivered or
 	// re-affirmed this range, for the maxCallsRetained window.
 	call int64
+
+	// revision is the index revision the range was last proven against, and
+	// fileHash the index's content hash of the whole file then. A later
+	// answer at a newer revision re-checks the range only when the file's
+	// hash moved (see changedSince).
+	revision int64
+	fileHash string
+
+	// version is the index version (Server.indexVersion) the range was last
+	// proven against. An in-place incremental update keeps the revision and
+	// moves the version, so the re-check keys on the version.
+	version string
 }
 
 // sessionLedger records what one conversation already holds.
@@ -156,6 +174,81 @@ type sessionLedger struct {
 	withheld int64
 	evicted  int64
 	saved    int64
+
+	// stable is what of the stable block (StableContext) this conversation
+	// holds, per project.
+	stable map[string]*stableSent
+}
+
+// stableSent is the stable block's lines a conversation was sent for one
+// project, at one state of the index. The block is derived from the index,
+// so another revision starts again.
+type stableSent struct {
+	revision int64
+	version  string
+	// lines maps a line to the call that last sent it. A line sent more than
+	// maxCallsRetained calls ago is sent again, as an excerpt that old is:
+	// by then the conversation has probably been compacted.
+	lines map[string]int64
+}
+
+// stableSentLimit bounds the lines remembered per project. A block carries
+// at most stableDoNotReadLimit files and a handful of advisories, so this is
+// many answers' worth; past it the memory is dropped and the next block is
+// sent whole, which is the safe direction.
+const stableSentLimit = 512
+
+// deliverStable is deliver for the stable block: the files not to read and
+// the hotspot advisories are the same lines on every context answer in a
+// repository, about 900 bytes each time. Lines this conversation was already
+// sent at this index state are counted in the text, not repeated; the rest
+// are sent and remembered. With mayWithhold false (fresh: true) everything is
+// sent and remembered. It returns the rendered bytes the answer lost.
+func (l *sessionLedger) deliverStable(project string, r *Response, mayWithhold bool) int {
+	if l == nil || r == nil || r.Stable == nil {
+		return 0
+	}
+	lines := stableLines(r.Stable)
+	if len(lines) == 0 {
+		return 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.stable == nil {
+		l.stable = map[string]*stableSent{}
+	}
+	sent := l.stable[project]
+	if sent == nil || sent.revision != r.IndexRevision || sent.version != r.indexVersion || len(sent.lines) > stableSentLimit {
+		if len(l.stable) >= maxProjectsPerSession {
+			l.stable = map[string]*stableSent{}
+		}
+		sent = &stableSent{revision: r.IndexRevision, version: r.indexVersion, lines: map[string]int64{}}
+		l.stable[project] = sent
+	}
+	var held map[string]bool
+	for _, ln := range lines {
+		if at, ok := sent.lines[ln]; ok && mayWithhold && l.calls-at <= maxCallsRetained {
+			if held == nil {
+				held = map[string]bool{}
+			}
+			held[ln] = true
+		}
+	}
+	saved := 0
+	if len(held) > 0 {
+		saved = len(r.Stable.render(nil)) - len(r.Stable.render(held))
+	}
+	if saved <= 0 {
+		// Sent whole: the pointer line would cost more than it saves.
+		held, saved = nil, 0
+	}
+	for _, ln := range lines {
+		if !held[ln] {
+			sent.lines[ln] = l.calls
+		}
+	}
+	r.stableHeld = held
+	return saved
 }
 
 func newSessionLedger() *sessionLedger {
@@ -179,9 +272,14 @@ func (l *sessionLedger) stats() (served, withheld, evicted, saved int64) {
 // line — which already carries the path — so the agent can find what it is
 // pointed at without a second lookup. It deliberately does NOT repeat the path:
 // the line above it is the path, and paths run to 240 bytes.
+//
+// It also names the way back. An agent whose conversation was compacted no
+// longer holds the copy it is pointed at, and must be able to get the lines
+// without reading the whole file: the same call with fresh: true serves them.
 func elidedPointer(k rangeKey) string {
 	return fmt.Sprintf("source withheld: lines %d-%d of this file were already "+
-		"served in this session and are unchanged — reuse that copy", k.start, k.end)
+		"served in this session and are unchanged — reuse that copy, or call again "+
+		"with fresh: true if you no longer hold it", k.start, k.end)
 }
 
 // dedupNote explains the mechanism once per response.
@@ -193,7 +291,19 @@ func dedupNote(n int) string {
 	return fmt.Sprintf("%d source excerpt(s) below are withheld because THIS session already "+
 		"returned those exact lines and they have not changed; each is marked with the lines "+
 		"it covers. Reuse the copy from earlier in this conversation rather than reading the "+
-		"file. Content is only ever withheld after proving it is byte-identical.", n)
+		"file. Content is only ever withheld after proving it is byte-identical. If you no longer "+
+		"hold that copy (after the conversation was compacted, say), call again with fresh: true.", n)
+}
+
+// freshArg is the escape hatch from dedup, embedded in the arguments of every
+// tool whose answer can withhold an excerpt: context, explore and definition,
+// the tools that serve line-anchored source. Only those tools withhold
+// (Server.replyDeduped), so the pointer's advice to call again with
+// fresh: true always names an argument the tool takes. outline and skeleton
+// serve a whole file with no line anchor, and search serves no source, so
+// nothing of theirs is ever withheld and they take no fresh.
+type freshArg struct {
+	Fresh bool `json:"fresh,omitempty" jsonschema:"Send source in full, even lines already sent this session (e.g. after compaction)."`
 }
 
 // excerptLines counts the lines an excerpt covers, ignoring a trailing newline.
@@ -225,9 +335,18 @@ func pointerCost(p string) int { return len("  [") + len(p) + len("]") }
 //
 // A nil ledger — an unknown or absent session — serves everything. That is the
 // safe direction, and it is what makes a fresh session behave like one.
-func (l *sessionLedger) apply(project string, r *Response) {
+func (l *sessionLedger) apply(project string, r *Response) int { return l.deliver(project, r, true) }
+
+// servedFresh records what a fresh: true answer served, withholding nothing.
+// The agent holds those lines again, so a later call may point back at them.
+func (l *sessionLedger) servedFresh(project string, r *Response) { l.deliver(project, r, false) }
+
+// deliver is apply, and with mayWithhold false it is servedFresh. It returns
+// the rendered bytes the response lost, measured with the renderer: what the
+// withheld excerpts took, less the pointers and the note that replaced them. Zero when nothing was withheld.
+func (l *sessionLedger) deliver(project string, r *Response, mayWithhold bool) int {
 	if l == nil || r == nil {
-		return
+		return 0
 	}
 
 	l.mu.Lock()
@@ -242,6 +361,9 @@ func (l *sessionLedger) apply(project string, r *Response) {
 		key    rangeKey
 		fp     [32]byte
 		saving int
+	}
+	served := func(c candidate) servedRange {
+		return servedRange{fingerprint: c.fp, call: call, revision: r.IndexRevision, version: r.indexVersion, fileHash: r.Items[c.idx].ContentHash}
 	}
 	var withhold, record []candidate
 
@@ -259,8 +381,9 @@ func (l *sessionLedger) apply(project string, r *Response) {
 
 		prev, ok := l.seen[key]
 		switch {
-		case !ok || prev.fingerprint != fp:
-			// Never served, or served and since changed. Rule 2: serve it.
+		case !mayWithhold || !ok || prev.fingerprint != fp:
+			// Asked for fresh, never served, or served and since changed.
+			// Rule 2: serve it.
 			record = append(record, candidate{idx: i, key: key, fp: fp})
 		case lines < minDedupLines:
 			// Rule 3: proven duplicate, but too small to be worth a pointer.
@@ -293,20 +416,195 @@ func (l *sessionLedger) apply(project string, r *Response) {
 		}
 	}
 
+	// The renderer has the last word on what was lost: dropping an excerpt
+	// also drops the evidence section's framing, which no per-item sum sees.
+	before := 0
+	if len(withhold) > 0 {
+		before = len(r.RenderText())
+	}
 	for _, c := range withhold {
 		r.Items[c.idx].Excerpt = ""
 		r.Items[c.idx].Elided = elidedPointer(c.key)
 		l.withheld++
 		l.saved += int64(c.saving)
-		l.put(c.key, servedRange{fingerprint: c.fp, call: call}, false)
+		l.put(c.key, served(c), false)
 	}
 	if len(withhold) > 0 {
 		r.Notes = appendOnce(r.Notes, dedupNote(len(withhold)))
 	}
 	for _, c := range record {
-		l.put(c.key, servedRange{fingerprint: c.fp, call: call}, true)
+		l.put(c.key, served(c), true)
 	}
+	if len(withhold) == 0 {
+		return 0
+	}
+	return before - len(r.RenderText())
 }
+
+// ---------------------------------------------------------- changed since sent
+//
+// THE OTHER HALF OF HOLDING A COPY. The ledger knows what this conversation
+// was sent; when the index moves on, some of those lines may no longer be
+// what the code says. The agent will reason from its copy unless told, so an
+// answer at a newer revision says which earlier ranges changed — once per
+// change, a handful at most, and only for files whose content hash moved.
+
+// maxChangedListed bounds the ranges one note names; the rest are counted.
+const maxChangedListed = 5
+
+// rangeCheck is one delivered range due a re-check at a newer revision.
+type rangeCheck struct {
+	key      rangeKey
+	fp       [32]byte
+	fileHash string
+}
+
+// stale reports whether a range proven at (revision, version) is due a
+// re-check at (rev, ver): an older revision always is, and so is the same
+// revision at another version, which is what an in-place update leaves.
+func stale(v servedRange, rev int64, ver string) bool {
+	return v.revision < rev || (v.revision == rev && ver != "" && v.version != ver)
+}
+
+// dueForCheck lists project's ranges proven at an index state other than
+// (rev, ver).
+func (l *sessionLedger) dueForCheck(project string, rev int64, ver string) []rangeCheck {
+	if l == nil || rev <= 0 {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []rangeCheck
+	for k, v := range l.seen {
+		if k.project == project && stale(v, rev, ver) {
+			out = append(out, rangeCheck{key: k, fp: v.fingerprint, fileHash: v.fileHash})
+		}
+	}
+	return out
+}
+
+// settle records a re-check's result: an unchanged range is now proven at
+// rev, and a changed one is dropped, so it is reported once and served in
+// full next time. A range redelivered meanwhile (another fingerprint) is
+// left alone. It returns the changed keys it dropped, sorted; a concurrent
+// call that settled them first gets none, which keeps the report single.
+func (l *sessionLedger) settle(rev int64, ver string, same []rangeCheck, sameHash map[string]string, changed []rangeCheck) []rangeKey {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, c := range same {
+		if v, ok := l.seen[c.key]; ok && v.fingerprint == c.fp && stale(v, rev, ver) {
+			v.revision, v.version = rev, ver
+			v.fileHash = sameHash[c.key.path]
+			l.seen[c.key] = v
+		}
+	}
+	var dropped []rangeKey
+	for _, c := range changed {
+		if v, ok := l.seen[c.key]; ok && v.fingerprint == c.fp {
+			delete(l.seen, c.key)
+			dropped = append(dropped, c.key)
+		}
+	}
+	sort.Slice(dropped, func(i, j int) bool {
+		a, b := dropped[i], dropped[j]
+		if a.path != b.path {
+			return a.path < b.path
+		}
+		return a.start < b.start
+	})
+	return dropped
+}
+
+// changedNote names up to maxChangedListed changed ranges and counts the rest.
+func changedNote(keys []rangeKey, maxPath int) string {
+	if len(keys) == 0 {
+		return ""
+	}
+	shown := keys[:min(len(keys), maxChangedListed)]
+	parts := make([]string, len(shown))
+	for i, k := range shown {
+		parts[i] = fmt.Sprintf("%s:%d-%d", clip(k.path, maxPath), k.start, k.end)
+	}
+	more := ""
+	if rest := len(keys) - len(shown); rest > 0 {
+		more = fmt.Sprintf(" and %d more", rest)
+	}
+	return fmt.Sprintf("%s: %d source range(s) this session was sent earlier now differ in the index: %s%s. "+
+		"The earlier copy is stale; the next answer covering them serves them in full.",
+		changedMark, len(keys), strings.Join(parts, ", "), more)
+}
+
+// changedSinceSent re-checks, at revision rev and index version ver, the
+// ranges this conversation was sent at another index state, and returns the note naming those that changed.
+//
+// Only refreshed files are re-read: one hash lookup per distinct path, and a
+// range is re-fingerprinted only when its file's content hash moved. The new
+// lines pass through the same redaction and excerpt bound the delivered copy
+// did, so the comparison is between like and like. A file the index no longer
+// holds has changed; a lookup that fails proves nothing either way, so the
+// range is left to the next revision's check.
+func (s *Server) changedSinceSent(ctx context.Context, req *sdk.CallToolRequest, rev int64, ver string) string {
+	if rev <= 0 || s.deps.Registry == nil {
+		return ""
+	}
+	l := s.conversationLedger(req)
+	due := l.dueForCheck(s.deps.Config.ProjectName, rev, ver)
+	if len(due) == 0 {
+		return ""
+	}
+	type fileNow struct {
+		hash string
+		gone bool
+		err  bool
+	}
+	files := map[string]fileNow{}
+	hashes := map[string]string{}
+	var same, changed []rangeCheck
+	for _, c := range due {
+		fn, ok := files[c.key.path]
+		if !ok {
+			f, err := s.deps.Registry.FileByPath(ctx, rev, c.key.path)
+			switch {
+			case errors.Is(err, registry.ErrNotFound):
+				fn.gone = true
+			case err != nil || f == nil:
+				fn.err = true
+			default:
+				fn.hash = f.ContentHash
+				hashes[c.key.path] = f.ContentHash
+			}
+			files[c.key.path] = fn
+		}
+		switch {
+		case fn.err:
+			continue
+		case fn.gone:
+			changed = append(changed, c)
+			continue
+		case c.fileHash != "" && fn.hash == c.fileHash:
+			same = append(same, c)
+			continue
+		}
+		text, err := s.deps.Registry.FileExcerpt(ctx, rev, c.key.path, c.key.start, c.key.end-c.key.start+1)
+		if err != nil {
+			continue
+		}
+		text, _ = security.Redact(text)
+		text = boundExcerpt(text, s.limits)
+		if sha256.Sum256([]byte(c.key.path+"\x00"+text)) == c.fp {
+			same = append(same, c)
+		} else {
+			changed = append(changed, c)
+		}
+	}
+	return changedNote(l.settle(rev, ver, same, hashes, changed), s.limits.MaxPathBytes)
+}
+
+// changedMark opens the changed-since-sent note.
+const changedMark = "changed since sent"
 
 // put records a range, evicting to stay inside the caps. Caller holds l.mu.
 func (l *sessionLedger) put(k rangeKey, v servedRange, counted bool) {

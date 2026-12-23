@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -41,7 +42,7 @@ import (
 // trigger followed by an action, and each is grounded in behaviour the server
 // actually has:
 //
-//   - context's own description opens "CALL THIS FIRST".
+//   - context's own description opens "Call this BEFORE EDITING".
 //   - impact and tests appear only in the 'standard' and 'full'
 //     profiles, so the blast-radius rule names callers as the fallback
 //     rather than an unavailable tool.
@@ -83,7 +84,8 @@ about code that already exists, prefer it to grep and to opening files.
   profile exposes it, otherwise ` + "`callers`" + `. Read it before the edit, not
   after a test fails.
 - Before changing behaviour, ` + "`tests`" + ` says what to run and which signal
-  found each test. A proven call edge outranks a matching filename.
+  found each test, where the profile exposes it; otherwise the tests among
+  ` + "`callers`" + `. A proven call edge outranks a matching filename.
 - Every result carries a confidence. ` + "`exact`" + ` means a compiler proved it;
   ` + "`high`" + `, ` + "`medium`" + ` and ` + "`low`" + ` were inferred and may be wrong. Treat anything
   below ` + "`exact`" + ` as a lead to verify, never as a fact to act on.
@@ -91,8 +93,11 @@ about code that already exists, prefer it to grep and to opening files.
   proof a symbol is unused; do not delete or narrow one on that evidence.
 - A ` + "`COVERAGE TOO LOW`" + ` or ` + "`COVERAGE UNKNOWN`" + ` note outranks the list beneath it.
   Run ` + "`graphlume resolve`" + ` and ask again rather than reporting that list.
-- "No index has been built" is a missing index, not a broken tool. Run
-  ` + "`graphlume index`" + `, then ` + "`graphlume resolve`" + `, and ask again.
+- "No index" answers name the project folder the server looked in. If that is
+  not this project, the server was started elsewhere: tell the user, do not
+  build an index. Otherwise run ` + "`graphlume status`" + ` there first, build with
+  ` + "`graphlume init --index`" + ` only if it reports no index, and never start a
+  second index while one is running: on a large repository it takes minutes.
 - ` + "`symbol`" + ` matches whole names only; use ` + "`search`" + ` for partial ones.
   Generated, oversized and excluded files are not indexed, so absence from the
   index is not absence from the repository.
@@ -105,7 +110,11 @@ const agentMCPName = "graphlume"
 
 // pluginManifestPath is where a Claude Code plugin manifest lives, relative to
 // the plugin root. Verified against the plugin reference documentation.
-const pluginManifestPath = ".claude-plugin/plugin.json"
+const pluginManifestPath = ".graphlume/claude-plugin/.claude-plugin/plugin.json"
+
+// pluginDirPath is where `setup --plugin` writes the plugin embedded in the
+// binary, relative to the project root: the folder `claude --plugin-dir` loads.
+const pluginDirPath = ".graphlume/claude-plugin"
 
 // maxGuidanceScanBytes bounds how much of a candidate memory file --check will
 // read looking for the marker.
@@ -179,6 +188,9 @@ exits zero unless something is genuinely broken.`,
 			case guidance:
 				return runAgentGuidance(cmd, g)
 			case write != "":
+				if err := checkAgentWritePath(g.Config().RepoRoot, write); err != nil {
+					return err
+				}
 				return runAgentWrite(cmd, write, force)
 			default:
 				return runAgentPrint(cmd, g)
@@ -240,7 +252,7 @@ func runAgentPrint(cmd *cobra.Command, g *Global) error {
 		Root:       cfg.RepoRoot,
 		Server:     spec,
 		ClaudeCode: fmt.Sprintf("claude mcp add %s -- %s %s", spec.Name, spec.Command, strings.Join(spec.Args, " ")),
-		PluginDir:  fmt.Sprintf("claude --plugin-dir %s", cfg.RepoRoot),
+		PluginDir:  fmt.Sprintf("claude --plugin-dir %s", filepath.Join(cfg.RepoRoot, filepath.FromSlash(pluginDirPath))),
 		Profile:    string(cfg.MCPProfile),
 		Tools:      agentToolNames(cmd.Context(), g),
 		Guidance:   agentGuidance,
@@ -288,6 +300,19 @@ func runAgentGuidance(cmd *cobra.Command, g *Global) error {
 	// Markdown file, and anything that is not the block itself becomes litter
 	// in someone's CLAUDE.md.
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s", agentGuidance)
+	// The SessionStart hook runs this with the event on standard input. After
+	// a compaction the agent has lost what it changed, so a bounded capsule
+	// follows the guidance; any other start prints the guidance alone.
+	// Only a hook run reads standard input (Claude Code sets
+	// CLAUDE_PROJECT_DIR for hooks), so a script holding a silent pipe open
+	// is never made to wait.
+	if os.Getenv("CLAUDE_PROJECT_DIR") == "" {
+		return nil
+	}
+	start := time.Now()
+	if sessionStartSource(cmd.InOrStdin(), capsuleDeadline) == "compact" {
+		_, _ = fmt.Fprint(cmd.OutOrStdout(), compactCapsule(cmd.Context(), g, capsuleDeadline-time.Since(start)))
+	}
 	return nil
 }
 
@@ -322,6 +347,50 @@ func agentToolNames(ctx stdctx.Context, g *Global) []string {
 
 // ---------------------------------------------------------------- write
 
+// checkAgentWritePath refuses a --write value that is a flag (`agent --write
+// --force` wrote a file named --force) or a path outside the project: the
+// guidance belongs to the project, and the end-to-end audit had it written
+// two directories up. Somewhere else is a redirect of --guidance away.
+func checkAgentWritePath(root, path string) error {
+	if strings.HasPrefix(path, "-") {
+		return exitUsage(fmt.Errorf("%w: --write takes a path, and %q is a flag; write --write=./%s for a file of that name",
+			errInvalidArgument, path, path))
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return fmt.Errorf("agent: resolve %s: %w", path, err)
+	}
+	if !pathWithin(root, abs) {
+		return exitUsage(fmt.Errorf("%w: --write %s is outside the project %s; to put the guidance elsewhere, "+
+			"run 'graphlume agent --guidance > %s'", errInvalidArgument, path, root, path))
+	}
+	return nil
+}
+
+// pathWithin reports whether p is root or below it, after resolving links in
+// the part of each that exists.
+func pathWithin(root, p string) bool {
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		root = r
+	}
+	// The deepest part of p that exists is resolved; the rest is appended.
+	head, tail := filepath.Clean(p), ""
+	for {
+		if d, err := filepath.EvalSymlinks(head); err == nil {
+			p = filepath.Join(d, tail)
+			break
+		}
+		parent := filepath.Dir(head)
+		if parent == head {
+			break
+		}
+		tail = filepath.Join(filepath.Base(head), tail)
+		head = parent
+	}
+	rel, err := filepath.Rel(root, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 func runAgentWrite(cmd *cobra.Command, path string, force bool) error {
 	// NEVER SILENTLY. Overwriting a file the user wrote is a decision only he
 	// can make, so the default refusal names the append that is almost always
@@ -344,7 +413,7 @@ func runAgentWrite(cmd *cobra.Command, path string, force bool) error {
 			return fmt.Errorf("agent: create %s: %w", dir, err)
 		}
 	}
-	if err := os.WriteFile(path, []byte(agentGuidance), 0o600); err != nil {
+	if err := writeFileAtomic(path, []byte(agentGuidance)); err != nil {
 		return fmt.Errorf("agent: write %s: %w", path, err)
 	}
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "wrote %s (%d bytes)\n", path, len(agentGuidance))
@@ -515,6 +584,29 @@ func agentIndexChecks(ctx stdctx.Context, g *Global) []check {
 			c.Remedy = "set mcp.profile: standard in .graphlume.yml to add them"
 		}
 		out = append(out, c)
+		out = append(out, clientToolLimitChecks(g.Config().RepoRoot, len(tools), string(g.Config().MCPProfile))...)
+	}
+	return out
+}
+
+// clientToolLimitChecks warns for each detected client that takes fewer tools
+// than the profile exposes.
+func clientToolLimitChecks(root string, tools int, profile string) []check {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	var out []check
+	for _, c := range mcpClients(home, root) {
+		if c.ToolLimit == 0 || tools <= c.ToolLimit || !clientInstalled(c) || strings.HasSuffix(c.Name, projectScopedSuffix) {
+			continue
+		}
+		out = append(out, check{
+			Name: "tool limit", Status: "warn",
+			Detail: fmt.Sprintf("profile %q exposes %d tools; %s accepts %d", profile, tools, c.Name, c.ToolLimit),
+			Impact: "the client drops tools or refuses the server, so some answers are never asked for",
+			Remedy: "set mcp.profile: standard in .graphlume.yml, or run graphlume install --profile standard",
+		})
 	}
 	return out
 }
@@ -577,21 +669,7 @@ func agentWiringChecks(ctx stdctx.Context, root string) ([]check, error) {
 		})
 	}
 
-	// Plugin manifest.
-	manifest := filepath.Join(root, filepath.FromSlash(pluginManifestPath))
-	if _, err := os.Stat(manifest); err == nil {
-		out = append(out, check{
-			Name: "plugin manifest", Status: "ok",
-			Detail: pluginManifestPath + " present — installable with 'claude --plugin-dir " + root + "'",
-		})
-	} else {
-		out = append(out, check{
-			Name: "plugin manifest", Status: "warn",
-			Detail: pluginManifestPath + " absent",
-			Impact: "this repository cannot be installed as a Claude Code plugin; the one-line registration still works",
-			Remedy: "not required — see docs/agent-integration.md",
-		})
-	}
+	out = append(out, pluginCheck(root))
 	return out, nil
 }
 

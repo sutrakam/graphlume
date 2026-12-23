@@ -200,7 +200,7 @@ class Service:
 				"MAX_RETRIES":  model.KindConstant,
 				"DEFAULT_NAME": model.KindConstant,
 				"Service":      model.KindClass,
-				"handle":       model.KindFunction,
+				"handle":       model.KindMethod,
 			},
 		},
 		{

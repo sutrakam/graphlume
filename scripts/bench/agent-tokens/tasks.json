@@ -1,0 +1,22 @@
+{
+  "budget": 4000,
+  "tasks": [
+    {"id": "e1", "kind": "explore", "task": "Change how pack reads identifiers out of the task text (packNameRe, packMaxTaskNames in internal/mcp/pack.go)",
+     "grep": "packNameRe", "read": ["internal/mcp/pack.go"]},
+    {"id": "e2", "kind": "explore", "task": "Change the bytes-to-tokens ratio that estimateTokens uses for the budget footer",
+     "grep": "estimateTokens", "read": ["internal/mcp/budget.go"]},
+    {"id": "e3", "kind": "explore", "task": "Add a filter to findTestsForFiles so it skips generated test files",
+     "grep": "findTestsForFiles", "read": ["internal/mcp/tests_files.go"]},
+    {"id": "e4", "kind": "explore", "task": "Add a new check to doctorChecks in the CLI doctor command",
+     "grep": "doctorChecks", "read": ["internal/cli/commands.go"]},
+    {"id": "e5", "kind": "explore", "task": "Change how checkBrokenCallers reports a caller left behind by a changed declaration",
+     "grep": "checkBrokenCallers", "read": ["internal/verify/diffcheck.go"]},
+    {"id": "e6", "kind": "explore", "task": "Add an option to FindTestsForTarget that limits how many tests are returned",
+     "grep": "FindTestsForTarget", "read": ["internal/capability/tests/tests.go"]},
+    {"id": "e7", "kind": "explore", "task": "Change the reason text markTruncated stores on a truncated response",
+     "grep": "markTruncated", "read": ["internal/mcp/framing.go"]},
+    {"id": "r1", "kind": "review", "task": "Review the last commit", "base": "ce2f9b2b"},
+    {"id": "r2", "kind": "review", "task": "Review the last two commits", "base": "ec29a09a"},
+    {"id": "r3", "kind": "review", "task": "Review the last three commits", "base": "888a47b3"}
+  ]
+}

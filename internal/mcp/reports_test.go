@@ -80,7 +80,8 @@ func withReports(r ReportRunner) fullOption { return func(d *Deps) { d.Reports =
 
 func withRepoRoot(root string) fullOption { return func(d *Deps) { d.Config.RepoRoot = root } }
 
-func reportResult(t *testing.T, fs fullServer, tool string, args map[string]any) (map[string]any, string, bool) {
+// reportEnvelope is the whole structured answer of a report tool.
+func reportEnvelope(t *testing.T, fs fullServer, tool string, args map[string]any) (map[string]any, string, bool) {
 	t.Helper()
 	res := callTool(t, fs.sess, tool, args)
 	var out map[string]any
@@ -91,7 +92,74 @@ func reportResult(t *testing.T, fs fullServer, tool string, args map[string]any)
 	return out, resultText(res), res.IsError
 }
 
+// reportResult is the command's own report, taken out of the envelope.
+func reportResult(t *testing.T, fs fullServer, tool string, args map[string]any) (map[string]any, string, bool) {
+	t.Helper()
+	env, text, isErr := reportEnvelope(t, fs, tool, args)
+	if env == nil {
+		return nil, text, isErr
+	}
+	wrap, _ := env["report"].(map[string]any)
+	inner, _ := wrap["evidence"].(map[string]any)
+	return inner, text, isErr
+}
+
+func withStructuredCap(n int) fullOption { return func(d *Deps) { d.MaxStructuredBytes = n } }
+
+// TestReportsUseEnvelope: every report answers in the common envelope, the
+// command's own JSON under "report.evidence".
+func TestReportsUseEnvelope(t *testing.T) {
+	parallelTest(t)
+	f := &fakeReports{out: map[string]ReportOutput{
+		"policy check|json": {Stdout: []byte(`{"errors":0,"passed":true}`)},
+	}}
+	fs := newFullServer(t, seedChain, withReports(f))
+	env, _, isErr := reportEnvelope(t, fs, "policy", map[string]any{})
+	if isErr {
+		t.Fatal("policy failed")
+	}
+	if s, _ := env["summary"].(string); s == "" {
+		t.Errorf("no summary: %v", env)
+	}
+	if v, _ := env["verdict"].(map[string]any); v == nil || v["status"] == nil || v["next_step"] == nil {
+		t.Errorf("no verdict: %v", env["verdict"])
+	}
+	if p, _ := env["page"].(map[string]any); p == nil || p["total"] == nil {
+		t.Errorf("no page: %v", env["page"])
+	}
+	if r, _ := env["report"].(map[string]any)["evidence"].(map[string]any); r == nil || r["passed"] != true {
+		t.Errorf("report = %v, want the command's JSON", env["report"])
+	}
+}
+
+// TestReportStructuredCapped: a report whose JSON is over the structured cap
+// is not carried whole; the answer says so and the text still reads.
+func TestReportStructuredCapped(t *testing.T) {
+	parallelTest(t)
+	big := `{"violations":["` + strings.Repeat("x", 300<<10) + `"]}`
+	f := &fakeReports{out: map[string]ReportOutput{"policy check|json": {Stdout: []byte(big)}}}
+	fs := newFullServer(t, seedChain, withReports(f))
+	env, text, isErr := reportEnvelope(t, fs, "policy", map[string]any{})
+	if isErr {
+		t.Fatalf("a large report is a capped answer, not a failure:\n%s", text)
+	}
+	if env["report"] != nil || env["truncated"] != true {
+		t.Fatalf("report=%v truncated=%v, want the report withheld and truncated", env["report"] != nil, env["truncated"])
+	}
+	if r, _ := env["truncated_reason"].(string); !strings.Contains(r, "256 KiB") {
+		t.Errorf("truncated_reason = %q, want it to name the 256 KiB cap", r)
+	}
+	// A smaller report is carried whole under a cap that fits it.
+	small := &fakeReports{out: map[string]ReportOutput{"policy check|json": {Stdout: []byte(`{"passed":true}`)}}}
+	fs2 := newFullServer(t, seedChain, withReports(small), withStructuredCap(10))
+	env2, _, _ := reportEnvelope(t, fs2, "policy", map[string]any{})
+	if env2["report"] != nil || env2["truncated"] != true {
+		t.Errorf("a configured cap of 10 bytes did not apply: %v", env2)
+	}
+}
+
 func TestReportToolsAreAbsentWithoutARunner(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	have := map[string]bool{}
 	for _, n := range fs.srv.Tools() {
@@ -108,6 +176,7 @@ func TestReportToolsAreAbsentWithoutARunner(t *testing.T) {
 }
 
 func TestReportToolsAreInTheFullProfileAndOnlyThere(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withReports(&fakeReports{}))
 	for _, name := range reportTools() {
 		if !containsStr(fs.srv.Tools(), name) {
@@ -129,9 +198,10 @@ func TestReportToolsAreInTheFullProfileAndOnlyThere(t *testing.T) {
 }
 
 func TestPolicyReturnsTheCommandsJSONAndAcceptsAVerdictExit(t *testing.T) {
+	parallelTest(t)
 	f := &fakeReports{out: map[string]ReportOutput{
-		"policy check|json": {Stdout: []byte(`{"evaluated":["a","b"],"errors":2,"warnings":1,"passed":false,"violations":[]}`), ExitCode: 2},
-		"policy check":      {Stdout: []byte("Policy check, main..HEAD\n\nERROR rule\n"), ExitCode: 2},
+		"policy check|json": {Stdout: []byte(`{"evaluated":["a","b"],"errors":2,"warnings":1,"passed":false,"violations":[]}`), ExitCode: 1},
+		"policy check":      {Stdout: []byte("Policy check, main..HEAD\n\nERROR rule\n"), ExitCode: 1},
 	}}
 	fs := newFullServer(t, seedChain, withReports(f))
 	out, text, isErr := reportResult(t, fs, "policy", map[string]any{"base": "-origin/main", "head": "HEAD~1"})
@@ -154,6 +224,7 @@ func TestPolicyReturnsTheCommandsJSONAndAcceptsAVerdictExit(t *testing.T) {
 }
 
 func TestAReportCommandThatFailsIsAToolFailureWithItsMessage(t *testing.T) {
+	parallelTest(t)
 	f := &fakeReports{err: map[string]error{"policy check": errors.New("policy check: /x is not a git repository")}}
 	fs := newFullServer(t, seedChain, withReports(f))
 	_, text, isErr := reportResult(t, fs, "policy", map[string]any{})
@@ -163,6 +234,7 @@ func TestAReportCommandThatFailsIsAToolFailureWithItsMessage(t *testing.T) {
 }
 
 func TestAnExitWithoutAReportIsAFailure(t *testing.T) {
+	parallelTest(t)
 	f := &fakeReports{out: map[string]ReportOutput{"deps|json": {Stdout: []byte("boom"), ExitCode: 1}}}
 	fs := newFullServer(t, seedChain, withReports(f))
 	if _, _, isErr := reportResult(t, fs, "deps", map[string]any{}); !isErr {
@@ -176,6 +248,7 @@ func TestAnExitWithoutAReportIsAFailure(t *testing.T) {
 }
 
 func TestReportArgumentsAreValidated(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withReports(&fakeReports{}))
 	for name, c := range map[string]struct {
 		tool string
@@ -194,6 +267,7 @@ func TestReportArgumentsAreValidated(t *testing.T) {
 }
 
 func TestVulnsOnlyReadsAdvisoriesInsideTheRepository(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "sec"), 0o755); err != nil {
 		t.Fatal(err)
@@ -263,6 +337,7 @@ func pathsEqual(a, b string) bool {
 }
 
 func TestADRQueryAfterDoubleDashAndNoMatchIsAnAnswer(t *testing.T) {
+	parallelTest(t)
 	f := &fakeReports{err: map[string]error{"arch adr": errors.New(`no ADR matches "zzz"; 3 record(s) indexed`)}}
 	fs := newFullServer(t, seedChain, withReports(f))
 	out, text, isErr := reportResult(t, fs, "adr", map[string]any{"query": "-zzz"})
@@ -279,6 +354,7 @@ func TestADRQueryAfterDoubleDashAndNoMatchIsAnAnswer(t *testing.T) {
 }
 
 func TestLicensesRunsTheReadOnlyCommandAndPassesItsJSONThrough(t *testing.T) {
+	parallelTest(t)
 	report := `{"index_revision":1,"total":2,"by_ecosystem":{"go":1,"npm":1},"licenses_read":true,
 	  "summary":{"by_category":{"permissive":1,"weak_copyleft":0,"strong_copyleft":0,"other":0,"unknown":1},
 	             "by_source":{"declared-metadata":0,"license-file":1,"unknown":1},"by_confidence":{"exact":1}},
@@ -317,6 +393,7 @@ func TestLicensesRunsTheReadOnlyCommandAndPassesItsJSONThrough(t *testing.T) {
 }
 
 func TestSBOMResultIsTheWholeDocument(t *testing.T) {
+	parallelTest(t)
 	doc := `{"bomFormat":"CycloneDX","specVersion":"1.5","components":[{"name":"a","version":"1","purl":"pkg:x/a@1"},{"name":"b","purl":"pkg:x/b"}]}`
 	f := &fakeReports{out: map[string]ReportOutput{"sbom": {Stdout: []byte(doc)}}}
 	fs := newFullServer(t, seedChain, withReports(f))
@@ -333,6 +410,7 @@ func TestSBOMResultIsTheWholeDocument(t *testing.T) {
 }
 
 func TestAReportOverTheSizeBoundIsRefusedWithGuidance(t *testing.T) {
+	parallelTest(t)
 	f := &fakeReports{out: map[string]ReportOutput{"sbom": {Stdout: []byte(`{"x":1}`), Truncated: true}}}
 	fs := newFullServer(t, seedChain, withReports(f))
 	_, text, isErr := reportResult(t, fs, "sbom", map[string]any{})
@@ -342,6 +420,7 @@ func TestAReportOverTheSizeBoundIsRefusedWithGuidance(t *testing.T) {
 }
 
 func TestReportTextIsBounded(t *testing.T) {
+	parallelTest(t)
 	big := strings.Repeat("x", 3*reportTextBytes)
 	f := &fakeReports{out: map[string]ReportOutput{
 		"tour|json": {Stdout: []byte(`{"stops":[{"entry":"` + big + `","where":"a.go:1","steps":[]}]}`)},
@@ -363,6 +442,7 @@ func TestReportTextIsBounded(t *testing.T) {
 // The tour's text is drawn from its JSON: one walk of the index per answer,
 // not two, laid out as the command lays it out.
 func TestTourRunsTheCommandOnceAndRendersItsText(t *testing.T) {
+	parallelTest(t)
 	f := &fakeReports{out: map[string]ReportOutput{
 		"tour|json": {Stdout: []byte(`{"index_revision":1,"stops":[{"entry":"Serve","where":"cmd/main.go:10",` +
 			`"routes":["GET /a"],"steps":[{"name":"Load","depth":1,"confidence":"high","called_at":"cmd/main.go:12"},` +
@@ -383,6 +463,7 @@ func TestTourRunsTheCommandOnceAndRendersItsText(t *testing.T) {
 }
 
 func TestEventsWrapsTheCommandsArrayAndFilters(t *testing.T) {
+	parallelTest(t)
 	f := &fakeReports{out: map[string]ReportOutput{
 		"events|json": {Stdout: []byte(`[
   {"symbol_id":1,"broker":"kafka","topic":"orders.created","fqn":"event:kafka:orders.created",
@@ -425,10 +506,37 @@ func TestEventsWrapsTheCommandsArrayAndFilters(t *testing.T) {
 }
 
 func TestEventsWithNoTopicsSaysSo(t *testing.T) {
+	parallelTest(t)
 	f := &fakeReports{out: map[string]ReportOutput{"events|json": {Stdout: []byte("null\n")}}}
 	fs := newFullServer(t, seedChain, withReports(f))
 	out, text, isErr := reportResult(t, fs, "events", map[string]any{})
 	if isErr || out["total"] != float64(0) || !strings.Contains(text, "No event bus") {
 		t.Errorf("isErr=%v out=%v\n%s", isErr, out, text)
+	}
+}
+
+// TestVulnsReportsUnusableAdvisoryData: the CLI exits 2 with a full JSON
+// document when the advisory data is missing or stale. The tool must show
+// that report, not "exited without a report".
+func TestVulnsReportsUnusableAdvisoryData(t *testing.T) {
+	parallelTest(t)
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "sec"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "sec", "osv.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeReports{out: map[string]ReportOutput{
+		"vulns|json": {Stdout: []byte(`{"checked": true, "advisory_data": {"status": "stale_db"}, "findings": []}`), ExitCode: 3},
+		"vulns":      {Stdout: []byte("ADVISORY DATA CANNOT SUPPORT A CLEAN RESULT (stale_db)\n"), ExitCode: 3},
+	}}
+	fs := newFullServer(t, seedChain, withReports(f), withRepoRoot(root))
+	_, text, isErr := reportResult(t, fs, "vulns", map[string]any{"advisories": []string{"sec/osv.json"}})
+	if isErr {
+		t.Fatalf("exit 2 was treated as a failure:\n%s", text)
+	}
+	if !strings.Contains(text, "stale_db") || !strings.Contains(text, "not a clean result") {
+		t.Errorf("the summary does not say the data is stale:\n%s", text)
 	}
 }

@@ -20,10 +20,18 @@ import (
 // and returns a server over it with editing allowed.
 func editFixture(t *testing.T, refresher Refresher) (*Server, string) {
 	t.Helper()
+	return editFixtureWith(t, refresher, []byte(editInitialContent), "calc.go", fs.HashBytes([]byte(editInitialContent)))
+}
+
+// editFixtureWith writes content as calc.go and indexes Add (lines 3-5) and
+// Multiply (lines 7-9) under indexedPath with the content hash given, so a
+// test can make the index disagree with the disk.
+func editFixtureWith(t *testing.T, refresher Refresher, content []byte, indexedPath, hash string) (*Server, string) {
+	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
 	codeFile := filepath.Join(dir, "calc.go")
-	if err := os.WriteFile(codeFile, []byte(editInitialContent), 0o600); err != nil {
+	if err := os.WriteFile(codeFile, content, 0o600); err != nil {
 		t.Fatalf("write file: %v", err)
 	}
 
@@ -45,7 +53,7 @@ func editFixture(t *testing.T, refresher Refresher) (*Server, string) {
 	if err != nil {
 		t.Fatalf("new writer: %v", err)
 	}
-	f := model.File{Path: "calc.go", Language: "go", ContentHash: fs.HashBytes([]byte(editInitialContent)), ParseStatus: "ok"}
+	f := model.File{Path: indexedPath, Language: "go", ContentHash: hash, ParseStatus: "ok"}
 	fileID, err := w.AddFile(ctx, &f)
 	if err != nil {
 		t.Fatalf("add file: %v", err)
@@ -101,6 +109,7 @@ func (c *countingRefresher) Refresh(context.Context) RefreshOutcome { return Ref
 func (c *countingRefresher) Invalidate()                            { c.invalidated++ }
 
 func TestEditingTools(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 
 	// 1-2. replace_symbol_body: a dry run writes nothing, a commit writes.
@@ -176,6 +185,7 @@ func TestEditingTools(t *testing.T) {
 // viewer scope on a server started with edits allowed answers a write with a
 // refusal that names the role; an editor scope writes.
 func TestScopedRoleDecidesWhetherEditsWrite(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 
 	srv, codeFile := editFixture(t, &countingRefresher{})
@@ -210,6 +220,7 @@ func TestScopedRoleDecidesWhetherEditsWrite(t *testing.T) {
 // A role cannot grant what the server withheld: an editor scope on a server
 // without --allow-edits is refused with the server's own reason.
 func TestScopedRoleCannotWidenEdits(t *testing.T) {
+	parallelTest(t)
 	srv, _ := editFixture(t, &countingRefresher{})
 	srv.deps.Config.AllowEdits = false
 	editor, err := srv.ScopedAs(config.MCPFull, nil, Permissions{AllowEdits: true, Role: "editor"})

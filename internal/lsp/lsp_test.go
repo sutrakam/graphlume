@@ -445,3 +445,36 @@ func TestLSPRequiresAllowRepoBuild(t *testing.T) {
 		t.Errorf("expected skipped reason 'requires --allow-repo-build', got: %s", out.Steps[0].SkippedReason)
 	}
 }
+
+func TestMapFileLanguageAndServerCandidates(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		lang string
+		want indexer.Language
+	}{
+		{"php", langPHP},
+		{"ruby", indexer.LangRuby},
+		{"tsx", indexer.LangTypeScript},
+		{"jsx", indexer.LangTypeScript},
+		{"C++", indexer.LangCPP},
+		{"hpp", indexer.LangCPP},
+		{"rs", indexer.LangRust},
+		{"go", indexer.LangGo},
+		{"py", indexer.LangPython},
+		{"Java", indexer.LangJava},
+		{"c#", indexer.LangCSharp},
+		{"js", indexer.LangTypeScript},
+	}
+	if got := mapFileLanguage("markdown"); got != "" {
+		t.Errorf("mapFileLanguage(markdown) = %q; no server serves it", got)
+	}
+	for _, tc := range cases {
+		got := mapFileLanguage(tc.lang)
+		if got != tc.want {
+			t.Errorf("mapFileLanguage(%q) = %q, want %q", tc.lang, got, tc.want)
+		}
+		if len(candidateServers[got]) == 0 {
+			t.Errorf("candidateServers[%q] is empty", got)
+		}
+	}
+}

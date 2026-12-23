@@ -74,6 +74,16 @@ var markerLanguages = map[string]Language{
 	"pom.xml":          LangJava,
 	"build.gradle":     LangJava,
 	"build.gradle.kts": LangJava,
+	// settings.gradle names the root of a multi-project build. It is a marker
+	// by name only, like build.gradle: its contents are never read.
+	"settings.gradle":     LangJava,
+	"settings.gradle.kts": LangJava,
+	// Bazel and sbt builds are driven by scip-java too (see javaBuildTool).
+	// Marker names only, never opened.
+	"MODULE.bazel":    LangJava,
+	"WORKSPACE":       LangJava,
+	"WORKSPACE.bazel": LangJava,
+	"build.sbt":       LangJava,
 
 	"tsconfig.json": LangTypeScript,
 	// package.json without a tsconfig.json still gets scip-typescript, which
@@ -169,6 +179,19 @@ var sourceLanguages = map[string]Language{
 // detect is Detect plus a count of source files per language (see
 // sourceLanguages), from the same walk.
 func detect(ctx context.Context, repoRoot string) ([]Project, map[Language]int, error) {
+	return detectExcluding(ctx, repoRoot, nil)
+}
+
+// detectExcluding is detect that skips the directories excluded reports true
+// for (index.exclude): the index has none of their files, so a project or a
+// source file there is nothing a compiler indexer should be planned for.
+func detectExcluding(ctx context.Context, repoRoot string, excluded func(rel string, isDir bool) bool) ([]Project, map[Language]int, error) {
+	return detectFolding(ctx, repoRoot, excluded, 0)
+}
+
+// detectFolding is detectExcluding with an explicit cap on the modules folded
+// under one build root (0 means DefaultMaxFoldModules).
+func detectFolding(ctx context.Context, repoRoot string, excluded func(rel string, isDir bool) bool, maxFold int) ([]Project, map[Language]int, error) {
 	info, err := os.Stat(repoRoot)
 	if err != nil {
 		return nil, nil, errs.Wrap(errs.KindNotFound, "indexer.Detect", err)
@@ -178,6 +201,13 @@ func detect(ctx context.Context, repoRoot string) ([]Project, map[Language]int, 
 	}
 	sources := map[Language]int{}
 	var csSourceDirs []string
+	// pySourceDirs are the directories holding Python source scip-python
+	// reads: modules, stubs, and notebooks (mirrored to .py before it runs).
+	var pySourceDirs []string
+	// cppSourceDirs hold C or C++ source, and makeDirs a Makefile: a C tree
+	// built by plain make has no other marker (see makeBuiltCPP).
+	var cppSourceDirs []string
+	makeDirs := map[string]string{} // directory -> its Makefile's name
 
 	// Keyed by directory, then language, so several markers for one language
 	// collapse into one project carrying all of them as evidence.
@@ -220,23 +250,38 @@ func detect(ctx context.Context, repoRoot string) ([]Project, map[Language]int, 
 			if strings.Count(rel, "/")+1 > maxDetectDepth {
 				return fs.SkipDir
 			}
+			if excluded != nil && excluded(rel, true) {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if excluded != nil && excluded(rel, false) {
 			return nil
 		}
 
 		if d.Type()&fs.ModeSymlink == 0 && tsSourceExt[path.Ext(rel)] {
 			jsSourceDirs = append(jsSourceDirs, path.Dir(rel))
 		}
+		if d.Type()&fs.ModeSymlink == 0 && pySourceExt[strings.ToLower(path.Ext(rel))] {
+			pySourceDirs = append(pySourceDirs, path.Dir(rel))
+		}
 		if l, ok := sourceLanguages[strings.ToLower(path.Ext(rel))]; ok && d.Type()&fs.ModeSymlink == 0 {
 			sources[l]++
-			if l == LangCSharp {
+			switch l {
+			case LangCSharp:
 				csSourceDirs = append(csSourceDirs, path.Dir(rel))
+			case LangCPP:
+				cppSourceDirs = append(cppSourceDirs, path.Dir(rel))
 			}
 		}
 
 		base := path.Base(rel)
+		if makefileNames[base] && d.Type()&fs.ModeSymlink == 0 {
+			makeDirs[path.Dir(rel)] = base
+		}
 		lang, ok := markerLanguages[base]
 		if !ok {
-			if strings.HasSuffix(base, ".csproj") || strings.HasSuffix(base, ".sln") {
+			if strings.HasSuffix(base, ".csproj") || strings.HasSuffix(base, ".sln") || strings.HasSuffix(base, ".slnx") {
 				lang, ok = LangCSharp, true
 			} else if strings.HasSuffix(base, ".gemspec") {
 				lang, ok = LangRuby, true
@@ -263,6 +308,8 @@ func detect(ctx context.Context, repoRoot string) ([]Project, map[Language]int, 
 		return nil, nil, fmt.Errorf("indexer: walk %s: %w", repoRoot, walkErr)
 	}
 
+	makeBuiltCPP(found, makeDirs, cppSourceDirs)
+
 	var projects []Project
 	for dir, byLang := range found {
 		for lang, markers := range byLang {
@@ -281,6 +328,14 @@ func detect(ctx context.Context, repoRoot string) ([]Project, map[Language]int, 
 						continue
 					}
 				}
+			}
+
+			// A Python marker (a docs/requirements.txt, a tooling pyproject.toml)
+			// with no Python source beneath it is not a project: scip-python
+			// indexes nothing there, and planning it reported a run that could
+			// produce no edge as ready.
+			if lang == LangPython && !hasSourceUnder(dir, pySourceDirs) {
+				continue
 			}
 
 			// A Visual Studio solution names projects in any language: a C++
@@ -334,6 +389,7 @@ func detect(ctx context.Context, repoRoot string) ([]Project, map[Language]int, 
 		}
 	}
 	projects = foldNestedCPP(projects)
+	projects = foldBuildRoots(repoRoot, projects, maxFold)
 	sort.Slice(projects, func(i, j int) bool {
 		if projects[i].Dir != projects[j].Dir {
 			return projects[i].Dir < projects[j].Dir
@@ -341,6 +397,71 @@ func detect(ctx context.Context, repoRoot string) ([]Project, map[Language]int, 
 		return projects[i].Language < projects[j].Language
 	})
 	return projects, sources, nil
+}
+
+// makefileNames are the files GNU and BSD make read by default.
+var makefileNames = map[string]bool{"Makefile": true, "makefile": true, "GNUmakefile": true}
+
+// makeBuiltCPP adds a C/C++ project for each Makefile with C or C++ source
+// beneath it that no CMake, Meson or compilation-database project claims.
+// A C tree built by plain make (redis's src/) has no other marker, so it was
+// not planned at all, while a CMake library beside it was. A Makefile with no
+// C source beneath it (a Go or docs task runner) is not a C project, and one
+// whose sources all lie in CMake trees is a wrapper around them. The Makefile
+// is a marker by name only, never opened: what make would run is repository
+// code, and the plan reports the project blocked until a compile_commands.json
+// exists (projectBlock), which only a build the user consents to can produce.
+func makeBuiltCPP(found map[string]map[Language][]string, makeDirs map[string]string, cppSourceDirs []string) {
+	dirs := make([]string, 0, len(makeDirs))
+	for d := range makeDirs {
+		dirs = append(dirs, d)
+	}
+	sort.Strings(dirs)
+	for _, dir := range dirs {
+		if len(found[dir][LangCPP]) > 0 {
+			continue
+		}
+		unclaimed := false
+		for _, s := range cppSourceDirs {
+			if dir != "." && s != dir && !strings.HasPrefix(s, dir+"/") {
+				continue
+			}
+			claimed := false
+			for other, byLang := range found {
+				if other == dir || len(byLang[LangCPP]) == 0 || makefileOnly(byLang[LangCPP]) {
+					continue
+				}
+				if other == "." || s == other || strings.HasPrefix(s, other+"/") {
+					claimed = true
+					break
+				}
+			}
+			if !claimed {
+				unclaimed = true
+				break
+			}
+		}
+		if !unclaimed {
+			continue
+		}
+		byLang := found[dir]
+		if byLang == nil {
+			byLang = map[Language][]string{}
+			found[dir] = byLang
+		}
+		byLang[LangCPP] = append(byLang[LangCPP], makeDirs[dir])
+	}
+}
+
+// makefileOnly reports markers that are Makefiles only, which makeBuiltCPP
+// itself added: they claim no source from another Makefile.
+func makefileOnly(markers []string) bool {
+	for _, m := range markers {
+		if !makefileNames[m] {
+			return false
+		}
+	}
+	return true
 }
 
 // foldNestedCPP drops a C or C++ project that has no compilation database of
@@ -376,7 +497,14 @@ func foldNestedCPP(projects []Project) []Project {
 }
 
 // tsSourceExt are the extensions scip-typescript indexes as program input.
-var tsSourceExt = map[string]bool{".ts": true, ".tsx": true, ".js": true, ".jsx": true, ".vue": true}
+var tsSourceExt = map[string]bool{
+	".ts": true, ".tsx": true, ".js": true, ".jsx": true, ".vue": true,
+	".mjs": true, ".cjs": true, ".mts": true, ".cts": true,
+}
+
+// pySourceExt are the extensions that make a directory hold Python source
+// for scip-python: modules, stubs and notebooks.
+var pySourceExt = map[string]bool{".py": true, ".pyi": true, ".ipynb": true}
 
 // hasSourceUnder reports whether any recorded source directory is dir or lies
 // beneath it. "." is the repository root and contains everything.
@@ -426,7 +554,7 @@ func hasUnclaimedSource(dir string, sourceDirs []string, found map[string]map[La
 // onlySolutions reports whether every marker is a .sln file.
 func onlySolutions(markers []string) bool {
 	for _, m := range markers {
-		if !strings.HasSuffix(m, ".sln") {
+		if !strings.HasSuffix(m, ".sln") && !strings.HasSuffix(m, ".slnx") {
 			return false
 		}
 	}

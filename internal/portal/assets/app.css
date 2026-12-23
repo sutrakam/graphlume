@@ -1,22 +1,28 @@
 /*
   GraphLume portal. Documentation: docs/guides/portal-guide.md.
 
-  TWO THEMES IN GOOGLE'S PALETTE, EACH SOLVED ON ITS OWN.
-    Light: white sheets on #f8f9fa, ink #202124, Google blue #1967d2 for
-           links and actions; green, yellow and red for state.
-    Dark:  #202124 ground with #292a2d sheets, ink #e8eaed, the lighter
-           blue #8ab4f8 so it holds contrast on dark surfaces.
-  No font is downloaded: Google Sans and Roboto are used when installed,
-  the system face otherwise. Contrast is checked by TestThemesMeetContrast.
+  THE SUTRAKAM KIT, EACH THEME SOLVED ON ITS OWN (github.com/sutrakam/.github).
+    The mark: four ink nodes in an X through a teal hub with a halo, no tile.
+    Light: white sheets, ink #12142a, the kit's teal #0e9f8e for the hub and
+           the darker #0a7468 for links and actions (the kit's teal is
+           3.3:1 on white: enough for a mark, too little for text).
+    Dark:  the kit's navy #0c0e1a ground with #141728 sheets, ink #eceef6,
+           teal #2dd4bf for the hub, links and actions.
+  Green, yellow and red stay for state. No font is downloaded: Google Sans
+  and Roboto are used when installed, the system face otherwise. Contrast is
+  checked by TestThemesMeetContrast, the kit by TestTheBrandIsTheSutrakamKit.
 
   Tokens are named for their role. Every rule below the token blocks uses a
   token and never a literal colour.
 */
 :root {
-  --ground: #f8f9fa; --sheet: #ffffff; --well: #f1f3f4;
-  --ink: #202124; --ink-2: #3c4043; --ink-3: #5f6368;
-  --line: #dadce0; --line-strong: #80868b;
-  --accent: #1967d2; --accent-hi: #174ea6; --accent-soft: #e8f0fe; --on-accent: #ffffff;
+  --ground: #f6f7f9; --sheet: #ffffff; --well: #eef0f4;
+  --ink: #12142a; --ink-2: #3a3f55; --ink-3: #5b6177;
+  --line: #dfe2ea; --line-strong: #7d8399;
+  --accent: #0a7468; --accent-hi: #075c53; --accent-soft: #e0f3f0; --on-accent: #ffffff;
+  /* The kit's mark: --brand is the hub, --brand-ink the nodes and wordmark.
+     favicon.svg and Studio's --logo-* tokens use the same values. */
+  --brand: #0e9f8e; --brand-ink: #12142a;
   --caution: #b06000; --caution-soft: #fef7e0; --good: #137333; --good-soft: #e6f4ea; --bad: #c5221f;
   --t-exact: #202124; --t-high: #3c4043; --t-medium: #80868b; --t-low: #bdc1c6;
   --c-exact: #1a73e8; --c-high: #188038; --c-medium: #e37400; --c-low: #d93025; --c-dir: #9334e6; --c-file: #5f6368; --c-sym: #1967d2; --c-table: #a142f4;
@@ -27,10 +33,11 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --ground: #202124; --sheet: #292a2d; --well: #303134;
-    --ink: #e8eaed; --ink-2: #bdc1c6; --ink-3: #9aa0a6;
-    --line: #3c4043; --line-strong: #80868b;
-    --accent: #8ab4f8; --accent-hi: #aecbfa; --accent-soft: #263a5c; --on-accent: #202124;
+    --ground: #0c0e1a; --sheet: #141728; --well: #1c2034;
+    --ink: #eceef6; --ink-2: #b9bed0; --ink-3: #8e94ab;
+    --line: #262b42; --line-strong: #6e7590;
+    --accent: #2dd4bf; --accent-hi: #5eead4; --accent-soft: #123437; --on-accent: #0c0e1a;
+    --brand: #2dd4bf; --brand-ink: #eceef6;
     --caution: #fdd663; --caution-soft: #3c3419; --good: #81c995; --good-soft: #1e3a2b; --bad: #f28b82;
     --t-exact: #e8eaed; --t-high: #bdc1c6; --t-medium: #80868b; --t-low: #5f6368;
     --c-exact: #8ab4f8; --c-high: #81c995; --c-medium: #fdd663; --c-low: #f28b82; --c-dir: #c58af9; --c-file: #9aa0a6; --c-sym: #8ab4f8; --c-table: #d7aefb;
@@ -38,19 +45,25 @@
   }
 }
 :root[data-theme="dark"] {
-  --ground: #202124; --sheet: #292a2d; --well: #303134;
-  --ink: #e8eaed; --ink-2: #bdc1c6; --ink-3: #9aa0a6;
-  --line: #3c4043; --line-strong: #80868b;
-  --accent: #8ab4f8; --accent-hi: #aecbfa; --accent-soft: #263a5c; --on-accent: #202124;
+  --ground: #0c0e1a; --sheet: #141728; --well: #1c2034;
+  --ink: #eceef6; --ink-2: #b9bed0; --ink-3: #8e94ab;
+  --line: #262b42; --line-strong: #6e7590;
+  --accent: #2dd4bf; --accent-hi: #5eead4; --accent-soft: #123437; --on-accent: #0c0e1a;
+  --brand: #2dd4bf; --brand-ink: #eceef6;
   --caution: #fdd663; --caution-soft: #3c3419; --good: #81c995; --good-soft: #1e3a2b; --bad: #f28b82;
   --t-exact: #e8eaed; --t-high: #bdc1c6; --t-medium: #80868b; --t-low: #5f6368;
   --c-exact: #8ab4f8; --c-high: #81c995; --c-medium: #fdd663; --c-low: #f28b82; --c-dir: #c58af9; --c-file: #9aa0a6; --c-sym: #8ab4f8; --c-table: #d7aefb;
   color-scheme: dark;
 }
+/* The console dock is part of the layout, not laid over it. --dock-h is its
+   height, kept current by app.js (ResizeObserver on #cli-dock): the collapsed
+   bar, or the bar and the open drawer. Everything sized to the viewport
+   subtracts it, so nothing on the page sits under the dock. */
+:root { --dock-h: 37px; }
 
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: var(--ground); color: var(--ink); font: 15px/1.55 var(--body); -webkit-font-smoothing: antialiased; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 15px/1.55 var(--body); -webkit-font-smoothing: antialiased; padding-bottom: var(--dock-h); }
 h1, h2, h3 { font-family: var(--display); font-weight: 500; margin: 0; line-height: 1.15; }
 p { margin: 0; }
 a { color: var(--accent); text-underline-offset: 3px; }
@@ -69,23 +82,24 @@ button { font: inherit; color: inherit; }
 .top {
   position: sticky; top: 0; z-index: 30; height: 56px;
   display: flex; align-items: center; justify-content: space-between; gap: 14px;
-  padding: 0 16px; background: var(--sheet); border-bottom: 1px solid var(--line);
+  /* 18px puts the 28px logo's centre at 32px, over the nav icons' centre (8 + 14 + 10) and the 64px rail's. */
+  padding: 0 16px 0 18px; background: var(--sheet); border-bottom: 1px solid var(--line);
 }
 .top-brand { display: flex; align-items: center; gap: 8px; }
 .crumb-sep { color: var(--ink-3); margin: 0 2px; }
 .top-crumb { font-size: 13px; font-weight: 600; color: var(--ink-2); white-space: nowrap; }
 .brand { display: flex; align-items: center; gap: 10px; height: 100%; min-width: 0; text-decoration: none; color: var(--ink); }
 .logo { width: 28px; height: 28px; flex: none; }
-.logo-bg { fill: var(--accent); }
-.logo-line { fill: none; stroke: var(--on-accent); stroke-width: 2; stroke-linecap: round; opacity: .75; }
-.logo-node { fill: var(--on-accent); }
-.logo-core { fill: var(--accent-soft); stroke: var(--on-accent); stroke-width: 1.4; }
-.brand-name { font: 500 20px var(--display); letter-spacing: .2px; white-space: nowrap; }
-.project-chip { font: 600 12.5px var(--mono); color: var(--ink-2); border: 1px solid var(--line-strong); border-radius: 999px; padding: 3px 11px; max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.search { position: relative; max-width: 680px; width: 100%; flex: 1; }
+.logo-edge { fill: none; stroke: var(--brand-ink); stroke-width: 2.7; stroke-linecap: round; }
+.logo-halo { fill: none; stroke: var(--brand); stroke-width: 2.1; stroke-opacity: .32; }
+.logo-node { fill: var(--brand-ink); }
+.logo-hub { fill: var(--brand); }
+.brand-name { font: 600 21px var(--display); letter-spacing: -.2px; color: var(--brand-ink); white-space: nowrap; }
+.project-chip { display: inline-flex; align-items: center; height: 32px; box-sizing: border-box; font: 600 12.5px var(--mono); color: var(--ink-2); border: 1px solid var(--line-strong); border-radius: 999px; padding: 0 12px; max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search { position: relative; max-width: 680px; min-width: 280px; width: 100%; flex: 1; }
 .search-ic { position: absolute; left: 15px; top: 50%; width: 16px; height: 16px; transform: translateY(-50%); fill: none; stroke: var(--ink-3); stroke-width: 2; pointer-events: none; }
 .search input {
-  width: 100%; font: inherit; font-size: 14px; color: var(--ink); height: 38px; padding: 0 56px 0 40px;
+  width: 100%; font: inherit; font-size: 14px; color: var(--ink); height: 32px; padding: 0 56px 0 40px;
   background: var(--well); border: 1px solid var(--well); border-radius: 999px;
 }
 .search input:hover { border-color: var(--line-strong); }
@@ -102,9 +116,15 @@ button { font: inherit; color: inherit; }
 .jump-item .w { font: 12px var(--mono); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 34ch; }
 .jump-note { padding: 8px 10px; font-size: 12.5px; color: var(--ink-2); }
 .top-right { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-.top-action-btn { background: var(--well); border: 1px solid var(--line); color: var(--ink); font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 6px; cursor: pointer; }
+.top-right > * { height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+/* Every header button is one shape: a 32px pill with an SVG icon and its name. */
+.top-action-btn, .dock-toggle-btn, .quiet-btn { border-radius: 999px; font: 500 13px var(--body); }
+.b-ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.b-ic .b-fill { fill: currentColor; stroke: none; }
+.chip-t { min-width: 0; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.top-action-btn { background: var(--well); border: 1px solid var(--line); color: var(--ink); padding: 0 12px; cursor: pointer; }
 .top-action-btn:hover { background: var(--sheet); border-color: var(--line-strong); }
-.dock-toggle-btn { background: var(--well); border: 1px solid var(--line); color: var(--ink); font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 6px; cursor: pointer; font-family: var(--mono); }
+.dock-toggle-btn { background: var(--well); border: 1px solid var(--line); color: var(--ink); padding: 0 12px; cursor: pointer; }
 .dock-toggle-btn:hover { background: var(--sheet); border-color: var(--line-strong); }
 .index-chip { display: inline-flex; align-items: center; gap: 7px; font: 600 12px var(--mono); color: var(--good); border: 1px solid var(--line-strong); border-radius: 999px; padding: 4px 11px; text-decoration: none; }
 .index-chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
@@ -113,16 +133,32 @@ button { font: inherit; color: inherit; }
 .index-chip:hover { border-color: var(--accent); }
 .quiet-btn { background: none; border: 1px solid var(--line-strong); border-radius: 999px; height: 32px; padding: 0 14px; font-weight: 500; cursor: pointer; font-size: 13px; color: var(--ink); }
 .quiet-btn:hover { border-color: var(--accent); color: var(--accent); }
+/* One note at the top for an index this build cannot read (upgradeBanner). */
+.banner { margin: 0; padding: 12px 24px; background: var(--caution-soft); border-bottom: 1px solid var(--caution); color: var(--ink); }
+.banner[hidden] { display: none; }
+.banner p { max-width: 90ch; }
+.banner .cmd { max-width: 60ch; }
+/* At a 13-inch width the search is what the bar is for. Below 1440 the
+   buttons lose their words on screen and keep them for a screen reader (the
+   text is still the accessible name; only its size is zero), and the index
+   chip keeps its coloured dot. The chip's title still gives the revision. */
+@media (max-width: 1439px) {
+  #reindex-btn, #doctor-btn, #theme, #dock-btn { width: 32px; padding: 0; }
+  .top-right .b-t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .index-chip { font-size: 0; gap: 0; width: 32px; padding: 0; justify-content: center; }
+  .top-crumb { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; }
+}
 
 /* ---------------------------------------------------------------- shell */
-.shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: calc(100vh - 56px); }
-.side { position: sticky; top: 56px; height: calc(100vh - 56px); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 12px 8px; background: var(--sheet); border-right: 1px solid var(--line); }
+.shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: calc(100vh - 56px - var(--dock-h)); }
+.side { position: sticky; top: 56px; height: calc(100vh - 56px - var(--dock-h)); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 12px 8px; background: var(--sheet); border-right: 1px solid var(--line); }
 .side-group { margin-bottom: 12px; }
 .side-heading { display: block; font: 700 10.5px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--ink-3); padding: 4px 14px 4px; }
 .side a { display: grid; grid-template-columns: 22px minmax(0, 1fr); column-gap: 12px; align-items: center; padding: 8px 14px; border-radius: 999px; text-decoration: none; }
 .side .ic { width: 20px; height: 20px; grid-row: 1 / span 2; fill: none; stroke: var(--ink-2); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .side a .n { font: 500 15px var(--display); color: var(--ink); line-height: 1.25; }
-.side a .d { font-size: 12px; color: var(--ink-3); line-height: 1.35; }
+.side a .d { font-size: 12px; color: var(--ink-3); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.side a .s { display: none; }
 .side a:hover { background: var(--well); }
 .side a[aria-current="page"] { background: var(--accent-soft); }
 .side a[aria-current="page"] .n { color: var(--accent); }
@@ -131,13 +167,21 @@ button { font: inherit; color: inherit; }
 /* On the map the rail gives the canvas its width and keeps only the icons. */
 body.is-map .shell { grid-template-columns: 64px minmax(0, 1fr); }
 body.is-map .side { padding: 10px 6px; align-items: stretch; }
-body.is-map .side a { grid-template-columns: 1fr; justify-items: center; padding: 9px 0 7px; row-gap: 3px; }
+body.is-map .side a { grid-template-columns: 1fr; justify-items: center; padding: 7px 0 6px; row-gap: 3px; border-radius: 10px; }
 body.is-map .side .ic { grid-row: auto; }
-body.is-map .side a .n { font: 600 10.5px var(--body); }
-body.is-map .side a .d, body.is-map .side-foot { display: none; }
-main { padding: 24px 32px 64px; min-width: 0; max-width: 1360px; }
+/* The rail shows a one-word label; the full name stays the link's name for a screen reader and is its tooltip. */
+body.is-map .side a .n { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+body.is-map .side a .s { display: block; max-width: 100%; font: 600 10.5px/1.3 var(--body); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.is-map .side a[aria-current="page"] .s { color: var(--accent); }
+body.is-map .side-group { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+body.is-map .side-group:last-of-type { border-bottom: 0; }
+/* The 64px icon rail has no room for a heading; each link's own short name .n stays. */
+body.is-map .side a .d, body.is-map .side-foot, body.is-map .side-heading { display: none; }
+main { padding: 24px 32px 64px; min-width: 0; max-width: min(100%, 1800px); }
+/* A page that is mostly prose keeps a reading width; data pages take the room. */
+body.is-prose main { max-width: 1360px; }
 main:focus { outline: none; }
-body.is-map main { padding: 0; max-width: none; height: calc(100vh - 56px); overflow: hidden; }
+body.is-map main { padding: 0; max-width: none; height: calc(100vh - 56px - var(--dock-h)); overflow: hidden; }
 
 /* ---------------------------------------------------------------- page */
 .page-title { font-weight: 400; font-size: clamp(24px, 2.1vw, 30px); max-width: 48ch; text-wrap: balance; }
@@ -160,11 +204,65 @@ body.is-map main { padding: 0; max-width: none; height: calc(100vh - 56px); over
 .row-link:hover .t { text-decoration: underline; text-underline-offset: 3px; }
 .row-link .s { display: block; font-size: 13.5px; color: var(--ink-2); }
 .plain-row { padding: 10px 0; }
+.inv-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 18px; max-width: 720px; }
+.inv-filter .mp-input { margin-top: 0; flex: 1; min-width: 240px; }
+.inv-method { font: inherit; height: 34px; padding: 0 8px; border: 1.5px solid var(--line-strong); border-radius: 7px; background: var(--ground); color: var(--ink); }
+.page-count { margin-top: 14px; }
+.page-more { margin-top: 14px; }
+.page-more[hidden] { display: none; }
 
 .btn { display: inline-block; padding: 9px 20px; border-radius: 999px; font-weight: 500; border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); cursor: pointer; text-decoration: none; }
 .btn:hover { background: var(--accent-hi); border-color: var(--accent-hi); color: var(--on-accent); }
 .btn.quiet { background: none; color: var(--accent); border-color: var(--line-strong); }
 .btn.quiet:hover { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.brief-h { margin-top: 20px; font-size: 15px; }
+.handoff-form { display: grid; grid-template-columns: 170px minmax(0, 1fr) minmax(0, 1fr) auto; gap: 12px; align-items: end; margin-top: 16px; }
+.handoff-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--ink-2); }
+.handoff-form .mp-input { margin-top: 0; }
+.sev { font: 600 12px var(--mono); white-space: nowrap; }
+.sev-bad { color: var(--bad); }
+.sev-caution { color: var(--caution); }
+.sev-good { color: var(--good); }
+.inline-label { display: inline-flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 13.5px; color: var(--ink-2); }
+.suggested { margin: 14px 0 0; padding-left: 22px; }
+.suggested > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.suggested > li + li { margin-top: 10px; }
+.suggested .qk { font-size: 12px; color: var(--ink-2); text-transform: uppercase; letter-spacing: .04em; }
+.suggested .qq { flex-basis: 100%; font-weight: 600; }
+.suggested .qe { flex: 1 1 auto; min-width: 0; color: var(--ink-2); overflow-wrap: anywhere; }
+.tour { margin: 14px 0 0; padding-left: 22px; }
+.tour > li + li { margin-top: 14px; }
+.tour-entry { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.tour-steps { list-style: none; margin: 6px 0 0; padding: 0; }
+.tour-steps li { padding: 2px 0; }
+.tour-steps .depth-2 { padding-left: 18px; }
+.tour-steps .depth-3 { padding-left: 36px; }
+.why-link { margin-left: 8px; font-size: 12px; white-space: nowrap; }
+/* In a fixed-width name cell the name gives way, so the why? link stays in the cell. */
+.name-why { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.name-why > .name { min-width: 0; flex: 0 1 auto; }
+.name-why > .why-link { flex: none; margin-left: 0; }
+.proof-chip[hidden] { display: none; }
+.proof-chip.running { color: var(--accent); }
+.proof-box progress { display: block; width: 100%; max-width: 420px; height: 8px; margin: 6px 0; accent-color: var(--accent); }
+.proof-steps { margin: 8px 0; }
+.proof-box .top-action-btn { margin-top: 8px; }
+@media (max-width: 1439px) { .proof-chip { display: none; } }
+/* From 1440 to 1599 the header has no room for the pill's words (the right
+   cluster would push the page sideways): it shows its dot, as the index chip
+   does below 1440, and its title says the rest. */
+@media (min-width: 1440px) and (max-width: 1599px) {
+  /* The buttons' words would leave the search placeholder cut off, as below
+     1440: they keep them for a screen reader and the title, as there. */
+  #reindex-btn, #doctor-btn, #theme, #dock-btn { width: 32px; padding: 0; }
+  .top-right .b-t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .proof-chip { font-size: 0; gap: 0; width: 32px; padding: 0; justify-content: center; }
+  /* The index chip's words ("rev 12 · 57a9560 · HEAD moved") would take the search's room. */
+  .index-chip { font-size: 0; gap: 0; width: 32px; padding: 0; justify-content: center; }
+  .top-crumb { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; }
+}
+.card-val.val-bad { color: var(--bad); }
+.card-val.val-accent { color: var(--accent); }
 
 /* ---------------------------------------------------------------- confidence */
 .fill-exact  { background: var(--t-exact); }
@@ -209,6 +307,19 @@ td .name, td .where { overflow-wrap: normal; }
    replaced; the underline, not the colour, says it can be followed. */
 a.where { text-decoration-color: var(--line-strong); }
 a.where:hover { color: var(--accent); text-decoration-color: currentColor; }
+/* The place in a table (whereCell in app.js): file:line on its own line and
+   never cut; the folder below it, cut from the left (direction: rtl) so its
+   end stays visible. Two short lines fit the 52px row of a locked table. */
+.table-wrap td a.where-cell { display: grid; max-width: 100%; line-height: 1.3; text-decoration: none; }
+.table-wrap td a.where-cell > span { display: block; max-width: 100%; }
+.where-cell .where-file { color: var(--ink-2); overflow: visible; text-overflow: clip; }
+.where-cell .where-dir { font-size: 11.5px; color: var(--ink-3); direction: rtl; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.where-cell:hover .where-file { color: var(--accent); text-decoration: underline; }
+/* A name in a table breaks only at its separators (breakableName), so a long
+   one takes two lines. The row keeps 52px either way: two lines of a name, or
+   the two of a place, fit inside it with this padding. */
+.table-wrap tbody td { padding-top: 5px; padding-bottom: 5px; }
+.row-52 td .why.clamp { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.3; }
 .why { font-size: 13px; color: var(--ink-2); max-width: 56ch; }
 /* The explanation column is prose that can quote a whole path, one long word
    that would set the column's width and push it past the frame. Prose may
@@ -228,6 +339,8 @@ a.tag:hover { background: var(--accent-soft); border-color: var(--accent); }
 .verdict b { color: var(--accent); font-weight: 700; }
 .verdict-note { margin-top: 8px; max-width: 72ch; font-size: 14px; color: var(--ink-2); }
 .verdict-note:empty { display: none; }
+/* A caveat redrawn for a tab change keeps its place until it is filled again. */
+.verdict-note.is-held:empty { display: block; }
 .verdict-note p { margin: 0; }
 .verdict-note details { margin-top: 4px; }
 .verdict-note summary { cursor: pointer; color: var(--accent); width: max-content; }
@@ -248,6 +361,8 @@ a.tag:hover { background: var(--accent-soft); border-color: var(--accent); }
 
 .note { border-left: 3px solid var(--line-strong); padding: 2px 0 2px 14px; font-size: 13.5px; color: var(--ink-2); overflow-wrap: anywhere; }
 .note + .note { margin-top: 14px; }
+/* In a grid the row gap spaces them; the stacking margin would stagger every card after the first. */
+.cols > .note + .note { margin-top: 0; }
 .note h3 { font-size: 15px; color: var(--ink); margin-bottom: 4px; }
 .note.caution { border-left-color: var(--caution); }
 .note p + p { margin-top: 8px; }
@@ -274,16 +389,18 @@ a.tag:hover { background: var(--accent-soft); border-color: var(--accent); }
 
 .state { margin-top: 26px; padding: 18px 0; border-top: 1px solid var(--line); color: var(--ink-2); max-width: 70ch; }
 .state h2 { font-size: 20px; color: var(--ink); margin-bottom: 6px; }
+.state-links { list-style: none; padding: 0; margin: 10px 0 0; display: flex; flex-wrap: wrap; gap: 8px 18px; }
 .state.bad h2 { color: var(--bad); }
 .busy::after { content: ""; display: inline-block; width: 9px; height: 9px; margin-left: 9px; border-radius: 50%; border: 2px solid var(--line-strong); border-top-color: var(--accent); animation: spin .8s linear infinite; vertical-align: middle; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .busy::after { animation: none; } }
 
 .bar { display: inline-block; height: 8px; border-radius: 2px; background: var(--accent); vertical-align: middle; margin-right: 8px; }
-.toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--sheet); padding: 8px 16px; border-radius: 6px; font-size: 14px; opacity: 0; pointer-events: none; }
+.toast { position: fixed; bottom: calc(var(--dock-h) + 16px); left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--sheet); padding: 8px 16px; border-radius: 6px; font-size: 14px; opacity: 0; pointer-events: none; z-index: 101; }
 .toast.on { opacity: 1; }
 
-.qgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; margin-top: 14px; }
+/* At most three columns, so six cards are 3+3 or 2+2+2 and never leave an orphan. */
+.qgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(280px, calc((100% - 24px) / 3)), 1fr)); gap: 12px; margin-top: 14px; }
 .qcard { display: grid; grid-template-rows: auto 1fr auto; gap: 6px; padding: 16px 18px; background: var(--sheet); border: 1px solid var(--line); border-radius: 12px; text-decoration: none; color: var(--ink); }
 .qcard:hover { border-color: var(--accent); background: var(--accent-soft); }
 .qcard .qq { font: 500 16px/1.3 var(--display); color: var(--ink); }
@@ -328,7 +445,7 @@ a.tag:hover { background: var(--accent-soft); border-color: var(--accent); }
 .mp-arrow { color: var(--ink-3); margin: 0 6px; }
 .mp-q { font: 500 15px var(--display); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mp-calls { grid-column: 3; grid-row: 1; font-size: 12.5px; white-space: nowrap; }
-.mp-note { grid-column: 1 / -1; grid-row: 2; margin-top: 2px; font-size: 12.5px; color: var(--ink-2); }
+.mp-note { grid-column: 1 / -1; grid-row: 2; margin-top: 2px; min-height: 38px; min-height: 2lh; font-size: 12.5px; color: var(--ink-2); }
 .mp-note .linklike { margin-left: 8px; font-size: 12.5px; }
 .mp-body { display: grid; min-height: 0; }
 .mp-stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
@@ -349,6 +466,7 @@ a.tag:hover { background: var(--accent-soft); border-color: var(--accent); }
 .mp-box.mp-dotted { border-style: dotted; border-color: var(--c-medium); }
 .mp-box.mp-fill-exact { background: var(--c-exact); border-color: var(--c-exact); }
 .mp-box.mp-fill-low { background: var(--c-low); border-color: var(--c-low); }
+.mp-box.mp-arch { border: 2.5px solid var(--bad); }
 .mp-ramp { display: inline-block; width: 26px; height: 12px; border-radius: 3px; background: linear-gradient(90deg, var(--good), var(--caution), var(--bad)); }
 .mp-hatch { display: inline-block; width: 18px; height: 12px; border-radius: 3px; background: repeating-linear-gradient(45deg, var(--ink-3) 0 2px, var(--well) 2px 5px); }
 .mp-zoom { position: absolute; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 4px; }
@@ -444,7 +562,9 @@ a.tag:hover { background: var(--accent-soft); border-color: var(--accent); }
 .mp-tree-n { font: 11px var(--mono); color: var(--ink-3); }
 .mp-tree-err { padding: 6px 16px; color: var(--bad); font-size: 12px; }
 .mp-statusbar { position: absolute; left: 0; right: 0; bottom: 0; height: 28px; display: flex; align-items: center; gap: 18px; padding: 0 16px; background: var(--sheet); border-top: 1px solid var(--line); font: 11.5px var(--mono); color: var(--ink-3); white-space: nowrap; overflow: hidden; }
-.mp-statusbar .mp-keys { margin-left: auto; }
+.mp-statusbar .mp-keys { margin-left: auto; flex-shrink: 0; }
+/* When the stage is narrow the figures give way (with an ellipsis), never the shortcut hint half-cut. */
+.mp-statusbar > span:not(.mp-keys) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .mp-stage .mp-zoom { bottom: 40px; }
 .mp-stage .mp-mini { bottom: 40px; }
 @media (max-width: 1440px) { .mp-body { grid-template-columns: 220px minmax(0, 1fr) 350px; } .mp-body.no-tree { grid-template-columns: 0 minmax(0, 1fr) 350px; } .mp-lab { display: none; } }
@@ -604,6 +724,11 @@ table.locked-table thead th, .table-wrap thead th { height: 40px; min-height: 40
 .term-cmd { color: var(--accent); font-weight: 600; }
 .term-good { color: var(--good); }
 .term-err { color: var(--bad); }
+.term-none { color: var(--ink-2); }
+.term-link { color: var(--accent); }
+.term-meta { margin: 0 0 6px; }
+.term-meta summary { cursor: pointer; color: var(--ink-3); }
+.dock-controls { display: flex; gap: 6px; }
 .term-pre { white-space: pre-wrap; font-family: var(--mono); margin: 6px 0; max-height: 380px; overflow-y: auto; }
 .where-full { color: var(--accent); font-family: var(--mono); font-size: 11px; margin-top: 4px; word-break: break-all; }
 .mp-quick-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
@@ -626,5 +751,113 @@ table.locked-table thead th, .table-wrap thead th { height: 40px; min-height: 40
 }
 
 /* One producer or consumer: the function, then its file and line. */
-.site + .site { margin-top: 10px; }
+.site + .site { margin-top: 6px; }
 .site .where { overflow-wrap: anywhere; }
+
+/* Vector views: drawn at their natural size and scrolled, never squeezed. */
+.svg-canvas-wrap:has(.vec-svg), .svg-canvas-wrap:has(.vec-empty) { overflow: auto; align-items: flex-start; justify-content: flex-start; padding: 12px; }
+.svg-canvas-wrap .vec-svg { max-width: none; max-height: none; flex: none; }
+.svg-edge.edge-http { stroke: var(--c-dir); stroke-width: 2px; }
+.svg-node.unbound rect { stroke: var(--caution); stroke-dasharray: 4 3; }
+.svg-node.data rect, .svg-node.data circle { stroke: var(--good); }
+.svg-node:focus-visible rect, .svg-node:focus-visible circle { stroke: var(--accent); stroke-width: 3px; }
+.svg-node text { pointer-events: none; }
+.svg-msg { cursor: pointer; }
+.svg-msg:hover text { fill: var(--accent); }
+.vec-empty { max-width: 560px; margin: 48px auto; padding: 18px 20px; border: 1px dashed var(--line-strong); border-radius: 10px; background: var(--sheet); color: var(--ink-2); font-size: 13px; }
+.vec-empty p { margin: 0 0 6px; }
+.vec-empty .vec-empty-t { color: var(--ink); font-weight: 600; }
+.muted { color: var(--ink-3); }
+.mp-nomark { display: inline-block; width: 10px; }
+
+/* ---------------------------------------------------------------- hub */
+.hub-select { height: 32px; box-sizing: border-box; font: 600 12.5px var(--mono); color: var(--ink-2); background: var(--sheet); border: 1px solid var(--line-strong); border-radius: 999px; padding: 0 10px; max-width: 30ch; cursor: pointer; }
+.hub-select:hover { border-color: var(--accent); }
+.hub-select[hidden], .project-chip[hidden] { display: none; }
+.indexes-table { width: 100%; border-collapse: collapse; }
+.indexes-table th, .indexes-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.indexes-table td:last-child { text-align: right; white-space: nowrap; }
+.indexes-table .fix { font-size: 12px; color: var(--ink-2); }
+.hub-status { font: 600 12px var(--mono); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-strong); white-space: nowrap; }
+.hub-status.s-indexed { border-color: var(--accent); color: var(--accent); }
+.indexes-table th.pick, .indexes-table td.pick { width: 28px; padding-right: 0; }
+.indexes-table th.c-id { width: 11%; }
+.indexes-table th.c-status { width: 96px; }
+.indexes-table th.c-when { width: 15%; }
+.indexes-table th.c-lang { width: 10%; }
+.indexes-table th.c-holds { width: 14%; }
+.indexes-table th.c-act { width: 196px; }
+.row-actions { display: inline-flex; gap: 8px; align-items: center; justify-content: flex-end; }
+
+/* Cleanup of a registered project. */
+.clean-box { margin: 0 0 8px; }
+.clean-hint { margin: 0 0 12px; }
+.clean-panel { border-left: 3px solid var(--line-strong); padding-left: 16px; }
+.clean-panel h2 { margin-bottom: 2px; }
+.clean-presets { border: 0; padding: 0; margin: 12px 0 8px; }
+.clean-presets legend { font: 600 13px var(--body); color: var(--ink-2); padding: 0; margin-bottom: 6px; }
+.clean-choice { display: flex; align-items: center; gap: 8px; padding: 3px 0; cursor: pointer; }
+.clean-parts { list-style: none; margin: 4px 0 12px; padding: 0; display: grid; gap: 4px; }
+.clean-parts label { display: flex; align-items: baseline; gap: 8px; }
+.clean-parts input:disabled + code { color: var(--ink-3); }
+.clean-actions { display: flex; gap: 10px; align-items: center; margin: 12px 0 4px; flex-wrap: wrap; }
+.clean-error { color: var(--bad); margin: 8px 0; }
+.clean-plan { display: grid; gap: 12px; margin: 12px 0; }
+.clean-plan-project h3 { margin: 0; font-size: 14px; }
+.clean-plan-project ul, .clean-result { margin: 4px 0 0; padding-left: 18px; }
+.clean-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 4px; }
+.clean-confirm input[type="text"] { height: 32px; box-sizing: border-box; padding: 0 10px; background: var(--sheet); color: var(--ink); border: 1px solid var(--line-strong); border-radius: 8px; font: 13px var(--mono); min-width: 22ch; }
+.clean-go[disabled] { opacity: 0.5; cursor: not-allowed; }
+.detached-card { border-left: 3px solid var(--accent); padding-left: 16px; }
+.detached-card .top-action-btn { margin: 4px 0 8px; }
+
+/* Event topics: a busy topic lists its first sites and folds the rest. */
+.more-sites > summary { cursor: pointer; color: var(--ink-3); font-size: 12px; padding: 2px 0; }
+.more-sites[open] > summary { margin-bottom: 4px; }
+
+/* Source view: numbered lines, as the index stored them. */
+.src { background: var(--sheet); border: 1px solid var(--line); border-radius: 8px; overflow: auto; max-height: 70vh; font: 12.5px/1.55 var(--mono); }
+.src-line { display: flex; align-items: baseline; }
+.src-line.on { background: var(--accent-soft); }
+.src-n { flex: none; min-width: 5ch; padding: 0 10px; text-align: right; color: var(--ink-3); text-decoration: none; user-select: none; }
+.src-n:hover, .src-n:focus-visible { color: var(--accent-hi); text-decoration: underline; }
+.src-t { flex: 1; white-space: pre; font: inherit; color: var(--ink); padding-right: 12px; }
+.src-foot { margin: 10px 0; }
+.src-open { margin-left: 8px; }
+
+.mp-announce { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.mp-canvas:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: -2px; }
+
+/* The map as a table (the "View as table" toggle). */
+.mp-table { position: absolute; inset: 0; overflow: auto; padding: 12px 16px; background: var(--ground); }
+.mp-table[hidden] { display: none; }
+.mp-tbl { border-collapse: collapse; width: 100%; margin-bottom: 20px; font-size: 12.5px; }
+.mp-tbl caption { text-align: left; font-weight: 650; padding: 4px 0 6px; }
+.mp-tbl th, .mp-tbl td { text-align: left; padding: 4px 10px; border-bottom: 1px solid var(--line); }
+
+/* Forced colours: system colours only, and a visible outline on the map. */
+@media (forced-colors: active) {
+  .mp-canvas { forced-color-adjust: none; border: 1px solid CanvasText; }
+  .mp-canvas:focus-visible { outline: 2px solid Highlight; }
+  .mp-legend, .mp-tbl th, .mp-tbl td { border-color: CanvasText; }
+  .mp-bar button[aria-pressed="true"] { outline: 2px solid Highlight; }
+}
+/* More contrast: stronger lines and ink on the map chrome and the table. */
+@media (prefers-contrast: more) {
+  .mp-legend, .mp-tbl th, .mp-tbl td { border-color: var(--ink); }
+  .mp-legend, .mp-status, .mp-tbl { color: var(--ink); }
+  .mp-canvas:focus-visible { outline-width: 3px; }
+}
+.mp-canvas[hidden], .svg-canvas-wrap[hidden] { display: none !important; } /* beats the inline display the view switch sets */
+
+.mp-guide { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 3; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 140px); padding: 6px 10px; background: var(--sheet); border: 1px solid var(--accent); border-radius: 10px; color: var(--ink); font-size: 13px; box-shadow: 0 2px 10px rgba(0, 0, 0, .12); }
+.mp-guide[hidden] { display: none; }
+.mp-guide-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+
+.diff-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.diff-changed { margin-top: 20px; }
+.hunk-file { margin: 10px 0; }
+.hunk-file summary { cursor: pointer; }
+.hunk-syms { margin: 6px 0; padding-left: 20px; }
+.impact-worktree { display: block; margin: 8px 0; }
+@media (max-width: 900px) { .diff-split { grid-template-columns: minmax(0, 1fr); } }

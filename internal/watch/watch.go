@@ -117,6 +117,16 @@ type Options struct {
 	// not sweep.
 	PollInterval time.Duration
 
+	// Notice, when non-nil, is called once from New with a line to show the
+	// person running the watcher, when the start-up probe finds the file
+	// system reports no events and polling takes over.
+	Notice func(msg string)
+
+	// ProbeWait is how long the start-up probe waits for its own file's event.
+	// Defaults to DefaultProbeWait. The probe runs only with the default
+	// backend on platforms where that is fsnotify.
+	ProbeWait time.Duration
+
 	// backend is injected by tests. Nil means a real fsnotify watcher.
 	backend backend
 
@@ -145,12 +155,13 @@ type Options struct {
 // All mutable state below is confined to the event loop after New returns, so
 // there are no locks on the event path.
 type Watcher struct {
-	root    string
-	clock   Clock
-	dirs    *dirSet
-	co      *coalescer
-	backend backend
-	ctxDone <-chan struct{}
+	root     string
+	rootInfo os.FileInfo // identity of the root at start, to notice a replaced directory
+	clock    Clock
+	dirs     *dirSet
+	co       *coalescer
+	backend  backend
+	ctxDone  <-chan struct{}
 
 	// events is the drain's output: a buffered queue between the backend and
 	// the event loop. The loop MUST NOT read the backend directly — see
@@ -228,19 +239,33 @@ func New(root string, opts Options) (*Watcher, error) {
 		if b, err = newDefaultBackend(opts.PollInterval); err != nil {
 			return nil, err
 		}
+		if _, ok := b.(fsnotifyBackend); ok {
+			wait := opts.ProbeWait
+			if wait <= 0 {
+				wait = DefaultProbeWait
+			}
+			if !probeEvents(b, resolved, wait) {
+				_ = b.Close()
+				b = newPollBackend(opts.PollInterval)
+				if opts.Notice != nil {
+					opts.Notice(pollNotice)
+				}
+			}
+		}
 	}
 
 	w := &Watcher{
-		root:    resolved,
-		clock:   clock,
-		dirs:    newDirSet(b, resolved, opts.Ignore, maxDirs),
-		backend: b,
-		events:  make(chan fsnotify.Event, eventQueueSize),
-		rewatch: make(map[string]string),
-		changes: make(chan []Change),
-		errs:    make(chan error, errorBuffer),
-		done:    make(chan struct{}),
-		synced:  opts.synced,
+		root:     resolved,
+		rootInfo: info,
+		clock:    clock,
+		dirs:     newDirSet(b, resolved, opts.Ignore, maxDirs),
+		backend:  b,
+		events:   make(chan fsnotify.Event, eventQueueSize),
+		rewatch:  make(map[string]string),
+		changes:  make(chan []Change),
+		errs:     make(chan error, errorBuffer),
+		done:     make(chan struct{}),
+		synced:   opts.synced,
 	}
 	w.co = newCoalescer(debounce, w.exists)
 	if opts.Context != nil {
@@ -379,6 +404,7 @@ func (w *Watcher) run() {
 	reportDrops := func() {
 		if n := w.dropped.Load(); n > reported {
 			reported = n
+			w.resync()
 			w.emitErr(overflowError(n))
 		}
 	}
@@ -403,6 +429,11 @@ func (w *Watcher) run() {
 			// stream of ignored events (a build tool churning inside an
 			// excluded directory) from repeatedly cancelling and recreating
 			// the debounce timer for unrelated work.
+			if (ev.Op.Has(fsnotify.Remove) || ev.Op.Has(fsnotify.Rename)) && w.rootLost() {
+				w.emitErr(w.rootLostError())
+				w.signalSynced()
+				return
+			}
 			if w.handle(ev) {
 				rearm()
 			}
@@ -413,12 +444,20 @@ func (w *Watcher) run() {
 				backendErrs = nil // keep selecting on events
 				continue
 			}
+			if errors.Is(err, fsnotify.ErrEventOverflow) {
+				w.resync()
+			}
 			w.emitErr(fmt.Errorf("watch: backend: %w", err))
+			rearm()
 
 		case <-tick:
 			// Reported here rather than on the event path: the drain only
 			// overflows while the loop is behind, and a flush is the first
 			// moment it is caught up enough for the consumer to act on it.
+			if w.rootLost() {
+				w.emitErr(w.rootLostError())
+				return
+			}
 			reportDrops()
 			w.repairWatches()
 			if batch := w.co.due(w.clock.Now()); len(batch) > 0 {
@@ -429,6 +468,7 @@ func (w *Watcher) run() {
 				case <-w.ctxDone:
 					return
 				}
+				reportDrops()
 			}
 			rearm()
 		}
@@ -499,6 +539,38 @@ func (w *Watcher) handle(ev fsnotify.Event) bool {
 	// to move.
 	_, recorded := w.co.pending[rel]
 	return recorded
+}
+
+// rootLost reports whether the watched root has disappeared or is no longer the
+// directory the watcher started on (deleted and recreated, or swapped).
+func (w *Watcher) rootLost() bool {
+	info, err := os.Stat(w.root)
+	return err != nil || !os.SameFile(info, w.rootInfo)
+}
+
+func (w *Watcher) rootLostError() error {
+	return fmt.Errorf("repository moved or deleted: %s", w.root)
+}
+
+// resync recovers from lost events. After an overflow nothing says which
+// directories appeared or which files changed, so it re-walks the whole tree,
+// re-registers every directory (adding the ones never seen) and marks every
+// file and directory found as a create, which the coalescer turns into
+// whatever the filesystem says now. Paths already pending are left alone so
+// their deadlines do not move.
+func (w *Watcher) resync() {
+	found, err := w.dirs.rewatchTree(w.root, "")
+	if err != nil {
+		w.emitErr(err)
+	}
+	now := w.clock.Now()
+	for _, e := range found {
+		if _, pending := w.co.pending[e.rel]; pending {
+			continue
+		}
+		w.co.add(e.rel, opCreate, e.isDir, now)
+	}
+	delete(w.rewatch, w.root)
 }
 
 // repairWatches re-asserts the watch on every directory registered since the

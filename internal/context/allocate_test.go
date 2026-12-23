@@ -245,6 +245,14 @@ func TestRelevanceBuysBytesEndToEnd(t *testing.T) {
 	reg, g, runID := paymentFixture(t)
 	ctx := context.Background()
 
+	// An over-grant body is condensed before it is clipped, and a condensed
+	// excerpt spends less than its grant by design, so its length says
+	// nothing about what relevance bought. The claim here is the allocator's,
+	// measured on plain clipping.
+	prev := condenseBody
+	condenseBody = func(text string, _ int, _ string, _ int) string { return text }
+	defer func() { condenseBody = prev }()
+
 	// Recency is switched off in both packs. It is read from each file's
 	// modification time, which in a fresh checkout is whatever order the files
 	// were written in: with it on, which items the envelope clipped differed

@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 // newRepo makes a directory that looks enough like a Git repository for the
@@ -263,7 +266,7 @@ func TestInstallCommitHookInstallsPostMergeAndCheckout(t *testing.T) {
 	if _, err := InstallCommitHook(root, "graphlume"); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	for _, name := range []string{"post-commit", "post-merge", "post-checkout"} {
+	for _, name := range []string{"post-commit", "post-merge", "post-checkout", "post-rewrite"} {
 		path := filepath.Join(root, ".git", "hooks", name)
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -276,7 +279,7 @@ func TestInstallCommitHookInstallsPostMergeAndCheckout(t *testing.T) {
 	if _, err := UninstallCommitHook(root); err != nil {
 		t.Fatalf("uninstall: %v", err)
 	}
-	for _, name := range []string{"post-commit", "post-merge", "post-checkout"} {
+	for _, name := range []string{"post-commit", "post-merge", "post-checkout", "post-rewrite"} {
 		path := filepath.Join(root, ".git", "hooks", name)
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Errorf("hook %s should be deleted after uninstall", name)
@@ -418,6 +421,7 @@ func TestAllHooksStatus(t *testing.T) {
 // The managed block is POSIX sh. A shebang is judged by its interpreter's
 // name: fish, pwsh, csh and tcsh contain "sh" and run none of it.
 func TestShebangsAreJudgedByTheInterpreter(t *testing.T) {
+	parallelTest(t)
 	cases := map[string]bool{
 		"":                          true, // git runs it through sh
 		"#!/bin/sh":                 true,
@@ -443,6 +447,7 @@ func TestShebangsAreJudgedByTheInterpreter(t *testing.T) {
 // absolute path, so a git client with a minimal PATH still finds it; a hook
 // directory in the work tree is committed and shared, and gets the bare name.
 func TestHookBinaryIsAbsoluteUnlessTheHooksAreCommitted(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	if out, err := exec.Command("git", "-C", root, "init", "-q").CombinedOutput(); err != nil {
 		t.Skipf("git init: %v %s", err, out)
@@ -455,5 +460,147 @@ func TestHookBinaryIsAbsoluteUnlessTheHooksAreCommitted(t *testing.T) {
 	}
 	if b := resolveOwnBinary(root); b != "graphlume" {
 		t.Errorf(".husky: binary %q, want the bare name", b)
+	}
+}
+
+func TestResolveOwnBinaryPrefersShim(t *testing.T) {
+	t.Parallel()
+	root := newRepo(t)
+	tmp := t.TempDir()
+	cellar := filepath.Join(tmp, "Cellar", "graphlume", "1.0.0", "bin")
+	shimDir := filepath.Join(tmp, "opt", "homebrew", "bin")
+	if err := os.MkdirAll(cellar, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(shimDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(cellar, "graphlume")
+	if err := os.WriteFile(target, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shim := filepath.Join(shimDir, "graphlume")
+	if err := os.Symlink(target, shim); err != nil {
+		t.Fatal(err)
+	}
+	got := resolveOwnBinaryFrom(root, shim, tmp, func(string) (string, error) {
+		return "", os.ErrNotExist
+	})
+	if got != shim {
+		t.Errorf("resolveOwnBinaryFrom = %q, want shim %q", got, shim)
+	}
+}
+
+func TestHooksStatusFlagsMissingBinary(t *testing.T) {
+	t.Parallel()
+	root := newRepo(t)
+	missing := filepath.Join(t.TempDir(), "gone", "graphlume")
+	if _, err := InstallCommitHook(root, missing); err != nil {
+		t.Fatal(err)
+	}
+	rep := AllHooksStatus(root)
+	if !rep.PostCommit.BinaryMissing {
+		t.Fatalf("PostCommit.BinaryMissing = false, want true")
+	}
+	if rep.PostCommit.Healthy() {
+		t.Fatalf("PostCommit.Healthy() = true, want false")
+	}
+
+	g := &Global{cfg: config.Config{RepoRoot: root}}
+	var out bytes.Buffer
+	cmd := newHooksStatusCmd(g)
+	cmd.SetOut(&out)
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "hook binary missing: "+missing) {
+		t.Errorf("hooks status output = %q, want 'hook binary missing: %s'", out.String(), missing)
+	}
+}
+
+func TestDoctorHookHealth(t *testing.T) {
+	t.Parallel()
+	root := newRepo(t)
+	missing := filepath.Join(t.TempDir(), "gone", "graphlume")
+	if _, err := InstallCommitHook(root, missing); err != nil {
+		t.Fatal(err)
+	}
+	checks := gitHooksDoctorChecks(root)
+	if len(checks) == 0 || checks[0].Status != "warn" || !strings.Contains(checks[0].Detail, "hook binary missing: "+missing) {
+		t.Fatalf("missing binary checks = %+v, want warn with 'hook binary missing'", checks)
+	}
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+	fakeBin := filepath.Join(t.TempDir(), "graphlume")
+	if err := os.WriteFile(fakeBin, []byte("#!/bin/sh\necho 'graphlume v0.0.1'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallCommitHook(root, fakeBin); err != nil {
+		t.Fatal(err)
+	}
+	checks = gitHooksDoctorChecks(root)
+	if len(checks) == 0 || checks[0].Status != "warn" || !strings.Contains(checks[0].Detail, "hook runs a different binary: "+fakeBin) {
+		t.Fatalf("different binary checks = %+v, want warn with 'hook runs a different binary: %s'", checks, fakeBin)
+	}
+}
+
+// A hook runner the team owns (husky, lefthook) gets a line to paste: the
+// absolute path when known, with a `command -v graphlume` fallback so a
+// machine whose binary lives elsewhere, or has none, still works.
+func TestWorkTreeHookSnippetHasFallback(t *testing.T) {
+	t.Parallel()
+	got := workTreeHookSnippet("/opt/tools/it's/graphlume")
+	for _, want := range []string{`'/opt/tools/it'\''s/graphlume'`, "command -v graphlume", "auto-index", `git rev-parse --show-toplevel`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("snippet lacks %q:\n%s", want, got)
+		}
+	}
+	bare := workTreeHookSnippet("graphlume")
+	if !strings.Contains(bare, "command -v graphlume") || strings.Contains(bare, "[ -x") {
+		t.Errorf("without a known absolute path the snippet should only look the binary up:\n%s", bare)
+	}
+}
+
+// Run through its gl link, GraphLume writes hooks naming graphlume, so the
+// hooks survive the link being removed and a later run recognises them.
+func TestResolveOwnBinaryCanonicalisesGL(t *testing.T) {
+	t.Parallel()
+	root := newRepo(t)
+	tmp := t.TempDir()
+	shimDir := filepath.Join(tmp, "opt", "homebrew", "bin")
+	if err := os.MkdirAll(shimDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	canonical := filepath.Join(shimDir, "graphlume")
+	if err := os.WriteFile(canonical, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gl := filepath.Join(shimDir, "gl")
+	if err := os.Symlink("graphlume", gl); err != nil {
+		t.Fatal(err)
+	}
+	noPath := func(string) (string, error) { return "", os.ErrNotExist }
+	if got := resolveOwnBinaryFrom(root, gl, tmp, noPath); got != canonical {
+		t.Errorf("shim gl: resolveOwnBinaryFrom = %q, want %q", got, canonical)
+	}
+
+	// Outside a package-manager directory, the link resolves to its target.
+	other := filepath.Join(tmp, "tools")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(other, "graphlume")
+	if err := os.WriteFile(target, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(other, "gl")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	got := resolveOwnBinaryFrom(root, link, tmp, noPath)
+	if filepath.Base(got) != "graphlume" {
+		t.Errorf("plain gl: resolveOwnBinaryFrom = %q, want a graphlume path", got)
 	}
 }

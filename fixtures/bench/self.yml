@@ -20,6 +20,26 @@
 # NOTE: run this against an index of THIS repository. Running it against another
 # project's index reports failures that are only a missing corpus — the stale
 # index this was first measured against reported 1/3 for exactly that reason.
+#
+# MEASURED 2026-12-12 (TestContextDefaultsSweep in internal/mcp, an in-memory
+# index of this repository): 0/6 at every budget, floor and view, and 0/6 for
+# the engine's whole pack at each case's max_tokens. Every expected name is
+# defined in that index and the scorer matches it when it is returned (the
+# impact/ prefix is found at 32000 tokens), so the misses were the engine's
+# ranking, not stale cases.
+#
+# After term rarity, whole-file term sets, name coverage, leading comments in
+# the definition text index and fixture trees ranked below code, the context
+# tool's first page at its 1000-token default finds 4 of the 6 names the
+# first five cases expect (impact/ and DefaultMinConfidence, Redact,
+# FindTests), as does the engine's whole pack. RegistryDigest and
+# ResolutionStats are still missed.
+# They are kept as they are: they are the cases a retrieval change has to win.
+#
+# HELD OUT. The six cases after the first five were written before that
+# ranking change and kept out of its tuning: they measure whether it
+# generalises rather than fits. First page at 1000 tokens: 0/6 before,
+# 1/6 after; the engine's whole pack: 1/6 before, 2/6 after.
 
 - id: confidence-floor-on-impact
   task: stop the blast radius expanding through unreliable edges
@@ -71,4 +91,52 @@
     - FindTests
   forbid:
     - internal/analyze/config/
+  max_tokens: 12000
+
+- id: two-indexers-at-once
+  task: two index runs started at the same moment must not both write to the database
+  expect:
+    - TryLock
+  forbid:
+    - internal/ratelimit/
+  max_tokens: 12000
+
+- id: tell-client-when-to-come-back
+  task: a client sending too many requests should be told how long to wait before trying again
+  expect:
+    - internal/ratelimit/
+  forbid:
+    - internal/lockfile/
+  max_tokens: 12000
+
+- id: crash-while-saving
+  task: a crash halfway through saving leaves a truncated file on disk
+  expect:
+    - WriteAtomic
+  forbid:
+    - internal/stacktrace/
+  max_tokens: 12000
+
+- id: leftover-temp-dirs
+  task: temporary directories left behind by killed runs keep filling up the disk
+  expect:
+    - internal/janitor/
+  forbid:
+    - internal/codeowners/
+  max_tokens: 12000
+
+- id: pasted-panic
+  task: turn a pasted panic or exception into the files and lines it points at
+  expect:
+    - internal/stacktrace/
+  forbid:
+    - internal/janitor/
+  max_tokens: 12000
+
+- id: who-reviews-a-path
+  task: who owns this file and has to review a change to it
+  expect:
+    - internal/codeowners/
+  forbid:
+    - internal/lockfile/
   max_tokens: 12000

@@ -73,6 +73,11 @@ const (
 	SourceRuntime    SourceType = "runtime"     // OpenTelemetry spans
 	SourceExternal   SourceType = "external"    // dependency manifests, advisories
 	SourceInferred   SourceType = "inferred"    // heuristic with no direct evidence
+	SourceDeclared   SourceType = "declared"    // stated by a person in .graphlume/links.yml
+	// SourceDocumentation is a link a document states: an OpenAPI operation
+	// to the handler serving it or the type its schema names, an ADR to the
+	// code it names. Evidence that the text says so, not that the code does.
+	SourceDocumentation SourceType = "documentation"
 )
 
 // EntityKind enumerates the node types in the knowledge graph. Spec §8.
@@ -100,7 +105,36 @@ const (
 	KindConfiguration EntityKind = "configuration"
 	KindDependency    EntityKind = "dependency"
 	KindCommit        EntityKind = "commit"
+	// KindHeading is a section title of a document (Markdown). It is
+	// searchable by name and is not a code definition: counts of
+	// definitions leave it out.
+	KindHeading EntityKind = "heading"
+	// KindOperation is an operation an OpenAPI or Swagger document declares
+	// (method, path and operationId). It is the contract, not the route:
+	// the route that serves it is an endpoint, and its handler is linked to
+	// it by a DOCUMENTS edge.
+	KindOperation EntityKind = "operation"
+	// KindDecision is an architecture decision record: one per ADR file,
+	// named by its title, with its status and date. DOCUMENTS edges lead
+	// from it to the code it names.
+	KindDecision EntityKind = "decision"
+	// KindLocale is a translation or locale file (config/locales/en.yml,
+	// public/locales/de/common.json): one per file, named by its path below
+	// the locale directory. Its keys are not nodes; the file's text is in
+	// the full-text index, so search finds each key by its words.
+	KindLocale EntityKind = "locale"
 )
+
+// EntityKinds lists every entity kind, in declaration order.
+func EntityKinds() []EntityKind {
+	return []EntityKind{
+		KindRepository, KindModule, KindDirectory, KindFile, KindPackage, KindClass,
+		KindInterface, KindFunction, KindMethod, KindField, KindConstant, KindVariable,
+		KindTypeAlias, KindEndpoint, KindTable, KindColumn, KindEvent, KindTest,
+		KindConfiguration, KindDependency, KindCommit, KindHeading, KindOperation, KindDecision,
+		KindLocale,
+	}
+}
 
 // EdgeKind enumerates relationship types in the knowledge graph. Spec §8.
 type EdgeKind string
@@ -131,7 +165,37 @@ const (
 	EdgeViolates     EdgeKind = "VIOLATES"
 	EdgeOwnedBy      EdgeKind = "OWNED_BY"
 	EdgeChangedBy    EdgeKind = "CHANGED_BY"
+	// Deployment relationships read from infrastructure files. A Service
+	// DEPLOYS its workload, a workload DEPLOYS an image, a Dockerfile stage
+	// BUILDS an image, a CI job PROVISIONS terraform resources and a workflow
+	// event or an earlier job TRIGGERS a job. CONFIGURED_BY keeps its meaning.
+	EdgeDeploys    EdgeKind = "DEPLOYS"
+	EdgeBuilds     EdgeKind = "BUILDS"
+	EdgeProvisions EdgeKind = "PROVISIONS"
+	EdgeTriggers   EdgeKind = "TRIGGERS"
 )
+
+// EdgeKinds is every edge kind this build writes, in declaration order. It is
+// the one list readers build their own tables from (the graph's interning,
+// the kinds links.yml may declare), so a kind added above is known
+// everywhere at once.
+var EdgeKinds = []EdgeKind{
+	EdgeContains, EdgeImports, EdgeReferences, EdgeCalls, EdgeDocuments,
+	EdgeInstantiates, EdgeExtends, EdgeImplements, EdgeDependsOn, EdgeExposes,
+	EdgeReads, EdgeWrites, EdgePublishes, EdgeConsumes, EdgeTestedBy,
+	EdgeConfigures, EdgeTracesTo, EdgeViolates, EdgeOwnedBy, EdgeChangedBy,
+	EdgeDeploys, EdgeBuilds, EdgeProvisions, EdgeTriggers,
+}
+
+// Known reports whether k is one of EdgeKinds.
+func (k EdgeKind) Known() bool {
+	for _, x := range EdgeKinds {
+		if x == k {
+			return true
+		}
+	}
+	return false
+}
 
 // Position is a 1-indexed line and 0-indexed byte column in a file.
 type Position struct {
@@ -176,6 +240,10 @@ type File struct {
 	// the default for an extension several languages share and no content rule
 	// confirmed it, so it is a guess rather than a finding.
 	DetectedBy string `json:"detected_by,omitempty"`
+
+	// ExtractorVersion is extractver.Of(Language) for the build that read
+	// the file; empty when unknown.
+	ExtractorVersion string `json:"extractor_version,omitempty"`
 }
 
 // Arity is a parameter or argument count that MAY BE UNKNOWN.
@@ -211,15 +279,72 @@ func (a Arity) Known() bool { return a > 0 }
 // Count is the determined count. Meaningless unless Known reports true.
 func (a Arity) Count() int { return int(a) - 1 }
 
+// A parameter list with default values, a variable tail or a receiver the call
+// may leave out (a C# extension method's `this`) declares a RANGE, not a count:
+// it allows any argument count from min to max. A range is stored negative, so
+// Known stays false for it and every reader of exact counts sees no count, as
+// before ranges existed. Only Allows and Range read it.
+const (
+	arityRangeBase = 4096
+	// ArityUnbounded is the max of a range with no upper end.
+	ArityUnbounded = -1
+)
+
+// RangeArity returns the Arity allowing min to max arguments, max
+// ArityUnbounded for a variable tail. A range of one value is that count; an
+// impossible range is ArityUnknown.
+func RangeArity(min, max int) Arity {
+	switch {
+	case min < 0 || min >= arityRangeBase-1 || max >= arityRangeBase-2:
+		return ArityUnknown
+	case max == min:
+		return KnownArity(min)
+	case max != ArityUnbounded && max < min:
+		return ArityUnknown
+	}
+	return Arity(-((min + 1) + (max+1)*arityRangeBase))
+}
+
+// Range reports the argument counts an Arity allows: one value for a known
+// count, min to max (ArityUnbounded: no end) for a range. ok is false for
+// ArityUnknown.
+func (a Arity) Range() (min, max int, ok bool) {
+	switch {
+	case a > 0:
+		return a.Count(), a.Count(), true
+	case a < 0:
+		v := int(-a)
+		return v%arityRangeBase - 1, v/arityRangeBase - 1, true
+	}
+	return 0, 0, false
+}
+
+// IsRange reports an Arity that allows several counts.
+func (a Arity) IsRange() bool { return a < 0 }
+
+// Allows reports whether a call passing n arguments can reach a declaration of
+// this Arity. Unknown allows everything.
+func (a Arity) Allows(n int) bool {
+	min, max, ok := a.Range()
+	if !ok {
+		return true
+	}
+	return n >= min && (max == ArityUnbounded || n <= max)
+}
+
 // Symbol is a named, addressable code entity.
 type Symbol struct {
 	ID   int64      `json:"id"`
 	Kind EntityKind `json:"kind"`
 	Name string     `json:"name"` // e.g. "updateStatus"
 
-	// FQN is the fully-qualified name, unique within a repository. For SCIP
-	// symbols this is the SCIP symbol string, which makes exact and heuristic
-	// facts about the same entity converge on one node.
+	// FQN is the qualified name the parser derives, DefaultFQN(path, name):
+	// "<path>:<name>". It is NOT unique on its own — two definitions of one
+	// name in one file share it — so a symbol is identified by (index run,
+	// fqn, file, start line). SCIP symbol strings are not stored here:
+	// internal/resolve/scipimport maps each one onto an existing symbol in
+	// memory and inserts no symbols, which is how exact and heuristic facts
+	// about one entity land on one node.
 	FQN string `json:"fqn"`
 
 	FileID    int64  `json:"file_id"`
@@ -264,6 +389,39 @@ type Symbol struct {
 	// all it can say. Bit 16 of symbols.flags.
 	Singleton bool `json:"singleton,omitempty"`
 
+	// Fixture is true for a Python function decorated `@pytest.fixture` (or
+	// `@fixture`, `@pytest_asyncio.fixture`): the definition a test function's
+	// parameter of the same name is bound to. Bit 32 of symbols.flags.
+	Fixture bool `json:"fixture,omitempty"`
+
+	// Callable is true for a Go struct field a call may be made through: one
+	// whose declared type is a function type (`Strategy func() int`) or a
+	// named type of the same package that may be one (`Strategy StrategyFunc`).
+	// `x.Strategy()` may then call the field, so a method named Strategy is
+	// not the only thing of that name a call could reach. Bit 128 of
+	// symbols.flags.
+	Callable bool `json:"callable,omitempty"`
+
+	// Alias is true for a JavaScript or TypeScript name a top-level
+	// destructuring declares from an object the repository does not define:
+	// `const { assign } = Object`. A call of the name reaches this declaration,
+	// and through it a value the index cannot see, so a binding to it is not
+	// a statement about which function runs. Bit 256 of symbols.flags.
+	Alias bool `json:"alias,omitempty"`
+
+	// AddsMethod is true for a Julia method written on another module's function
+	// (`function Base.length(itr::T)`, `Base.show(io, x::T) = ...`): one method
+	// among the many of a function the repository does not own, so a call of
+	// the name runs it only for the argument types it is written for. Bit 512
+	// of symbols.flags.
+	AddsMethod bool `json:"adds_method,omitempty"`
+
+	// Deprecated is true for a definition its author marked deprecated: a Go
+	// `Deprecated:` doc paragraph, `@Deprecated`, JSDoc/TSDoc `@deprecated`,
+	// C# `[Obsolete]`, Rust `#[deprecated]`, Python `warnings.deprecated`.
+	// False is "no marker read". Bit 64 of symbols.flags.
+	Deprecated bool `json:"deprecated,omitempty"`
+
 	// Conditional is true for a definition that exists in some builds and not
 	// in others. Rust: under a `#[cfg(...)]` attribute, on itself or on an
 	// item that encloses it. C and C++: a function definition written inside a
@@ -279,6 +437,18 @@ type Symbol struct {
 	// usually also implemented for the owned type, under the same qualified name,
 	// and which one a call reaches depends on whether the receiver is borrowed.
 	RefImpl bool `json:"ref_impl,omitempty"`
+
+	// SigHash and BodyHash split a definition in two, where internal/parse
+	// could find its body: SigHash hashes what a caller can see (kind, name,
+	// the declaration from its decorators to the body opener, whitespace
+	// collapsed: parameters, results, receiver, type parameters, modifiers,
+	// plus the visibility flags), BodyHash the body's bytes. An edit that
+	// moves BodyHash alone changes nothing another file binds to, so an
+	// incremental update keeps the edges into the definition and resolves
+	// only the edited file (gap K7). 0 is "not computed" and compares as
+	// unknown. Columns symbols.sig_hash and symbols.body_hash, migration 0030.
+	SigHash  int64 `json:"sig_hash,omitempty"`
+	BodyHash int64 `json:"body_hash,omitempty"`
 
 	// Confidence describes how reliably this symbol was extracted. Symbols are
 	// usually high or exact; a Tier-1 generic extraction may be medium.
@@ -459,7 +629,58 @@ const OpaqueReceiver = "?"
 const (
 	// ReferenceFlagBlock marks a call that passes a block. Read for Ruby.
 	ReferenceFlagBlock = 1
+	// ReferenceFlagReceiverGeneric marks a call on a receiver written with
+	// type arguments: C#'s `Policy<int>.Handle()`. Read for C#.
+	ReferenceFlagReceiverGeneric = 2
+	// ReferenceFlagDecorator and ReferenceFlagSignature mark a call written in
+	// a definition's header: HeaderDecorator and HeaderSignature. Read for
+	// Python. At most one of the two is set.
+	ReferenceFlagDecorator = 4
+	ReferenceFlagSignature = 8
 )
+
+// HeaderPart says which part of a definition's header a call is written in,
+// in a language that runs the header where the definition is written and not
+// as part of what it defines. Python evaluates a decorator expression, a
+// parameter's default value and an annotation when the `def` statement runs:
+// in the function, class body or module that holds the statement. The caller
+// of a call written there is that scope, not the function being defined.
+type HeaderPart uint8
+
+const (
+	// HeaderNone is every other reference, and every language with no such
+	// rule.
+	HeaderNone HeaderPart = iota
+	// HeaderDecorator is a call in a decorator above a `def` or a `class`:
+	// outside the definition's own span.
+	HeaderDecorator
+	// HeaderSignature is a call in a parameter's default value or annotation,
+	// or in the return annotation: inside the definition's span, before its
+	// body.
+	HeaderSignature
+)
+
+// HeaderPartOfFlags reads the header part from symbol_references.flags.
+func HeaderPartOfFlags(flags int) HeaderPart {
+	switch {
+	case flags&ReferenceFlagDecorator != 0:
+		return HeaderDecorator
+	case flags&ReferenceFlagSignature != 0:
+		return HeaderSignature
+	}
+	return HeaderNone
+}
+
+// Flags is the bit of symbol_references.flags that records p.
+func (p HeaderPart) Flags() int {
+	switch p {
+	case HeaderDecorator:
+		return ReferenceFlagDecorator
+	case HeaderSignature:
+		return ReferenceFlagSignature
+	}
+	return 0
+}
 
 // The bits of symbols.flags (migration 0001).
 const (
@@ -476,7 +697,27 @@ const (
 	SymbolFlagRefImpl = 8
 	// SymbolFlagSingleton: a Ruby method defined on the class or module itself.
 	SymbolFlagSingleton = 16
+	// SymbolFlagFixture: a Python function decorated `@pytest.fixture`.
+	SymbolFlagFixture = 32
+	// SymbolFlagDeprecated: the definition carries its language's deprecation
+	// marker (see Symbol.Deprecated).
+	SymbolFlagDeprecated = 64
+	// SymbolFlagCallable: a Go field a call may be made through (see
+	// Symbol.Callable).
+	SymbolFlagCallable = 128
+	// SymbolFlagAlias: a JavaScript or TypeScript name destructured from an
+	// object the repository does not define (see Symbol.Alias).
+	SymbolFlagAlias = 256
+	// SymbolFlagAddsMethod: a Julia method added to another module's function
+	// (see Symbol.AddsMethod).
+	SymbolFlagAddsMethod = 512
 )
+
+// RefKindFixture is the reference kind of a pytest fixture use: a parameter
+// of a test or of a fixture that names the fixture pytest supplies. The
+// parser writes it (internal/parse/pytestfixture.go) and the resolver binds it
+// (internal/resolve/infer/pytestfixture.go); one constant so the two agree.
+const RefKindFixture = "reference.fixture"
 
 // Flags is the symbol's bit set as the index stores it.
 func (s Symbol) Flags() int {
@@ -496,5 +737,27 @@ func (s Symbol) Flags() int {
 	if s.Singleton {
 		f |= SymbolFlagSingleton
 	}
+	if s.Fixture {
+		f |= SymbolFlagFixture
+	}
+	if s.Deprecated {
+		f |= SymbolFlagDeprecated
+	}
+	if s.Callable {
+		f |= SymbolFlagCallable
+	}
+	if s.Alias {
+		f |= SymbolFlagAlias
+	}
+	if s.AddsMethod {
+		f |= SymbolFlagAddsMethod
+	}
 	return f
 }
+
+// DependencyKinds are the edge kinds that make one unit of code depend on
+// another: what the whole-graph policy rules count and what the index's
+// dependency summaries hold. The rest (CONTAINS, DOCUMENTS, EXPOSES, READS,
+// WRITES, TESTED_BY, ...) are structure, routes or data, not dependencies.
+// Changing this list needs a migration that marks every run for a full sum.
+var DependencyKinds = []string{"CALLS", "EXTENDS", "IMPLEMENTS", "IMPORTS", "INSTANTIATES", "REFERENCES"}

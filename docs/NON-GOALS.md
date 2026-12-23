@@ -329,10 +329,14 @@ conflating the two would let a stale document overrule the code.
 
 Routes are discovered from the framework's own spelling — a Spring annotation, a
 Go router registration, a FastAPI or Flask decorator, a Django `path()` in a
-urlconf, an Express member call, a NestJS controller decorator. That is what
-keeps a log message mentioning `GET /users` out of the report. Django routes
-are reported at `medium` confidence, because the `include()` mount prefix is
-not visible from the file.
+urlconf, an Express member call, a NestJS controller decorator, a Sinatra or
+Grape verb block, a Play `conf/routes` line, a Koa router call, a hapi route
+object, a Vapor `app.get`. That is what keeps a log message mentioning
+`GET /users` out of the report. Django routes are reported at `medium`
+confidence, because the `include()` mount prefix is not visible from the file,
+and so is every route whose mount is decided in another file: a modular
+Sinatra app, a Grape API, a Play sub-router, a Koa router exported for
+mounting, a hapi plugin, a Vapor route collection.
 
 The consequence is stated rather than hidden: OpenAPI documents, GraphQL
 schemas, gRPC service definitions and API-gateway configuration are **not
@@ -366,10 +370,19 @@ value is in the joins — "what breaks if I change this?" needs symbols *and* AP
 require a second store, a second source of truth, or a non-reproducible pass is
 a candidate for this page rather than for the roadmap.
 
-See [GUIDE.md](USER_GUIDE.md) for what it does do, and [FAQ.md](FAQ.md) for the
+See the [user guide](USER_GUIDE.md) for what it does do, and [FAQ.md](FAQ.md) for the
 questions these decisions raise.
 
 ## Semantic (embedding-based) code search — not now, and the condition that would change it
+
+> **Update.** An opt-in form now exists: `graphlume semantic enable` (see the
+> [user guide](USER_GUIDE.md#semantic-search-opt-in)). It is off by default, it
+> needs no CGO (a static embedding model in pure Go, not an ONNX runtime), and a
+> hit is only a discovery mode, never a confidence. Its recall@5 and MRR, per
+> query class and on a held-out half, are published in
+> [BENCHMARKS.md](../BENCHMARKS.md) ("Semantic search recall"). Nothing below is
+> withdrawn: those figures measure retrieval on two corpora, not the criteria on
+> this page.
 
 **What it is.** Convert code into vectors and retrieve by meaning rather than by
 keyword, so "where do we handle refunds?" finds code about chargebacks. Three of
@@ -396,11 +409,7 @@ it would also mean the accuracy story splits in two — one for the tagged build
 and one for the untagged one — and every measurement in `docs/accuracy.md` would
 need saying which it applies to.
 
-**4. The competitor evidence is narrower than it looks, and cuts our way.**
-One surveyed project's own ablation puts its knowledge graph at **±0% MRR** on top of
-BM25+embeddings. That is often read as "embeddings win"; what it actually says is
-that a graph built *for retrieval* adds nothing to a retrieval product. GraphLume's
-graph is not for retrieval. It is for impact, blast radius and verify — questions
+**4. The graph is not a retrieval feature.** GraphLume's graph is not for retrieval. It is for impact, blast radius and verify — questions
 an embedding cannot answer at all, because they are about reachability rather
 than similarity.
 
@@ -431,8 +440,8 @@ twice, different results" → `RegistryDigest`.
 **That is the semantic-search case, stated in our own numbers.** Point 2 above —
 "retrieval is not currently the bottleneck" — was true only of a 9-file fixture
 and is now retracted. Points 1, 3 and 4 stand unchanged: embeddings still do not
-close the resolution-recall gap, the CGO tension is unchanged, and the surveyed project's own
-ablation still says a graph built for retrieval adds nothing.
+close the resolution-recall gap, the CGO tension is unchanged, and the graph
+still answers reachability rather than similarity.
 
 So the honest position is narrower than "not now". Lexical retrieval demonstrably
 misses code when the asker's vocabulary diverges from the codebase's, and this is
@@ -443,9 +452,8 @@ splitting and stemming in the FTS5 tokenizer, synonym expansion over the terms
 the graph already knows, and ranking by graph proximity to whatever the lexical
 pass did find.
 
-**The benchmark now exists to falsify whichever is tried.** That is the part
-every competitor's semantic search is missing, and it is why it was worth
-building before the feature rather than after.
+**The benchmark now exists to falsify whichever is tried.** That is why
+it was worth building before the feature rather than after.
 
 ### The cheap fix was tried, measured, and reverted
 

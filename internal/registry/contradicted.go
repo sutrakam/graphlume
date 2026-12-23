@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 )
 
@@ -18,37 +19,63 @@ import (
 // and callers listed both.
 const contradictedSQL = `
 	SELECT h.id
-	  FROM edges h
+	  FROM edges_v h
 	  JOIN symbols hd ON hd.id = h.dst_id
 	  JOIN files hf ON hf.index_run_id = h.index_run_id AND hf.path = h.evidence_file
 	  JOIN compiler_coverage cc ON cc.index_run_id = h.index_run_id AND cc.file_id = hf.id
-	 WHERE h.index_run_id = ?
+	 WHERE h.index_run_id = ?1
 	   AND h.source <> 'compiler'
 	   AND h.kind IN ('CALLS','INSTANTIATES')
 	   AND NOT EXISTS (
-	       SELECT 1 FROM edges x
+	       SELECT 1 FROM edges_v x
 	        WHERE x.index_run_id = h.index_run_id AND x.evidence_file = h.evidence_file
 	          AND x.evidence_line = h.evidence_line AND x.source = 'compiler'
 	          AND x.kind IN ('CALLS','INSTANTIATES') AND x.dst_id = h.dst_id)
-	   AND (SELECT COUNT(*) FROM edges x JOIN symbols xd ON xd.id = x.dst_id
+	   AND (SELECT COUNT(*) FROM edges_v x JOIN symbols xd ON xd.id = x.dst_id
 	         WHERE x.index_run_id = h.index_run_id AND x.evidence_file = h.evidence_file
 	           AND x.evidence_line = h.evidence_line AND x.source = 'compiler'
 	           AND x.kind IN ('CALLS','INSTANTIATES') AND xd.name = hd.name) >=
 	       (SELECT COUNT(*) FROM symbol_references r
 	         WHERE r.index_run_id = h.index_run_id AND r.file_id = hf.id
 	           AND r.start_line = h.evidence_line AND r.name = hd.name)
-	   AND EXISTS (SELECT 1 FROM edges x JOIN symbols xd ON xd.id = x.dst_id
+	   AND EXISTS (SELECT 1 FROM edges_v x JOIN symbols xd ON xd.id = x.dst_id
 	         WHERE x.index_run_id = h.index_run_id AND x.evidence_file = h.evidence_file
 	           AND x.evidence_line = h.evidence_line AND x.source = 'compiler'
-	           AND x.kind IN ('CALLS','INSTANTIATES') AND xd.name = hd.name)`
+	           AND x.kind IN ('CALLS','INSTANTIATES') AND xd.name = hd.name)
+	   AND (?2 IS NULL OR h.evidence_file IN (SELECT value FROM json_each(?2)))`
 
-// WithdrawContradictedCalls removes the heuristic call edges a compiler
-// proved false (see contradictedSQL) and re-binds each reference that pointed
-// at a removed edge's target, on that line, to the one definition of the name
-// the compiler proved there. It returns how many edges went and how many
-// references were re-bound.
+// WithdrawContradictedCalls removes, run-wide, the heuristic call edges a
+// compiler proved false (see contradictedSQL) and re-binds each reference that
+// pointed at a removed edge's target, on that line, to the one definition of
+// the name the compiler proved there. It returns how many edges went and how
+// many references were re-bound.
 func (r *Registry) WithdrawContradictedCalls(ctx context.Context, runID int64) (withdrawn, rebound int, err error) {
-	tx, err := r.db.BeginTx(ctx, nil)
+	return r.withdrawContradicted(ctx, runID, nil)
+}
+
+// WithdrawContradictedCallsIn is WithdrawContradictedCalls for the heuristic
+// edges whose evidence is in one of paths. The verdict on an edge depends only
+// on edges and references of its own line, so withdrawing file by file removes
+// exactly what one run-wide call would, provided no later write adds a
+// compiler edge on a line already judged; the streaming pass defers files that
+// can still get one. An empty paths is a no-op.
+func (r *Registry) WithdrawContradictedCallsIn(ctx context.Context, runID int64, paths []string) (withdrawn, rebound int, err error) {
+	if len(paths) == 0 {
+		return 0, 0, nil
+	}
+	scope, err := json.Marshal(paths)
+	if err != nil {
+		return 0, 0, err
+	}
+	return r.withdrawContradicted(ctx, runID, string(scope))
+}
+
+// withdrawContradicted does the work of both; a nil scope is the whole run,
+// otherwise it is a JSON array of repository paths. The scope is a bound JSON
+// array and not a temp table because the pool hands out connections and a temp
+// table belongs to one.
+func (r *Registry) withdrawContradicted(ctx context.Context, runID int64, scope any) (withdrawn, rebound int, err error) {
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return 0, 0, fmt.Errorf("registry: withdraw contradicted calls: begin: %w", err)
 	}
@@ -60,7 +87,7 @@ func (r *Registry) WithdrawContradictedCalls(ctx context.Context, runID int64) (
 	if _, err := tx.ExecContext(ctx, `DELETE FROM contradicted_edge`); err != nil {
 		return 0, 0, fmt.Errorf("registry: withdraw contradicted calls: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO contradicted_edge (id) `+contradictedSQL, runID); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO contradicted_edge (id) `+contradictedSQL, runID, scope); err != nil {
 		return 0, 0, fmt.Errorf("registry: withdraw contradicted calls: select: %w", err)
 	}
 
@@ -90,13 +117,13 @@ func (r *Registry) WithdrawContradictedCalls(ctx context.Context, runID int64) (
 		INSERT INTO temp.contradicted_rebind (file_id, line, old, new)
 		SELECT hf.id, h.evidence_line, h.dst_id, MIN(x.dst_id)
 		  FROM contradicted_edge c
-		 CROSS JOIN edges h ON h.id = c.id
+		 CROSS JOIN edges_v h ON h.id = c.id
 		 CROSS JOIN files hf ON hf.index_run_id = h.index_run_id AND hf.path = h.evidence_file
 		 CROSS JOIN symbols hd ON hd.id = h.dst_id
 		 CROSS JOIN edges x INDEXED BY idx_edges_evidence
-		         ON x.index_run_id = h.index_run_id AND x.evidence_file = h.evidence_file
-		        AND x.evidence_line = h.evidence_line AND x.source = 'compiler'
-		        AND x.kind IN ('CALLS','INSTANTIATES')
+		         ON x.evidence_file_id = hf.id
+		        AND x.evidence_line = h.evidence_line AND x.source_id = 1
+		        AND x.kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('CALLS','INSTANTIATES'))
 		 CROSS JOIN symbols xd ON xd.id = x.dst_id AND xd.name = hd.name
 		 GROUP BY hf.id, h.evidence_line, h.dst_id
 		HAVING COUNT(DISTINCT x.dst_id) = 1`); err != nil {
@@ -124,6 +151,10 @@ func (r *Registry) WithdrawContradictedCalls(ctx context.Context, runID int64) (
 	}
 	if _, err := tx.ExecContext(ctx, `DROP TABLE IF EXISTS temp.contradicted_rebind`); err != nil {
 		return 0, 0, fmt.Errorf("registry: withdraw contradicted calls: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, recordWithdrawal+`e.id IN (SELECT id FROM contradicted_edge)`,
+		withdrawnCompilerContradicted, r.now()); err != nil {
+		return 0, 0, fmt.Errorf("registry: withdraw contradicted calls: record: %w", err)
 	}
 	res, err = tx.ExecContext(ctx, `DELETE FROM edges WHERE id IN (SELECT id FROM contradicted_edge)`)
 	if err != nil {

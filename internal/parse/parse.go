@@ -17,6 +17,7 @@ package parse
 import (
 	"context"
 	"sync/atomic"
+	"time"
 
 	"github.com/sutrakam/graphlume/pkg/model"
 )
@@ -116,6 +117,27 @@ type Reference struct {
 	// "not read". See migration 0001.
 	Block bool
 
+	// ReceiverGeneric is true for a call whose receiver ends in type
+	// arguments: C#'s `Policy<int>.Handle()`, whose receiver is recorded as
+	// Policy. Read for C# only; false elsewhere means "not read".
+	ReceiverGeneric bool
+
+	// Header says the call is written in a definition's header (a decorator,
+	// a parameter default, an annotation), which Python runs in the scope the
+	// definition is written in. Read for Python only; HeaderNone elsewhere
+	// means "not read". See model.HeaderPart.
+	Header model.HeaderPart
+
+	// TypeArgs is the generic argument list written with the type this
+	// reference names, canonical ("Order,int"): the arguments of a supertype
+	// clause (`implements Repo<Order>`), or of the stated type of a call's
+	// receiver (`Repo<User> users; users.save()`). Read for Java, C# and
+	// TypeScript; empty means unknown, never "no arguments". Query-time
+	// interface dispatch compares the two (capability.TypeArgsIncompatible).
+	// Migration 0045. A Swift call's holds its argument labels instead
+	// (model.SwiftCallLabels).
+	TypeArgs string
+
 	Range model.Range
 }
 
@@ -168,6 +190,12 @@ type Result struct {
 	// model.ParseReasonBudgetExceeded. Definitions past it are absent.
 	ParsedBytes int
 
+	// ClockLimit is the wall-clock allowance that stopped the parse, when the
+	// clock is what stopped it (model.ParseErrorDependsOnRun holds for Err);
+	// zero for every other result. The index counts such stops per content so
+	// that a file too slow for its allowance is not parsed on every refresh.
+	ClockLimit time.Duration
+
 	// Qualifiers counts the tagged identifiers that were dropped because they
 	// are the receiver or qualifier of a call, not a call: `reader` in
 	// `reader.peek()`. Reported so the drop is counted rather than silent.
@@ -198,6 +226,12 @@ type Result struct {
 	// text the grammar left in ERROR nodes (see fallback.go). Each is a
 	// symbol of confidence medium. Zero for every file the grammar read.
 	RecoveredByShape int
+
+	// RecoveredByBackend is how many definitions were read by the C
+	// tree-sitter runtime after the pure-Go parse failed or ran out of budget
+	// (see backend_fallback.go), in a cgo_parser build. Each is a symbol of
+	// confidence medium. Zero for every file the pure-Go runtime read.
+	RecoveredByBackend int
 
 	// Err explains a status other than ok. Its text starts with Reason, so it
 	// can be stored as files.parse_error unchanged. It is diagnostic text for

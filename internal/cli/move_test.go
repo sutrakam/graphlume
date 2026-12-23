@@ -209,6 +209,7 @@ func TestMoveApplyWithoutABuildExitsThree(t *testing.T) {
 // are compiled before anything is written and the package is built again
 // afterwards; only then is a site exact and the exit code 0.
 func TestMoveApplyBuildsBeforeAndAfterWriting(t *testing.T) {
+	parallelTest(t)
 	needGo(t)
 	root := seedMoveRepo(t, nil)
 
@@ -454,6 +455,7 @@ func TestMoveWithoutAToolchain(t *testing.T) {
 // cannot vouch for the move, so the move is refused, and the user is told
 // how to accept a parse-only check instead.
 func TestMoveRefusesWhenThePackageDoesNotBuild(t *testing.T) {
+	parallelTest(t)
 	needGo(t)
 	root := seedMoveRepo(t, map[string]string{"config/broken.go": "package config\n\nvar broken int = \"not a number\"\n"})
 	before := snapshot(t, root, "config/load.go")
@@ -481,6 +483,7 @@ func TestMoveRefusesWhenThePackageDoesNotBuild(t *testing.T) {
 // not the move is right. That must not be reported as a passing build —
 // whether the constraint is in the file's name or in its //go:build line.
 func TestMoveSaysWhenThisPlatformDoesNotBuildTheFiles(t *testing.T) {
+	parallelTest(t)
 	needGo(t)
 	other := "plan9"
 	if runtime.GOOS == "plan9" {
@@ -517,6 +520,7 @@ func TestMoveSaysWhenThisPlatformDoesNotBuildTheFiles(t *testing.T) {
 // _test.go file, so the check is `go test -c`, which compiles them and runs
 // nothing.
 func TestMoveBetweenTestFilesCompilesTheTests(t *testing.T) {
+	parallelTest(t)
 	needGo(t)
 	if testing.Short() {
 		t.Skip("links a test binary")
@@ -541,6 +545,7 @@ func TestMoveBetweenTestFilesCompilesTheTests(t *testing.T) {
 // check is driven directly with a plan that drops a function still in use,
 // and with go itself as the judge.
 func TestMoveBuildCheckCatchesWhatThePlanMissed(t *testing.T) {
+	parallelTest(t)
 	needGo(t)
 	root := seedMoveRepo(t, map[string]string{
 		"config/use.go": "package config\n\nfunc Use() string { return Normalize(\"x\") }\n",
@@ -586,6 +591,7 @@ func TestMoveBuildCheckCatchesWhatThePlanMissed(t *testing.T) {
 // TestGoToolAsksForPackageNames: the names come from the go command, never
 // from the shape of the path.
 func TestGoToolAsksForPackageNames(t *testing.T) {
+	parallelTest(t)
 	needGo(t)
 	root := seedMoveRepo(t, map[string]string{"internal/odd-name/x.go": "package sensible\n"})
 	tool := newGoTool(root, "config")
@@ -605,6 +611,7 @@ func TestGoToolAsksForPackageNames(t *testing.T) {
 // TestMoveCommitOutcome: every failure that left the files as they were is a
 // refusal (2); only a rollback that could not restore is an error.
 func TestMoveCommitOutcome(t *testing.T) {
+	parallelTest(t)
 	unlock := fmt.Errorf("%w .graphlume-edit.lock (delete it by hand): permission denied", edit.ErrLockRelease)
 	for _, tc := range []struct {
 		name    string

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"text/tabwriter"
 
-	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/sutrakam/graphlume/internal/grammarset"
 )
 
 // linguistSamplesEnv names a checkout of GitHub Linguist's samples/ tree, in
@@ -26,7 +26,7 @@ import (
 // The samples are not vendored: they are several thousand files under many
 // licences, and the table-driven tests in detect_test.go carry the snippets
 // the rules are held to. This run is the accuracy check behind the table in
-// docs/user-manual.md, "How a file's language is decided".
+// docs/USER_GUIDE.md, "How a file's language is decided".
 const linguistSamplesEnv = "GRAPHLUME_LINGUIST_SAMPLES"
 
 // linguistGrammar maps a Linguist language to the grammar that should read it,
@@ -46,7 +46,7 @@ func expectedGrammar(linguistName string) string {
 	if g, ok := linguistGrammar[linguistName]; ok {
 		return g
 	}
-	if e := grammars.DetectLanguageByName(linguistName); e != nil {
+	if e := grammarset.DetectLanguageByName(linguistName); e != nil {
 		return e.Name
 	}
 	return ""
@@ -119,7 +119,7 @@ func TestLinguistSamples(t *testing.T) {
 			want = ""
 		}
 		before := ""
-		if e := grammars.DetectLanguage(base); e != nil {
+		if e := grammarset.DetectLanguage(base); e != nil {
 			before = e.Name
 		}
 		got := det.Detect(rel, head, nil)

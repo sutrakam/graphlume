@@ -1,0 +1,20 @@
+{
+  "name": "@sutrakam/graphlume-PLATFORM",
+  "version": "0.0.0-dev",
+  "description": "The graphlume binary for PLATFORM. Install @sutrakam/graphlume, which selects this package.",
+  "homepage": "https://github.com/sutrakam/graphlume",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sutrakam/graphlume.git"
+  },
+  "license": "Apache-2.0",
+  "os": [],
+  "cpu": [],
+  "preferUnplugged": true,
+  "files": [
+    "bin/",
+    "LICENSE",
+    "NOTICE",
+    "README.md"
+  ]
+}

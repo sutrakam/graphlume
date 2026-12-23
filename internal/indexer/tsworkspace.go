@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -53,6 +54,9 @@ type workspacePackage struct {
 	// Subpaths maps an import specifier suffix ("/button", "/*") to the
 	// absolute source file or pattern it resolves to, from "exports".
 	Subpaths map[string]string
+	// Exports is true when package.json has an "exports" field, which is
+	// what lets the package import itself by its own name.
+	Exports bool
 }
 
 // readLimited reads a regular file of at most max bytes; a symbolic link or a
@@ -347,9 +351,41 @@ func exportTargets(v any, depth int) []string {
 				out = append(out, exportTargets(e, depth+1)...)
 			}
 		}
+		// A project's own condition (tsconfig customConditions, such as
+		// zod's "@zod/source") is read too: it is usually the one that names
+		// the source file, where the standard ones name build output that a
+		// checkout does not have.
+		var custom []string
+		for c := range t {
+			if !slices.Contains(conditionOrder, c) && !strings.HasPrefix(c, ".") {
+				custom = append(custom, c)
+			}
+		}
+		sort.Strings(custom)
+		for _, c := range custom {
+			out = append(out, exportTargets(t[c], depth+1)...)
+		}
+		// A target written as TypeScript source is what a type checker with
+		// that condition reads, so it goes before declarations and built
+		// JavaScript.
+		sort.SliceStable(out, func(i, j int) bool { return tsSourceTarget(out[i]) && !tsSourceTarget(out[j]) })
 		return out
 	}
 	return nil
+}
+
+// tsSourceTarget reports a target that names a TypeScript source file rather
+// than a declaration file or built output.
+func tsSourceTarget(t string) bool {
+	if strings.Contains(t, ".d.") {
+		return false
+	}
+	for _, suf := range tsSourceSuffixes {
+		if strings.HasSuffix(t, suf) {
+			return true
+		}
+	}
+	return false
 }
 
 // readWorkspacePackage reads one member's package.json. ok is false when it
@@ -379,6 +415,7 @@ func readWorkspacePackage(repoRoot, dir string) (workspacePackage, bool) {
 	}
 
 	var entryCandidates []string
+	pkg.Exports = len(j.Exports) > 0 && string(j.Exports) != "null"
 	if len(j.Exports) > 0 {
 		var ex any
 		if json.Unmarshal(j.Exports, &ex) == nil {
@@ -743,4 +780,149 @@ func resolveExtends(dir, spec string, members []workspacePackage) string {
 		}
 	}
 	return ""
+}
+
+// ScriptAlias is one import alias a JavaScript or TypeScript project defines:
+// a tsconfig `paths` entry, or a workspace package's name. The reference
+// resolver reads them to trace a specifier such as "@app/lib/api" or
+// "@acme/ui" to the file it names, which the file's path alone does not say.
+type ScriptAlias struct {
+	// Project is the directory the alias applies beneath, relative to the
+	// repository root with forward slashes ("" is the whole repository). A
+	// tsconfig's aliases apply beneath the directory holding it; a workspace's
+	// package names, beneath the workspace root.
+	Project string
+	// Pattern is the specifier pattern: exact, or with one "*".
+	Pattern string
+	// Targets are repository-relative, forward-slash paths, each of which may
+	// end with "/*" to match the pattern's wildcard.
+	Targets []string
+}
+
+// ScriptAliases reads the alias definitions of every project among the
+// indexed files: each tsconfig.json or jsconfig.json (with its baseUrl, paths
+// and extends chain) and each workspace's member package names. files are
+// repository-relative paths; the same bounded reads and containment checks
+// as the stand-in tsconfig apply. Nothing is run or downloaded.
+func ScriptAliases(repoRoot string, files []string) []ScriptAlias {
+	if repoRoot == "" {
+		return nil
+	}
+	var configDirs []string
+	seenDir := map[string]bool{}
+	// hasTsconfig holds the directories with a tsconfig.json or jsconfig.json:
+	// only those define paths of their own.
+	hasTsconfig := map[string]bool{}
+	hasManifest := map[string]bool{}
+	for _, f := range files {
+		switch base := path.Base(f); base {
+		case "tsconfig.json", "jsconfig.json", "package.json":
+			d := path.Dir(f)
+			if d == "." {
+				d = ""
+			}
+			if base != "package.json" {
+				hasTsconfig[d] = true
+			} else {
+				hasManifest[d] = true
+			}
+			if !seenDir[d] {
+				seenDir[d] = true
+				configDirs = append(configDirs, d)
+			}
+		}
+	}
+	sort.Strings(configDirs)
+
+	rel := func(abs string) (string, bool) {
+		r, err := filepath.Rel(repoRoot, abs)
+		if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+			return "", false
+		}
+		r = filepath.ToSlash(r)
+		if r == "." {
+			r = ""
+		}
+		return r, true
+	}
+	relTargets := func(abs []string) []string {
+		var out []string
+		for _, a := range abs {
+			if r, ok := rel(a); ok {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+
+	var out []ScriptAlias
+	type workspace struct {
+		members []workspacePackage
+		root    string
+	}
+	byRoot := map[string]*workspace{}
+	for _, d := range configDirs {
+		projectDir := filepath.Join(repoRoot, filepath.FromSlash(d))
+		var members []workspacePackage
+		if root, patterns, ok := findWorkspaceRoot(repoRoot, projectDir); ok {
+			ws := byRoot[root]
+			if ws == nil {
+				ws = &workspace{members: workspaceMembers(repoRoot, root, patterns), root: root}
+				byRoot[root] = ws
+				if rr, ok := rel(root); ok {
+					wp := workspacePaths(ws.members)
+					keys := make([]string, 0, len(wp))
+					for k := range wp {
+						keys = append(keys, k)
+					}
+					sort.Strings(keys)
+					for _, k := range keys {
+						if t := relTargets(wp[k]); len(t) > 0 {
+							out = append(out, ScriptAlias{Project: rr, Pattern: k, Targets: t})
+						}
+					}
+				}
+			}
+			members = ws.members
+		}
+		// A package with "exports" may import itself by its own name
+		// (`import * as z from "zod/v4"` inside zod): Node and the type
+		// checker resolve that through the package's own exports map, so the
+		// files beneath it read the name as the package itself.
+		if hasManifest[d] {
+			if pkg, ok := readWorkspacePackage(repoRoot, projectDir); ok && pkg.Exports {
+				wp := workspacePaths([]workspacePackage{pkg})
+				if _, exported := pkg.Subpaths["/*"]; !exported {
+					// Only what exports names: the folder fallback a
+					// workspace member gets is not a self-reference.
+					delete(wp, pkg.Name+"/*")
+				}
+				keys := make([]string, 0, len(wp))
+				for k := range wp {
+					keys = append(keys, k)
+				}
+				sort.Strings(keys)
+				for _, k := range keys {
+					if t := relTargets(wp[k]); len(t) > 0 {
+						out = append(out, ScriptAlias{Project: d, Pattern: k, Targets: t})
+					}
+				}
+			}
+		}
+		if !hasTsconfig[d] {
+			continue
+		}
+		own := readTsconfigPaths(repoRoot, projectDir, members)
+		keys := make([]string, 0, len(own.Paths))
+		for k := range own.Paths {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			if t := relTargets(own.Paths[k]); len(t) > 0 {
+				out = append(out, ScriptAlias{Project: d, Pattern: k, Targets: t})
+			}
+		}
+	}
+	return out
 }

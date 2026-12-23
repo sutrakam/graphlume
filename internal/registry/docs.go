@@ -43,7 +43,7 @@ func (r *Registry) DocFiles(ctx context.Context, runID int64) ([]DocFile, error)
 func (r *Registry) DocSections(ctx context.Context, runID, fileID int64) ([]DocSection, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT name, start_line, end_line FROM symbols
-		  WHERE index_run_id = ? AND file_id = ? AND kind = 'package'
+		  WHERE index_run_id = ? AND file_id = ? AND kind = 'heading'
 		  ORDER BY start_line, id`, runID, fileID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: list sections: %w", err)

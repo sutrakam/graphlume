@@ -4,14 +4,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/sutrakam/graphlume/internal/grammarset"
 )
 
 const fsharpStall = "module M\n\nlet f task =\n    let a = (^T: (member GetAwaiter: unit -> ^A) (task))\n    a\n\nlet g x = x\n"
 
 func fsharpParser(t *testing.T) *genericParser {
 	t.Helper()
-	entry := grammars.DetectLanguageByName("fsharp")
+	entry := grammarset.DetectLanguageByName("fsharp")
 	if entry == nil {
 		t.Skip("no F# grammar")
 	}
@@ -22,52 +22,44 @@ func fsharpParser(t *testing.T) *genericParser {
 	return p
 }
 
-// TestFSharpMemberConstraintCallStallsTheParser pins a measurement, not a
-// wish. A statically-resolved member call, `(^T: (member M: unit -> ^A) (x))`,
-// puts gotreesitter's F# parser into a loop that consumes no token. The
-// library ends it with its no-progress guard, which it reports as an
-// iteration-limit stop, so the plain parse of the file is incomplete.
+// TestFSharpMemberConstraintCallIsReadByTheParser pins a measurement. Up to
+// gotreesitter v0.58 a statically-resolved member call, `(^T: (member M: unit
+// -> ^A) (x))`, put the F# parser into a loop that consumed no token; the
+// library ended it with its no-progress guard (an iteration-limit stop after
+// 156 of 10,000 iterations on this five-line file) and everything after the
+// call was lost. From v0.59 the parser reads it as an srtp_call_expression and
+// the plain parse reaches the end.
 //
-// It is NOT the work limit running out: the limit is 30 iterations per byte
-// (10,000 at least) and this five-line file stops after 156 of 10,000, a
-// 690-line file after 3,218 of 825,480. The stopping point does not move when
-// the limit is raised to fifty million (measured), so a larger per-grammar
-// factor recovers nothing. The plain parse of that 690-line file reaches the
-// stop in about 140 ms (both recovery routes), so the masked retry needs no
-// wall-clock allowance of its own.
-//
-// mask_fsharp.go reads such a file around the stall. If a library upgrade
-// fixes the loop this test fails; then the mask has nothing to do: remove
-// mask_fsharp.go, its entry in spanMasks and its fixture file.
-func TestFSharpMemberConstraintCallStallsTheParser(t *testing.T) {
+// mask_fsharp.go still holds the mask over such a call: it is applied only to
+// a file whose plain parse already failed, for another construct, and the guard
+// keeps the masked reading only when it is better, so it costs nothing here.
+func TestFSharpMemberConstraintCallIsReadByTheParser(t *testing.T) {
 	p := fsharpParser(t)
-	_, _, stop, err := p.parseTree(t.Context(), []byte(fsharpStall))
+	pp, tree, stop, err := p.parseTree(t.Context(), []byte(fsharpStall))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !stop.early {
-		t.Fatal("the parser now reads a member constraint call to the end; remove mask_fsharp.go and its fixture")
+	defer tree.Release()
+	if stop.early {
+		t.Fatalf("the parser stopped (%s after %d of %d iterations): the member constraint call stalls it again", stop.reason, stop.iterations, stop.iterLimit)
 	}
-	if stop.iterations*10 >= stop.iterLimit {
-		t.Fatalf("stopped after %d of %d iterations: that is the limit running out, not a stall", stop.iterations, stop.iterLimit)
+	if !strings.Contains(tree.RootNode().SExpr(pp.lang), "srtp_call_expression") || tree.RootNode().HasError() {
+		t.Fatalf("the call is not read as one: %s", tree.RootNode().SExpr(pp.lang))
 	}
 }
 
-// The mask makes the same file read to the end: the definitions after the call
-// are found, the file is ok, and the result says it was read through a mask.
-func TestFSharpMemberConstraintCallIsReadAroundByTheMask(t *testing.T) {
+// The file is read to the end with no mask: the definitions after the call are
+// found, the file is ok, and nothing says it was masked.
+func TestFSharpMemberConstraintCallNeedsNoMask(t *testing.T) {
 	res, err := fsharpParser(t).Parse(t.Context(), "m.fsx", []byte(fsharpStall))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.ConstructsMasked != 1 {
-		t.Fatalf("ConstructsMasked = %d, want 1", res.ConstructsMasked)
+	if res.ConstructsMasked != 0 {
+		t.Fatalf("ConstructsMasked = %d, want 0", res.ConstructsMasked)
 	}
-	if res.Status != StatusOK {
-		t.Fatalf("status %s (%v), want ok", res.Status, res.Err)
-	}
-	if res.Err == nil || !strings.Contains(res.Err.Error(), "read with 1 construct masked") {
-		t.Errorf("the note is %v, want it to say the file was read with 1 construct masked", res.Err)
+	if res.Status != StatusOK || res.Err != nil {
+		t.Fatalf("status %s (%v), want ok with no note", res.Status, res.Err)
 	}
 	names := kindsByName(res)
 	for _, want := range []string{"M", "f", "g"} {

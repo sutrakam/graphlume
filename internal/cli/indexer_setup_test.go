@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/download"
 	"github.com/sutrakam/graphlume/internal/indexer"
 )
 
@@ -196,7 +198,9 @@ func TestSetupPinnedIndexerDefaultsToYes(t *testing.T) {
 }
 
 // A toolchain defaults to no: Enter installs nothing and the answer is
-// remembered in the user config, not in the repository.
+// remembered in the user config, not in the repository. The next run at a
+// terminal offers it again with no as the default; without a terminal it is
+// skipped until --ask-again.
 func TestSetupToolchainDefaultsToNoAndIsRemembered(t *testing.T) {
 	h := newSetupHarness(t, true, "brew")
 	dir := csharpRepo(t)
@@ -213,13 +217,25 @@ func TestSetupToolchainDefaultsToNoAndIsRemembered(t *testing.T) {
 		t.Fatal("setup wrote into the repository's config")
 	}
 
-	// Asked again later: not asked, and nothing runs.
+	// At a terminal it is offered again, default no: Enter keeps the no.
 	h.runner.ran = nil
+	out = h.run(dir, "\n", true, true)
+	mustContain(t, out, "You declined this before; Enter keeps it skipped.", "[y/N]")
+	if len(h.runner.ran) != 0 {
+		t.Fatalf("Enter at a re-offer ran %v; --yes and --allow-repo-build must not override an earlier no", h.runner.ran)
+	}
+	if b, _ := os.ReadFile(h.cfgPath); !strings.Contains(string(b), "toolchain:dotnet") {
+		t.Fatalf("Enter at a re-offer forgot the no:\n%s", b)
+	}
+
+	// Without a terminal: not asked, and nothing runs.
+	setupInteractive = func() bool { return false }
 	out = h.run(dir, "y\ny\n", false, false)
 	mustContain(t, out, "you declined it before", "--ask-again")
 	if strings.Contains(out, "[y/N]") || len(h.runner.ran) != 0 {
-		t.Fatalf("a remembered decline was asked again (ran %v):\n%s", h.runner.ran, out)
+		t.Fatalf("a remembered decline was asked again without a terminal (ran %v):\n%s", h.runner.ran, out)
 	}
+	setupInteractive = func() bool { return true }
 
 	// --ask-again forgets it.
 	cmd := newIndexersInstallCmd(&Global{})
@@ -232,6 +248,24 @@ func TestSetupToolchainDefaultsToNoAndIsRemembered(t *testing.T) {
 	mustContain(t, buf.String(), "Forgot 1 declined setup answer")
 	out = h.run(dir, "\n", false, false)
 	mustContain(t, out, "[y/N]")
+	if strings.Contains(out, "You declined this before") {
+		t.Fatalf("--ask-again left the earlier no in place:\n%s", out)
+	}
+}
+
+// A typed yes at a re-offer carries it out and forgets the earlier no.
+func TestSetupDeclinedOfferTypedYesForgetsTheNo(t *testing.T) {
+	h := newSetupHarness(t, true, "brew")
+	dir := csharpRepo(t)
+	h.run(dir, "n\n", false, false)
+	out := h.run(dir, "y\n", false, false)
+	mustContain(t, out, "You declined this before")
+	if len(h.runner.ran) == 0 {
+		t.Fatalf("a typed yes at the re-offer ran nothing:\n%s", out)
+	}
+	if b, _ := os.ReadFile(h.cfgPath); strings.Contains(string(b), "toolchain:dotnet") {
+		t.Fatalf("a typed yes left the earlier no in the user config:\n%s", b)
+	}
 }
 
 // Yes to the toolchain runs the Homebrew command, then offers the indexer that
@@ -394,4 +428,221 @@ func TestIndexersListCMakeNote(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	out := runIndexersList(t, cmakeRepo(t))
 	mustContain(t, out, "CMake", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON")
+}
+
+// failingReader fails the test on any read: nothing may be asked.
+type failingReader struct{ t *testing.T }
+
+func (r failingReader) Read([]byte) (int, error) {
+	r.t.Error("setup read stdin under --json")
+	return 0, io.EOF
+}
+
+// H4: under --json the guided setup asks nothing, even at a terminal: its
+// output is discarded, so a question would be invisible and the read would
+// hang. --yes still accepts the default-yes offers.
+func TestSetupUnderJSONNeverPrompts(t *testing.T) {
+	h := newSetupHarness(t, true, "brew", "cmake")
+	for _, dir := range []string{pythonRepo(t), csharpRepo(t), cmakeRepo(t)} {
+		cfg, err := config.Load(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := &Global{cfg: cfg, JSON: true}
+		runGuidedSetup(context.Background(), g, failingReader{t}, io.Discard, true, false)
+	}
+	if len(h.provision) != 1 || h.provision[0] != "scip-python" {
+		t.Fatalf("provisioned %v, want scip-python", h.provision)
+	}
+	if len(h.runner.ran) != 0 {
+		t.Fatalf("ran %v", h.runner.ran)
+	}
+}
+
+func noNodeSetupRepo(t *testing.T) string {
+	t.Helper()
+	if !indexer.ManagedNodeAvailable() {
+		t.Skip("no managed Node for this platform")
+	}
+	// No node on PATH, and the toolchains in a directory of their own.
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv(indexer.ToolchainDirEnv, t.TempDir())
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"package.json": `{"name":"x"}`, "tsconfig.json": "{}", "a.ts": "export const a = 1\n"})
+	return dir
+}
+
+// H5: provision: never covers the managed Node too: setup neither offers
+// nor downloads it, and the config is not touched.
+func TestSetupManagedNodeHonoursProvisionNever(t *testing.T) {
+	h := newSetupHarness(t, false)
+	dir := noNodeSetupRepo(t)
+	if err := os.WriteFile(h.cfgPath, []byte("accuracy:\n  indexers:\n    provision: never\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := h.run(dir, "", true, false)
+	if strings.Contains(out, "Let GraphLume download its own Node.js") || strings.Contains(out, "Downloading Node.js") {
+		t.Fatalf("managed Node offered under provision: never:\n%s", out)
+	}
+	if b, _ := os.ReadFile(h.cfgPath); strings.Contains(string(b), "managed_node") {
+		t.Fatalf("config mutated:\n%s", b)
+	}
+}
+
+// H5: managed_node is recorded only after the Node is installed. Here the
+// download is refused by the test network guard, so nothing is recorded.
+func TestSetupManagedNodeRecordsConfigOnlyAfterInstall(t *testing.T) {
+	h := newSetupHarness(t, false)
+	dir := noNodeSetupRepo(t)
+	t.Setenv(download.OfflineEnv, "")
+	t.Setenv(download.TestNetworkEnv, "")
+	out := h.run(dir, "", true, false)
+	if !strings.Contains(strings.ToLower(out), "failed") {
+		t.Fatalf("the managed Node download was not attempted:\n%s", out)
+	}
+	if b, _ := os.ReadFile(h.cfgPath); strings.Contains(string(b), "managed_node") {
+		t.Fatalf("managed_node recorded though no Node was installed:\n%s", b)
+	}
+}
+
+// A yes typed at a re-offer forgets the earlier no only once the install
+// succeeds: when it fails, the user config is exactly as it was.
+func TestSetupDeclinedOfferFailedInstallKeepsTheNo(t *testing.T) {
+	h := newSetupHarness(t, true)
+	dir := pythonRepo(t)
+	if err := os.WriteFile(h.cfgPath, []byte("accuracy:\n  indexers:\n    declined:\n      - indexer:scip-python\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(h.cfgPath) //nolint:gosec // test temp path
+	setupProvision = func(_ context.Context, _ indexer.Plan, ins []indexer.Install, _ indexer.Options) ([]indexer.Installed, []indexer.ProvisionFailure) {
+		var failed []indexer.ProvisionFailure
+		for _, in := range ins {
+			failed = append(failed, indexer.ProvisionFailure{Install: in, Err: errors.New("download refused")})
+		}
+		return nil, failed
+	}
+	out := h.run(dir, "y\ny\ny\n", false, false)
+	mustContain(t, out, "You declined this before", "download refused")
+	after, _ := os.ReadFile(h.cfgPath) //nolint:gosec // test temp path
+	if !bytes.Equal(before, after) {
+		t.Fatalf("a failed install changed the user config:\nbefore:\n%s\nafter:\n%s\n%s", before, after, out)
+	}
+}
+
+// The answer to the Java offer (run it in a container when Docker answers, or
+// run the repository's build with the JDK found here) is recorded in the user
+// config only once scip-java is installed: a failed install leaves the config
+// byte-identical.
+func TestSetupJavaFailedInstallLeavesConfigAlone(t *testing.T) {
+	h := newSetupHarness(t, true)
+	bin := os.Getenv("PATH")
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\necho 27.0.0\n"), 0o700); err != nil { //nolint:gosec // test stand-in executable
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"pom.xml": "<project/>\n", "src/main/java/A.java": "class A {}\n"})
+	if err := os.WriteFile(h.cfgPath, []byte("# mine\naccuracy:\n  mode: auto\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(h.cfgPath) //nolint:gosec // test temp path
+	setupProvision = func(_ context.Context, _ indexer.Plan, ins []indexer.Install, _ indexer.Options) ([]indexer.Installed, []indexer.ProvisionFailure) {
+		var failed []indexer.ProvisionFailure
+		for _, in := range ins {
+			h.provision = append(h.provision, string(in.Indexer))
+			failed = append(failed, indexer.ProvisionFailure{Install: in, Err: errors.New("pull refused")})
+		}
+		return nil, failed
+	}
+	out := h.run(dir, strings.Repeat("y\n", 8), false, false)
+	if len(h.provision) == 0 {
+		t.Fatalf("the container offer was not taken:\n%s", out)
+	}
+	mustContain(t, out, "pull refused")
+	after, _ := os.ReadFile(h.cfgPath) //nolint:gosec // test temp path
+	if !bytes.Equal(before, after) {
+		t.Fatalf("a failed container install changed the user config:\nbefore:\n%s\nafter:\n%s\n%s", before, after, out)
+	}
+}
+
+// Java that already runs in a container is still asked for the yes to the
+// repository's build: the question says the build runs in a container,
+// defaults to no, and only its yes is recorded as build consent.
+func TestSetupJavaInAContainerAsksForTheBuild(t *testing.T) {
+	for _, tc := range []struct {
+		name, input string
+		consent     bool
+	}{
+		{"no", "n\n", false},
+		{"left at its default", "\n", false},
+		{"yes", "y\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newSetupHarness(t, true)
+			bin := os.Getenv("PATH")
+			if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\necho 27.0.0\n"), 0o700); err != nil { //nolint:gosec // test stand-in executable
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(h.cfgPath, []byte("accuracy:\n  indexers:\n    containers: [java]\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			writeFiles(t, dir, map[string]string{"pom.xml": "<project/>\n", "src/main/java/A.java": "class A {}\n"})
+			out := h.run(dir, tc.input, false, false)
+			mustContain(t, out, "Maven build with scip-java, in a container?", "java_network")
+			cfgText, _ := os.ReadFile(h.cfgPath) //nolint:gosec // test temp path
+			if got := strings.Contains(string(cfgText), "repo_builds:"); got != tc.consent {
+				t.Fatalf("build consent recorded = %v, want %v:\n%s\n%s", got, tc.consent, cfgText, out)
+			}
+		})
+	}
+}
+
+// Taking the Java container offer is not the yes to the build: that question
+// follows it in the same run, and is not asked when the offer is declined.
+// The two offers are the ones a machine with Docker and no JDK gets.
+func TestSetupJavaContainerOfferIsFollowedByTheBuildQuestion(t *testing.T) {
+	for _, tc := range []struct {
+		name, input          string
+		asked, container, ok bool
+	}{
+		{"container yes, build no", "y\nn\n", true, true, false},
+		{"container yes, build yes", "y\ny\n", true, true, true},
+		{"container no", "n\ny\n", false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newSetupHarness(t, true)
+			root := t.TempDir()
+			plan := indexer.Plan{
+				RepoRoot:  root,
+				Runner:    indexer.RunnerNative,
+				Toolchain: indexer.Toolchain{Tools: map[indexer.Tool]indexer.ToolStatus{indexer.ToolDocker: {Tool: indexer.ToolDocker, Present: true}}},
+				Steps: []indexer.Step{{
+					Project:      indexer.Project{Language: indexer.LangJava, Dir: ".", Markers: []string{"pom.xml"}},
+					MissingTools: []indexer.Tool{indexer.ToolJava, indexer.ToolMaven},
+					Blocked:      true,
+					Reason:       "java, mvn are not installed",
+				}},
+			}
+			items := indexer.SetupItems(plan, indexer.SetupEnv{GOOS: "darwin", LookPath: h.runner.LookPath})
+			if len(items) != 2 {
+				t.Fatalf("items = %+v, want the container offer and the build question", items)
+			}
+			cfg := config.Config{RepoRoot: root}
+			var out bytes.Buffer
+			s := &guidedSetup{ctx: context.Background(), g: &Global{cfg: cfg}, cfg: cfg, out: &out,
+				in: bufio.NewReader(strings.NewReader(tc.input)), interactive: true, run: h.runner, configPath: h.cfgPath,
+				declined: map[string]bool{}, again: map[string]bool{}, present: map[string]bool{}}
+			s.walk(items)
+			if got := strings.Contains(out.String(), "Maven build with scip-java, in a container?"); got != tc.asked {
+				t.Fatalf("build question asked = %v, want %v:\n%s", got, tc.asked, out.String())
+			}
+			cfgText, _ := os.ReadFile(h.cfgPath) //nolint:gosec // test temp path
+			if got := strings.Contains(string(cfgText), "containers:"); got != tc.container {
+				t.Fatalf("container recorded = %v, want %v:\n%s\n%s", got, tc.container, cfgText, out.String())
+			}
+			if got := strings.Contains(string(cfgText), "repo_builds:"); got != tc.ok {
+				t.Fatalf("build consent recorded = %v, want %v:\n%s\n%s", got, tc.ok, cfgText, out.String())
+			}
+		})
+	}
 }

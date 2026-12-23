@@ -305,7 +305,7 @@ func (r *Repo) commitPaths(ctx context.Context, c *object.Commit) ([]string, err
 		}
 	}
 
-	changes, err := object.DiffTreeContext(ctx, parentTree, tree)
+	changes, err := diffTrees(ctx, parentTree, tree)
 	if err != nil {
 		return nil, wrapCanceled(ctx, fmt.Errorf("git: diff commit %s: %w", c.Hash, err))
 	}

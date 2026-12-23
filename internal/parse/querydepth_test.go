@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/sutrakam/graphlume/pkg/model"
+
+	ts "github.com/odvcencio/gotreesitter"
 )
 
 // 10,000 nested calls took an Erlang worker 28 s inside the definition query
@@ -58,5 +60,37 @@ func TestDeepDeclarationHeaderIsQueried(t *testing.T) {
 	}
 	if res.Reason == model.ParseReasonBudgetExceeded && res.Err != nil && strings.Contains(res.Err.Error(), "nests more than") {
 		t.Fatalf("tree nested %d levels should not be dropped by maxQueryDepth (%d): %v", depth, maxQueryDepth, res.Err)
+	}
+}
+
+// treeDepth is the number of levels in the tree under n, leaves included.
+func treeDepth(n *ts.Node) int {
+	most := 0
+	for i := 0; i < n.ChildCount(); i++ {
+		if c := n.Child(i); c != nil {
+			most = max(most, treeDepth(c))
+		}
+	}
+	return most + 1
+}
+
+// deeper counts a level made only of leaves: a tree exactly one level past the
+// limit is deeper than it, whether its deepest nodes have children or not.
+func TestDeeperCountsTheLeafLevel(t *testing.T) {
+	p := NewRegistry().ForLanguage("go").(*genericParser)
+	_, tree, _, err := p.parseTree(context.Background(), []byte("package p\n\nfunc F() { _ = g(h(1)) }\n"))
+	if err != nil || tree == nil {
+		t.Fatalf("parse: %v", err)
+	}
+	root := tree.RootNode()
+	d := treeDepth(root)
+	if d < 3 {
+		t.Fatalf("depth %d is too shallow for the test", d)
+	}
+	if deeper(root, d) {
+		t.Errorf("deeper(root, %d) = true for a tree %d levels deep", d, d)
+	}
+	if !deeper(root, d-1) {
+		t.Errorf("deeper(root, %d) = false for a tree %d levels deep", d-1, d)
 	}
 }

@@ -43,7 +43,13 @@ func TestExpandIdentifiers(t *testing.T) {
 
 func TestExpandIdentifiersDeduplicates(t *testing.T) {
 	got := ExpandIdentifiers("callbackHandler callbackHandler callbackHandler")
-	if n := strings.Count(got, "callback"); n != 1 {
+	n := 0
+	for _, w := range strings.Fields(got) {
+		if w == "callback" {
+			n++
+		}
+	}
+	if n != 1 {
 		t.Errorf("expected 'callback' once, got %d in %q", n, got)
 	}
 }
@@ -66,4 +72,35 @@ func FuzzSplitIdentifier(f *testing.F) {
 		}
 		_ = ExpandIdentifiers(s)
 	})
+}
+
+// TestCodeTokenizerSplits pins the words an identifier is indexed under:
+// its camelCase, snake_case, kebab-case and letter/digit parts, then the
+// whole identifier, lowercased with its separators removed, so a search for
+// the exact name and a search for one of its words both find it.
+func TestCodeTokenizerSplits(t *testing.T) {
+	cases := []struct {
+		in   string
+		want []string
+	}{
+		{"getUserID", []string{"get", "user", "id", "getuserid"}},
+		{"get_user_id", []string{"get", "user", "id", "getuserid"}},
+		{"user-id-map", []string{"user", "id", "map", "useridmap"}},
+		{"utf8Decode", []string{"utf", "decode", "utf8decode"}},
+		{"sha256_sum", []string{"sha", "256", "sha256", "sum", "sha256sum"}},
+		{"HTTP2Server", []string{"http", "server", "http2server"}},
+		{"simple", []string{"simple"}},
+		{"v2", []string{"v2"}},
+		{"x", nil},
+		{"", nil},
+	}
+	for _, c := range cases {
+		got := CodeTokens(c.in)
+		if strings.Join(got, " ") != strings.Join(c.want, " ") {
+			t.Errorf("CodeTokens(%q) = %v, want %v", c.in, got, c.want)
+		}
+	}
+	if got := ExpandIdentifiers("getUserID"); got != "get user id getuserid" {
+		t.Errorf("ExpandIdentifiers(getUserID) = %q, want %q", got, "get user id getuserid")
+	}
 }

@@ -21,7 +21,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
+
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // minHubDegree floors any percentile-derived limit.
@@ -52,7 +55,7 @@ type PrunedHub struct {
 	// context-free property of the node.
 	Degree int `json:"degree"`
 
-	// Depth is the hop count at which the node sat when it was refused.
+	// Depth is the same node's Node.Depth in the result.
 	Depth int `json:"depth"`
 }
 
@@ -68,15 +71,23 @@ func (g *Graph) hubLimit(ctx context.Context, runID int64, q Query, scans []edge
 	if q.HubDegreeLimit > 0 {
 		return q.HubDegreeLimit, nil
 	}
-	if q.HubPercentile <= 0 {
+	if err := checkHubPercentile(q.HubPercentile); err != nil {
+		return 0, err
+	}
+	if q.HubPercentile == 0 {
 		return 0, nil
 	}
-	if q.HubPercentile > 1 {
-		return 0, fmt.Errorf("graph: hub percentile %v out of range (0,1]", q.HubPercentile)
-	}
 
+	// A committed run's edges are rewritten in place (resolve, incremental
+	// index, compiler imports), and each such pass moves mutation_seq, so the
+	// distribution is a constant of (run, sequence, filters), not of the run.
+	seq, err := g.mutationSeq(ctx, runID)
+	if err != nil {
+		return 0, err
+	}
 	key := hubLimitKey{
 		runID: runID,
+		seq:   seq,
 		pct:   q.HubPercentile,
 		scans: fmt.Sprint(scans),
 		kinds: fmt.Sprint(q.Kinds),
@@ -115,6 +126,35 @@ func (g *Graph) hubLimit(ctx context.Context, runID int64, q Query, scans []edge
 	return deg, nil
 }
 
+// checkHubPercentile reports an error for a HubPercentile outside (0, 1].
+// Zero means unset and passes. NaN and the infinities are refused explicitly:
+// NaN compares false against both bounds, so a range check alone lets it
+// through, where it disables pruning without a word and, as a cache key, never
+// matches itself.
+func checkHubPercentile(p float64) error {
+	if p == 0 {
+		return nil
+	}
+	if math.IsNaN(p) || math.IsInf(p, 0) || p < 0 || p > 1 {
+		return fmt.Errorf("graph: hub percentile %v out of range (0,1]", p)
+	}
+	return nil
+}
+
+// percentileRank is the 1-based rank percentileQuery selects among total
+// ranked degrees: MAX(1, CAST(total * pct AS INTEGER)). The CSR path uses it
+// so both paths resolve the same limit.
+func percentileRank(total int, pct float64) int {
+	rank := int(float64(total) * pct)
+	if rank < 1 {
+		rank = 1
+	}
+	if rank > total {
+		rank = total
+	}
+	return rank
+}
+
 // maxHubLimitCache bounds the memo; see hubLimit.
 const maxHubLimitCache = 64
 
@@ -123,6 +163,7 @@ const maxHubLimitCache = 64
 // unfiltered walk's threshold and prune the wrong nodes.
 type hubLimitKey struct {
 	runID int64
+	seq   int64
 	pct   float64
 	scans string
 	kinds string
@@ -204,53 +245,6 @@ func percentileQuery(scans []edgeDir, nKinds, nConfs int) string {
 	return b.String()
 }
 
-// partitionHubs splits one frontier into the nodes that may be expanded and the
-// hubs that may not.
-//
-// Degrees are read with one grouped query per chunk per direction — the same
-// shape and the same chunking as forEachHop, so enabling pruning costs one
-// extra round trip per level, not one per node. When pruning is off this
-// function is never called and the traversal issues exactly the queries it
-// always did.
-func (g *Graph) partitionHubs(
-	ctx context.Context,
-	runID int64,
-	frontier []int64,
-	roots map[int64]struct{},
-	depth, limit int,
-	q Query,
-	scans []edgeDir,
-) (keep []int64, pruned []PrunedHub, err error) {
-	degrees, err := g.degrees(ctx, runID, frontier, q, scans)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	// depth is the level Traverse is ABOUT TO expand into, but frontier holds
-	// nodes already sitting at the level below it — the same nodes recorded in
-	// res.Nodes with Node.Depth == depth-1. A pruned hub's Depth must match
-	// that recorded Node.Depth, or a caller joining PrunedHubs to Nodes on
-	// depth gets a wrong answer.
-	nodeDepth := depth - 1
-
-	keep = make([]int64, 0, len(frontier))
-	for _, id := range frontier {
-		// Roots are never pruned. A caller who asked about a hub is asking for
-		// exactly the neighbours pruning would withhold, and returning a lone
-		// node for that query answers nothing.
-		if _, isRoot := roots[id]; isRoot {
-			keep = append(keep, id)
-			continue
-		}
-		if d := degrees[id]; d > limit {
-			pruned = append(pruned, PrunedHub{SymbolID: id, Degree: d, Depth: nodeDepth})
-			continue
-		}
-		keep = append(keep, id)
-	}
-	return keep, pruned, nil
-}
-
 // degrees counts, per frontier node, the edges the walk would follow from it.
 //
 // The count applies the query's own kind and confidence filters so it measures
@@ -324,7 +318,7 @@ func (g *Graph) degrees(
 // degreeQuery counts a chunk of frontier nodes' edges in one grouped statement.
 //
 // INDEXED BY for the same measured reason hopQuery names it: without ANALYZE
-// statistics SQLite will happily pick idx_edges_conf and scan every edge of a
+// statistics SQLite will happily scan every edge of a
 // confidence instead of seeking the frontier through idx_edges_src. The index
 // also supplies the grouping order, so the GROUP BY costs no sort.
 func degreeQuery(dir edgeDir, nIDs, nKinds, nConfs int) string {
@@ -353,9 +347,7 @@ func degreeQuery(dir edgeDir, nIDs, nKinds, nConfs int) string {
 // no caller-supplied text reaches the SQL.
 func writeEdgeFilters(b *strings.Builder, nKinds, nConfs int) {
 	if nKinds > 0 {
-		b.WriteString(" AND kind IN (")
-		writePlaceholders(b, nKinds)
-		b.WriteString(")")
+		b.WriteString(" AND " + store.EdgeKindIDIn("", nKinds))
 	}
 	if nConfs > 0 {
 		b.WriteString(" AND confidence IN (")

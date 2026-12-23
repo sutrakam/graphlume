@@ -1,8 +1,8 @@
 package parse
 
 import (
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"path"
-	"regexp"
 	"strings"
 
 	ts "github.com/odvcencio/gotreesitter"
@@ -54,6 +54,12 @@ func init() {
 ((unconditional_assignable_selector (identifier) @name @reference.call) . (selector (argument_part)))
 (new_expression (type_identifier) @name @reference.call)
 (const_object_expression (type_identifier) @name @reference.call)
+
+; Inheritance ("extends B with M implements I") is read by inheritanceQueries
+; (inheritance_more.go). A type test ("event is X", Bloc's mapEventToState) and a type
+; argument ("on<X>(...)", "List<X>") name a type: reference.type binds only to a type.
+(type_test (type_identifier) @name @reference.type)
+(type_arguments (type_identifier) @name @reference.type)
 
 (class_definition (identifier) @name) @definition.class
 (class_definition (mixin_application_class . (identifier) @name)) @definition.class
@@ -112,6 +118,7 @@ func init() {
 // the signature or of the method_signature that wraps it.
 func dartBodies(root *ts.Node, lang *ts.Language, _ string, _ []byte, tags []ts.Tag) map[uint32]definitionFix {
 	var fixes map[uint32]definitionFix
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if !strings.HasPrefix(tag.Kind, "definition.") {
 			continue
@@ -121,7 +128,7 @@ func dartBodies(root *ts.Node, lang *ts.Language, _ string, _ []byte, tags []ts.
 		default:
 			continue
 		}
-		n := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		n := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		for depth := 0; n != nil && depth < 4; depth++ {
 			if sib := n.NextSibling(); sib != nil && sib.Type(lang) == "function_body" {
 				if fixes == nil {
@@ -244,10 +251,10 @@ func dartCallShape(src []byte, at int) callShape {
 
 // dartNoise matches what is not code in a directive: comments and string
 // literals (the URIs, which may hold a "show" or "hide" of their own).
-var dartNoise = regexp.MustCompile(`//[^\n]*|/\*[\s\S]*?\*/|'[^']*'|"[^"]*"`)
+var dartNoise = relazy.New(`//[^\n]*|/\*[\s\S]*?\*/|'[^']*'|"[^"]*"`)
 
 // dartCombinator is one `show a, b` or `hide a, b` clause.
-var dartCombinator = regexp.MustCompile(`\b(show|hide)\s+([\w$]+(?:\s*,\s*[\w$]+)*)`)
+var dartCombinator = relazy.New(`\b(show|hide)\s+([\w$]+(?:\s*,\s*[\w$]+)*)`)
 
 // dartCombinators reads the `show` and `hide` clauses of an import or export
 // statement as directives: `show:f,g` and `hiding:h`. A statement with none
@@ -280,3 +287,8 @@ func dartCombinators(clause string) []string {
 	}
 	return out
 }
+
+// isDartMixin reports a `mixin Name { ... }` declaration, whose members the
+// scope walk names under it (shape.go). The node type is compared here, where
+// it is Dart's: D has a mixin_declaration of its own, which is no scope.
+func isDartMixin(typ string) bool { return typ == "mixin_declaration" }

@@ -31,8 +31,7 @@ import (
 // index_runs look rows up through them) stay in place, so a run that has to be
 // aborted or reclaimed never turns a cascade into a table scan per row.
 var deferrableIndexes = []string{
-	"idx_refs_run_name",
-	"idx_refs_status",
+	"idx_refs_pending",
 	"idx_refs_file_line",
 	"idx_refs_name_binding",
 	"idx_refs_bound_sites",
@@ -42,11 +41,12 @@ var deferrableIndexes = []string{
 }
 
 // deferrableTriggerPrefixes select the run_stats and file_rollup triggers
-// (migration 0001). They clear a run's stored coverage figures, or record the
-// files whose rollup rows went stale, when the run's rows change. A staging run
-// has no figures to clear and is summed whole when it is published, so for the
-// duration of its load they do nothing at a cost per row.
-var deferrableTriggerPrefixes = []string{"run_stats_", "file_rollup_"}
+// (migration 0001) and the graph_change triggers (0037). They clear a run's
+// stored coverage figures, or record the files whose rollup rows or graph
+// snapshots went stale, when the run's rows change. A staging run has no
+// figures to clear and is summed and read whole when it is published, so for
+// the duration of its load they do nothing at a cost per row.
+var deferrableTriggerPrefixes = []string{"run_stats_", "file_rollup_", "graph_change_"}
 
 // deferrableTrigger reports whether a trigger is one a first index sets aside.
 func deferrableTrigger(name string) bool {
@@ -83,7 +83,24 @@ func (r *Registry) BulkLoadEligible(ctx context.Context) (bool, error) {
 // Call it only when BulkLoadEligible is true, and pair it with RestoreDeferred
 // before the run is published.
 func (r *Registry) DeferBulkObjects(ctx context.Context) (int, error) {
-	tx, err := r.db.BeginTx(ctx, nil)
+	return r.deferObjects(ctx, true)
+}
+
+// DeferTriggers drops the deferrable triggers only, for a run that replaces a
+// published one. Its indexes stay: readers of the published revision use
+// them for as long as the load takes. The triggers have nothing to do for the
+// staging run (its figures are summed when it is published) but are
+// evaluated for every row it writes, which was half of a second full index.
+//
+// Pair it with RestoreDeferred before the run is published. A writer that
+// does not take the index lock can change the published run meanwhile, so
+// the restore marks that run's figures stale, as the triggers would have.
+func (r *Registry) DeferTriggers(ctx context.Context) (int, error) {
+	return r.deferObjects(ctx, false)
+}
+
+func (r *Registry) deferObjects(ctx context.Context, indexes bool) (int, error) {
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("registry: defer schema objects: begin: %w", err)
 	}
@@ -108,6 +125,9 @@ func (r *Registry) DeferBulkObjects(ctx context.Context) (int, error) {
 	}
 
 	for _, name := range deferrableIndexes {
+		if !indexes {
+			break
+		}
 		var stmt sql.NullString
 		err := tx.QueryRowContext(ctx,
 			`SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?`, name).Scan(&stmt)
@@ -219,7 +239,7 @@ func (r *Registry) RestoreDeferred(ctx context.Context) (int, error) {
 }
 
 func (r *Registry) restoreOne(ctx context.Context, o DeferredObject) error {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: restore %s %s: begin: %w", o.Kind, o.Name, err)
 	}
@@ -241,6 +261,11 @@ func (r *Registry) restoreOne(ctx context.Context, o DeferredObject) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM deferred_schema WHERE name = ?`, o.Name); err != nil {
 		return fmt.Errorf("registry: restore %s %s: forget: %w", o.Kind, o.Name, err)
 	}
+	if o.Kind == "trigger" {
+		if err := markPublishedStale(ctx, tx); err != nil {
+			return fmt.Errorf("registry: restore %s %s: %w", o.Kind, o.Name, err)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("registry: restore %s %s: commit: %w", o.Kind, o.Name, err)
 	}
@@ -260,4 +285,36 @@ func ifNotExists(stmt string) string {
 		}
 	}
 	return stmt
+}
+
+// markPublishedStale does what the set-aside triggers would have done for a
+// write to the published run while they were away: its stored figures stop
+// being trusted, and its file rollup is summed whole at the next update. With
+// no published run (a first index) there is nothing to mark.
+func markPublishedStale(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE run_stats SET valid = 0
+		 WHERE valid = 1 AND index_run_id IN (SELECT id FROM index_runs WHERE committed = 1)`); err != nil {
+		return fmt.Errorf("invalidate the published figures: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT OR IGNORE INTO file_rollup_dirty (index_run_id, file_id)
+		SELECT id, 0 FROM index_runs WHERE committed = 1`); err != nil {
+		return fmt.Errorf("mark the published file rollup stale: %w", err)
+	}
+	// The graph change log missed those writes too: file 0 makes every
+	// snapshot of the published run load it whole.
+	if _, err := tx.ExecContext(ctx, `
+		INSERT OR IGNORE INTO graph_change_log (index_run_id, seq, file_id)
+		SELECT id, mutation_seq, 0 FROM index_runs WHERE committed = 1`); err != nil {
+		return fmt.Errorf("mark the published graph changed: %w", err)
+	}
+	// And the write count, so a view keyed on the fingerprint reloads too.
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO graph_change_count (index_run_id, writes)
+		SELECT id, 1 FROM index_runs WHERE committed = 1
+		    ON CONFLICT (index_run_id) DO UPDATE SET writes = writes + 1`); err != nil {
+		return fmt.Errorf("count the published run's writes: %w", err)
+	}
+	return nil
 }

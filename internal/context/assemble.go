@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sutrakam/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/slice"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
@@ -111,18 +112,88 @@ func assemble(ctx context.Context, cache *catalogueCache, reg Registry, g Graph,
 		return Pack{}, err
 	}
 
-	seeds := findSeeds(cat, intent, tuning.Thresholds)
-	lexical, err := searchLexical(ctx, reg, intent, tuning.Thresholds)
-	if err != nil {
+	// What each word says about THIS repository, not only its part in the
+	// sentence: a word most files contain must not outvote the task's rare
+	// one. See rarity.go.
+	// The same queries are the text evidence: every file each term is in.
+	rarityTerms := intent.Terms
+	if len(rarityTerms) > maxRarityTerms {
+		rarityTerms = rarityTerms[:maxRarityTerms]
+	}
+	matches := matchTerms(ctx, reg, rarityTerms)
+	if err := ctx.Err(); err != nil {
 		return Pack{}, err
 	}
+	intent = weighByRarity(matches, len(cat.files), intent)
+
+	seeds := findSeeds(cat, intent, tuning.Thresholds)
+	lexical := lexicalHits(intent, matches, tuning.Thresholds)
 	// Text evidence seeds the walk too. Without this the call graph is
 	// unreachable whenever the task is phrased in the user's vocabulary rather
 	// than the code's — see addLexicalSeeds.
 	// And each function's and method's own text, which finds a definition
 	// deep in a long file that file-level text ranks out of reach.
 	defEvidence := definitionEvidence(cat, intent, searchDefinitions(ctx, reg, intent, tuning.Thresholds))
-	seeds = addLexicalSeeds(cat, intent, seeds, lexical, defEvidence, tuning.Thresholds)
+	seeds = addLexicalSeeds(ctx, cat, intent, seeds, lexical, defEvidence, tuning.Thresholds)
+	seeds = withExplicitSeeds(cat, seeds, req.Seeds)
+
+	// The caller's expand terms: one more lexical signal, below the task's
+	// own words. Fail open, as for semantic search: a search that cannot
+	// run is a note, and the pack is the one without them.
+	expTerms, expNotes := parseExpand(req.Task, req.Expand)
+	pack.Notes = append(pack.Notes, expNotes...)
+	var expHits map[int64]*ExpansionMatch
+	if len(expTerms) > 0 {
+		hits, eerr := expansionHits(ctx, reg, expTerms, tuning.Thresholds)
+		if eerr != nil {
+			if cerr := ctx.Err(); cerr != nil {
+				return Pack{}, cerr
+			}
+			pack.Notes = append(pack.Notes, "The expand terms were not searched ("+eerr.Error()+"); "+
+				"the pack is from the task's own words only.")
+		} else {
+			expHits = hits
+			pack.Notes = append(pack.Notes, expansionNote(expTerms, expHits))
+		}
+	}
+
+	// Semantic hits, when semantic search is on: one more seed signal, fused
+	// with the lexical list and corroborated by it (see addSemanticSeeds).
+	// Fail open: any reason it cannot answer is a note, and the pack is the
+	// lexical one.
+	var semHits []SemanticHit
+	if req.Semantic != nil {
+		// A pack reads test files' symbols too. Leaving them out of the
+		// shortlist cost the payment fixture one answer in the recall
+		// harness (rank 5 became 6) and gained nothing elsewhere, and a
+		// pack never seeds from a test anyway (addSemanticSeeds).
+		sem := req.Semantic
+		if ti, ok := sem.(TestInclusiveSearcher); ok {
+			sem = ti.IncludingTests()
+		}
+		hits, serr := sem.SemanticSearch(ctx, runID, req.Task, tuning.SemanticLimit)
+		if serr != nil {
+			if cerr := ctx.Err(); cerr != nil {
+				return Pack{}, cerr
+			}
+			pack.Notes = append(pack.Notes, "Semantic search was not used for this task ("+serr.Error()+"); "+
+				"the pack is from names, text and the graph only.")
+		} else {
+			semHits = hits
+		}
+	}
+	// The structural facts fusion weighs: the working diff, a used export,
+	// an explicit deprecation, a vendored or generated path.
+	near, nearFiles := nearSet(cat, req.WorkingDiff)
+	structure, structNote := symbolStructures(ctx, reg, runID, cat, semanticIDs(semHits), near)
+	if err := ctx.Err(); err != nil {
+		return Pack{}, err
+	}
+	if structNote != "" {
+		pack.Notes = append(pack.Notes, structNote)
+	}
+	seeds = addSemanticSeeds(cat, req.Task, seeds, semHits, lexical, expHits, defEvidence, structure, tuning.Thresholds)
+	seeds = addExpansionSeeds(cat, req.Task, intent, expTerms, seeds, lexical, expHits, nearFiles, tuning.Thresholds)
 
 	reached, notes, err := expand(ctx, g, expansionRoots(cat, seeds), budget, tuning.Thresholds)
 	if err != nil {
@@ -132,10 +203,13 @@ func assemble(ctx context.Context, cache *catalogueCache, reg Registry, g Graph,
 	pack.Interpretation = interpret(intent, seedNames(cat, seeds), len(reached))
 
 	b := newBuilder(cat, intent, tuning, budget, reg, runID)
+	b.observed = req.Observed
 	b.fromSeeds(seeds)
 	b.fromGraph(reached)
 	b.fromLexical(lexical)
 	b.fromDefinitions(defEvidence)
+	b.fromSemantic(semHits)
+	b.fromExpansion(expHits, len(expTerms))
 	if err := b.fromData(ctx); err != nil {
 		return Pack{}, err
 	}
@@ -184,6 +258,14 @@ type builder struct {
 	// task named, or failing that the shallowest symbol the traversal reached.
 	keyMember map[int64]int64
 	keyDepth  map[int64]int
+
+	// discoveryRoots are the seeds only a semantic hit or the expand terms
+	// chose. Being a root of the walk is not graph evidence for them; see
+	// fromGraph.
+	discoveryRoots map[int64]bool
+
+	// observed is Request.Observed.
+	observed map[int64]float64
 }
 
 // expansionRoots are the seeds the graph walk starts from: every seed except
@@ -221,6 +303,8 @@ func newBuilder(cat *catalogue, in Intent, t Tuning, b Budget, reg Registry, run
 		memberSeen: map[int64]map[int64]bool{},
 		keyMember:  map[int64]int64{},
 		keyDepth:   map[int64]int{},
+
+		discoveryRoots: map[int64]bool{},
 	}
 }
 
@@ -274,6 +358,30 @@ func (b *builder) fromSeeds(seeds []seed) {
 	// worth showing.
 	for _, s := range seeds {
 		c := b.unitFor(s.symbolID)
+		if s.fromExpansion {
+			// As a semantic seed: no name score, admitted by the expand
+			// terms its file matched (admit).
+			c.expansionSeed = true
+			b.discoveryRoots[s.symbolID] = true
+			b.noteMember(c, s.symbolID, -1)
+			if _, ok := b.keyMember[c.unitID]; !ok {
+				b.keyMember[c.unitID] = s.symbolID
+				b.keyDepth[c.unitID] = -1
+			}
+			continue
+		}
+		if s.fromSemantic {
+			// Not a name match, so no name score: what admits it is the
+			// semantic signal and the term that corroborates it (admit).
+			c.semanticSeed = true
+			b.discoveryRoots[s.symbolID] = true
+			b.noteMember(c, s.symbolID, -1)
+			if _, ok := b.keyMember[c.unitID]; !ok {
+				b.keyMember[c.unitID] = s.symbolID
+				b.keyDepth[c.unitID] = -1
+			}
+			continue
+		}
 		if s.score > c.nameScore {
 			c.nameScore, c.nameTerms, c.nameFromText = s.score, s.matched, s.fromText
 		}
@@ -295,6 +403,13 @@ func (b *builder) fromGraph(reached map[int64]reach) {
 
 	for _, id := range ids {
 		r := reached[id]
+		if r.depth == 0 && b.discoveryRoots[id] {
+			// A root is reached by no edge. For a name seed that does not
+			// matter (the name admits it first); for a semantic or
+			// expansion seed it would count the lead twice, as a lead and as
+			// a path.
+			continue
+		}
 		if fileID, ok := b.cat.topLevel[id]; ok {
 			b.fromTopLevel(fileID, r)
 			continue
@@ -355,7 +470,7 @@ func (b *builder) fromLexical(hits map[int64]*lexicalHit) {
 			best = h.best
 		}
 	}
-	total := b.intent.TotalWeight()
+	total := b.intent.textTotal()
 
 	fileIDs := make([]int64, 0, len(hits))
 	for id := range hits {
@@ -642,11 +757,15 @@ func (b *builder) finishSignals(seeds []seed) {
 			}
 			c.centrality = cent
 		}
+		if id > 0 {
+			c.hot = b.observed[id]
+		}
 		if span > 0 && id > 0 {
 			if f, ok := b.cat.files[b.cat.symbols[id].FileID]; ok {
 				c.recency = float64(f.ModTimeUnix-b.cat.minMod) / float64(span)
 			}
 		}
+		c.sampleData = sampleDataPath(c.path, b.intent)
 		if c.relates == "" {
 			switch {
 			case c.pathConf != "":
@@ -744,6 +863,7 @@ func (b *builder) choose(ctx context.Context) ([]Item, []Exclusion, []string) {
 				Name: c.name, Path: c.path,
 				Reason: fmt.Sprintf("relevance %.2f is below this task's cut-off of %.2f "+
 					"(%s), so it would cost more context than it explains", c.score, floor, c.via),
+				BelowFloor: true, Score: c.score, Floor: floor, Via: fmt.Sprint(c.via),
 			})
 			continue
 		}
@@ -755,7 +875,7 @@ func (b *builder) choose(ctx context.Context) ([]Item, []Exclusion, []string) {
 		// were listed sat above a list of 12. A sample is useful; a sample
 		// described as the whole set is a false statement about the answer.
 		notes = append(notes, fmt.Sprintf(
-			"%s scored below the marginal-value cut-off and were left out. The excluded "+
+			"%s "+MarginalNoteText+" and were left out. The excluded "+
 				"list below is a sample of at most %d of them, not the full set.",
 			plural(thin, "further candidate"), b.tuning.MaxExclusions))
 	}
@@ -772,7 +892,7 @@ func (b *builder) choose(ctx context.Context) ([]Item, []Exclusion, []string) {
 		if len(excluded) >= b.tuning.MaxExclusions {
 			break
 		}
-		if c.lexical == 0 && c.nameScore == 0 {
+		if c.lexical == 0 && c.nameScore == 0 && c.expansion == 0 {
 			continue
 		}
 		excluded = append(excluded, Exclusion{
@@ -842,7 +962,7 @@ func (b *builder) fit(ctx context.Context, ranked []*candidate, excluded *[]Excl
 
 	items := make([]Item, 0, len(chosen))
 	for _, c := range chosen {
-		items = append(items, Item{
+		it := Item{
 			Kind:       c.kind,
 			Name:       c.name,
 			FQN:        c.fqn,
@@ -851,7 +971,32 @@ func (b *builder) fit(ctx context.Context, ranked []*candidate, excluded *[]Excl
 			Relevance:  round2(c.score),
 			Why:        b.why(c),
 			Confidence: string(c.relates),
-		})
+		}
+		if sym, ok := b.cat.symbols[c.unitID]; ok && c.unitID > 0 && sym.Range.End.Line > c.line {
+			it.EndLine = sym.Range.End.Line
+		}
+		if c.via == admitSemantic {
+			// Found by meaning, corroborated by one task word: a discovery
+			// mode, never a confidence (plan §2, invariant 3). admit puts a
+			// unit here only when no name, graph path, test or table
+			// relates it, so the confidence finishSignals defaulted to is
+			// not a relationship's, and is dropped.
+			it.DiscoveryMode = DiscoveryModeSemanticSeed
+			it.Confidence = ""
+		}
+		if c.via == admitExpansion {
+			// Admitted only once the caller's guesses were counted: a
+			// discovery mode, never a confidence, for the reason above.
+			it.DiscoveryMode = DiscoveryModeAgentExpansion
+			it.Confidence = ""
+		}
+		if c.via == admitLexical && lexiconOnly(b.intent, c.lexTerms) {
+			// Found only through words the lexicon supplied: a discovery
+			// mode, never a confidence.
+			it.DiscoveryMode = DiscoveryModeDomainLexicon
+			it.Confidence = ""
+		}
+		items = append(items, it)
 	}
 
 	// items and chosen are parallel, which is also why the excerpt stage does not
@@ -942,7 +1087,7 @@ func (b *builder) allocationNote(items []Item, chosen []*candidate, envelope int
 		return nil
 	}
 	return []string{fmt.Sprintf(
-		"Source was allocated by relevance, not evenly: %s of %s carry an excerpt inside a "+
+		AllocationNotePrefix+", not evenly: %s of %s carry an excerpt inside a "+
 			"~%d-character source budget, and %s named without it. An item marked \"%% of the "+
 			"strongest item's relevance\" fell below the cliff (%.0f%% of the strongest), where its "+
 			"bytes would cost more than they teach; one marked \"past this pack's source budget\" "+
@@ -994,7 +1139,12 @@ func (b *builder) addExcerpts(ctx context.Context, items []Item, chosen []*candi
 		if lines <= 0 {
 			continue
 		}
-		excerpt := clipToChars(sliceLines(text, start, lines), c.bodyChars)
+		// A body over its grant is condensed (control flow kept, plain runs
+		// marked with their line range) before any clipping, so the tail of
+		// the unit is not what gets lost.
+		window := sliceLines(text, start, lines)
+		window = condenseBody(window, max(start, 1), b.cat.files[fileID].Language, c.bodyChars)
+		excerpt := clipToChars(window, c.bodyChars)
 		if excerpt == "" {
 			continue
 		}
@@ -1113,6 +1263,32 @@ func (b *builder) why(c *candidate) string {
 		parts = append(parts, "persistence touched by "+c.tableOwner)
 	case admitLexical:
 		parts = append(parts, "matches "+quoteList(c.lexTerms)+" textually"+c.inBody())
+	case admitSemantic:
+		what := c.semanticMember
+		if what == "" {
+			what = c.name
+		}
+		parts = append(parts, fmt.Sprintf("found by semantic search (%s is #%d by meaning, a lead to verify, not a relationship); "+
+			"text matches %s%s", what, c.semanticRank, quoteList(c.lexTerms), c.inBody()))
+		if c.semanticSeed {
+			parts = append(parts, "the graph walk starts here")
+		}
+	case admitExpansion:
+		parts = append(parts, "found by the expand "+termNoun(len(c.expTerms))+" "+quoteList(c.expTerms)+
+			", the caller's guesses at names in the code (a lead to verify, not a relationship)")
+		if len(c.lexTerms) > 0 {
+			parts = append(parts, "text also matches "+quoteList(c.lexTerms)+c.inBody())
+		}
+		if c.semantic > 0 {
+			what := c.semanticMember
+			if what == "" {
+				what = c.name
+			}
+			parts = append(parts, fmt.Sprintf("near the task by meaning (%s is #%d)", what, c.semanticRank))
+		}
+		if c.semanticSeed || c.expansionSeed {
+			parts = append(parts, "the graph walk starts here")
+		}
 	}
 
 	if c.via == admitNamed && c.depth > 0 {
@@ -1124,8 +1300,12 @@ func (b *builder) why(c *candidate) string {
 	if len(c.tables) > 0 && c.via != admitData {
 		parts = append(parts, tableList(c.tables))
 	}
-	if c.via != admitLexical && len(c.lexTerms) > 0 && (c.via != admitNamed || !c.nameFromText) {
+	if c.via != admitLexical && c.via != admitSemantic && c.via != admitExpansion && len(c.lexTerms) > 0 &&
+		(c.via != admitNamed || !c.nameFromText) {
 		parts = append(parts, "text also matches "+quoteList(c.lexTerms)+c.inBody())
+	}
+	if c.via != admitExpansion && len(c.expTerms) > 0 {
+		parts = append(parts, "also matches the expand "+termNoun(len(c.expTerms))+" "+quoteList(c.expTerms))
 	}
 	// A body the allocator withheld is reported on the item that lost it. The
 	// item is still NAMED — an agent can open the file itself — and "we chose not
@@ -1189,6 +1369,10 @@ func tableList(ts []tableRef) string {
 func seedNames(cat *catalogue, seeds []seed) []string {
 	var out []string
 	for _, s := range seeds {
+		if s.fromExpansion {
+			// The task did not name it; the expansion note accounts for it.
+			continue
+		}
 		if n := cat.symbols[s.symbolID].Name; !contains(out, n) {
 			out = append(out, n)
 		}
@@ -1277,6 +1461,11 @@ func (b *builder) addSignatures(ctx context.Context, items []Item, chosen []*can
 		if len(sig) > maxSignatureChars {
 			sig = sig[:maxSignatureChars-1] + "…"
 		}
+		if doc := b.cat.doc(ctx, c.unitID); doc != "" {
+			// The first paragraph of the symbol's own doc comment: what it is
+			// for, on one line, where the signature says only how to call it.
+			sig += "\n// " + doc
+		}
 		clean, _ := security.Redact(sig)
 		items[i].Excerpt = clean
 		c.sigOnly = true
@@ -1316,4 +1505,33 @@ func isAnnotationOrComment(t string) bool {
 		}
 	}
 	return false
+}
+
+// condenseBody is slice.Condense; a variable so the allocator's tests can
+// measure plain clipping, which condensing would otherwise hide.
+var condenseBody = slice.Condense
+
+// withExplicitSeeds puts the caller's own seeds ahead of the ones found from
+// the task. They carry the top name score, so the unit they sit in is shown
+// for them, and a seed the task also found is not listed twice.
+func withExplicitSeeds(cat *catalogue, found []seed, ids []int64) []seed {
+	if len(ids) == 0 {
+		return found
+	}
+	have := map[int64]bool{}
+	out := make([]seed, 0, len(ids)+len(found))
+	for _, id := range ids {
+		sym, ok := cat.symbols[id]
+		if !ok || have[id] {
+			continue
+		}
+		have[id] = true
+		out = append(out, seed{symbolID: id, score: 1, matched: []string{sym.Name}})
+	}
+	for _, s := range found {
+		if !have[s.symbolID] {
+			out = append(out, s)
+		}
+	}
+	return out
 }

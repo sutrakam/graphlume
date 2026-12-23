@@ -49,4 +49,6 @@
   local). Everything after the break is read as the rows of a matrix
   (`matrix_row`), so a short-form method after it is lost; the long forms,
   structs and consts after it are still found. A definition inside the broken
-  function's body is not extracted.
+  function's body is not extracted. From gotreesitter v0.59 that construct
+  reads cleanly (`giveup.jl` now has no error at all); the ERROR patterns stay
+  for whatever else makes the grammar give up.

@@ -50,7 +50,8 @@ Rules:
   model to choose between.
 - Adding a verb is a design decision about a new kind of answer. It happens in
   `internal/mcp/names.go`, with a line in the table above.
-- Prompts follow the same form: `plan_refactor`, `changes`, `get_oriented`.
+- Prompts follow the same form: `plan_refactor`, `review_change`,
+  `review_brief`, `get_oriented`, `partition_work`.
 
 Enforced by `TestEveryToolNameFollowsTheConvention` in `internal/mcp`.
 
@@ -138,7 +139,7 @@ A tool, a command and a flag each have exactly one name. Nothing has an alias.
 
 ## Go code
 
-The full standard is in [design and architecture](../DESIGN_AND_ARCHITECTURE.md#3-code-conventions--engineering-standards).
+The full standard is in [architecture](../architecture.md#code-conventions).
 The parts about names:
 
 | Thing | Rule | Example |

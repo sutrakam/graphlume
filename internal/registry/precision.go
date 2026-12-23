@@ -81,6 +81,12 @@ type PrecisionReport struct {
 const (
 	resolverSource     = `(CASE WHEN e.prior_source <> '' THEN e.prior_source ELSE e.source END)`
 	resolverConfidence = `(CASE WHEN e.prior_source <> '' THEN e.prior_confidence ELSE e.confidence END)`
+	// resolverSourceOfEdge is resolverSource on the edges table itself, whose
+	// source is an id (migration 0031).
+	resolverSourceOfEdge = `(CASE WHEN e.prior_source <> '' THEN e.prior_source ELSE ` + edgeSourceOfE + ` END)`
+	edgeSourceOfE        = `(SELECT name FROM edge_sources WHERE id = e.source_id)`
+	// compilerSourceID is edge_sources.id of 'compiler' (store.SourceCompilerID).
+	compilerSourceID = `1`
 )
 
 func (r *Registry) ResolutionPrecision(ctx context.Context, runID int64) (PrecisionReport, error) {
@@ -90,16 +96,19 @@ func (r *Registry) ResolutionPrecision(ctx context.Context, runID int64) (Precis
 		dst   *int64
 		query string
 	}{
-		{&rep.HeuristicEdges, `SELECT COUNT(*) FROM edges e
-		   WHERE e.index_run_id = ? AND e.kind IN ('CALLS', 'INSTANTIATES')
-		     AND ` + resolverSource + ` = 'source_code'`},
-		{&rep.CompilerEdges, `SELECT COUNT(*) FROM edges
+		{&rep.HeuristicEdges, `SELECT
+		     (SELECT COUNT(*) FROM edges_v e
+		       WHERE e.index_run_id = ?1 AND e.kind IN ('CALLS', 'INSTANTIATES')
+		         AND ` + resolverSource + ` = 'source_code')
+		   + (SELECT COUNT(*) FROM edge_withdrawals w
+		       WHERE w.index_run_id = ?1 AND w.kind IN ('CALLS', 'INSTANTIATES') AND w.source = 'source_code' AND w.reason NOT LIKE 'declared-disputed%')`},
+		{&rep.CompilerEdges, `SELECT COUNT(*) FROM edges_v
 		   WHERE index_run_id = ? AND source = 'compiler'`},
 		{&rep.JudgeableLines, `SELECT COUNT(*) FROM (
-		     SELECT 1 FROM edges WHERE index_run_id = ? AND source = 'compiler'
+		     SELECT 1 FROM edges_v WHERE index_run_id = ? AND source = 'compiler'
 		      GROUP BY evidence_file, evidence_line HAVING COUNT(DISTINCT dst_id) = 1)`},
 		{&rep.AmbiguousLines, `SELECT COUNT(*) FROM (
-		     SELECT 1 FROM edges WHERE index_run_id = ? AND source = 'compiler'
+		     SELECT 1 FROM edges_v WHERE index_run_id = ? AND source = 'compiler'
 		      GROUP BY evidence_file, evidence_line HAVING COUNT(DISTINCT dst_id) > 1)`},
 	}
 	for _, c := range counts {
@@ -111,17 +120,24 @@ func (r *Registry) ResolutionPrecision(ctx context.Context, runID int64) (Precis
 	rows, err := r.db.QueryContext(ctx, `
 		WITH unambiguous AS (
 		    SELECT evidence_file AS f, evidence_line AS l, MIN(dst_id) AS dst
-		      FROM edges
+		      FROM edges_v
 		     WHERE index_run_id = ? AND source = 'compiler'
 		     GROUP BY evidence_file, evidence_line
 		    HAVING COUNT(DISTINCT dst_id) = 1),
 		heuristic AS (
 		    SELECT e.dst_id, `+resolverConfidence+` AS confidence,
 		           e.evidence_file AS f, e.evidence_line AS l, hs.name AS name
-		      FROM edges e
+		      FROM edges_v e
 		      JOIN symbols hs ON hs.id = e.dst_id
 		     WHERE e.index_run_id = ? AND e.kind IN ('CALLS', 'INSTANTIATES')
-		       AND `+resolverSource+` = 'source_code'),
+		       AND `+resolverSource+` = 'source_code'
+		    -- A claim a compiler withdrew is still the resolver's answer; see
+		    -- edge_withdrawals and accuracyCTE.
+		    UNION ALL
+		    SELECT w.dst_id, w.confidence, w.evidence_file, w.evidence_line, hs.name
+		      FROM edge_withdrawals w
+		      JOIN symbols hs ON hs.id = w.dst_id
+		     WHERE w.index_run_id = ? AND w.kind IN ('CALLS', 'INSTANTIATES') AND w.source = 'source_code' AND w.reason NOT LIKE 'declared-disputed%'),
 		judged AS (
 		    -- An edge is judged only against a compiler fact about the SAME
 		    -- NAME. A line's one fact may be about the receiver of a call, and
@@ -134,7 +150,7 @@ func (r *Registry) ResolutionPrecision(ctx context.Context, runID int64) (Precis
 		SELECT confidence, COUNT(*), SUM(agrees)
 		  FROM judged
 		 GROUP BY confidence
-		 ORDER BY confidence`, runID, runID)
+		 ORDER BY confidence`, runID, runID, runID)
 	if err != nil {
 		return rep, fmt.Errorf("registry: resolution precision: %w", err)
 	}

@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -19,16 +21,14 @@ import (
 	acqfs "github.com/sutrakam/graphlume/internal/acquire/fs"
 	"github.com/sutrakam/graphlume/internal/config"
 	"github.com/sutrakam/graphlume/internal/indexer"
+	"github.com/sutrakam/graphlume/internal/proofcache"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/internal/resolve/scip"
 	"github.com/sutrakam/graphlume/internal/resolve/scipimport"
+	"github.com/sutrakam/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/store"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
-
-// CompilerIndexDir is where the compiler indexers' output is kept, under the
-// repository root. It is the cache as well as the product: an index that is
-// still valid is imported again without running the tool that wrote it.
-const CompilerIndexDir = ".graphlume/scip"
 
 // DefaultCompilerIndexTimeout bounds one indexer when the user has not chosen
 // a limit of their own (accuracy.indexers.timeout).
@@ -36,7 +36,7 @@ const DefaultCompilerIndexTimeout = 10 * time.Minute
 
 // cacheKeyVersion changes when the key's recipe does, so an old sidecar can
 // never be mistaken for a current one.
-const cacheKeyVersion = "2" // 2: inputs above the project (workspace roots) are keyed
+const cacheKeyVersion = "4" // 4: the staged Python config is scip-pyrightconfig.json and yields to the project's own settings
 
 // CompilerIndexOptions configures RunCompilerIndexers.
 type CompilerIndexOptions struct {
@@ -64,6 +64,54 @@ type CompilerIndexOptions struct {
 
 	// OnStepDone is called when an indexer step finishes or is reported cached.
 	OnStepDone func(step indexer.Step, current, total int, d time.Duration, cached bool, err error)
+
+	// OnPhase names the work after the indexers have run (importing each
+	// index, applying the proof), which on a large repository takes minutes
+	// and otherwise shows nothing.
+	OnPhase func(what string)
+
+	// BeforeImport, when set, is called after the indexers have run and
+	// before anything is written to the registry. Background enrichment runs
+	// the indexers with no lock held and takes the write lock here: it
+	// returns the run to import into (the committed run now, which a full
+	// index may have replaced), and a function releasing the lock. Documents
+	// whose file is not, byte for byte, what it was when this call began are
+	// then skipped (see CompilerIndexOutcome.Changed).
+	BeforeImport func(ctx context.Context) (runID int64, release func(), err error)
+
+	// ShouldYield, when set with BeforeImport, is asked after each project's
+	// import; true releases the write lock and takes it again through
+	// BeforeImport, so a waiting writer goes first. If anything wrote the run
+	// meanwhile the import starts over (fresh proof and scopes); after
+	// maxImportRestarts restarts it starts over once more if needed and then
+	// keeps the lock to the end.
+	ShouldYield func() bool
+}
+
+// maxImportRestarts bounds how often an import starts over after yielding.
+const maxImportRestarts = 3
+
+type importResume int
+
+const (
+	resumeContinue       importResume = iota // nothing wrote: carry on
+	resumeRestart                            // something wrote: start the imports over
+	resumeRestartHolding                     // restarted enough: start over a last time, never yield again
+)
+
+// decideAfterYield says how an import goes on once it has the lock back: the
+// proof and scopes it holds describe the run only if nobody wrote meanwhile.
+// Past the restart limit it still starts over when the run moved: carrying on
+// would import into, and apply a proof to, a run that was replaced or written
+// while unlocked. Holding the lock from then on keeps that last pass final.
+func decideAfterYield(sameRun bool, seqBefore, seqNow int64, restarts int) importResume {
+	if sameRun && seqBefore == seqNow {
+		return resumeContinue
+	}
+	if restarts >= maxImportRestarts {
+		return resumeRestartHolding
+	}
+	return resumeRestart
 }
 
 // CompilerIndexStep is what happened to one project's compiler indexer.
@@ -79,6 +127,14 @@ type CompilerIndexStep struct {
 	// still valid. Neither means it did not produce an index: see Skipped.
 	Ran    bool
 	Reused bool
+	// Current: the index was reused and the run already holds exactly the proof
+	// importing it would write (same cache key, same proof digest), as does every
+	// other step of its language family; it was not imported again.
+	Current bool
+	// family is the file languages this project's indexer reads (projectFamily).
+	family map[string]bool
+	// key is the cache key the step's index is (or will be) kept under.
+	key string
 	// Skipped is why nothing was imported from this project: a plan blocked it,
 	// the indexer is not installed, or it failed. Diagnostic is the indexer's own
 	// first lines when it failed.
@@ -90,6 +146,8 @@ type CompilerIndexStep struct {
 
 	// RunTime is how long the indexer ran; zero when it was reused.
 	RunTime time.Duration
+	// PeakRSS is the indexer's peak memory in bytes, when the OS reports it.
+	PeakRSS int64
 	// ImportTime is how long reading the index into the graph took.
 	ImportTime time.Duration
 
@@ -113,13 +171,20 @@ type CompilerIndexOutcome struct {
 	// Note explains an empty outcome: fast mode, no project found.
 	Note string
 	Err  error
+
+	// Changed lists the files that changed while the indexers ran (only when
+	// BeforeImport is set): their documents were not imported, and the
+	// projects holding them need another run.
+	Changed []string
+	// ImportedInto is the run the compiler facts were written to.
+	ImportedInto int64
 }
 
 // Imported is how many steps landed an index.
 func (o CompilerIndexOutcome) Imported() int {
 	n := 0
 	for _, s := range o.Steps {
-		if s.Skipped == "" && s.Err == nil && (s.Ran || s.Reused) {
+		if s.Skipped == "" && s.Err == nil && (s.Ran || s.Reused) && !s.Current {
 			n++
 		}
 	}
@@ -127,7 +192,7 @@ func (o CompilerIndexOutcome) Imported() int {
 }
 
 // RunCompilerIndexers runs the compiler-backed indexers that are already
-// installed, imports every index they leave under CompilerIndexDir, and records
+// installed, imports every index they leave in the compiler cache (CompilerCacheDir), and records
 // which files they read.
 //
 // The trust rules are the planner's, unchanged. The plan comes from the user's
@@ -138,6 +203,14 @@ func (o CompilerIndexOutcome) Imported() int {
 // indexer's own first lines and does not stop the others, and none of it stops
 // `resolve`.
 func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int64, opts CompilerIndexOptions) CompilerIndexOutcome {
+	// A closure: the run imported into can change at BeforeImport. With
+	// BeforeImport the mark is made there, while its lock is still held.
+	marked := false
+	defer func() {
+		if !marked {
+			reg.MarkMutated(ctx, runID)
+		}
+	}()
 	var out CompilerIndexOutcome
 	cfg := opts.Config
 	if cfg.Accuracy == config.AccuracyFast {
@@ -147,6 +220,11 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 	iopts := indexer.Options{Runner: opts.Runner, Logger: opts.Logger, AllowRepoBuild: opts.AllowRepoBuild}
 	if opts.Logger != nil {
 		iopts.Audit = indexer.LogAudit{Logger: opts.Logger}
+	}
+	if opts.OnPhase != nil {
+		// Planning walks the tree and asks each tool its version: seconds
+		// on a large repository, before any indexer starts.
+		opts.OnPhase("Planning compiler indexers")
 	}
 	plan, err := indexer.NewPlanWith(ctx, opts.Root, cfg, iopts)
 	if err != nil {
@@ -163,13 +241,22 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 		return out
 	}
 
-	dir := filepath.Join(opts.Root, filepath.FromSlash(CompilerIndexDir))
+	// The compiler indexers' output is kept in the user cache directory (see
+	// CompilerCacheDir). It is the cache as well as the product: an index
+	// that is still valid is imported again without running the tool that
+	// wrote it.
+	dir, err := CompilerCacheDir(opts.Root)
+	if err != nil {
+		out.Err = err
+		return out
+	}
 	timeout := opts.Timeout
 	if cfg.IndexerTimeout > 0 {
 		timeout = cfg.IndexerTimeout
 	} else if timeout <= 0 {
 		timeout = DefaultCompilerIndexTimeout
 	}
+	conv := newSvelteConverter(plan, opts.Runner, timeout)
 
 	// One compiler pass at a time per repository. Two at once (a hook's
 	// background pass and a manual resolve) shared one staging ledger and one
@@ -219,7 +306,7 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 		}
 		cs := CompilerIndexStep{
 			Language: string(s.Project.Language), Dir: s.Project.Dir,
-			Indexer: string(s.Indexer),
+			Indexer: string(s.Indexer), family: projectFamily(s.Project),
 		}
 		switch {
 		case s.Project.Language == indexer.LangGo:
@@ -251,15 +338,32 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 					cs.Version = s.Pin.Version
 				}
 			}
-			cs.Output = filepath.ToSlash(filepath.Join(CompilerIndexDir, slugOf(s.Project)+".scip"))
+			cs.Output = filepath.Join(dir, slugOf(s.Project)+".scip")
 			mode := plan.Runner
-			if s.Project.Language == indexer.LangRust && !opts.AllowRepoBuild {
+			mode = nodeMode(mode, s.Project.Language, plan.Toolchain.Tools[indexer.ToolNode].Version)
+			if s.Project.Language == indexer.LangRust && !opts.AllowRepoBuild && !cfg.RepoBuildAllowed(string(indexer.LangRust)) {
 				// rust-analyzer reads less with build scripts and macros off:
 				// an index from that mode must not satisfy a run that allows them.
 				mode += "+no-build-scripts"
 			}
+			if conv != nil && s.Project.Language == indexer.LangTypeScript && hasSvelteFiles(s.Project, files) {
+				// Mirrors made by svelte2tsx prove what <script>-only mirrors
+				// cannot: an index from one must not stand for the other.
+				mode += "+svelte2tsx@" + conv.version
+			}
+			if cfg.IndexerVueMirrors == config.VueMirrorsShadow && s.Project.Language == indexer.LangTypeScript {
+				mode += "+vue-shadow"
+			}
 			key := cacheKey(opts.Root, s, cs.Version, mode, files)
-			if cachedIndexValid(dir, s.Project, key) {
+			cs.key = key
+			buildInputs := buildInputsDigest(opts.Root, filepath.Join(opts.Root, filepath.FromSlash(s.Project.Dir)))
+			buildCfg := buildConfigDigest(s, cs.Version, mode, buildInputs)
+			// Checked once: it hashes the index, and discards one whose
+			// bytes are not the ones its sidecar records.
+			valid := reuseCachedIndex(dir, s.Project, key, opts.Logger)
+			adopted := !valid &&
+				adoptPulled(opts.Root, dir, s.Project, key, files, cs.Version, toolFingerprint(s.Installed), buildCfg, opts.Logger)
+			if adopted || valid {
 				cs.Reused = true
 				if opts.OnStepDone != nil {
 					opts.OnStepDone(s, len(out.Steps)+1, len(plan.Steps), 0, true, nil)
@@ -269,17 +373,23 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 				// what the index was built from, so today's hashes are the
 				// index's hashes (see RestoreCompilerProof).
 				if !sidecarHasHashes(dir, s.Project) {
-					if werr := writeCacheKey(dir, s.Project, key, files, cs.Version, toolFingerprint(s.Installed)); werr != nil && opts.Logger != nil {
+					if werr := writeCacheKey(dir, s.Project, key, files, cs.Version, toolFingerprint(s.Installed), sidecarExtra{NodeVersion: nodeVerFor(plan, s.Project.Language, plan.Toolchain.Tools[indexer.ToolNode].Version), BuildInputs: buildInputs, BuildConfig: buildCfg}); werr != nil && opts.Logger != nil {
 						opts.Logger.Warn("could not record file hashes beside the cached index", "dir", dir, "error", werr)
 					}
 				}
 			} else {
-				toRun = append(toRun, pending{step: s, key: key, idx: len(out.Steps)})
+				toRun = append(toRun, pending{step: s, key: key, idx: len(out.Steps), inputs: buildInputs, buildCfg: buildCfg})
 			}
 		}
 		out.Steps = append(out.Steps, cs)
 	}
 
+	// Set when indexes are imported as their indexers exit (see
+	// startIndexStream); nil when every run has ended before the first import.
+	var stream *indexStream
+	// streaming_proof: background enrichment imports each project, and writes
+	// its proof, under a lock of its own as its indexer ends (importStreamed).
+	streaming := opts.BeforeImport != nil && cfg.IndexerStreamingProof
 	if len(toRun) > 0 {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			out.Err = fmt.Errorf("create %s: %w", dir, err)
@@ -293,22 +403,40 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 		// inferred into the project and leaves it there. A file the user did
 		// not write does not stay in their repository: note which projects
 		// have none now, and remove what appears.
+		//
+		// svelte2tsx runs first, for as long as an indexer may: it writes
+		// nothing to the repository, so a pass killed meanwhile leaves
+		// nothing there.
+		prep := convertSvelte(ctx, opts.Root, toRunProjects(toRun), files, conv, opts.Logger)
 		tsInferred := inferredTsconfigs(opts.Root, toRunProjects(toRun))
-		written := writePythonSourceRoots(opts.Root, toRunProjects(toRun))
-		written = append(written, stagePythonExcludes(opts.Root, toRunProjects(toRun))...)
-		written = append(written, stageVueMirrors(opts.Root, toRunProjects(toRun))...)
-		// Recorded before the indexers run, so a run killed in the middle
-		// leaves a ledger the next run can clean up from (see staging.go).
-		if err := writeStagingLedger(dir, written, tsInferred); err != nil && opts.Logger != nil {
-			opts.Logger.Warn("could not record staged files", "dir", dir, "error", err)
-		}
-		inferred := append(tsInferred, written...)
+		var written []string
 		defer func() {
-			for _, f := range inferred {
+			for _, f := range append(tsInferred, written...) {
 				_ = os.Remove(f)
 			}
+			pruneVueShadows(opts.Root, toRunProjects(toRun))
 			clearStagingLedger(dir)
 		}()
+		// Recorded after each stager, before the indexers run, so a run
+		// killed in the middle leaves a ledger the next run can clean up
+		// from (see staging.go).
+		ledgerWarned := false
+		record := func(paths []string) {
+			written = append(written, paths...)
+			if err := writeStagingLedger(dir, written, tsInferred); err != nil && opts.Logger != nil && !ledgerWarned {
+				ledgerWarned = true
+				opts.Logger.Warn("could not record staged files", "dir", dir, "error", err)
+			}
+		}
+		record(stagePythonConfigs(opts.Root, toRunProjects(toRun)))
+		if cfg.IndexerVueMirrors == config.VueMirrorsShadow {
+			record(stageVueShadow(opts.Root, toRunProjects(toRun)))
+		} else {
+			record(stageVueMirrors(opts.Root, toRunProjects(toRun)))
+		}
+		shadows, staged := stageSvelteShadows(opts.Root, prep)
+		record(staged)
+		record(stageIpynbMirrors(opts.Root, toRunProjects(toRun), files))
 		sub := plan
 		sub.Accuracy = config.AccuracyAuto
 		sub.Timeout = timeout
@@ -317,7 +445,51 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 			removeCachedIndex(dir, p.step.Project)
 			sub.Steps = append(sub.Steps, p.step)
 		}
-		results, err := indexer.Execute(ctx, sub, indexer.Options{
+		// settle records what one project's run produced. It runs on this
+		// goroutine, once the run has ended and before its index is imported.
+		settle := func(p pending, e *indexer.Execution, s *indexer.Skip) {
+			cs := &out.Steps[p.idx]
+			if e != nil {
+				cs.Ran, cs.RunTime, cs.PeakRSS = true, e.Duration, e.PeakRSS
+				if p.step.Project.Language == indexer.LangTypeScript {
+					// Before the cache key: an index is kept only once it names
+					// components, never the mirrors staged for them.
+					st, rerr := rewriteSvelteIndex(ctx, e.IndexPath, p.step.Project.Dir, shadows)
+					if rerr != nil {
+						removeCachedIndex(dir, p.step.Project)
+						cs.Skipped = "its index could not be mapped from the Svelte mirrors back to the components: " + firstLine(rerr.Error())
+						return
+					}
+					cs.Notes = append(cs.Notes, svelteNote(shadows.under(p.step.Project.Dir), st)...)
+					if prep.convertFailed && hasSvelteFiles(p.step.Project, files) {
+						// Read <script>-only because svelte2tsx failed this
+						// time, under the key of a svelte2tsx index: imported
+						// now, not kept, so the next pass converts again.
+						return
+					}
+				}
+				// Crash points: the index is on disk without its key, then
+				// with it, and not imported yet.
+				store.Step("pipeline.compiler-cache.index-written")
+				if werr := writeCacheKey(dir, p.step.Project, p.key, files, cs.Version, toolFingerprint(p.step.Installed), sidecarExtra{NodeVersion: nodeVerFor(plan, p.step.Project.Language, plan.Toolchain.Tools[indexer.ToolNode].Version), BuildInputs: p.inputs, BuildConfig: p.buildCfg}); werr != nil && opts.Logger != nil {
+					opts.Logger.Warn("could not record the indexer cache key", "dir", dir, "error", werr)
+				}
+				store.Step("pipeline.compiler-cache.key-written")
+				return
+			}
+			if s != nil {
+				cs.Skipped = firstLine(s.Reason)
+				if errors.Is(s.Err, context.DeadlineExceeded) {
+					cs.Skipped = fmt.Sprintf("timed out after %s", timeout)
+				}
+				cs.Diagnostic = diagnosticLines(s.Diagnostic)
+				return
+			}
+			if cs.Skipped == "" {
+				cs.Skipped = "the indexer did not run"
+			}
+		}
+		xopts := indexer.Options{
 			Runner: opts.Runner, Logger: opts.Logger, Audit: iopts.Audit, OutputDir: dir,
 			OnStepStart: func(step indexer.Step, current, total int) {
 				if opts.OnStepStart != nil {
@@ -329,74 +501,217 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 					opts.OnStepDone(step, current, total, d, false, err)
 				}
 			},
-		})
-		if err != nil {
+		}
+		if opts.BeforeImport != nil && !streaming {
+			// Background enrichment takes the index's write lock at
+			// BeforeImport, after the last indexer: taking it at the first
+			// import instead would hold it, and stop every other writer, for
+			// as long as the slowest indexer runs. So it imports nothing
+			// until every indexer has exited, as it always has.
+			results, err := indexer.Execute(ctx, sub, xopts)
+			if err != nil {
+				for _, p := range toRun {
+					out.Steps[p.idx].Skipped = firstLine(err.Error())
+				}
+			}
+			byKey := map[string]indexer.Execution{}
+			for _, e := range results.Indexes {
+				byKey[projectID(e.Project)] = e
+			}
+			skipped := map[string]indexer.Skip{}
+			for _, s := range results.Skipped {
+				skipped[projectID(s.Project)] = s
+			}
 			for _, p := range toRun {
-				out.Steps[p.idx].Skipped = firstLine(err.Error())
-			}
-		}
-		byKey := map[string]indexer.Execution{}
-		for _, e := range results.Indexes {
-			byKey[projectID(e.Project)] = e
-		}
-		skipped := map[string]indexer.Skip{}
-		for _, s := range results.Skipped {
-			skipped[projectID(s.Project)] = s
-		}
-		for _, p := range toRun {
-			cs := &out.Steps[p.idx]
-			id := projectID(p.step.Project)
-			if e, ok := byKey[id]; ok {
-				cs.Ran, cs.RunTime = true, e.Duration
-				if werr := writeCacheKey(dir, p.step.Project, p.key, files, cs.Version, toolFingerprint(p.step.Installed)); werr != nil && opts.Logger != nil {
-					opts.Logger.Warn("could not record the indexer cache key", "dir", dir, "error", werr)
+				id := projectID(p.step.Project)
+				if e, ok := byKey[id]; ok {
+					settle(p, &e, nil)
+				} else if s, ok := skipped[id]; ok {
+					settle(p, nil, &s)
+				} else {
+					settle(p, nil, nil)
 				}
-				continue
 			}
-			if s, ok := skipped[id]; ok {
-				cs.Skipped = firstLine(s.Reason)
-				if errors.Is(s.Err, context.DeadlineExceeded) {
-					cs.Skipped = fmt.Sprintf("timed out after %s", timeout)
+		} else {
+			stream = startIndexStream(ctx, sub, xopts, toRun, func(p pending, e *indexer.Execution, s *indexer.Skip, execErr error) {
+				if e == nil && s == nil && execErr != nil {
+					out.Steps[p.idx].Skipped = firstLine(execErr.Error())
 				}
-				cs.Diagnostic = diagnosticLines(s.Diagnostic)
-				continue
-			}
-			if cs.Skipped == "" {
-				cs.Skipped = "the indexer did not run"
-			}
+				settle(p, e, s)
+			})
+			// Before the staged files are removed (deferred above, so run
+			// after this): no indexer may still be reading them.
+			defer stream.wait()
 		}
 	}
 
-	proof := scipimport.NewProof()
-	shared := &scipimport.SharedTables{}
-	for _, own := range ownPackages(opts.Root, files) {
-		proof.AddOwn(own[0], own[1])
+	if streaming {
+		marked = true // importStreamed marks the run under each of its locks
+		importStreamed(ctx, reg, runID, opts, &out, stream, files)
+		return out
 	}
-	for i := range out.Steps {
-		cs := &out.Steps[i]
-		if cs.Skipped != "" || (!cs.Ran && !cs.Reused) {
-			continue
-		}
-		if err := ctx.Err(); err != nil {
-			out.Err = err
-			break
-		}
-		start := time.Now()
-		impOpts := scip.Options{
-			RepoRoot: opts.Root, MaxBytes: scip.DefaultMaxBytes,
-		}
-		if cs.Dir != "" && cs.Dir != "." {
-			impOpts.PathPrefix = cs.Dir
-		}
-		imp := scipimport.NewImporter(reg, runID, impOpts).Collect(proof).ShareTables(shared)
-		res, err := imp.Import(ctx, filepath.Join(opts.Root, filepath.FromSlash(cs.Output)))
-		cs.ImportTime = time.Since(start)
-		cs.Import = res
+	var skip func(string) bool
+	release := func() {}
+	if opts.BeforeImport != nil {
+		target, rel, err := opts.BeforeImport(ctx)
 		if err != nil {
-			cs.Err = err
+			out.Err = err
+			return out
+		}
+		release = rel
+		marked = true
+		defer func() {
+			// Inside the lock: a write after release could land between
+			// another writer's read and write. release is read at exit: a
+			// yield swaps in the lock taken again.
+			reg.MarkMutated(ctx, runID)
+			release()
+		}()
+		current, err := reg.Files(ctx, target)
+		if err != nil {
+			out.Err = err
+			return out
+		}
+		changed := changedFiles(files, current)
+		for p := range changed {
+			out.Changed = append(out.Changed, p)
+		}
+		sort.Strings(out.Changed)
+		skip = func(p string) bool { return changed[p] }
+		runID = target
+	}
+	out.ImportedInto = runID
+
+	var (
+		proof  *scipimport.Proof
+		shared *scipimport.SharedTables
+		marks  *scipimport.MarkScope
+	)
+	// How many indexes there are to import: those landed so far, and those
+	// whose indexer is still running.
+	toImport := func() int {
+		n := 0
+		for i := range out.Steps {
+			if cs := &out.Steps[i]; !cs.Current && (stream.running(i) || (cs.Skipped == "" && (cs.Ran || cs.Reused))) {
+				n++
+			}
+		}
+		return n
+	}
+	// The indexes are imported one at a time, on this goroutine, in the
+	// order of out.Steps, whatever order the indexers finish in: an import
+	// waits for its own indexer and for every import before it. SQLite has
+	// one writer, and the graph depends on the order the imports run in
+	// (UpgradeEdges keeps the first of two equal edges, and each import
+	// settles references against the edges written so far), so a fixed order
+	// keeps it the graph it was when every import waited for the last
+	// indexer.
+	restarts, mayYield := 0, opts.ShouldYield != nil && opts.BeforeImport != nil
+	imported := 0
+imports:
+	for {
+		proof = scipimport.NewProof()
+		shared = &scipimport.SharedTables{}
+		// One settlement scope for the pass: each import after the first
+		// settles references only in the files written since
+		// (scipimport.MarkScope).
+		marks = &scipimport.MarkScope{}
+		for _, own := range ownPackages(opts.Root, files) {
+			proof.AddOwn(own[0], own[1])
+		}
+		// A family whose proof the run already holds is not imported again;
+		// its files keep their proof through Apply. A restart re-runs this, so
+		// Current follows the run imported into.
+		cur, cerr := currentSteps(ctx, reg, runID, out.Steps, stream.running)
+		if cerr != nil {
+			cur = nil
+		}
+		for i := range out.Steps {
+			cs := &out.Steps[i]
+			cs.Current = cur[i]
+			if cs.Current {
+				proof.Keep(projectPaths(files, cs.family, cs.Dir))
+			}
+		}
+		imported = 0
+		for i := range out.Steps {
+			stream.await(i)
+			cs := &out.Steps[i]
+			if cs.Skipped != "" || (!cs.Ran && !cs.Reused) || cs.Current {
+				continue
+			}
+			imported++
+			if opts.OnPhase != nil {
+				opts.OnPhase(fmt.Sprintf("Importing %s's index of %s (%d of %d)", cs.Indexer, dirLabelOf(cs.Dir), imported, toImport()))
+			}
+			if err := ctx.Err(); err != nil {
+				out.Err = err
+				break
+			}
+			start := time.Now()
+			impOpts := scip.Options{
+				RepoRoot: opts.Root, MaxBytes: scip.DefaultMaxBytes, Skip: skip,
+			}
+			if cs.Dir != "" && cs.Dir != "." {
+				impOpts.PathPrefix = cs.Dir
+			}
+			stream.importing(i)
+			imp := scipimport.NewImporter(reg, runID, impOpts).Collect(proof).ShareTables(shared).ShareMarkScope(marks)
+			res, err := imp.Import(ctx, cs.Output)
+			cs.ImportTime = time.Since(start)
+			cs.Import = res
+			if err != nil {
+				cs.Err = err
+			}
+			if mayYield && opts.ShouldYield() {
+				reg.MarkMutated(ctx, runID)
+				seqBefore, _ := reg.MutationSeq(ctx, runID)
+				release()
+				release = func() {}
+				target, rel, berr := opts.BeforeImport(ctx)
+				if berr != nil {
+					out.Err = berr
+					break imports
+				}
+				release = rel
+				seqNow, _ := reg.MutationSeq(ctx, target)
+				switch resume := decideAfterYield(target == runID, seqBefore, seqNow, restarts); resume {
+				case resumeRestart, resumeRestartHolding:
+					if resume == resumeRestartHolding {
+						mayYield = false // the last pass: it keeps the lock
+					}
+					restarts++
+					runID = target
+					out.ImportedInto = target
+					if current, ferr := reg.Files(ctx, target); ferr == nil {
+						changed := changedFiles(files, current)
+						for p := range changed {
+							out.Changed = append(out.Changed, p)
+						}
+						sort.Strings(out.Changed)
+						out.Changed = slices.Compact(out.Changed)
+						skip = func(p string) bool { return changed[p] }
+					}
+					continue imports
+				}
+			}
+		}
+		break
+	}
+	// Every run has ended and been recorded before the outcome is read. A
+	// pass Execute ended early (Ctrl-C) reports its error for the runs that
+	// were not imported, as it did when it ended before the first import.
+	if notImported, err := stream.finish(); err != nil {
+		for _, p := range notImported {
+			if cs := &out.Steps[p.idx]; cs.Skipped == "" {
+				cs.Skipped = firstLine(err.Error())
+			}
 		}
 	}
 	if out.Imported() > 0 && out.Err == nil {
+		if opts.OnPhase != nil {
+			opts.OnPhase("Applying what the compilers proved to the graph")
+		}
 		st, withdrawn, err := proof.Apply(ctx, reg, runID)
 		out.Proof, out.Withdrawn = st, withdrawn
 		if err != nil {
@@ -412,6 +727,12 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 		if _, err := reg.PruneFileCallers(ctx, runID); err != nil && out.Err == nil {
 			out.Err = err
 		}
+		if out.Err == nil {
+			// After PruneFileCallers: the digest is of the final state.
+			if err := recordImports(ctx, reg, runID, out.Steps); err != nil && opts.Logger != nil {
+				opts.Logger.Warn("could not record which compiler indexes were imported", "error", err)
+			}
+		}
 	}
 	return out
 }
@@ -422,6 +743,8 @@ type pending struct {
 	step indexer.Step
 	key  string
 	idx  int
+	// inputs and buildCfg are the sidecar's BuildInputs and BuildConfig.
+	inputs, buildCfg string
 }
 
 func toRunProjects(ps []pending) []indexer.Project {
@@ -430,6 +753,16 @@ func toRunProjects(ps []pending) []indexer.Project {
 		out[i] = p.step.Project
 	}
 	return out
+}
+
+// hasSvelteFiles reports whether the index has a Svelte component inside p.
+func hasSvelteFiles(p indexer.Project, files []model.File) bool {
+	for _, f := range files {
+		if strings.HasSuffix(f.Path, ".svelte") && underAny(f.Path, []string{p.Dir}) {
+			return true
+		}
+	}
+	return false
 }
 
 // inferredTsconfigs lists the tsconfig.json files an indexer is about to
@@ -448,68 +781,79 @@ func inferredTsconfigs(root string, projects []indexer.Project) []string {
 	return out
 }
 
-// pythonRootConfig is the whole of the configuration written for a Python
-// project: a fixed literal naming the one directory a project is laid out in.
-const pythonRootConfig = "{\"extraPaths\": [\"src\"]}\n"
+// pythonExcludeList keeps scip-python out of virtualenvs, caches and build
+// output, which it would otherwise traverse.
+const pythonExcludeList = `["**/.venv*/**", "**/venv*/**", "**/env/**", "**/.env/**", "**/__pycache__", "**/node_modules", "**/.tox", "**/.mypy_cache", "**/.pytest_cache", "**/.ruff_cache", "**/.hypothesis", "**/.nox", "**/.git", "**/dist", "**/build", "**/.eggs", "**/*.egg-info", "**/site-packages", "**/.graphlume", "**/test-results", "**/htmlcov"]`
 
-// writePythonSourceRoots tells scip-python's static analysis where a src-layout
-// project's own modules are, and returns the files it wrote so they can be
-// removed after the run.
-//
-// Without it `import click` in click's tests resolved to a click 8.1.8 in the
-// user's site-packages and not to the checkout, so the compiler spelled the
-// checkout's symbols as another copy's and no call in the tests joined to a
-// definition of the repository (pallets/click: 902 calls proven, and the test
-// call TestType().to_info_dict() was never bound to the checkout's method).
-//
-// This is analysis configuration. The repository's code is not run and its
-// text is not read: the file is written only when the project has a directory
-// named src (not a link) and no pyrightconfig.json of its own, and its content
-// is the literal above. Putting src on PYTHONPATH instead was rejected: the
-// indexer starts a Python interpreter, which would import a sitecustomize.py,
-// a .pth file or a file named like a standard-library module from it.
-func writePythonSourceRoots(root string, projects []indexer.Project) []string {
-	var out []string
-	for _, p := range projects {
-		if p.Language != indexer.LangPython {
-			continue
+const pythonExcludeConfig = "{\"exclude\": " + pythonExcludeList + "}\n"
+
+const pythonRootAndExcludeConfig = "{\"extraPaths\": [\"src\"], \"exclude\": " + pythonExcludeList + "}\n"
+
+// pythonConfigNames are the files scip-python reads its analysis settings
+// from, in its own order (packages/pyright-scip/src/config.ts, v0.6.8).
+var pythonConfigNames = []string{"scip-pyrightconfig.json", "pyrightconfig.json"}
+
+// pyprojectAnalysisTable finds a [tool.pyright] or [tool.scip] table (or a
+// dotted tool.pyright.* / tool.scip.* key at the top level) in pyproject.toml.
+var pyprojectAnalysisTable = regexp.MustCompile(`(?m)^[ \t]*\[[ \t]*tool\.(pyright|scip)[ \t]*[\].]|^[ \t]*tool\.(pyright|scip)\.`)
+
+// hasPythonAnalysisConfig reports whether scip-python already finds settings
+// for the project in dir. That means one of pythonConfigNames in dir or any
+// directory above it up to root, or a pyproject.toml there with a
+// [tool.pyright] or [tool.scip] table. scip-python stops at the first config
+// FILE and reads pyproject.toml only without one, so a staged file would hide
+// all of these.
+func hasPythonAnalysisConfig(root, dir string) bool {
+	for _, d := range dirsUpToRoot(root, dir) {
+		for _, name := range pythonConfigNames {
+			if _, err := os.Lstat(filepath.Join(d, name)); err == nil {
+				return true
+			}
 		}
-		dir := filepath.Join(root, filepath.FromSlash(p.Dir))
-		if fi, err := os.Lstat(filepath.Join(dir, "src")); err != nil || !fi.IsDir() {
-			continue
+		b, err := security.ReadRegularFile(filepath.Join(d, "pyproject.toml"), security.MaxManifestBytes)
+		if err == nil && pyprojectAnalysisTable.Match(b) {
+			return true
 		}
-		f := filepath.Join(dir, "pyrightconfig.json")
-		w, err := os.OpenFile(f, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // a fixed name inside the project being indexed
-		if err != nil {
-			continue // one already exists: the project's own governs
-		}
-		_, werr := w.WriteString(pythonRootConfig)
-		if cerr := w.Close(); werr != nil || cerr != nil {
-			_ = os.Remove(f)
-			continue
-		}
-		out = append(out, f)
 	}
-	return out
+	return false
 }
 
-const pythonExcludeConfig = "{\"exclude\": [\"**/.venv*\", \"**/venv*\", \"**/env*\", \"**/__pycache__\", \"**/node_modules\", \"**/.tox\", \"**/.mypy_cache\", \"**/.pytest_cache\"]}\n"
-
-// stagePythonExcludes writes a lightweight exclusion config when a Python project has no pyrightconfig.json,
-// preventing Pyright from traversing large virtual environments or build caches.
-func stagePythonExcludes(root string, projects []indexer.Project) []string {
+// stagePythonConfigs writes a temporary scip-pyrightconfig.json for Python
+// projects that configure neither scip-python nor pyright themselves. It
+// combines src-layout extraPaths (when src/ is a real dir) with exclusions, so
+// scip-python never traverses virtualenvs or caches.
+//
+// extraPaths tells the static analysis where a src-layout project's own
+// modules are. Without it, `import click` in click's tests resolved to a copy
+// in the user's site-packages, not the checkout, and no test call joined to a
+// definition of the repository. This is analysis configuration: the
+// repository's code is not run, and the content is a fixed literal.
+//
+// scip-pyrightconfig.json rather than pyrightconfig.json: scip-python reads
+// it first, and an editor's pyright language server never does, so a run
+// that dies before cleanup does not change the user's editor. Putting src on
+// PYTHONPATH instead was rejected: the indexer starts a Python interpreter,
+// which would import a sitecustomize.py or .pth file from it.
+func stagePythonConfigs(root string, projects []indexer.Project) []string {
 	var out []string
 	for _, p := range projects {
 		if p.Language != indexer.LangPython {
 			continue
 		}
 		dir := filepath.Join(root, filepath.FromSlash(p.Dir))
-		f := filepath.Join(dir, "pyrightconfig.json")
-		w, err := os.OpenFile(f, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec
-		if err != nil {
-			continue // Already exists or already staged
+		if hasPythonAnalysisConfig(root, dir) {
+			continue // the project's own settings win; see hasPythonAnalysisConfig
 		}
-		_, werr := w.WriteString(pythonExcludeConfig)
+		f := filepath.Join(dir, "scip-pyrightconfig.json")
+		w, err := os.OpenFile(f, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // a fixed name inside the project being indexed
+		if err != nil {
+			continue // already staged
+		}
+		content := pythonExcludeConfig
+		if fi, serr := os.Lstat(filepath.Join(dir, "src")); serr == nil && fi.IsDir() {
+			content = pythonRootAndExcludeConfig
+		}
+		_, werr := w.WriteString(content)
 		if cerr := w.Close(); werr != nil || cerr != nil {
 			_ = os.Remove(f)
 			continue
@@ -540,19 +884,81 @@ func firstLine(s string) string {
 // diagnosticLines keeps the indexer's own first few lines, which usually name
 // the fix.
 func diagnosticLines(d string) []string {
-	var out []string
+	var lines []string
 	for _, l := range strings.Split(strings.TrimSpace(d), "\n") {
 		if l = strings.TrimSpace(l); l != "" {
-			if len(l) > 200 {
-				l = l[:200] + "..."
+			if len(l) > 300 {
+				l = l[:300] + "..."
 			}
-			out = append(out, l)
+			lines = append(lines, l)
 		}
-		if len(out) == 3 {
+	}
+	// A build tool prints a banner before it fails ("[INFO] Scanning for
+	// projects..."), so the first lines are rarely the reason. Keep the
+	// command (the "$ ..." line, when there is one) and the lines that say
+	// what went wrong, without the build tool's boilerplate about how to get
+	// more output; with no such line, the first lines are all there is.
+	// What comes before the command line is GraphLume's own hint about the
+	// failure (indexer.failureHint): kept whole, it is the most useful line.
+	var out []string
+	cmdAt := -1
+	for i := 0; i < len(lines) && i < 3; i++ {
+		if strings.HasPrefix(lines[i], "$ ") {
+			cmdAt = i
 			break
 		}
 	}
+	if cmdAt >= 0 {
+		out = append(out, lines[:cmdAt+1]...)
+		lines = lines[cmdAt+1:]
+	}
+	head := len(out)
+	follow := 0
+	for _, l := range lines {
+		if len(out) == head+6 {
+			break
+		}
+		keep := isErrorLine(l) || follow > 0
+		if follow > 0 {
+			follow--
+		}
+		if strings.Contains(l, "What went wrong") {
+			follow = 1 // Gradle's reason is the next line
+		}
+		if keep {
+			out = append(out, l)
+		}
+	}
+	if len(out) == head {
+		for _, l := range lines {
+			if len(out) == head+3 {
+				break
+			}
+			out = append(out, l)
+		}
+	}
 	return out
+}
+
+// isErrorLine is a line that states a failure, not a build tool's advice on
+// how to see one.
+func isErrorLine(l string) bool {
+	lower := strings.ToLower(l)
+	for _, noise := range []string{"to see the full stack trace", "re-run maven", "for more information about the errors",
+		"re-run with", "run with --stacktrace", "run with --info", "run with --debug", "get more help at"} {
+		if strings.Contains(lower, noise) {
+			return false
+		}
+	}
+	if rest := strings.TrimSpace(strings.TrimPrefix(l, "[ERROR]")); rest == "" || strings.HasPrefix(rest, "[Help") {
+		return false
+	}
+	for _, mark := range []string{"[error]", "error:", "error ", "exception", "failed", "fatal", "unbound variable", "failure:", "what went wrong"} {
+		if strings.Contains(lower, mark) {
+			return true
+		}
+	}
+	return false
 }
 
 // noSourceFiles reports whether a project of a language whose sources are
@@ -576,27 +982,7 @@ func dirLabelOf(d string) string {
 }
 
 // languageFamily is the file languages an indexer reads.
-func languageFamily(l indexer.Language) map[string]bool {
-	switch l {
-	case indexer.LangTypeScript:
-		return map[string]bool{"typescript": true, "tsx": true, "javascript": true, "jsx": true}
-	case indexer.LangPython:
-		return map[string]bool{"python": true}
-	case indexer.LangJava:
-		return map[string]bool{"java": true, "kotlin": true, "scala": true}
-	case indexer.LangGo:
-		return map[string]bool{"go": true}
-	case indexer.LangCPP:
-		return map[string]bool{"c": true, "cpp": true}
-	case indexer.LangRust:
-		return map[string]bool{"rust": true}
-	case indexer.LangCSharp:
-		return map[string]bool{"c_sharp": true, "csharp": true}
-	case indexer.LangRuby:
-		return map[string]bool{"ruby": true}
-	}
-	return nil
-}
+func languageFamily(l indexer.Language) map[string]bool { return proofcache.LanguageFamily(string(l)) }
 
 // buildInputs are files whose content decides what an indexer reads without
 // being source: how the project is configured and which dependencies it pins.
@@ -620,6 +1006,10 @@ var buildInputs = map[string]bool{
 
 // maxKeyedInput bounds how much of a build input is read for the key.
 const maxKeyedInput = 8 << 20
+
+// outsideRepository stands in a build-input line for the digest of a file
+// outside the repository, which is never read (see tsconfigExtendsChain).
+const outsideRepository = "outside-repository"
 
 // cacheKey is what an indexer's output depends on, as one digest.
 //
@@ -646,7 +1036,7 @@ func cacheKey(root string, s indexer.Step, version, runner string, files []model
 	if s.Installed.Image != "" {
 		put(s.Installed.Image)
 	}
-	family := languageFamily(s.Project.Language)
+	family := projectFamily(s.Project)
 	prefix := ""
 	if s.Project.Dir != "." && s.Project.Dir != "" {
 		prefix = s.Project.Dir + "/"
@@ -667,7 +1057,28 @@ func cacheKey(root string, s indexer.Step, version, runner string, files []model
 	// The project directory and every directory above it up to the
 	// repository root: in a workspace the lock file, the hoisted
 	// node_modules and the multi-project build settings live at the root.
-	var inputs []string
+	configs, depStamps := buildInputLines(root, projectDir)
+	inputs := append(configs, depStamps...)
+	sort.Strings(inputs)
+	put(inputs...)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// buildInputLines lists, for the project at projectDir, the build
+// configuration files the indexer reads (with their content hashes) and,
+// separately, the dependency directories' modification stamps.
+//
+// Every file is read through an os.Root at the repository root, so a build
+// input that is a link out of the repository is not read (it hashes as
+// "unreadable"), and neither is a tsconfig "extends" outside it
+// (tsconfigExtendsChain).
+func buildInputLines(root, projectDir string) (configs, depStamps []string) {
+	repo, err := os.OpenRoot(root)
+	if err == nil {
+		defer func() { _ = repo.Close() }()
+	} else {
+		repo = nil
+	}
 	for _, dir := range dirsUpToRoot(root, projectDir) {
 		rel, _ := filepath.Rel(root, dir)
 		rel = filepath.ToSlash(rel)
@@ -680,27 +1091,47 @@ func cacheKey(root string, s indexer.Step, version, runner string, files []model
 				if e.IsDir() || !isInput {
 					continue
 				}
-				inputs = append(inputs, rel+"/"+name+"\x00"+hashFile(filepath.Join(dir, name)))
+				configs = append(configs, rel+"/"+name+"\x00"+hashFile(repo, filepath.Join(rel, name)))
 			}
 		}
 		// Gradle's version catalog sits in gradle/ beside settings.gradle.
-		if catalog := filepath.Join(dir, "gradle", "libs.versions.toml"); fileIsRegular(catalog) {
-			inputs = append(inputs, rel+"/gradle/libs.versions.toml\x00"+hashFile(catalog))
+		if catalog := filepath.Join(rel, "gradle", "libs.versions.toml"); regularIn(repo, catalog) {
+			configs = append(configs, rel+"/gradle/libs.versions.toml\x00"+hashFile(repo, catalog))
 		}
 		for _, dep := range []string{"node_modules", ".venv", "venv"} {
 			if fi, err := os.Stat(filepath.Join(dir, dep)); err == nil && fi.IsDir() {
-				inputs = append(inputs, rel+"/"+dep+"\x00"+fmt.Sprint(fi.ModTime().UnixNano()))
+				depStamps = append(depStamps, rel+"/"+dep+"\x00"+fmt.Sprint(fi.ModTime().UnixNano()))
 			}
 		}
 	}
 	// A tsconfig.json can extend one outside the project (../../tsconfig.base.json),
 	// which the walk above reaches only when it sits in an ancestor directory.
-	for _, ext := range tsconfigExtendsChain(filepath.Join(projectDir, "tsconfig.json")) {
-		rel, _ := filepath.Rel(root, ext)
-		inputs = append(inputs, "extends:"+filepath.ToSlash(rel)+"\x00"+hashFile(ext))
+	configs = append(configs, tsconfigExtendsChain(repo, root, filepath.Join(projectDir, "tsconfig.json"))...)
+	return configs, depStamps
+}
+
+// buildInputsDigest is the digest of the build configuration alone: what a CI
+// machine and this one must agree on for a pulled index to stand for the local
+// tree. Dependency-directory times are left out; they never agree.
+func buildInputsDigest(root, projectDir string) string {
+	configs, _ := buildInputLines(root, projectDir)
+	sort.Strings(configs)
+	h := sha256.New()
+	for _, c := range configs {
+		_, _ = io.WriteString(h, c)
+		_, _ = h.Write([]byte{0})
 	}
-	sort.Strings(inputs)
-	put(inputs...)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// buildConfigDigest adds to buildInputsDigest what else decides an index: the
+// indexer, its version, the runner mode, the language and the project.
+func buildConfigDigest(s indexer.Step, version, mode, inputs string) string {
+	h := sha256.New()
+	for _, p := range []string{"graphlume-build-config", string(s.Indexer), version, mode, string(s.Project.Language), s.Project.Dir, inputs} {
+		_, _ = io.WriteString(h, p)
+		_, _ = h.Write([]byte{0})
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
@@ -722,9 +1153,38 @@ func dirsUpToRoot(root, dir string) []string {
 	return out
 }
 
-func fileIsRegular(p string) bool {
-	fi, err := os.Stat(p) //nolint:gosec // G703: a build-input path this package derives inside the repository being indexed
+// regularIn reports whether rel names a regular file inside repo; a link is
+// followed only while it stays inside.
+func regularIn(repo *os.Root, rel string) bool {
+	if repo == nil {
+		return false
+	}
+	fi, err := repo.Stat(rel)
 	return err == nil && fi.Mode().IsRegular()
+}
+
+// readKeyedInput reads at most maxKeyedInput bytes of rel inside repo, and
+// reports whether the file holds more. Nothing outside repo is opened.
+func readKeyedInput(repo *os.Root, rel string) (data []byte, truncated bool, err error) {
+	if repo == nil {
+		return nil, false, os.ErrNotExist
+	}
+	if !regularIn(repo, rel) {
+		return nil, false, errIndexNotRegular
+	}
+	f, err := repo.Open(rel)
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = f.Close() }()
+	data, err = io.ReadAll(io.LimitReader(f, maxKeyedInput+1))
+	if err != nil {
+		return nil, false, err
+	}
+	if len(data) > maxKeyedInput {
+		return data[:maxKeyedInput], true, nil
+	}
+	return data, false, nil
 }
 
 // tsconfigExtends reads the "extends" of a tsconfig file. tsconfig allows
@@ -733,14 +1193,29 @@ func fileIsRegular(p string) bool {
 // which the key already stamps).
 var tsconfigExtends = regexp.MustCompile(`"extends"\s*:\s*"(\.{1,2}/[^"]+)"`)
 
-// tsconfigExtendsChain follows relative "extends" from a tsconfig, at most a
-// few levels, and returns the files it reaches.
-func tsconfigExtendsChain(start string) []string {
+// tsconfigExtendsChain follows relative "extends" from the tsconfig at start,
+// at most a few levels, and returns a build-input line for each file it
+// reaches: "extends:<path>\x00<digest>".
+//
+// The chain is repository content and is read only inside the repository,
+// through repo. A link that leaves it, by ".." or through a symbolic link, is
+// not opened: its line carries outsideRepository in place of a digest and the
+// chain stops there. A file outside the repository is not the repository's to
+// key on, and reading it would make the key (and the build-inputs digest a CI
+// artifact carries) depend on, and so disclose a digest of, whatever a
+// hostile tsconfig names: "../../../../home/u/.npmrc". The cost is that an
+// edit to a base config outside the repository does not invalidate the cached
+// index; the marker records that such a base exists. A relative extends into
+// node_modules inside the repository is followed as before.
+func tsconfigExtendsChain(repo *os.Root, root, start string) []string {
 	var out []string
-	cur := start
+	cur, err := filepath.Rel(root, start)
+	if err != nil || !filepath.IsLocal(cur) {
+		return nil
+	}
 	for i := 0; i < 5; i++ {
-		raw, err := os.ReadFile(cur) //nolint:gosec // G304: a tsconfig inside the repository, read for its extends only
-		if err != nil || len(raw) > maxKeyedInput {
+		raw, truncated, err := readKeyedInput(repo, cur)
+		if err != nil || truncated {
 			break
 		}
 		m := tsconfigExtends.FindSubmatch(raw)
@@ -748,31 +1223,39 @@ func tsconfigExtendsChain(start string) []string {
 			break
 		}
 		next := filepath.Join(filepath.Dir(cur), filepath.FromSlash(string(m[1])))
-		if !strings.HasSuffix(next, ".json") && !fileIsRegular(next) {
-			next += ".json"
-		}
-		if !fileIsRegular(next) {
+		if !filepath.IsLocal(next) {
+			// ".." out of the repository: decided on the text, nothing stat'ed.
+			out = append(out, "extends:"+filepath.ToSlash(next)+"\x00"+outsideRepository)
 			break
 		}
-		out = append(out, next)
+		if !strings.HasSuffix(next, ".json") && !regularIn(repo, next) {
+			next += ".json"
+		}
+		if _, err := repo.Stat(next); err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				// A link out of the repository (os.Root refuses to follow it).
+				out = append(out, "extends:"+filepath.ToSlash(next)+"\x00"+outsideRepository)
+			}
+			break
+		}
+		if !regularIn(repo, next) {
+			break
+		}
+		out = append(out, "extends:"+filepath.ToSlash(next)+"\x00"+hashFile(repo, next))
 		cur = next
 	}
 	return out
 }
 
-// hashFile is the content digest of a small file, or a marker for one that
-// cannot be read.
-func hashFile(path string) string {
-	f, err := os.Open(path) //nolint:gosec // G304: a fixed build-input name inside the repository being indexed, read for its digest only
+// hashFile is the content digest of a small file inside repo (its first
+// maxKeyedInput bytes), or a marker for one that cannot be read there.
+func hashFile(repo *os.Root, rel string) string {
+	data, _, err := readKeyedInput(repo, rel)
 	if err != nil {
 		return "unreadable"
 	}
-	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	if _, err := io.Copy(h, io.LimitReader(f, maxKeyedInput)); err != nil {
-		return "unreadable"
-	}
-	return hex.EncodeToString(h.Sum(nil))
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 // cacheSidecar is the record kept beside an index.
@@ -786,17 +1269,66 @@ func hashFile(path string) string {
 // the file that changed. The list is about 100 bytes a file, 2.5 MB on a
 // 25,000-file project, read only on that path.
 type cacheSidecar struct {
-	Key      string            `json:"key"`
-	Size     int64             `json:"size"`
-	Language string            `json:"language,omitempty"`
-	Dir      string            `json:"dir,omitempty"`
-	Files    map[string]string `json:"files,omitempty"`
+	// NodeVersion is the `node --version` banner of the Node a native
+	// TypeScript or Python index was made with.
+	NodeVersion string `json:"node_version,omitempty"`
+	Key         string `json:"key"`
+	Size        int64  `json:"size"`
+	Language    string `json:"language,omitempty"`
+	Dir         string `json:"dir,omitempty"`
+	// Family is the file languages the project's indexer read (projectFamily);
+	// an older sidecar has none and the language-wide family stands in.
+	Family []string          `json:"family,omitempty"`
+	Files  map[string]string `json:"files,omitempty"`
 	// ToolVersion is the version the indexer reported when the index was
 	// written, and ToolBinary the fingerprint of the binary that reported it
 	// (toolFingerprint). Together they let a later run whose version probe
 	// timed out key the index as the same tool did.
 	ToolVersion string `json:"tool_version,omitempty"`
 	ToolBinary  string `json:"tool_binary,omitempty"`
+	// BuildInputs digests the build-configuration files; BuildConfig adds the
+	// indexer, version, runner mode, language and project (Task 20).
+	BuildInputs string `json:"build_inputs,omitempty"`
+	BuildConfig string `json:"build_config,omitempty"`
+	// SHA256 is the hex SHA-256 of the index file itself, recorded when the
+	// index is written or adopted and checked before every import (see
+	// scipcache_digest.go). Empty in a sidecar an older binary wrote.
+	SHA256 string `json:"sha256,omitempty"`
+}
+
+// sidecarExtra is what a sidecar records beyond the key and the files:
+// provenance a later run or a reader of the index wants.
+type sidecarExtra struct {
+	NodeVersion string
+	BuildInputs string
+	BuildConfig string
+	// IndexSHA256 is the index's digest when the caller already has it (it
+	// hashed the bytes as it wrote them); empty makes writeCacheKey hash the
+	// file.
+	IndexSHA256 string
+}
+
+// nodeMode adds the Node major to a native TypeScript or Python run's
+// runner mode, so an index made under one Node line is not reused under
+// another (their module resolution differs between lines). A patch
+// release does not change it.
+func nodeMode(mode string, lang indexer.Language, nodeBanner string) string {
+	if mode != indexer.RunnerNative || (lang != indexer.LangTypeScript && lang != indexer.LangPython) {
+		return mode
+	}
+	if major, ok := indexer.ParseNodeMajor(nodeBanner); ok {
+		return fmt.Sprintf("%s+node@%d", mode, major)
+	}
+	return mode
+}
+
+// nodeVerFor is the Node banner a sidecar should record: the plan's Node when
+// it ran the indexer, "" when the indexer ran elsewhere or is not Node.
+func nodeVerFor(plan indexer.Plan, lang indexer.Language, banner string) string {
+	if nodeMode(plan.RunnerFor(lang), lang, banner) == plan.RunnerFor(lang) {
+		return ""
+	}
+	return strings.TrimSpace(banner)
 }
 
 // toolFingerprint identifies an installed indexer without running it: its
@@ -850,14 +1382,12 @@ func readSidecar(path string) (cacheSidecar, bool) {
 }
 
 // cachedIndexValid reports whether the index on disk for p was written under
-// key and is still the file that was written.
+// key and is still the file that was written: its size and, when the sidecar
+// records one, its SHA-256. Like reuseCachedIndex, which it is without a
+// logger, it removes an index whose digest does not match and records the
+// digest of one whose sidecar predates digests.
 func cachedIndexValid(dir string, p indexer.Project, key string) bool {
-	sc, ok := readSidecar(sidecarPath(dir, p))
-	if !ok || sc.Key != key {
-		return false
-	}
-	fi, err := os.Stat(indexPath(dir, p))
-	return err == nil && fi.Size() > 0 && fi.Size() == sc.Size
+	return reuseCachedIndex(dir, p, key, nil)
 }
 
 // sidecarHasHashes reports whether p's sidecar already records file hashes.
@@ -869,7 +1399,7 @@ func sidecarHasHashes(dir string, p indexer.Project) bool {
 // projectFileHashes is the content hash of every indexed source file the
 // project's indexer reads: the files cacheKey is made of.
 func projectFileHashes(p indexer.Project, files []model.File) map[string]string {
-	family := languageFamily(p.Language)
+	family := projectFamily(p)
 	prefix := ""
 	if p.Dir != "." && p.Dir != "" {
 		prefix = p.Dir + "/"
@@ -883,15 +1413,23 @@ func projectFileHashes(p indexer.Project, files []model.File) map[string]string 
 	return out
 }
 
-func writeCacheKey(dir string, p indexer.Project, key string, files []model.File, toolVersion, toolBinary string) error {
-	fi, err := os.Stat(indexPath(dir, p))
+func writeCacheKey(dir string, p indexer.Project, key string, files []model.File, toolVersion, toolBinary string, extra sidecarExtra) error {
+	fi, err := os.Lstat(indexPath(dir, p))
 	if err != nil {
 		return err
 	}
+	size, digest := fi.Size(), extra.IndexSHA256
+	if digest == "" {
+		if digest, size, err = indexSHA256(indexPath(dir, p)); err != nil {
+			return err
+		}
+	}
 	raw, err := json.Marshal(cacheSidecar{
-		Key: key, Size: fi.Size(), Language: string(p.Language), Dir: p.Dir,
+		Key: key, Size: size, SHA256: digest, Language: string(p.Language), Dir: p.Dir, Family: familyLanguages(projectFamily(p)),
 		Files:       projectFileHashes(p, files),
 		ToolVersion: toolVersion, ToolBinary: toolBinary,
+		NodeVersion: extra.NodeVersion,
+		BuildInputs: extra.BuildInputs, BuildConfig: extra.BuildConfig,
 	})
 	if err != nil {
 		return err
@@ -944,14 +1482,14 @@ func ownPackages(root string, files []model.File) [][2]string {
 				add("python", part)
 			}
 		case filepath.Base(f.Path) == "Cargo.toml":
-			raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f.Path))) //nolint:gosec // G304: Cargo.toml inside the repository being indexed, read for its package name only
-			if err != nil || len(raw) > maxKeyedInput {
+			raw, err := readRegular(root, f.Path, maxKeyedInput)
+			if err != nil {
 				continue
 			}
 			add("cargo", cargoPackageName(string(raw)))
 		case filepath.Base(f.Path) == "package.json":
-			raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f.Path))) //nolint:gosec // G304: package.json inside the repository being indexed, read for its "name" only
-			if err != nil || len(raw) > maxKeyedInput {
+			raw, err := readRegular(root, f.Path, maxKeyedInput)
+			if err != nil {
 				continue
 			}
 			var pj struct {
@@ -989,4 +1527,31 @@ func cargoPackageName(manifest string) string {
 		}
 	}
 	return ""
+}
+
+// changedFiles returns the paths of now whose content is not what it was in
+// before: a different hash, or absent from before. A file absent from before
+// was created after the indexers' snapshot, so the version an indexer read is
+// unknown and it is treated as changed.
+func changedFiles(before, now []model.File) map[string]bool {
+	was := make(map[string]string, len(before))
+	for _, f := range before {
+		was[f.Path] = f.ContentHash
+	}
+	changed := map[string]bool{}
+	for _, f := range now {
+		if h, ok := was[f.Path]; !ok || h != f.ContentHash {
+			changed[f.Path] = true
+		}
+	}
+	return changed
+}
+
+// projectFamily is languageFamily for one project: a JVM project's family
+// depends on its build tool, since scip-java compiles Kotlin under Gradle only.
+func projectFamily(p indexer.Project) map[string]bool {
+	if p.Language == indexer.LangJava {
+		return indexer.JavaLanguageFamily(p)
+	}
+	return languageFamily(p.Language)
 }

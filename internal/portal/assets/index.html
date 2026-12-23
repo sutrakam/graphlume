@@ -15,72 +15,83 @@
   <div class="top-brand">
     <a class="brand" href="#/home" aria-label="GraphLume home">
       <svg class="logo" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
-        <rect class="logo-bg" x="1" y="1" width="30" height="30" rx="8"/>
-        <path class="logo-line" d="M9.5 10.5 16 16l6.5-5.5M16 16v7"/>
-        <circle class="logo-node" cx="9.5" cy="10.5" r="2.6"/>
-        <circle class="logo-node" cx="22.5" cy="10.5" r="2.6"/>
-        <circle class="logo-node" cx="16" cy="23" r="2.6"/>
-        <circle class="logo-core" cx="16" cy="16" r="3.4"/>
+        <path class="logo-edge" d="M16 16 5.67 5.67M16 16 27.46 8.26M16 16 10.86 27.62M16 16 27.62 24.91"/>
+        <circle class="logo-halo" cx="16" cy="16" r="9.4"/>
+        <circle class="logo-node" cx="5.67" cy="5.67" r="3.93"/>
+        <circle class="logo-node" cx="27.46" cy="8.26" r="3.36"/>
+        <circle class="logo-node" cx="10.86" cy="27.62" r="3.36"/>
+        <circle class="logo-node" cx="27.62" cy="24.91" r="3.93"/>
+        <circle class="logo-hub" cx="16" cy="16" r="5.27"/>
       </svg>
-      <span class="brand-name">GraphLume</span>
+      <span class="brand-name">graphlume</span>
     </a>
   </div>
   <span class="project-chip" id="project" title="The project this index describes">…</span>
+  <select class="hub-select" id="hub-project" aria-label="Project shown on this page" title="Switch to another attached index" hidden></select>
   <span class="crumb-sep" aria-hidden="true">/</span>
   <span class="top-crumb" id="top-crumb">Visual Architecture</span>
+  <button class="btn" type="button" id="permalink" title="Copy a link to this page that names the index revision">Copy link</button>
   <form class="search" role="search" id="search" autocomplete="off">
     <svg class="search-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
     <input id="q" type="search" autocomplete="off" spellcheck="false" role="combobox"
            aria-expanded="false" aria-controls="jump" aria-autocomplete="list"
            aria-label="Search for a function, type, file, route or table by name, or for text in the code, or run a command"
-           placeholder="Search a symbol, file, route or table — or type a command">
+           placeholder="Search a symbol, file, route or table">
     <kbd aria-hidden="true" id="q-key">⌘K</kbd>
     <div class="jump" id="jump" role="listbox" aria-label="Results and commands"></div>
   </form>
   <div class="top-right">
-    <button class="top-action-btn" type="button" id="reindex-btn" title="Reload the index state. To update the index, run graphlume index or graphlume watch">↻ Refresh</button>
-    <button class="top-action-btn" type="button" id="doctor-btn" title="Diagnose environment and index integrity">🩺 Doctor</button>
+    <button class="top-action-btn" type="button" id="reindex-btn" title="Reload the index state. To update the index, run graphlume index or graphlume watch"><svg class="b-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg><span class="b-t">Refresh</span></button>
+    <button class="top-action-btn" type="button" id="doctor-btn" title="Diagnose environment and index integrity"><svg class="b-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3H5v6a5 5 0 0 0 10 0V3h-1"/><path d="M10 14v1a5 5 0 0 0 10 0v-2"/><circle cx="20" cy="11" r="2"/></svg><span class="b-t">Doctor</span></button>
     <a class="index-chip" href="#/health" id="index-state" title="Index revision and status">index…</a>
+    <a class="index-chip proof-chip" href="#/doctor" id="proof-state" title="Compiler proof" hidden>proof…</a>
     <button class="quiet-btn icon-btn" type="button" id="keys-btn" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">?</button>
-    <button class="quiet-btn theme-btn" type="button" id="theme" aria-label="Switch colour theme" title="Toggle Light / Dark theme">Theme</button>
-    <button class="dock-toggle-btn" type="button" id="dock-btn" title="Toggle interactive terminal drawer">Console</button>
+    <button class="quiet-btn theme-btn" type="button" id="theme" aria-label="Switch colour theme" title="Toggle Light / Dark theme"><svg class="b-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8"/><path class="b-fill" d="M12 4a8 8 0 0 1 0 16z"/></svg><span class="b-t">Theme</span></button>
+    <button class="dock-toggle-btn" type="button" id="dock-btn" title="Toggle interactive terminal drawer"><svg class="b-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m5 7 5 5-5 5"/><path d="M13 17h6"/></svg><span class="b-t">Console</span></button>
   </div>
 </header>
+<div class="banner" id="banner" role="alert" hidden></div>
+<div class="banner" id="stale-banner" role="status" hidden></div>
 
 <div class="shell">
   <nav class="side" aria-label="Sections">
     <div class="side-group">
       <span class="side-heading">Architecture</span>
-      <a href="#/map" data-section="map"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="7" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="11" cy="18" r="2.5"/><path d="M8.3 7.8 15.6 8M7.1 9.3l2.6 6.4M16.6 10.1l-4.4 5.9"/></svg><span class="n">Visual Graph</span><span class="d">Pipelines &amp; topology</span></a>
-      <a href="#/path" data-section="path"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 20l-5.4-2.7A1 1 0 013 16.4V5.6a1 1 0 011.4-.9L9 7m0 13l6-3m-6 3V7m6 10l4.6 2.3A1 1 0 0021 18.4V7.6a1 1 0 00-.6-.9L15 4m0 13V4m0 0L9 7"/></svg><span class="n">Path Explorer</span><span class="d">Trace routes A → B</span></a>
-      <a href="#/explore" data-section="explore"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16M10 10v10"/></svg><span class="n">Deep Explorer</span><span class="d">Routes, tables, layout</span></a>
+      <a href="#/map" data-section="map"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="7" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="11" cy="18" r="2.5"/><path d="M8.3 7.8 15.6 8M7.1 9.3l2.6 6.4M16.6 10.1l-4.4 5.9"/></svg><span class="n">Visual Graph</span><span class="s" aria-hidden="true">Graph</span><span class="d">Pipelines &amp; topology</span></a>
+      <a href="#/path" data-section="path"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 20l-5.4-2.7A1 1 0 013 16.4V5.6a1 1 0 011.4-.9L9 7m0 13l6-3m-6 3V7m6 10l4.6 2.3A1 1 0 0021 18.4V7.6a1 1 0 00-.6-.9L15 4m0 13V4m0 0L9 7"/></svg><span class="n">Path Explorer</span><span class="s" aria-hidden="true">Paths</span><span class="d">Trace routes A → B</span></a>
+      <a href="#/explore" data-section="explore"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16M10 10v10"/></svg><span class="n">Deep Explorer</span><span class="s" aria-hidden="true">Explore</span><span class="d">Routes, tables, layout</span></a>
+      <a href="#/estate" data-section="estate"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="8.5" y="14" width="7" height="7" rx="1.5"/><path d="M10 7.5h4M7.5 11l2.5 3M16.5 11l-2.5 3"/></svg><span class="n">Estate</span><span class="s" aria-hidden="true">Estate</span><span class="d">Repositories together</span></a>
     </div>
 
     <div class="side-group">
       <span class="side-heading">Change &amp; Risk</span>
-      <a href="#/impact" data-section="impact"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9v2m0 4h.01m-6.9 4h13.8c1.5 0 2.5-1.7 1.7-3L13.7 4c-.8-1.3-2.7-1.3-3.4 0L3.3 16c-.8 1.3.2 3 1.7 3z"/></svg><span class="n">PR Blast Radius</span><span class="d">Risk and callers touched</span></a>
-      <a href="#/change" data-section="change"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19l4-1 10-10-3-3L6 15z"/><path d="M14 7l3 3"/></svg><span class="n">Refactor Planner</span><span class="d">Plan a change safely</span></a>
+      <a href="#/impact" data-section="impact"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9v2m0 4h.01m-6.9 4h13.8c1.5 0 2.5-1.7 1.7-3L13.7 4c-.8-1.3-2.7-1.3-3.4 0L3.3 16c-.8 1.3.2 3 1.7 3z"/></svg><span class="n">PR Blast Radius</span><span class="s" aria-hidden="true">Blast</span><span class="d">Risk and callers touched</span></a>
+      <a href="#/change" data-section="change"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19l4-1 10-10-3-3L6 15z"/><path d="M14 7l3 3"/></svg><span class="n">Refactor Planner</span><span class="s" aria-hidden="true">Refactor</span><span class="d">Plan a change safely</span></a>
     </div>
 
     <div class="side-group">
       <span class="side-heading">Surface Inventory</span>
-      <a href="#/endpoints" data-section="endpoints"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M11.5 3a17 17 0 000 18M12.5 3a17 17 0 010 18"/></svg><span class="n">HTTP Endpoints</span><span class="d">APIs &amp; route handlers</span></a>
-      <a href="#/tables" data-section="tables"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7v10c0 2.2 3.6 4 8 4s8-1.8 8-4V7M4 7c0 2.2 3.6 4 8 4s8-1.8 8-4M4 7c0-2.2 3.6-4 8-4s8 1.8 8 4m0 5c0 2.2-3.6 4-8 4s-8-1.8-8-4"/></svg><span class="n">Database Tables</span><span class="d">Writers, readers, schemas</span></a>
-      <a href="#/events" data-section="events"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 10V3L4 14h7v7l9-11h-7z"/></svg><span class="n">Event Bus &amp; Topics</span><span class="d">Producers &amp; consumers</span></a>
+      <a href="#/endpoints" data-section="endpoints"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M11.5 3a17 17 0 000 18M12.5 3a17 17 0 010 18"/></svg><span class="n">HTTP Endpoints</span><span class="s" aria-hidden="true">Routes</span><span class="d">APIs &amp; route handlers</span></a>
+      <a href="#/tables" data-section="tables"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7v10c0 2.2 3.6 4 8 4s8-1.8 8-4V7M4 7c0 2.2 3.6 4 8 4s8-1.8 8-4M4 7c0-2.2 3.6-4 8-4s8 1.8 8 4m0 5c0 2.2-3.6 4-8 4s-8-1.8-8-4"/></svg><span class="n">Database Tables</span><span class="s" aria-hidden="true">Tables</span><span class="d">Writers, readers, schemas</span></a>
+      <a href="#/events" data-section="events"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 10V3L4 14h7v7l9-11h-7z"/></svg><span class="n">Event Bus &amp; Topics</span><span class="s" aria-hidden="true">Events</span><span class="d">Producers &amp; consumers</span></a>
+      <a href="#/config" data-section="config"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg><span class="n">Config &amp; Infra</span><span class="s" aria-hidden="true">Config</span><span class="d">Keys, env vars &amp; units</span></a>
+      <a href="#/deps" data-section="deps"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8M12 13v8"/></svg><span class="n">Dependencies</span><span class="s" aria-hidden="true">Deps</span><span class="d">Advisories &amp; licences</span></a>
     </div>
 
     <div class="side-group">
       <span class="side-heading">Health &amp; Quality</span>
-      <a href="#/blindspots" data-section="blindspots"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 18.8A10 10 0 0112 19c-4.5 0-8.3-3-9.5-7a10 10 0 011.6-3M3 3l18 18"/></svg><span class="n">Blindspots</span><span class="d">Code intelligence risks</span></a>
-      <a href="#/doctor" data-section="doctor"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12l2 2 4-4m5.6-4A12 12 0 0112 3a12 12 0 01-8.6 3A12 12 0 003 9c0 5.6 3.8 10.3 9 11.6 5.2-1.3 9-6 9-11.6 0-1-.1-2-.4-3z"/></svg><span class="n">Index Health</span><span class="d">State &amp; completeness</span></a>
-      <a href="#/health" data-section="health"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg><span class="n">Hotspots &amp; Churn</span><span class="d">Unused code &amp; bus factor</span></a>
+      <a href="#/blindspots" data-section="blindspots"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 18.8A10 10 0 0112 19c-4.5 0-8.3-3-9.5-7a10 10 0 011.6-3M3 3l18 18"/></svg><span class="n">Blindspots</span><span class="s" aria-hidden="true">Gaps</span><span class="d">Code intelligence risks</span></a>
+      <a href="#/doctor" data-section="doctor"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12l2 2 4-4m5.6-4A12 12 0 0112 3a12 12 0 01-8.6 3A12 12 0 003 9c0 5.6 3.8 10.3 9 11.6 5.2-1.3 9-6 9-11.6 0-1-.1-2-.4-3z"/></svg><span class="n">Index Health</span><span class="s" aria-hidden="true">Health</span><span class="d">State &amp; completeness</span></a>
+      <a href="#/health" data-section="health"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg><span class="n">Hotspots &amp; Churn</span><span class="s" aria-hidden="true">Churn</span><span class="d">Unused code &amp; bus factor</span></a>
+      <a href="#/invariants" data-section="invariants"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span class="n">Invariants</span><span class="s" aria-hidden="true">Rules</span><span class="d">Approved &amp; pending rules</span></a>
+      <a href="#/policy" data-section="policy"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 01-2 2H6a2 2 0 01-2-2V5a2 2 0 012-2h9"/></svg><span class="n">Policy &amp; CI</span><span class="s" aria-hidden="true">Policy</span><span class="d">Rules, boundaries, gates</span></a>
     </div>
 
     <div class="side-group">
       <span class="side-heading">Agents</span>
-      <a href="#/feed" data-section="feed"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.4-4 8-9 8a9.9 9.9 0 01-4.3-1L3 20l1.4-3.7C3.5 15 3 13.6 3 12c0-4.4 4-8 9-8s9 3.6 9 8z"/></svg><span class="n">Tool Activity</span><span class="d">Calls, time &amp; answer sizes</span></a>
-      <a href="#/sql" data-section="sql"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7v10c0 2.2 3.6 4 8 4s8-1.8 8-4V7M4 7c0 2.2 3.6 4 8 4s8-1.8 8-4M4 7c0-2.2 3.6-4 8-4s8 1.8 8 4m0 5c0 2.2-3.6 4-8 4s-8-1.8-8-4"/></svg><span class="n">SQL Query</span><span class="d">Read-only SQLite query</span></a>
-      <a href="#/agents" data-section="agents"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="3"/><path d="M9 11v2M15 11v2M12 3v3"/></svg><span class="n">Agents &amp; Setup</span><span class="d">MCP server instructions</span></a>
+      <a href="#/feed" data-section="feed"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.4-4 8-9 8a9.9 9.9 0 01-4.3-1L3 20l1.4-3.7C3.5 15 3 13.6 3 12c0-4.4 4-8 9-8s9 3.6 9 8z"/></svg><span class="n">Tool Activity</span><span class="s" aria-hidden="true">Activity</span><span class="d">Calls, time &amp; answer sizes</span></a>
+      <a href="#/sql" data-section="sql"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7v10c0 2.2 3.6 4 8 4s8-1.8 8-4V7M4 7c0 2.2 3.6 4 8 4s8-1.8 8-4M4 7c0-2.2 3.6-4 8-4s8 1.8 8 4m0 5c0 2.2-3.6 4-8 4s-8-1.8-8-4"/></svg><span class="n">SQL Query</span><span class="s" aria-hidden="true">SQL</span><span class="d">Read-only SQLite query</span></a>
+      <a href="#/agents" data-section="agents"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="3"/><path d="M9 11v2M15 11v2M12 3v3"/></svg><span class="n">Agents &amp; Setup</span><span class="s" aria-hidden="true">Agents</span><span class="d">MCP server instructions</span></a>
     </div>
 
     <p class="side-foot">Read-only · Loopback 127.0.0.1</p>
@@ -95,12 +106,14 @@
       <span class="dock-text" id="dock-status-text">Interactive Terminal &amp; Status Stream (Ready)</span>
     </div>
     <div class="dock-controls">
+      <button class="dock-action-btn" type="button" id="dock-copy-btn" title="Copy the console's output">Copy</button>
+      <button class="dock-action-btn" type="button" id="dock-clear-btn" title="Clear the console">Clear</button>
       <button class="dock-action-btn" type="button" id="dock-expand-btn">Expand</button>
     </div>
   </div>
   <div class="dock-drawer hidden" id="dock-drawer">
     <div class="terminal-body" id="terminal-body">
-      <div class="term-line term-dim">GraphLume Terminal Bridge connected (127.0.0.1). Type commands or click quick actions.</div>
+      <div class="term-line term-dim">Console: each command asks this portal's read-only tools. Type help, or click a quick action.</div>
     </div>
     <form class="terminal-form" id="terminal-form">
       <span class="term-prompt">$</span>

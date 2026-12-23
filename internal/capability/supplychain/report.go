@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/sutrakam/graphlume/internal/analyze/deps"
 )
@@ -110,11 +111,12 @@ type EcosystemCoverage struct {
 
 // Report is the reachability report.
 type Report struct {
-	Summary     Summary             `json:"summary"`
-	Findings    []Finding           `json:"findings"`
-	NotAffected []Cleared           `json:"not_affected"`
-	Advisories  AdvisoryStats       `json:"advisories"`
-	Coverage    []EcosystemCoverage `json:"coverage"`
+	Summary      Summary             `json:"summary"`
+	Findings     []Finding           `json:"findings"`
+	NotAffected  []Cleared           `json:"not_affected"`
+	Advisories   AdvisoryStats       `json:"advisories"`
+	AdvisoryData AdvisoryData        `json:"advisory_data"`
+	Coverage     []EcosystemCoverage `json:"coverage"`
 	// Caveats hold of every report, whatever it found.
 	Caveats []string `json:"caveats"`
 }
@@ -147,6 +149,19 @@ type Options struct {
 	Ignore []string
 	// ImportLanguages are the languages whose imports the index records.
 	ImportLanguages []string
+	// MaxAge is how old a source's newest advisory may be; zero is
+	// DefaultMaxAge. There is no "never stale": a check that cannot say how
+	// old its data is cannot pass clean.
+	MaxAge time.Duration
+	// Now is the clock; nil is time.Now.
+	Now func() time.Time
+}
+
+func (o Options) now() time.Time {
+	if o.Now != nil {
+		return o.Now()
+	}
+	return time.Now()
 }
 
 // Analyze matches advisories against declared components and decides, for each
@@ -165,6 +180,7 @@ func Analyze(ctx context.Context, components []Component, set AdvisorySet, idx I
 		rep.Advisories.Unreadable = []LoadProblem{}
 	}
 	rep.Summary.Dependencies = len(components)
+	rep.AdvisoryData = EvaluateAdvisoryData(set, opt.now(), opt.MaxAge)
 
 	files, err := idx.Files(ctx)
 	if err != nil {
@@ -612,14 +628,12 @@ func (g GateLevel) threshold() int {
 	return 1
 }
 
-// Gate returns the reasons the report fails at a level; none means it passes.
+// GateFindings returns the findings that fail the gate at a level.
 //
-// Two things fail a gate that are not confirmed vulnerabilities, on purpose. A
-// dependency whose version COULD NOT BE COMPARED counts exactly as an affected
-// one does — a gate that passes on a comparison nobody made is a gate that
-// reports "safe" without having looked. And an advisory file that could not be
-// read fails every level, for the same reason.
-func (r Report) Gate(level GateLevel) []string {
+// A dependency whose version COULD NOT BE COMPARED counts exactly as an
+// affected one does: a gate that passes on a comparison nobody made reports
+// "safe" without having looked.
+func (r Report) GateFindings(level GateLevel) []string {
 	var reasons []string
 	var affected, uncompared int
 	for _, f := range r.Findings {
@@ -639,8 +653,25 @@ func (r Report) Gate(level GateLevel) []string {
 		reasons = append(reasons, fmt.Sprintf("%d finding(s) at reachability %q or stronger whose version could not be "+
 			"compared, which is not the same as unaffected", uncompared, level))
 	}
+	return reasons
+}
+
+// DataReasons returns why the advisory data cannot support a clean pass:
+// missing or stale data, and files that could not be read.
+func (r Report) DataReasons() []string {
+	var reasons []string
+	for _, p := range r.AdvisoryData.Problems {
+		if p.Status == DataMissing || p.Status == DataStale {
+			reasons = append(reasons, fmt.Sprintf("%s: %s", p.Status, p.Detail))
+		}
+	}
 	if n := len(r.Advisories.Unreadable); n > 0 {
 		reasons = append(reasons, fmt.Sprintf("%d advisory file(s) could not be read, so this report may be missing advisories", n))
 	}
 	return reasons
+}
+
+// Gate returns every reason the report fails at a level; none means it passes.
+func (r Report) Gate(level GateLevel) []string {
+	return append(r.GateFindings(level), r.DataReasons()...)
 }

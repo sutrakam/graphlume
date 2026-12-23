@@ -1,6 +1,15 @@
 # C#: classes, structs, records and enums (listed as classes), interfaces, methods, constructors (listed as methods, named after the class),
-# properties and events (listed as fields; auto, full, init-only and expression-bodied alike). Not definitions: a field, an indexer (it has no name), a delegate,
+# properties, events and fields (all listed as fields; a const and a static readonly field included). An enum member is constant and a delegate class (it declares a type).
+# Not definitions: an indexer (it has no name), a const or a variable declared in a method body,
+# a namespace, block or file-scoped, is package; a user-defined operator is a method named by its symbol (`+`), and a
+# finalizer the method `~Money`; a conversion operator has no name of its own and is not listed (Scopes.cs, FileScoped.cs).
 # a return type (`ILogger Logger()` defines Logger and no method called ILogger), a call, `new X(...)`, an `if` or `return` in a body.
+# conditional.cs is the conditional-compilation fixture: `#if` groups that cut a method apart
+# (a body or `;` behind the parameter list, `=>` behind `#if`, an attribute in its own group) are
+# read with the first branch of each group; a definition that exists only in a branch that is
+# not kept is not extracted.
+# returns.cs: a method whose return type is a user type (plain, generic, nullable, wrapped, in an interface with and without conditional compilation) defines the method and never a method named after the type.
+Sample.cs	4	package	Shop.Orders
 Sample.cs	6	interface	IRepository
 Sample.cs	8	method	Find
 Sample.cs	9	method	All
@@ -13,6 +22,7 @@ Sample.cs	25	field	Name
 Sample.cs	26	field	Total
 Sample.cs	27	field	Changed
 Sample.cs	28	field	Closed
+Sample.cs	29	field	count
 Sample.cs	31	method	Order
 Sample.cs	32	method	Order
 Sample.cs	34	method	Logger
@@ -20,13 +30,16 @@ Sample.cs	35	method	Create
 Sample.cs	37	method	Equals
 Sample.cs	39	method	Run
 Sample.cs	49	class	Point
+Sample.cs	49	field	X
+Sample.cs	49	field	Y
 Sample.cs	50	class	Mode
+Sample.cs	50	constant	Fast
+Sample.cs	50	constant	Slow
 Sample.cs	51	class	Pair
-# conditional.cs is the conditional-compilation fixture: `#if` groups that cut a method apart
-# (a body or `;` behind the parameter list, `=>` behind `#if`, an attribute in its own group) are
-# read with the first branch of each group; a definition that exists only in a branch that is
-# not kept is not extracted.
+Sample.cs	52	class	Handler
+conditional.cs	1	package	Fixture.Conditional
 conditional.cs	3	interface	IGreeter
+conditional.cs	6	field	Prefix
 conditional.cs	9	method	Count
 conditional.cs	15	method	Total
 conditional.cs	25	method	Matches
@@ -36,7 +49,7 @@ conditional.cs	38	method	Count
 conditional.cs	40	method	Total
 conditional.cs	42	method	Matches
 conditional.cs	44	method	Greet
-# returns.cs: a method whose return type is a user type (plain, generic, nullable, wrapped, in an interface with and without conditional compilation) defines the method and never a method named after the type.
+returns.cs	1	package	Fixture.Returns
 returns.cs	3	interface	ILogger
 returns.cs	5	method	ForContext
 returns.cs	6	method	ForContext
@@ -52,3 +65,9 @@ returns.cs	29	method	Maybe
 returns.cs	31	method	LaterAsync
 returns.cs	33	method	All
 returns.cs	35	method	Self
+Scopes.cs	1	package	Shop.Pricing
+Scopes.cs	3	class	Money
+Scopes.cs	5	method	+
+Scopes.cs	7	method	~Money
+FileScoped.cs	1	package	Shop.Files
+FileScoped.cs	3	class	Store

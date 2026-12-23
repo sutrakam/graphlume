@@ -19,9 +19,24 @@ import (
 	"github.com/sutrakam/graphlume/internal/registry"
 )
 
+// largeTier is GRAPHLUME_SCALE_TIER=large: the opt-in size of a big monorepo
+// (50,000 source files, 300,000 symbols, the semantic cap), where the
+// tier's own time and memory budgets apply (tier_test.go). Unset, every test
+// runs at the CI size and those budgets are not checked. The size flags and
+// their environment variables still override either tier's defaults.
+var largeTier = os.Getenv("GRAPHLUME_SCALE_TIER") == "large"
+
+// tierDefault is the default for the tier being run.
+func tierDefault(ci, large int) int {
+	if largeTier {
+		return large
+	}
+	return ci
+}
+
 var (
-	flagSymbols     = flag.Int("scale.symbols", envInt("GRAPHLUME_SCALE_SYMBOLS", 5_000), "symbols in the synthetic graph")
-	flagSourceFiles = flag.Int("scale.source-files", envInt("GRAPHLUME_SCALE_SOURCE_FILES", 150), "files in the generated source tree")
+	flagSymbols     = flag.Int("scale.symbols", envInt("GRAPHLUME_SCALE_SYMBOLS", tierDefault(5_000, 300_000)), "symbols in the synthetic graph")
+	flagSourceFiles = flag.Int("scale.source-files", envInt("GRAPHLUME_SCALE_SOURCE_FILES", tierDefault(150, 50_000)), "files in the generated source tree")
 	flagCommits     = flag.Int("scale.commits", envInt("GRAPHLUME_SCALE_COMMITS", 400), "commits in the synthetic history")
 )
 
@@ -49,29 +64,33 @@ var (
 	shared      fixture
 )
 
+// fixtureSpec is the synthetic graph of n symbols every test here reads.
+func fixtureSpec(n int) captest.SyntheticSpec {
+	return captest.SyntheticSpec{
+		Symbols:  n,
+		LocalFan: 4,
+		// Hub count and fan-in follow the default spec's proportions
+		// (100 hubs of 1,000 callers per 100,000 symbols), so a larger
+		// fixture is a larger repository of the same shape and not a
+		// differently shaped one.
+		Hubs:      max(n/1_000, 5),
+		HubFan:    max(min(n/100, 1_000), 50),
+		TestEvery: 20,
+		Files:     max(n/100, 50),
+		Refs: captest.Refs{
+			Resolved:   n * 4 / 10,
+			Ambiguous:  n / 200,
+			Unresolved: n / 20,
+			Pending:    0,
+		},
+	}
+}
+
 // load returns the shared fixture, building it on first use.
 func load(tb testing.TB) fixture {
 	tb.Helper()
 	fixtureOnce.Do(func() {
-		n := *flagSymbols
-		spec := captest.SyntheticSpec{
-			Symbols:  n,
-			LocalFan: 4,
-			// Hub count and fan-in follow the default spec's proportions
-			// (100 hubs of 1,000 callers per 100,000 symbols), so a larger
-			// fixture is a larger repository of the same shape and not a
-			// differently shaped one.
-			Hubs:      max(n/1_000, 5),
-			HubFan:    max(min(n/100, 1_000), 50),
-			TestEvery: 20,
-			Files:     max(n/100, 50),
-			Refs: captest.Refs{
-				Resolved:   n * 4 / 10,
-				Ambiguous:  n / 200,
-				Unresolved: n / 20,
-				Pending:    0,
-			},
-		}
+		spec := fixtureSpec(*flagSymbols)
 		deps, runID, info := captest.BuildSynthetic(tb, spec)
 		reg, ok := deps.Registry.(*registry.Registry)
 		if !ok {
@@ -105,6 +124,16 @@ func (b budget) at(units int) time.Duration {
 	return (b.fixed + time.Duration(units)*b.perUnit) * raceFactor
 }
 
+// scaled is the budget on a machine load times slower than the one it was set
+// for. A load at or below 1 leaves it unchanged: a fast machine does not
+// tighten a budget.
+func (b budget) scaled(load float64) budget {
+	if load <= 1 {
+		return b
+	}
+	return budget{fixed: time.Duration(float64(b.fixed) * load), perUnit: time.Duration(float64(b.perUnit) * load)}
+}
+
 // measurement is what one operation cost.
 type measurement struct {
 	elapsed time.Duration
@@ -121,6 +150,19 @@ func measure(fn func()) measurement {
 	fn()
 	elapsed := time.Since(start)
 	return measurement{elapsed: elapsed, retained: int64(liveHeap()) - int64(before)}
+}
+
+// measureBest runs fn n times and reports the fastest run, for an operation
+// whose time includes starting another process: the slowest runs measure how
+// busy the machine was. Retained heap is the fastest run's.
+func measureBest(n int, fn func()) measurement {
+	best := measure(fn)
+	for i := 1; i < n; i++ {
+		if m := measure(fn); m.elapsed < best.elapsed {
+			best = m
+		}
+	}
+	return best
 }
 
 // liveHeap is heap in use after the collector has settled. Two collections,

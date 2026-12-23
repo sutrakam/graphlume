@@ -13,11 +13,11 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
-	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -26,13 +26,17 @@ import (
 	"github.com/sutrakam/graphlume/internal/analyze"
 	"github.com/sutrakam/graphlume/internal/analyze/api"
 	"github.com/sutrakam/graphlume/internal/analyze/infra"
+	"github.com/sutrakam/graphlume/internal/config"
 	"github.com/sutrakam/graphlume/internal/parse"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // FileFacts is everything one file contributed to the index.
 type FileFacts struct {
-	File       model.File
+	File model.File
+	// Marked is true when the repository's .gitattributes says the file is
+	// generated or vendored (linguist-generated, linguist-vendored).
+	Marked     bool
 	Symbols    []model.Symbol
 	References []parse.Reference
 	Imports    []parse.Import
@@ -71,6 +75,15 @@ type FileFacts struct {
 	// source; the registry stores an FTS row and line ranges, never a copy of
 	// the repository.
 	Content []byte
+
+	// ClockLimit is the wall-clock allowance that stopped the file's parse,
+	// zero when the clock did not stop it (parse.Result.ClockLimit). The
+	// writer counts such stops per content; see registry.ClockStop.
+	ClockLimit time.Duration
+
+	// searchText is Content made ready for the search index by
+	// RegistrySink.PrepareFile, or nil when it was not prepared.
+	searchText *searchText
 }
 
 // Sink receives facts as they are produced.
@@ -101,6 +114,36 @@ type CompletenessRecorder interface {
 	RecordCompleteness(ctx context.Context, r Reconciliation) error
 }
 
+// FilePreparer is an optional capability of a Sink: work on a file that needs
+// nothing from the store, done before the file reaches WriteFile.
+//
+// The Runner calls PrepareFile in the parse worker that parsed the file, so
+// it runs on many files at once and in parallel with the writer, which writes
+// one file at a time and so bounds how fast a run can go. PrepareFile must be
+// safe for concurrent use, must not touch the store, and must leave WriteFile
+// writing exactly what it would have written for the unprepared file: a file
+// can reach WriteFile without it (a Sink called some other way).
+type FilePreparer interface {
+	PrepareFile(facts *FileFacts)
+}
+
+// BatchSink is an optional capability of a Sink: it can write several files
+// together, more cheaply than one at a time.
+//
+// WriteFiles writes files in order and must leave exactly what WriteFile
+// would, called for each in turn: the same rows, the same ids, the same
+// counts, and a file that cannot be persisted recorded as WriteFile records
+// it. It returns how many files it wrote; when it returns an error, files[n]
+// is the one that failed (as WriteFile's error would have been) and none
+// after it was written.
+//
+// The Runner's writer hands it the files that are parsed and next in dispatch
+// order, at most writeBatchFiles of them: several when the writer has fallen
+// behind the workers, which is when the cost per file matters.
+type BatchSink interface {
+	WriteFiles(ctx context.Context, files []FileFacts) (int, error)
+}
+
 // SinkFunc adapts a function to Sink.
 type SinkFunc func(ctx context.Context, facts FileFacts) error
 
@@ -120,6 +163,19 @@ type Stats struct {
 	Symbols       int64
 	References    int64
 	Imports       int64
+	// FilesChangedDuringIndex counts files edited between discovery and
+	// parse. Each row carries the hash of what was parsed, so the next
+	// incremental pass sees a later edit; a non-zero count only says the
+	// build raced the editor.
+	FilesChangedDuringIndex int64
+	// FilesFromCache counts files whose parse result came from the parse
+	// cache (Options.ParseCache) instead of a parse. They are counted in
+	// FilesIndexed and FilesSkipped as a parsed file would be.
+	FilesFromCache int64
+	// ParseChunks counts the chunks of ParseChunkBytes of source the run
+	// parsed in, and MaxChunkBytes is the source size of the largest.
+	ParseChunks   int64
+	MaxChunkBytes int64
 
 	// Reconciliation proves the run covered everything it discovered, which is
 	// a separate guarantee from the registry's atomic swap proving it was
@@ -278,6 +334,10 @@ type Options struct {
 	// Parsers resolves a file to its parser. Defaults to parse.NewRegistry().
 	Parsers parse.Registry
 
+	// ParseCache, when set, is asked for a file's result before it is
+	// parsed, and keeps what a parse yields. Nil parses every file.
+	ParseCache ParseCache
+
 	// OnProgress, when set, is called as files complete. It must be cheap and
 	// safe for concurrent use.
 	OnProgress func(done, total int64)
@@ -309,6 +369,8 @@ const StreamingThreshold = 200_000
 type Runner struct {
 	walker  *fs.Walker
 	parsers parse.Registry
+	// cached is the parse cache's wrapper of parsers; nil without a cache.
+	cached  *cachedParsers
 	workers int
 	budget  *memBudget
 	// drainThreshold is the heap size above which pooled parser memory is
@@ -318,6 +380,9 @@ type Runner struct {
 	onProg         func(done, total int64)
 	onDiscovered   func(files int, sourceBytes int64)
 	streaming      bool
+	// changedDuringIndex counts files whose bytes at read time hashed
+	// differently from the walk's hash: edited while the build ran.
+	changedDuringIndex atomic.Int64
 }
 
 // NewRunner builds a Runner over an existing walker.
@@ -335,6 +400,7 @@ func NewRunner(walker *fs.Walker, opts Options) *Runner {
 		// large" means.
 		r.parsers = parse.NewRegistry(parse.WithMaxSourceBytes(int(walker.MaxFileSize())))
 	}
+	r.parsers, r.cached = withParseCache(r.parsers, opts.ParseCache)
 	if r.workers <= 0 {
 		r.workers = DefaultWorkers(opts.MemoryLimit)
 	}
@@ -345,6 +411,21 @@ func NewRunner(walker *fs.Walker, opts Options) *Runner {
 	}
 	return r
 }
+
+// ParseChunkBytes is the source a run parses before it lets every result of
+// the chunk reach the sink (and the parse cache behind the parser) and closes
+// the trees: parse state is held for at most one chunk, not for the run. A
+// chunk ends at the first file that would take it past this size, so a chunk
+// holds at most ParseChunkBytes plus one file.
+const ParseChunkBytes int64 = 20 << 20
+
+// writeWindowPerWorker is how many files per parse worker may be parsed and
+// not yet written: the room the in-order writer gives the workers to run
+// ahead of a file that is slow to parse (see Runner.Run).
+const writeWindowPerWorker = 8
+
+// writeBatchFiles is the most files the writer hands a BatchSink at once.
+const writeBatchFiles = 32
 
 // Workers is the parse concurrency this runner uses.
 func (r *Runner) Workers() int { return r.workers }
@@ -380,7 +461,7 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 	// Deterministic ordering. The registry digest that backs the determinism
 	// gate must not depend on scheduling, so work is dispatched in a stable
 	// order even though completion order varies.
-	sort.Slice(discovered, func(i, j int) bool { return discovered[i].Path < discovered[j].Path })
+	sortByPath(discovered)
 
 	var (
 		symbols, refs, imports   atomic.Int64
@@ -389,7 +470,12 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 		total                    = int64(len(discovered))
 	)
 
-	work := make(chan fs.Discovered)
+	// A file to parse, numbered in the order it was dispatched.
+	type job struct {
+		d   fs.Discovered
+		seq int64
+	}
+	work := make(chan job)
 	var wg sync.WaitGroup
 
 	// One error aborts the run. errOnce keeps the first, which is the
@@ -422,16 +508,228 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	// One writer. The workers hand each file's facts over on a buffered
+	// queue and go back to parsing; the writer calls the sink one call at a
+	// time, as the sink requires (SQLite has one writer, and RegistrySink
+	// serialises behind a mutex). The files that are ready and next in order
+	// go to a BatchSink in one call. The workers used to take turns on that
+	// mutex themselves, and on a 1,600-file Go repository each spent 30% of
+	// the run waiting for it.
+	//
+	// The writer writes the files in the order they were dispatched (by
+	// path, or in the walk's order when streaming), whatever order the
+	// workers finish them in. The rows of a run are numbered as they are
+	// written, and those numbers order the resolver's candidates: written in
+	// completion order, a symbol's id, and every choice the resolver makes
+	// between two definitions of one name in different files by their ids,
+	// changed from one run to the next (FileLock.Unlock, declared in
+	// flock_unix.go and flock_windows.go, was bound to either).
+	//
+	// The window bounds how far dispatch runs ahead of the writer: a file
+	// that takes long to parse holds up the writing of the files after it,
+	// and those wait in memory, at most window of them, while the workers
+	// parse on. A full window makes dispatch wait. A write that fails stops
+	// the run: the writer cancels ctx, which stops the workers and the
+	// dispatch, and drops what is still to write. On cancellation the writer
+	// writes what was handed to it, as a worker that had finished a file used
+	// to: in order, and once the queue is closed, the rest (which a cancelled
+	// worker left gaps between) in order too.
+	//
+	// The queue holds the whole window, so a worker never waits to hand a
+	// file over: the window alone holds dispatch back. With a queue of one
+	// file per worker, a long write left every worker waiting with a parsed
+	// file in hand instead of parsing the next, and the writer then waited
+	// for the file it needed next (3.4 s of a 27 s index of cal.com).
+	type written struct {
+		facts   FileFacts
+		path    string
+		outcome outcome
+		seq     int64
+	}
+	window := make(chan struct{}, r.workers*writeWindowPerWorker)
+	// wroteOne is nudged after each file the sink has written, for the chunk
+	// barrier in dispatch.
+	wroteOne := make(chan struct{}, 1)
+	queue := make(chan written, cap(window))
+	writerDone := make(chan struct{})
+	batcher, _ := sink.(BatchSink)
+	go func() {
+		defer close(writerDone)
+		stopped := false
+		// account counts a file the sink has written.
+		account := func(w written) {
+			if w.outcome == outcomeIndexed {
+				indexed.Add(1)
+				symbols.Add(int64(len(w.facts.Symbols)))
+				// A documentation mention is written as a reference too
+				// (kind documents), so it is counted with them: the printed
+				// figure is the rows the index holds.
+				refs.Add(int64(len(w.facts.References) + len(w.facts.Analysis.DocMentions)))
+				imports.Add(int64(len(w.facts.Imports)))
+			}
+
+			n := done.Add(1)
+			select {
+			case wroteOne <- struct{}{}:
+			default:
+			}
+			if r.onProg != nil {
+				r.onProg(n, total)
+			}
+		}
+		// write writes files that follow one another in dispatch order: in one
+		// call to a BatchSink, or one at a time.
+		var batch []FileFacts
+		write := func(ws []written) {
+			if stopped || len(ws) == 0 {
+				return
+			}
+			n, err := len(ws), error(nil)
+			if batcher != nil && len(ws) > 1 {
+				batch = batch[:0]
+				for _, w := range ws {
+					batch = append(batch, w.facts)
+				}
+				// sinkCtx, not ctx — see the lifetime note above.
+				n, err = batcher.WriteFiles(sinkCtx, batch)
+				clear(batch)
+			} else {
+				for i, w := range ws {
+					if err = sink.WriteFile(sinkCtx, w.facts); err != nil {
+						n = i
+						break
+					}
+				}
+			}
+			for _, w := range ws[:n] {
+				account(w)
+			}
+			if err != nil {
+				failRun(fmt.Errorf("persist %s: %w", ws[n].path, err))
+				cancel()
+				stopped = true
+			}
+		}
+		held := map[int64]written{}
+		var next int64
+		ready := make([]written, 0, writeBatchFiles)
+		for w := range queue {
+			held[w.seq] = w
+			// Take what else has arrived, so that one batch can carry it.
+		drain:
+			for {
+				select {
+				case w, ok := <-queue:
+					if !ok {
+						break drain
+					}
+					held[w.seq] = w
+				default:
+					break drain
+				}
+			}
+			for {
+				for len(ready) < writeBatchFiles {
+					x, ok := held[next]
+					if !ok {
+						break
+					}
+					delete(held, next)
+					next++
+					ready = append(ready, x)
+				}
+				if len(ready) == 0 {
+					break
+				}
+				write(ready)
+				for range ready {
+					<-window
+				}
+				clear(ready)
+				ready = ready[:0]
+			}
+		}
+		rest := make([]int64, 0, len(held))
+		for seq := range held {
+			rest = append(rest, seq)
+		}
+		sort.Slice(rest, func(i, j int) bool { return rest[i] < rest[j] })
+		for _, seq := range rest {
+			write([]written{held[seq]})
+		}
+	}()
+
+	// dispatch hands a file to the workers once the window has room. False
+	// when the run was stopped first.
+	var seq, chunkBytes int64
+	// endChunk waits until every file dispatched so far is written, then
+	// closes the trees the chunk left in the parsers' pools.
+	//
+	// The writer nudges wroteOne after each file; the poll is a safety net,
+	// so one timer serves the whole wait (Reset discards a stale tick, Go
+	// 1.23+), where a time.After per turn made a timer for every file written.
+	endChunk := func() bool {
+		if done.Load() < seq {
+			const poll = 20 * time.Millisecond
+			tick := time.NewTimer(poll)
+			defer tick.Stop()
+			for done.Load() < seq {
+				select {
+				case <-wroteOne:
+				case <-tick.C:
+				case <-ctx.Done():
+					return false
+				}
+				tick.Reset(poll)
+			}
+		}
+		r.drainPools()
+		return true
+	}
+	dispatch := func(d fs.Discovered) bool {
+		if !d.Skipped {
+			if chunkBytes > 0 && chunkBytes+d.SizeBytes > ParseChunkBytes {
+				if !endChunk() {
+					return false
+				}
+				chunkBytes = 0
+			}
+			if chunkBytes == 0 {
+				stats.ParseChunks++
+			}
+			chunkBytes += d.SizeBytes
+			stats.MaxChunkBytes = max(stats.MaxChunkBytes, chunkBytes)
+		}
+		select {
+		case window <- struct{}{}:
+		case <-ctx.Done():
+			return false
+		}
+		select {
+		case work <- job{d: d, seq: seq}:
+			seq++
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	}
+
+	prep, _ := sink.(FilePreparer)
+	var parsed atomic.Int64
 	for i := 0; i < r.workers; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for d := range work {
+			for j := range work {
 				if ctx.Err() != nil {
 					return
 				}
+				d := j.d
 
 				facts, outcome := r.processFile(ctx, d)
+				if prep != nil {
+					prep.PrepareFile(&facts)
+				}
 				switch outcome {
 				case outcomeSkipped:
 					skipped.Add(1)
@@ -439,21 +737,11 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 					failed.Add(1)
 				}
 
-				// sinkCtx, not ctx — see the lifetime note above.
-				if err := sink.WriteFile(sinkCtx, facts); err != nil {
-					failRun(fmt.Errorf("persist %s: %w", d.Path, err))
-					cancel()
+				select {
+				case queue <- written{facts: facts, path: d.Path, outcome: outcome, seq: j.seq}:
+				case <-ctx.Done():
 					return
 				}
-
-				if outcome == outcomeIndexed {
-					indexed.Add(1)
-					symbols.Add(int64(len(facts.Symbols)))
-					refs.Add(int64(len(facts.References)))
-					imports.Add(int64(len(facts.Imports)))
-				}
-
-				n := done.Add(1)
 
 				// Return pooled parser arenas periodically. gotreesitter holds
 				// them as strong references until drained, so without this the
@@ -465,12 +753,8 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 				// pooled arenas can spike memory significantly. Check the heap
 				// immediately instead of waiting for DrainInterval so generated
 				// files do not pin hundreds of megabytes in the pool.
-				if n%parse.DrainInterval == 0 || d.SizeBytes > LargeFileDrainThreshold {
+				if n := parsed.Add(1); n%parse.DrainInterval == 0 || d.SizeBytes > LargeFileDrainThreshold {
 					r.maybeDrain()
-				}
-
-				if r.onProg != nil {
-					r.onProg(n, total)
 				}
 			}
 		}()
@@ -483,12 +767,10 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 		var found int64
 		werr := r.walker.WalkStream(ctx, func(d fs.Discovered) error {
 			found++
-			select {
-			case work <- d:
-				return nil
-			case <-ctx.Done():
+			if !dispatch(d) {
 				return ctx.Err()
 			}
+			return nil
 		})
 		stats.FilesDiscovered = found
 		if werr != nil && ctx.Err() == nil {
@@ -497,22 +779,23 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 		}
 	} else {
 		for _, d := range discovered {
-			select {
-			case work <- d:
-			case <-ctx.Done():
-			}
-			if ctx.Err() != nil {
+			if !dispatch(d) {
 				break
 			}
 		}
 	}
 	close(work)
 	wg.Wait()
+	// Every worker has handed over its last file: the writer finishes the
+	// queue and exits.
+	close(queue)
+	<-writerDone
 
 	// Final drain: the run is over, so every arena in the pool is garbage.
 	// Leaving them reachable would keep the indexer's peak footprint resident
 	// for the lifetime of a long-running `graphlume watch`.
 	r.drainPools()
+	r.cached.flush()
 
 	stats.FilesIndexed = indexed.Load()
 	stats.FilesSkipped = skipped.Load()
@@ -520,6 +803,8 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 	stats.Symbols = symbols.Load()
 	stats.References = refs.Load()
 	stats.Imports = imports.Load()
+	stats.FilesChangedDuringIndex = r.changedDuringIndex.Load()
+	stats.FilesFromCache = r.cached.fromCache()
 
 	// Reconcile once, after wg.Wait, so every counter is final and no worker
 	// can still be mutating one. Arithmetic over settled values: no lock, no
@@ -599,6 +884,16 @@ func (r *Runner) drainPools() {
 	parse.ReleasePooledMemory()
 }
 
+// ReadsWithoutGrammar reports whether the index reads a file no grammar
+// claims, by its path: configuration, manifests, locale files, documents and
+// deployment files, which need text rather than a syntax tree. Such a file is
+// recorded with no language, and its content still reaches the index. The
+// comparison of the index with the disk asks it too, so a file counts as
+// changed exactly when indexing it again could change an answer.
+func ReadsWithoutGrammar(path string) bool {
+	return analyze.Wants(path) || infra.Candidate(path)
+}
+
 // noGrammarReason is the parse_error of a file no grammar applies to.
 //
 // When detection recognised the content as a language there is no grammar for,
@@ -630,6 +925,7 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 			ParseStatus: string(parse.StatusOK),
 			DetectedBy:  d.DetectedBy,
 		},
+		Marked: d.Generated || d.Vendored,
 	}
 
 	// Discovery already decided to skip (binary, oversized, symlink). The file
@@ -643,6 +939,12 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 			// for the same refusal, so a reader of the index can tell how far
 			// over the file is and which setting would admit it.
 			facts.File.ParseError = parse.TooLargeError(d.SizeBytes, r.walker.MaxFileSize())
+		}
+		if d.SkipReason == fs.SkipDataDump {
+			facts.File.ParseError = dataDumpError()
+		}
+		if d.SkipReason == fs.SkipLFSPointer {
+			facts.File.ParseError = lfsPointerError()
 		}
 		// A manifest the walk refused is the case the infra report must not
 		// swallow: it reads as "no manifests here" and it is not. Recorded as
@@ -661,6 +963,10 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 	// The walker has already decided the language, from the file's content
 	// where the extension alone could not say. Asking the registry by path
 	// here would throw that away and read every `.m` as MATLAB again.
+	limit := r.walker.MaxFileSize()
+	if d.Oversized {
+		limit = r.walker.ScanLimit()
+	}
 	p := r.parsers.ForLanguage(d.Language)
 	if p == nil {
 		facts.File.ParseStatus = string(parse.StatusSkipped)
@@ -676,13 +982,17 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 		// parser here claims. Skipping them left every service, port and
 		// configuration key out of the index, which is what `graphlume infra`
 		// meant when it printed NOT INDEXED on every run.
-		if analyze.Wants(d.Path) || infra.Candidate(d.Path) {
-			if src, err := os.ReadFile(filepath.Join(r.walker.Root(), filepath.FromSlash(d.Path))); err == nil {
-				facts.Content = src
-				if analyze.Wants(d.Path) {
-					facts.Analysis = analyze.File(d.Path, src, nil)
+		if d.HashDeferred || ReadsWithoutGrammar(d.Path) {
+			if src, ok, err := r.readSource(&facts, d.Path, limit); err == nil && ok {
+				r.adoptReadHash(&facts, src)
+				src, _ = decodeText(src)
+				if ReadsWithoutGrammar(d.Path) {
+					facts.Content = src
+					if analyze.Wants(d.Path) {
+						facts.Analysis = analyze.File(d.Path, src, nil)
+					}
+					facts.Infra, facts.HasInfra = infra.Parse(d.Path, src)
 				}
-				facts.Infra, facts.HasInfra = infra.Parse(d.Path, src)
 			}
 		}
 		return facts, outcomeSkipped
@@ -699,15 +1009,30 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 	}
 	defer r.budget.release(weight)
 
-	src, err := os.ReadFile(filepath.Join(r.walker.Root(), filepath.FromSlash(d.Path)))
+	src, ok, err := r.readSource(&facts, d.Path, limit)
 	if err != nil {
 		facts.File.ParseStatus = string(parse.StatusFailed)
 		facts.File.ParseError = "read: " + err.Error()
 		return facts, outcomeFailed
 	}
+	if !ok {
+		return facts, outcomeSkipped
+	}
+	sum := r.adoptReadHash(&facts, src)
+	raw := src
+	src, offsets := decodeText(src)
 	facts.Content = src
+	if d.Oversized {
+		// Read, hashed and searchable, but not parsed: see markOversized.
+		offsets.Remap(markOversized(ctx, &facts, src, r.walker.MaxFileSize(), p))
+		return facts, outcomeSkipped
+	}
+	if allowance, over := overParseMemory(int64(len(src))); over {
+		offsets.Remap(markOverParseMemory(ctx, &facts, src, allowance, p))
+		return facts, outcomeSkipped
+	}
 
-	res, err := p.Parse(ctx, d.Path, src)
+	res, err := p.Parse(withContentSum(ctx, raw, sum), d.Path, src)
 	if err != nil {
 		// Only cancellation reaches here; parse problems come back in res.
 		facts.File.ParseStatus = string(parse.StatusFailed)
@@ -719,6 +1044,7 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 	if res.Err != nil {
 		facts.File.ParseError = res.Err.Error()
 	}
+	facts.ClockLimit = res.ClockLimit
 	facts.Symbols = res.Symbols
 	facts.References = res.References
 	facts.Imports = res.Imports
@@ -729,7 +1055,7 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 	// neither. It is given the file's symbols so a statement can be attributed
 	// to the definition that runs it.
 	facts.Analysis = analyze.File(d.Path, src, res.Symbols)
-	facts.Calls = api.ExtractCalls(d.Path, src)
+	facts.Calls = analyze.AttributeCalls(d.Path, api.ExtractCalls(d.Path, src), res.Symbols)
 	// A manifest that a grammar DOES claim — a .yaml when a YAML parser is
 	// registered — must be read as a manifest too. Gating this on the absence
 	// of a grammar would make deployment indexing depend on which parsers
@@ -737,6 +1063,14 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 	if infra.Candidate(d.Path) {
 		facts.Infra, facts.HasInfra = infra.Parse(d.Path, src)
 	}
+	// Positions go back to the file's own bytes last: the analysis above
+	// read the decoded text and the symbols in its coordinates. The
+	// analysis's own definitions (endpoints, tables, keys) are remapped with
+	// them so both name the same columns; its other facts (calls, accesses,
+	// the generated header) carry lines only, which decoding keeps.
+	offsets.Remap(res)
+	offsets.Remap(&parse.Result{Symbols: facts.Analysis.Symbols})
+	applyCapture(r.walker, &facts)
 
 	if res.Status == parse.StatusFailed {
 		return facts, outcomeFailed
@@ -774,4 +1108,49 @@ func admissionWeight(size int64) int64 {
 		return size * largeFileWeight
 	}
 	return size
+}
+
+// dataDumpError is the parse error a skipped data dump is recorded with, on
+// the full and the incremental path alike.
+func dataDumpError() string {
+	return model.FormatParseError(model.ParseReasonDataDump,
+		"data, not code (rows or an export); index.include_data_dumps: true in .graphlume.yml indexes it")
+}
+
+// lfsPointerError is the parse error a skipped Git LFS pointer is recorded
+// with, on the full and the incremental path alike.
+func lfsPointerError() string {
+	return model.FormatParseError(model.ParseReasonLFSPointer,
+		"Git LFS pointer, the real content is not in this checkout (run git lfs pull to fetch it)")
+}
+
+// applyCapture drops the families of rows index.capture leaves out, from a
+// file's facts, on the full and the incremental path alike. Dropping at this
+// one point means no later stage has to know a family exists.
+func applyCapture(w *fs.Walker, facts *FileFacts) {
+	if !w.Captures(config.CaptureFields) {
+		kept := facts.Symbols[:0:0]
+		for _, s := range facts.Symbols {
+			if s.Kind != model.KindField {
+				kept = append(kept, s)
+			}
+		}
+		facts.Symbols = kept
+	}
+	if !w.Captures(config.CaptureIO) {
+		facts.Analysis.Accesses = nil
+		facts.Analysis.EventBindings = nil
+		facts.Calls = nil
+	}
+}
+
+// sortByPath puts ds in path order, the order work is dispatched in. The
+// walker already returns that order (Walker.Walk sorts by the same byte
+// comparison), so a sorted list is only checked; a list from anywhere else
+// is still sorted.
+func sortByPath(ds []fs.Discovered) {
+	byPath := func(a, b fs.Discovered) int { return strings.Compare(a.Path, b.Path) }
+	if !slices.IsSortedFunc(ds, byPath) {
+		slices.SortFunc(ds, byPath)
+	}
 }

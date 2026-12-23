@@ -106,9 +106,17 @@ type nativeFixture struct {
 	ids   map[string]int64
 }
 
+// nativeSym is one symbol the parser would have indexed in a native fixture.
+type nativeSym struct {
+	name       string
+	kind       model.EntityKind
+	start, end int
+}
+
 func nativeRepo(t *testing.T, srcPath, lang string, onDisk map[string]string, extraFiles ...model.File) nativeFixture {
 	t.Helper()
 	root := t.TempDir()
+	t.Setenv(SCIPCacheEnv, filepath.Join(root, ".graphlume", "scip"))
 	for p, content := range onDisk {
 		full := filepath.Join(root, filepath.FromSlash(p))
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
@@ -143,17 +151,27 @@ func nativeRepo(t *testing.T, srcPath, lang string, onDisk map[string]string, ex
 		}
 	}
 	ids := map[string]int64{}
-	// Lines are 1-indexed, as the parser records them.
-	for _, s := range []struct {
-		name       string
-		kind       model.EntityKind
-		start, end int
-	}{
+	// Lines are 1-indexed, as the parser records them, and are where the
+	// source on disk declares each symbol: cppSource, or rustSource, whose
+	// methods sit a line lower under `impl Circle {`. The importer joins a
+	// compiler definition to an indexed symbol on its line; one joined by name
+	// alone is not proof, so a layout that disagrees with the source would
+	// leave every edge into it short of exact.
+	layout := []nativeSym{
 		{"Circle", model.KindClass, 1, 4},
 		{"size", model.KindMethod, 2, 2},
 		{"area", model.KindMethod, 3, 3},
 		{"total", model.KindFunction, 5, 9},
-	} {
+	}
+	if lang == "rust" {
+		layout = []nativeSym{
+			{"Circle", model.KindClass, 1, 1},
+			{"size", model.KindMethod, 3, 3},
+			{"area", model.KindMethod, 4, 4},
+			{"total", model.KindFunction, 6, 9},
+		}
+	}
+	for _, s := range layout {
 		id, err := w.AddSymbol(ctx, &model.Symbol{
 			FileID: fid, Kind: s.kind, Name: s.name, FQN: srcPath + ":" + s.name,
 			Range:      model.Range{Start: model.Position{Line: s.start}, End: model.Position{Line: s.end}},
@@ -230,7 +248,7 @@ func countExactEdge(t *testing.T, f nativeFixture, src, dst int64) int {
 	t.Helper()
 	var n int
 	if err := f.db.QueryRowContext(context.Background(), `
-		SELECT count(*) FROM edges WHERE index_run_id = ? AND src_id = ? AND dst_id = ?
+		SELECT count(*) FROM edges_v WHERE index_run_id = ? AND src_id = ? AND dst_id = ?
 		   AND confidence = 'exact' AND source = 'compiler'`, f.runID, src, dst).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
@@ -247,20 +265,21 @@ func TestCPPStandInIsPlannedRunCachedAndImported(t *testing.T) {
 	bins, scratch := t.TempDir(), t.TempDir()
 	fixture, logFile := filepath.Join(scratch, "cpp.scip"), filepath.Join(scratch, "runs.log")
 	writeScip(t, fixture, "scip-clang", cppDocument())
-	standIn(t, bins, "scip-clang", "scip-clang 0.3.2", "--index-output-path=", fixture, logFile)
+	standIn(t, bins, "scip-clang", clangBanner, "--index-output-path=", fixture, logFile)
 	onlyPath(t, bins)
+	probes := standInRunner{banners: map[string]string{"scip-clang": clangBanner}}
 
 	// Without the opt-in the installed stand-in is not run: the compilers and
 	// flags in compile_commands.json are the repository's to choose.
-	blocked := RunCompilerIndexers(ctx, f.reg, f.runID, CompilerIndexOptions{Root: f.root, Config: allowAll()})
-	if len(blocked.Steps) != 1 || !strings.Contains(blocked.Steps[0].Skipped, "indexing C/C++ runs the compilers and flags named in the repository's compile_commands.json, which executes code the repository chooses; re-run with --allow-repo-build") {
+	blocked := RunCompilerIndexers(ctx, f.reg, f.runID, CompilerIndexOptions{Root: f.root, Config: allowAll(), Runner: probes})
+	if len(blocked.Steps) != 1 || !strings.Contains(blocked.Steps[0].Skipped, "indexing C/C++ runs the compilers and flags named in the repository's compile_commands.json, which executes code the repository chooses; `graphlume init` asks once for this repository, or re-run with --allow-repo-build") {
 		t.Fatalf("without the opt-in: steps = %+v, want one blocked with the opt-in reason", blocked.Steps)
 	}
 	if _, err := os.Stat(logFile); err == nil {
 		t.Fatal("scip-clang ran without --allow-repo-build")
 	}
 
-	opts := CompilerIndexOptions{Root: f.root, Config: allowAll(), AllowRepoBuild: true}
+	opts := CompilerIndexOptions{Root: f.root, Config: allowAll(), AllowRepoBuild: true, Runner: probes}
 	out := RunCompilerIndexers(ctx, f.reg, f.runID, opts)
 	if out.Err != nil {
 		t.Fatalf("pass: %v", out.Err)
@@ -272,7 +291,7 @@ func TestCPPStandInIsPlannedRunCachedAndImported(t *testing.T) {
 	if s.Language != "cpp" || s.Indexer != "scip-clang" || !s.Ran || s.Skipped != "" || s.Err != nil {
 		t.Fatalf("step = %+v, want scip-clang to have run and imported", s)
 	}
-	if s.Version != "scip-clang 0.3.2" {
+	if s.Version != clangBanner {
 		t.Errorf("version %q: want what the tool reports about itself", s.Version)
 	}
 
@@ -321,10 +340,10 @@ func TestCPPStandInIsPlannedRunCachedAndImported(t *testing.T) {
 		t.Errorf("coverage = %+v, want cpp checked by scip-clang", langs)
 	}
 
-	// Cached: a second pass imports again and does not run the tool.
+	// Cached: a second pass neither runs the tool nor imports again.
 	second := RunCompilerIndexers(ctx, f.reg, f.runID, opts)
-	if len(second.Steps) != 1 || !second.Steps[0].Reused || second.Steps[0].Ran || second.Proof.Files != 1 {
-		t.Fatalf("second pass %+v, want the index reused and imported", second)
+	if len(second.Steps) != 1 || !second.Steps[0].Reused || second.Steps[0].Ran || !second.Steps[0].Current {
+		t.Fatalf("second pass %+v, want the index reused and current", second)
 	}
 	if n := strings.Count(string(mustRead(t, logFile)), "\n"); n != 1 {
 		t.Errorf("scip-clang ran %d times for two passes with nothing changed, want 1", n)
@@ -358,7 +377,7 @@ func TestCPPWithoutACompilationDatabaseIsReportedNotAttempted(t *testing.T) {
 	bins, scratch := t.TempDir(), t.TempDir()
 	fixture, logFile := filepath.Join(scratch, "cpp.scip"), filepath.Join(scratch, "runs.log")
 	writeScip(t, fixture, "scip-clang", cppDocument())
-	standIn(t, bins, "scip-clang", "scip-clang 0.3.2", "--index-output-path=", fixture, logFile)
+	standIn(t, bins, "scip-clang", clangBanner, "--index-output-path=", fixture, logFile)
 	onlyPath(t, bins)
 
 	out := RunCompilerIndexers(context.Background(), f.reg, f.runID, CompilerIndexOptions{Root: f.root, Config: allowAll(), AllowRepoBuild: true})
@@ -425,7 +444,7 @@ func rustDocument() *scippb.Document {
 }
 
 // rustFixture is the Rust repository: a single package, with the symbols laid
-// out on the lines rustSource has them (the same shape as the C++ one).
+// out on the lines rustSource has them (nativeRepo's Rust layout).
 func rustFixture(t *testing.T, manifest string) nativeFixture {
 	t.Helper()
 	return nativeRepo(t, "src/lib.rs", "rust", map[string]string{
@@ -442,14 +461,15 @@ func TestRustStandInRunsOnlyWithTheBuildOptInAndIsImported(t *testing.T) {
 	bins, scratch := t.TempDir(), t.TempDir()
 	fixture, logFile := filepath.Join(scratch, "rust.scip"), filepath.Join(scratch, "runs.log")
 	writeScip(t, fixture, "rust-analyzer", rustDocument())
-	standIn(t, bins, "rust-analyzer", "rust-analyzer 1.80.0", " --output", fixture, logFile)
-	if err := os.WriteFile(filepath.Join(bins, "cargo"), []byte("#!/bin/sh\necho cargo 1.80.0\n"), 0o755); err != nil { //nolint:gosec // G306: a test executable
+	standIn(t, bins, "rust-analyzer", rustAnalyzerBanner, " --output", fixture, logFile)
+	if err := os.WriteFile(filepath.Join(bins, "cargo"), []byte("#!/bin/sh\necho "+cargoBanner+"\n"), 0o755); err != nil { //nolint:gosec // G306: a test executable
 		t.Fatal(err)
 	}
 	onlyPath(t, bins)
+	probes := standInRunner{banners: map[string]string{"rust-analyzer": rustAnalyzerBanner, "cargo": cargoBanner}}
 
 	// Without the opt-in: rust-analyzer runs with safe config (no build scripts/macros, offline).
-	out := RunCompilerIndexers(ctx, f.reg, f.runID, CompilerIndexOptions{Root: f.root, Config: allowAll()})
+	out := RunCompilerIndexers(ctx, f.reg, f.runID, CompilerIndexOptions{Root: f.root, Config: allowAll(), Runner: probes})
 	if len(out.Steps) != 1 || !out.Steps[0].Ran || len(out.Steps[0].Notes) == 0 || !strings.Contains(out.Steps[0].Notes[0], "build scripts and procedural macros are not run") {
 		t.Fatalf("without build opt-in: %+v", out.Steps)
 	}
@@ -458,7 +478,7 @@ func TestRustStandInRunsOnlyWithTheBuildOptInAndIsImported(t *testing.T) {
 		t.Errorf("invocation %q should pass --config-path when repo build is not allowed", log)
 	}
 
-	opts := CompilerIndexOptions{Root: f.root, Config: allowAll(), AllowRepoBuild: true}
+	opts := CompilerIndexOptions{Root: f.root, Config: allowAll(), AllowRepoBuild: true, Runner: probes}
 	out = RunCompilerIndexers(ctx, f.reg, f.runID, opts)
 	if out.Err != nil || len(out.Steps) != 1 || !out.Steps[0].Ran || out.Steps[0].Err != nil {
 		t.Fatalf("pass = %+v, want rust-analyzer to have run and imported", out)
@@ -509,14 +529,15 @@ func TestRustWorkspaceRunsFromRootAndCoversMembers(t *testing.T) {
 	bins, scratch := t.TempDir(), t.TempDir()
 	fixture, logFile := filepath.Join(scratch, "rust.scip"), filepath.Join(scratch, "runs.log")
 	writeScip(t, fixture, "rust-analyzer", rustDocument())
-	standIn(t, bins, "rust-analyzer", "rust-analyzer 1.80.0", " --output", fixture, logFile)
-	if err := os.WriteFile(filepath.Join(bins, "cargo"), []byte("#!/bin/sh\necho cargo 1.80.0\n"), 0o755); err != nil { //nolint:gosec // G306: a test executable
+	standIn(t, bins, "rust-analyzer", rustAnalyzerBanner, " --output", fixture, logFile)
+	if err := os.WriteFile(filepath.Join(bins, "cargo"), []byte("#!/bin/sh\necho "+cargoBanner+"\n"), 0o755); err != nil { //nolint:gosec // G306: a test executable
 		t.Fatal(err)
 	}
 	onlyPath(t, bins)
 
+	probes := standInRunner{banners: map[string]string{"rust-analyzer": rustAnalyzerBanner, "cargo": cargoBanner}}
 	out := RunCompilerIndexers(context.Background(), f.reg, f.runID,
-		CompilerIndexOptions{Root: f.root, Config: allowAll(), AllowRepoBuild: true})
+		CompilerIndexOptions{Root: f.root, Config: allowAll(), AllowRepoBuild: true, Runner: probes})
 	if len(out.Steps) != 1 {
 		t.Fatalf("steps = %+v, want one step for the workspace root and none for its members", out.Steps)
 	}
@@ -561,10 +582,10 @@ func TestNativeLanguagesHaveCacheFamilies(t *testing.T) {
 	}
 }
 
-// A src-layout Python project gets a one-line analysis config naming src, a
-// project with its own pyrightconfig.json is left alone, a project with no src
-// directory (or a link called src) gets nothing, and what was written is
-// reported so it can be removed.
+// A src-layout Python project gets an analysis config naming src, a project
+// with its own pyrightconfig.json is left alone, a project with no src
+// directory (or a link called src) gets only the exclusions, and what was
+// written is reported so it can be removed.
 func TestPythonSourceRootsAreConfiguredNotImported(t *testing.T) {
 	root := t.TempDir()
 	mk := func(rel string) string {
@@ -574,7 +595,6 @@ func TestPythonSourceRootsAreConfiguredNotImported(t *testing.T) {
 		}
 		return d
 	}
-	srcLayout := mk("a")
 	mk("a/src")
 	hasConfig := mk("b")
 	mk("b/src")
@@ -592,15 +612,154 @@ func TestPythonSourceRootsAreConfiguredNotImported(t *testing.T) {
 		{Language: indexer.LangPython, Dir: "c"}, {Language: indexer.LangPython, Dir: "d"},
 		{Language: indexer.LangTypeScript, Dir: "a"},
 	}
-	wrote := writePythonSourceRoots(root, ps)
-	if len(wrote) != 1 || wrote[0] != filepath.Join(srcLayout, "pyrightconfig.json") {
-		t.Fatalf("wrote %v, want only a/pyrightconfig.json", wrote)
+	wrote := stagePythonConfigs(root, ps)
+	if len(wrote) != 3 {
+		t.Fatalf("wrote %v, want a, c and d", wrote)
 	}
-	got, err := os.ReadFile(wrote[0])
-	if err != nil || string(got) != pythonRootConfig {
-		t.Errorf("content = %q, %v", got, err)
+	want := map[string]string{
+		"a": pythonRootAndExcludeConfig, // src layout
+		"c": pythonExcludeConfig,        // flat
+		"d": pythonExcludeConfig,        // src is a link: not named
+	}
+	for dir, w := range want {
+		got, err := os.ReadFile(filepath.Join(root, dir, "scip-pyrightconfig.json"))
+		if err != nil || string(got) != w {
+			t.Errorf("%s: content = %q, %v; want %q", dir, got, err, w)
+		}
 	}
 	if b, _ := os.ReadFile(filepath.Join(hasConfig, "pyrightconfig.json")); string(b) != "{}" {
 		t.Errorf("a project's own config was overwritten: %q", b)
+	}
+}
+
+func TestStagePythonConfigsCombinesSrcRootAndExcludes(t *testing.T) {
+	root := t.TempDir()
+	mk := func(rel string) string {
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	srcLayout := mk("a")
+	if err := os.MkdirAll(filepath.Join(srcLayout, "src"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	flat := mk("b")
+	existing := mk("c")
+	if err := os.WriteFile(filepath.Join(existing, "pyrightconfig.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ps := []indexer.Project{
+		{Language: indexer.LangPython, Dir: "a"},
+		{Language: indexer.LangPython, Dir: "b"},
+		{Language: indexer.LangPython, Dir: "c"},
+	}
+	wrote := stagePythonConfigs(root, ps)
+	if len(wrote) != 2 {
+		t.Fatalf("wrote %d files (%v), want 2", len(wrote), wrote)
+	}
+	gotSrc, err := os.ReadFile(filepath.Join(srcLayout, "scip-pyrightconfig.json"))
+	if err != nil || string(gotSrc) != pythonRootAndExcludeConfig {
+		t.Errorf("src-layout config = %q, %v; want %q", gotSrc, err, pythonRootAndExcludeConfig)
+	}
+	gotFlat, err := os.ReadFile(filepath.Join(flat, "scip-pyrightconfig.json"))
+	if err != nil || string(gotFlat) != pythonExcludeConfig {
+		t.Errorf("flat config = %q, %v; want %q", gotFlat, err, pythonExcludeConfig)
+	}
+	if b, _ := os.ReadFile(filepath.Join(existing, "pyrightconfig.json")); string(b) != "{}" {
+		t.Errorf("existing pyrightconfig.json overwritten: %q", b)
+	}
+}
+
+// A manifest linked in from outside the root names someone else's package;
+// counting it as the repository's own would change what is proven its code.
+func TestOwnPackagesNeverReadsThroughASymlink(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	for name, body := range map[string]string{
+		"package.json": `{"name": "outside-npm"}`,
+		"Cargo.toml":   "[package]\nname = \"outside-cargo\"\n",
+	} {
+		if err := os.WriteFile(filepath.Join(outside, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(outside, name), filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := ownPackages(root, []model.File{{Path: "Cargo.toml", Language: "toml"}, {Path: "package.json", Language: "json"}})
+	if len(got) != 0 {
+		t.Errorf("ownPackages = %v from manifests outside the root, want none", got)
+	}
+}
+
+// scip-python reads the first config FILE it finds walking up from the
+// project, and pyproject.toml only when there is none. A staged file would
+// therefore hide a project's own [tool.pyright] or an ancestor's config, so
+// none is staged where either exists.
+func TestStagedPythonConfigNeverShadowsTheProjects(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, content string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("pyright/pyproject.toml", "[project]\nname = \"x\"\n\n[tool.pyright]\nextraPaths = [\"lib\"]\n")
+	write("scip/pyproject.toml", "[tool.scip.something]\nx = 1\n")
+	write("mono/pyrightconfig.json", "{}")
+	write("mono/svc/main.py", "")
+	write("own/scip-pyrightconfig.json", "{}")
+	write("plain/pyproject.toml", "[project]\nname = \"plain\"\n\n[tool.ruff]\nline-length = 100\n")
+
+	ps := []indexer.Project{
+		{Language: indexer.LangPython, Dir: "pyright"},
+		{Language: indexer.LangPython, Dir: "scip"},
+		{Language: indexer.LangPython, Dir: "mono/svc"},
+		{Language: indexer.LangPython, Dir: "own"},
+		{Language: indexer.LangPython, Dir: "plain"},
+	}
+	wrote := stagePythonConfigs(root, ps)
+	if len(wrote) != 1 || wrote[0] != filepath.Join(root, "plain", "scip-pyrightconfig.json") {
+		t.Fatalf("wrote %v; want only plain/scip-pyrightconfig.json", wrote)
+	}
+	if _, err := os.Stat(filepath.Join(root, "plain", "pyrightconfig.json")); !os.IsNotExist(err) {
+		t.Errorf("a pyrightconfig.json was staged; the staged name is scip-pyrightconfig.json: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, "own", "scip-pyrightconfig.json")); string(b) != "{}" {
+		t.Errorf("a project's own scip-pyrightconfig.json was overwritten: %q", b)
+	}
+}
+
+func TestPyprojectAnalysisTableMatches(t *testing.T) {
+	for body, want := range map[string]bool{
+		"[tool.pyright]\n":                true,
+		"[ tool.pyright ]\n":              true,
+		"[tool.pyright.defineConstant]\n": true,
+		"[tool.scip]\n":                   true,
+		"[tool]\npyright.include = []\n":  false, // dotted keys under [tool] are rare; not matched
+		"tool.pyright.include = []\n":     true,
+		"[tool.pyrightish]\n":             false,
+		"[tool.ruff]\n":                   false,
+		"# [tool.pyright]\n":              false,
+	} {
+		if got := pyprojectAnalysisTable.MatchString(body); got != want {
+			t.Errorf("%q: match = %v, want %v", body, got, want)
+		}
+	}
+}
+
+func TestPythonExcludeKeepsEnvironmentPy(t *testing.T) {
+	if strings.Contains(pythonExcludeList, `"**/env*"`) {
+		t.Errorf("pythonExcludeList still contains **/env* which drops environment.py and envs/: %s", pythonExcludeList)
+	}
+	for _, want := range []string{`"**/env/**"`, `"**/.env/**"`, `"**/venv*/**"`} {
+		if !strings.Contains(pythonExcludeList, want) {
+			t.Errorf("pythonExcludeList missing %s: %s", want, pythonExcludeList)
+		}
 	}
 }

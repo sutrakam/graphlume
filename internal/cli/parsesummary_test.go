@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sutrakam/graphlume/internal/parse"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // oneLine collapses runs of whitespace, so an assertion about a sentence does
@@ -57,6 +58,7 @@ func seedMixedRepo(t *testing.T) string {
 // the largest, say how many parsed with syntax errors, and do not call a file
 // that declares nothing a problem.
 func TestIndexAndStatusNameWhatWasLeftOut(t *testing.T) {
+	parallelTest(t)
 	root := seedMixedRepo(t)
 	if out, err := run(t, root, "init"); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)
@@ -161,9 +163,10 @@ func TestIndexAndStatusNameWhatWasLeftOut(t *testing.T) {
 	}
 
 	// doctor reports the same gap as a finding.
-	doctorOut, err := run(t, root, "doctor")
-	if err != nil {
-		t.Fatalf("doctor: %v\n%s", err, doctorOut)
+	// A file left out for size is a warning, so doctor exits degraded.
+	doctorOut, err := run(t, root, "doctor", "--strict")
+	if doctorCode(t, err) != doctorDegraded {
+		t.Fatalf("doctor: %v, want exit %d\n%s", err, doctorDegraded, doctorOut)
 	}
 	for _, want := range []string{"parse status", "size limit", "gen/largest.go"} {
 		if !strings.Contains(oneLine(doctorOut), want) {
@@ -175,6 +178,7 @@ func TestIndexAndStatusNameWhatWasLeftOut(t *testing.T) {
 // TestRaisingTheSizeLimitIndexesTheFiles: the limit is the repository's to
 // set, and raising it brings the named files into the index.
 func TestRaisingTheSizeLimitIndexesTheFiles(t *testing.T) {
+	parallelTest(t)
 	root := seedMixedRepo(t)
 	if out, err := run(t, root, "init"); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)
@@ -182,8 +186,10 @@ func TestRaisingTheSizeLimitIndexesTheFiles(t *testing.T) {
 	if out, err := run(t, root, "index"); err != nil {
 		t.Fatalf("index: %v\n%s", err, out)
 	}
-	if out, _ := run(t, root, "symbol", "Generated00003"); strings.Contains(out, "gen/largest.go") {
-		t.Fatalf("a symbol from an over-limit file is in the index:\n%s", out)
+	// An over-limit text file is line-scanned, not parsed: its definitions are
+	// found, at medium confidence.
+	if out, _ := run(t, root, "symbol", "Generated00003"); !strings.Contains(out, "gen/largest.go:6  medium") {
+		t.Fatalf("a symbol from an over-limit file is not line-scanned at medium confidence:\n%s", out)
 	}
 
 	if err := os.WriteFile(filepath.Join(root, ".graphlume.yml"), []byte("index:\n  max_file_bytes: 65536\n"), 0o600); err != nil {
@@ -200,14 +206,15 @@ func TestRaisingTheSizeLimitIndexesTheFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("symbol: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "gen/largest.go") {
-		t.Errorf("a symbol from a file now under the limit was not found:\n%s", out)
+	if !strings.Contains(out, "gen/largest.go") || strings.Contains(out, "gen/largest.go:6  medium") {
+		t.Errorf("a symbol from a file now under the limit was not parsed:\n%s", out)
 	}
 }
 
 // TestAnOutOfRangeSizeLimitIsRefused: a repository cannot ask for an unbounded
 // limit, and the refusal names the setting.
 func TestAnOutOfRangeSizeLimitIsRefused(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if err := os.WriteFile(filepath.Join(root, ".graphlume.yml"), []byte("index:\n  max_file_bytes: 1099511627776\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -225,6 +232,7 @@ func TestAnOutOfRangeSizeLimitIsRefused(t *testing.T) {
 // definitions, and for the grammars with no definition query that is false.
 // The command must list those apart from the parsed tier and name them.
 func TestLanguagesSaysWhichAreTextOnly(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	out, err := run(t, root, "languages", "--json")
 	if err != nil {
@@ -282,5 +290,67 @@ func TestLanguagesSaysWhichAreTextOnly(t *testing.T) {
 	}
 	if !strings.Contains(oneLine(human), "no definition query: full-text search only, no symbols") {
 		t.Errorf("the human output does not say that text-only languages yield no symbols:\n%s", human)
+	}
+}
+
+// TestTooLargeDataFilesAreNotAdvisedIn: 52 SQL and CSV exports over the limit
+// came with the advice to raise it, which would parse a 63 MB dump for nothing.
+func TestTooLargeDataFilesAreNotAdvisedIn(t *testing.T) {
+	t.Parallel()
+	notes := func(paths ...string) []registry.FileNote {
+		out := make([]registry.FileNote, 0, len(paths))
+		for _, p := range paths {
+			out = append(out, registry.FileNote{Path: p, SizeBytes: 50 << 20})
+		}
+		return out
+	}
+	data := tooLargeAdvice(notes("script/infra/db/a.sql", "script/infra/db/axis/b.csv", "script/infra/db/2026/c.sql"))
+	if !strings.Contains(data, `"script/infra/db/**"`) || strings.Contains(data, "max_file_bytes") {
+		t.Errorf("data files: %q, want index.exclude for script/infra/db/**", data)
+	}
+	code := tooLargeAdvice(notes("gen/huge.go", "gen/other.ts", "x.sql"))
+	if !strings.Contains(code, "max_file_bytes") {
+		t.Errorf("mostly code: %q, want the size limit advice", code)
+	}
+	spread := tooLargeAdvice(notes("a/x.sql", "b/y.csv"))
+	if strings.Contains(spread, `"/**"`) || !strings.Contains(spread, "index.exclude") {
+		t.Errorf("data in different folders: %q, want exclude advice without a root glob", spread)
+	}
+}
+
+// A file kept from a whole parse by --memory-limit is not over the size limit,
+// and raising index.max_file_bytes would not parse it (CLI end-to-end IN-D3):
+// the row names the memory limit and says to raise it.
+func TestTooLargeNamesTheMemoryLimit(t *testing.T) {
+	parallelTest(t)
+	memory := []registry.FileNote{{Path: "gen/big.go", SizeBytes: 8 << 20,
+		Detail: "oversized: 8388608 bytes, about 1200 MiB to parse, over the 80 MiB one parse may take under the 256 MiB memory limit (--memory-limit; the result can differ between runs): ..."}}
+	if got := tooLargeLimit(memory) + " " + tooLargeAdvice(memory); !strings.Contains(got, "memory limit") || strings.Contains(got, "max_file_bytes") {
+		t.Errorf("memory-limited: %q", got)
+	}
+	mixed := append(memory, registry.FileNote{Path: "gen/huge.go", SizeBytes: 9 << 20, Detail: "oversized: over the 8388608 byte limit (index.max_file_bytes)"})
+	if got := tooLargeLimit(mixed) + " " + tooLargeAdvice(mixed); !strings.Contains(got, "size limit") || !strings.Contains(got, "max_file_bytes") {
+		t.Errorf("mixed: %q, want the size limit row", got)
+	}
+}
+
+// TestParseSummaryNamesTooSlowFiles: a file refresh skipped as too slow to
+// parse is counted on the Incomplete row and listed with the reason the
+// registry gives, which says how to retry.
+func TestParseSummaryNamesTooSlowFiles(t *testing.T) {
+	s := registry.ParseSummary{
+		Files: 1, Incomplete: 1, TooSlow: 1,
+		IncompleteFiles: []registry.FileNote{{Path: "big.go", SizeBytes: 2048,
+			Detail: "skipped: parse too slow (...); or 'graphlume index --full' reads every file again"}},
+	}
+	var row summaryLine
+	for _, l := range parseSummaryLines(s) {
+		if l.Label == "Incomplete" {
+			row = l
+		}
+	}
+	if !strings.Contains(row.Value, "1 skipped by refresh as too slow") ||
+		len(row.Detail) != 1 || !strings.Contains(row.Detail[0], "skipped: parse too slow") {
+		t.Errorf("Incomplete row = %+v", row)
 	}
 }

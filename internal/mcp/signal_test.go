@@ -1,10 +1,14 @@
 package mcp
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
 	"testing/quick"
+	"time"
+
+	"github.com/sutrakam/graphlume/internal/capability"
 )
 
 var allLevels = []ReliabilityLevel{
@@ -79,6 +83,7 @@ func signalViolations(counts map[string]int, level ReliabilityLevel, truncated b
 // TestSignalNeverExceedsItsCoverage is the property, exhaustively, over every
 // histogram of up to three rows per tier, every coverage level, cut and uncut.
 func TestSignalNeverExceedsItsCoverage(t *testing.T) {
+	parallelTest(t)
 	for exact := 0; exact <= 3; exact++ {
 		for high := 0; high <= 3; high++ {
 			for medium := 0; medium <= 3; medium++ {
@@ -99,6 +104,7 @@ func TestSignalNeverExceedsItsCoverage(t *testing.T) {
 // TestSignalPropertyHoldsForRandomAnswers is the same property over inputs no
 // one enumerated, including a tier this package has never heard of.
 func TestSignalPropertyHoldsForRandomAnswers(t *testing.T) {
+	parallelTest(t)
 	prop := func(exact, high, medium, low, other uint8, levelIdx uint8, truncated bool) bool {
 		counts := histogram(int(exact), int(high), int(medium), int(low))
 		if other > 0 {
@@ -118,6 +124,7 @@ func TestSignalPropertyHoldsForRandomAnswers(t *testing.T) {
 // TestGoodCoverageKeepsTheOldGrades: the ceiling removes verdicts, it does not
 // invent them. With nothing held against the rows they grade as they did.
 func TestGoodCoverageKeepsTheOldGrades(t *testing.T) {
+	parallelTest(t)
 	cases := []struct {
 		counts map[string]int
 		want   VerdictStatus
@@ -148,11 +155,12 @@ var actionWords = []string{"Safe to act on", "Act on these", "can be relied on"}
 // sentences rendered from the status. "Do not present what follows as an
 // answer" and "Safe to act on" were both printed on one response.
 func TestVerdictWordsNeverContradictCoverage(t *testing.T) {
+	parallelTest(t)
 	items := []Item{{Kind: "calls", Confidence: "exact"}, {Kind: "calls", Confidence: "exact"}}
 	for _, level := range allLevels {
 		for _, truncated := range []bool{false, true} {
 			rel := &Reliability{Level: level, Lead: "a reason."}
-			v := verdictFor(items, rel, truncated)
+			v := verdictFor(items, rel, truncated, "")
 			said := v.NextStep + " " + strings.Join(v.Signals, " ")
 			for _, w := range actionWords {
 				if strings.Contains(said, w) && (level != ReliabilityGood || truncated) {
@@ -169,6 +177,7 @@ func TestVerdictWordsNeverContradictCoverage(t *testing.T) {
 // TestLeadOpensTheFirstLine: each level that is not good has a word, and the
 // word is the first thing on the summary line.
 func TestLeadOpensTheFirstLine(t *testing.T) {
+	parallelTest(t)
 	want := map[ReliabilityLevel]string{
 		ReliabilityNone:       leadUnknown,
 		ReliabilityLow:        leadUnreliable,
@@ -195,5 +204,29 @@ func TestLeadOpensTheFirstLine(t *testing.T) {
 	cut := &Response{Summary: "50 caller(s).", Page: &Page{Offset: 0, Returned: 50, Total: 180, NextOffset: 50}}
 	if got := cut.lead(); !strings.HasPrefix(got, leadIncomplete+" — rows 1-50 of 180 are shown. ") {
 		t.Errorf("a cut answer leads with %q", got)
+	}
+}
+
+// TestCoverageThatCouldNotBeReadIsNotReportedAsNoReferences: audit B-1. The
+// coverage read ran out of time on an index of 2,006,336 references, and the
+// answer opened "UNKNOWN — this index recorded no references at all".
+func TestCoverageThatCouldNotBeReadIsNotReportedAsNoReferences(t *testing.T) {
+	parallelTest(t)
+	fs := newFullServer(t, seedStripeCaller)
+	runID, _, err := fs.srv.currentRun(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	rel := fs.srv.coverageFor(ctx, runID, "", "", capability.TargetBinding{}, aboutContext).reliability("context assembly")
+	if strings.Contains(rel.Lead, "recorded no references") {
+		t.Fatalf("a failed read is reported as an empty index: %q", rel.Lead)
+	}
+	if rel.Level != ReliabilityIncomplete || !strings.Contains(rel.Lead, "coverage was not measured (timed out)") {
+		t.Errorf("want INCOMPLETE, coverage was not measured (timed out); got %s %q", rel.Level, rel.Lead)
+	}
+	if len(rel.Reasons) == 0 || !strings.HasPrefix(rel.Reasons[0], "INCOMPLETE — resolution coverage was not measured (timed out)") {
+		t.Errorf("the caveat does not say it: %q", rel.Reasons)
 	}
 }

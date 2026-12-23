@@ -68,14 +68,14 @@ type Use struct {
 	// line table.
 	Call bool
 
-	// Construct is true when the identifier names the type of a conversion or
-	// a composite literal.
+	// Construct is true when the identifier names the type of a composite
+	// literal. A conversion T(x) is not construction.
 	Construct bool
 }
 
 // Rel is the edge kind the fact supports: CALLS for a callee that is a
-// function or method, INSTANTIATES for a conversion or composite construction
-// of a type, REFERENCES for every other use.
+// function or method, INSTANTIATES for a composite literal of a type,
+// REFERENCES for every other use, a conversion included.
 func (u Use) Rel() model.EdgeKind {
 	switch {
 	case u.Construct && u.Obj.Kind == model.KindClass:
@@ -111,13 +111,21 @@ type Impl struct {
 // heuristic's target.
 type Callee struct {
 	Line, Col int
-	Name      string
+	// CallLine and CallCol are where the call expression starts, which is where
+	// a parser's call reference sits; every call in a chain such as
+	// a.F().G() starts at the same place.
+	CallLine, CallCol int
+	Name              string
 	// Known is true when the checker resolved the identifier (to anything: a
 	// local, a field, a standard-library function). False means it could not
 	// say, and no conclusion may be drawn from this call.
 	Known bool
 	// Dst is the FQN of the repository declaration it resolves to, or "".
 	Dst string
+	// External is true when the checker resolved the identifier to an object of
+	// the standard library or a dependency: the call leaves the repository, so
+	// no repository function can be its target.
+	External bool
 }
 
 // FileFact is everything known about one repository file.
@@ -136,6 +144,47 @@ type Result struct {
 	// TypeErrors are the hard type errors in repository files, when
 	// Options.CollectErrors was set.
 	TypeErrors []TypeError
+	// Unjudged is what the run could not speak for because a package did not
+	// parse.
+	Unjudged Unjudged
+	// Unchecked are the repo-relative files that no checked build
+	// configuration accepted: the host's, plus any index.go_goos and
+	// index.go_build_tags variants. They carry no compiler-proved facts and
+	// keep their heuristic edges, so an answer that reads them says so.
+	Unchecked []string
+}
+
+// Unjudged is what a type check could not judge because a file of a package
+// did not parse (a syntax error, typically an edit in progress). The checker
+// skips such a package rather than guessing at it, so for these files it
+// neither proves nor disproves anything.
+type Unjudged struct {
+	// Files are the repo-relative files of the variants that did not parse:
+	// the checker produced no fact about any call or definition in them.
+	Files []string
+	// Targets are the non-test files of packages whose own files did not
+	// parse: every call into them from another package is unprovable.
+	Targets []string
+}
+
+func (u Unjudged) sorted() Unjudged {
+	return Unjudged{Files: sortedUnique(u.Files), Targets: sortedUnique(u.Targets)}
+}
+
+func sortedUnique(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := append([]string(nil), in...)
+	sort.Strings(out)
+	w := 1
+	for _, s := range out[1:] {
+		if s != out[w-1] {
+			out[w] = s
+			w++
+		}
+	}
+	return out[:w]
 }
 
 // TypeError is one hard type error in a repository file.
@@ -173,6 +222,21 @@ type Stats struct {
 
 	Dependencies     int // dependency and standard-library packages loaded from source
 	DependencyErrors int
+	// DepTime is the wall time spent loading dependency and standard-library
+	// packages from source (outermost loads only, so nested loads are not
+	// counted twice). It is what an export-data cache could save.
+	DepTime time.Duration
+
+	// The export-data cache (see exportcache.go): dependency packages read
+	// from it, written to it, entries found damaged and discarded, and
+	// entries evicted to stay within the size bound.
+	CacheHits     int
+	CacheWrites   int
+	CacheRejected int
+	CacheEvicted  int
+	// SessionHits are dependency packages a Session kept from an earlier
+	// check of the same process, read neither from source nor from the cache.
+	SessionHits int
 
 	MissingImports []string // sorted import paths replaced by stubs
 	MissingCount   int
@@ -259,7 +323,14 @@ func (b *builder) result() *Result {
 			if a.Line != c.Line {
 				return a.Line < c.Line
 			}
-			return a.Qualified() < c.Qualified()
+			if a.Qualified() != c.Qualified() {
+				return a.Qualified() < c.Qualified()
+			}
+			// A total order, so the merge order of checks cannot show.
+			if a.Col != c.Col {
+				return a.Col < c.Col
+			}
+			return a.Kind < c.Kind
 		})
 		sort.SliceStable(f.Uses, func(i, j int) bool {
 			a, c := f.Uses[i], f.Uses[j]
@@ -269,7 +340,13 @@ func (b *builder) result() *Result {
 			if a.Col != c.Col {
 				return a.Col < c.Col
 			}
-			return a.Obj.FQN() < c.Obj.FQN()
+			if a.Obj.FQN() != c.Obj.FQN() {
+				return a.Obj.FQN() < c.Obj.FQN()
+			}
+			if a.Encl.FQN() != c.Encl.FQN() {
+				return a.Encl.FQN() < c.Encl.FQN()
+			}
+			return !a.Call && c.Call || a.Call == c.Call && !a.Construct && c.Construct
 		})
 		res.Files = append(res.Files, *f)
 	}

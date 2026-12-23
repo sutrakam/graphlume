@@ -1,0 +1,56 @@
+=== grounded
+--- stdin
+{"session_id":"s1","transcript_path":"/t.jsonl","cwd":"/w","permission_mode":"default","hook_event_name":"UserPromptSubmit","prompt":"make ChargeCard retry on timeout"}
+--- stdout
+{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"<graphlume_context readonly=\"true\">\n<tier1_repo_invariants>\nrule: Inspect named targets via outline/explore before full-repo grep.\n</tier1_repo_invariants>\n<tier2_structure>\ncandidate: ChargeCard (billing/charge.go:4, confidence=high)\ncandidate: charge.go (billing/charge.go:1, confidence=low)\ncandidate: refund.go (billing/refund.go:1, confidence=low)\n</tier2_structure>\n</graphlume_context>"}}
+=== grounding off
+--- stdin
+{"hook_event_name":"UserPromptSubmit","prompt":"make ChargeCard retry on timeout"}
+--- stdout
+{}
+=== grounding left at the default
+--- stdin
+{"hook_event_name":"UserPromptSubmit","prompt":"make ChargeCard retry on timeout"}
+--- stdout
+{}
+=== no event name
+--- stdin
+{"prompt":"make ChargeCard retry on timeout"}
+--- stdout
+{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"<graphlume_context readonly=\"true\">\n<tier1_repo_invariants>\nrule: Inspect named targets via outline/explore before full-repo grep.\n</tier1_repo_invariants>\n<tier2_structure>\ncandidate: ChargeCard (billing/charge.go:4, confidence=high)\ncandidate: charge.go (billing/charge.go:1, confidence=low)\ncandidate: refund.go (billing/refund.go:1, confidence=low)\n</tier2_structure>\n</graphlume_context>"}}
+=== empty prompt
+--- stdin
+{"hook_event_name":"UserPromptSubmit","prompt":""}
+--- stdout
+{}
+=== another event
+--- stdin
+{"hook_event_name":"PreToolUse","prompt":"x"}
+--- stdout
+--- error
+invalid argument: --hook answers UserPromptSubmit, not "PreToolUse"
+=== no prompt field
+--- stdin
+{"hook_event_name":"UserPromptSubmit"}
+--- stdout
+--- error
+invalid argument: --hook: the hook's JSON has no "prompt" field
+=== not JSON
+--- stdin
+fix ChargeCard
+--- stdout
+--- error
+invalid argument: --hook: standard input is not the hook's JSON: invalid character 'i' in literal false (expecting 'a')
+=== empty input
+--- stdin
+
+--- stdout
+--- error
+invalid argument: --hook: standard input is empty; the hook's JSON must be piped in
+=== whitespace only
+--- stdin
+ 
+	
+--- stdout
+--- error
+invalid argument: --hook: standard input is empty; the hook's JSON must be piped in

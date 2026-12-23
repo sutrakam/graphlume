@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,45 +8,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
-
 	"github.com/sutrakam/graphlume/internal/diffgraph"
 	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // runDiffCLI executes `graphlume diff` in-process against an isolated project.
-//
-// The command is assembled here rather than fetched out of NewRoot so the test
-// exercises newDiffCmd itself and does not depend on where in the root tree the
-// command happens to be registered. The persistent flags are the ones the root
-// declares, because the command reads --json through cobra's inherited flag set
-// exactly as `docs` and `verify` do.
 func runDiffCLI(t *testing.T, projectRoot string, args ...string) (string, error) {
 	t.Helper()
-
-	g := &Global{}
-	root := &cobra.Command{
-		Use:           "graphlume",
-		SilenceUsage:  true,
-		SilenceErrors: true,
-		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			return g.setup(cmd)
-		},
-	}
-	pf := root.PersistentFlags()
-	pf.BoolVar(&g.JSON, "json", false, "emit machine-readable JSON on stdout")
-	pf.BoolVarP(&g.Verbose, "verbose", "v", false, "verbose logging")
-	pf.BoolVarP(&g.Quiet, "quiet", "q", false, "suppress all logging")
-	pf.StringVar(&g.Project, "project", "", "project root")
-	root.AddCommand(newDiffCmd(g))
-
-	var out bytes.Buffer
-	root.SetOut(&out)
-	root.SetErr(&out)
-	root.SetArgs(append([]string{"--project", projectRoot, "--quiet", "diff"}, args...))
-
-	err := root.ExecuteContext(context.Background())
-	return out.String(), err
+	return runAlone(t, projectRoot, "diff", newDiffCmd, args...)
 }
 
 // diffSeed describes one run to write into the fixture index.
@@ -110,11 +78,11 @@ func seedDiffIndex(t *testing.T, root string, runs ...diffSeed) {
 			   VALUES(%d,%d,%d,'method','legacyRefund','pkg/service.go:legacyRefund',
 			          80,90,'high','source_code')`, sym+3, r.id, file+2),
 
-			fmt.Sprintf(`INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence,
+			fmt.Sprintf(`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence,
 			                               evidence_file, evidence_line, source)
 			   VALUES(%d,%d,%d,'CALLS','high','pkg/api.go',22,'source_code')`,
 				r.id, sym+1, sym+2),
-			fmt.Sprintf(`INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence,
+			fmt.Sprintf(`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence,
 			                               evidence_file, evidence_line, source)
 			   VALUES(%d,%d,%d,'CALLS','high','pkg/api.go',23,'source_code')`,
 				r.id, sym+1, sym+3),
@@ -145,6 +113,7 @@ func diffFixture(t *testing.T, runs ...diffSeed) string {
 // produces is noise, so this is asserted on both renderings: the human one must
 // say so in words, and the JSON one must carry no change entries at all.
 func TestDiffRunAgainstItselfIsEmpty(t *testing.T) {
+	parallelTest(t)
 	root := diffFixture(t, diffSeed{id: 1, revision: "8f3c1ab9de", committed: true, digest: "d1"})
 
 	out, err := runDiffCLI(t, root, "--from", "1", "--to", "1")
@@ -194,6 +163,7 @@ func TestDiffRunAgainstItselfIsEmpty(t *testing.T) {
 // exists for — a ref that is a recorded commit SHA rather than a run id — and
 // repeats the determinism claim across two genuinely distinct runs.
 func TestDiffResolvesCommitSHAAcrossTwoRuns(t *testing.T) {
+	parallelTest(t)
 	root := diffFixture(t,
 		diffSeed{id: 1, revision: "8f3c1ab9de", committed: true, digest: "d1"},
 		diffSeed{id: 2, revision: "a19d7e04bc", digest: "d1"},
@@ -226,6 +196,7 @@ func TestDiffResolvesCommitSHAAcrossTwoRuns(t *testing.T) {
 // must fail loudly, name how to produce the missing run, and produce no report.
 // Falling back to the committed run would answer a question nobody asked.
 func TestDiffUnknownRefFails(t *testing.T) {
+	parallelTest(t)
 	root := diffFixture(t, diffSeed{id: 1, revision: "8f3c1ab9de", committed: true, digest: "d1"})
 
 	cases := []struct {
@@ -265,6 +236,7 @@ func TestDiffUnknownRefFails(t *testing.T) {
 // TestDiffAmbiguousRefFails: a prefix matching two runs has no right answer, and
 // picking the lower id would silently diff the wrong revision.
 func TestDiffAmbiguousRefFails(t *testing.T) {
+	parallelTest(t)
 	root := diffFixture(t,
 		diffSeed{id: 1, revision: "abc1111111", committed: true, digest: "d1"},
 		diffSeed{id: 2, revision: "abc2222222", digest: "d1"},
@@ -286,6 +258,7 @@ func TestDiffAmbiguousRefFails(t *testing.T) {
 // TestDiffRefSpellingErrors covers the argument shapes that have no unambiguous
 // reading, which are rejected rather than resolved by convention.
 func TestDiffRefSpellingErrors(t *testing.T) {
+	parallelTest(t)
 	root := diffFixture(t, diffSeed{id: 1, revision: "8f3c1ab9de", committed: true, digest: "d1"})
 
 	cases := []struct {
@@ -315,6 +288,7 @@ func TestDiffRefSpellingErrors(t *testing.T) {
 // same run. Diffing it against itself would report that nothing changed;
 // the command says why and how to build the other side instead.
 func TestDiffRefusesTwoRefsThatNameOneRun(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"go.mod": "module example.com/d\n\ngo 1.22\n",

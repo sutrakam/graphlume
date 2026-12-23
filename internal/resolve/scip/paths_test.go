@@ -238,3 +238,51 @@ func TestSvelteShadowPathRemapping(t *testing.T) {
 		t.Errorf("suffix Badge: got (%q, %s, %v), want (src/lib/Badge.svelte, StrategySuffix, true)", got, strategy, ok)
 	}
 }
+
+// TestNotebookMirrorMapsToTheNotebook: scip-python reads a.ipynb.py, the
+// mirror of a.ipynb; its findings belong to the notebook the graph holds.
+func TestNotebookMirrorMapsToTheNotebook(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"ml/a.ipynb.py": "ml/a.ipynb",
+		"ml/a.py":       "ml/a.py",
+		"ml/ipynb.py":   "ml/ipynb.py",
+	} {
+		if got, ok := cleanDocumentPath(in); !ok || got != want {
+			t.Errorf("cleanDocumentPath(%q) = %q, %v; want %q", in, got, ok, want)
+		}
+	}
+}
+
+func TestCleanDocumentPathMapsTheVueShadowBack(t *testing.T) {
+	for in, want := range map[string]string{
+		".graphlume/shadow/src/App.vue.ts":     "src/App.vue",
+		"web/.graphlume/shadow/src/App.vue.ts": "web/src/App.vue",
+		"src/.graphlume/shadowy/x.ts":          "src/.graphlume/shadowy/x.ts",
+	} {
+		if got, ok := cleanDocumentPath(in); !ok || got != want {
+			t.Errorf("cleanDocumentPath(%q) = %q,%v want %q", in, got, ok, want)
+		}
+	}
+}
+
+func TestCaseOnlyPathDifferenceMatchesOneFile(t *testing.T) {
+	m := newPathMapper(Options{RepoRoot: "/build/repo", KnownPaths: []string{"src/Components/Button.tsx", "src/util.ts"}})
+	got, strategy, ok := m.resolve("src/components/button.tsx")
+	if !ok || got != "src/Components/Button.tsx" || strategy != StrategyCaseFold {
+		t.Errorf("resolve = %q %q %v, want the indexed spelling by %q", got, strategy, ok, StrategyCaseFold)
+	}
+	if got, strategy, ok := m.resolve("src/util.ts"); !ok || got != "src/util.ts" || strategy != StrategyDocument {
+		t.Errorf("an exact match took %q %q %v", got, strategy, ok)
+	}
+}
+
+func TestCaseOnlyPathDifferenceRefusesTwoFiles(t *testing.T) {
+	m := newPathMapper(Options{RepoRoot: "/build/repo", KnownPaths: []string{"src/Readme.md", "src/README.md"}})
+	if got, _, ok := m.resolve("src/readme.md"); ok {
+		t.Errorf("two files differing only in case matched one: %q", got)
+	}
+	if got, _, ok := m.resolve("src/README.md"); !ok || got != "src/README.md" {
+		t.Errorf("an exact match was lost: %q %v", got, ok)
+	}
+}

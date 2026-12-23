@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -99,5 +100,62 @@ func ReadFileContained(repoRoot, requested string, opts ...ReadOption) (data []b
 	if o.maxBytes > 0 && int64(len(data)) > o.maxBytes {
 		return nil, "", fmt.Errorf("read %q within %q: %w: limit %d", requested, repoRoot, ErrTooLarge, o.maxBytes)
 	}
+	// On Windows the returned path is the long name of the opened handle, so a
+	// caller classifying the file's sensitivity judges the file it got. It is
+	// used only when it lies inside the resolved root.
+	if long, ok := handleLongName(f); ok {
+		if abs, err := filepath.Abs(repoRoot); err == nil {
+			if realRoot, err := filepath.EvalSymlinks(abs); err == nil && within(realRoot, long) {
+				resolved = long
+			}
+		}
+	}
 	return data, resolved, nil
+}
+
+// ReadHeadContained returns up to the first n bytes of requested (a path
+// relative to repoRoot) and the file's size, with the same containment and
+// regular-file checks as ReadFileContained. It is for classifying a file by
+// its header without reading the whole of it.
+func ReadHeadContained(repoRoot, requested string, n int) (head []byte, size int64, err error) {
+	if _, err := ValidatePath(repoRoot, requested); err != nil {
+		return nil, 0, err
+	}
+	root, err := os.OpenRoot(repoRoot)
+	if err != nil {
+		return nil, 0, fmt.Errorf("%w: %q: %w", ErrBadRoot, repoRoot, err)
+	}
+	defer func() { _ = root.Close() }()
+
+	f, err := openForRead(root, filepath.Clean(filepath.FromSlash(requested)))
+	if err != nil {
+		return nil, 0, fmt.Errorf("read %q within %q: %w", requested, repoRoot, err)
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, 0, fmt.Errorf("read %q within %q: %w", requested, repoRoot, err)
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, 0, fmt.Errorf("read %q within %q: %w (%s)", requested, repoRoot, ErrNotRegular, fi.Mode().Type())
+	}
+	head = make([]byte, max(n, 0))
+	k, err := io.ReadFull(f, head)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, 0, fmt.Errorf("read %q within %q: %w", requested, repoRoot, err)
+	}
+	return head[:k], fi.Size(), nil
+}
+
+// LstatContained is os.Lstat of requested (relative to repoRoot) through an
+// os.Root: the final component is not followed, and a path that leaves
+// repoRoot, by .. or through a directory link, is an error rather than a stat
+// of whatever lies outside. A missing file reports fs.ErrNotExist as os.Lstat does.
+func LstatContained(repoRoot, requested string) (fs.FileInfo, error) {
+	root, err := os.OpenRoot(repoRoot)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %q: %w", ErrBadRoot, repoRoot, err)
+	}
+	defer func() { _ = root.Close() }()
+	return root.Lstat(filepath.Clean(filepath.FromSlash(requested)))
 }

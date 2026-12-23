@@ -101,7 +101,7 @@ $ graphlume --json status
   "project": "payment-platform",
   "index_path": "/work/payment-platform/.graphlume/index.db",
   "index_status": "ready",
-  "schema_version": 1,
+  "index_schema_version": 2,
   "index_run": 3,
   "git_revision": "eae0f8a662b912761434ed4a606c74d33f111471",
   "files": 18,
@@ -220,7 +220,7 @@ Indexed payment-platform
   Symbols:       49
   References:    63 (bound by `graphlume resolve`)
   Imports:       3
-  Duration:      321ms
+  Duration:      321ms (parsing, then writing the index)
 
 $ graphlume index        # after editing one file
 Updated payment-platform (revision 2)
@@ -306,8 +306,10 @@ Resolved payment-platform (revision 4)
   written in this pass, not the total.
 
 **Useful flags:** `--min-confidence high|medium|low` drops weaker bindings;
-`--no-scip` skips auto-import of an `index.scip` found in the project root or
-`.graphlume/`.
+`--no-scip` skips the look for an `index.scip` in the project root or
+`.graphlume/`. One found there is reported as `found but NOT imported:
+unverified` and never imported; name it to `graphlume scip import` if you built
+it yourself.
 
 ### `graphlume status`
 
@@ -461,17 +463,17 @@ Toolchain:     java: openjdk version "25.0.2" 2026-01-20 LTS, mvn: present
 LANGUAGE  INDEXER    STATUS   PATH
 java      scip-java  blocked  .
 
-scip-java: indexing Java runs the repository's own Maven or Gradle build, which executes arbitrary code from the repository; re-run with the explicit build opt-in, or set accuracy.indexers.runner to docker to run it in a container
+scip-java: indexing Java runs the repository's own Maven or Gradle build, which executes arbitrary code from the repository; `graphlume init` asks once for this repository, or resolve with --allow-repo-build, or run Java in a docker container (accuracy.indexers.containers)
 
 $ graphlume indexers pins
-scip-go	v0.2.7	go-install	github.com/scip-code/scip-go/cmd/scip-go@v0.2.7	-
-scip-java	0.12.2	docker	sourcegraph/scip-java@sha256:a05564b9c9951660fc7069b431f1a18f4575b570b7ce09a14936729832c1fc8d	sha256:a05564b9c9951660fc7069b431f1a18f4575b570b7ce09a14936729832c1fc8d
-scip-python	0.6.6	npm	@sourcegraph/scip-python@0.6.6	be8e0a1ec180423c60e9f2c2672c208f49a35ab690ac0f8f1259e4223dbd6e42
+scip-go	v0.2.10	go-install	github.com/scip-code/scip-go/cmd/scip-go@v0.2.10	-
+scip-java	0.14.1	standalone-release	scip-java@0.14.1 (standalone release)	sha256:06be799e2d9914e142ede285bb21c0f077e9ea84b6a835c90893c2fb048eeb53
+scip-python	0.6.8	npm	@sourcegraph/scip-python@0.6.8	2fbf424f75d83bcc2815d37e3fba55272a1456f957c60a3fdbeaa93fcb015653
 scip-typescript	0.3.14	npm	@sourcegraph/scip-typescript@0.3.14	92a88678bcc021e7ff2afd0ab2684c1094344796840e582578aa4595020cc3f5
 
 $ graphlume indexers install
 
-  scip-java        skipped: indexing Java runs the repository's own Maven or Gradle build, which executes arbitrary code from the repository; re-run with the explicit build opt-in, or set accuracy.indexers.runner to docker to run it in a container
+  scip-java        skipped: indexing Java runs the repository's own Maven or Gradle build, which executes arbitrary code from the repository; `graphlume init` asks once for this repository, or resolve with --allow-repo-build, or run Java in a docker container (accuracy.indexers.containers)
 ```
 
 **How to read it:**
@@ -1110,6 +1112,16 @@ WRITTEN BY (1)
 READ BY (1)
   findById (src/main/java/com/pay/repository/TransactionRepository.java)  src/main/java/com/pay/repository/TransactionRepository.java:14  high (SELECT (literal SQL))
 
+COLUMNS (6 statement(s))
+  amount       bigint       medium  declare  migration  src/main/resources/db/migration/V1__create_transactions.sql:1  incremental_migrations_not_replayed
+  created_at   timestamp    medium  declare  migration  src/main/resources/db/migration/V1__create_transactions.sql:1  incremental_migrations_not_replayed
+  id           varchar(64)  medium  declare  migration  src/main/resources/db/migration/V1__create_transactions.sql:1  incremental_migrations_not_replayed
+  merchant_id  varchar(64)  medium  declare  migration  src/main/resources/db/migration/V1__create_transactions.sql:1  incremental_migrations_not_replayed
+  status       varchar(32)  medium  declare  migration  src/main/resources/db/migration/V1__create_transactions.sql:1  incremental_migrations_not_replayed
+  updated_at   timestamp    medium  declare  migration  src/main/resources/db/migration/V1__create_transactions.sql:1  incremental_migrations_not_replayed
+
+incremental_migrations_not_replayed: each migration is read on its own, never replayed in order, so a column one adds may be renamed or dropped by a later one. A schema snapshot (schema.sql, structure.sql) or an ORM declaration states the schema as it is.
+
 $ graphlume db table transaction_events
 transaction_events (declared in this repository)
 
@@ -1118,6 +1130,14 @@ WRITTEN BY (1)
 
 READ BY (0)
   nothing found
+
+COLUMNS (4 statement(s))
+  created_at      timestamp    medium  declare  migration  src/main/resources/db/migration/V1__create_transactions.sql:13  incremental_migrations_not_replayed
+  event_type      varchar(32)  medium  declare  migration  src/main/resources/db/migration/V1__create_transactions.sql:13  incremental_migrations_not_replayed
+  id              bigserial    medium  declare  migration  src/main/resources/db/migration/V1__create_transactions.sql:13  incremental_migrations_not_replayed
+  transaction_id  varchar(64)  medium  declare  migration  src/main/resources/db/migration/V1__create_transactions.sql:13  incremental_migrations_not_replayed
+
+incremental_migrations_not_replayed: each migration is read on its own, never replayed in order, so a column one adds may be renamed or dropped by a later one. A schema snapshot (schema.sql, structure.sql) or an ORM declaration states the schema as it is.
 ```
 
 **How to read it:**
@@ -1128,6 +1148,10 @@ READ BY (0)
 - In `db table`, each line is: the function, its file, the SQL line, then the
   confidence and the SQL verb. `literal SQL` means the statement was read from a
   string; ORM access shows its own label.
+- `COLUMNS` is what each schema source says about the table's columns. Here the
+  only source is a Flyway migration, so every column is `medium` with the
+  caveat: a later migration could have renamed or dropped it. A `schema.sql`,
+  `structure.sql`, Prisma model or ORM entity would make them `high`.
 - A table written but never read here (like `transaction_events`) is normal for
   audit tables. A table read but never written here usually belongs to another
   service; check with [`system`](#graphlume-system).
@@ -1219,6 +1243,8 @@ Consumers (1):
 
 **How to read it:**
 
+- `PRODUCERS` and `CONSUMERS` count call sites: a function that subscribes to a
+  topic in two places counts twice.
 - A topic with producers and no consumers here may be consumed by another
   repository. A topic with consumers and no producers is either fed from
   elsewhere or dead.
@@ -1433,8 +1459,12 @@ WHAT THIS IS NOT
 - **COULD NOT JOIN.** Calls to routes no member declares (a missing member, or
   an external API), calls that match several members, and endpoints nobody in
   the list calls.
-- Outbound calls are recognised for `fetch`, `axios` and Go `net/http`. Java
-  `RestTemplate`, Python `requests` and generated clients are not.
+- Outbound calls are recognised for `fetch` and `axios`, Go `net/http` and
+  gateway route tables, Python `requests`/`httpx`/`aiohttp`, Java and Kotlin
+  `RestTemplate`/`WebClient`/OpenFeign/Ktor, C# `HttpClient`, Ruby
+  HTTParty/Faraday/`Net::HTTP`, PHP Guzzle/Laravel `Http`/curl, Rust
+  `reqwest`/`ureq`, the standard-library clients of each, and gRPC stubs
+  (Go, Python, Java, C#). Other generated REST clients are not.
 
 **Useful flags:** `--member name=path/to/index.db` (repeat), `--members estate.yml`,
 `--stale-after 168h`.
@@ -1900,17 +1930,18 @@ with.
 ```console
 $ graphlume languages
 TIER              COUNT  WHAT YOU GET
-typed             12     definitions, imports, receiver discrimination by arity or class — references can reach 'high'
-resolved          35     definitions and imports — references bind across files
-parsed            68     definitions and search only — no cross-file references claimed
-with definitions  115
-text only         91     no definition query: full-text search only, no symbols
-total             206    
+typed             13     definitions, imports, receiver discrimination by arity or class — references can reach 'high'
+resolved          36     definitions and imports — references bind across files
+parsed            65     definitions and search only — no cross-file references claimed
+with definitions  114    
+text only         88     no definition query: full-text search only, no symbols
+total             202    
 
-typed:    [c_sharp cpp go java javascript kotlin php python ruby rust scala typescript]
-resolved: [apex bash c clojure cmake crystal cuda d dart elixir erlang fortran fsharp gdscript glsl groovy haskell hcl hlsl julia lua matlab nim objc ocaml perl powershell r rescript solidity svelte swift tsx vue zig]
+typed:    [c_sharp cpp go java javascript kotlin php python ruby rust scala tsx typescript]
+resolved: [apex astro bash c clojure cmake crystal cuda d dart elixir erlang fortran fsharp gdscript glsl graphql groovy haskell hcl hlsl julia lua matlab objc ocaml perl powershell proto r rescript solidity svelte swift vue zig]
+heuristic only (no compiler-backed indexer): [dart php swift]
 
-(68 parsed-tier and 91 text-only languages not listed; pass --verbose)
+(65 parsed-tier and 88 text-only languages not listed; pass --verbose)
 ```
 
 **How to read it:**
@@ -2007,7 +2038,7 @@ and how to send the token instead:
 $ graphlume serve --http 127.0.0.1:7788
 MCP over HTTP: http://127.0.0.1:7788/mcp
 Token: new for this run, in /path/to/repo/.graphlume/mcp-token (set GRAPHLUME_MCP_TOKEN to keep one)
-Send it as 'Authorization: Bearer <token>', or use http://127.0.0.1:7788/mcp/<token> if the client cannot set headers.
+Send it as 'Authorization: Bearer <token>', or use http://127.0.0.1:7788/mcp/<token> if an MCP client on this machine cannot set headers.
 ```
 
 - A request without the token gets `401`; a `Host` or `Origin` that is not this
@@ -2042,9 +2073,9 @@ $ graphlume agent --check
 [warn]  guidance          not found in CLAUDE.md or AGENTS.md
                             means: the agent has the tools but no rule telling it when to use them, so it will keep grepping
                             do:    graphlume agent --guidance >> CLAUDE.md
-[warn]  plugin manifest   .claude-plugin/plugin.json absent
-                            means: this repository cannot be installed as a Claude Code plugin; the one-line registration still works
-                            do:    not required — see docs/agent-integration.md
+[warn]  plugin manifest   .graphlume/claude-plugin/.claude-plugin/plugin.json absent
+                            means: the GraphLume plugin (skills and the read-only explorer subagent) is not installed here; the one-line registration still works
+                            do:    graphlume setup --plugin
 ```
 
 ```console
@@ -2139,8 +2170,9 @@ Nothing was written. Run without --dry-run to apply.
 - Agents without detection are skipped; `--create` writes them anyway.
 
 **Useful flags:** `--dry-run`, `--list`, `--create` (write configs for agents
-not detected), `--rules` (add guidance to `AGENTS.md` and to any agent
-instruction file the project already has).
+not detected), `--rules` (add guidance to any agent instruction file the project
+already has), `--agents-md` (also create `AGENTS.md` or write the block into it;
+opt-in).
 
 ### `graphlume context`
 
@@ -2623,7 +2655,7 @@ On stderr:
 ```text
 index_revision: 3  built at commit eae0f8a
 note: 12 symbol(s) share a fully-qualified name with another; their node ids carry a '@<path>' (and, if that still ties, '#L<line>') suffix so no symbol is dropped and no edge is re-parented
-note: csv export is lossy — edge list only: nodes with no edges are omitted, node kind is not carried, edge weight is not carried, and a cell starting with =, +, -, or @ is prefixed with a quote to block spreadsheet formula injection
+note: csv export is lossy — edge list only: nodes with no edges are omitted, node kind is not carried, edge weight is not carried, and a cell starting with =, +, -, @, a tab or a carriage return (or a full-width =, +, - or @) is prefixed with a quote to block spreadsheet formula injection
 ```
 
 ```console
@@ -2652,7 +2684,7 @@ The JSON form has `"directed": true`, a `nodes` array (`id`, `kind`) and an
 - Render DOT with `graphlume export --format dot | dot -Tsvg -o graph.svg`, or use
   `--format svg` with no Graphviz.
 
-**Useful flags:** `--format csv|dot|graphml|json|svg`, `--out <file>`,
+**Useful flags:** `--format csv|dot|graphml|json|scip|svg`, `--out <file>`,
 `--min-confidence`.
 
 ---

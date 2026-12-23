@@ -24,6 +24,14 @@ func TestRubyResolution(t *testing.T) {
 	got := langEdges(t, rubyFixture())
 	high := model.ConfidenceHigh
 	wants := []want{
+		// A method called by its bare name, with no receiver, arguments or
+		// parentheses: an identifier in the grammar, as a local is.
+		{"lib/shop/order.rb:Shop.Order.add_line", "lib/shop/order.rb:Shop.Base.validate", high},
+		{"lib/shop/order.rb:Shop.Order.save", "lib/shop/order.rb:Shop.Base.audit", high},
+		{"lib/shop/order.rb:Shop.Order.save", "lib/shop/order.rb:Shop.Base.validate", high},
+		{"lib/shop/order.rb:Shop.Order.save", "lib/shop/order.rb:Shop.Order.total", high},
+		{"lib/shop/store.rb:Shop.Store.run", "lib/shop/store.rb:Shop.Store.place", high},
+		{"lib/shop/store.rb:Shop.Store.run", "lib/shop/store.rb:Shop.Store.save", high},
 		{"lib/shop/cart.rb:Shop.Cart", "lib/shop/order.rb:Shop.Order", high},
 		{"lib/shop/cart.rb:Shop.Cart", "lib/shop/util.rb:Shop.Auditable", high},
 		{"lib/shop/cart.rb:Shop.Cart.clone_order", "lib/shop/cart.rb:Shop.Cart", high},
@@ -49,6 +57,9 @@ func TestRubyResolution(t *testing.T) {
 		{"lib/shop/order.rb:Shop.Order.checkout", "lib/shop/logger.rb:Shop.Logger", high},
 		{"lib/shop/order.rb:Shop.Order.checkout", "lib/shop/logger.rb:Shop.Logger.save", high},
 		{"lib/shop/order.rb:Shop.Order.checkout", "lib/shop/money.rb:Shop.Money.from_float", high},
+		// `attr_reader :cents` declares the method that `cents` and `other.cents` call.
+		{"lib/shop/money.rb:Shop.Money.add", "lib/shop/money.rb:Shop.Money.cents", high},
+		{"lib/shop/money.rb:Shop.Money.format", "lib/shop/money.rb:Shop.Money.cents", high},
 		{"lib/shop/order.rb:Shop.Order.checkout", "lib/shop/order.rb:Shop.Order.save", high},
 		{"lib/shop/order.rb:Shop.Order.label", "lib/shop/order.rb:Shop.Base.describe", high},
 		{"lib/shop/order.rb:Shop.Order.labels", "lib/shop/order.rb:Shop.Base.describe_all", high},
@@ -81,7 +92,7 @@ func TestRubyResolution(t *testing.T) {
 	// Edges the resolver may produce, each no higher than the confidence given.
 	ceilings := []want{
 		{"lib/shop/order.rb:Shop.Order.checkout", "lib/shop/money.rb:Shop.Money.save", model.ConfidenceMedium},
-		{"lib/shop/order.rb:Shop.Order.save", "lib/shop/money.rb:Shop.Money.format_short", model.ConfidenceLow},
+		{"lib/shop/order.rb:Shop.Order.save", "lib/shop/money.rb:Shop.Money.format_short", model.ConfidenceMedium}, // unknown receiver: medium in Ruby (calltraits.go)
 		{"lib/shop/report.rb:Shop.Report.other", "lib/shop/money.rb:Shop.Money.format", model.ConfidenceMedium},
 		{"lib/shop/report.rb:Shop.Report.other", "lib/shop/order.rb:Shop.Order.save", model.ConfidenceLow},
 	}

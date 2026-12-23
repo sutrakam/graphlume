@@ -29,6 +29,17 @@
 //	-scale.source-files   files in the generated source    (GRAPHLUME_SCALE_SOURCE_FILES, default 150)
 //	-scale.commits        commits in the synthetic history (GRAPHLUME_SCALE_COMMITS,      default 400)
 //
+// # The large tier
+//
+// GRAPHLUME_SCALE_TIER=large changes the defaults to 300,000 symbols and
+// 50,000 source files (the flags and variables above still win) and turns on
+// the budgets of tier_test.go: the walk, an incremental refresh after ten
+// edits, loading the CSR snapshot, and path searches from it and from SQL.
+// Those tests run at the CI size too and check their answers there; their
+// budgets are checked only in the large tier. It is never run by CI:
+//
+//	GRAPHLUME_SCALE_TIER=large go test ./tests/scale/ -v -timeout 120m -run LargeTier
+//
 // Run with -v. Each test logs what it built and what it measured, because a
 // scale test whose only output is PASS says nothing about how close the system
 // is to its budget.

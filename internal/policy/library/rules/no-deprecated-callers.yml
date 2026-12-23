@@ -1,0 +1,7 @@
+name: no-deprecated-callers
+summary: Changed files never call a definition marked deprecated.
+params:
+  scope: "**"
+no_new_deprecated_callers:
+  scope: "{{scope}}"
+  min_confidence: medium

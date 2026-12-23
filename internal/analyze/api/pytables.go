@@ -1,7 +1,7 @@
 package api
 
 import (
-	"regexp"
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"strings"
 )
 
@@ -42,9 +42,107 @@ type pyTable struct {
 	dict   bool
 }
 
+// A literal table is read only when it is at most pyMaxTableBytes long and
+// nests brackets at most pyMaxTableDepth deep. Real tables are a few rows of
+// short tuples; anything past either bound is not read as a table, so a
+// hostile file cannot make the reader recurse or rescan without limit.
+const (
+	pyMaxTableDepth = 32
+	pyMaxTableBytes = 64 << 10
+)
+
+// pyLiteralBounded reports whether expr is within the size and nesting
+// bounds. It is one linear scan, quote-aware, and runs before any parsing.
+func pyLiteralBounded(expr string) bool {
+	if len(expr) > pyMaxTableBytes {
+		return false
+	}
+	depth := 0
+	var quote byte
+	for i := 0; i < len(expr); i++ {
+		c := expr[i]
+		if quote != 0 {
+			if c == '\\' {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'':
+			quote = c
+		case '(', '[', '{':
+			depth++
+			if depth > pyMaxTableDepth {
+				return false
+			}
+		case ')', ']', '}':
+			depth--
+		}
+	}
+	return true
+}
+
+// pySplitItems splits the inside of a bracketed literal at its top-level
+// commas. The parts are slices of inner, never copies. A trailing comma adds
+// no part; an empty part elsewhere is kept (and fails to parse). ok is false
+// when a closing bracket has no opening one inside inner.
+func pySplitItems(inner string) (parts []string, ok bool) {
+	depth := 0
+	var quote byte
+	start := 0
+	for i := 0; i < len(inner); i++ {
+		c := inner[i]
+		if quote != 0 {
+			if c == '\\' {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'':
+			quote = c
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth == 0 {
+				return nil, false
+			}
+			depth--
+		case ',':
+			if depth == 0 {
+				parts = append(parts, strings.TrimSpace(inner[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	if last := strings.TrimSpace(inner[start:]); last != "" {
+		parts = append(parts, last)
+	}
+	return parts, true
+}
+
 // parsePyValue reads one literal value. ok is false for anything that is not
-// a string, a name, or a tuple or list of those.
+// a string, a name, or a tuple or list of those, and for anything past the
+// size and nesting bounds.
 func parsePyValue(expr string) (pyValue, bool) {
+	expr = strings.TrimSpace(expr)
+	if !pyLiteralBounded(expr) {
+		return pyValue{}, false
+	}
+	return parsePyValueBounded(expr)
+}
+
+// parsePyValueBounded is parsePyValue on text already checked against the
+// bounds: its recursion is at most pyMaxTableDepth deep.
+func parsePyValueBounded(expr string) (pyValue, bool) {
 	expr = strings.TrimSpace(expr)
 	if expr == "" {
 		return pyValue{}, false
@@ -60,12 +158,16 @@ func parsePyValue(expr string) (pyValue, bool) {
 		if open == '[' {
 			closer = ']'
 		}
-		if expr[len(expr)-1] != closer {
+		if len(expr) < 2 || expr[len(expr)-1] != closer {
+			return pyValue{}, false
+		}
+		parts, ok := pySplitItems(expr[1 : len(expr)-1])
+		if !ok {
 			return pyValue{}, false
 		}
 		var items []pyValue
-		for _, part := range splitTopLevelArgs(expr[1:len(expr)-1] + ")") {
-			v, ok := parsePyValue(part)
+		for _, part := range parts {
+			v, ok := parsePyValueBounded(part)
 			if !ok {
 				return pyValue{}, false
 			}
@@ -76,17 +178,21 @@ func parsePyValue(expr string) (pyValue, bool) {
 	return pyValue{}, false
 }
 
-// parsePyTable reads a literal tuple, list, set or dict.
+// parsePyTable reads a literal tuple, list, set or dict within the size and
+// nesting bounds.
 func parsePyTable(expr string) (pyTable, bool) {
 	expr = strings.TrimSpace(expr)
-	if len(expr) < 2 {
+	if len(expr) < 2 || !pyLiteralBounded(expr) {
 		return pyTable{}, false
 	}
 	open, last := expr[0], expr[len(expr)-1]
 	if (open != '(' || last != ')') && (open != '[' || last != ']') && (open != '{' || last != '}') {
 		return pyTable{}, false
 	}
-	parts := splitTopLevelArgs(expr[1:len(expr)-1] + ")")
+	parts, ok := pySplitItems(expr[1 : len(expr)-1])
+	if !ok {
+		return pyTable{}, false
+	}
 	var t pyTable
 	for i, part := range parts {
 		if k, v, isPair := pyDictPair(part); isPair {
@@ -94,8 +200,8 @@ func parsePyTable(expr string) (pyTable, bool) {
 				return pyTable{}, false
 			}
 			t.dict = true
-			kv, ok1 := parsePyValue(k)
-			vv, ok2 := parsePyValue(v)
+			kv, ok1 := parsePyValueBounded(k)
+			vv, ok2 := parsePyValueBounded(v)
 			if !ok1 || !ok2 {
 				return pyTable{}, false
 			}
@@ -106,7 +212,7 @@ func parsePyTable(expr string) (pyTable, bool) {
 		if t.dict {
 			return pyTable{}, false
 		}
-		v, ok := parsePyValue(part)
+		v, ok := parsePyValueBounded(part)
 		if !ok {
 			return pyTable{}, false
 		}
@@ -152,7 +258,7 @@ func pyDictPair(s string) (key, val string, ok bool) {
 }
 
 // NAME = <literal> or NAME: ann = <literal>, at module level.
-var pyTableAssign = regexp.MustCompile(`^([A-Za-z_]\w*)\s*(?::\s*[^=]+)?=\s*([\(\[\{].*)$`)
+var pyTableAssign = relazy.New(`^([A-Za-z_]\w*)\s*(?::\s*[^=]+)?=\s*([\(\[\{].*)$`)
 
 // pyLiteralTables maps each module-level name bound to a literal table. A
 // name bound twice is dropped: which binding a loop sees depends on order.
@@ -259,7 +365,7 @@ type pyFor struct {
 	start, end int
 }
 
-var pyForHeader = regexp.MustCompile(`^for\s+(.+?)\s+in\s+(.*)$`)
+var pyForHeader = relazy.New(`^for\s+(.+?)\s+in\s+(.*)$`)
 
 // pyModuleFors finds the file's module-level for loops.
 func pyModuleFors(code []string) []pyFor {

@@ -118,6 +118,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/sutrakam/graphlume/internal/capability"
 	"github.com/sutrakam/graphlume/internal/graph"
@@ -183,6 +184,11 @@ var DefaultKinds = []model.EdgeKind{
 
 // Options bounds one analysis.
 type Options struct {
+	// OnLevel, when set, is called after each hop of the caller walk with the
+	// depth reached and the nodes found so far, so a caller can report
+	// progress. The walk itself stops on ctx cancellation.
+	OnLevel func(depth, nodes int)
+
 	// MaxDepth is how many hops out from the target to walk. <= 0 uses
 	// DefaultMaxDepth.
 	MaxDepth int
@@ -236,6 +242,11 @@ type Options struct {
 	// caller analysing many symbols in one request (a diff, a ranking) does not
 	// pay for it once per symbol. The tools that answer about one symbol set it.
 	CheckValueUse bool
+
+	// Deadline is when the walk stops and reports what it reached, with
+	// Report.TruncatedReason starting "deadline". Zero takes graph.SoftDeadline
+	// of the call's context, which is DeadlineMargin before its timeout.
+	Deadline time.Time
 }
 
 func (o Options) withDefaults() Options {
@@ -394,6 +405,11 @@ const (
 	// exactly what a path-space mismatch between the git root and the index
 	// root looks like, and the two are indistinguishable from here.
 	UnknownUnindexedChanges UnknownKind = "unindexed_changes"
+
+	// UnknownVendoredChanges: the diff changed vendored third-party files.
+	// They are indexed but not traced, so the report says so rather than
+	// letting an empty blast radius read as "no impact".
+	UnknownVendoredChanges UnknownKind = "vendored_changes"
 
 	// UnknownPathSpace: a DiffRequest named an index root, and the rebasing
 	// that root exists to drive could not be performed. Distinct from
@@ -610,6 +626,10 @@ func analyzeTarget(ctx context.Context, deps capability.Deps, runID int64,
 	// could disagree with itself: a node reachable at both depth 1 and depth 3
 	// must appear exactly once, at its shallowest depth, and only a single
 	// visited set guarantees that.
+	deadline := opts.Deadline
+	if deadline.IsZero() {
+		deadline = graph.SoftDeadline(ctx)
+	}
 	var res graph.Result
 	if len(callerKinds) > 0 {
 		// Empty Kinds means "all kinds" to internal/graph, so a caller who asked
@@ -622,6 +642,8 @@ func analyzeTarget(ctx context.Context, deps capability.Deps, runID int64,
 			MaxDepth:       opts.MaxDepth,
 			MaxNodes:       opts.MaxNodes,
 			HubDegreeLimit: opts.HubDegreeLimit,
+			Deadline:       deadline,
+			OnLevel:        opts.OnLevel,
 			// Incoming: changing a symbol affects the things that USE it, not the
 			// things it uses.
 			Direction: graph.Incoming,
@@ -692,7 +714,7 @@ func analyzeTarget(ctx context.Context, deps capability.Deps, runID int64,
 		}
 	}
 
-	disp, err := expandDispatch(ctx, deps, idx, tgt, subKinds, reported, opts)
+	disp, err := expandDispatch(ctx, deps, runID, idx, tgt, subKinds, reported, opts)
 	if err != nil {
 		return Report{}, err
 	}
@@ -735,6 +757,7 @@ func analyzeTarget(ctx context.Context, deps capability.Deps, runID int64,
 		// explain.
 		rep.Completeness.Caveats = append(rep.Completeness.Caveats, capability.DispatchExpansionCaveat)
 	}
+	rep.Completeness.Caveats = append(rep.Completeness.Caveats, disp.notes...)
 
 	// The binding evidence for THIS symbol, read before the score because the
 	// score depends on it: zero callers is a low risk only when the references
@@ -818,6 +841,9 @@ type dispatchResult struct {
 	through         []capability.Symbol
 	truncated       bool
 	truncatedReason string
+	// notes say what the expansion left out on purpose: the callers whose
+	// generic arguments ruled an implementation out (capability.NarrowDispatch).
+	notes []string
 }
 
 // expandDispatch walks the implementations of the target and what they reach.
@@ -854,6 +880,7 @@ type dispatchResult struct {
 func expandDispatch(
 	ctx context.Context,
 	deps capability.Deps,
+	runID int64,
 	idx *capability.SymbolIndex,
 	tgt capability.Target,
 	subKinds []model.EdgeKind,
@@ -942,14 +969,49 @@ func expandDispatch(
 				sym.Name, verbFor(info.via), tgt.Name, tgt.Name),
 		})
 	}
+	// An interface whose callers the generic arguments narrow is not a root:
+	// its remaining callers are (capability.NarrowDispatch, gap GX11).
+	var narrowed []capability.DispatchNarrowing
+	// One member can be stated by several edges, one per place the type
+	// names it (two clauses of the same interface with different arguments
+	// in C#); every one's evidence goes to the narrowing, which rules a
+	// caller out only when all of them do.
+	ifaceEdges := make(map[int64][]model.Evidence, len(ifaces))
+	var ifaceOrder []graph.Neighbour
 	for _, iface := range ifaces {
+		weakest = weaker(weakest, iface.Confidence)
+		if _, seen := ifaceEdges[iface.SymbolID]; !seen {
+			ifaceOrder = append(ifaceOrder, iface)
+		}
+		ifaceEdges[iface.SymbolID] = append(ifaceEdges[iface.SymbolID], iface.Evidence)
+	}
+	for _, iface := range ifaceOrder {
 		sym, ok := idx.Lookup(iface.SymbolID)
 		if !ok {
 			sym = capability.Symbol{ID: iface.SymbolID, Name: fmt.Sprintf("symbol#%d", iface.SymbolID)}
 		}
 		out.through = append(out.through, sym)
+		// opts.Kinds, not only the caller kinds: the walk from the interface member
+		// crosses incoming subtype edges too (sibling implementations), and
+		// the kept set must hold what that walk would have reached at depth 1.
+		nw, err := capability.NarrowDispatch(ctx, deps, runID, sym, ifaceEdges[iface.SymbolID], opts.Kinds, opts.MinConfidence)
+		if err != nil {
+			return out, fmt.Errorf("impact: generic arguments of %s: %w", sym.FQN, err)
+		}
+		if nw.Truncated && !out.truncated {
+			out.truncated, out.truncatedReason = true, nw.Reason
+		}
+		if len(nw.RuledOut) > 0 {
+			narrowed = append(narrowed, nw)
+			out.notes = append(out.notes, nw.RuledOutNote(capability.TargetDisplay(tgt), func(id int64) string {
+				if s, ok := idx.Lookup(id); ok {
+					return s.Name
+				}
+				return fmt.Sprintf("symbol#%d", id)
+			}))
+			continue
+		}
 		roots = append(roots, iface.SymbolID)
-		weakest = weaker(weakest, iface.Confidence)
 	}
 
 	// Hops still available after the one spent crossing the subtype edge. Depth
@@ -961,28 +1023,60 @@ func expandDispatch(
 		return out, nil
 	}
 
-	res, err := deps.Graph.Traverse(ctx, graph.Query{
-		Roots:          roots,
-		Kinds:          opts.Kinds,
-		MinConfidence:  opts.MinConfidence,
-		MaxDepth:       remaining,
-		MaxNodes:       opts.MaxNodes,
-		HubDegreeLimit: opts.HubDegreeLimit,
-		Direction:      graph.Incoming,
-	})
-	if err != nil {
-		return out, fmt.Errorf("impact: dispatch expansion from implementations of %s: %w", tgt.FQN, err)
+	// budget is what the next walk may return: the two walks below (from the
+	// unnarrowed roots, then from the kept callers of narrowed interfaces)
+	// share the one MaxNodes bound.
+	budget := opts.MaxNodes
+	traverse := func(from []int64, depth int) ([]graph.Node, error) {
+		if len(from) == 0 || depth <= 0 {
+			return nil, nil
+		}
+		res, err := deps.Graph.Traverse(ctx, graph.Query{
+			Deadline:       graph.SoftDeadline(ctx),
+			Roots:          from,
+			Kinds:          opts.Kinds,
+			MinConfidence:  opts.MinConfidence,
+			MaxDepth:       depth,
+			MaxNodes:       max(budget, 1),
+			HubDegreeLimit: opts.HubDegreeLimit,
+			Direction:      graph.Incoming,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("impact: dispatch expansion from implementations of %s: %w", tgt.FQN, err)
+		}
+		// A neighbour cut recorded above is kept: the traversal's own bound
+		// must not overwrite it with "not truncated".
+		if res.Truncated && !out.truncated {
+			out.truncated, out.truncatedReason = true, res.TruncatedReason
+			if res.TruncatedReason != "" {
+				out.truncatedReason = "dispatch expansion: " + res.TruncatedReason
+			}
+		}
+		return res.Nodes, nil
 	}
-	// A neighbour cut recorded above is kept: the traversal's own bound must
-	// not overwrite it with "not truncated".
-	if res.Truncated && !out.truncated {
-		out.truncated, out.truncatedReason = true, res.TruncatedReason
-		if res.TruncatedReason != "" {
-			out.truncatedReason = "dispatch expansion: " + res.TruncatedReason
+	nodes, err := traverse(roots, remaining)
+	if err != nil {
+		return out, err
+	}
+	if len(narrowed) > 0 {
+		budget = opts.MaxNodes - len(nodes)
+		more, err := capability.NarrowedReach(narrowed, remaining, traverse)
+		if err != nil {
+			return out, err
+		}
+		nodes = mergeNodes(nodes, more)
+		// The kept callers themselves are listed whatever the walk's bound,
+		// so the merged list is held to MaxNodes here too.
+		if len(nodes) > opts.MaxNodes {
+			nodes = nodes[:opts.MaxNodes]
+			if !out.truncated {
+				out.truncated, out.truncatedReason = true,
+					fmt.Sprintf("dispatch expansion: result capped at %d nodes", opts.MaxNodes)
+			}
 		}
 	}
 
-	for _, n := range res.Nodes {
+	for _, n := range nodes {
 		if n.Depth == 0 {
 			continue // the implementations themselves, already listed
 		}
@@ -1022,6 +1116,24 @@ func expandDispatch(
 	}
 	sortDispatched(out.rows)
 	return out, nil
+}
+
+// mergeNodes joins two traversals' nodes, keeping each symbol once at its
+// shallowest depth.
+func mergeNodes(a, b []graph.Node) []graph.Node {
+	at := make(map[int64]int, len(a)+len(b))
+	out := make([]graph.Node, 0, len(a)+len(b))
+	for _, n := range append(append([]graph.Node(nil), a...), b...) {
+		if i, ok := at[n.SymbolID]; ok {
+			if n.Depth < out[i].Depth {
+				out[i] = n
+			}
+			continue
+		}
+		at[n.SymbolID] = len(out)
+		out = append(out, n)
+	}
+	return out
 }
 
 // verbFor renders the subtype edge in the sentence a reader expects.

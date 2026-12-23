@@ -50,41 +50,44 @@ func commandGroupOf() map[string]string {
 	return map[string]string{
 		// Set up and keep current.
 		"init": groupSetup, "setup": groupSetup, "index": groupSetup, "resolve": groupSetup, "migrate": groupSetup,
-		"scip": groupSetup, "indexers": groupSetup, "install": groupSetup,
-		"agent": groupSetup, "hooks": groupSetup, "watch": groupSetup, "clean": groupSetup, "uninstall": groupSetup,
+		"scip": groupSetup, "indexers": groupSetup, "semantic": groupSetup, "enrich": groupSetup, "logs": groupSetup, "install": groupSetup,
+		"agent": groupSetup, "brief": groupSetup, "hooks": groupSetup, "watch": groupSetup, "service": groupSetup, "clean": groupSetup, "uninstall": groupSetup,
+		"upgrade":  groupSetup,
+		"snapshot": groupSetup, "statusline": groupSetup, "hook": groupSetup,
 
 		// Ask the graph.
 		"context": groupAsk, "search": groupAsk, "symbol": groupAsk, "explore": groupAsk,
-		"references": groupAsk, "callers": groupAsk, "callees": groupAsk,
-		"implementations": groupAsk, "path": groupAsk, "tour": groupAsk, "mentions": groupAsk, "tests": groupAsk,
+		"references": groupAsk, "callers": groupAsk, "callees": groupAsk, "why": groupAsk,
+		"implementations": groupAsk, "path": groupAsk, "tour": groupAsk, "mentions": groupAsk, "pattern": groupAsk, "tests": groupAsk,
 		"outline": groupAsk, "api": groupAsk, "db": groupAsk,
 		"config": groupAsk, "deps": groupAsk, "events": groupAsk, "infra": groupAsk,
-		"communities": groupAsk, "query": groupAsk,
+		"communities": groupAsk, "wiki": groupAsk, "query": groupAsk, "prompt": groupAsk, "scope": groupAsk,
+		"trace-lookup": groupAsk,
 
 		// Before and after a change.
-		"impact": groupChange, "pr-impact": groupChange, "plan-change": groupChange, "rename": groupChange,
+		"impact": groupChange, "pr-impact": groupChange, "overlap": groupChange, "plan-change": groupChange, "rename": groupChange,
 		"move":   groupChange,
 		"owners": groupChange, "compile": groupChange, "verify": groupChange,
-		"diff": groupChange, "minimize-diff": groupChange,
+		"diff": groupChange, "compat": groupChange, "compare": groupChange, "affected": groupChange, "minimize-diff": groupChange, "handoff": groupChange, "partition": groupChange, "guard": groupChange,
 
 		// Check the repository and the index.
-		"status": groupHealth, "doctor": groupHealth, "bundle": groupHealth, "languages": groupHealth,
-		"blindspots": groupHealth, "lesson": groupHealth, "dead-code": groupHealth, "hotspots": groupHealth,
+		"status": groupHealth, "doctor": groupHealth, "ps": groupHealth, "reload": groupHealth, "bundle": groupHealth, "languages": groupHealth,
+		"blindspots": groupHealth, "edge": groupHealth, "lesson": groupHealth, "invariant": groupHealth, "dead-code": groupHealth, "deprecated": groupHealth, "hotspots": groupHealth,
 		"bus-factor": groupHealth, "arch": groupHealth, "policy": groupHealth, "accuracy": groupHealth, "bench": groupHealth,
-		"vulns": groupHealth, "coverage": groupHealth,
+		"vulns": groupHealth, "coverage": groupHealth, "du": groupHealth, "gc": groupHealth,
 
 		// Serve agents and integrate.
-		"serve": groupServe, "tool": groupServe, "stats": groupServe, "ui": groupServe,
-		"system": groupServe, "trace": groupServe, "export": groupServe, "pack": groupServe,
-		"docs": groupServe, "report": groupServe, "sbom": groupServe, "ci": groupServe,
-		"workspace": groupServe,
+		"serve": groupServe, "tool": groupServe, "stats": groupServe, "audit": groupServe, "ui": groupServe, "view": groupServe,
+		"system": groupServe, "trace": groupServe, "traces": groupServe, "export": groupServe, "pack": groupServe,
+		"docs": groupServe, "docs-check": groupHealth, "report": groupServe, "sbom": groupServe, "ci": groupServe,
+		"workspace": groupServe, "discover": groupServe, "gain": groupServe,
 	}
 }
 
 // ungroupedCommands are deliberately left under "Additional Commands":
 // housekeeping a reader does not need in order to understand the product.
 func ungroupedCommands() map[string]bool {
-	return map[string]bool{"version": true, "licenses": true, "help": true, "completion": true, "auto-index": true}
+	return map[string]bool{"version": true, "licenses": true, "help": true, "completion": true, "auto-index": true, "upkeep": true}
 }
 
 // applyCommandGroups registers the groups and assigns each command to its own.

@@ -6,6 +6,7 @@ import (
 )
 
 func TestCLIExploreCommand(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 
 	// Settle calls Save

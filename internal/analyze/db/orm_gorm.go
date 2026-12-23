@@ -97,8 +97,15 @@ func gormStatements(src string) []ORMStatement {
 	// An explicit TableName() states the table outright, which makes the
 	// declaring file the table's home — the same reason a CREATE TABLE
 	// declares the node rather than a query against it.
+	structs := goStructBodies(toks, match)
 	for _, d := range overrides.order {
 		if st, ok := emit("gorm", "gorm.TableName", AccessDDL, overrides.line[d], true, overrides.table[d]); ok {
+			if body, ok := structs[d]; ok {
+				st.Defs = gormStructColumns(toks, body, structs)
+				for _, c := range st.Defs {
+					st.Columns = append(st.Columns, c.Name)
+				}
+			}
 			out = append(out, st)
 		}
 	}
@@ -199,7 +206,7 @@ func gormOperation(c chain) (string, Access) {
 }
 
 // gormTables resolves the table or tables a chain targets.
-func gormTables(c chain, overrides gormOverrides, vars map[string]string) ([]string, bool) {
+func gormTables(c chain, overrides gormOverrides, vars pyVars) ([]string, bool) {
 	// 1. Stated outright. `Table("orders o")` carries an alias; the table is
 	//    the first field, and nothing else in that string is a name.
 	if seg, ok := c.call("Table"); ok {
@@ -246,11 +253,29 @@ func gormTables(c chain, overrides gormOverrides, vars map[string]string) ([]str
 		if !s.called || !gormTakesEntityArgs[s.name] {
 			continue
 		}
-		for _, t := range s.args {
+		for k, t := range s.args {
 			if t.kind != tokIdent {
 				continue
 			}
-			if ty, ok := vars[t.text]; ok {
+			// A whole argument, `dst` or `&dst`: not the `a` or the `ID` of
+			// `Where(a.ID)`, which is a value and not where rows land, and
+			// not the `db` of a declaration `func AutoMigrate(db *gorm.DB)`,
+			// which is a parameter and no call at all.
+			if k+1 < len(s.args) && !isPunct(s.args[k+1], ",") {
+				continue
+			}
+			if k > 0 && !isPunct(s.args[k-1], ",") && !isPunct(s.args[k-1], "&") {
+				continue
+			}
+			if k > 1 && isPunct(s.args[k-1], "&") && !isPunct(s.args[k-2], ",") {
+				continue
+			}
+			if ty, ok := vars.at(t.text, c.line); ok {
+				if ty == "DB" {
+					// The gorm handle itself (`d *gorm.DB` handed to an
+					// application function called AutoMigrate): no entity.
+					continue
+				}
 				if m, ok := overrides.table[ty]; ok {
 					return []string{m}, false
 				}
@@ -368,8 +393,8 @@ func gormTableNameMethods(toks []token, match []int) gormOverrides {
 //
 // Only those forms. `u := repo.Load()` states no type and is not guessed at;
 // treating `Load` as an entity would put a table called `loads` in the graph.
-func goVarTypes(toks []token) map[string]string {
-	out := make(map[string]string)
+func goVarTypes(toks []token) pyVars {
+	out := pyVars{}
 	for i := 1; i+1 < len(toks); i++ {
 		name, at := "", -1
 		switch {
@@ -380,17 +405,20 @@ func goVarTypes(toks []token) map[string]string {
 			isPunct(toks[i+1], ":") && isPunct(toks[i+2], "="):
 			// orders := []Order{}
 			name, at = toks[i].text, i+3
-		case toks[i].kind == tokIdent && (isPunct(toks[i-1], "(") || isPunct(toks[i-1], ",")):
+		case toks[i].kind == tokIdent && (isPunct(toks[i-1], "(") || isPunct(toks[i-1], ",")) &&
+			!isPunct(toks[i+1], "."):
 			// A parameter or a struct field: `func f(o *Order)`. The type is
 			// stated at the declaration, which is the whole reason `repo.Save(o)`
-			// can be attributed to a table at all.
+			// can be attributed to a table at all. An argument that selects a
+			// field (`Where(a.ID)`) declares nothing: read as one, it retyped
+			// `a` as `ID` and the next `Find(&a)` wrote table `ids`.
 			name, at = toks[i].text, i+1
 		}
 		if name == "" || at >= len(toks) || isTypeName(name) {
 			continue
 		}
 		if ty := goDeclaredType(toks, at); ty != "" {
-			out[name] = ty
+			out.add(name, toks[i].line, ty)
 		}
 	}
 	return out
@@ -434,4 +462,147 @@ func goDeclaredType(toks []token, i int) string {
 		return last
 	}
 	return ""
+}
+
+// structBody is the token range of a struct type's braces, exclusive.
+type structBody struct{ open, close int }
+
+// goStructBodies finds every `type Name struct { ... }` in the file.
+func goStructBodies(toks []token, match []int) map[string]structBody {
+	out := map[string]structBody{}
+	for i := 0; i+3 < len(toks); i++ {
+		if toks[i].kind != tokIdent || toks[i].text != "type" || toks[i+1].kind != tokIdent ||
+			toks[i+2].text != "struct" || !isPunct(toks[i+3], "{") {
+			continue
+		}
+		if c := match[i+3]; c > i+3 {
+			out[toks[i+1].text] = structBody{open: i + 3, close: c}
+		}
+	}
+	return out
+}
+
+// gormModelColumns are what embedding gorm.Model adds to a struct.
+var gormModelColumns = []ColumnDef{
+	{Name: "id", Type: "uint", Op: OpDeclare},
+	{Name: "created_at", Type: "time.time", Op: OpDeclare},
+	{Name: "updated_at", Type: "time.time", Op: OpDeclare},
+	{Name: "deleted_at", Type: "gorm.deletedat", Op: OpDeclare},
+}
+
+// gormStructColumns reads the columns a GORM entity struct declares.
+//
+// GORM maps every exported field to a column named by its `column:` tag, or
+// by the NamingStrategy's snake_case of the field name (`UserID` ->
+// `user_id`). A field tagged `gorm:"-"` is not mapped. A field holding
+// another struct of this file, a slice of anything but bytes, or a tag that
+// declares a relation (foreignKey, references, many2many, polymorphic) is an
+// association and its columns belong to the other table. An embedded
+// gorm.Model adds id, created_at, updated_at and deleted_at; another
+// embedded struct is not followed.
+func gormStructColumns(toks []token, body structBody, structs map[string]structBody) []ColumnDef {
+	var out []ColumnDef
+	for i := body.open + 1; i < body.close; {
+		// One line of the struct body.
+		j := i
+		for j < body.close && toks[j].line == toks[i].line {
+			j++
+		}
+		out = append(out, gormFieldLine(toks[i:j], structs)...)
+		i = j
+	}
+	return out
+}
+
+func gormFieldLine(line []token, structs map[string]structBody) []ColumnDef {
+	var tag string
+	if n := len(line); n > 0 && line[n-1].kind == tokString {
+		tag = gormTag(line[n-1].text)
+		line = line[:n-1]
+	}
+	if len(line) == 0 || line[0].kind != tokIdent {
+		return nil
+	}
+	if tag == "-" || strings.HasPrefix(tag, "-:") {
+		return nil
+	}
+	// Embedded: `gorm.Model`, `Base`, `*Base`.
+	if len(line) == 3 && line[0].text == "gorm" && isPunct(line[1], ".") && line[2].text == "Model" {
+		return append([]ColumnDef(nil), gormModelColumns...)
+	}
+	if len(line) == 1 {
+		return nil
+	}
+	// Names: `A, B int`.
+	var names []string
+	k := 0
+	for k < len(line) && line[k].kind == tokIdent {
+		names = append(names, line[k].text)
+		k++
+		if k < len(line) && isPunct(line[k], ",") {
+			k++
+			continue
+		}
+		break
+	}
+	if k >= len(line) {
+		return nil
+	}
+	var typ strings.Builder
+	for _, t := range line[k:] {
+		typ.WriteString(t.text)
+	}
+	ty := typ.String()
+	bare := strings.TrimLeft(ty, "*")
+	if _, assoc := structs[bare]; assoc {
+		return nil
+	}
+	if strings.HasPrefix(bare, "[]") && bare != "[]byte" && bare != "[]uint8" {
+		return nil
+	}
+	settings := gormSettings(tag)
+	for _, rel := range []string{"foreignkey", "references", "many2many", "polymorphic", "embedded"} {
+		if _, ok := settings[rel]; ok {
+			return nil
+		}
+	}
+	var out []ColumnDef
+	for _, n := range names {
+		if !isTypeName(n) {
+			continue // unexported: GORM does not map it
+		}
+		col := snakeCase(n)
+		if c := settings["column"]; c != "" && len(names) == 1 {
+			col = strings.ToLower(c)
+		}
+		out = append(out, ColumnDef{Name: col, Type: strings.ToLower(ty), Op: OpDeclare})
+	}
+	return out
+}
+
+// gormTag returns the value of the gorm key in a struct tag
+// (`json:"id" gorm:"column:user_id;not null"` -> `column:user_id;not null`).
+func gormTag(tag string) string {
+	const key = `gorm:"`
+	i := strings.Index(tag, key)
+	if i < 0 {
+		return ""
+	}
+	rest := tag[i+len(key):]
+	if j := strings.IndexByte(rest, '"'); j >= 0 {
+		return strings.TrimSpace(rest[:j])
+	}
+	return ""
+}
+
+// gormSettings splits a gorm tag value into its settings, keys lowercased.
+func gormSettings(tag string) map[string]string {
+	out := map[string]string{}
+	for _, part := range strings.Split(tag, ";") {
+		k, v, _ := strings.Cut(part, ":")
+		if k = strings.ToLower(strings.TrimSpace(k)); k != "" {
+			out[k] = strings.TrimSpace(v)
+		}
+	}
+	return out
 }

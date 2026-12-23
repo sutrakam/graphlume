@@ -1,8 +1,8 @@
 package api
 
 import (
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"path"
-	"regexp"
 	"sort"
 	"strings"
 )
@@ -58,19 +58,19 @@ type JSRouters struct {
 }
 
 var (
-	jsRequireImport = regexp.MustCompile(`^(?:export\s+)?(?:const|let|var)\s+([a-zA-Z_$][\w$]*)\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)\s*(?:\.\s*([a-zA-Z_$][\w$]*))?`)
-	jsRequireDestr  = regexp.MustCompile(`^(?:const|let|var)\s*\{([^}]*)\}\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)`)
-	jsImportFrom    = regexp.MustCompile(`^import\s+(?:type\s+)?(.+?)\s+from\s+['"]([^'"]+)['"]`)
-	jsUseStart      = regexp.MustCompile(`\b([a-zA-Z_$][\w$]*)\s*\.\s*use\s*\(`)
-	jsInlineRequire = regexp.MustCompile(`^require\s*\(\s*['"]([^'"]+)['"]\s*\)$`)
-	jsIdentPath     = regexp.MustCompile(`^[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*$`)
-	jsQuoted        = regexp.MustCompile(`^['"` + "`" + `]([^'"` + "`" + `$]*)['"` + "`" + `]$`)
-	jsModuleExports = regexp.MustCompile(`^(?:module\.)?exports\s*=\s*([a-zA-Z_$][\w$]*)\s*;?$`)
-	jsNamedExport   = regexp.MustCompile(`^(?:module\.)?exports\.([a-zA-Z_$][\w$]*)\s*=\s*([a-zA-Z_$][\w$]*)\s*;?$`)
-	jsExportDefault = regexp.MustCompile(`^export\s+default\s+([a-zA-Z_$][\w$]*)\s*;?$`)
-	jsExportDecl    = regexp.MustCompile(`^export\s+(?:const|let|var)\s+([a-zA-Z_$][\w$]*)\b`)
-	jsExportList    = regexp.MustCompile(`^export\s*\{([^}]*)\}\s*;?$`)
-	jsObjectExports = regexp.MustCompile(`^module\.exports\s*=\s*\{([^}]*)\}\s*;?$`)
+	jsRequireImport   = relazy.New(`^(?:export\s+)?(?:const|let|var)\s+([a-zA-Z_$][\w$]*)\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)\s*(?:\.\s*([a-zA-Z_$][\w$]*))?`)
+	jsRequireDestr    = relazy.New(`^(?:const|let|var)\s*\{([^}]*)\}\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)`)
+	jsImportFrom      = relazy.New(`^import\s+(?:type\s+)?(.+?)\s+from\s+['"]([^'"]+)['"]`)
+	jsInlineRequire   = relazy.New(`^require\s*\(\s*['"]([^'"]+)['"]\s*\)$`)
+	jsIdentPath       = relazy.New(`^[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*$`)
+	jsQuoted          = relazy.New(`^['"` + "`" + `]([^'"` + "`" + `$]*)['"` + "`" + `]$`)
+	jsModuleExports   = relazy.New(`^(?:module\.)?exports\s*=\s*([a-zA-Z_$][\w$]*)\s*;?$`)
+	jsNamedExport     = relazy.New(`^(?:module\.)?exports\.([a-zA-Z_$][\w$]*)\s*=\s*([a-zA-Z_$][\w$]*)\s*;?$`)
+	jsExportDefault   = relazy.New(`^export\s+default\s+([a-zA-Z_$][\w$]*)\s*;?$`)
+	jsExportDecl      = relazy.New(`^export\s+(?:const|let|var)\s+([a-zA-Z_$][\w$]*)\b`)
+	jsExportList      = relazy.New(`^export\s*\{([^}]*)\}\s*;?$`)
+	jsObjectExportsML = relazy.New(`(?m)^\s*module\.exports\s*=\s*\{([^{}()]*)\}`)
+	jsObjectExports   = relazy.New(`^module\.exports\s*=\s*\{([^}]*)\}\s*;?$`)
 )
 
 // ExpressRouters reads one JS/TS file's imports, exports, route receivers and
@@ -93,14 +93,29 @@ func ExpressRouters(src []byte) JSRouters {
 		if m := expressRouteStart.FindStringSubmatch(t); m != nil && !expressNoiseReceivers[m[1]] {
 			out.Receivers[i+1] = m[1]
 		}
-		m := jsUseStart.FindStringSubmatch(t)
-		if m == nil {
-			continue
+	}
+	// module.exports = { users, tags } written across lines.
+	for _, m := range jsObjectExportsML.FindAllStringSubmatch(string(src), -1) {
+		for _, p := range pairs(m[1], ":") {
+			if jsIdentPath.MatchString(p[0]) && jsIdentPath.MatchString(p[1]) {
+				if _, seen := out.Exports[p[0]]; !seen {
+					out.Exports[p[0]] = p[1]
+				}
+			}
 		}
-		call, _ := readBalancedParen(lines, i, 10)
-		if mount, ok := parseUse(m[1], call); ok {
-			mount.Line = i + 1
-			out.Mounts = append(out.Mounts, mount)
+	}
+	mounts, defaultChain := jsUseMounts(string(src))
+	if defaultChain && out.Default == "" {
+		out.Default = defaultRouter
+	}
+	out.Mounts = append(out.Mounts, mounts...)
+	out.Mounts = append(out.Mounts, helperMounts(lines)...)
+	// A route call the formatter wrapped, or one chained on another
+	// (`Router().get(...)\n  .post(...)`), is on a line the scan above
+	// does not see.
+	for line, recv := range expressCallReceivers(string(src)) {
+		if _, seen := out.Receivers[line]; !seen {
+			out.Receivers[line] = recv
 		}
 	}
 	// In-file prefixes, applied in source order so a chain declared top-down
@@ -111,34 +126,6 @@ func ExpressRouters(src []byte) JSRouters {
 		}
 	}
 	return out
-}
-
-// parseUse reads a use() call: a quoted path first, the router last, any
-// middleware between.
-func parseUse(parent, call string) (JSMount, bool) {
-	open := strings.Index(call, "(")
-	if open < 0 {
-		return JSMount{}, false
-	}
-	args := splitTopLevelArgs(call[open+1:])
-	if len(args) < 2 {
-		return JSMount{}, false
-	}
-	q := jsQuoted.FindStringSubmatch(args[0])
-	if q == nil {
-		return JSMount{}, false
-	}
-	last := args[len(args)-1]
-	mount := JSMount{Parent: parent, Prefix: q[1]}
-	if r := jsInlineRequire.FindStringSubmatch(last); r != nil {
-		mount.ChildModule = r[1]
-		return mount, true
-	}
-	if !jsIdentPath.MatchString(last) {
-		return JSMount{}, false // an inline handler, express.static(...)
-	}
-	mount.Child = last
-	return mount, true
 }
 
 // splitTopLevelArgs splits a call's argument text at commas outside brackets
@@ -217,6 +204,8 @@ func (r *JSRouters) readImport(t string) {
 
 func (r *JSRouters) readExport(t string) {
 	switch {
+	case jsExportRoutes.MatchString(t):
+		r.Default = jsExportRoutes.FindStringSubmatch(t)[1]
 	case jsModuleExports.MatchString(t):
 		r.Default = jsModuleExports.FindStringSubmatch(t)[1]
 	case jsExportDefault.MatchString(t):

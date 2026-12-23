@@ -22,10 +22,10 @@ import (
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
-// Exit codes. 2 always means "nothing was written".
+// Exit codes. 4 always means "nothing was written".
 const (
 	renameExitVerifyFail = 1
-	renameExitRefused    = 2
+	renameExitRefused    = exitCodeRefused
 	renameExitUnverified = 3
 )
 
@@ -43,25 +43,27 @@ type renameOptions struct {
 	Old, New, Path string
 	Floor          model.Confidence
 	Apply          bool
+	NoBuild        bool
 	MaxSites       int
 	ContractOut    string
 }
 
 // renameReport is the --json shape and the source of the text rendering.
 type renameReport struct {
-	Old       string           `json:"old"`
-	New       string           `json:"new"`
-	Target    rename.Target    `json:"target"`
-	Floor     model.Confidence `json:"floor"`
-	FloorNote string           `json:"floor_note,omitempty"`
-	Sites     []rename.Site    `json:"sites"`
-	Refusals  []renameRefusal  `json:"refusals"`
-	Applied   bool             `json:"applied"`
-	Files     []string         `json:"files_changed,omitempty"`
-	Contract  string           `json:"contract,omitempty"`
-	Verify    *verify.Report   `json:"verify,omitempty"`
-	Complete  bool             `json:"complete"`
-	Warning   string           `json:"warning"`
+	Old        string           `json:"old"`
+	New        string           `json:"new"`
+	Target     rename.Target    `json:"target"`
+	Floor      model.Confidence `json:"floor"`
+	FloorNote  string           `json:"floor_note,omitempty"`
+	Sites      []rename.Site    `json:"sites"`
+	Refusals   []renameRefusal  `json:"refusals"`
+	Applied    bool             `json:"applied"`
+	Files      []string         `json:"files_changed,omitempty"`
+	BuildCheck string           `json:"build_check,omitempty"`
+	Contract   string           `json:"contract,omitempty"`
+	Verify     *verify.Report   `json:"verify,omitempty"`
+	Complete   bool             `json:"complete"`
+	Warning    string           `json:"warning"`
 
 	// LeftoverScan: lines that still name the old identifier. In a dry run,
 	// the sites themselves are discounted; after an apply, nothing is.
@@ -147,7 +149,9 @@ build and test.`,
 		"weakest confidence an edit may rest on: exact, or high (measured "+rename.HighPrecision+" precise)")
 	cmd.Flags().StringVar(&o.Path, "path", "", "substring of the defining file's path, when several definitions share the name")
 	cmd.Flags().BoolVar(&o.Apply, "apply", false, "write the edits (default is a dry run)")
-	cmd.Flags().StringVar(&o.ContractOut, "contract-out", "", "where to write the rename's task contract (default .graphlume/rename-contract.json)")
+	cmd.Flags().BoolVar(&o.NoBuild, "no-build", false, "with --apply, do not build the changed Go packages after writing (the rename is then checked by parsing only)")
+	cmd.Flags().StringVarP(&o.ContractOut, "out", "o", "", "where to write the rename's task contract (default .graphlume/rename-contract.json)")
+	addDeprecatedFlagAlias(cmd, "contract-out", "out")
 	cmd.Flags().IntVar(&o.MaxSites, "max-sites", 0, "refuse renames with more references than this (0 = default 2000)")
 	return cmd
 }
@@ -278,7 +282,11 @@ func finishRename(cmd *cobra.Command, g *Global, rep renameReport, code int) err
 		return nil
 	}
 	// Silent: the report is the explanation; the code is the verdict.
-	return &ExitCodeError{Code: code, Silent: true, Err: fmt.Errorf("rename: exit %d", code)}
+	legacy := code
+	if code == renameExitRefused {
+		legacy = 2
+	}
+	return &ExitCodeError{Code: code, Legacy: legacy, Silent: true, Err: fmt.Errorf("rename: exit %d", code)}
 }
 
 // belowExactOnlyHigh reports whether some refusal is a high site refused by
@@ -306,7 +314,7 @@ func renderRename(w io.Writer, rep renameReport) error {
 	}
 	fmt.Fprintln(w)
 	if rep.FloorNote != "" && !rep.notePrinted {
-		fmt.Fprintf(w, "WARNING %s\n", rep.FloorNote)
+		fmt.Fprintf(w, "%s %s\n", warnLabel(w), rep.FloorNote)
 	}
 	switch {
 	case len(rep.Refusals) > 0:
@@ -328,6 +336,9 @@ func renderRename(w io.Writer, rep renameReport) error {
 			fmt.Fprintln(w, "  The old name also appears outside the sites (LEFTOVER OCCURRENCES); "+
 				"--apply would exit 3 unless they are resolved first.")
 		}
+	}
+	if rep.Applied && rep.BuildCheck != "" {
+		fmt.Fprintf(w, "  Build: %s\n", rep.BuildCheck)
 	}
 
 	if len(rep.Sites) > 0 {
@@ -373,11 +384,26 @@ func applyRename(ctx stdctx.Context, cmd *cobra.Command, g *Global, s *session, 
 	// An opt-in to the high floor is stated before anything is written, not
 	// only in the report that follows.
 	if rep.FloorNote != "" && !g.JSON {
-		fmt.Fprintf(cmd.OutOrStdout(), "WARNING %s\n", rep.FloorNote)
+		fmt.Fprintf(cmd.OutOrStdout(), "%s %s\n", warnLabel(cmd.OutOrStdout()), rep.FloorNote)
 		rep.notePrinted = true
 	}
 
-	applied, code, msg := commitOutcome(ed.Commit(ctx, prepared))
+	var check func(stdctx.Context) error
+	if o.NoBuild {
+		rep.BuildCheck = "not built: --no-build"
+	} else {
+		var note string
+		check, note = renameBuildCheck(ctx, g.Config().RepoRoot, prepared)
+		switch {
+		case check != nil && note != "":
+			rep.BuildCheck = "built; " + note
+		case check != nil:
+			rep.BuildCheck = "built"
+		default:
+			rep.BuildCheck = note
+		}
+	}
+	applied, code, msg := commitOutcome(ed.CommitChecked(ctx, prepared, check))
 	switch {
 	case !applied && code == renameExitRefused:
 		rep.Refusals = append(rep.Refusals, renameRefusal{Reason: msg})
@@ -385,7 +411,7 @@ func applyRename(ctx stdctx.Context, cmd *cobra.Command, g *Global, s *session, 
 	case !applied:
 		return fmt.Errorf("rename: %s", msg)
 	case msg != "":
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", msg)
+		warnLine(cmd.ErrOrStderr(), "warning: ", msg)
 	}
 	rep.Applied = true
 	for _, p := range prepared {
@@ -487,6 +513,10 @@ func commitOutcome(err error) (applied bool, code int, msg string) {
 		msg = fmt.Sprintf("a file changed while the rename was being written; every file already written "+
 			"was restored. Run 'graphlume index' and try again (%v)", cause)
 		code = renameExitRefused
+	case errors.Is(cause, edit.ErrCheckFailed):
+		msg = fmt.Sprintf("the renamed code does not build; every file was restored. A use the rename did not see "+
+			"is the usual cause: find it with graphlume search, or rename with --floor low to include weaker edges (%v)", cause)
+		code = renameExitRefused
 	default:
 		msg = fmt.Sprintf("a write failed; every file already written was restored (%v)", cause)
 		code = renameExitRefused
@@ -550,7 +580,7 @@ func writeContract(path string, c compile.Contract) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("create %s: %w", filepath.Dir(path), err)
 	}
-	if err := os.WriteFile(path, append(raw, '\n'), 0o600); err != nil {
+	if err := writeFileAtomic(path, append(raw, '\n')); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil

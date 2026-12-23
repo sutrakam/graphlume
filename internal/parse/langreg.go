@@ -191,6 +191,22 @@ func fixBindings(language, filePath string, in []Import) []Import {
 // which shape.go reads the receiver from, is the package.
 var tagAdjusters = map[string]func(src []byte, tags []ts.Tag) []ts.Tag{}
 
+// sourceTagAdders are tag adders that read the file as written: the tree may
+// come from a masked copy of the same length (cmacro.go), in which a name the
+// grammar did not know is blanked. They run after the mask is settled.
+var sourceTagAdders = map[string]func(root *ts.Node, lang *ts.Language, src []byte, tags []ts.Tag) []ts.Tag{}
+
+// treeTagAdders holds, per language, tags to add that the queries cannot say
+// and that need the syntax tree: facts about a name's scope, not its shape.
+var treeTagAdders = map[string]func(root *ts.Node, lang *ts.Language, src []byte, tags []ts.Tag) []ts.Tag{}
+
+// treeSupertypeAdders holds, per language, supertype references the queries
+// cannot say because the type that declares them is written in another
+// statement (Perl's `package Dog;` and the `use parent` after it). It returns
+// the tags and, by the start of each tag's name, the type that declares it,
+// which the reference carries as its implementer (model.ReceiverImplementer).
+var treeSupertypeAdders = map[string]func(root *ts.Node, lang *ts.Language, src []byte) ([]ts.Tag, map[uint32]string){}
+
 // withoutPlainTwin drops the plain row a prefixed import also produces. Dart's
 // query has one pattern for `import 'a.dart' as a;` and one for any import, and
 // the second matches the first's statement too: the file then looked as if it

@@ -5,13 +5,20 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/sutrakam/graphlume/internal/childenv"
+	"github.com/sutrakam/graphlume/internal/download"
 	"github.com/sutrakam/graphlume/internal/errs"
+	"github.com/sutrakam/graphlume/internal/janitor"
+	"github.com/sutrakam/graphlume/internal/safefile"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // Execution is the outcome of running one indexer over one project.
@@ -30,6 +37,9 @@ type Execution struct {
 	Argv     []string
 	ExitCode int
 	Duration time.Duration
+	// PeakRSS is the indexer's peak resident memory in bytes, when the OS
+	// reports it (0 otherwise): what decides how many can run at once.
+	PeakRSS  int64
 	TimedOut bool
 
 	// Diagnostic is a bounded excerpt of the tool's output, kept only for a
@@ -48,26 +58,94 @@ type Executor struct {
 	// empty when unknown. scip-go runs with it unless a project needs newer.
 	InstalledGo string
 
+	// Log receives the notice that names a Go release before scip-go makes
+	// the go command download it. Nil discards it.
+	Log *slog.Logger
+
 	// MountLocalArtifacts gives a containerised build the invoking user's
 	// artifact cache. Off unless user config asked for it; see
 	// config.UserConfig for what it costs.
 	MountLocalArtifacts bool
+
+	// ContainerWorkcopy is config accuracy.indexers.container_workcopy.
+	ContainerWorkcopy bool
+	// JavaOffline is config accuracy.indexers.java_offline.
+	JavaOffline bool
+	// JavaNetwork is config accuracy.indexers.java_network: the user's
+	// opt-in to a network for the containerised Java build. Off, the
+	// container runs with --network=none.
+	JavaNetwork bool
+	// NoDownloads is set when GRAPHLUME_OFFLINE or a restriction forbids
+	// network downloads. scip-go then runs the Go command with GOPROXY=off,
+	// so loading packages reads the module cache and never fetches a module.
+	NoDownloads bool
+	// ManagedNodeBin is the bin directory of a managed Node, put first on
+	// PATH for the native TypeScript and Python indexers.
+	ManagedNodeBin string
 
 	// Timeout bounds one indexer. This is config.Config.IndexerTimeout: a
 	// Gradle build on a cold cache genuinely takes minutes, and the user is the
 	// only one who knows how many they are willing to wait.
 	Timeout time.Duration
 
-	// RunnerKind is "native" or "docker".
+	// RunnerKind is "native" or "docker"; Containers overrides it to docker
+	// for the languages it names.
 	RunnerKind string
+	Containers map[Language]bool
+	// Toolchain is what the plan probed; a native Java run is given the JDK,
+	// Maven and Gradle it found off PATH.
+	Toolchain Toolchain
 
 	// AllowRepoBuild is the user's opt-in to running the repository's own
 	// build. For Rust it decides whether build scripts and procedural macros
 	// are switched off.
 	AllowRepoBuild bool
 
+	// BuildAllowedFor is the per-language consent recorded in the user
+	// config (accuracy.indexers.repo_builds). Consent to Java's build is not
+	// consent to C++'s. Nil means none recorded.
+	BuildAllowedFor func(Language) bool
+
+	// Restrictions are the tighten-only limits the plan carried (OS policy,
+	// environment, user config, repository config). A layer that forbids
+	// repository builds beats AllowRepoBuild and BuildAllowedFor, and it
+	// refuses a containerised Java build too: Maven or Gradle in a container
+	// still runs the repository's build scripts and plugins.
+	Restrictions security.Restrictions
+
 	// NodeHeapMB configures maximum old space size in MB for Node-based indexers (scip-python, scip-typescript).
 	NodeHeapMB int
+
+	// PassEnv is config indexers.pass_env: variables the user wants passed to
+	// every indexer beyond childenv's allow-list. Credentials are stripped
+	// whatever it says.
+	PassEnv []string
+
+	// ContainerMemory and ContainerCPUs are config
+	// accuracy.indexers.container_memory and container_cpus: the --memory and
+	// --cpus every indexer container runs with. Empty means
+	// DefaultContainerMemory and DefaultContainerCPUs.
+	ContainerMemory string
+	ContainerCPUs   string
+}
+
+// DefaultContainerMemory and DefaultContainerCPUs bound an indexer container
+// when the user config sets no limit of its own.
+const (
+	DefaultContainerMemory = "4g"
+	DefaultContainerCPUs   = "2"
+)
+
+// containerLimits is the --memory and --cpus pair for an indexer container.
+func (e *Executor) containerLimits() []string {
+	mem, cpus := strings.TrimSpace(e.ContainerMemory), strings.TrimSpace(e.ContainerCPUs)
+	if mem == "" {
+		mem = DefaultContainerMemory
+	}
+	if cpus == "" {
+		cpus = DefaultContainerCPUs
+	}
+	return []string{"--memory=" + mem, "--cpus=" + cpus}
 }
 
 // OutputDir creates the one directory this package writes to.
@@ -78,7 +156,7 @@ type Executor struct {
 // its own target/ — that is Maven's doing and refusing it would mean refusing
 // exact Java altogether.)
 func OutputDir() (string, error) {
-	dir, err := os.MkdirTemp("", "graphlume-scip-")
+	dir, _, err := janitor.MkdirTemp("", "graphlume-scip-")
 	if err != nil {
 		return "", errs.Wrap(errs.KindInternal, "indexer.OutputDir", err)
 	}
@@ -99,25 +177,68 @@ func (e *Executor) Run(ctx context.Context, inst Installed, p Project, repoRoot,
 	if err != nil {
 		return Execution{}, errs.Wrap(errs.KindInvalid, "indexer.Run", err)
 	}
+	// The plan already gates these, but Run is what executes, so it checks
+	// again and fails closed: no route to Run can start a build nobody agreed
+	// to, nor one a restriction forbids (in a container or not).
+	if err := repoBuildForbidden(e.Restrictions, p.Language); err != nil {
+		return Execution{}, errs.Wrap(errs.KindInvalid, "indexer.Run", err)
+	}
+	if needsBuildConsent(p.Language, e.kindFor(p.Language)) && !e.buildAllowed(p.Language) {
+		return Execution{}, errs.Wrap(errs.KindInvalid, "indexer.Run",
+			fmt.Errorf("%w: %s", ErrRepoBuildNotAllowed, p.Language))
+	}
 	projectDir := repoRoot
 	if rel != "" {
 		projectDir = filepath.Join(repoRoot, filepath.FromSlash(rel))
 	}
 	indexPath := filepath.Join(outDir, slugFor(p)+".scip")
 
+	// Maven runs `clean`, which must never touch the user's target/: build
+	// in a disposable copy. Paths in the index are relative to the project,
+	// so the copy indexes the same names (javacopy.go).
+	if inst.Indexer == SCIPJava && javaBuildTool(p) == "maven" {
+		copyRoot := filepath.Join(outDir, slugFor(p)+"-src")
+		if err := copyJavaTree(repoRoot, copyRoot); err != nil {
+			_ = os.RemoveAll(copyRoot)
+			return Execution{}, errs.Wrap(errs.KindInternal, "indexer.Run", fmt.Errorf("%w: %w", errNoJavaCopy, err))
+		}
+		defer func() { _ = os.RemoveAll(copyRoot) }()
+		repoRoot = copyRoot
+		projectDir = repoRoot
+		if rel != "" {
+			projectDir = filepath.Join(repoRoot, filepath.FromSlash(rel))
+		}
+	}
+
 	cmd, err := e.command(inst, p, rel, projectDir, repoRoot, outDir, indexPath)
 	if err != nil {
 		return Execution{}, err
 	}
 	cmd.Timeout = e.timeout()
+	if cmd.cleanup != nil {
+		defer cmd.cleanup()
+	}
 
-	res, runErr := e.Runner.Run(ctx, cmd)
-	recordErr(e.Audit, ActionIndex, AuditRecord{
-		Indexer: inst.Indexer, Language: p.Language, Result: res,
-	}, runErr)
+	var res Result
+	var runErr error
+	fetched := true
+	if cmd.fetch != nil {
+		// What the indexer needs from the network (the pinned Node package,
+		// the JDKs scip-java's container runs the build on) is fetched by a
+		// container that does not see the repository. Without it there is
+		// nothing to run on the repository, so a failed fetch is the result
+		// of this run.
+		res, fetched, runErr = e.fetchTool(ctx, inst, p, cmd.fetch)
+	}
+	if fetched {
+		res, runErr = e.Runner.Run(ctx, cmd)
+		recordErr(e.Audit, ActionIndex, AuditRecord{
+			Indexer: inst.Indexer, Language: p.Language, Result: res,
+		}, runErr)
+	}
 	work := filepath.Join(outDir, slugFor(p))
 	for attempt := 0; attempt < 3; attempt++ {
-		retry, ok := fallbackCommand(inst, e.RunnerKind, cmd, res, runErr, work, repoRoot)
+		retry, ok := fallbackCommand(inst, e.kindFor(p.Language), cmd, res, runErr, work, repoRoot)
 		if !ok {
 			break
 		}
@@ -128,12 +249,17 @@ func (e *Executor) Run(ctx context.Context, inst Installed, p Project, repoRoot,
 		}, runErr)
 	}
 
+	if inst.Indexer == SCIPJava && e.kindFor(p.Language) == RunnerDocker && e.ContainerWorkcopy && runErr == nil && res.ExitCode == 0 && !JVMHomeWarmed() {
+		_ = MarkJVMHomeWarmed()
+	}
+
 	ex := Execution{
 		Project:  p,
 		Indexer:  inst.Indexer,
 		Argv:     res.Argv,
 		ExitCode: res.ExitCode,
 		Duration: res.Duration,
+		PeakRSS:  res.PeakRSS,
 		TimedOut: res.TimedOut,
 	}
 	if runErr != nil {
@@ -228,6 +354,20 @@ func (e *Executor) timeout() time.Duration {
 	return DefaultTimeout
 }
 
+// scipGoEnv is the environment scip-go runs with. Under a download
+// restriction GOPROXY=off keeps go/packages from fetching the modules a
+// go.mod requires: a module not in the cache is reported missing and its
+// package indexed with less, as the built-in type check does. Without it,
+// enrichment under GRAPHLUME_OFFLINE=1 downloaded the fixture's
+// golang.org/x/net through the module proxy.
+func (e *Executor) scipGoEnv(projectDir string) []string {
+	env := goEnvFrom(childenv.For("go", e.PassEnv), "GOTOOLCHAIN="+e.goToolchain(projectDir))
+	if e.NoDownloads {
+		env = envWith(env, "GOPROXY=off")
+	}
+	return env
+}
+
 // command builds the argv for one indexer.
 //
 // Read this function as a list of what is NOT here. No --config flag pointing
@@ -252,36 +392,47 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 			// nothing at all until now: see gotoolchain.go for the failure and
 			// for why raising the pin to the project's `go` directive — and to
 			// nothing else — keeps the guarantee.
-			Env: goEnv("GOTOOLCHAIN=" + e.goToolchain(projectDir)),
+			Env: e.scipGoEnv(projectDir),
 		}, nil
 
 	case SCIPTypeScript:
-		if e.RunnerKind == RunnerDocker {
+		if e.kindFor(p.Language) == RunnerDocker {
 			return e.dockerNodeCommand(inst, p, rel, repoRoot, outDir, indexPath)
 		}
-		// Convert any Svelte components into shadow TypeScript files so their script blocks are indexable.
-		_, _ = PrepareSvelteShadow(repoRoot, projectDir, outDir)
-
 		args := []string{"index", "--output", indexPath}
-		if !p.hasMarker("tsconfig.json") {
-			if dir, ok := workspaceStandIn(projectDir, repoRoot, filepath.Join(outDir, slugFor(p)+workspaceDirSuffix)); ok {
+		if dir, ok := vueShadowStandIn(projectDir, filepath.Join(outDir, slugFor(p)+vueShadowDirSuffix)); ok {
+			args = []string{"index", "--cwd", projectDir, "--output", indexPath, dir}
+		} else if !p.hasMarker("tsconfig.json") {
+			standIn := filepath.Join(outDir, slugFor(p)+workspaceDirSuffix)
+			if dir, ok := workspaceStandIn(projectDir, repoRoot, standIn); ok {
 				// A workspace root that was never installed: one program
 				// over every member, with each member's name mapped to its
 				// source, so an import of a sibling package is followed.
 				args = []string{"index", "--cwd", projectDir, "--output", indexPath, dir}
+			} else if dir, ok := svelteStandIn(projectDir, repoRoot, standIn); ok {
+				// A Svelte project: SvelteKit's $lib mapped (svelteStandIn).
+				args = []string{"index", "--cwd", projectDir, "--output", indexPath, dir}
+			} else if dir := filepath.Join(outDir, slugFor(p)+inferredDirSuffix); writeInferredTsconfig(dir, projectDir, projectDir) == nil {
+				// What --infer-tsconfig decides, written beside the index
+				// instead of into the user's project.
+				args = []string{"index", "--cwd", projectDir, "--output", indexPath, dir}
 			} else {
-				// Decided by a file NAME, never by its contents.
+				// The output directory could not be written: the flag, as
+				// before, whose tsconfig.json the staging ledger covers.
 				args = append(args, "--infer-tsconfig")
 			}
 		}
-		env := os.Environ()
+		env := download.ChildEnv(childenv.For("node", e.PassEnv))
+		if e.ManagedNodeBin != "" {
+			env = prependEnv(env, "PATH", e.ManagedNodeBin, filepath.ListSeparator)
+		}
 		if e.NodeHeapMB > 0 {
-			env = append(env, fmt.Sprintf("NODE_OPTIONS=--max-old-space-size=%d", e.NodeHeapMB))
+			env = setEnv(env, "NODE_OPTIONS", fmt.Sprintf("--max-old-space-size=%d", e.NodeHeapMB))
 		}
 		return Command{Path: inst.Path, Args: args, Dir: projectDir, Env: env}, nil
 
 	case SCIPPython:
-		if e.RunnerKind == RunnerDocker {
+		if e.kindFor(p.Language) == RunnerDocker {
 			return e.dockerNodeCommand(inst, p, rel, repoRoot, outDir, indexPath)
 		}
 		args := []string{
@@ -294,9 +445,22 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 			"--project-name", "graphlume-repository",
 			"--project-version", "0.0.0",
 		}
-		env := os.Environ()
+		env := download.ChildEnv(childenv.For("python", e.PassEnv))
+		if e.ManagedNodeBin != "" {
+			env = prependEnv(env, "PATH", e.ManagedNodeBin, filepath.ListSeparator)
+		}
+		// A virtualenv or a shared/common/lib directory found in the checkout
+		// is repository content: putting its bin on PATH makes scip-python
+		// run the repository's python and pip, and putting a directory on
+		// PYTHONPATH makes the interpreter import a sitecustomize.py or .pth
+		// file from it. That is running the repository's code, so it waits
+		// for the same consent a repository build does. Without it the host's
+		// own interpreter is used and package discovery is switched off with
+		// --environment, because discovery runs pip with the project as its
+		// working directory, where a planted pip package shadows the real one.
+		repoEnv := e.buildAllowed(LangPython)
 		hasVenvPip := false
-		if venv := findPythonVenv(projectDir, repoRoot); venv != "" {
+		if venv := findPythonVenv(projectDir, repoRoot); repoEnv && venv != "" {
 			env = setEnv(env, "VIRTUAL_ENV", venv)
 			binDir := filepath.Join(venv, "bin")
 			if fi, err := os.Stat(binDir); err != nil || !fi.IsDir() {
@@ -307,10 +471,10 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 				hasVenvPip = true
 			}
 		}
-		if pyPath := findPythonPath(projectDir, repoRoot); pyPath != "" {
+		if pyPath := findPythonPath(projectDir, repoRoot); repoEnv && pyPath != "" {
 			env = prependEnv(env, "PYTHONPATH", pyPath, filepath.ListSeparator)
 		}
-		if !hasVenvPip && !hasPip(e.Runner) {
+		if !repoEnv || (!hasVenvPip && !hasPip(e.Runner)) {
 			envFile := filepath.Join(outDir, slugFor(p)+".environment.json")
 			if err := writeEmptyEnvironment(envFile); err != nil {
 				return Command{}, err
@@ -318,7 +482,7 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 			args = append(args, "--environment", envFile)
 		}
 		if e.NodeHeapMB > 0 {
-			env = append(env, fmt.Sprintf("NODE_OPTIONS=--max-old-space-size=%d", e.NodeHeapMB))
+			env = setEnv(env, "NODE_OPTIONS", fmt.Sprintf("--max-old-space-size=%d", e.NodeHeapMB))
 		}
 		return Command{
 			Path: inst.Path,
@@ -336,7 +500,7 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 			Path: inst.Path,
 			Args: []string{"--compdb-path=compile_commands.json", "--index-output-path=" + indexPath},
 			Dir:  projectDir,
-			Env:  os.Environ(),
+			Env:  childenv.For("clang", e.PassEnv),
 		}, nil
 
 	case SCIPRustAnalyzer:
@@ -347,8 +511,8 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 		args := []string{"scip", ".", "--output", indexPath}
 		// Never let rustup fetch a toolchain a rust-toolchain file names: that
 		// is a download the repository chose.
-		env := setEnv(os.Environ(), "RUSTUP_AUTO_INSTALL", "0")
-		if !e.AllowRepoBuild {
+		env := setEnv(childenv.For("rust", e.PassEnv), "RUSTUP_AUTO_INSTALL", "0")
+		if !e.buildAllowed(LangRust) {
 			// Safe by default: build scripts (build.rs) and procedural macros
 			// are repository code that rust-analyzer would otherwise run while
 			// loading the workspace, and cargo would fetch crates over the
@@ -369,7 +533,7 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 			Path: inst.Path,
 			Args: []string{"index", "--output", indexPath},
 			Dir:  projectDir,
-			Env:  os.Environ(),
+			Env:  childenv.For("dotnet", e.PassEnv),
 		}, nil
 
 	case SCIPRuby:
@@ -378,22 +542,39 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 			Path: inst.Path,
 			Args: []string{"--gem-metadata", slugFor(p) + "@0.0.1", "."},
 			Dir:  projectDir,
-			Env:  os.Environ(),
+			Env:  childenv.For("ruby", e.PassEnv),
 		}, nil
 
 	case SCIPJava:
-		if e.RunnerKind == RunnerDocker {
+		if e.kindFor(p.Language) == RunnerDocker {
 			return e.dockerJavaCommand(inst, p, rel, repoRoot, outDir, indexPath)
 		}
 		// Native scip-java drives Maven or Gradle over the repository's own
 		// build files. See Options.AllowRepoBuild for why reaching this point
 		// requires an explicit decision, and java.go for why the argv is not
 		// simply "index --output".
+		env := jvmEnv(childenv.For("java", e.PassEnv), e.Toolchain)
+		if searchesOffPath(e.Runner) {
+			if javaBuildTool(p) == "gradle" {
+				// See gradlejdk.go: an older Gradle does not run on a newer JDK.
+				if home, gradle, maxJDK := gradleJDKHome(projectDir, currentJDKHome(env), installedJDKHomes()); home != "" {
+					env = setEnv(env, "JAVA_HOME", home)
+					env = prependEnv(env, "PATH", filepath.Join(home, "bin"), filepath.ListSeparator)
+					if e.Log != nil {
+						e.Log.Info("running the Gradle build on an older JDK", "gradle", gradle, "newest_jdk_it_runs_on", maxJDK, "java_home", home)
+					}
+				}
+			}
+			if dir := oldBashShim(env); dir != "" {
+				// See bashshim.go: scip-java's javac stand-in fails on bash 3.2.
+				env = prependEnv(env, "PATH", dir, filepath.ListSeparator)
+			}
+		}
 		return Command{
 			Path: inst.Path,
-			Args: javaArgs(p, indexPath),
+			Args: javaArgs(p, indexPath, filepath.Join(outDir, slugFor(p)+"-targetroot")),
 			Dir:  projectDir,
-			Env:  os.Environ(),
+			Env:  env,
 		}, nil
 	}
 	return Command{}, errs.New(errs.KindInternal, "indexer.Run",
@@ -407,13 +588,28 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 // the developer's home directory. That property is only real if the flags below
 // hold, which is why each is spelled out rather than inherited from a helper:
 //
-//   - The repository is mounted read-write, because Maven and Gradle write
-//     target/ and .gradle/ and fail without it. This is the one concession, and
-//     it is bounded to the repository the user asked to index.
+//   - The checkout is never a writable mount. Maven and Gradle write target/,
+//     build/ and .gradle/ beside the sources and fail on a read-only tree, so
+//     the build is given a disposable copy (Maven's is made by Run, Gradle's
+//     here), or under podman an overlay whose writes are discarded.
 //   - The output directory is a separate mount, so the index cannot be written
 //     into the tree.
 //   - --rm leaves nothing behind, and the image is always referenced by digest.
 //   - No --privileged, no docker socket, no --network host.
+//   - --network=none unless the user config asks for a network
+//     (java_network): a build nobody has read does not get to reach out.
+//   - The JDKs the image's scip-java script runs the build on are not in the
+//     image: it asks coursier for them. They are fetched once by a container
+//     that has the network and nothing of the repository (Command.fetch,
+//     javaToolsFetch) into a cache directory of GraphLume's own, which this
+//     container gets read-only, with coursier told to use only its cache. So
+//     a build with no dependencies to download works with no network on a
+//     cold machine. What the repository's build itself downloads (its
+//     dependencies and plugins, the distribution a Gradle or Maven wrapper
+//     names, a JVM its lsif-java.json names) is chosen by repository
+//     content, cannot be fetched without reading it, and stays behind
+//     java_network, under which the container fetches its JDK itself as
+//     it always did.
 //   - The container runs as the invoking uid so the .scip file is readable
 //     afterwards and is not left root-owned in the user's temp directory.
 func (e *Executor) dockerJavaCommand(inst Installed, p Project, rel, repoRoot, outDir, indexPath string) (Command, error) {
@@ -435,12 +631,64 @@ func (e *Executor) dockerJavaCommand(inst Installed, p Project, rel, repoRoot, o
 		workdir = workMount + "/" + rel
 	}
 
+	repoMount := repoRoot + ":" + workMount
+	var cleanup func()
+	// A Maven run already built on a copy under outDir (Run); a copy of
+	// that copy would only cost time. Anything else is the checkout, which
+	// the build must not be able to write.
+	if !pathWithin(outDir, repoRoot) {
+		if isPodman(e.Runner, docker) {
+			repoMount = repoRoot + ":" + workMount + ":O"
+		} else {
+			copyDir, done, err := makeWorkCopy(repoRoot)
+			if err != nil {
+				return Command{}, errs.Wrap(errs.KindUnsupported, "indexer.Run", fmt.Errorf("copy the repository for the container build: %w", err))
+			}
+			repoMount, cleanup = copyDir+":"+workMount, done
+		}
+	}
+	if e.ContainerWorkcopy {
+		// SemanticDB lands in the output directory (javaArgs); it is not
+		// needed once the index is written.
+		hostTR := filepath.Join(outDir, slugFor(p)+"-targetroot")
+		prev := cleanup
+		cleanup = func() {
+			_ = os.RemoveAll(hostTR)
+			if prev != nil {
+				prev()
+			}
+		}
+	}
+	// No network unless the user config asks for one. With java_offline as
+	// well, the network is used only until one build has filled the
+	// persistent cache (container_workcopy).
+	offline := !e.JavaNetwork || (e.ContainerWorkcopy && e.JavaOffline && JVMHomeWarmed())
 	args := []string{
 		"run", "--rm",
-		"-v", repoRoot + ":" + workMount,
+		"-v", repoMount,
 		"-v", outDir + ":" + outMount,
 		"-w", workdir,
 	}
+	// The repository's build runs in this container. The memory and CPU
+	// limits apply always; the read-only root, dropped capabilities and
+	// persistent cache come with container_workcopy.
+	args = append(args, e.containerLimits()...)
+	if e.ContainerWorkcopy {
+		args = append(args, "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=4096",
+			"--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,size=2g")
+	}
+	if strings.HasSuffix(repoMount, ":O") {
+		args = append(args, "--userns=keep-id")
+	}
+	if offline {
+		args = append(args, "--network=none")
+		if javaBuildTool(p) == "maven" {
+			args = append(args, "-e", "MAVEN_ARGS=-o")
+		}
+	}
+	// containerHome is the home the container's user is given, "" when it
+	// keeps the image's own.
+	containerHome := ""
 	if uid := currentUser(); uid != "" {
 		args = append(args, "-u", uid)
 		// A numeric uid has no passwd entry inside the image, so HOME resolves
@@ -454,7 +702,23 @@ func (e *Executor) dockerJavaCommand(inst Installed, p Project, rel, repoRoot, o
 		// work. Caches land beside the index and are discarded with it, which
 		// costs a cold dependency download per run and is the right trade for
 		// a container whose whole point is leaving no trace on the host.
-		args = append(args, "-e", "HOME="+outMount)
+		home := outMount
+		if e.ContainerWorkcopy {
+			// A persistent, uid-owned home: Maven, Gradle and coursier
+			// caches survive between runs instead of being discarded with
+			// the output directory (a named volume would be root-owned).
+			jh := JVMHomeDir()
+			if jh == "" || os.MkdirAll(jh, 0o750) != nil {
+				if cleanup != nil {
+					cleanup()
+				}
+				return Command{}, errs.Wrap(errs.KindInternal, "indexer.Run", errNoJVMHome)
+			}
+			args = append(args, "-v", jh+":/jvm-home")
+			home = "/jvm-home"
+		}
+		args = append(args, "-e", "HOME="+home)
+		containerHome = home
 
 		// HOME is not what a JVM reads. Its `user.home` property comes from
 		// the passwd entry for the running uid, and a numeric uid the image
@@ -471,7 +735,7 @@ func (e *Executor) dockerJavaCommand(inst Installed, p Project, rel, repoRoot, o
 		// launcher reads it, and it does not displace the JAVA_TOOL_OPTIONS
 		// the image sets for container memory limits — which this runner
 		// would otherwise have to know and repeat to keep.
-		args = append(args, "-e", "JDK_JAVA_OPTIONS=-Duser.home="+outMount)
+		args = append(args, "-e", "JDK_JAVA_OPTIONS=-Duser.home="+home)
 
 		// The local artifact cache, when the user has asked for it.
 		//
@@ -481,18 +745,178 @@ func (e *Executor) dockerJavaCommand(inst Installed, p Project, rel, repoRoot, o
 		// Mounted at the HOME the container was just given, which is where
 		// Maven looks.
 		if e.MountLocalArtifacts {
-			if home, err := os.UserHomeDir(); err == nil {
-				if m2 := filepath.Join(home, ".m2"); dirExists(m2) {
-					args = append(args, "-v", m2+":"+outMount+"/.m2")
+			if userHome, err := os.UserHomeDir(); err == nil {
+				if m2 := filepath.Join(userHome, ".m2"); dirExists(m2) {
+					args = append(args, "-v", m2+":"+home+"/.m2")
 				}
 			}
 		}
 	}
+	// The JDKs, from GraphLume's own cache, for a build that has no network.
+	// Three builds keep coursier as the image has it: one the user gave a
+	// network (java_network: it may fetch what it needs, as before, and a
+	// container that has both a network and the repository must not be able
+	// to write the cache every later build trusts); one whose repository
+	// names a JVM of its own (lsif-java.json: which JDK is then repository
+	// content); and one whose persistent home an earlier online run already
+	// put a JDK in, which goes on using it.
+	var fetch *toolFetch
+	projectDir := repoRoot
+	if rel != "" {
+		projectDir = filepath.Join(repoRoot, filepath.FromSlash(rel))
+	}
+	_, namesJVM := os.Stat(filepath.Join(projectDir, "lsif-java.json"))
+	homeHasJDK := containerHome == "/jvm-home" && coursierHoldsJDK(filepath.Join(JVMHomeDir(), filepath.FromSlash(coursierCacheRel)))
+	if offline && namesJVM != nil && !homeHasJDK {
+		tools := JVMToolsDir()
+		if tools == "" || safefile.MkdirPrivate(tools) != nil {
+			// No user cache directory: beside the output, for this run only.
+			tools = filepath.Join(outDir, "jvm-tools")
+		}
+		hostCache := filepath.Join(tools, filepath.FromSlash(coursierCacheRel))
+		// Made here, by this user: docker would make a missing mount source
+		// or target as root.
+		hostHome := outDir
+		if containerHome == "/jvm-home" {
+			hostHome = JVMHomeDir()
+		}
+		dirs := []string{hostCache}
+		if containerHome != "" {
+			// The mount's target is inside another mount of the host.
+			dirs = append(dirs, filepath.Join(hostHome, filepath.FromSlash(coursierCacheRel)))
+		}
+		for _, dir := range dirs {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				if cleanup != nil {
+					cleanup()
+				}
+				return Command{}, errs.Wrap(errs.KindInternal, "indexer.Run", fmt.Errorf("creating the JDK cache directory: %w", err))
+			}
+		}
+		target := cmpOrString(containerHome, "/root") + "/" + coursierCacheRel
+		args = append(args, "-v", hostCache+":"+target+":ro")
+		args = append(args, coursierEnv(target)...)
+		// Only what is in the cache: no index refresh over a network that
+		// is not there, and nothing written to a read-only mount.
+		args = append(args, "-e", "COURSIER_MODE=offline")
+		fetch = e.javaToolsFetch(docker, inst.Image, tools)
+	}
+
 	args = append(args, inst.Image)
 	args = append(args, inst.DockerEntryOr("scip-java")...)
-	args = append(args, javaArgs(p, outMount+"/"+filepath.Base(indexPath))...)
+	args = append(args, javaArgsWith(p, outMount+"/"+filepath.Base(indexPath), outMount+"/"+slugFor(p)+"-targetroot", offline)...)
 
-	return Command{Path: docker, Args: args, Env: os.Environ()}, nil
+	cmd := Command{Path: docker, Args: args, Env: os.Environ(), cleanup: cleanup}
+	if fetch != nil && !fetch.done() {
+		cmd.fetch = fetch
+	}
+	return cmd, nil
+}
+
+// dockerJavaJVMs are the JVM releases the scip-java image's script
+// (scip-java-docker-script.sh, v0.14.1) asks coursier for, in its order: it
+// runs the build on the first, and on the next when that fails. Read from the
+// script at the pinned tag, 2026-12-19; a new image pin is the time to read
+// it again.
+var dockerJavaJVMs = []string{"21", "17"}
+
+// coursierJVMIndex is the JVM index that script names. The fetch names the
+// same one, so what it caches is what the script looks up.
+const coursierJVMIndex = "https://github.com/coursier/jvm-index/blob/master/index.json"
+
+// coursierCacheRel is coursier's cache directory under a home directory.
+const coursierCacheRel = ".cache/coursier"
+
+// jvmToolsMount is where GraphLume's JDK cache directory is mounted in the
+// container that fills it.
+const jvmToolsMount = "/jvm-tools"
+
+// coursierEnv names coursier's three caches under dir, which is also where
+// it keeps them by default under the home the container is given: the
+// artifact cache (the JVM index), the archive cache (a JDK, unpacked) and the
+// JVM cache earlier releases used.
+func coursierEnv(dir string) []string {
+	return []string{
+		"-e", "COURSIER_CACHE=" + dir + "/v1",
+		"-e", "COURSIER_ARCHIVE_CACHE=" + dir + "/arc",
+		"-e", "COURSIER_JVM_CACHE=" + dir + "/jvm",
+	}
+}
+
+// JVMToolsDir is the directory the JDKs of the containerised Java build are
+// kept in, beside the toolchain directory, or "" when there is no user cache
+// directory. It is written only by the fetch container, which never sees a
+// repository, and read by every build container.
+func JVMToolsDir() string {
+	tc := ToolchainsDir()
+	if tc == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(tc), "jvm-tools")
+}
+
+// javaToolsFetch is the fetch of dockerJavaJVMs into tools: one container
+// for each release, running the image's own coursier as its script would.
+// Each has the network and GraphLume's JDK cache directory, and nothing of
+// the repository: no mount of it, and a working directory that Executor.Run
+// empties first, so no lsif-java.json and no build file is there to read.
+func (e *Executor) javaToolsFetch(docker, image, tools string) *toolFetch {
+	cache := jvmToolsMount + "/" + coursierCacheRel
+	f := &toolFetch{
+		what:  "the JDKs (" + strings.Join(dockerJavaJVMs, ", ") + ") the containerised Java build runs on",
+		ref:   "jdk " + strings.Join(dockerJavaJVMs, ","),
+		host:  urlHost(coursierJVMIndex, ""),
+		cache: tools,
+		dir:   filepath.Join(tools, "fetch"),
+		present: func() bool {
+			return coursierHoldsJDK(filepath.Join(tools, filepath.FromSlash(coursierCacheRel)))
+		},
+		missing: "coursier reported success but left no JDK in " + tools,
+		marker:  filepath.Join(tools, ".graphlume-jdk-"+nodeToolName(image+" "+strings.Join(dockerJavaJVMs, " "))),
+	}
+	for _, jvm := range dockerJavaJVMs {
+		args := []string{
+			"run", "--rm",
+			"-v", tools + ":" + jvmToolsMount,
+			"-w", jvmToolsMount + "/fetch",
+			"--cap-drop=ALL", "--security-opt=no-new-privileges",
+		}
+		args = append(args, e.containerLimits()...)
+		if uid := currentUser(); uid != "" {
+			args = append(args, "-u", uid)
+		}
+		args = append(args, "-e", "HOME="+jvmToolsMount, "-e", "JDK_JAVA_OPTIONS=-Duser.home="+jvmToolsMount)
+		args = append(args, coursierEnv(cache)...)
+		args = append(args, image, "coursier", "java", "--jvm", jvm, "--env", "--jvm-index", coursierJVMIndex)
+		f.cmds = append(f.cmds, Command{Path: docker, Args: args, Env: os.Environ()})
+	}
+	return f
+}
+
+// coursierHoldsJDK reports whether the coursier cache directory dir holds a
+// JDK coursier unpacked: an entry under one of the two caches it keeps them
+// in.
+func coursierHoldsJDK(dir string) bool {
+	for _, sub := range []string{"arc", "jvm"} {
+		if m, _ := filepath.Glob(filepath.Join(dir, sub, "*")); len(m) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// cmpOrString is a, or b when a is empty.
+func cmpOrString(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+// pathWithin reports whether p is dir or below it.
+func pathWithin(dir, p string) bool {
+	r, err := filepath.Rel(dir, p)
+	return err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator))
 }
 
 // DockerEntryOr returns the in-image argv prefix, defaulting to the binary name.
@@ -533,6 +957,22 @@ func dirExists(path string) bool {
 }
 
 // dockerNodeCommand builds the container invocation for Node-based indexers (scip-python, scip-typescript).
+//
+// The image is plain Node, so the pinned indexer package has to be fetched
+// once. npm takes its configuration from the working directory: a project
+// .npmrc there names the registry (and scoped registries, a proxy, a CA file,
+// script-shell, node-options), and `npx` runs a copy of the package found in
+// that directory's node_modules in place of the pinned one. A cloned
+// repository must decide neither, so there are two containers and no single
+// one has both the network and the repository:
+//
+//   - the fetch (Command.fetch, only until the package is installed): network
+//     on, GraphLume's own cache directory mounted, the repository not mounted,
+//     working directory and HOME a directory GraphLume has just made empty;
+//   - the index run (the Command returned): the repository read-only,
+//     --network=none always, the installed package's own entry point started
+//     directly (no npx, no npm), and the cache directory read-only, so what
+//     runs on one repository cannot change what runs on the next.
 func (e *Executor) dockerNodeCommand(inst Installed, p Project, rel, repoRoot, outDir, indexPath string) (Command, error) {
 	docker, err := e.Runner.LookPath(string(ToolDocker))
 	if err != nil {
@@ -543,6 +983,12 @@ func (e *Executor) dockerNodeCommand(inst Installed, p Project, rel, repoRoot, o
 		return Command{}, errs.New(errs.KindInvalid, "indexer.Run",
 			"docker runner requires a pinned image digest")
 	}
+	pin, ok := PinFor(languageOf(inst.Indexer))
+	if !ok || pin.NPMPackage == "" || pin.Version == "" || pin.Binary == "" {
+		return Command{}, errs.New(errs.KindInternal, "indexer.Run",
+			"no pinned npm package for indexer "+string(inst.Indexer))
+	}
+	spec := pin.NPMPackage + "@" + pin.Version
 
 	const workMount, outMount = "/work", "/out"
 	workdir := workMount
@@ -550,12 +996,51 @@ func (e *Executor) dockerNodeCommand(inst Installed, p Project, rel, repoRoot, o
 		workdir = workMount + "/" + rel
 	}
 
+	// GraphLume's own cache directory holds npm's download cache and, under
+	// tools/, one installed copy of each pinned package. Without a user cache
+	// directory it is made beside the output and lasts for this run only.
+	cache := NodeCacheDir()
+	if cache == "" || safefile.MkdirPrivate(cache) != nil {
+		cache = filepath.Join(outDir, "node-cache")
+		if err := os.MkdirAll(cache, 0o700); err != nil {
+			return Command{}, errs.Wrap(errs.KindInternal, "indexer.Run",
+				fmt.Errorf("creating the indexer package directory: %w", err))
+		}
+	}
+	tool := nodeToolName(spec)
+	toolMount := nodeCacheMount + "/tools/" + tool
+	installed := filepath.Join(cache, "tools", tool, "node_modules", filepath.FromSlash(pin.NPMPackage), "package.json")
+	fetch := &toolFetch{
+		what:  "the indexer package " + spec,
+		ref:   spec,
+		host:  urlHost(nodeRegistry, ""),
+		cache: cache,
+		dir:   filepath.Join(cache, "tools", tool),
+		present: func() bool {
+			_, err := os.Stat(installed)
+			return err == nil
+		},
+		installed: installed,
+		missing:   "npm install " + spec + " reported success but did not install the package",
+		marker:    filepath.Join(cache, nodeWarmedMarker([]string{"npx", "-y", spec})),
+	}
+
+	// The checkout is read-only: scip-typescript and scip-python only read
+	// it, and every file GraphLume writes for them (an inferred tsconfig, the
+	// index) goes to the output mount. scip-typescript's --infer-tsconfig,
+	// which writes into the project, is never used here (see below). No
+	// network, no capabilities, no privilege escalation, bounded memory and
+	// CPU.
 	args := []string{
 		"run", "--rm",
-		"-v", repoRoot + ":" + workMount,
+		"-v", repoRoot + ":" + workMount + ":ro",
 		"-v", outDir + ":" + outMount,
+		"-v", cache + ":" + nodeCacheMount + ":ro",
 		"-w", workdir,
+		"--network=none",
+		"--cap-drop=ALL", "--security-opt=no-new-privileges",
 	}
+	args = append(args, e.containerLimits()...)
 	if uid := currentUser(); uid != "" {
 		args = append(args, "-u", uid)
 		args = append(args, "-e", "HOME="+outMount)
@@ -563,17 +1048,30 @@ func (e *Executor) dockerNodeCommand(inst Installed, p Project, rel, repoRoot, o
 	if e.NodeHeapMB > 0 {
 		args = append(args, "-e", fmt.Sprintf("NODE_OPTIONS=--max-old-space-size=%d", e.NodeHeapMB))
 	}
+	// Nothing below starts npm. Should the indexer ever do so, it finds the
+	// cache and is told not to reach for a registry.
+	args = append(args, "-e", "npm_config_cache="+nodeCacheMount, "-e", "npm_config_offline=true")
 
-	args = append(args, inst.Image)
-	args = append(args, inst.DockerEntryOr("npx")...)
+	args = append(args, inst.Image, toolMount+"/node_modules/.bin/"+pin.Binary)
 
 	outIndex := outMount + "/" + filepath.Base(indexPath)
 	switch p.Language {
 	case LangTypeScript:
-		args = append(args, "index", "--output", outIndex)
 		if !p.hasMarker("tsconfig.json") {
-			args = append(args, "--infer-tsconfig")
+			name := slugFor(p) + inferredDirSuffix
+			hostProject := filepath.Join(repoRoot, filepath.FromSlash(rel))
+			// scip-typescript's own --infer-tsconfig writes tsconfig.json into
+			// the project, which the read-only mount refuses, so there is no
+			// in-place fallback here: without the inferred tsconfig on the
+			// output mount the run cannot succeed.
+			if err := writeInferredTsconfig(filepath.Join(outDir, name), workdir, hostProject); err != nil {
+				return Command{}, errs.Wrap(errs.KindInternal, "indexer.Run",
+					fmt.Errorf("writing the inferred tsconfig for the read-only container checkout: %w", err))
+			}
+			args = append(args, "index", "--cwd", workdir, "--output", outIndex, outMount+"/"+name)
+			break
 		}
+		args = append(args, "index", "--output", outIndex)
 	case LangPython:
 		args = append(args, "index", "--output", outIndex,
 			"--project-name", "graphlume-repository",
@@ -582,14 +1080,206 @@ func (e *Executor) dockerNodeCommand(inst Installed, p Project, rel, repoRoot, o
 		args = append(args, "--environment", "[]")
 	}
 
-	return Command{Path: docker, Args: args, Env: os.Environ()}, nil
+	// The docker CLI's own environment (DOCKER_HOST, DOCKER_CONFIG); neither
+	// container gets any of it beyond the -e values listed.
+	env := os.Environ()
+	cmd := Command{Path: docker, Args: args, Env: env}
+	if !fetch.done() {
+		c := e.nodeFetchCommand(docker, inst.Image, cache, toolMount, spec)
+		c.Env = env
+		fetch.cmds = []Command{c}
+		cmd.fetch = fetch
+	}
+	return cmd, nil
+}
+
+// nodeRegistry is the one registry the pinned Node indexer packages are
+// fetched from in a container. It is given on the command line, which npm
+// ranks above every configuration file.
+const nodeRegistry = "https://registry.npmjs.org/"
+
+// toolFetch is the one-time fetch of what an indexer container needs from the
+// network (a pinned Node indexer package, the JDKs scip-java builds on) into
+// a cache directory of GraphLume's own, by containers that do not see the
+// repository.
+type toolFetch struct {
+	// cmds are the containers that fetch, run in order.
+	cmds []Command
+	// what names the thing fetched in a message ("the indexer package
+	// name@version"); ref is its short name in the download ledger, host
+	// where it comes from, and cache the host directory it is kept in.
+	what, ref, host, cache string
+	// dir is a host directory emptied before the fetch: its working
+	// directory, where nothing an earlier run left can configure it.
+	dir string
+	// present reports what the fetch leaves behind: proof on the host that
+	// it produced it (installed, when that is one file). missing is what to
+	// say when it reports success and present is still false.
+	present   func() bool
+	installed string
+	missing   string
+	// marker records one successful fetch of this exact pin.
+	marker string
+}
+
+// done reports whether this exact pin was fetched before and is still there.
+func (f *toolFetch) done() bool {
+	if _, err := os.Stat(f.marker); err != nil {
+		return false
+	}
+	return f.present()
+}
+
+// nodeFetchCommand builds the container that installs spec under toolMount.
+// It has the network and GraphLume's cache directory, and nothing of the
+// repository: no mount, and a working directory and HOME that Executor.Run
+// empties first, so npm finds no project or user .npmrc and no node_modules.
+// Install scripts are not run.
+func (e *Executor) nodeFetchCommand(docker, image, cache, toolMount, spec string) Command {
+	args := []string{
+		"run", "--rm",
+		"-v", cache + ":" + nodeCacheMount,
+		"-w", toolMount,
+		"--cap-drop=ALL", "--security-opt=no-new-privileges",
+	}
+	args = append(args, e.containerLimits()...)
+	if uid := currentUser(); uid != "" {
+		args = append(args, "-u", uid)
+	}
+	args = append(args,
+		"-e", "HOME="+toolMount,
+		"-e", "npm_config_cache="+nodeCacheMount,
+		"-e", "npm_config_update_notifier=false",
+		image,
+		"npm", "install",
+		"--prefix", toolMount,
+		"--registry="+nodeRegistry,
+		"--ignore-scripts", "--no-audit", "--no-fund", "--loglevel", "error",
+		spec,
+	)
+	return Command{Path: docker, Args: args}
+}
+
+// toolFetchMu keeps two projects of one language from fetching the same
+// thing into the same directory at once.
+var toolFetchMu sync.Mutex
+
+// fetchTool runs f and reports whether what it fetches is now there. When it
+// is not, the result and error are the fetch's, and are what the index run
+// reports.
+func (e *Executor) fetchTool(ctx context.Context, inst Installed, p Project, f *toolFetch) (Result, bool, error) {
+	toolFetchMu.Lock()
+	defer toolFetchMu.Unlock()
+	if f.done() {
+		// Another project's run fetched it while this one waited.
+		return Result{}, true, nil
+	}
+	// The fetch is a download like any other: GRAPHLUME_OFFLINE and
+	// allow_network_downloads: false forbid it, and then no container with a
+	// network starts. Checked before anything of an earlier fetch is removed.
+	if err := e.fetchForbidden(f); err != nil {
+		return Result{}, false, err
+	}
+	_ = os.Remove(f.marker)
+	// An empty directory: no .npmrc and no node_modules from anything that
+	// ran before, and nothing left of a fetch that stopped half way.
+	if err := os.RemoveAll(f.dir); err != nil {
+		return Result{}, false, errs.Wrap(errs.KindInternal, "indexer.Run", fmt.Errorf("emptying the fetch directory: %w", err))
+	}
+	if err := os.MkdirAll(f.dir, 0o700); err != nil {
+		return Result{}, false, errs.Wrap(errs.KindInternal, "indexer.Run", fmt.Errorf("creating the fetch directory: %w", err))
+	}
+	if err := recordFetch("indexer.Run", ToolDocker, f.host, f.ref); err != nil {
+		return Result{}, false, err
+	}
+	var res Result
+	for _, cmd := range f.cmds {
+		cmd.Timeout = e.timeout()
+		var runErr error
+		res, runErr = e.Runner.Run(ctx, cmd)
+		recordErr(e.Audit, ActionProvision, AuditRecord{
+			Indexer: inst.Indexer, Language: p.Language, Tool: ToolDocker, Result: res,
+		}, runErr)
+		if runErr != nil || res.ExitCode != 0 {
+			return res, false, runErr
+		}
+	}
+	if !f.present() {
+		return res, false, errs.New(errs.KindUnsupported, "indexer.Run", f.missing)
+	}
+	// It is there: the next run needs no fetch.
+	_ = os.WriteFile(f.marker, nil, 0o600)
+	return res, true, nil
+}
+
+// fetchForbidden is the reason f may not be fetched now, nil when it may: the
+// environment's offline switch, or a restriction (allow_network_downloads:
+// false) from any layer. It says that the thing is not cached and how the
+// fetch is allowed.
+func (e *Executor) fetchForbidden(f *toolFetch) error {
+	if download.Offline() {
+		return errs.Wrap(errs.KindUnsupported, "indexer.Run",
+			fmt.Errorf("%w: %s is not in GraphLume's cache (%s) and will not be fetched; "+
+				"unset %s for one run to fetch it, after which runs need no network",
+				download.ErrOffline, f.what, f.cache, download.OfflineEnv))
+	}
+	if by := e.Restrictions.DownloadsForbiddenBy; by != "" {
+		return errs.Wrap(errs.KindUnsupported, "indexer.Run",
+			fmt.Errorf("%w: %s sets %s: false, so %s is not in GraphLume's cache (%s) and will not be fetched; "+
+				"allow downloads for one run to fetch it, after which runs need no network",
+				security.ErrRestricted, by, security.KeyAllowNetworkDownloads, f.what, f.cache))
+	}
+	if e.NoDownloads {
+		return errs.Wrap(errs.KindUnsupported, "indexer.Run",
+			fmt.Errorf("%w: %s is not in GraphLume's cache (%s) and will not be fetched",
+				download.ErrOffline, f.what, f.cache))
+	}
+	return nil
+}
+
+// nodeCacheMount is where GraphLume's cache directory is mounted in a Node
+// indexer container.
+const nodeCacheMount = "/npm-cache"
+
+// NodeCacheDir is the directory the Node indexer containers share, beside
+// the toolchain directory, or "" when there is no user cache directory. It
+// holds npm's download cache and the installed pinned packages (tools/).
+func NodeCacheDir() string {
+	tc := ToolchainsDir()
+	if tc == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(tc), "node-cache")
+}
+
+// nodeWarmedMarker names the file, in NodeCacheDir, that records one
+// successful fetch of the container entry: the directory then holds that
+// exact pinned package. A new pin has a new name, so it is fetched once.
+func nodeWarmedMarker(entry []string) string {
+	return ".graphlume-warmed-" + nodeToolName(strings.Join(entry, " "))
+}
+
+// nodeToolName turns a package spec into one path element.
+func nodeToolName(s string) string {
+	return strings.NewReplacer("/", "_", "@", "_", " ", "_", ":", "_", "\\", "_").Replace(s)
 }
 
 // findPythonVenv locates a virtual environment for projectDir, checking
 // projectDir/.venv, projectDir/venv, OS-specific variants, sibling services in monorepos, and repoRoot.
+//
+// A candidate must resolve, symbolic links followed, to a directory inside
+// the repository (projectDir when repoRoot is empty), and so must its bin or
+// Scripts directory. A committed .venv that links elsewhere on the machine is
+// not this repository's environment, and the sibling scan below would
+// otherwise look in the repository's parent when the project is the root.
 func findPythonVenv(projectDir, repoRoot string) string {
+	top := repoRoot
+	if top == "" {
+		top = projectDir
+	}
+	usable := func(c string) bool { return isVenv(c) && venvInside(top, c) }
 	for _, c := range venvCandidates(projectDir) {
-		if isVenv(c) {
+		if usable(c) {
 			return c
 		}
 	}
@@ -601,7 +1291,7 @@ func findPythonVenv(projectDir, repoRoot string) string {
 			for _, e := range entries {
 				if e.IsDir() {
 					for _, c := range venvCandidates(filepath.Join(parent, e.Name())) {
-						if isVenv(c) {
+						if usable(c) {
 							return c
 						}
 					}
@@ -613,7 +1303,7 @@ func findPythonVenv(projectDir, repoRoot string) string {
 	// Repository root fallback
 	if repoRoot != "" && repoRoot != projectDir {
 		for _, c := range venvCandidates(repoRoot) {
-			if isVenv(c) {
+			if usable(c) {
 				return c
 			}
 		}
@@ -663,6 +1353,29 @@ func venvCandidates(dir string) []string {
 		}
 	}
 	return out
+}
+
+// venvInside reports whether the virtualenv dir, and its bin or Scripts
+// directory where present, resolve with symbolic links followed to paths
+// inside top.
+func venvInside(top, dir string) bool {
+	realTop, err := filepath.EvalSymlinks(top)
+	if err != nil {
+		return false
+	}
+	for _, p := range []string{dir, filepath.Join(dir, "bin"), filepath.Join(dir, "Scripts")} {
+		real, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			if p == dir {
+				return false
+			}
+			continue // absent; isVenv already required one of the two
+		}
+		if !isWithin(realTop, real) {
+			return false
+		}
+	}
+	return true
 }
 
 func isVenv(dir string) bool {
@@ -820,10 +1533,14 @@ func fallbackCommand(inst Installed, kind string, cmd Command, res Result, runEr
 		// The workspace stand-in failed for a reason of its own. The inferred
 		// tsconfig is what ran before it existed, so it is the one retry.
 		retry := cmd
-		retry.Args = []string{"index", "--output", argAfter(cmd.Args, "--output"), "--infer-tsconfig"}
+		if dir := work + inferredDirSuffix; writeInferredTsconfig(dir, cmd.Dir, cmd.Dir) == nil {
+			retry.Args = []string{"index", "--cwd", cmd.Dir, "--output", argAfter(cmd.Args, "--output"), dir}
+		} else {
+			retry.Args = []string{"index", "--output", argAfter(cmd.Args, "--output"), "--infer-tsconfig"}
+		}
 		return retry, true
 	}
-	if inst.Indexer == SCIPTypeScript && !hasArg(cmd.Args, "--cwd") && tsconfigUnusable(res) {
+	if inst.Indexer == SCIPTypeScript && (!hasArg(cmd.Args, "--cwd") || isInferredStandIn(cmd.Args)) && tsconfigUnusable(res) {
 		dir := work + "-tsconfig"
 		if err := writeStandInTsconfig(dir, cmd.Dir, repoRoot); err != nil {
 			return Command{}, false
@@ -926,7 +1643,8 @@ func argAfter(args []string, name string) string {
 const workspaceDirSuffix = "-workspace"
 
 // isWorkspaceStandIn reports whether args are the command built by
-// workspaceStandIn: the tsconfig directory it passes ends in the suffix.
+// workspaceStandIn or svelteStandIn: the tsconfig directory they pass ends in
+// the suffix, and a failure on either is retried with the inferred tsconfig.
 func isWorkspaceStandIn(args []string) bool {
 	return len(args) > 0 && hasArg(args, "--cwd") && strings.HasSuffix(args[len(args)-1], workspaceDirSuffix)
 }
@@ -984,6 +1702,15 @@ func writeStandInTsconfig(dir, projectDir, repoRoot string) error {
 	paths := map[string][]string{}
 	for _, alias := range []string{"~", "@", "~~", "@@"} {
 		paths[alias+"/*"] = []string{filepath.Join(projectDir, "*")}
+	}
+	if hasSvelteConfig(projectDir) {
+		// SvelteKit's $lib is src/lib unless svelte.config.js moves it, and
+		// that file is program text GraphLume does not run: this is what
+		// `svelte-kit sync` writes into .svelte-kit/tsconfig.json by default.
+		// The project's own paths, merged below, still win.
+		lib := filepath.Join(projectDir, "src", "lib")
+		paths["$lib"] = []string{lib}
+		paths["$lib/*"] = []string{filepath.Join(lib, "*")}
 	}
 	var members []workspacePackage
 	if root, patterns, ok := findWorkspaceRoot(top, projectDir); ok {
@@ -1054,6 +1781,14 @@ func failureHint(ix Indexer, diag string) string {
 		return "scip-ruby could not resolve dependencies: run bundle install if gems are missing, then resolve again"
 	case ix == SCIPTypeScript && strings.Contains(diag, ".svelte-kit/tsconfig.json"):
 		return "the project's tsconfig extends .svelte-kit/tsconfig.json, which SvelteKit generates: run `npx svelte-kit sync` in the project, then resolve again"
+	case ix == SCIPJava && strings.Contains(diag, "unbound variable"):
+		// scip-java's javac stand-in is a bash script that expands an empty
+		// array under set -u, which bash before 4.4 rejects; macOS ships 3.2.
+		return "scip-java's javac stand-in needs bash 4.4 or later, and the bash on PATH is older (macOS ships 3.2): install a newer bash (brew install bash) so it comes first on PATH, then resolve again"
+	case ix == SCIPJava && strings.Contains(diag, "Unsupported class file major version"):
+		// The build tool (an old Gradle, usually through the project's
+		// wrapper) cannot read classes of the JDK it was started on.
+		return "the project's build tool is older than this JDK (\"Unsupported class file major version\"): set JAVA_HOME to a JDK the project's Gradle or Maven supports (for an older Gradle, JDK 17 or 21), then resolve again"
 	case ix == SCIPJava && (strings.Contains(diag, "release version") || strings.Contains(diag, "UnsupportedClassVersionError") || strings.Contains(diag, "source release")):
 		return "the project requires a newer JDK than this environment provides: configure a compatible JDK or use a supported version"
 	case ix == SCIPJava && (strings.Contains(diag, "gradlew: not found") || strings.Contains(diag, "GradleWrapperMain")):
@@ -1088,9 +1823,30 @@ func moveOrCopy(src, dst string) error {
 
 // goToolchain picks GOTOOLCHAIN for a scip-go run: relative to the installed Go
 // when the plan recorded it, and as before when it did not.
+//
+// A download is never silent: when the result is a release other than the
+// installed one, it is named first, with how to refuse it. GOTOOLCHAIN=local in
+// the user's environment refuses it, and scip-go then runs with the installed
+// Go (a module that needs newer stays graded rather than proven).
 func (e *Executor) goToolchain(projectDir string) string {
-	if v, ok := parseGoVersion(e.InstalledGo); ok {
-		return goRunToolchain(projectDir, v)
+	if strings.TrimSpace(os.Getenv("GOTOOLCHAIN")) == "local" {
+		return "local"
 	}
-	return goIndexToolchain(projectDir)
+	v := goIndexToolchain(projectDir)
+	installed, known := parseGoVersion(e.InstalledGo)
+	if known {
+		v = goRunToolchain(projectDir, installed)
+	}
+	if v != "local" && (!known || v != installed.toolchain()) && e.Log != nil {
+		have := e.InstalledGo
+		if have == "" {
+			have = "an unknown release"
+		}
+		e.Log.Warn(fmt.Sprintf("scip-go: %s asks for %s and your Go is %s, so the go command downloads %s "+
+			"(an official release, checksum-verified, about 70 MB) to index it. Set GOTOOLCHAIN=local to prevent this.",
+			projectDir, v, have, v))
+	}
+	return v
 }
+
+func (e *Executor) kindFor(lang Language) string { return runnerFor(e.RunnerKind, e.Containers, lang) }

@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path"
@@ -413,6 +414,11 @@ type unitContext struct {
 	// pick between nested contexts. Precomputed because it is compared once per
 	// endpoint per unit.
 	depth int
+	// dockerDir is the repository-relative directory of the Dockerfile the
+	// unit names, when that directory lies strictly inside context; "" when
+	// it names none, names one at the context's root, or names one outside
+	// it. It separates units that share one build context.
+	dockerDir string
 }
 
 // unitContexts loads the units that name a build context, normalised and
@@ -424,7 +430,7 @@ type unitContext struct {
 // exactly the bug this codebase has already paid for once.
 func (r *Registry) unitContexts(ctx context.Context, runID int64, st *UnitBindStats) ([]unitContext, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT f.path, u.name, u.build_context, u.start_line, COALESCE(u.symbol_id, 0)
+		SELECT f.path, u.name, u.build_context, COALESCE(u.dockerfile, ''), u.start_line, COALESCE(u.symbol_id, 0)
 		  FROM infra_units u
 		  JOIN files f ON f.id = u.file_id
 		 WHERE u.index_run_id = ?
@@ -437,11 +443,11 @@ func (r *Registry) unitContexts(ctx context.Context, runID int64, st *UnitBindSt
 	var out []unitContext
 	for rows.Next() {
 		var (
-			manifest, name, buildCtx string
-			line                     int
-			symbolID                 int64
+			manifest, name, buildCtx, dockerfile string
+			line                                 int
+			symbolID                             int64
 		)
-		if err := rows.Scan(&manifest, &name, &buildCtx, &line, &symbolID); err != nil {
+		if err := rows.Scan(&manifest, &name, &buildCtx, &dockerfile, &line, &symbolID); err != nil {
 			return nil, err
 		}
 		st.Units++
@@ -460,6 +466,7 @@ func (r *Registry) unitContexts(ctx context.Context, runID int64, st *UnitBindSt
 		out = append(out, unitContext{
 			symbolID: symbolID, manifest: manifest, name: name, line: line,
 			context: dir, depth: contextDepth(dir),
+			dockerDir: dockerfileDir(dir, dockerfile),
 		})
 	}
 	return out, rows.Err()
@@ -498,6 +505,31 @@ func repoRelativeContext(manifestPath, buildContext string) (string, bool) {
 	return strings.TrimPrefix(joined, "./"), true
 }
 
+// dockerfileDir returns the repository-relative directory of a unit's
+// Dockerfile when it lies strictly inside the build context, and "" otherwise.
+//
+// Compose resolves `dockerfile:` against the build context, not against the
+// manifest, which is why the join is against context. A Dockerfile at the
+// context's root, one that escapes it, an absolute path or a URL says nothing
+// about which part of the context the unit is, so each yields "".
+func dockerfileDir(context, dockerfile string) string {
+	df := strings.TrimSpace(strings.ReplaceAll(dockerfile, "\\", "/"))
+	if df == "" || strings.HasPrefix(df, "/") || strings.Contains(df, "://") {
+		return ""
+	}
+	d := path.Dir(path.Clean(path.Join(context, df)))
+	if context == "" {
+		if d == "." || d == ".." || strings.HasPrefix(d, "../") {
+			return ""
+		}
+		return d
+	}
+	if strings.HasPrefix(d, context+"/") {
+		return d
+	}
+	return ""
+}
+
 func contextDepth(dir string) int {
 	if dir == "" {
 		return 0
@@ -517,7 +549,7 @@ func (r *Registry) endpointLocations(ctx context.Context, runID int64) ([]endpoi
 		SELECT s.id, f.path
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
-		 WHERE s.index_run_id = ? AND s.kind = ?
+		 WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package')
 		 ORDER BY f.path, s.fqn, s.start_line, s.id`,
 		runID, string(model.KindEndpoint))
 	if err != nil {
@@ -549,32 +581,89 @@ func (r *Registry) endpointLocations(ctx context.Context, runID int64) ([]endpoi
 // an api and a worker built from one directory — and it refuses. A wrong edge
 // here says a change restarts a service it does not, which is the failure this
 // whole package is shaped to avoid; a refusal is a visible gap.
+//
+// Before refusing, same-depth candidates are narrowed by the directory of the
+// Dockerfile each names inside the shared context: seven services built from
+// `backend/python` with `dockerfile: <svc>/Dockerfile` each own their own
+// directory. A file outside every such directory (shared code each Dockerfile
+// copies) stays ambiguous, and the Dockerfile never outranks a more specific
+// context — it only separates units that share one.
 func matchUnitForPath(units []unitContext, filePath string) (idx int, ambiguous bool) {
-	best, bestDepth, ties := -1, -1, 0
-	for i, u := range units {
-		if !contextContains(u.context, filePath) {
-			continue
+	cands := narrowByDockerfile(units, deepestContaining(units, filePath), filePath)
+	if len(cands) == 0 {
+		return -1, false
+	}
+	first := units[cands[0]]
+	for _, i := range cands[1:] {
+		// Two rows for the same unit are not an ambiguity. A compose file
+		// listing api twice cannot happen, but the same service appearing
+		// in docker-compose.yml and docker-compose.prod.yml can, and those
+		// are separate nodes describing one deployment.
+		if units[i].manifest != first.manifest || units[i].name != first.name {
+			return -1, true
 		}
-		switch {
-		case u.depth > bestDepth:
-			best, bestDepth, ties = i, u.depth, 1
-		case u.depth == bestDepth:
-			// Two rows for the same unit are not an ambiguity. A compose file
-			// listing api twice cannot happen, but the same service appearing
-			// in docker-compose.yml and docker-compose.prod.yml can, and those
-			// are separate nodes describing one deployment.
-			if units[i].manifest != units[best].manifest || units[i].name != units[best].name {
-				ties++
-			}
+	}
+	return cands[0], false
+}
+
+// deepestContaining returns, in slice order, the indices of the units at the
+// greatest depth whose build context contains the file.
+func deepestContaining(units []unitContext, filePath string) []int {
+	best := -1
+	for _, u := range units {
+		if u.depth > best && contextContains(u.context, filePath) {
+			best = u.depth
 		}
 	}
 	if best < 0 {
-		return -1, false
+		return nil
 	}
-	if ties > 1 {
-		return -1, true
+	var out []int
+	for i, u := range units {
+		if u.depth == best && contextContains(u.context, filePath) {
+			out = append(out, i)
+		}
 	}
-	return best, false
+	return out
+}
+
+// narrowByDockerfile keeps, among candidates that share the deepest context,
+// those whose Dockerfile directory contains the file, preferring the deepest
+// such directory. When none does — shared code every Dockerfile copies — the
+// candidates are returned unchanged and the ambiguity stands.
+//
+// It narrows only when every candidate names a Dockerfile directory inside
+// the context. A unit with none (a Dockerfile at the context root, or one
+// that names none, escapes the context, is absolute or a URL) says nothing
+// about which part of the context it ships, most likely all of it, so it
+// cannot be ruled out and the ambiguity stands.
+func narrowByDockerfile(units []unitContext, cands []int, filePath string) []int {
+	if len(cands) < 2 {
+		return cands
+	}
+	for _, i := range cands {
+		if units[i].dockerDir == "" {
+			return cands
+		}
+	}
+	best := -1
+	for _, i := range cands {
+		u := units[i]
+		if contextContains(u.dockerDir, filePath) && contextDepth(u.dockerDir) > best {
+			best = contextDepth(u.dockerDir)
+		}
+	}
+	if best < 0 {
+		return cands
+	}
+	var out []int
+	for _, i := range cands {
+		u := units[i]
+		if contextContains(u.dockerDir, filePath) && contextDepth(u.dockerDir) == best {
+			out = append(out, i)
+		}
+	}
+	return out
 }
 
 // contextContains reports whether a repository-relative directory contains a
@@ -630,25 +719,16 @@ func (r *Registry) UnitsForPath(ctx context.Context, runID int64, filePath strin
 		return nil, err
 	}
 
-	// Collect every containing unit, then keep only those at the deepest
-	// context. Two passes over a slice, rather than one pass with a map keyed
-	// by depth — the map would be ranged to build the result, and that is the
-	// shape of the non-determinism this file is careful about.
-	best := -1
-	for _, u := range units {
-		if contextContains(u.context, filePath) && u.depth > best {
-			best = u.depth
-		}
-	}
-	if best < 0 {
+	// Deepest containing contexts first, then narrowed by Dockerfile
+	// directory — the same two steps the binding pass takes, in slice order,
+	// so the answer here and the edge written there cannot disagree.
+	idxs := narrowByDockerfile(units, deepestContaining(units, filePath), filePath)
+	if len(idxs) == 0 {
 		return nil, nil
 	}
-
-	var matches []unitContext
-	for _, u := range units {
-		if u.depth == best && contextContains(u.context, filePath) {
-			matches = append(matches, u)
-		}
+	matches := make([]unitContext, 0, len(idxs))
+	for _, i := range idxs {
+		matches = append(matches, units[i])
 	}
 	out := make([]UnitMatch, 0, len(matches))
 	for _, u := range matches {
@@ -1161,14 +1241,32 @@ func (r *Registry) ReplaceFileInfra(
 	if len(units) == 0 && len(keySets) == 0 && len(problems) == 0 {
 		return nil
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: replace file infra: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := replaceFileInfraTx(ctx, tx, runID, fileID, units, keySets, problems); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
+// replaceFileInfraTx is ReplaceFileInfra on a caller's transaction.
+func replaceFileInfraTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	runID, fileID int64,
+	units []InfraUnitRecord,
+	keySets []InfraKeySetRecord,
+	problems []InfraProblem,
+) error {
+	if len(units) == 0 && len(keySets) == 0 && len(problems) == 0 {
+		return nil
+	}
+	st := newTxStmts(tx)
 	for _, u := range units {
-		res, err := tx.ExecContext(ctx, `
+		res, err := st.exec(ctx, `
 			INSERT INTO infra_units
 				(index_run_id, file_id, symbol_id, name, unit_type, format, image,
 				 build_context, dockerfile, final, start_line)
@@ -1183,7 +1281,7 @@ func (r *Registry) ReplaceFileInfra(
 			return fmt.Errorf("registry: re-add infra unit %q: read id: %w", u.Name, err)
 		}
 		for _, p := range u.Ports {
-			if _, err := tx.ExecContext(ctx, `
+			if _, err := st.exec(ctx, `
 				INSERT INTO infra_ports
 					(index_run_id, unit_id, container_port, published_port, protocol, name, raw, start_line)
 				VALUES (?,?,?,?,?,?,?,?)`,
@@ -1192,7 +1290,7 @@ func (r *Registry) ReplaceFileInfra(
 			}
 		}
 		for _, l := range u.Limits {
-			if _, err := tx.ExecContext(ctx, `
+			if _, err := st.exec(ctx, `
 				INSERT INTO infra_limits (index_run_id, unit_id, resource, request_qty, limit_qty)
 				VALUES (?,?,?,?,?)`,
 				runID, unitID, l.Resource, l.Request, l.Limit); err != nil {
@@ -1200,7 +1298,7 @@ func (r *Registry) ReplaceFileInfra(
 			}
 		}
 		for _, e := range u.EnvFrom {
-			if _, err := tx.ExecContext(ctx, `
+			if _, err := st.exec(ctx, `
 				INSERT INTO infra_env_from (index_run_id, unit_id, kind, name, prefix, optional, start_line)
 				VALUES (?,?,?,?,?,?,?)`,
 				runID, unitID, e.Kind, e.Name, e.Prefix, boolToInt(e.Optional), e.Line); err != nil {
@@ -1208,7 +1306,7 @@ func (r *Registry) ReplaceFileInfra(
 			}
 		}
 		for _, k := range u.Keys {
-			if _, err := tx.ExecContext(ctx, `
+			if _, err := st.exec(ctx, `
 				INSERT INTO infra_keys
 					(index_run_id, file_id, unit_id, key_set, key_set_type, symbol_id,
 					 name, from_source, ref, secret, start_line)
@@ -1222,7 +1320,7 @@ func (r *Registry) ReplaceFileInfra(
 
 	for _, ks := range keySets {
 		for _, k := range ks.Keys {
-			if _, err := tx.ExecContext(ctx, `
+			if _, err := st.exec(ctx, `
 				INSERT INTO infra_keys
 					(index_run_id, file_id, unit_id, key_set, key_set_type, symbol_id,
 					 name, from_source, ref, secret, start_line)
@@ -1235,12 +1333,12 @@ func (r *Registry) ReplaceFileInfra(
 	}
 
 	for _, p := range problems {
-		if _, err := tx.ExecContext(ctx, `
+		if _, err := st.exec(ctx, `
 			INSERT INTO infra_problems (index_run_id, file_id, format, reason, start_line)
 			VALUES (?,?,?,?,?)`,
 			runID, fileID, p.Format, p.Reason, p.Line); err != nil {
 			return fmt.Errorf("registry: re-add infra problem %q: %w", p.Reason, err)
 		}
 	}
-	return tx.Commit()
+	return nil
 }

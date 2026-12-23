@@ -147,6 +147,12 @@ func swiftImport(_ string, imp Import) []Import {
 //
 // A name from a clean tree has none of these shapes.
 func swiftName(name string) string {
+	// A keyword used as a name is written in backticks (`default`); the
+	// name is what stands between them, and what a use of it is written as
+	// wherever the keyword is allowed bare (.default).
+	if len(name) > 2 && name[0] == '`' && name[len(name)-1] == '`' {
+		return name[1 : len(name)-1]
+	}
 	switch {
 	case strings.HasPrefix(name, "[") || strings.HasPrefix(name, "("):
 		return strings.Join(strings.Fields(name), " ")

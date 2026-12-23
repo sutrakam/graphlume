@@ -22,7 +22,7 @@ import (
 //
 // What it does not bind, by design: a function passed as an argument (`map
 // total xs`), which without scopes cannot be told from a parameter of the same
-// name, and an instance method.
+// name.
 func TestHaskellResolution(t *testing.T) {
 	got := langEdges(t, haskellFixture())
 	high := model.ConfidenceHigh
@@ -213,4 +213,166 @@ spec = describe "total" $ do
 		"test/Spec.hs": `{-# OPTIONS_GHC -F -pgmF hspec-discover #-}
 `,
 	}
+}
+
+// TestHaskellInstanceMethods: an equation in an instance body is a method of the
+// instance, so the calls written in it have that method as their caller and not
+// the top of the file. It is no target of a bare call: `fmap g` or `show x`
+// dispatches through the class by the type of its argument, which the index
+// does not know, so binding it to one instance of the module would be a guess.
+func TestHaskellInstanceMethods(t *testing.T) {
+	got := langEdges(t, map[string]string{
+		"src/Shop/Box.hs": `module Shop.Box where
+
+data Box a = Box a
+
+unbox :: Box a -> a
+unbox (Box a) = a
+
+rebox :: (a -> b) -> Box a -> Box b
+rebox f b = Box (f (unbox b))
+
+instance Functor Box where
+  fmap f = rebox f
+
+instance Show (Box a) where
+  show b = "box"
+
+instance Semigroup (Box a) where
+  Box a <> b = rebox (const a) b
+
+describe :: Box Int -> String
+describe b = show (fmap (+1) b)
+`,
+	})
+	high := model.ConfidenceHigh
+	wants := []want{
+		{"src/Shop/Box.hs:Functor.fmap", "src/Shop/Box.hs:rebox", high},
+		{"src/Shop/Box.hs:rebox", "src/Shop/Box.hs:unbox", high},
+		{"src/Shop/Box.hs:rebox", "src/Shop/Box.hs:Box", high},
+		{"src/Shop/Box.hs:Semigroup.<>", "src/Shop/Box.hs:rebox", high},
+	}
+	forbid := []want{
+		{Src: "src/Shop/Box.hs:describe", Dst: "src/Shop/Box.hs:fmap"},
+		{Src: "src/Shop/Box.hs:describe", Dst: "src/Shop/Box.hs:show"},
+	}
+	scoreEdges(t, got, wants, forbid, nil)
+}
+
+// TestHaskellReexports: a module's export list passes on what it imports. `module
+// Shop.Cart` in it passes on everything Shop.Cart gives it, and a function it
+// lists is passed on from whichever module it has it. What it imports and does
+// not list stays its own, and a module with no export list passes on nothing.
+// Two modules that pass on one function are two routes to one answer.
+func TestHaskellReexports(t *testing.T) {
+	got := langEdges(t, map[string]string{
+		"src/Shop.hs": `module Shop
+  ( -- * Carts
+    module Shop.Cart
+  , slug
+  ) where
+
+import Shop.Cart
+import Shop.Util (slug, pad)
+`,
+		"src/Store.hs": `module Store (module Shop.Cart) where
+
+import Shop.Cart
+`,
+		"src/Plain.hs": `module Plain where
+
+import Shop.Util
+
+shout :: String -> String
+shout s = pad s
+`,
+		"src/Shop/Cart.hs": `module Shop.Cart where
+
+checkout :: Int -> Int
+checkout n = n
+`,
+		"src/Shop/Util.hs": `module Shop.Util where
+
+slug :: String -> String
+slug s = s
+
+pad :: String -> String
+pad s = s
+`,
+		"app/Main.hs": `module Main where
+
+import Shop
+import Store
+import Plain
+
+main :: IO ()
+main = do
+  print (checkout 1)
+  putStrLn (slug "a")
+  putStrLn (pad "b")
+`,
+	})
+	high := model.ConfidenceHigh
+	wants := []want{
+		{"app/Main.hs:main", "src/Shop/Cart.hs:checkout", high},
+		{"app/Main.hs:main", "src/Shop/Util.hs:slug", high},
+		{"src/Plain.hs:shout", "src/Shop/Util.hs:pad", high},
+	}
+	forbid := []want{
+		{Src: "app/Main.hs", Dst: "src/Shop/Util.hs:pad"},
+	}
+	scoreEdges(t, got, wants, forbid, nil)
+}
+
+// TestHaskellConstructorOfItsType: a data constructor that has the name of its
+// type (`newtype ReadM a = ReadM ...`), applied in an expression, constructs that
+// type. The same constructor in a pattern (`fmap f (ReadM r)`, a case
+// alternative, a do binding) takes a value apart and is no call, and a
+// constructor named for no type of the repository binds to nothing.
+func TestHaskellConstructorOfItsType(t *testing.T) {
+	got := langEdges(t, map[string]string{
+		"src/Shop/Box.hs": `module Shop.Box where
+
+newtype Box a = Box a
+
+data Mod a = Mod a a
+
+data Shape = Circle Int | Square Int
+
+wrap :: a -> Box a
+wrap a = Box a
+
+pair :: a -> Mod a
+pair a = Mod a a
+
+apply :: a -> Box a
+apply = Box . id
+
+dollar :: a -> Box a
+dollar a = Box $ a
+
+open :: Box a -> a
+open (Box a) = a
+
+shape :: Int -> Shape
+shape n = Circle n
+
+peek :: Box a -> a
+peek b = case b of
+  Box a -> a
+`,
+	})
+	high := model.ConfidenceHigh
+	wants := []want{
+		{"src/Shop/Box.hs:wrap", "src/Shop/Box.hs:Box", high},
+		{"src/Shop/Box.hs:pair", "src/Shop/Box.hs:Mod", high},
+		{"src/Shop/Box.hs:apply", "src/Shop/Box.hs:Box", high},
+		{"src/Shop/Box.hs:dollar", "src/Shop/Box.hs:Box", high},
+	}
+	forbid := []want{
+		{Src: "src/Shop/Box.hs:open", Dst: "src/Shop/Box.hs:Box"},
+		{Src: "src/Shop/Box.hs:peek", Dst: "src/Shop/Box.hs:Box"},
+		{Src: "src/Shop/Box.hs:shape", Dst: "src/Shop/Box.hs"},
+	}
+	scoreEdges(t, got, wants, forbid, nil)
 }

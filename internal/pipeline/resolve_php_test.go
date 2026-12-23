@@ -21,7 +21,47 @@ import (
 // `high`: the entries below that carry a lower confidence are ceilings, not
 // expectations.
 func TestPHPResolution(t *testing.T) {
-	got := langEdges(t, phpFixture())
+	// A parameter's or a return type is a use of the class, not a call of it.
+	// Those edges are checked on their own, exactly: the calls below are held
+	// to `high`, and a type named without a `use` in the same namespace is
+	// graded `medium` by the same-directory rule.
+	all := langEdges(t, phpFixture())
+	var got []langEdge
+	typeUses := map[string]bool{}
+	for _, e := range all {
+		if e.Kind == model.EdgeReferences {
+			typeUses[e.Src+" -> "+e.Dst+" "+string(e.Confidence)] = true
+			continue
+		}
+		got = append(got, e)
+	}
+	wantUses := []string{
+		// cloneOrder(Order $other, ?Money $extra), freshTotal(): Money, peek(): Money
+		"src/Cart.php:Cart.cloneOrder -> src/Money.php:Money medium",
+		"src/Cart.php:Cart.cloneOrder -> src/Order.php:Order medium",
+		"src/Cart.php:Cart.freshTotal -> src/Money.php:Money medium",
+		"src/Cart.php:Cart.peek -> src/Money.php:Money medium",
+		// add(Money $other): Money, fromFloat(...): Money, zero(): Money
+		"src/Money.php:Money.add -> src/Money.php:Money high",
+		"src/Money.php:Money.fromFloat -> src/Money.php:Money high",
+		"src/Money.php:Money.zero -> src/Money.php:Money high",
+		// addLine(Money $money), checkout(Money $m), total(): Money
+		"src/Order.php:Order.addLine -> src/Money.php:Money medium",
+		"src/Order.php:Order.checkout -> src/Money.php:Money medium",
+		"src/Order.php:Order.total -> src/Money.php:Money medium",
+		// run(Order $order, ?Money $money), both named by a `use`
+		"src/Store.php:Store.run -> src/Money.php:Money high",
+		"src/Store.php:Store.run -> src/Order.php:Order high",
+	}
+	for _, w := range wantUses {
+		if !typeUses[w] {
+			t.Errorf("missing type use %s", w)
+		}
+		delete(typeUses, w)
+	}
+	for extra := range typeUses {
+		t.Errorf("unexpected type use %s", extra)
+	}
 	high := model.ConfidenceHigh
 	wants := []want{
 		{"src/Base.php:Base.audit", "src/Logger.php:Logger.write", high},
@@ -35,9 +75,15 @@ func TestPHPResolution(t *testing.T) {
 		{"src/Cart.php:Cart.cloneOrder", "src/Order.php:Order.addLine", high},
 		{"src/Cart.php:Cart.cloneOrder", "src/Order.php:Order.checkout", high},
 		{"src/Cart.php:Cart.freshTotal", "src/Money.php:Money.zero", high},
+		// Money::zero()->add(...) and $this->total()->short(): zero and total
+		// declare they return Money.
+		{"src/Cart.php:Cart.freshTotal", "src/Money.php:Money.add", high},
+		{"src/Order.php:Order.save", "src/Money.php:Money.short", high},
 		{"src/Cart.php:Cart.label", "src/Base.php:Base.describe", high},
 		{"src/Cart.php:Cart.label", "src/Util.php:Util.title", high},
 		{"src/Cart.php:Cart.peek", "src/Order.php:Order", high},
+		// `(new Order())->total()`: a call on the Order just built.
+		{"src/Cart.php:Cart.peek", "src/Order.php:Order.total", high},
 		{"src/Cart.php:Cart.save", "src/Order.php:Order.save", high},
 		{"src/Cart.php:Cart.save", "src/Util.php:Auditable.auditLog", high},
 		{"src/Cart.php:Cart.save", "src/Util.php:Util.pad", high},
@@ -80,6 +126,8 @@ func TestPHPResolution(t *testing.T) {
 		{"src/Store.php:Store.save", "src/Logger.php:Logger.debug", high},
 		{"src/Util.php:Auditable.auditLog", "src/Logger.php:Logger.write", high},
 		{"src/Util.php:Util.title", "src/Util.php:Util.slug", high},
+		// `new static()` builds the class it is written in, or a subclass.
+		{"src/Util.php:Util.make", "src/Util.php:Util", high},
 	}
 	forbid := []want{
 		{Src: "src/Store.php:Store.save", Dst: "Logger.save"},
@@ -95,11 +143,9 @@ func TestPHPResolution(t *testing.T) {
 		{"src/Cart.php:Cart", "src/Util.php:Auditable", model.ConfidenceMedium},
 		{"src/Cart.php:Cart", "src/Util.php:Describable", model.ConfidenceMedium},
 		{"src/Ticket.php:Ticket", "src/Util.php:Describable", model.ConfidenceMedium},
-		{"src/Cart.php:Cart.peek", "src/Order.php:Order.total", model.ConfidenceLow},
 		{"src/Convert.php:Converter.run", "src/Money.php:Money.short", model.ConfidenceMedium},
 		{"src/Convert.php:Converter.run", "src/Order.php:Order.save", model.ConfidenceLow},
 		{"src/Order.php:Order", "src/Base.php:Base", model.ConfidenceMedium},
-		{"src/Order.php:Order.save", "src/Money.php:Money.short", model.ConfidenceLow},
 	}
 	scoreEdges(t, got, wants, forbid, ceilings)
 	capped(t, got, ceilings)

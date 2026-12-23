@@ -11,6 +11,7 @@ import (
 // as compiler-checked: the tier follows the share, and only a language a
 // compiler read in full is TierCompiler.
 func TestLanguageCoverageTierFollowsTheShare(t *testing.T) {
+	parallelTest(t)
 	langs := map[string]registry.LanguageBinding{
 		"typescript": {Language: "typescript", Files: 120, Definitions: 900},
 		"javascript": {Language: "javascript", Files: 200, Definitions: 300},
@@ -52,6 +53,7 @@ func TestLanguageCoverageTierFollowsTheShare(t *testing.T) {
 // When the compiler figures could not be read nothing is called parsed: the
 // tier is unknown.
 func TestLanguageCoverageUnknownWhenCompilerFiguresFail(t *testing.T) {
+	parallelTest(t)
 	langs := map[string]registry.LanguageBinding{"go": {Language: "go", Files: 4, Definitions: 10}}
 	for _, r := range languageCoverage(langs, nil, false) {
 		if r.Tier != TierUnknown {
@@ -62,6 +64,7 @@ func TestLanguageCoverageUnknownWhenCompilerFiguresFail(t *testing.T) {
 
 // The why of a row above the floor still says a compiler read only part of it.
 func TestLanguageRowsSayPartialCompilerCoverageAboveTheFloor(t *testing.T) {
+	parallelTest(t)
 	langs := map[string]registry.LanguageBinding{"python": {Language: "python", Files: 10, Definitions: 50}}
 	langs["python"] = withStats(langs["python"], 90, 10)
 	checked := map[string]registry.CheckedLanguage{"python": {Language: "python", Files: 10, Checked: 7, Tool: "scip-python"}}

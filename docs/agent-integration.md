@@ -39,24 +39,21 @@ you can paste it rather than editing it.
 
 ### Claude Code, as a plugin
 
-This repository ships a plugin manifest at `.claude-plugin/plugin.json`. It
-registers the same MCP server *and* installs the guidance as a skill, so one
-step delivers both halves:
+The plugin is built into the `graphlume` binary. Write it into the project and
+load it from there:
 
 ```
-claude --plugin-dir /path/to/graphlume
+graphlume setup --plugin
+claude --plugin-dir .graphlume/claude-plugin
 ```
 
-`--plugin-dir` loads a plugin straight from a directory, without installing it.
-To install it properly, or to hand it to a team, add the repository as a
-marketplace — `.claude-plugin/marketplace.json` is there for that:
+`setup --plugin` writes to `.graphlume/claude-plugin`. It registers the same MCP
+server *and* installs the guidance as skills, so one step delivers both halves.
+Files you edited are kept; `--force` replaces them. `graphlume agent` prints the
+`--plugin-dir` line with your project's real path, and `graphlume agent --check`
+warns when the installed plugin is missing or older than the binary's.
 
-```
-/plugin marketplace add /path/to/graphlume
-/plugin install graphlume@graphlume
-```
-
-The manifest pins the project root with `${CLAUDE_PROJECT_DIR}`, which Claude
+The plugin's `.mcp.json` pins the project root with `${CLAUDE_PROJECT_DIR}`, which Claude
 Code expands to the project you have open:
 
 ```json
@@ -72,6 +69,12 @@ Code expands to the project you have open:
 
 The plugin does **not** ship the `graphlume` binary. Build or install it first
 and make sure it is on `PATH`.
+
+The plugin also ships `graphlume-explorer`, a read-only subagent (tools: `Read`
+and the GraphLume tool) that answers callers, impact and test questions and
+returns paths, line ranges and confidence tiers instead of file bodies. Without
+the plugin, `graphlume setup --subagent` installs it into `.claude/agents/`; see
+`packaging/claude-plugin/README.md`.
 
 ### Any other MCP client
 
@@ -102,6 +105,9 @@ project-scope `.mcp.json` in the repository root:
 
 `graphlume agent --json` emits the same spec as machine-readable JSON, if you
 would rather generate the config than write it.
+
+Working over SSH, in a dev container, in WSL or in a Codespace? The server runs
+where the repository is; see the [remote development guide](guides/remote-development.md).
 
 ---
 
@@ -136,7 +142,7 @@ Every rule is grounded in behaviour the server has, not in aspiration:
 
 | Rule | Why it exists |
 | --- | --- |
-| Call `context` first | Its own description opens `CALL THIS FIRST`. One call replaces a dozen exploratory ones. |
+| Call `context` before editing | Its own description opens `Call this BEFORE EDITING`; `overview` is the one that says FIRST, for orientation. One call replaces a dozen exploratory ones. |
 | Ask for a blast radius before editing | `impact` on the `standard` profile, `callers` otherwise. |
 | `tests` before changing behaviour | It reports *which signal* found each test — a proven call edge outranks a filename match. |
 | Treat anything below `exact` as a lead | `exact` means a compiler proved it. `high`/`medium`/`low` were inferred and may be wrong. |
@@ -160,7 +166,7 @@ It reports six things, reading only — it never creates what it finds missing:
 - **mcp tools** — which profile is active and what it exposes
 - **mcp registration** — whether this repository's `.mcp.json` names `graphlume`
 - **guidance** — whether `CLAUDE.md` or `AGENTS.md` carries the marker
-- **plugin manifest** — whether `.claude-plugin/plugin.json` is present
+- **plugin manifest** — whether `.graphlume/claude-plugin/.claude-plugin/plugin.json` is present and matches the version this binary ships
 
 Nothing missing is reported as a failure, and the command exits zero unless the
 index is genuinely unreadable. An un-integrated project is the normal starting
@@ -306,6 +312,20 @@ graphlume status     # revision, counts, resolution coverage
 
 For files you edited moments ago, read them directly — the guidance says so, so
 the agent will not report a stale definition as current.
+
+With the Claude Code hook installed (`graphlume init --claude`), an edit gets a
+short note when it may have broken callers. After an `Edit`, `Write` or
+`MultiEdit` of an indexed file, `graphlume hook post-tool` parses that one file
+and compares it with the version the index holds; a function whose parameters
+changed, or that was removed or renamed, and that other files call at `high` or
+`exact` confidence, is named with up to 10 of those call sites:
+
+```
+GraphLume: 2 callers of ChargeCard may now be broken (parameter count changed from 1 to 2): billing/refund.go:3, billing/settle.go:304
+```
+
+Nothing is added when nothing may be broken, and the hook never blocks or
+changes the edit. See [`hook post-tool`](CLI.md#hook-post-tool).
 
 ---
 

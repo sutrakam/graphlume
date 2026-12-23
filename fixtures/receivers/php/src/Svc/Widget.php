@@ -27,7 +27,7 @@ class Widget extends Base // def php.Widget
         $w = new Widget(3); // call Widget -> new php.Widget
         helper_fn($x); // call helper_fn -> php.helper_fn
         $this->client->save(); // call save -> none
-        $x->go(1); // call go -> php.Widget.go low
+        $x->go(1); // call go -> php.Widget.go medium
         strlen($x); // call strlen -> none
         $q = new \Psr\Q(); // call Q -> none
         $o = new Oth(); // call Oth -> none
@@ -38,7 +38,7 @@ class Widget extends Base // def php.Widget
         $h->save(); // call save -> php.Helper.save
         $w->save(); // call save -> php.Widget.save
         $h?->save(); // call save -> none
-        (new Helper())->save(); // call Helper -> new php.Helper; call save -> none
+        (new Helper())->save(); // call Helper -> new php.Helper; call save -> php.Helper.save high
         $unknown->save(); // call save -> none
         $this->name->trim(); // call trim -> none
     }

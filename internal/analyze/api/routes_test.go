@@ -84,6 +84,49 @@ public class PaymentController {
 	}
 }
 
+// TestSpringPackagePrivateHandlersSecondClassesAndNamedPaths covers three
+// misreadings: a handler with no access modifier was reported with no handler;
+// a second class's @RequestMapping was read as a method route under the first
+// class's prefix, and its own methods kept that prefix; and the path was the
+// first quoted string, so `produces = "..."` written before `value =` became
+// the route.
+func TestSpringPackagePrivateHandlersSecondClassesAndNamedPaths(t *testing.T) {
+	src := `@RestController
+@RequestMapping("/orders")
+class OrderController {
+    static class OrderRequest {
+        String id;
+    }
+
+    @GetMapping("/{id}")
+    ResponseEntity<?> find(@PathVariable String id) { return null; }
+
+    @PostMapping(produces = "application/json", value = "/bulk")
+    String bulk() { return ""; }
+}
+
+@RestController
+@RequestMapping(produces = "application/json", path = "/users")
+class UserController {
+    @GetMapping
+    List<User> all() { return null; }
+}
+
+@RestController
+class HealthController {
+    @GetMapping("/health")
+    String health() { return "ok"; }
+}`
+	routes := Extract("Controllers.java", []byte(src))
+	assertRoute(t, routes, "GET /orders/{id}", "find")
+	assertRoute(t, routes, "POST /orders/bulk", "bulk")
+	assertRoute(t, routes, "GET /users", "all")
+	assertRoute(t, routes, "GET /health", "health")
+	if len(routes) != 4 {
+		t.Errorf("got %d routes, want 4: %v", len(routes), signatures(routes))
+	}
+}
+
 func TestExtractGo(t *testing.T) {
 	src := `package main
 
@@ -507,7 +550,8 @@ urlpatterns = [
 	assertRoute(t, routes, "ANY /", "index")
 	assertRoute(t, routes, "ANY /users/<int:id>/", "user_detail")
 	assertRoute(t, routes, "ANY /orders/", "OrderListView")
-	assertRoute(t, routes, "ANY /legacy/(?P<slug>[\\w-]+)/", "legacy")
+	// A regex route's named group is the URL parameter {slug}.
+	assertRoute(t, routes, "ANY /legacy/{slug}/", "legacy")
 	// Decorators wrap the view in the urlconf itself. Naming the wrapper
 	// (csrf_exempt, cache_page(60), login_required) as the handler would be
 	// an invented handler; the innermost dotted name is the real view.
@@ -1120,10 +1164,10 @@ func main() {
 	for _, c := range f.Funcs["main"].Calls {
 		calls[c.Qual+"."+c.Func] = c.Arg
 	}
-	if v := calls["users.RegisterRoutes"]; v != (GoRouterVar{Root: "r", Prefix: "/api/users"}) {
+	if v := calls["users.RegisterRoutes"]; v != (GoRouterVar{Root: "r", Prefix: "/api/users", Chain: "api"}) {
 		t.Errorf("users.RegisterRoutes arg = %+v", v)
 	}
-	if v := calls["orders.Register"]; v != (GoRouterVar{Root: "r", Prefix: "/api"}) {
+	if v := calls["orders.Register"]; v != (GoRouterVar{Root: "r", Prefix: "/api", Chain: "api"}) {
 		t.Errorf("orders.Register arg = %+v", v)
 	}
 	if _, ok := calls["r.Use"]; ok {
@@ -1145,7 +1189,7 @@ func RegisterRoutes(rg *gin.RouterGroup) {
 	if s := u.Routes[4]; s.Func != "RegisterRoutes" || s.Var != (GoRouterVar{Root: "rg"}) {
 		t.Errorf("site of line 4 = %+v", s)
 	}
-	if s := u.Routes[6]; s.Var != (GoRouterVar{Root: "rg", Prefix: "/admin"}) {
+	if s := u.Routes[6]; s.Var != (GoRouterVar{Root: "rg", Prefix: "/admin", Chain: "admin"}) {
 		t.Errorf("site of line 6 = %+v", s)
 	}
 
@@ -1257,8 +1301,11 @@ func setup(r *gin.Engine) {
 	if len(goRoutes) != 1 {
 		t.Fatalf("go: got %d routes, want 1", len(goRoutes))
 	}
-	if len(goRoutes[0].Middlewares) != 2 || goRoutes[0].Middlewares[0] != "AuthMiddleware" || goRoutes[0].Middlewares[1] != "LoggerMiddleware" {
-		t.Errorf("go middlewares = %v, want [AuthMiddleware, LoggerMiddleware]", goRoutes[0].Middlewares)
+	// r.Use is not the route's own: which routes it covers depends on the
+	// router scope and the order, which the route guard pass reads
+	// (pipeline.LinkRouteGuards). The route carries only r.With(mw).
+	if len(goRoutes[0].Middlewares) != 0 {
+		t.Errorf("go middlewares = %v, want none from r.Use", goRoutes[0].Middlewares)
 	}
 
 	pySrc := `from fastapi import FastAPI, Depends
@@ -1292,5 +1339,89 @@ app.get('/admin', requireAdmin, handleAdmin);
 	}
 	if jsRoutes[0].Handler != "handleAdmin" {
 		t.Errorf("express handler = %s, want handleAdmin", jsRoutes[0].Handler)
+	}
+}
+
+// A handler written as `value.Method` is a method of the value's type, and
+// several types share a method name. The route says which type when the file
+// does; when it does not, that is recorded rather than guessed.
+func TestExtractGoHandlerReceiver(t *testing.T) {
+	src := `package api
+
+func (s *Server) Routes(mux *http.ServeMux) {
+	capture := &CaptureHandler{svc: s.svc}
+	var refund RefundHandler
+	made := new(MadeHandler)
+	other := build()
+	led, err := ledger.NewHandler(db)
+	mux.HandleFunc("POST /capture", capture.Serve)
+	mux.HandleFunc("POST /refund", refund.Serve)
+	mux.HandleFunc("POST /made", made.Serve)
+	mux.HandleFunc("GET /healthz", Health{}.Serve)
+	mux.HandleFunc("GET /own", s.handleOwn)
+	mux.HandleFunc("GET /other", other.Serve)
+	mux.HandleFunc("GET /plain", plainHandler)
+	mux.HandleFunc("GET /led", led.Entries)
+	mux.HandleFunc("GET /pkg", handlers.Create)
+}
+`
+	want := map[string]struct {
+		recv string
+		sel  bool
+	}{
+		"POST /capture": {"CaptureHandler", true},
+		"POST /refund":  {"RefundHandler", true},
+		"POST /made":    {"MadeHandler", true},
+		"GET /healthz":  {"Health", true},
+		"GET /own":      {"Server", true},
+		"GET /other":    {"", true},
+		"GET /plain":    {"", false},
+		"GET /led":      {"Handler", true},
+		"GET /pkg":      {"", true},
+	}
+	got := 0
+	for _, r := range Extract("api/routes.go", []byte(src)) {
+		w, ok := want[r.Method+" "+r.Path]
+		if !ok {
+			continue
+		}
+		got++
+		if r.HandlerRecv != w.recv || r.HandlerSelector != w.sel {
+			t.Errorf("%s %s: receiver %q selector %v, want %q %v", r.Method, r.Path, r.HandlerRecv, r.HandlerSelector, w.recv, w.sel)
+		}
+	}
+	if got != len(want) {
+		t.Errorf("found %d of %d routes", got, len(want))
+	}
+}
+
+// TestSpringKotlinRoutes: Spring controllers written in Kotlin carry the same
+// annotations; only the handler declaration (`fun`) differs.
+func TestSpringKotlinRoutes(t *testing.T) {
+	src := `package com.pay.controller
+
+@RestController
+@RequestMapping("/orders")
+class OrderController(private val svc: OrderService) {
+
+    @GetMapping("/{id}")
+    fun get(@PathVariable id: Long): Order = svc.get(id)
+
+    @PostMapping(["/create", "/new"])
+    suspend fun create(@RequestBody body: OrderRequest): Order {
+        return svc.create(body)
+    }
+
+    @RequestMapping(value = ["/legacy"], method = [RequestMethod.PUT])
+    private fun legacy() {}
+}`
+	for _, name := range []string{"OrderController.kt", "orders.kts"} {
+		routes := Extract(name, []byte(src))
+		assertRoute(t, routes, "GET /orders/{id}", "get")
+		assertRoute(t, routes, "POST /orders/create", "create")
+		assertRoute(t, routes, "PUT /orders/legacy", "legacy")
+		if len(routes) != 3 {
+			t.Errorf("%s: got %d routes, want 3: %v", name, len(routes), signatures(routes))
+		}
 	}
 }

@@ -1,5 +1,7 @@
 package parse
 
+import "strings"
+
 // C++: the C declarations plus classes, enums and out-of-line members.
 //
 // The query the library infers is replaced for the reasons lang_c.go gives, and
@@ -17,7 +19,13 @@ package parse
 //     not change either.
 //   - The same for a function returning a pointer or a reference, which has a
 //     pointer_declarator or reference_declarator in between.
+//   - A conversion operator, `operator bool() const`, has an operator_cast for
+//     a declarator, in its class and out of line, and matched nothing: the
+//     calls in its body were the enclosing namespace's. The node spans the
+//     parameter list too, so the name is cut before it (cppOperatorName):
+//     `operator bool`, as `operator==` is named.
 func init() {
+	registerNameFix("cpp", cppOperatorName)
 	registerDefinitions("cpp", `
 (function_definition (function_declarator (identifier) @name) body: (_) @_body (#not-match? @_body "^=")) @definition.function
 (function_definition (function_declarator (field_identifier) @name) body: (_) @_body (#not-match? @_body "^=")) @definition.function
@@ -46,6 +54,12 @@ func init() {
   (reference_declarator (function_declarator (qualified_identifier (qualified_identifier (qualified_identifier [(identifier) (destructor_name) (operator_name)] @name .) .) .)))
 ] body: (_) @_body (#not-match? @_body "^=")) @definition.method
 
+(function_definition [
+  (operator_cast) @name
+  (qualified_identifier (operator_cast) @name .)
+  (qualified_identifier (qualified_identifier (operator_cast) @name .) .)
+] body: (_) @_body (#not-match? @_body "^=")) @definition.method
+
 (type_definition (type_identifier) @name .) @definition.type
 (type_definition (function_declarator (parenthesized_declarator (pointer_declarator (type_identifier) @name)))) @definition.type
 (type_definition (pointer_declarator (function_declarator (parenthesized_declarator (pointer_declarator (type_identifier) @name))))) @definition.type
@@ -54,6 +68,15 @@ func init() {
 
 (call_expression (identifier) @name) @reference.call
 (call_expression (field_expression (field_identifier) @name)) @reference.call
+(call_expression (template_function name: (identifier) @name)) @reference.call
+(call_expression (field_expression (template_method name: (field_identifier) @name))) @reference.call
+(call_expression (qualified_identifier [(identifier) (template_function name: (identifier) @name)] @name .)) @reference.call
+(call_expression (qualified_identifier (qualified_identifier [(identifier) (template_function name: (identifier) @name)] @name .) .)) @reference.call
+(call_expression (qualified_identifier (qualified_identifier (qualified_identifier [(identifier) (template_function name: (identifier) @name)] @name .) .) .)) @reference.call
+(new_expression type: (type_identifier) @name @reference.call.new)
+(new_expression type: (template_type name: (type_identifier) @name) @reference.call.new)
+(new_expression type: (qualified_identifier name: (type_identifier) @name) @reference.call.new)
+(new_expression type: (qualified_identifier name: (template_type name: (type_identifier) @name)) @reference.call.new)
 
 (declaration type: (type_identifier) @name @reference.call.new (init_declarator declarator: (identifier) value: (argument_list)))
 (declaration type: (type_identifier) @name @reference.call.new (init_declarator declarator: (identifier) value: (initializer_list)))
@@ -67,4 +90,21 @@ func init() {
 (compound_statement (declaration type: (type_identifier) @name @reference.call.new (function_declarator declarator: (identifier) parameters: (parameter_list . (parameter_declaration type: (type_identifier) !declarator) (parameter_declaration type: (type_identifier) !declarator) (parameter_declaration type: (type_identifier) !declarator) (parameter_declaration type: (type_identifier) !declarator) .))))
 (declaration type: (qualified_identifier scope: (namespace_identifier) @_s name: (template_type name: (type_identifier) @name)) @reference.call.new (init_declarator declarator: (identifier) value: (argument_list)) (#not-eq? @_s "std"))
 `, true)
+}
+
+// cppOperatorName names a conversion operator by what it converts to, the text
+// of its operator_cast before the parameter list, with its spaces collapsed:
+// `operator const char*() const` is `operator const char*`. Any other name,
+// `operator()` included, is returned as it is.
+func cppOperatorName(name string) string {
+	rest, ok := strings.CutPrefix(name, "operator")
+	if !ok || rest == "" || isIdentByte(rest[0]) {
+		return name
+	}
+	rest = strings.TrimSpace(rest)
+	i := strings.IndexByte(rest, '(')
+	if i <= 0 {
+		return name
+	}
+	return "operator " + strings.Join(strings.Fields(rest[:i]), " ")
 }

@@ -1,0 +1,439 @@
+{
+  "$id": "https://raw.githubusercontent.com/sutrakam/graphlume/main/docs/reference/graphlume.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "properties": {
+    "architecture": {
+      "additionalProperties": false,
+      "properties": {
+        "components": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "exclude": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "include": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "data": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "exclude": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "include": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "data_rules": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "allowed_from": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "classification": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "description": {
+                "type": "string"
+              },
+              "forbidden": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "id": {
+                "type": "string"
+              },
+              "severity": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "rules": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "allowed_to": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "description": {
+                "type": "string"
+              },
+              "forbidden": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "from": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "id": {
+                "type": "string"
+              },
+              "severity": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "capabilities": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "context": {
+      "additionalProperties": false,
+      "properties": {
+        "max_files": {
+          "type": "integer"
+        },
+        "max_graph_depth": {
+          "type": "integer"
+        },
+        "max_lines": {
+          "type": "integer"
+        },
+        "max_symbols": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "deps": {
+      "additionalProperties": false,
+      "properties": {
+        "max_mb": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "engine": {
+      "additionalProperties": false,
+      "properties": {
+        "edge_correctness": {
+          "type": "boolean"
+        },
+        "gotypes_scope": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "estate": {
+      "type": "string"
+    },
+    "index": {
+      "additionalProperties": false,
+      "properties": {
+        "atomic_pass_budget": {
+          "type": "string"
+        },
+        "atomic_pass_files": {
+          "type": "integer"
+        },
+        "auto_compact": {
+          "type": "boolean"
+        },
+        "capture": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "exclude": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "go_build_tags": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "go_goos": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "include": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "include_data_dumps": {
+          "type": "boolean"
+        },
+        "incremental_engine": {
+          "type": "string"
+        },
+        "language_overrides": {
+          "type": "object"
+        },
+        "max_file_bytes": {
+          "type": "integer"
+        },
+        "submodules": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "languages": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "mcp": {
+      "additionalProperties": false,
+      "properties": {
+        "profile": {
+          "type": "string"
+        },
+        "structured_content": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "policy": {
+      "additionalProperties": false,
+      "properties": {
+        "acyclic_packages": {
+          "additionalProperties": false,
+          "properties": {
+            "min_confidence": {
+              "type": "string"
+            },
+            "scope": {
+              "type": "string"
+            },
+            "severity": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "architecture": {
+          "additionalProperties": false,
+          "properties": {
+            "min_confidence": {
+              "type": "string"
+            },
+            "severity": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "contracts": {
+          "additionalProperties": false,
+          "properties": {
+            "estate": {
+              "type": "string"
+            },
+            "fail_on": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "severity": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "forbid_edge": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "except_from": {
+                "type": "string"
+              },
+              "from": {
+                "type": "string"
+              },
+              "kinds": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "min_confidence": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "severity": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "max_blast_radius": {
+          "additionalProperties": false,
+          "properties": {
+            "files": {
+              "type": "integer"
+            },
+            "min_confidence": {
+              "type": "string"
+            },
+            "severity": {
+              "type": "string"
+            },
+            "symbols": {
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "max_out_degree": {
+          "additionalProperties": false,
+          "properties": {
+            "limit": {
+              "type": "integer"
+            },
+            "min_confidence": {
+              "type": "string"
+            },
+            "scope": {
+              "type": "string"
+            },
+            "severity": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "no_new_cycles": {
+          "additionalProperties": false,
+          "properties": {
+            "level": {
+              "type": "string"
+            },
+            "severity": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "no_new_deprecated_callers": {
+          "additionalProperties": false,
+          "properties": {
+            "min_confidence": {
+              "type": "string"
+            },
+            "scope": {
+              "type": "string"
+            },
+            "severity": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "project": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "restrictions": {
+      "type": "object"
+    },
+    "semantic": {},
+    "workspaces": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "roots": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    }
+  },
+  "title": "GraphLume project configuration (.graphlume.yml)",
+  "type": "object"
+}

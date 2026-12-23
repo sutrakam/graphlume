@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sutrakam/graphlume/internal/capability"
 	"github.com/sutrakam/graphlume/internal/capability/captest"
@@ -611,4 +612,57 @@ func factor(r Risk, name string) (Factor, bool) {
 		}
 	}
 	return Factor{}, false
+}
+
+// TestImpactReturnsPartialAtDeadline: a walk that runs out of its soft deadline
+// answers with what it reached and says why, rather than failing the call.
+func TestImpactReturnsPartialAtDeadline(t *testing.T) {
+	t.Parallel()
+	deps, runID := captest.Build(t,
+		[]captest.Sym{
+			captest.S(1, "target", "svc/status.go").Export(),
+			captest.S(2, "near", "svc/near.go"),
+			captest.S(3, "mid", "svc/mid.go"),
+		},
+		[]captest.Edge{captest.E(2, 1), captest.E(3, 2)},
+		realisticRefs)
+
+	rep, err := AnalyzeWith(context.Background(), deps, runID, "target",
+		Options{Deadline: time.Now().Add(-time.Millisecond)})
+	if err != nil {
+		t.Fatalf("AnalyzeWith: %v", err)
+	}
+	if !rep.Truncated || !strings.HasPrefix(rep.TruncatedReason, "deadline") {
+		t.Fatalf("Truncated=%v reason=%q, want deadline", rep.Truncated, rep.TruncatedReason)
+	}
+	if rep.TotalImpacted() != 0 {
+		t.Fatalf("impacted = %d, want only what was reached before the deadline", rep.TotalImpacted())
+	}
+}
+
+// A walk cancelled between hops stops there: it returns the context error and
+// never starts the next hop.
+func TestImpactHonoursCancel(t *testing.T) {
+	t.Parallel()
+	deps, runID := captest.Build(t,
+		[]captest.Sym{
+			captest.S(1, "target", "a.go").Export(), captest.S(2, "c1", "b.go"),
+			captest.S(3, "c2", "c.go"), captest.S(4, "c3", "d.go"), captest.S(5, "c4", "e.go"),
+		},
+		[]captest.Edge{captest.E(2, 1), captest.E(3, 2), captest.E(4, 3), captest.E(5, 4)},
+		realisticRefs)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var levels []int
+	_, err := AnalyzeWith(ctx, deps, runID, "target", Options{OnLevel: func(depth, _ int) {
+		levels = append(levels, depth)
+		cancel()
+	}})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if len(levels) != 1 {
+		t.Fatalf("levels walked after cancel = %v, want exactly one", levels)
+	}
 }

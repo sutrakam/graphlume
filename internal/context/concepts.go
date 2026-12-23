@@ -4,13 +4,14 @@ import "strings"
 
 // conceptRule defines a trigger condition and the domain terms it maps to.
 //
-// In real software engineering, task descriptions and questions are phrased in
-// terms of symptoms, behaviors, or human prose ("unreliable edges", "never print
-// a password", "indexing twice produces different results") that diverge from
-// exact codebase identifiers ("DefaultMinConfidence", "Redact", "RegistryDigest").
+// Task descriptions are often phrased in prose ("how does login work", "where
+// are results cached") while the code speaks in other words. The lexicon bridges
+// general software domains to the words code uses for them, deterministically
+// and without an external model.
 //
-// Algorithmic concept bridging maps these engineering concepts deterministically
-// without requiring an external model call or vector database.
+// It holds no knowledge of any one repository. It applies only to tasks that
+// name no identifier, adds a small capped number of terms at a discounted
+// weight, and what it finds is tagged as a discovery mode, never a confidence.
 type conceptRule struct {
 	// triggers are phrases (all lowercase) that indicate this concept.
 	// If any phrase appears in the task text, the rule fires.
@@ -24,46 +25,64 @@ type conceptRule struct {
 	terms []string
 }
 
-// conceptRules is the deterministic catalog of domain concept bridges.
+// weightLexicon is below weightNoun on purpose: a word the lexicon supplied is a
+// guess about vocabulary, and must never outrank a word the author wrote.
+const weightLexicon = 0.5
+
+// maxLexiconTerms caps how many terms the lexicon may add to one task, so a task
+// that touches several domains cannot drown its own words.
+const maxLexiconTerms = 6
+
+// DiscoveryModeDomainLexicon tags an item found only through lexicon terms.
+const DiscoveryModeDomainLexicon = "domain_lexicon"
+
+// conceptRules is the general domain lexicon, in firing order.
 var conceptRules = []conceptRule{
-	// Impact analysis / confidence floor / blast radius
 	{
-		triggers: []string{"blast radius", "unreliable edges", "confidence floor", "unreliable edge"},
-		terms:    []string{"confidence", "floor", "impact", "defaultminconfidence"},
+		triggers: []string{"authentication", "authenticate", "login", "log in", "sign in", "signin", "logged in"},
+		terms:    []string{"auth", "login", "session", "token", "credential"},
 	},
-	// Determinism / index digest / two-phase swap
 	{
-		triggers:      []string{"same code twice", "different results", "index twice", "indexing twice", "two-phase swap"},
-		requiredWords: []string{"twice"},
-		terms:         []string{"digest", "registrydigest", "determinism"},
+		triggers: []string{"authorization", "permission", "access control", "who can"},
+		terms:    []string{"authorize", "permission", "role", "policy"},
 	},
-	// Secret and credential redaction / masking / sanitization
 	{
-		triggers:      []string{"print a password", "print password", "leak password", "secret redaction", "mask password"},
-		requiredWords: []string{"password"},
-		terms:         []string{"redact", "redaction"},
+		triggers: []string{"cache", "caching", "cached", "stale"},
+		terms:    []string{"cache", "evict", "invalidate", "ttl"},
 	},
-	// Resolution coverage / unexplained absence / unused code
 	{
-		triggers: []string{"returned nothing", "code is unused", "empty answer", "resolution coverage", "absence"},
-		terms:    []string{"resolution", "resolutionstats", "coverage"},
+		triggers: []string{"database", "persist", "stored in", "saved to"},
+		terms:    []string{"store", "repository", "schema", "query"},
 	},
-	// Test discovery / test gap
 	{
-		triggers: []string{"tests that exercise", "tests cover", "test coverage", "tests that cover"},
-		terms:    []string{"findtests", "testgap"},
+		triggers: []string{"retry", "retries", "backoff", "transient failure"},
+		terms:    []string{"retry", "backoff", "attempt", "timeout"},
+	},
+	{
+		triggers: []string{"logging", "log message", "audit trail"},
+		terms:    []string{"logger", "log", "audit"},
+	},
+	{
+		triggers: []string{"configuration", "configured", "environment variable", "settings"},
+		terms:    []string{"config", "option", "setting", "env"},
+	},
+	{
+		triggers: []string{"validation", "validate", "invalid input", "sanitize"},
+		terms:    []string{"validate", "validator", "check", "sanitize"},
 	},
 }
 
-// expandConcepts analyzes the normalized task text and injects domain concept terms.
-func expandConcepts(taskLower string, note func(string, float64)) {
-	taskWords := strings.Fields(taskLower)
-	wordSet := make(map[string]bool, len(taskWords))
-	for _, w := range taskWords {
+// expandConcepts returns the terms the rules add for the task text, in rule
+// order, de-duplicated and cut at limit. It reads nothing but its arguments.
+func expandConcepts(rules []conceptRule, taskLower string, limit int) []string {
+	wordSet := make(map[string]bool)
+	for _, w := range strings.Fields(taskLower) {
 		wordSet[w] = true
 	}
 
-	for _, rule := range conceptRules {
+	var out []string
+	seen := map[string]bool{}
+	for _, rule := range rules {
 		matched := false
 		for _, trigger := range rule.triggers {
 			if strings.Contains(taskLower, trigger) {
@@ -79,15 +98,35 @@ func expandConcepts(taskLower string, note func(string, float64)) {
 					break
 				}
 			}
-			if allFound {
-				matched = true
-			}
+			matched = allFound
 		}
-
-		if matched {
-			for _, term := range rule.terms {
-				note(term, weightConcept)
+		if !matched {
+			continue
+		}
+		for _, term := range rule.terms {
+			if seen[term] {
+				continue
+			}
+			seen[term] = true
+			out = append(out, term)
+			if len(out) >= limit {
+				return out
 			}
 		}
 	}
+	return out
+}
+
+// lexiconOnly reports whether every matched term came from the lexicon, in which
+// case the match is a vocabulary guess and carries no confidence of its own.
+func lexiconOnly(in Intent, matched []string) bool {
+	if len(matched) == 0 || len(in.Lexicon) == 0 {
+		return false
+	}
+	for _, m := range matched {
+		if !contains(in.Lexicon, m) {
+			return false
+		}
+	}
+	return true
 }

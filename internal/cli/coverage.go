@@ -3,7 +3,6 @@ package cli
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -60,9 +59,7 @@ summary without touching the index.`,
 
 			if dryRun {
 				if g.JSON {
-					enc := json.NewEncoder(cmd.OutOrStdout())
-					enc.SetIndent("", "  ")
-					return enc.Encode(rep)
+					return emitJSON(cmd.OutOrStdout(), rep)
 				}
 				_, _ = fmt.Fprint(cmd.OutOrStdout(), rep.Summary())
 				return nil
@@ -73,9 +70,7 @@ summary without touching the index.`,
 				return err
 			}
 			if g.JSON {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetIndent("", "  ")
-				return enc.Encode(map[string]any{
+				return emitJSON(cmd.OutOrStdout(), map[string]any{
 					"report":                  rep,
 					"symbols_with_coverage":   res.Symbols,
 					"files_matched":           res.FilesMatched,
@@ -109,7 +104,7 @@ func storeCoverage(cmd *cobra.Command, g *Global, filePath string, rep *coverage
 	ctx := cmd.Context()
 	dbPath := g.DBPath()
 	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
-		return registry.CoverageImportResult{}, fmt.Errorf("no index at %s — run 'graphlume init' first", dbPath)
+		return registry.CoverageImportResult{}, errNoIndex(dbPath)
 	}
 	db, err := openWritable(ctx, g, dbPath)
 	if err != nil {

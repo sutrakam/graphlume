@@ -81,6 +81,11 @@ func FuzzIgnoreMatcher(f *testing.F) {
 			if got := rs.prunes(p); got != firstPrune {
 				t.Fatalf("prunes(%q) changed between calls: %v then %v", p, firstPrune, got)
 			}
+			// The indexed set the walk builds must decide as the plain scan.
+			ix := ruleSet{}.extend(rs.pats)
+			if ix.ignored(p, false) != first || ix.ignored(p, true) != firstDir || ix.prunes(p) != firstPrune {
+				t.Fatalf("indexed rules decide %q differently from the plain scan; rules:\n%s", p, body)
+			}
 
 			// A directory-only rule can never exclude a file, so a path that is
 			// ignored as a file must also be ignored as a directory. The

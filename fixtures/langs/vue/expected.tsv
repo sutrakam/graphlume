@@ -22,6 +22,8 @@ Counter.vue	1	class	Counter
 Counter.vue	8	interface	Props
 Counter.vue	13	type_alias	Handler
 Counter.vue	15	class	Mode
+Counter.vue	16	constant	Fast
+Counter.vue	17	constant	Slow
 Counter.vue	20	constant	props
 Counter.vue	21	constant	emit
 Counter.vue	22	constant	model

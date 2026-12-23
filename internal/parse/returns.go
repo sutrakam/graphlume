@@ -18,8 +18,12 @@ import (
 // declaration the shape walk reads with its initialiser (see producerOf), which
 // is the other half: a return type nothing can be assigned from is unused.
 //
-// Left out, and why:
-//   - Go: exact already, through its type checker (internal/resolve/gotypes).
+// Go is read too. With the compiler's type checker (internal/resolve/gotypes)
+// its calls are exact already; without it (no Go toolchain on the machine, a
+// vendored tree, a checkout that does not build) the declared result is the
+// only thing that says what `c := dcnl()` holds. A Go function that returns
+// several values is read as its FIRST result, and only the first name of
+// `resp, err := f()` is linked to it (see declare).
 //
 // WHAT IS READ. The plain type name, through normalizeType: the same reading a
 // stated parameter or local type gets, so `?Order`, `Order?` and `&Order` are
@@ -35,8 +39,9 @@ import (
 // returnTypeNodes are, per language, the node types that define a function or
 // method, and the field that holds what it returns.
 var returnTypeNodes = map[string]map[string]string{
+	"go":         {"function_declaration": "result", "method_declaration": "result"},
 	"java":       {"method_declaration": "type"},
-	"c_sharp":    {"method_declaration": "returns", "local_function_statement": "type"},
+	"c_sharp":    {"method_declaration": "returns", "local_function_statement": "type", "property_declaration": "type"},
 	"typescript": tsReturnNodes,
 	"tsx":        tsReturnNodes,
 	"rust":       {"function_item": "return_type", "function_signature_item": "return_type"},
@@ -52,6 +57,11 @@ var returnTypeNodes = map[string]map[string]string{
 	// Swift's grammar labels the return type `name`, as it labels a parameter's
 	// type; swiftReturnType reads it by position instead.
 	"swift": {"function_declaration": "", "protocol_function_declaration": ""},
+	// Objective-C's return type is the parenthesised method_type before the
+	// selector, and a property's (or an instance variable's) type leads its
+	// struct_declaration; objcDeclaredType reads both. The compiler checks a
+	// message to a value of a stated class against that class.
+	"objc": {"method_definition": "", "method_declaration": "", "struct_declaration": ""},
 }
 
 var tsReturnNodes = map[string]string{
@@ -78,11 +88,25 @@ func (p *genericParser) definitionReturnTypes(tree *ts.Tree, src []byte, tags []
 		}
 	}()
 	root := tree.RootNode()
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
-		if !strings.HasPrefix(tag.Kind, "definition.method") && !strings.HasPrefix(tag.Kind, "definition.function") {
+		if p.entry.Name == "kotlin" && strings.HasPrefix(tag.Kind, "definition") {
+			if typ := kotlinAliasTarget(byRange, tag, p.lang, src); typ != "" {
+				if out == nil {
+					out = make(map[uint32]string, 16)
+				}
+				out[tag.NameRange.StartByte] = typ
+				continue
+			}
+		}
+		if !strings.HasPrefix(tag.Kind, "definition.method") && !strings.HasPrefix(tag.Kind, "definition.function") &&
+			((p.entry.Name != "c_sharp" && p.entry.Name != "objc") || tag.Kind != "definition.field") {
+			// A C# property is a field (lang_c_sharp.go) that states its type
+			// as a method states what it returns: `Parser.Default.Parse()` is
+			// a call on what `Default` declares it is.
 			continue
 		}
-		name := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		name := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		def := name
 		for i := 0; def != nil && i < 3; i++ {
 			if _, ok := nodes[def.Type(p.lang)]; ok {
@@ -105,13 +129,25 @@ func (p *genericParser) definitionReturnTypes(tree *ts.Tree, src []byte, tags []
 			typeNode = dartReturnType(def, p.lang)
 		case "swift":
 			typeNode = swiftReturnType(def, p.lang)
+		case "objc":
+			typeNode = objcDeclaredType(def, p.lang)
+		case "go":
+			typeNode = goFirstResult(def.ChildByFieldName(field, p.lang), p.lang)
 		default:
 			typeNode = def.ChildByFieldName(field, p.lang)
 		}
 		if typeNode == nil {
 			continue
 		}
-		if typ := plainReturnType(typeNode.Text(src), typeParameters(def, p.lang, src)); typ != "" {
+		plain := plainReturnType
+		if p.entry.Name == "go" {
+			plain = plainGoReturnType
+		}
+		typ := plain(typeNode.Text(src), typeParameters(def, p.lang, src))
+		if typ == "" && p.entry.Name == "rust" && normalizeType(typeNode.Text(src)) == "Self" {
+			typ = rustImplType(def, p.lang, src)
+		}
+		if typ != "" {
 			if out == nil {
 				out = make(map[uint32]string, 16)
 			}
@@ -119,6 +155,53 @@ func (p *genericParser) definitionReturnTypes(tree *ts.Tree, src []byte, tags []
 		}
 	}
 	return out
+}
+
+// goFirstResult is the type of the first value a Go function returns: the
+// result itself when it is one type, the first entry of a parenthesised list.
+func goFirstResult(result *ts.Node, lang *ts.Language) *ts.Node {
+	if result == nil {
+		return nil
+	}
+	if result.Type(lang) != "parameter_list" {
+		return result
+	}
+	// The list's first named entry; its type field is the first result.
+	if result.NamedChildCount() == 0 {
+		return nil
+	}
+	first := result.NamedChild(0)
+	if first == nil {
+		return nil
+	}
+	return first.ChildByFieldName("type", lang)
+}
+
+// goPredeclared are the names Go declares itself: none is a type of the
+// repository, and a repository type of the same name is shadowed in no file
+// that uses these without writing one.
+var goPredeclared = map[string]bool{
+	"bool": true, "byte": true, "complex64": true, "complex128": true, "error": true,
+	"float32": true, "float64": true, "int": true, "int8": true, "int16": true,
+	"int32": true, "int64": true, "rune": true, "string": true, "uint": true,
+	"uint8": true, "uint16": true, "uint32": true, "uint64": true, "uintptr": true,
+	"any": true, "comparable": true,
+}
+
+// plainGoReturnType reduces a Go result type to the one type a call on its
+// value reaches. Unlike plainReturnType it accepts a lowercase name, since an
+// unexported type is a type; and it refuses a package-qualified one
+// (`*http.Response`), whose last word names a type of ANOTHER package that a
+// type of the repository may share a name with.
+func plainGoReturnType(text, typeParams string) string {
+	t := normalizeType(text)
+	if t == "" || strings.ContainsAny(t, ".:\\ {}()") || goPredeclared[t] {
+		return ""
+	}
+	if len(t) == 1 || containsWord(typeParams, t) {
+		return ""
+	}
+	return t
 }
 
 // dartReturnType is the type a Dart function or method declares before its name:
@@ -129,8 +212,8 @@ func dartReturnType(def *ts.Node, lang *ts.Language) *ts.Node {
 	sig := def
 	if def.Type(lang) == "method_signature" {
 		sig = nil
-		for i := 0; i < def.ChildCount(); i++ {
-			if c := def.Child(i); c != nil && c.Type(lang) == "function_signature" {
+		for _, kid := range def.Children() {
+			if c := kid; c != nil && c.Type(lang) == "function_signature" {
 				sig = c
 				break
 			}
@@ -139,8 +222,7 @@ func dartReturnType(def *ts.Node, lang *ts.Language) *ts.Node {
 			return nil
 		}
 	}
-	for i := 0; i < sig.ChildCount(); i++ {
-		c := sig.Child(i)
+	for _, c := range sig.Children() {
 		if c == nil || !c.IsNamed() {
 			continue
 		}
@@ -154,13 +236,36 @@ func dartReturnType(def *ts.Node, lang *ts.Language) *ts.Node {
 	return nil
 }
 
+// kotlinAliasTarget is the type a Kotlin type alias stands for, stored as the
+// alias's return type: `typealias RawOption = NullableOption<String, String>`
+// is NullableOption. A value of the alias is a value of that type, so a call
+// on what `option()` returns (a RawOption) reaches what NullableOption
+// declares, and what is declared on its own alias in turn
+// (internal/resolve/infer/kotlinext.go). A function type
+// (`typealias Echo = (String) -> Unit`) names no type and is "".
+func kotlinAliasTarget(byRange *descIndex, tag ts.Tag, lang *ts.Language, src []byte) string {
+	name := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
+	if name == nil {
+		return ""
+	}
+	def := name.Parent()
+	if def == nil || def.Type(lang) != "type_alias" {
+		return ""
+	}
+	for _, c := range def.Children() {
+		if c != nil && c.IsNamed() && c.Type(lang) == "user_type" {
+			return plainReturnType(c.Text(src), typeParameters(def, lang, src))
+		}
+	}
+	return ""
+}
+
 // kotlinReturnType is the type a Kotlin function declares after its parameter
 // list: the direct user_type child before the body. A parameter's type lives
 // inside its own node, so the first direct type child is the return type.
 func kotlinReturnType(def *ts.Node, lang *ts.Language) *ts.Node {
 	var found *ts.Node
-	for i := 0; i < def.ChildCount(); i++ {
-		c := def.Child(i)
+	for _, c := range def.Children() {
 		if c == nil || !c.IsNamed() {
 			continue
 		}
@@ -179,8 +284,7 @@ func kotlinReturnType(def *ts.Node, lang *ts.Language) *ts.Node {
 // inside its `parameter` node, never a direct child of the declaration.
 func swiftReturnType(def *ts.Node, lang *ts.Language) *ts.Node {
 	var found *ts.Node
-	for i := 0; i < def.ChildCount(); i++ {
-		c := def.Child(i)
+	for _, c := range def.Children() {
 		if c == nil || !c.IsNamed() {
 			continue
 		}
@@ -201,8 +305,8 @@ func typeParameters(def *ts.Node, lang *ts.Language, src []byte) string {
 	if tp := def.ChildByFieldName("type_parameters", lang); tp != nil {
 		return tp.Text(src)
 	}
-	for i := 0; i < def.ChildCount(); i++ {
-		if c := def.Child(i); c != nil && c.IsNamed() && c.Type(lang) == "type_parameters" {
+	for _, kid := range def.Children() {
+		if c := kid; c != nil && c.IsNamed() && c.Type(lang) == "type_parameters" {
 			return c.Text(src)
 		}
 	}
@@ -261,6 +365,9 @@ func containsWord(text, word string) bool {
 var producerWrappers = map[string]bool{
 	"await_expression": true, "try_expression": true, "parenthesized_expression": true,
 	"non_null_expression": true,
+	// Go's right side of `:=` and `=` is a list, of one expression when there
+	// is one value to read.
+	"expression_list": true,
 }
 
 // producerOf returns the start byte of the name of the call a declaration's
@@ -278,8 +385,8 @@ func (w *shWalker) producerOf(value *ts.Node) uint32 {
 	n := value
 	for i := 0; i < 4 && n != nil && producerWrappers[n.Type(w.lang)]; i++ {
 		var inner *ts.Node
-		for j := 0; j < n.ChildCount(); j++ {
-			if c := n.Child(j); c != nil && c.IsNamed() && c.Type(w.lang) != "try_operator" {
+		for _, kid := range n.Children() {
+			if c := kid; c != nil && c.IsNamed() && c.Type(w.lang) != "try_operator" {
 				if inner != nil {
 					return 0
 				}
@@ -297,36 +404,172 @@ func (w *shWalker) producerOf(value *ts.Node) uint32 {
 	}
 	args := n.ChildByFieldName("arguments", w.lang)
 	if args == nil {
-		for j := 0; j < n.ChildCount(); j++ {
-			if c := n.Child(j); c != nil && c.IsNamed() && (strings.Contains(c.Type(w.lang), "argument") || c.Type(w.lang) == "call_suffix") {
+		for _, kid := range n.Children() {
+			if c := kid; c != nil && c.IsNamed() && (strings.Contains(c.Type(w.lang), "argument") || c.Type(w.lang) == "call_suffix") {
 				args = c
 				break
 			}
 		}
 	}
-	if args == nil || args.StartByte() <= n.StartByte() {
+	end := uint32(0)
+	switch {
+	case args != nil && args.StartByte() > n.StartByte():
+		end = args.StartByte()
+	case args == nil && producerOnlyLanguages[w.language] && n.ChildByFieldName("block", w.lang) == nil:
+		// Ruby calls with no parentheses and no arguments: `Time.now`.
+		end = n.EndByte()
+	default:
 		return 0
 	}
-	callee := w.src[n.StartByte():args.StartByte()]
-	if strings.ContainsAny(string(callee), "()") {
+	callee := w.src[n.StartByte():end]
+	if strings.ContainsAny(string(callee), "()") && !chainLanguages[w.language] {
 		// A receiver that is itself a call, or a parenthesised expression.
 		return 0
 	}
 	// The last call name that starts before the arguments.
-	i := sort.Search(len(w.callStarts), func(i int) bool { return w.callStarts[i] >= args.StartByte() }) - 1
+	i := sort.Search(len(w.callStarts), func(i int) bool { return w.callStarts[i] >= end }) - 1
 	if i < 0 || w.callStarts[i] < n.StartByte() {
 		return 0
 	}
 	best := w.callStarts[i]
 	bestEnd := w.callEnds[best]
-	if bestEnd > args.StartByte() {
+	if bestEnd > end {
 		return 0
 	}
 	// The name must be the callee's last word: what follows it is at most a
 	// type argument list, never a further member.
-	rest := strings.TrimSpace(string(w.src[bestEnd:args.StartByte()]))
+	rest := strings.TrimSpace(string(w.src[bestEnd:end]))
 	if rest != "" && !strings.HasPrefix(rest, "<") && !strings.HasPrefix(rest, "::<") {
 		return 0
 	}
+	if w.producerKeys == nil {
+		w.producerKeys = make(map[uint32]string, 8)
+	}
+	w.producerKeys[best] = strings.TrimSpace(string(callee))
 	return best
+}
+
+// # A module's instance: `export const store = new Store()`
+//
+// A JavaScript or TypeScript module that builds one instance of a class and
+// exports it is called through the instance: `import { store } from './store'`
+// and then `store.save()`. The constant names no function, so it has no return
+// type, but the language has said what it holds: the class it constructs, or
+// the type its declaration states (`const store: Store = make()`). That type
+// is recorded as the constant's ReturnType, the field the resolver reads to
+// type a value, so a call on the imported name binds the class's member.
+//
+// Only a declarator whose value is `new C(...)` with C a plain or dotted name,
+// or whose stated type is a plain type; a `let` or `var` that is reassigned
+// elsewhere is read the same way, as its declaration states.
+var scriptInstanceLanguages = map[string]bool{"javascript": true, "typescript": true, "tsx": true}
+
+func (p *genericParser) scriptInstanceTypes(tree *ts.Tree, src []byte, tags []ts.Tag, out *map[uint32]string) {
+	if !scriptInstanceLanguages[p.entry.Name] || tree == nil {
+		return
+	}
+	defer func() {
+		if recover() != nil {
+			RecoveredPanics.Add(1)
+		}
+	}()
+	root := tree.RootNode()
+	byRange := newDescIndex(root)
+	for _, tag := range tags {
+		if tag.Kind != "definition.constant" && tag.Kind != "definition.variable" {
+			continue
+		}
+		name := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		if name == nil {
+			continue
+		}
+		decl := name.Parent()
+		if decl == nil || decl.Type(p.lang) != "variable_declarator" {
+			continue
+		}
+		typ := ""
+		if t := decl.ChildByFieldName("type", p.lang); t != nil {
+			typ = plainReturnType(strings.TrimPrefix(strings.TrimSpace(t.Text(src)), ":"), "")
+		}
+		if v := decl.ChildByFieldName("value", p.lang); typ == "" && v != nil && v.Type(p.lang) == "new_expression" {
+			if ctor := v.ChildByFieldName("constructor", p.lang); ctor != nil {
+				switch ctor.Type(p.lang) {
+				case "identifier", "member_expression":
+					typ = plainReturnType(ctor.Text(src), "")
+				}
+			}
+		}
+		if typ == "" {
+			continue
+		}
+		if *out == nil {
+			*out = make(map[uint32]string, 4)
+		}
+		(*out)[tag.NameRange.StartByte] = typ
+	}
+}
+
+// rustImplType is the type an `impl` block is for, as seen from a function in
+// it: `-> Self` in `impl ByteClassSet { fn empty() -> Self }` returns a
+// ByteClassSet, and in `impl Default for Config` a Config. "" outside an impl
+// (a trait's own `-> Self` names no type) and for a type that is not a plain
+// name.
+func rustImplType(def *ts.Node, lang *ts.Language, src []byte) string {
+	for n, depth := def.Parent(), 0; n != nil && depth < 8; n, depth = n.Parent(), depth+1 {
+		switch n.Type(lang) {
+		case "impl_item":
+			t := n.ChildByFieldName("type", lang)
+			if t == nil {
+				return ""
+			}
+			return plainReturnType(t.Text(src), typeParameters(n, lang, src))
+		case "trait_item", "source_file":
+			return ""
+		}
+	}
+	return ""
+}
+
+// objcDeclaredType is the class an Objective-C method declares it returns,
+// `- (nullable Cache *)make`, or a property or instance variable declares it
+// holds, `@property Cache<P> *cache`: the type name, without its qualifiers,
+// pointer or protocol list. `id`, `instancetype` and a C type name no class.
+func objcDeclaredType(def *ts.Node, lang *ts.Language) *ts.Node {
+	typeOf := func(n *ts.Node) *ts.Node {
+		for _, kid := range n.Children() {
+			if kid == nil {
+				continue
+			}
+			switch kid.Type(lang) {
+			case "type_identifier":
+				return kid
+			case "generic_specifier":
+				for _, g := range kid.Children() {
+					if g != nil && g.Type(lang) == "type_identifier" {
+						return g
+					}
+				}
+				return nil
+			}
+		}
+		return nil
+	}
+	if def.Type(lang) == "struct_declaration" {
+		return typeOf(def)
+	}
+	for _, kid := range def.Children() {
+		if kid == nil || kid.Type(lang) != "method_type" {
+			continue
+		}
+		for _, t := range kid.Children() {
+			if t != nil && t.Type(lang) == "type_name" {
+				if n := typeOf(t); n != nil {
+					return n
+				}
+				return nil
+			}
+		}
+		return nil
+	}
+	return nil
 }

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/sutrakam/graphlume/internal/grammarset"
 )
 
 func mustDetector(t *testing.T, overrides ...Override) *Detector {
@@ -208,7 +208,7 @@ func TestTheExtensionTableAloneGetsTheseWrong(t *testing.T) {
 		"lib.lib":    "",           // nor Faust libraries
 	} {
 		got := ""
-		if e := grammars.DetectLanguage(name); e != nil {
+		if e := grammarset.DetectLanguage(name); e != nil {
 			got = e.Name
 		}
 		if got != was {
@@ -490,7 +490,7 @@ func TestEveryRuleTargetIsARealGrammar(t *testing.T) {
 		if name == "" {
 			return
 		}
-		if e := grammars.DetectLanguageByName(name); e == nil || e.Name != name {
+		if e := grammarset.DetectLanguageByName(name); e == nil || e.Name != name {
 			t.Errorf("%s routes to %q, which is not a grammar name", where, name)
 		}
 	}
@@ -572,8 +572,35 @@ func FuzzDetect(f *testing.F) {
 		if got.Language != "" && got.Method == "" {
 			t.Errorf("a language %q with no method", got.Language)
 		}
-		if got.Language != "" && grammars.DetectLanguageByName(got.Language) == nil {
+		if got.Language != "" && grammarset.DetectLanguageByName(got.Language) == nil {
 			t.Errorf("detected %q, which no grammar has", got.Language)
 		}
 	})
+}
+
+// TestNotebookIsPython: a Jupyter notebook is parsed as the Python in its code
+// cells (see internal/notebook), so it is detected as Python.
+func TestNotebookIsPython(t *testing.T) {
+	if got := FromName("analysis/report.ipynb"); got != "python" {
+		t.Errorf("FromName(report.ipynb) = %q, want python", got)
+	}
+	d, err := New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Detect("analysis/report.ipynb", []byte(`{"cells": []}`), nil); got.Language != "python" {
+		t.Errorf("Detect(report.ipynb) = %+v, want python", got)
+	}
+}
+
+func TestCheckLanguagesRefusesAnUnknownName(t *testing.T) {
+	if err := CheckLanguages([]string{"go", "Java", "csharp"}); err != nil {
+		t.Errorf("known names refused: %v", err)
+	}
+	if err := CheckLanguages([]string{"klingon"}); err == nil {
+		t.Error("an unknown language was accepted")
+	}
+	if err := CheckLanguages([]string{NoLanguage}); err == nil {
+		t.Error("the no-language marker was accepted as a language")
+	}
 }

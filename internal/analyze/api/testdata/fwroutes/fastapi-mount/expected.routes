@@ -1,0 +1,5 @@
+GET /app -> read_main [high] main.py:7
+GET /subapi/sub -> read_sub [high] main.py:15
+# absent
+GET /sub
+GET /static

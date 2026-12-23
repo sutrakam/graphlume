@@ -1,0 +1,24 @@
+{
+  "schema_version": 7,
+  "run_id": 1,
+  "registry_digest": "12ffde253d052b7bd8b0e1d324fc973407ec7d5d587bd789bdc5ba2f8993ec6f",
+  "oracle_sections": {
+    "client_calls": "3ee6d17681c47d5a6c61b2ca239770d3c6e0d9d983ad40b7306e9b14aad098f4",
+    "config_usages": "0f739951bf7113f5cb5a9690ef8c00b5c94d3f083792e3df6c69bf8f435c4e84",
+    "edges": "f3cd01f60ff4e1928f47d700497decdf1bf0554c26f1291ef9a21bdde1700f3a",
+    "files": "22c2cfb72c68cf2e4ce1139bbeb85c9bf8e08259bdd14552c3a217cb2cfd1c05",
+    "files_fts": "dbfdc1da5d1ffbb9423f43affbc0400b3f64d9a42abdd8074a5c534c5c9c53a7",
+    "generated_from": "531a7e3ff91f0eeefaf497f4ec9ecd4ef0531c17e94c8a9baac9428b27816e38",
+    "imports": "2df122aa3ec1f159e2ec58cb062b2708258e4de1e221efe1f10b385e35d607e5",
+    "infra_env_from": "fba2540c45d71723fad22dddaa88025a274fb7b66df578a9d6e49a28299a511a",
+    "infra_keys": "d9b92de350f4fbcec06e3c6ec3b15eecc4908e6cb17d2c9250efb21c6aabf29e",
+    "infra_limits": "56b87b5ffc11916ab0f636163c2f81ff7b8bbb38d22492f86dabf5c3fb18bbb3",
+    "infra_ports": "03dc2e3b7b89dc8068d15ef6cdff6276e90fe6cc732e8c33db8f2c928c78d6f2",
+    "infra_problems": "8c107c5623e9d7210110a220ca513a0fa2e5ec3a571b16283ff54cd37b5d3703",
+    "infra_units": "464f7512150624e394ea08a05a2a2f70ccdf5bf65574f678dea6645c3907983f",
+    "references": "40c1560b77da73bb78add635a03409a253ab8c33d3ff90f3757fe8726323f439",
+    "schema_columns": "09dd9560ffb1fc26096cfab1861a5a83d0da1f7f2d22e01ec1827459a89e3eab",
+    "symbols": "2fae9b6b14868645affbd039f1122c3d8235d514724f5a40beb7b74640c9bab0",
+    "table_accesses": "d518f4e67e73ea104e5c1de4f96ca2fdfa4d1e3a7fafffda3c0f90dfc81eb0e9"
+  }
+}

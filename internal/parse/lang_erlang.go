@@ -1,7 +1,7 @@
 package parse
 
 import (
-	"regexp"
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"strings"
 
 	ts "github.com/odvcencio/gotreesitter"
@@ -18,6 +18,7 @@ func init() {
 	registerDefinitions("erlang", erlangDefinitions, true)
 	registerClauseMerge("erlang", erlangClauseArity)
 	registerImportFix("erlang", erlangImport)
+	treeSupertypeAdders["erlang"] = erlangBehaviours
 
 	// Arity is part of an Erlang function's identity: `f/1` and `f/2` are two
 	// functions. A parameter list is the named children of its expr_args, and so
@@ -53,8 +54,8 @@ func erlangImport(_ string, imp Import) []Import {
 }
 
 var (
-	erlangImportAttr = regexp.MustCompile(`(?s)^-\s*import\s*\(\s*([a-z][A-Za-z0-9_@]*|'[^']*')\s*,\s*\[(.*)\]\s*\)`)
-	erlangFunArity   = regexp.MustCompile(`([a-z][A-Za-z0-9_@]*|'[^']*')\s*/\s*(\d+)`)
+	erlangImportAttr = relazy.New(`(?s)^-\s*import\s*\(\s*([a-z][A-Za-z0-9_@]*|'[^']*')\s*,\s*\[(.*)\]\s*\)`)
+	erlangFunArity   = relazy.New(`([a-z][A-Za-z0-9_@]*|'[^']*')\s*/\s*(\d+)`)
 )
 
 // erlangShape reads what a call was made on from the text before its name. The
@@ -116,3 +117,40 @@ const erlangDefinitions = `
 (pp_define (macro_lhs . [(var) (atom)] @name .)) @definition.constant
 (pp_define (macro_lhs . [(var) (atom)] @name . (var_args))) @definition.function
 `
+
+// erlangBehaviours reads `-behaviour(gen_server).` and `-behavior(m).`: the
+// module implements the callbacks the behaviour module declares. The reference
+// is declared for the module the file defines. The module's symbol covers only
+// its `-module(m).` line, so a reference on a line of its own had no
+// definition around it to start from, and resolved to no edge.
+func erlangBehaviours(root *ts.Node, lang *ts.Language, src []byte) ([]ts.Tag, map[uint32]string) {
+	module := ""
+	var names []*ts.Node
+	var stmts []*ts.Node
+	for _, kid := range root.Children() {
+		if kid == nil {
+			continue
+		}
+		switch kid.Type(lang) {
+		case "module_attribute":
+			if a := kid.NamedChild(0); a != nil && a.Type(lang) == "atom" && module == "" {
+				module = a.Text(src)
+			}
+		case "behaviour_attribute":
+			if a := kid.NamedChild(0); a != nil && a.Type(lang) == "atom" {
+				names = append(names, a)
+				stmts = append(stmts, kid)
+			}
+		}
+	}
+	if module == "" || len(names) == 0 {
+		return nil, nil
+	}
+	tags := make([]ts.Tag, 0, len(names))
+	by := make(map[uint32]string, len(names))
+	for i, a := range names {
+		tags = append(tags, ts.Tag{Kind: "reference.implementation", Name: a.Text(src), Range: stmts[i].Range(), NameRange: a.Range()})
+		by[a.StartByte()] = module
+	}
+	return tags, by
+}

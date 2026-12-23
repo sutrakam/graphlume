@@ -301,22 +301,14 @@ func TestInheritanceCaptureNamesReachTheIntendedEdgeKind(t *testing.T) {
 // retries so a rejection costs edges rather than every symbol in the language —
 // but a silent drop is still a silent recall loss, so it is asserted here.
 func TestInheritanceQueriesCompileForEveryLanguage(t *testing.T) {
-	probe := map[string]string{
-		"go": "x.go", "java": "X.java", "typescript": "x.ts",
-		"tsx": "x.tsx", "javascript": "x.js", "python": "x.py",
-		"ruby": "x.rb", "c_sharp": "x.cs", "rust": "x.rs", "cpp": "x.cc",
-		"php": "x.php", "kotlin": "x.kt", "scala": "x.scala",
-		"apex": "x.cls", "solidity": "x.sol",
-	}
+	// By language name, not by a probe file: every language that has a query
+	// is checked, and an extension two languages share (.m, .fs) cannot pick
+	// the wrong grammar.
+	reg := NewRegistry().(*registry)
 	for _, lang := range InheritanceLanguages() {
-		file, ok := probe[lang]
-		if !ok {
-			t.Errorf("%s has an inheritance query but no probe file in this test", lang)
-			continue
-		}
-		p := NewRegistry().ForFile(file)
+		p := reg.plainFor(lang)
 		if p == nil {
-			t.Errorf("%s: no parser for %s", lang, file)
+			t.Errorf("%s: no parser", lang)
 			continue
 		}
 		gp, ok := p.(*genericParser)

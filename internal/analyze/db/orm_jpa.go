@@ -88,7 +88,12 @@ var jpaHandleTypes = map[string]bool{
 func jpaStatements(src string) []ORMStatement {
 	toks := lexBraced(src)
 	if !usesJPA(toks) {
-		return nil
+		// A controller or service: no JPA import, only a field typed as a
+		// repository interface that another file declares.
+		if !strings.Contains(src, "Repository") && !strings.Contains(src, "Repo ") {
+			return nil
+		}
+		return jpaRepositoryUses(toks, matchIndex(toks), javaVarTypes(toks), nil)
 	}
 	match := matchIndex(toks)
 
@@ -119,6 +124,63 @@ func jpaStatements(src string) []ORMStatement {
 
 	out = append(out, jpaRepositoryAccesses(toks, match, ents)...)
 	out = append(out, jpaSessionAccesses(toks, match, ents, vars)...)
+	out = append(out, jpaRepositoryUses(toks, match, vars, jpaRepositoryNames(toks))...)
+	return out
+}
+
+// jpaRepositoryNames are the interfaces this file declares; a call on one of
+// them here is already read by jpaRepositoryAccesses' own declarations.
+func jpaRepositoryNames(toks []token) map[string]bool {
+	out := map[string]bool{}
+	for i := 0; i+1 < len(toks); i++ {
+		if toks[i].kind == tokIdent && toks[i].text == "interface" && toks[i+1].kind == tokIdent {
+			out[toks[i+1].text] = true
+		}
+	}
+	return out
+}
+
+// jpaRepositoryType reports whether a declared type is named as a Spring
+// Data repository is: OwnerRepository, UserRepo, OrderDao.
+func jpaRepositoryType(ty string) bool {
+	return isTypeName(ty) && !jpaHandleTypes[ty] && len(ty) > 4 &&
+		(strings.HasSuffix(ty, "Repository") || strings.HasSuffix(ty, "Repo") ||
+			strings.HasSuffix(ty, "Dao") || strings.HasSuffix(ty, "DAO"))
+}
+
+// jpaRepositoryUses reads calls on a variable declared as a repository
+// interface another file declares: `this.owners.save(owner)` where `owners`
+// is an OwnerRepository. The method is classified as Spring Data classifies
+// a derived query, which also covers the inherited save, findAll, findById,
+// deleteById and count. The table is the repository's entity's, which only
+// the repository's own file states: the use is staged by the repository's
+// name and bound when some file declares that repository.
+func jpaRepositoryUses(toks []token, match []int, vars pyVars, local map[string]bool) []ORMStatement {
+	var out []ORMStatement
+	for _, c := range chainsIn(toks, match) {
+		for k := 1; k < len(c.segs); k++ {
+			s, recv := c.segs[k], c.segs[k-1]
+			if !s.called || recv.called {
+				continue
+			}
+			ty, ok := vars.at(recv.name, c.line)
+			if !ok || !jpaRepositoryType(ty) || local[ty] {
+				continue
+			}
+			access := jpaMethodAccess(s.name)
+			if access == "" {
+				continue
+			}
+			line := s.line
+			if line == 0 {
+				line = c.line
+			}
+			if st, ok := emit("jpa", "jpa."+s.name, access, line, true, EntityRef(ormGuess, ty)); ok {
+				out = append(out, st)
+			}
+			break
+		}
+	}
 	return out
 }
 
@@ -132,6 +194,12 @@ func usesJPA(toks []token) bool {
 			return true
 		}
 		if _, ok := jpaRepoBases[t.text]; ok && t.text != "Repository" {
+			return true
+		}
+		// `interface VetRepository extends Repository<Vet, Integer>`: the
+		// marker interface, which the word alone does not prove.
+		if t.text == "Repository" && i > 0 && toks[i-1].text == "extends" &&
+			i+1 < len(toks) && isPunct(toks[i+1], "<") {
 			return true
 		}
 		if i > 0 && isPunct(toks[i-1], "@") {
@@ -161,7 +229,13 @@ func (e jpaEntityIndex) tableFor(typeName string) mapping {
 	if m, ok := e.table[typeName]; ok {
 		return m
 	}
-	return jpaDefaultTable(typeName)
+	// The entity is declared in another file, which is where its
+	// `@Table(name=…)` is: staged as a reference to the entity, carrying the
+	// naming strategy's table for when no file here declares it.
+	if d := jpaDefaultTable(typeName); d.table != "" {
+		return mapping{table: EntityRef(ormFallback+d.table, typeName), certain: true}
+	}
+	return mapping{}
 }
 
 // jpaDefaultTable applies Spring Boot's CamelCaseToUnderscoresNamingStrategy,
@@ -230,7 +304,10 @@ func jpaEntities(toks []token, match []int) jpaEntityIndex {
 			pending = nil
 			continue
 		}
-		if isPunct(t, ";") || isPunct(t, "{") || isPunct(t, "}") {
+		// Kotlin declares fields as constructor parameters, so a comma or the
+		// closing parenthesis ends a declaration too.
+		if isPunct(t, ";") || isPunct(t, "{") || isPunct(t, "}") ||
+			((isPunct(t, ",") || isPunct(t, ")")) && len(pending) > 0) {
 			// A field or method declaration ends here; a `@Column(name=...)`
 			// that was waiting for one names a column.
 			for _, a := range pending {
@@ -273,6 +350,13 @@ func jpaRepositoryAccesses(toks []token, match []int, ents jpaEntityIndex) []ORM
 				continue
 			}
 			entity, base = ent, toks[j].text
+			if mode == "" {
+				// The marker interface `Repository<Vet, Integer>` promises
+				// no operation, but it does say whose repository this is:
+				// recorded as a use of unstated kind, so a call on the
+				// repository from another file finds its entity.
+				mode = AccessUnknown
+			}
 			if mode != "" {
 				m := ents.tableFor(ent)
 				if st, ok := emit("jpa", "jpa."+toks[j].text, mode, toks[i].line, m.certain, m.table); ok {
@@ -362,7 +446,7 @@ func javaFirstTypeArg(toks []token, from, to int) string {
 }
 
 // jpaSessionAccesses reads EntityManager and Hibernate Session calls.
-func jpaSessionAccesses(toks []token, match []int, ents jpaEntityIndex, vars map[string]string) []ORMStatement {
+func jpaSessionAccesses(toks []token, match []int, ents jpaEntityIndex, vars pyVars) []ORMStatement {
 	var out []ORMStatement
 	for _, c := range chainsIn(toks, match) {
 		if !jpaChainQualifies(c, vars) {
@@ -396,12 +480,12 @@ func jpaSessionAccesses(toks []token, match []int, ents jpaEntityIndex, vars map
 
 // jpaChainQualifies requires the receiver to be DECLARED as a persistence
 // handle somewhere in the file. A name is not evidence; a type is.
-func jpaChainQualifies(c chain, vars map[string]string) bool {
+func jpaChainQualifies(c chain, vars pyVars) bool {
 	for _, s := range c.segs {
 		if s.called {
 			continue
 		}
-		if jpaHandleTypes[vars[s.name]] {
+		if ty, _ := vars.at(s.name, c.line); jpaHandleTypes[ty] {
 			return true
 		}
 	}
@@ -410,7 +494,7 @@ func jpaChainQualifies(c chain, vars map[string]string) bool {
 
 // javaEntityArg finds the entity an operation was handed: a class literal
 // (`Order.class`), or an argument whose declared type is a class.
-func javaEntityArg(args []token, vars map[string]string) string {
+func javaEntityArg(args []token, vars pyVars) string {
 	for i := 0; i+2 < len(args); i++ {
 		if args[i].kind == tokIdent && isPunct(args[i+1], ".") &&
 			args[i+2].kind == tokIdent && args[i+2].text == "class" &&
@@ -418,11 +502,18 @@ func javaEntityArg(args []token, vars map[string]string) string {
 			return args[i].text
 		}
 	}
+	// Kotlin's class literal: `Order::class.java`.
+	for i := 0; i+3 < len(args); i++ {
+		if args[i].kind == tokIdent && isPunct(args[i+1], ":") && isPunct(args[i+2], ":") &&
+			args[i+3].kind == tokIdent && args[i+3].text == "class" && isTypeName(args[i].text) {
+			return args[i].text
+		}
+	}
 	for _, t := range args {
 		if t.kind != tokIdent {
 			continue
 		}
-		if ty, ok := vars[t.text]; ok && isTypeName(ty) && !jpaHandleTypes[ty] {
+		if ty, ok := vars.at(t.text, t.line); ok && isTypeName(ty) && !jpaHandleTypes[ty] {
 			return ty
 		}
 	}
@@ -435,21 +526,29 @@ func javaEntityArg(args []token, vars map[string]string) string {
 // this reads declarations rather than inferring from initialisers. `List<Order>
 // orders` resolves to `Order`, because the element type is the one that names a
 // table.
-func javaVarTypes(toks []token) map[string]string {
-	out := make(map[string]string)
+func javaVarTypes(toks []token) pyVars {
+	out := pyVars{}
 	for i := 1; i+1 < len(toks); i++ {
 		name := toks[i]
 		if name.kind != tokIdent || isTypeName(name.text) {
 			continue
 		}
 		next := toks[i+1]
+		// Kotlin states the type after a colon: `val em: EntityManager`,
+		// `val rows: List<Order>`.
+		if isPunct(next, ":") && i+2 < len(toks) && !isPunct(toks[i+2], ":") && !isPunct(toks[i-1], ":") {
+			if ty := kotlinDeclaredType(toks, i+2); ty != "" {
+				out.add(name.text, name.line, ty)
+			}
+			continue
+		}
 		if !isPunct(next, "=") && !isPunct(next, ";") && !isPunct(next, ",") && !isPunct(next, ")") {
 			continue
 		}
 		prev := toks[i-1]
 		switch {
 		case prev.kind == tokIdent && isTypeName(prev.text):
-			out[name.text] = prev.text
+			out.add(name.text, name.line, prev.text)
 		case isPunct(prev, ">"):
 			// A generic: walk back to the opening angle bracket and take the
 			// last type named inside it.
@@ -463,9 +562,31 @@ func javaVarTypes(toks []token) map[string]string {
 				}
 			}
 			if last != "" {
-				out[name.text] = last
+				out.add(name.text, name.line, last)
 			}
 		}
 	}
 	return out
+}
+
+// kotlinDeclaredType reads the type after `name:` — `EntityManager`,
+// `EntityManager?`, or the last type named inside a generic such as
+// `List<Order>` — and returns "" when there is none.
+func kotlinDeclaredType(toks []token, from int) string {
+	if from >= len(toks) || toks[from].kind != tokIdent {
+		return ""
+	}
+	last := toks[from].text
+	if from+1 < len(toks) && isPunct(toks[from+1], "<") {
+		last = ""
+		for j := from + 2; j < len(toks) && j < from+16 && !isPunct(toks[j], ">"); j++ {
+			if toks[j].kind == tokIdent && isTypeName(toks[j].text) {
+				last = toks[j].text
+			}
+		}
+	}
+	if isTypeName(last) {
+		return last
+	}
+	return ""
 }

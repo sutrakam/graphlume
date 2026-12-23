@@ -96,7 +96,7 @@ func scanCTokens(src []byte) []ctok {
 	toks := make([]ctok, 0, len(src)/5)
 	n := len(src)
 	lineStart := true
-	for i := 0; i < n; {
+	for i := bomLen(src); i < n; {
 		c := src[i]
 		switch {
 		case c == '\n':
@@ -105,12 +105,7 @@ func scanCTokens(src []byte) []ctok {
 		case c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v':
 			i++
 		case c == '/' && i+1 < n && src[i+1] == '/':
-			for i < n && src[i] != '\n' {
-				if src[i] == '\\' && i+1 < n {
-					i++
-				}
-				i++
-			}
+			i = lineCommentEnd(src, i, true)
 		case c == '/' && i+1 < n && src[i+1] == '*':
 			i += 2
 			for i < n && (src[i] != '*' || i+1 >= n || src[i+1] != '/') {
@@ -197,13 +192,17 @@ func isIdentStart(c byte) bool {
 func isIdentByte(c byte) bool { return isIdentStart(c) || c >= '0' && c <= '9' }
 
 // skipQuoted returns the index after the string or character literal that
-// opens at i. An unterminated literal ends at the end of its line.
+// opens at i. An unterminated literal ends at the end of its line; a
+// backslash before "\n" or "\r\n" continues it.
 func skipQuoted(src []byte, i int) int {
 	q := src[i]
 	i++
 	for i < len(src) && src[i] != '\n' {
 		if src[i] == '\\' && i+1 < len(src) {
 			i += 2
+			if src[i-1] == '\r' && i < len(src) && src[i] == '\n' {
+				i++ // a continuation written with CRLF
+			}
 			continue
 		}
 		if src[i] == q {
@@ -299,6 +298,11 @@ func findMacroCandidates(src []byte, language string) []macroCandidate {
 		}
 		for _, c := range s.trailingMacros(i) {
 			add(c)
+		}
+		if s.objc {
+			if c, ok := s.objcTrailingMacro(i); ok {
+				add(c)
+			}
 		}
 	}
 	if language == "c" {
@@ -509,6 +513,17 @@ func (s *candScan) declMacros(i int) []macroCandidate {
 		(lastFrom == 0 || bytes.IndexByte(s.src[s.toks[lastFrom-1].end:s.toks[lastFrom].start], '\n') >= 0) {
 		return found
 	}
+	// A macro call that is a statement of its own, with no semicolon, on lines
+	// of its own in front of the next declaration:
+	//   GTEST_DISABLE_MSC_WARNINGS_PUSH_(4251 /* ... */)
+	//   namespace testing {
+	// Only one written at the start of its line, as a namespace-level
+	// statement is: an indented one is in a body, where `ASSERT_EQ(a, b)` on a
+	// line of its own is a statement the grammar reads, and blanking such
+	// calls in gtest_unittest.cc lost two of its functions.
+	if s.cpp && len(found) == 1 && hasParen && s.onOwnLines(lastFrom, j) && s.atLineStart(lastFrom) {
+		return found
+	}
 	if notDeclaration[s.word(j)] {
 		return nil
 	}
@@ -624,8 +639,12 @@ func (s *candScan) trailingMacros(i int) []macroCandidate {
 	if open <= 0 || !s.punct(open, '(') {
 		return nil
 	}
-	name := s.word(open - 1)
-	if name == "" || controlWords[name] || notDeclaration[name] || isMacroName(name) {
+	nameTok := open - 1
+	name := s.word(nameTok)
+	if op, ok := s.operatorBefore(open); ok {
+		// `T& operator=(T&& rhs) MACRO {`: the list is an operator's.
+		nameTok = op
+	} else if name == "" || controlWords[name] || notDeclaration[name] || isMacroName(name) {
 		return nil
 	}
 	var found []macroCandidate
@@ -641,10 +660,18 @@ func (s *candScan) trailingMacros(i int) []macroCandidate {
 	if len(found) == 0 {
 		return nil
 	}
+	// Specifiers written after the annotation belong to the same declarator:
+	//   ~Exception() YAML_CPP_NOEXCEPT override;      void f() FOO final = 0;
+	for s.cpp && (s.word(k) == "override" || s.word(k) == "final" || s.word(k) == "const" || s.word(k) == "noexcept") {
+		k++
+	}
+	if s.cpp && s.punct(k, '=') && (s.word(k+1) == "default" || s.word(k+1) == "delete" || s.toks[min(k+1, len(s.toks)-1)].kind == ctOther) {
+		k += 2
+	}
 	switch {
 	case s.punct(k, '{'):
 		for n := range found {
-			found[n].expect = s.toks[open-1].start
+			found[n].expect = s.toks[nameTok].start
 		}
 	case s.punct(k, ';'):
 	case s.punct(k, ':') && !s.punct(k+1, ':') && s.cpp:
@@ -654,6 +681,85 @@ func (s *candScan) trailingMacros(i int) []macroCandidate {
 		return nil
 	}
 	return found
+}
+
+// objcTrailingMacro handles an availability annotation written at the end of
+// an Objective-C declaration, after a name or a closing parenthesis and right
+// before the `;` or the `{` that ends it:
+//
+//	@property (nonatomic, strong) NSURLSessionTaskMetrics *metrics AF_API_AVAILABLE(ios(10));
+//	typedef void (^Block)(NSURLSessionTaskMetrics *m) AF_API_AVAILABLE(ios(10));
+//	- (void)setBlock:(void (^)(id))block AF_API_AVAILABLE(ios(10)) {
+//
+// The grammar knows the platform's own API_AVAILABLE but not a project's copy
+// of it, and reads the rest of the class as an error. Only a macro with an
+// argument list is taken, and only in a declaration that begins with `-`, `+`,
+// `@property` or `typedef`.
+func (s *candScan) objcTrailingMacro(i int) (macroCandidate, bool) {
+	if i == 0 || !s.punct(i+1, '(') || (s.word(i-1) == "" && !s.punct(i-1, ')')) {
+		return macroCandidate{}, false
+	}
+	c, next, ok := s.macroAt(i)
+	if !ok || !s.punct(next, ';') && !s.punct(next, '{') {
+		return macroCandidate{}, false
+	}
+	j := i - 1
+	for ; j >= 0 && i-j < 400; j-- {
+		t := s.toks[j]
+		if t.kind == ctDir || t.kind == ctPunct && (t.c == ';' || t.c == '{' || t.c == '}') {
+			break
+		}
+	}
+	if j < 0 || i-j >= 400 {
+		j = -1
+	}
+	first := j + 1
+	switch {
+	case s.punct(first, '-'), s.punct(first, '+'), s.word(first) == "typedef":
+	case s.punct(first, '@') && s.word(first+1) == "property":
+	default:
+		return macroCandidate{}, false
+	}
+	return c, true
+}
+
+// operatorBefore reports whether the parameter list that opens at token open
+// is a C++ operator's, `operator=(`, `operator==(`, `operator()(`, `operator[](`,
+// and returns the index of the `operator` token. An operator whose symbol is a
+// word (`operator bool(`, `operator new(`) is read as a name by the caller.
+func (s *candScan) operatorBefore(open int) (int, bool) {
+	if !s.cpp {
+		return 0, false
+	}
+	for n := 1; n <= 3 && open-n >= 0; n++ {
+		t := s.toks[open-n]
+		if t.kind != ctPunct {
+			return 0, false
+		}
+		if s.word(open-n-1) == "operator" {
+			return open - n - 1, true
+		}
+	}
+	return 0, false
+}
+
+// onOwnLines reports whether tokens [from, to) begin a line and end one: a
+// newline lies before token from (or it is the first) and before token to.
+func (s *candScan) onOwnLines(from, to int) bool {
+	if to >= len(s.toks) || to <= from {
+		return false
+	}
+	if bytes.IndexByte(s.src[s.toks[to-1].end:s.toks[to].start], '\n') < 0 {
+		return false
+	}
+	return from == 0 || bytes.IndexByte(s.src[s.toks[from-1].end:s.toks[from].start], '\n') >= 0
+}
+
+// atLineStart reports whether token i is the first thing on its line, with no
+// indentation before it.
+func (s *candScan) atLineStart(i int) bool {
+	at := s.toks[i].start
+	return at == 0 || s.src[at-1] == '\n'
 }
 
 // definesBody reports whether the parameter list that opens at token i is
@@ -877,7 +983,7 @@ func (p *genericParser) retryMaskedWithin(ctx context.Context, tree *ts.Tree, st
 		for _, c := range cands {
 			names[c.name] = true
 		}
-		macroDue = len(cands) > 0 && (stop.early || troubleAtCandidates(root, cands, tags, names))
+		macroDue = len(cands) > 0 && (stop.early || troubleAtCandidates(root, src, cands, tags, names) || emptyErrorTree(root))
 	}
 
 	// The conditional mask: groups by text, and error nodes on or next to
@@ -893,6 +999,29 @@ func (p *genericParser) retryMaskedWithin(ctx context.Context, tree *ts.Tree, st
 				errs = append(errs, condSpan{max(0, stop.parsedBytes-4096), len(src)})
 			}
 			plan = planCondMask(src, buildCondGroups(dirs), errs)
+			if lang == "c_sharp" && root.IsError() {
+				// The parse failed at the root: the whole file is one error
+				// node, and the leaf errors under it are where the parser gave
+				// up, not beside the group that made it (gotreesitter v0.59
+				// recovers that way). Nothing places the trouble, so every
+				// group is masked, and the guard judges the reading. C# only:
+				// a C or C++ file's groups hold alternative definitions (one
+				// per platform), and masking them all loses those of every
+				// branch not kept, which the guard accepts as legitimately
+				// blanked (lz4.c lost 28 definitions that way).
+				plan.selectAll(src)
+			}
+			if lang == "c_sharp" {
+				plan.selectCSModifierGroups(src)
+			}
+		}
+	} else if condOK && lang == "c_sharp" && root != nil && bytes.Contains(src, []byte("#if")) {
+		// A clean C# tree can still have lost declarations to a group that
+		// holds only modifiers; see selectCSModifierGroups.
+		if dirs := scanCondDirectives(src, true); len(dirs) > 0 {
+			groups := buildCondGroups(dirs)
+			plan = &condPlan{groups: groups, selected: make([]bool, len(groups))}
+			plan.selectCSModifierGroups(src)
 		}
 	}
 	condDue := !plan.empty()
@@ -902,7 +1031,7 @@ func (p *genericParser) retryMaskedWithin(ctx context.Context, tree *ts.Tree, st
 	// stopped, is looked at.
 	var spans []maskSpan
 	if sm.find != nil && root != nil && (stop.early || root.HasError() || sm.silent) {
-		spans = sm.find(src)
+		spans = safeFindMaskSpans(sm.find, src)
 		if len(spans) == 0 || !stop.early && !sm.silent && !troubleFrom(root, spans[0].start) {
 			spans = nil
 		}
@@ -944,14 +1073,27 @@ func (p *genericParser) retryMaskedWithin(ctx context.Context, tree *ts.Tree, st
 		if maskRetryObserver != nil {
 			maskRetryObserver(maskRetry{Language: lang, SourceBytes: len(src), Took: time.Since(began), Outcome: "unparsed"})
 		}
+		// A cancelled or shorter masked parse is never read; nil-safe.
+		tree2.Release()
+		return nil
+	}
+	if deeper(tree2.RootNode(), maxQueryDepth) {
+		// The masked tree is held to the plain parse's bound: its query is
+		// quadratic in depth and has no clock (see maxQueryDepth).
+		if maskRetryObserver != nil {
+			maskRetryObserver(maskRetry{Language: lang, SourceBytes: len(src), Took: time.Since(began), Outcome: "too deep"})
+		}
+		tree2.Release()
 		return nil
 	}
 	tags2, implementers2, err := p.tagTree(tree2, masked)
 	if err != nil {
+		tree2.Release()
 		return nil
 	}
 	var mc *maskContext
-	if condDue || stop.early || len(spans) > 0 || macroDue && lang == "c" {
+	empty := emptyErrorTree(root)
+	if condDue || stop.early || len(spans) > 0 || macroDue && lang == "c" || empty {
 		// C's macro mask is judged with the same extra rules as the
 		// conditional one: a kernel file whose plain parse is one error node
 		// that swallowed most of it is not compared with a masked parse by
@@ -963,10 +1105,18 @@ func (p *genericParser) retryMaskedWithin(ctx context.Context, tree *ts.Tree, st
 			plainEarly: stop.early, maskedEarly: stop2.early,
 			plainParsed: stop.parsedBytes, maskedParsed: stop2.parsedBytes,
 		}
+		if condDue {
+			mc.plainErrs = append(mc.plainErrs, plan.followingErrors(src, mc.plainErrs)...)
+		}
 		for _, sp := range spans {
 			if sp.drop {
 				mc.dropped = append(mc.dropped, condSpan{sp.start, sp.start + len(sp.repl)})
 			}
+		}
+		if empty && !stop.early {
+			// A parse that gave up on the whole file read none of it, whatever
+			// it counted: it is judged as one that stopped at the start.
+			mc.plainEarly, mc.plainParsed = true, 0
 		}
 		if len(spans) > 0 && sm.swallows && !stop.early {
 			// The plain parse reached the end of the file, but by reading
@@ -1106,8 +1256,8 @@ func errorSpans(root *ts.Node) []condSpan {
 func leafErrorSpans(root *ts.Node) []condSpan {
 	var out []condSpan
 	walkErrors(root, func(n *ts.Node) bool {
-		for i := 0; i < n.ChildCount(); i++ {
-			if c := n.Child(i); c != nil && (c.IsError() || c.IsMissing() || c.HasError()) {
+		for _, kid := range n.Children() {
+			if c := kid; c != nil && (c.IsError() || c.IsMissing() || c.HasError()) {
 				return true
 			}
 		}
@@ -1200,11 +1350,17 @@ func wordSet(s string) map[string]bool {
 }
 
 // troubleAtCandidates reports whether the plain parse shows trouble where a
-// candidate sits: an error or missing node overlapping one, or a definition
-// named after one.
-func troubleAtCandidates(root *ts.Node, cands []macroCandidate, tags []ts.Tag, names map[string]bool) bool {
+// candidate sits: an error or missing node overlapping one, or starting after
+// one and no later than the end of the next line, or a definition named after
+// one.
+//
+// The second is the parse that took the macro in: `NS_BEGIN` alone on a line
+// before `namespace details {` or `class stopwatch {` is read, from
+// gotreesitter v0.59, as the return type of a function, with no error on the
+// macro and the error in the declaration after it.
+func troubleAtCandidates(root *ts.Node, src []byte, cands []macroCandidate, tags []ts.Tag, names map[string]bool) bool {
 	for _, t := range tags {
-		if len(t.Kind) > len("definition") && t.Kind[:len("definition")] == "definition" && t.Kind != cMacroDefinitionTag && names[t.Name] {
+		if len(t.Kind) > len("definition") && isDefinitionTag(t.Kind) && t.Kind != cMacroDefinitionTag && names[t.Name] {
 			return true
 		}
 	}
@@ -1222,11 +1378,15 @@ func troubleAtCandidates(root *ts.Node, cands []macroCandidate, tags []ts.Tag, n
 	if root == nil || !root.HasError() {
 		return false
 	}
+	after := make([]int, len(cands))
+	for i, c := range cands {
+		after[i] = endOfNextLine(src, c.end)
+	}
 	found := false
 	walkErrors(root, func(n *ts.Node) bool {
 		a, b := int(n.StartByte()), int(n.EndByte())
-		for _, c := range cands {
-			if c.start < b && a < c.end || a == b && a >= c.start && a <= c.end {
+		for i, c := range cands {
+			if c.start < b && a < c.end || a == b && a >= c.start && a <= c.end || a >= c.end && a < after[i] {
 				found = true
 				return false
 			}
@@ -1234,6 +1394,30 @@ func troubleAtCandidates(root *ts.Node, cands []macroCandidate, tags []ts.Tag, n
 		return true
 	})
 	return found
+}
+
+// endOfNextLine is the offset of the line feed that ends the line after the
+// one holding at, or the end of src.
+func endOfNextLine(src []byte, at int) int {
+	at = min(max(at, 0), len(src))
+	k := bytes.IndexByte(src[at:], '\n')
+	if k < 0 {
+		return len(src)
+	}
+	at += k + 1
+	if k2 := bytes.IndexByte(src[at:], '\n'); k2 >= 0 {
+		return at + k2
+	}
+	return len(src)
+}
+
+// emptyErrorTree reports a parse that gave up on the whole file: a root marked
+// as having an error with nothing under it, so no error node exists for a
+// candidate to sit in. googletest's gmock-actions.h, 2,360 lines that end in
+// `GTEST_DISABLE_MSC_WARNINGS_POP_()` before the closing `#endif`, came back
+// that way and defined nothing; without the macro it defines 227 names.
+func emptyErrorTree(root *ts.Node) bool {
+	return root != nil && root.HasError() && root.NamedChildCount() == 0
 }
 
 // walkErrors visits every error and missing node, entering only subtrees the
@@ -1252,8 +1436,9 @@ func walkErrors(root *ts.Node, visit func(*ts.Node) bool) {
 		if n.IsMissing() || !n.HasError() {
 			continue
 		}
-		for i := n.ChildCount() - 1; i >= 0; i-- {
-			if c := n.Child(i); c != nil && (c.HasError() || c.IsError() || c.IsMissing()) {
+		kids := n.Children()
+		for i := len(kids) - 1; i >= 0; i-- {
+			if c := kids[i]; c != nil && (c.HasError() || c.IsError() || c.IsMissing()) {
 				stack = append(stack, c)
 			}
 		}
@@ -1425,7 +1610,19 @@ func errorBytes(root *ts.Node) int {
 	return total
 }
 
-func isDefinitionTag(kind string) bool { return strings.HasPrefix(kind, "definition") }
+func isDefinitionTag(kind string) bool {
+	return strings.HasPrefix(kind, "definition") && !strings.HasSuffix(kind, cDeclTagSuffix)
+}
+
+// cDeclTagSuffix ends the capture of a C or C++ declaration the mask guards
+// do not weigh: an object-like macro, an enumerator, an enum or a union, a
+// file-level variable or constant, and in C++ a function-like macro
+// (symbol_kinds.go). The guards compare the definitions a masked parse yields
+// with the plain one's and refuse a mask that renames or loses one. They were
+// tuned on functions and types; a `#define` line the mask blanks, or a
+// variable an unreadable branch happens to yield, would turn a mask that
+// helps into one refused, so these are recorded and not counted.
+const cDeclTagSuffix = ".cdecl"
 
 // cMacroDefinitionTag is the capture of a function-like `#define` in C. It is a
 // definition like any other, except to the guard's test for a definition named
@@ -1464,4 +1661,9 @@ func branchPronoun(n int) string {
 		return "it"
 	}
 	return "them"
+}
+
+func safeFindMaskSpans(find func([]byte) []maskSpan, src []byte) (spans []maskSpan) {
+	defer recoverPanic()
+	return find(src)
 }

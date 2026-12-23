@@ -1,0 +1,12 @@
+name: sql-parameterised
+summary: SQL must be parameterised. Code outside the data layer never calls the helper that builds SQL from strings.
+params:
+  code: "internal/**"
+  raw_sql: "internal/**/rawsql/**"
+forbid_edge:
+  - name: SQL must be parameterised
+    from: "{{code}}"
+    to: "{{raw_sql}}"
+    except_from: "{{raw_sql}}"
+    kinds: [CALLS, IMPORTS]
+    min_confidence: high

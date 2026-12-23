@@ -11,6 +11,43 @@ go build ./... && go test -race ./...
 
 If that works you have a complete development environment.
 
+### Building a binary: the grammar tags
+
+Build the binary with `make build` (it writes `bin/graphlume`), or pass the
+same tags yourself:
+
+```bash
+go build -tags "$(scripts/grammar-tags.sh)" -o graphlume ./cmd/graphlume
+```
+
+The tags choose which tree-sitter grammars are compiled in. gotreesitter
+carries 206 and embeds all of them unless told otherwise, and four come from
+repositories under a copyleft licence: caddy, disassembly and jq (GPL-3.0) and
+nim (MPL-2.0). GraphLume is Apache-2.0 and ships none of them.
+`scripts/grammar-tags.sh` prints `grammar_subset`, `gotreesitter_no_copyleft`
+and one `grammar_subset_<name>` for each grammar in
+`internal/grammarset/grammars.tsv`, so a binary built with them holds those 202
+grammars and no other: neither the table nor the scanner of the four.
+
+- Every build that produces a binary passes them: the release workflow, the
+  container images, CI, `make build` and the scripts under `scripts/`. A new
+  build path must too. Add other tags after a comma:
+  `-tags "$(scripts/grammar-tags.sh),embedmodel"`.
+- `go build ./...`, `go vet ./...` and `go test ./...` work without the tags.
+  `internal/grammarset`, the one package that asks gotreesitter which languages
+  exist, never returns the four, so an untagged build behaves like a tagged
+  one; but its binary still embeds their tables, so do not distribute it.
+- `make grammar-check` builds, runs the grammar tests under the tags and runs
+  `scripts/release/checkgrammars` on the binary, which fails if it finds the
+  table, the scanner or the loader of any of the four. The release runs the
+  same check on every binary it built.
+- `graphlume version` does not list these tags: every build carries them.
+- To add a grammar gotreesitter has gained, read its entry in that module's
+  `licenses/grammars.json`, add a line to `grammars.tsv` and regenerate
+  `THIRD_PARTY.md` (`graphlume licenses`). `internal/grammarset`'s tests fail
+  until a new grammar is either listed or excluded, and on a listed grammar
+  whose licence is not permissive.
+
 The zero-CGO constraint is not a stylistic preference — it is a promise that `go
 install` works on every platform and that contributors need no toolchain beyond
 Go. It shapes the dependency list:
@@ -18,7 +55,7 @@ Go. It shapes the dependency list:
 | Dependency | Role | Why this one |
 |---|---|---|
 | `modernc.org/sqlite` | Storage | Pure-Go SQLite. FTS5 is enabled via a codegen flag but **undocumented**, so a guarantee test pins it per platform |
-| `github.com/odvcencio/gotreesitter` | Parsing | 206 grammars, no C runtime |
+| `github.com/odvcencio/gotreesitter` | Parsing | 202 of its grammars, no C runtime |
 | `github.com/go-git/go-git/v5` | History | In-process git, so no `git` binary is required; when one is present, it is used only to speed up long history walks |
 | `github.com/scip-code/scip/bindings/go/scip` | Compiler-backed resolution | SCIP index ingestion |
 | `google.golang.org/protobuf` | SCIP wire format | SCIP indexes are protobuf; pulled in by the above |
@@ -52,7 +89,15 @@ scripts/ci-local.sh --quick   # lint and the race-detector tests only
 ```
 
 `scripts/ci-local.sh` mirrors `.github/workflows/ci.yml` step for step and stops
-at the first failure, so a green local run is a green CI run.
+at the first failure, so a green local run is a green CI run. Three of its steps
+need what not every machine has: the portal end-to-end tests (Playwright
+installed in `tests/portal`), the CGO parser differential (a C compiler) and the
+zero-egress gate (a running docker and the pinned model asset, from
+`GRAPHLUME_MODEL_ASSET=<file>` or rebuilt from the upstream weights by
+`scripts/release/build-model.sh`; the same asset runs the `-tags embedmodel`
+tests of the built-in model). Each is skipped with
+a notice when its prerequisite is missing, and the run ends by listing what it
+skipped; `GRAPHLUME_CI_STRICT=1` makes a skip a failure.
 
 Tests prove the code; they do not prove what a person sees. For any change to
 setup, registration, indexing output or the index's lifecycle, also run
@@ -96,6 +141,84 @@ Five tiers, each answering a different question. Match the level of scrutiny to
 the risk. Three of them are hidden from `go test ./...` by a build tag, which is
 the point — and also the hazard, so read "Tagged code rots silently" below before
 adding to any of them.
+
+### Test kinds at a glance
+
+`scripts/ci-local.sh` is the one local entry point: it runs what the CI chain
+runs, in the same order. The table is for running one kind on its own. Times are
+rough, for a laptop with nothing else running; a loaded machine takes two to
+three times as long.
+
+| Kind | What it covers | Command | CI job | Rough time |
+|---|---|---|---|---|
+| Unit | Each package's own tests, beside the code | `go test ./internal/<pkg>/` | `test` (with `-race`), `macos` (`-short`) | seconds to 2 min a package |
+| Race | The unit and integration tests under the race detector | `go test -race ./...` (leave `internal/cli` out; run it sharded as `test-cli` does) | `test`, `test-cli` (3 shards) | 25 to 30 min each |
+| Integration | Cross-package suites in `tests/` (`tests/integration`, `tests/architecture`, `tests/regression`). A directory, not a build tag: `go test ./...` runs them | `go test ./tests/integration/` | `test`, `macos` | 15 s to 2 min |
+| Slow (`-tags slow`) | `internal/cli` end-to-end tests behind `skipUnlessSlow`; the default run skips them to stay inside its budget | `go test -tags slow ./internal/cli/` | `test-cli`, `windows` | 20 to 30 min |
+| End to end | The built binary on this repository (init, index, resolve, compile, verify, accuracy, docs determinism) and the retrieval benchmark on `fixtures/payment-platform` | the "end-to-end" steps in `scripts/ci-local.sh` | `test` | 3 to 5 min |
+| Portal | `graphlume ui` in Chromium through Playwright, at 1280, 1440 and 1920 wide | `make portal-test` | `portal-e2e` | 5 to 10 min |
+| Wall-clock parser | Parser time bounds, without the race detector (they skip under it) | the `go test -count=1 -run '...' ./internal/parse/` line in `ci.yml` | `build` | under 1 min |
+| CGO parser (`-tags cgo_parser`) | The CGO and pure-Go parsers agree | `CGO_ENABLED=1 go test -tags cgo_parser -run 'Differential\|TestBothBackendsLoadAndParse\|TestCGO' ./internal/parse/` | `cgo-differential` | 2 to 5 min |
+| Zero egress | No network connection during index, resolve and serve, every connect traced | `scripts/verify-zero-egress.sh --model-asset <file>` | `zero-egress` | 10 to 20 min |
+| Fuzz | Untrusted-input parsers; see Tier 4 | `go test -run=NONE -fuzz=FuzzSplitIdentifier -fuzztime=5m ./internal/search/` | `deep` (on demand) | 5 to 10 min a target |
+| Scale | Index and query budgets on generated repositories | `go test ./tests/scale/` | `deep` (on demand, larger sizes) | 1 to 4 min default |
+| Soak (`-tags soak`) | Long-running watcher and indexing; see Tier 3 | `go test -tags soak -race ./tests/soak/...` | `deep` (on demand) | 2 min short, 8 min a test in CI |
+| Latency (`-tags perf`) | p95 context assembly on a large registry; see Tier 5 | `go test -tags perf -run 'TestP95\|TestCatalogueCacheRemoves' ./internal/context/` | `deep` (on demand) | 10 to 25 min |
+| Coverage floors | Each package's own-test coverage against `tests/coverage/ci-floors.txt` | see "Coverage" below | `coverage` | seconds (after `test` and `test-sharded`) |
+
+### Coverage
+
+Every CI run measures coverage in the `test` job (`go test -race
+-covermode=atomic`, every package but `internal/cli`, `internal/mcp` and
+`internal/pipeline`) and in the `test-sharded` jobs: three for `internal/mcp` and six for `internal/pipeline`. The `coverage` job joins those profiles, lists each
+package's figure in its summary and keeps the joined profile as the `coverage`
+artifact for 7 days. `internal/cli` runs sharded without a profile. These figures credit a
+package only with its own tests.
+
+`tests/coverage/ci-floors.txt` holds floors for some packages; a run fails when
+one of them is more than two points below its floor
+(`TestCoverageHoldsTheCIFloors`), so noise never fails it and a real drop does.
+A package without a floor is reported and never fails the run. The first floors
+were measured on 2026-12-12 without `-race` on 15 packages only (not the whole
+repository): together 86.0% of their statements, from 63.4% (`internal/safefile`)
+to 100% (`internal/extractver`); `internal/mcp` 85.2%, `internal/store` 78.5%,
+`internal/parse` 89.6% (no floor: nine of its test files skip under the race
+detector, so its CI figure is lower). To add or raise a
+floor, take the figure from a CI run's summary; lower one only with a reason in
+the commit. To check a profile by hand:
+
+```bash
+go test -covermode=atomic -coverprofile=/tmp/cover.out ./internal/mcp/ ./internal/store/
+GRAPHLUME_CI_COVER_PROFILE=/tmp/cover.out go test -count=1 -v -run TestCoverageHoldsTheCIFloors ./tests/coverage/
+```
+
+The weekly workflow measures the other way, cross-package (`-coverpkg=./...`:
+a function counts as covered when any test in the module ran it), and holds
+those figures to `tests/coverage/floors.txt` with no margin. The two files hold
+different numbers on purpose: do not copy one into the other.
+
+### Flaky tests
+
+A test that fails only on a loaded machine is a bug in the test or in the
+product, never a reason to rerun. In order of likelihood:
+
+- **Background work after return.** A command or server returns while a
+  goroutine still writes into `.graphlume`, and `t.TempDir` cleanup fails with
+  "directory not empty". Fix the product: the command waits for, or stops, its
+  background work before it returns.
+- **A wall-clock bound.** Assert on work done rather than elapsed time, scale
+  the bound for the race detector (`raceClockScale`, the scale suite's
+  `raceFactor`) or by measured machine slowness, or lift a deadline that the
+  test is not about (as `capsuleUntimed` does) while one test keeps the real
+  deadline. Never raise a timeout without the reason in the commit.
+- **Time in the answer.** Two calls straddle a second boundary; leave fields
+  such as `age_seconds` out of an equality check.
+- **Process-wide state.** Tests that call `parallelTest` must not set
+  environment variables, the working directory or package variables
+  (`TestParallelTestsTouchNoProcessGlobalState` enforces this in `internal/cli`).
+
+A fix is shown with `-count=20` and `-race -count=5` while something else loads
+the machine.
 
 ### Tier 1 — unit and integration, with the race detector
 
@@ -255,7 +378,7 @@ compiles; the gate itself runs only when the slow gates are requested. See
 
 ### Tagged code rots silently
 
-`soak`, `perf`, `cgo_parser` and `graphlume_nootlp` each hide code from every
+`soak`, `perf`, `cgo_parser`, `otel` and `graphlume_nootlp` each hide code from every
 default `go build` and `go test`. That is what makes the tiers work, and it is
 also how a tagged file stops compiling for weeks without anyone noticing, until
 a slow-gate run fails long after the commit that broke it.
@@ -265,6 +388,7 @@ CI compensates by vetting the tagged builds explicitly:
 ```bash
 go vet -tags soak ./tests/soak/...
 go vet -tags perf ./internal/context/...
+go vet -tags otel ./internal/observe/...
 ```
 
 `cgo_parser` needs a C toolchain; the release workflow builds it for Linux, so
@@ -335,10 +459,46 @@ looks green forever and protects nothing.
 
 ### The incremental gate
 
-The digest after add / modify / delete / rename must equal the digest of a full
-re-index of the same tree. Without this, incremental updates can drift from
-ground truth arbitrarily far, and the drift is invisible until someone asks a
-question whose answer depends on stale rows.
+The oracle (`registry.OracleDigest`) covers every fact a run holds, section by
+section: files, symbols with every column, edges, reference outcomes, imports,
+the side tables, and the full-text rows. After any add, modify, delete or
+rename, an incremental index must equal a full index of the same tree in every
+core section, with go/types on (`Root` set) and off. Derived tables (the
+rollups, `run_stats`, coverage) are compared and logged, not asserted, until
+their incremental rules are settled.
+
+The selection must also be a superset of what changed: every file whose
+reference outcomes differ between full indexes of the two trees must be one the
+incremental pass re-resolved (`SelectionTrace`). This is checked with go/types
+off, because the type checker re-judges Go files the selection did not choose.
+
+| What | Where | How to run |
+|---|---|---|
+| Histories and the existing equivalence cases | `internal/pipeline/oracle_histories_test.go` | `go test ./internal/pipeline/ -run TestOracle` |
+| Eleven edit classes, fuzzed and shrunk | `internal/pipeline/oracle_mutation_test.go` | `go test ./internal/pipeline/ -run '^$' -fuzz FuzzOracleEditClasses` |
+| A repository's git history | `internal/pipeline/oracle_git_test.go` | `scripts/oracle-replay.sh <repo>@<commits>` |
+| A crash at every write-transaction boundary | `internal/pipeline/crash_test.go` | `GRAPHLUME_CRASH_TESTS=1 go test ./internal/pipeline/ -run TestCrashRecovery` |
+| v7 indexes migrated forward | `internal/pipeline/golden_v7_test.go` | `go test ./internal/pipeline/ -run TestGoldenV7` |
+| Every `INDEXED BY` plan | `internal/store/planaudit_test.go` | `scripts/planaudit-capture.sh` to regenerate |
+
+Gaps the oracle has found and nobody has fixed yet are listed, each with its
+owner, in `knownGaps` (`internal/pipeline/oracle_gaps_test.go`). They log
+instead of failing; `GRAPHLUME_ORACLE_STRICT=1` fails them all, and fails an
+entry that no longer reproduces so it gets removed.
+
+Measurement switches (all off by default, all read once per process):
+
+| Variable | Effect |
+|---|---|
+| `GRAPHLUME_TXSTATS=<file>` | one JSON line per write transaction: site, milliseconds, WAL bytes |
+| `GRAPHLUME_CRASHPOINT=list:<file>` or `<site>\|<when>\|<n>` | list every write-transaction boundary, or exit 86 at one |
+| `GRAPHLUME_READER_WATCHDOG=1` or `<duration>` | log any read held open past 30 s (or the duration) to `.graphlume/logs/reader-watchdog.log`, with its stack |
+| `GRAPHLUME_SQL_CAPTURE=<dir>` | record every `INDEXED BY` statement run |
+| `GRAPHLUME_ENRICH_LOCK_RETRIES=<n>` | how many times enrichment waits 30 s for the index lock before its import gives up (default 60, half an hour) |
+
+`graphlume doctor --baseline` writes a baseline from these and `--trace-file`;
+`--compare-to` fails a CI job on a regression. `scripts/bench/baseline.sh` drives them
+on a throwaway clone.
 
 ### Prove your check can fail
 
@@ -477,7 +637,7 @@ The highest-value contribution, and deliberately well-bounded.
 
 | Tier | Delivers | Where |
 |---|---|---|
-| 1 | Symbols, imports, outline | Free for the grammars that infer a usable query; 115 of the 206 grammars have a definition query, and 91 have none (text-searchable only) |
+| 1 | Symbols, imports, outline | Free for the grammars that infer a usable query; 114 of the 202 grammars have a definition query, and 88 have none (text-searchable only) |
 | 1b | A definition query of its own for the language, replacing or adding to the inferred one | `internal/parse/lang_<language>.go`, with a fixture in `fixtures/langs/<language>/` |
 | 2 | Cross-file resolution + confidence | `internal/resolve/infer` — but see below |
 | 3 | Framework awareness (routes, ORM, config keys) | `internal/analyze/{api,db,config,deps}` |
@@ -534,7 +694,7 @@ elsewhere in these docs:
 
 ```bash
 # Build a binary to test against
-CGO_ENABLED=0 go build -o /tmp/graphlume ./cmd/graphlume
+CGO_ENABLED=0 go build -tags "$(scripts/grammar-tags.sh)" -o /tmp/graphlume ./cmd/graphlume
 
 # Index a fixture end to end
 cd fixtures/payment-platform && /tmp/graphlume init && /tmp/graphlume index --digest

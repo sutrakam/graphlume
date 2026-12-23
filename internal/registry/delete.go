@@ -34,11 +34,17 @@ func (r *Registry) DeleteFile(ctx context.Context, runID int64, path string, opt
 		opt(&o)
 	}
 
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: DeleteFile %q: begin: %w", path, err)
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	// Written first, so the transaction holds the write lock before it reads
+	// (see ReplaceFile).
+	if _, err := tx.ExecContext(ctx, `UPDATE index_runs SET mutation_seq = mutation_seq + 1 WHERE id = ?`, runID); err != nil {
+		return fmt.Errorf("registry: DeleteFile %q: bump mutation_seq: %w", path, err)
+	}
 
 	// Deletion must honour the same committed-run guard as ReplaceFile.
 	// Omitting the check would let a
@@ -62,12 +68,16 @@ func (r *Registry) DeleteFile(ctx context.Context, runID int64, path string, opt
 	// being an FTS5 virtual table), edges evidenced by this file, and the file
 	// row itself — whose cascade takes its symbols and any edge incident to
 	// them.
-	if err := deleteFileRows(ctx, tx, runID, path); err != nil {
+	meta, err := readSemanticMeta(ctx, tx)
+	if err != nil {
 		return fmt.Errorf("registry: DeleteFile %q: %w", path, err)
 	}
-
-	if _, err := tx.ExecContext(ctx, `UPDATE index_runs SET mutation_seq = mutation_seq + 1 WHERE id = ?`, runID); err != nil {
-		return fmt.Errorf("registry: DeleteFile %q: bump mutation_seq: %w", path, err)
+	removedVectors, err := deleteFileRows(ctx, tx, runID, path)
+	if err != nil {
+		return fmt.Errorf("registry: DeleteFile %q: %w", path, err)
+	}
+	if err := noteVectorChange(ctx, tx, meta, runID, removedVectors, 0); err != nil {
+		return fmt.Errorf("registry: DeleteFile %q: %w", path, err)
 	}
 
 	if err := tx.Commit(); err != nil {

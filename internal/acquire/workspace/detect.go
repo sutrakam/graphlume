@@ -1,11 +1,15 @@
 package workspace
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/sutrakam/graphlume/internal/security"
 	"gopkg.in/yaml.v3"
 )
 
@@ -41,6 +45,30 @@ type WorkspaceTopology struct {
 	Services    []DetectedService `json:"services"`
 }
 
+// maxManifestBytes caps the workspace manifest read. A real manifest is a few
+// hundred bytes; the cap only stops a hostile or accidental giant from being
+// buffered whole.
+const maxManifestBytes = 1 << 20
+
+// readManifest reads .graphlume/workspace.yaml inside root. ok=false with a
+// nil error means there is no manifest. A manifest that is a link out of the
+// root, not a regular file, or over the cap is an error: falling back to
+// guessing would hide that the declared topology was ignored.
+func readManifest(absRoot string) (data []byte, ok bool, err error) {
+	rel := ".graphlume/" + WorkspaceManifestFileName
+	data, _, err = security.ReadFileContained(absRoot, rel, security.WithMaxBytes(maxManifestBytes))
+	switch {
+	case err == nil:
+		return data, true, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, false, nil
+	case errors.Is(err, security.ErrTooLarge):
+		return nil, false, fmt.Errorf("%s is larger than 1 MiB; a workspace manifest lists services and is never that size", rel)
+	default:
+		return nil, false, fmt.Errorf("read %s: %w", rel, err)
+	}
+}
+
 // DetectWorkspace scans root to determine if it is a multi-project workspace or a single repo.
 func DetectWorkspace(root string) (*WorkspaceTopology, error) {
 	absRoot, err := filepath.Abs(root)
@@ -56,8 +84,11 @@ func DetectWorkspace(root string) (*WorkspaceTopology, error) {
 	}
 
 	// 1. Check for explicit workspace manifest: .graphlume/workspace.yaml
-	manifestPath := filepath.Join(absRoot, ".graphlume", WorkspaceManifestFileName)
-	if data, err := os.ReadFile(manifestPath); err == nil { //nolint:gosec // G304: a fixed name under the workspace root
+	data, haveManifest, err := readManifest(absRoot)
+	if err != nil {
+		return nil, err
+	}
+	if haveManifest {
 		var manifest ExplicitWorkspaceManifest
 		dec := yaml.NewDecoder(strings.NewReader(string(data)))
 		dec.KnownFields(true) // Strict structural decoding: zero execution fields allowed
@@ -73,6 +104,12 @@ func DetectWorkspace(root string) (*WorkspaceTopology, error) {
 				role := strings.TrimSpace(s.Role)
 				if role == "" {
 					role = "service"
+				}
+				// A service path is relative to the workspace root and stays
+				// inside it, links included. It may name a directory not
+				// checked out yet, which ValidatePath allows.
+				if _, err := security.ValidatePath(absRoot, filepath.ToSlash(p)); err != nil {
+					return nil, fmt.Errorf("workspace.yaml: service %q path %q: %w", name, p, err)
 				}
 				svcAbs := filepath.Join(absRoot, p)
 				topo.Services = append(topo.Services, DetectedService{
@@ -122,7 +159,7 @@ func DetectWorkspace(root string) (*WorkspaceTopology, error) {
 		}
 	}
 	// Check Cargo.toml for [workspace]
-	if cargoData, err := os.ReadFile(filepath.Join(absRoot, "Cargo.toml")); err == nil { //nolint:gosec // G304: a fixed name under the workspace root
+	if cargoData, err := security.ReadRegularFile(filepath.Join(absRoot, "Cargo.toml"), security.MaxManifestBytes); err == nil {
 		if strings.Contains(string(cargoData), "[workspace]") {
 			isMonorepoRoot = true
 		}

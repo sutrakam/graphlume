@@ -1,0 +1,45 @@
+# GitLab CI recipe for GraphLume. See docs/guides/ci/gitlab.md.
+variables:
+  GIT_DEPTH: "0"
+  GRAPHLUME_VERSION: "v1.1.0"
+
+graphlume:
+  image: alpine:3.20
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  before_script:
+    - apk add --no-cache git curl
+    # The installer always checks the release's SHA-256 before installing.
+    - >
+      curl -fsSL "https://raw.githubusercontent.com/sutrakam/graphlume/${GRAPHLUME_VERSION}/install.sh"
+      | sh -s -- --dir /usr/local/bin --version "$GRAPHLUME_VERSION" --no-modify-path
+    - git fetch origin main
+    # Reports go to an untracked directory that verify must not count as part
+    # of the change.
+    - mkdir -p graphlume-out
+    - echo "graphlume-out/" >> "$(git rev-parse --git-path info/exclude)"
+  script:
+    - graphlume init
+    - graphlume index
+    - |
+      # verify exits 1 on a fact and 3 when nothing was verified; its report
+      # is still written, so the verdict below is always computed.
+      rc=0
+      graphlume --json verify --base origin/main > graphlume-out/verify.json || rc=$?
+      grep -q '"disposition"' graphlume-out/verify.json || rm -f graphlume-out/verify.json
+      set -- --base origin/main --out graphlume-out/pr-impact.md
+      if [ -f graphlume-out/verify.json ]; then
+        set -- "$@" --verify graphlume-out/verify.json
+      fi
+      gate=0
+      graphlume pr-impact "$@" || gate=$?
+      if [ "$gate" -ne 0 ]; then exit "$gate"; fi
+      exit "$rc"
+  artifacts:
+    when: always
+    paths:
+      - graphlume-out/
+  cache:
+    key: graphlume-index
+    paths:
+      - .graphlume/

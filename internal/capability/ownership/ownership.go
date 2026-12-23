@@ -2,6 +2,7 @@ package ownership
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"sort"
 	"strings"
@@ -35,7 +36,7 @@ type Limits struct {
 	//
 	// It is also the report's largest blind spot, which is why Window and the
 	// caveats state it rather than leaving the number in a config file.
-	MaxCommits int
+	MaxCommits int `json:"max_commits"`
 
 	// Months is the time window: commits older than this many months before
 	// the newest commit read are left out, so the report is about who has
@@ -46,18 +47,18 @@ type Limits struct {
 	// says which of the two bounds the history read. Measured against the
 	// newest commit, not the clock, so the same history gives the same report
 	// on any day.
-	Months int
+	Months int `json:"months"`
 
 	// MaxPeople caps the ranked list. The count found is reported separately,
 	// so a cap never reads as "that is everybody".
-	MaxPeople int
+	MaxPeople int `json:"max_people"`
 
 	// MaxCommitsPerPerson and MaxFilesPerPerson cap one person's evidence.
-	MaxCommitsPerPerson int
-	MaxFilesPerPerson   int
+	MaxCommitsPerPerson int `json:"max_commits_per_person"`
+	MaxFilesPerPerson   int `json:"max_files_per_person"`
 
 	// MaxUntouchedFiles caps the list of reached files nobody touched.
-	MaxUntouchedFiles int
+	MaxUntouchedFiles int `json:"max_untouched_files"`
 }
 
 // DefaultMonths is the time window a report reads unless asked otherwise, and
@@ -571,15 +572,29 @@ func (a *Analyzer) rank(r reachSet, commits []Commit) ([]Person, map[string]bool
 		}
 	}
 
+	seenIdentity := map[string]int{}
 	people := make([]Person, 0, len(order))
 	for _, key := range order {
 		t := byKey[key]
 		files := append([]string(nil), t.fileOrder...)
 		sort.Strings(files)
+		ident := t.name
+		if ident == "" {
+			ident = "(no author recorded)"
+		}
+		if idx := strings.Index(ident, "@"); idx >= 0 {
+			ident = ident[:idx]
+		}
+		if seenIdentity[ident] > 0 {
+			h := sha256.Sum256([]byte(key))
+			ident = fmt.Sprintf("%s-%x", ident, h[:4])
+		}
+		seenIdentity[ident]++
+
 		p := Person{
 			Name:          t.name,
 			Email:         t.email,
-			Identity:      t.key,
+			Identity:      ident,
 			Symbols:       t.symbols,
 			Share:         share(t.symbols, r.attributable),
 			FilesTouched:  len(files),

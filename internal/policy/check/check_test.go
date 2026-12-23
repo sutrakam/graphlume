@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/capability/deprecated"
 	"github.com/sutrakam/graphlume/internal/capability/impact"
 	"github.com/sutrakam/graphlume/internal/multirepo"
 	"github.com/sutrakam/graphlume/internal/policy"
@@ -137,5 +138,30 @@ func TestSeverityDefaultsToErrorAndWarningsDoNotFail(t *testing.T) {
 	res.Violations = append(res.Violations, Violation{Severity: policy.SeverityError})
 	if !res.Failed() {
 		t.Error("an error must fail the check")
+	}
+}
+
+func TestPolicyNoNewDeprecatedCallers(t *testing.T) {
+	rep := deprecated.Report{Entries: []deprecated.Entry{{
+		Name: "Old", Path: "lib/old.go", Line: 3,
+		Callers: []deprecated.Caller{
+			{Name: "InChange", Path: "app/a.go", Line: 10, Confidence: "high"},
+			{Name: "Untouched", Path: "app/b.go", Line: 7, Confidence: "high"},
+			{Name: "OutOfScope", Path: "tools/c.go", Line: 2, Confidence: "high"},
+		},
+	}}}
+	changed := map[string]bool{"app/a.go": true, "tools/c.go": true}
+	vs := deprecatedViolations(rep, policy.NoNewDeprecatedCallers{Scope: "app"}, model.ConfidenceMedium, changed)
+	if len(vs) != 1 || vs[0].Path != "app/a.go" || vs[0].Line != 10 || vs[0].Severity != policy.SeverityError {
+		t.Fatalf("violations = %+v, want one error at app/a.go:10", vs)
+	}
+	if !strings.Contains(vs[0].Message, "InChange calls Old") || vs[0].RuleID != "graphlume.policy.no-new-deprecated-callers" {
+		t.Errorf("violation = %+v", vs[0])
+	}
+	if all := deprecatedViolations(rep, policy.NoNewDeprecatedCallers{Severity: policy.SeverityWarning}, model.ConfidenceMedium, changed); len(all) != 2 || all[0].Severity != policy.SeverityWarning {
+		t.Errorf("unscoped = %+v, want two warnings", all)
+	}
+	if err := (policy.Policy{NoNewDeprecatedCallers: &policy.NoNewDeprecatedCallers{MinConfidence: "bogus"}}).Validate(); err == nil {
+		t.Error("a bogus min_confidence must not validate")
 	}
 }

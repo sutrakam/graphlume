@@ -33,8 +33,42 @@ func (f fakeTour) SymbolByID(_ context.Context, _, id int64) (registry.SymbolHit
 	s, ok := f.syms[id]
 	return s, ok, nil
 }
-func (f fakeTour) FindSymbolsByName(context.Context, int64, string, string, int) ([]registry.SymbolHit, error) {
-	return f.mains, nil
+func (f fakeTour) FindSymbolsByName(_ context.Context, _ int64, _, kind string, _ int) ([]registry.SymbolHit, error) {
+	var out []registry.SymbolHit
+	for _, m := range f.mains {
+		if m.Kind == kind {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
+// TestTourEntersAtAMainMethod: a main written in a type (Scala's `object Main
+// { def main(...) }`, Java's static main) is a method, and as much an entry
+// point as a free main function.
+func TestTourEntersAtAMainMethod(t *testing.T) {
+	parallelTest(t)
+	f := fakeTour{
+		syms: map[int64]registry.SymbolHit{
+			1: {ID: 1, Name: "main", Kind: "function", FilePath: "main.go", StartLine: 1},
+			2: {ID: 2, Name: "main", Kind: "method", FilePath: "Main.scala", StartLine: 2},
+		},
+		mains: []registry.SymbolHit{
+			{ID: 1, Name: "main", Kind: "function", FilePath: "main.go", StartLine: 1},
+			{ID: 2, Name: "main", Kind: "method", FilePath: "Main.scala", StartLine: 2},
+		},
+		calls: map[int64][]registry.EdgeHit{
+			1: {hit(10, "run", "high")},
+			2: {hit(20, "start", "high")},
+		},
+	}
+	stops, err := buildTour(context.Background(), f, 1, tourOptions{Stops: 5, Depth: 2, Width: 5, MinConfidence: model.ConfidenceHigh})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stops) != 2 {
+		t.Fatalf("both mains are entries: %+v", stops)
+	}
 }
 
 func hit(id int64, name, conf string) registry.EdgeHit {
@@ -42,6 +76,7 @@ func hit(id int64, name, conf string) registry.EdgeHit {
 }
 
 func TestTourOrdersEntriesByReachAndStopsAtDepth(t *testing.T) {
+	parallelTest(t)
 	f := fakeTour{
 		endpoints: []registry.Endpoint{
 			{Signature: "GET /small", HandlerID: 1},
@@ -87,6 +122,7 @@ func TestTourOrdersEntriesByReachAndStopsAtDepth(t *testing.T) {
 }
 
 func TestTourWithNoEntryPointsSaysSo(t *testing.T) {
+	parallelTest(t)
 	var b bytes.Buffer
 	stops, _ := buildTour(context.Background(), fakeTour{}, 1, tourOptions{Stops: 3, Depth: 2, Width: 3, MinConfidence: model.ConfidenceHigh})
 	writeTour(&b, stops)

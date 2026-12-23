@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
+	"github.com/sutrakam/graphlume/internal/store"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
@@ -108,6 +110,20 @@ func (r *Registry) SymbolCandidatesByFQN(ctx context.Context, runID int64, fqn s
 	return r.symbolCandidates(ctx, runID, "s.fqn", fqn, "", limit)
 }
 
+// FileSymbolCandidates is the top-level node of each file named name, by its
+// whole path or its last segments (`generate-client.sh`,
+// `scripts/generate-client.sh`): what a CI step, a Dockerfile command or a
+// file's own top-level code is recorded against. A file has one only when an
+// edge starts or ends at it.
+func (r *Registry) FileSymbolCandidates(ctx context.Context, runID int64, name string, limit int) ([]SymbolCandidate, int, error) {
+	name = strings.TrimPrefix(strings.TrimSpace(name), "./")
+	if name == "" {
+		return nil, 0, nil
+	}
+	where := `s.index_run_id = ? AND s.kind = 'file' AND (f.path = ? OR substr(f.path, -length(?) - 1) = '/' || ?)`
+	return r.symbolCandidatesWhere(ctx, name, where, []any{runID, name, name, name}, limit)
+}
+
 func (r *Registry) symbolCandidates(ctx context.Context, runID int64, column, value, pathPart string, limit int) ([]SymbolCandidate, int, error) {
 	where := `s.index_run_id = ? AND s.kind <> 'file' AND ` + column + ` = ?`
 	args := []any{runID, value}
@@ -120,8 +136,9 @@ func (r *Registry) symbolCandidates(ctx context.Context, runID int64, column, va
 }
 
 // symbolCandidatesWhere is the shared read: the rows matching where, their
-// count, and the same projection whichever way they were selected. value is
-// what the caller asked for, for the error messages.
+// count, and the same projection whichever way they were selected, production
+// definitions before tests, fakes and fixtures, then by path. value is what the
+// caller asked for, for the error messages.
 func (r *Registry) symbolCandidatesWhere(ctx context.Context, value, where string, args []any, limit int) ([]SymbolCandidate, int, error) {
 	if limit <= 0 {
 		limit = 50
@@ -139,7 +156,7 @@ func (r *Registry) symbolCandidatesWhere(ctx context.Context, value, where strin
 
 	rows, err := r.db.QueryContext(ctx, symbolCandidateSelect+`
 		 WHERE `+where+`
-		 ORDER BY f.path, s.start_line, s.id
+		 ORDER BY `+nonProductionSQL("f.path", "s.fqn")+`, f.path, s.start_line, s.id
 		 LIMIT ?`, append(args, limit)...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("registry: definitions of %q: %w", value, err)
@@ -230,8 +247,8 @@ func (b NameBinding) Unbound() int64 { return b.Ambiguous + b.Unresolved + b.Pen
 // NameBinding reads the binding outcomes for the references spelled name, as
 // seen from the definition symbolID.
 //
-// Both statements are index reads: idx_refs_run_name covers (index_run_id,
-// name), idx_refs_resolved_fk the bound rows and idx_edges_dst the edges they
+// Both statements are index reads: idx_refs_name_binding covers (index_run_id, name, resolution,
+// resolved_symbol_id), idx_refs_resolved_fk the bound rows and idx_edges_dst the edges they
 // are compared with.
 func (r *Registry) NameBinding(ctx context.Context, runID, symbolID int64, name string) (NameBinding, error) {
 	var b NameBinding
@@ -323,7 +340,7 @@ func (r *Registry) NameBinding(ctx context.Context, runID, symbolID int64, name 
 			   AND sr.resolution = 'resolved' AND sr.name = ?
 			EXCEPT
 			SELECT e.evidence_file, e.evidence_line
-			  FROM edges e
+			  FROM edges_v e
 			 WHERE e.index_run_id = ? AND e.dst_id = ?)`,
 		symbolID, runID, name, runID, symbolID).Scan(&b.WithoutEdge); err != nil {
 		return b, fmt.Errorf("registry: references to %q without a relationship: %w", name, err)
@@ -383,107 +400,83 @@ func (r *Registry) LanguageBindings(ctx context.Context, runID int64) (map[strin
 	} else if ok {
 		return out, nil
 	}
+	if out, ok, err := r.sharesLanguageBindings(ctx, runID); err != nil {
+		return nil, err
+	} else if ok {
+		return out, nil
+	}
 	return r.computeLanguageBindings(ctx, runID)
 }
 
-// languageRefsSQL counts a run's references by language and outcome.
+// languageRefsSQL counts a run's references by file and outcome, and how
+// many of each a compiler settled, in one scan.
 //
-// Counted per FILE first and joined to the language second, over a plain scan
-// of the table. Joined per reference, the planner walked the reference table in
-// name order (idx_refs_run_name) and fetched each row from the table at random:
+// Counted per FILE, over a plain scan of the table, and joined to the language
+// second (when the per-file shares are summed). Joined per reference, the planner walked the reference table in
+// name order (idx_refs_name_binding) and fetched each row from the table at random:
 // 3.8 million random page reads on the Elasticsearch index, 65 s against 8 s
 // for the scan, with the same counts.
-const languageRefsSQL = `SELECT f.language, x.resolution, SUM(x.n)
-	                  FROM (SELECT file_id, resolution, COUNT(*) AS n
-	                          FROM symbol_references NOT INDEXED
-	                         WHERE index_run_id = ? GROUP BY file_id, resolution) x
-	                  JOIN files f ON f.id = x.file_id
-	                 GROUP BY f.language, x.resolution
-	                 ORDER BY f.language, x.resolution`
+const languageRefsSQL = `SELECT file_id, resolution, COUNT(*), SUM(resolution_source = 'compiler')
+	                  FROM symbol_references NOT INDEXED
+	                 WHERE index_run_id = ? GROUP BY file_id, resolution`
 
 // computeLanguageBindings is LanguageBindings read from the tables themselves.
 func (r *Registry) computeLanguageBindings(ctx context.Context, runID int64) (map[string]LanguageBinding, error) {
-	out := map[string]LanguageBinding{}
-	get := func(lang string) LanguageBinding {
-		l := out[lang]
-		l.Language = lang
-		return l
-	}
+	b, err := r.computeBindingFigures(ctx, runID, false)
+	return b.langs, err
+}
 
-	scan := func(query string, apply func(lang, key string, n int64)) error {
-		rows, err := r.db.QueryContext(ctx, query, runID)
-		if err != nil {
-			return fmt.Errorf("registry: language bindings: %w", err)
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var lang, key string
-			var n int64
-			if err := rows.Scan(&lang, &key, &n); err != nil {
-				return fmt.Errorf("registry: language bindings: scan: %w", err)
-			}
-			apply(strings.ToLower(lang), key, n)
-		}
-		return rows.Err()
-	}
+// bindingFigures are the figures RefreshRunStats stores: the per-language
+// bindings and, when asked for, the run-wide compiler and unreferenced counts.
+// files holds each file's share of the language figures (runstats_files.go);
+// the languages are the sum of those shares.
+type bindingFigures struct {
+	langs        map[string]LanguageBinding
+	files        map[int64]fileFigures
+	byCompiler   int64
+	unreferenced int64
+}
 
-	if err := scan(`SELECT language, '', COUNT(*) FROM files
-	                 WHERE index_run_id = ? GROUP BY language ORDER BY language`,
-		func(lang, _ string, n int64) {
-			l := get(lang)
-			l.Files = n
-			out[lang] = l
-		}); err != nil {
-		return nil, err
+// computeBindingFigures runs the full scans behind the binding figures
+// concurrently, each on its own pooled connection (SQLite readers do not
+// block each other under WAL). One after another they cost the sum of five
+// scans of the run, about 4 s on a 1.6-million-reference index, which an
+// edit check paid on every edit. The compiler-settled count is taken in the
+// reference scan instead of a second pass over the references.
+func (r *Registry) computeBindingFigures(ctx context.Context, runID int64, withRunTotals bool) (bindingFigures, error) {
+	return r.computeBindingFiguresOn(ctx, r.db, true, runID, withRunTotals)
+}
+
+func (r *Registry) computeBindingFiguresOn(ctx context.Context, q queryer, parallel bool, runID int64, withRunTotals bool) (bindingFigures, error) {
+	if fullFigureScanHook != nil {
+		fullFigureScanHook()
 	}
-	if err := scan(`SELECT f.language, '', COUNT(*) FROM symbols s
-	                  JOIN files f ON f.id = s.file_id
-	                 WHERE s.index_run_id = ? AND s.kind IN (`+codeKinds+`)
-	                 GROUP BY f.language ORDER BY f.language`,
-		func(lang, _ string, n int64) {
-			l := get(lang)
-			l.Definitions = n
-			out[lang] = l
-		}); err != nil {
-		return nil, err
+	var (
+		files        map[int64]fileFigures
+		unref        int64
+		unrefErr     error
+		unrefRunning sync.WaitGroup
+	)
+	if withRunTotals {
+		run := func() { unref, unrefErr = r.countUnreferencedOn(ctx, q, runID) }
+		if parallel {
+			unrefRunning.Add(1)
+			go func() { defer unrefRunning.Done(); run() }()
+		} else {
+			run()
+		}
 	}
-	if err := scan(`SELECT f.language,
-	                       CASE WHEN e.kind IN ('IMPLEMENTS','EXTENDS') THEN 'hierarchy' ELSE 'other' END,
-	                       COUNT(*)
-	                  FROM edges e
-	                  JOIN symbols s ON s.id = e.src_id
-	                  JOIN files f ON f.id = s.file_id
-	                 WHERE e.index_run_id = ? AND e.kind NOT IN ('CONTAINS', 'DOCUMENTS')
-	                 GROUP BY 1, 2 ORDER BY 1, 2`,
-		func(lang, group string, n int64) {
-			l := get(lang)
-			l.Relationships += n
-			if group == "hierarchy" {
-				l.Hierarchy += n
-			}
-			out[lang] = l
-		}); err != nil {
-		return nil, err
+	files, err := scanFileFigures(ctx, q, parallel, runID, nil)
+	unrefRunning.Wait()
+	if err != nil {
+		return bindingFigures{}, err
 	}
-	if err := scan(languageRefsSQL,
-		func(lang, resolution string, n int64) {
-			l := get(lang)
-			l.Total += n
-			switch Resolution(resolution) {
-			case ResolutionResolved:
-				l.Resolved = n
-			case ResolutionAmbiguous:
-				l.Ambiguous = n
-			case ResolutionUnresolved:
-				l.Unresolved = n
-			case ResolutionIgnored:
-				l.Ignored = n
-			case ResolutionPending:
-				l.Pending = n
-			}
-			out[lang] = l
-		}); err != nil {
-		return nil, err
+	if unrefErr != nil {
+		return bindingFigures{}, unrefErr
+	}
+	out := bindingFigures{files: files, unreferenced: unref, langs: sumByLanguage(files)}
+	for _, f := range files {
+		out.byCompiler += f.ByCompiler
 	}
 	return out, nil
 }
@@ -492,26 +485,10 @@ func (r *Registry) computeLanguageBindings(ctx context.Context, runID int64) (ma
 // under the filter: the number of callers, where EdgePage's total is the
 // number of call sites. One function that calls three times is one caller.
 func (r *Registry) IncomingSourceCount(ctx context.Context, runID, symbolID int64, filter EdgeFilter) (int, error) {
-	where := "e.index_run_id = ? AND e.dst_id = ?"
-	args := []any{runID, symbolID}
-	if len(filter.Kinds) > 0 {
-		placeholders := make([]string, len(filter.Kinds))
-		for i, k := range filter.Kinds {
-			placeholders[i] = "?"
-			args = append(args, k)
-		}
-		where += ` AND e.kind IN (` + strings.Join(placeholders, ",") + `)`
-	}
-	if rank := filter.MinConfidence.Rank(); rank > 0 {
-		where += ` AND ` + fmt.Sprintf(confidenceRankCase, "e.confidence") + ` >= ?`
-		args = append(args, rank)
-	}
-	if w, wargs := withinSQL(filter.Within); w != "" {
-		where += w
-		args = append(args, wargs...)
-	}
+	tail, targs := edgeFilterSQL(filter, nil)
+	args := append([]any{runID, symbolID}, targs...)
 	var n int
-	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT e.src_id) FROM edges e WHERE `+where, args...).Scan(&n); err != nil {
+	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT e.src_id) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ?`+tail, args...).Scan(&n); err != nil {
 		return 0, fmt.Errorf("registry: count sources for symbol %d: %w", symbolID, err)
 	}
 	return n, nil
@@ -537,23 +514,9 @@ func (r *Registry) EdgePage(ctx context.Context, runID, symbolID int64, incoming
 	if !incoming {
 		where = "e.index_run_id = ? AND e.src_id = ?"
 	}
-	args := []any{runID, symbolID}
-	if len(filter.Kinds) > 0 {
-		placeholders := make([]string, len(filter.Kinds))
-		for i, k := range filter.Kinds {
-			placeholders[i] = "?"
-			args = append(args, k)
-		}
-		where += ` AND e.kind IN (` + strings.Join(placeholders, ",") + `)`
-	}
-	if rank := filter.MinConfidence.Rank(); rank > 0 {
-		where += ` AND ` + fmt.Sprintf(confidenceRankCase, "e.confidence") + ` >= ?`
-		args = append(args, rank)
-	}
-	if w, wargs := withinSQL(filter.Within); w != "" {
-		where += w
-		args = append(args, wargs...)
-	}
+	tail, targs := edgeFilterSQL(filter, nil)
+	where += tail
+	args := append([]any{runID, symbolID}, targs...)
 
 	var total int
 	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM edges e WHERE `+where, args...).Scan(&total); err != nil {
@@ -565,12 +528,14 @@ func (r *Registry) EdgePage(ctx context.Context, runID, symbolID int64, incoming
 
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name,
-		       e.kind, e.confidence, e.source, COALESCE(e.detail,''),
-		       e.evidence_file, e.evidence_line, e.evidence_col
+		       `+store.EdgeKindName("e")+`, e.confidence, `+store.EdgeSourceName("e")+`, COALESCE(e.detail,''),
+		       `+store.EdgeEvidenceFile("e")+`, e.evidence_line, e.evidence_col,
+		       COALESCE(dst.fqn,''), COALESCE(dstf.path,'')
 		  FROM edges e
 		  JOIN symbols src  ON src.id = e.src_id
 		  JOIN files   srcf ON srcf.id = src.file_id
 		  JOIN symbols dst  ON dst.id = e.dst_id
+		  LEFT JOIN files dstf ON dstf.id = dst.file_id
 		 WHERE `+where+`
 		 ORDER BY `+fmt.Sprintf(confidenceRankCase, "e.confidence")+` DESC,
 		          srcf.path, e.evidence_line, e.id
@@ -583,13 +548,14 @@ func (r *Registry) EdgePage(ctx context.Context, runID, symbolID int64, incoming
 	out := make([]EdgeHit, 0, min(limit, total-offset))
 	for rows.Next() {
 		var e EdgeHit
-		var fqn string
+		var fqn, dstFQN, dstPath string
 		if err := rows.Scan(&e.SrcID, &e.SrcName, &fqn, &e.SrcPath, &e.DstID, &e.DstName,
 			&e.Kind, &e.Confidence, &e.Source, &e.Detail,
-			&e.EvidenceFile, &e.EvidenceLine, &e.EvidenceCol); err != nil {
+			&e.EvidenceFile, &e.EvidenceLine, &e.EvidenceCol, &dstFQN, &dstPath); err != nil {
 			return nil, 0, fmt.Errorf("registry: edges for symbol %d: scan: %w", symbolID, err)
 		}
 		e.SrcQualified = qualifiedName(e.SrcName, fqn, e.SrcPath)
+		e.DstQualified = qualifiedName(e.DstName, dstFQN, dstPath)
 		out = append(out, e)
 	}
 	return out, total, rows.Err()
@@ -644,6 +610,41 @@ func (r *Registry) BoundSites(ctx context.Context, runID, symbolID int64, limit 
 	return out, rows.Err()
 }
 
+// OverloadMarker is the text the resolver puts in an edge's detail when it
+// bound a call to one of several overloads by choice, because the call site
+// did not say which (infer.overloadedReason; a test there keeps the two equal,
+// since this package cannot import that one).
+const OverloadMarker = ", overloaded: "
+
+// OverloadChoices counts the call edges bound by that choice to a definition
+// sharing fqn: an overload of the one asked about, or that one. Any of them
+// may be a call of the other overloads, so an answer about one overload is
+// ambiguous while the count is above zero.
+func (r *Registry) OverloadChoices(ctx context.Context, runID int64, fqn string) (int64, error) {
+	var n int64
+	if err := r.db.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		  FROM symbols s
+		  JOIN edges_v e ON e.dst_id = s.id AND e.index_run_id = ?
+		 WHERE s.index_run_id = ? AND s.fqn = ?
+		   AND e.kind = 'CALLS' AND instr(COALESCE(e.detail, ''), ?) > 0`,
+		runID, runID, fqn, OverloadMarker).Scan(&n); err != nil {
+		return 0, fmt.Errorf("registry: overload choices for %q: %w", fqn, err)
+	}
+	return n, nil
+}
+
+// checkedArgs are the placeholders of settleByGoTypes' first query: the
+// symbol, then the run and the type check's detail for each of its three tests.
+func checkedArgs(symbolID, runID int64) []any {
+	args := []any{symbolID}
+	for i := 0; i < 3; i++ {
+		args = append(args, runID)
+		args = append(args, detailArgs(GoTypesDetail)...)
+	}
+	return args
+}
+
 // GoTypesDetail is the detail the built-in Go type check writes on every edge
 // it proves (gotypes.Detail; a test there keeps the two equal, since this
 // package cannot import that one).
@@ -660,16 +661,16 @@ func (r *Registry) settleByGoTypes(ctx context.Context, runID, symbolID int64, n
 			SELECT 1 FROM symbols t JOIN files tf ON tf.id = t.file_id
 			 WHERE t.id = ? AND (
 			   EXISTS (SELECT 1 FROM edges e INDEXED BY idx_edges_evidence
-			            WHERE e.index_run_id = ? AND e.evidence_file = tf.path
-			              AND e.source = 'compiler' AND e.detail = ?)
+			            WHERE e.index_run_id = ? AND e.evidence_file_id = tf.id
+			              AND e.source_id = 1 AND `+detailIs("e.detail")+`)
 			   OR EXISTS (SELECT 1 FROM edges e INDEXED BY idx_edges_dst
 			               CROSS JOIN symbols d ON d.id = e.dst_id
 			              WHERE e.index_run_id = ? AND e.dst_id = t.id
-			                AND e.source = 'compiler' AND e.detail = ?)
+			                AND e.source_id = 1 AND `+detailIs("e.detail")+`)
 			   OR EXISTS (SELECT 1 FROM symbols d CROSS JOIN edges e INDEXED BY idx_edges_dst
 			                ON e.index_run_id = ? AND e.dst_id = d.id
-			              WHERE d.file_id = tf.id AND e.source = 'compiler' AND e.detail = ?)))`,
-		symbolID, runID, GoTypesDetail, runID, GoTypesDetail, runID, GoTypesDetail).Scan(&checked); err != nil {
+			              WHERE d.file_id = tf.id AND e.source_id = 1 AND `+detailIs("e.detail")+`)))`,
+		checkedArgs(symbolID, runID)...).Scan(&checked); err != nil {
 		return fmt.Errorf("registry: was the file of symbol %d type-checked: %w", symbolID, err)
 	}
 	if !checked {
@@ -683,9 +684,9 @@ func (r *Registry) settleByGoTypes(ctx context.Context, runID, symbolID int64, n
 		   AND sr.resolution IN ('ambiguous','unresolved','pending')
 		   AND f.language = 'go'
 		   AND EXISTS (SELECT 1 FROM edges e INDEXED BY idx_edges_evidence
-		                WHERE e.index_run_id = ? AND e.evidence_file = f.path
-		                  AND e.source = 'compiler' AND e.detail = ?)
-		 GROUP BY 1`, runID, name, runID, GoTypesDetail)
+		                WHERE e.index_run_id = ? AND e.evidence_file_id = f.id
+		                  AND e.source_id = 1 AND `+detailIs("e.detail")+`)
+		 GROUP BY 1`, append([]any{runID, name, runID}, detailArgs(GoTypesDetail)...)...)
 	if err != nil {
 		return fmt.Errorf("registry: references to %q the type check ruled out: %w", name, err)
 	}
@@ -776,4 +777,76 @@ func (r *Registry) settleByCompilerIndex(ctx context.Context, runID, symbolID in
 		b.ProvenOther += n
 	}
 	return rows.Err()
+}
+
+// UnresolvedCallCount is how many call sites spelled name bound to nothing in
+// the run, not counting calls a compiler showed leave the repository. It reads
+// the unresolved_names view; zero means the name is not among them.
+func (r *Registry) UnresolvedCallCount(ctx context.Context, runID int64, name string) (int64, error) {
+	var n int64
+	if err := r.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM unresolved_names WHERE index_run_id = ? AND name = ?`,
+		runID, name).Scan(&n); err != nil {
+		return 0, fmt.Errorf("registry: unresolved calls named %q: %w", name, err)
+	}
+	return n, nil
+}
+
+// MemberGap is how many calls of one member name the index could not attribute
+// to a definition: Unresolved bound to nothing, Ambiguous to more than one
+// overload. Both are calls whose caller an exact answer about the name would
+// have to list.
+type MemberGap struct {
+	Name       string
+	Unresolved int64
+	Ambiguous  int64
+}
+
+// Total is every call of the name left unattributed.
+func (g MemberGap) Total() int64 { return g.Unresolved + g.Ambiguous }
+
+// maxMemberGapNames bounds one lookup; callers pass a handful of names.
+const maxMemberGapNames = 200
+
+// UnresolvedMembers reads the unresolved_members view for the given names. A
+// name with no unattributed call is absent from the result, so an empty map
+// means every call of those names was attributed.
+func (r *Registry) UnresolvedMembers(ctx context.Context, runID int64, names []string) (map[string]MemberGap, error) {
+	if len(names) > maxMemberGapNames {
+		names = names[:maxMemberGapNames]
+	}
+	out := map[string]MemberGap{}
+	if len(names) == 0 {
+		return out, nil
+	}
+	args := []any{runID}
+	marks := make([]string, len(names))
+	for i, n := range names {
+		marks[i] = "?"
+		args = append(args, n)
+	}
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT name, resolution, COUNT(*) FROM unresolved_members
+		  WHERE index_run_id = ? AND name IN (`+strings.Join(marks, ",")+`)
+		  GROUP BY name, resolution`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("registry: unresolved members: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name, res string
+		var n int64
+		if err := rows.Scan(&name, &res, &n); err != nil {
+			return nil, fmt.Errorf("registry: unresolved members: %w", err)
+		}
+		g := out[name]
+		g.Name = name
+		if res == "ambiguous" {
+			g.Ambiguous += n
+		} else {
+			g.Unresolved += n
+		}
+		out[name] = g
+	}
+	return out, rows.Err()
 }

@@ -1,8 +1,8 @@
 package parse
 
 import (
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"path"
-	"regexp"
 	"strings"
 
 	ts "github.com/odvcencio/gotreesitter"
@@ -35,16 +35,17 @@ func init() {
 // gives a class_statement no `name` field: its first simple_name is the class.
 func powershellOwners(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
 	var fixes map[uint32]definitionFix
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if !strings.HasPrefix(tag.Kind, "definition.") || kindFromTag(tag.Kind) != model.KindMethod {
 			continue
 		}
-		for n := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte); n != nil; n = n.Parent() {
+		for n := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte); n != nil; n = n.Parent() {
 			if n.Type(lang) != "class_statement" {
 				continue
 			}
-			for i := 0; i < n.ChildCount(); i++ {
-				if c := n.Child(i); c != nil && c.Type(lang) == "simple_name" {
+			for _, kid := range n.Children() {
+				if c := kid; c != nil && c.Type(lang) == "simple_name" {
 					if fixes == nil {
 						fixes = map[uint32]definitionFix{}
 					}
@@ -59,7 +60,7 @@ func powershellOwners(root *ts.Node, lang *ts.Language, _ string, src []byte, ta
 }
 
 // powershellScope is the scope modifier that may precede a function's name.
-var powershellScope = regexp.MustCompile(`(?i)^(global|script|local|private):`)
+var powershellScope = relazy.New(`(?i)^(global|script|local|private):`)
 
 // powershellName drops the scope modifier from a function name. The same
 // function is called without it, so the name with it matches no call.
@@ -95,12 +96,12 @@ const powershellDefinitions = `
 var (
 	// A path that starts at the script's own directory, in any of the spellings
 	// a script uses for it.
-	psScriptRoot = regexp.MustCompile(`(?i)^(?:\$\{?PSScriptRoot\}?|\$\(\s*Split-Path\s+(?:-Parent\s+)?\$(?:MyInvocation\.MyCommand\.(?:Path|Definition)|PSCommandPath)\s*\))[/\\]?`)
+	psScriptRoot = relazy.New(`(?i)^(?:\$\{?PSScriptRoot\}?|\$\(\s*Split-Path\s+(?:-Parent\s+)?\$(?:MyInvocation\.MyCommand\.(?:Path|Definition)|PSCommandPath)\s*\))[/\\]?`)
 	// (Join-Path $PSScriptRoot 'lib' 'x.ps1'), and the older Split-Path form.
-	psJoinPath  = regexp.MustCompile(`(?is)^\(\s*Join-Path\s+(\$\{?PSScriptRoot\}?|\(\s*Split-Path\s+(?:-Parent\s+)?\$[A-Za-z.]+\s*\))\s+(.+?)\s*\)$`)
-	psStringArg = regexp.MustCompile(`^\s*(?:"([^"$]*)"|'([^']*)')`)
+	psJoinPath  = relazy.New(`(?is)^\(\s*Join-Path\s+(\$\{?PSScriptRoot\}?|\(\s*Split-Path\s+(?:-Parent\s+)?\$[A-Za-z.]+\s*\))\s+(.+?)\s*\)$`)
+	psStringArg = relazy.New(`^\s*(?:"([^"$]*)"|'([^']*)')`)
 	// . $PSCommandPath.Replace('.Tests.ps1', '.ps1'): Pester's idiom for the file under test.
-	psUnderTest = regexp.MustCompile(`(?i)^\$PSCommandPath\.Replace\(\s*['"]\.Tests\.ps1['"]\s*,\s*['"]\.ps1['"]\s*\)$`)
+	psUnderTest = relazy.New(`(?i)^\$PSCommandPath\.Replace\(\s*['"]\.Tests\.ps1['"]\s*,\s*['"]\.ps1['"]\s*\)$`)
 )
 
 // powershellImport turns a dot-source, an Import-Module or a `using module`

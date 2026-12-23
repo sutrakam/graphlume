@@ -183,7 +183,11 @@ func extendTarget(dst *parsed, t *located, imp *importPlan) ([]byte, error) {
 	insert(inserts[len(dst.lines)])
 	out := append(bytes.TrimRight(b.Bytes(), " \t\r\n"), dst.eol+dst.eol...)
 	out = append(out, strings.ReplaceAll(t.text, "\n", dst.eol)...)
-	out = append(out, dst.eol...)
+	// A target whose last line had no terminator keeps none: the file's end
+	// is its author's, as its line endings are.
+	if len(dst.src) == 0 || bytes.HasSuffix(dst.src, []byte("\n")) {
+		out = append(out, dst.eol...)
+	}
 	if dst.clean {
 		return gofmt(dst, out)
 	}

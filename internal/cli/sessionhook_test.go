@@ -37,6 +37,7 @@ func sessionStartCommands(doc map[string]any) []string {
 }
 
 func TestSessionHookInstallsOnceAndKeepsTheUsersHooks(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	settings := filepath.Join(root, ".claude", "settings.json")
 	if err := os.MkdirAll(filepath.Dir(settings), 0o750); err != nil {
@@ -78,6 +79,7 @@ func TestSessionHookInstallsOnceAndKeepsTheUsersHooks(t *testing.T) {
 }
 
 func TestSessionHookRefusesSettingsItCannotParse(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	settings := filepath.Join(root, ".claude", "settings.json")
 	if err := os.MkdirAll(filepath.Dir(settings), 0o750); err != nil {

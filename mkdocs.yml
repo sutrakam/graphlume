@@ -1,0 +1,195 @@
+# The GraphLume documentation site: docs/ built with MkDocs Material.
+#
+#   .venv-docs/bin/mkdocs build --strict    # what .github/workflows/pages.yml runs
+#   .venv-docs/bin/mkdocs serve             # preview on http://127.0.0.1:8000
+#   python3 -I scripts/docs-site/check_site.py site
+#
+# GitHub Pages stays off until the owner enables it (pages.yml, deploy job).
+site_name: GraphLume
+# The site's address. Its one definition is the GRAPHLUME_SITE_URL repository
+# variable, which pages.yml passes in. Unset, the site builds with relative
+# links only: no canonical links, sitemap entries, Sitemap line or absolute
+# og:image. When the owner has chosen the domain, this line becomes the
+# literal address and the variable is deleted (plan task 16).
+site_url: !ENV GRAPHLUME_SITE_URL
+repo_url: https://github.com/sutrakam/graphlume
+repo_name: sutrakam/graphlume
+edit_uri: edit/main/docs/
+copyright: Copyright The GraphLume Authors. Apache-2.0.
+docs_dir: docs
+site_dir: site
+strict: true
+
+theme:
+  name: material
+  custom_dir: overrides
+  language: en
+  font: false # no font requests to a third party
+  logo: brand/graphlume-mark.svg
+  favicon: brand/graphlume-mark.svg
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: white
+      accent: teal
+      toggle: { icon: material/weather-night, name: Switch to dark mode }
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: black
+      accent: teal
+      toggle: { icon: material/weather-sunny, name: Switch to light mode }
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+    - toc.follow
+
+plugins:
+  - search
+  - git-revision-date-localized:
+      type: date
+      timezone: UTC
+      locale: en
+      enable_creation_date: false
+      fallback_to_build_date: true
+      strict: false # a page not yet committed shows the build date instead of failing the build
+
+hooks:
+  - scripts/docs-site/hooks.py
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+      # slugify is set in scripts/docs-site/hooks.py (on_config): GitHub's rule,
+      # so an anchor that works on GitHub works on the site.
+  - pymdownx.details
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  - pymdownx.tasklist: { custom_checkbox: true }
+  - pymdownx.snippets:
+      base_path: [docs]
+      check_paths: true
+
+# Every link, anchor and page is checked: --strict turns each warning into a
+# failure, so the build is the link check.
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+# Site-only exclusions first, then every docs/ path the public tree leaves
+# out (TestPublicFactsDocsSiteExcludes).
+exclude_docs: |
+  /README.md
+  /growth/
+  /brand/README.md
+  /brand/strings.md
+  /brand/colors.json
+  /development.md
+  /development/
+  /verification/
+  /design/
+  /plans/
+  /superpowers/
+  /rfc-review/
+  /*-audit-20*.md
+  /*-strategy-20*.md
+  /*-for-*-review.md
+  /corpus.md
+  /reference/cli.md
+  /assets/architecture-*
+  /assets/demo-dark.svg
+  /assets/demo-light.svg
+  /assets/hero-dark.svg
+  /assets/hero-light.svg
+
+extra:
+  generator: false
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/sutrakam/graphlume
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - User guide: USER_GUIDE.md
+      - Installation: getting-started/installation.md
+      - Agent integration: agent-integration.md
+      - Coding agents: guides/coding-agents.md
+  - Agents:
+      - Claude Code: agents/claude-code.md
+      - Cursor: agents/cursor.md
+      - Codex CLI: agents/codex-cli.md
+      - Gemini CLI: agents/gemini-cli.md
+      - VS Code (Copilot): agents/vscode-copilot.md
+      - Windsurf: agents/windsurf.md
+      - Zed: agents/zed.md
+      - Cline: agents/cline.md
+  - Languages:
+      - Go: languages/go.md
+      - TypeScript and JavaScript: languages/typescript.md
+      - Python: languages/python.md
+      - Java, Scala and Kotlin: languages/java.md
+      - Rust: languages/rust.md
+  - Guides:
+      - Capabilities by task: capabilities.md
+      - Reading the output: guides/cli-output-guide.md
+      - The web portal: guides/portal-guide.md
+      - Editor extension: guides/editor-extension.md
+      - Protocols: guides/protocols.md
+      - Worktrees, many agents and many repositories: guides/many-agents.md
+      - Remote development: guides/remote-development.md
+      - Team server: guides/team-server.md
+      - CI recipes:
+          - Azure Pipelines: guides/ci/azure.md
+          - GitLab CI: guides/ci/gitlab.md
+          - Jenkins: guides/ci/jenkins.md
+      - Moving snapshots: how-to/moving-snapshots.md
+      - Comparing tools: how-to/compare-tools.md
+      - FAQ: FAQ.md
+      - Troubleshooting: troubleshooting.md
+  - Reference:
+      - CLI reference: CLI.md
+      - MCP tools: reference/mcp-tools.md
+      - Supported languages: reference/languages.md
+      - Query language: reference/query-language.md
+      - Naming conventions: reference/naming-conventions.md
+      - Confidence: confidence.md
+      - Glossary: glossary.md
+      - Compatibility: compatibility.md
+      - Audit log fields: audit-fields.md
+      - Policy rule library: policy-library.md
+      - Accuracy: accuracy.md
+      - Accuracy fixtures: accuracy-fixtures.md
+      - Benchmarking: BENCHMARKING.md
+      - Benchmarks (GitHub): https://github.com/sutrakam/graphlume/blob/main/BENCHMARKS.md
+  - Operations:
+      - CI/CD change-safety gates: operations/ci-cd-gates.md
+      - Performance: performance.md
+      - Scale testing: operations/scale-testing.md
+      - Distribution channels: operations/distribution.md
+      - Verifying a release: operations/verifying-a-release.md
+      - Release checklist: operations/release-checklist.md
+      - Network egress: operations/egress.md
+      - Security: security.md
+      - Threat model: security/threat-model.md
+      - Data flow: security/data-flow.md
+      - Git workflow: git-workflow.md
+  - Concepts:
+      - Architecture: architecture.md
+      - Portal architecture: portal-architecture.md
+      - Why not vector RAG: WHY_NOT_VECTOR_RAG.md
+      - Non-goals: NON-GOALS.md
+      - Roadmap: ROADMAP.md
+  - About: about.md

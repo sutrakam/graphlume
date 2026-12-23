@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -91,6 +92,33 @@ func (s *Server) NewInvoker(ctx context.Context, frontEnd string) (*Invoker, err
 // tokenName. The name is fixed here, by the process, and nothing a caller
 // sends can change it.
 func (s *Server) NewInvokerAs(ctx context.Context, frontEndName, tokenName string) (*Invoker, error) {
+	fe := frontEndInfo{name: frontEndName, tokenName: tokenName}
+	return s.connectInvoker(ctx, &sdk.Implementation{Name: "graphlume-" + frontEndName, Version: Version}, &fe)
+}
+
+// NewConversationInvoker connects an in-process client that stands for ONE
+// protocol conversation, which another server of this process is holding with
+// the real client and forwards here: `serve` started before the project had an
+// index, once one exists (cli/serve_noindex.go).
+//
+// Unlike a front end's, its session is a conversation. The server remembers
+// what it sent and does not send it twice (dedup.go), and the audit log and
+// the usage counters name the call as they name a protocol client's: transport
+// "mcp", and on stdio the process's session. client is the real client's name
+// and version when the caller knows them.
+//
+// One Invoker is one conversation: a caller that holds several must open one
+// for each, or one conversation is pointed at source only another was sent.
+func (s *Server) NewConversationInvoker(ctx context.Context, client *sdk.Implementation) (*Invoker, error) {
+	if client == nil || client.Name == "" {
+		client = &sdk.Implementation{Name: "graphlume-conversation", Version: Version}
+	}
+	return s.connectInvoker(ctx, client, nil)
+}
+
+// connectInvoker opens the in-process session; fe, when set, registers it as
+// a front end's.
+func (s *Server) connectInvoker(ctx context.Context, impl *sdk.Implementation, fe *frontEndInfo) (*Invoker, error) {
 	clientT, serverT := sdk.NewInMemoryTransports()
 
 	ss, err := s.sdk.Connect(ctx, serverT, nil)
@@ -99,9 +127,11 @@ func (s *Server) NewInvokerAs(ctx context.Context, frontEndName, tokenName strin
 	}
 	// Registered before the client can send anything, so the first call is
 	// already stateless and already attributed.
-	s.frontEnds.Store(ss, frontEndInfo{name: frontEndName, tokenName: tokenName})
+	if fe != nil {
+		s.frontEnds.Store(ss, *fe)
+	}
 
-	client := sdk.NewClient(&sdk.Implementation{Name: "graphlume-" + frontEndName, Version: Version}, nil)
+	client := sdk.NewClient(impl, nil)
 	cs, err := client.Connect(ctx, clientT, nil)
 	if err != nil {
 		s.frontEnds.Delete(ss)
@@ -160,24 +190,34 @@ func (i *Invoker) Call(ctx context.Context, name string, args json.RawMessage) (
 		return CallResult{}, fmt.Errorf("%w %q", ErrUnknownTool, name)
 	}
 
-	var arguments any
+	return i.srv.callDirect(ctx, i.server, canonical, args)
+}
+
+// callDirect runs a tool through the server's full receiving chain, usage and
+// audit middleware and per-call deadline included, as session ss, without a
+// transport: the arguments are handed over as bytes and the answer comes back
+// as the result the handler built.
+func (s *Server) callDirect(ctx context.Context, ss *sdk.ServerSession, name string, args json.RawMessage) (CallResult, error) {
 	if len(args) > 0 {
 		var obj map[string]any
 		if err := json.Unmarshal(args, &obj); err != nil {
 			return CallResult{}, fmt.Errorf("arguments must be a JSON object: %w", err)
 		}
-		arguments = obj
 	} else {
-		arguments = map[string]any{}
+		args = json.RawMessage(`{}`)
 	}
-
-	res, err := i.client.CallTool(ctx, &sdk.CallToolParams{Name: canonical, Arguments: arguments})
+	req := &sdk.CallToolRequest{Session: ss, Params: &sdk.CallToolParamsRaw{Name: name, Arguments: args}}
+	res, err := s.chain(ctx, methodCallTool, req)
 	if err != nil {
-		return CallResult{}, fmt.Errorf("mcp: call %s: %w", canonical, err)
+		return CallResult{}, fmt.Errorf("mcp: call %s: %w", name, err)
+	}
+	tr, ok := res.(*sdk.CallToolResult)
+	if !ok || tr == nil {
+		return CallResult{}, fmt.Errorf("mcp: call %s: no result", name)
 	}
 
-	out := CallResult{IsError: res.IsError}
-	for _, c := range res.Content {
+	out := CallResult{IsError: tr.IsError}
+	for _, c := range tr.Content {
 		if t, ok := c.(*sdk.TextContent); ok {
 			if out.Text != "" {
 				out.Text += "\n"
@@ -185,12 +225,66 @@ func (i *Invoker) Call(ctx context.Context, name string, args json.RawMessage) (
 			out.Text += t.Text
 		}
 	}
-	if res.StructuredContent != nil {
-		if raw, err := json.Marshal(res.StructuredContent); err == nil {
+	switch sc := tr.StructuredContent.(type) {
+	case nil:
+	case json.RawMessage:
+		out.Structured = sc
+	default:
+		if raw, err := json.Marshal(sc); err == nil {
 			out.Structured = raw
 		}
 	}
 	return out, nil
+}
+
+// ToolError is a tool's own error result (isError), returned by CallDirect.
+type ToolError struct {
+	Tool string
+	Text string
+}
+
+func (e *ToolError) Error() string { return "mcp: " + e.Tool + " failed: " + toolErrorLine(e.Text) }
+
+func toolErrorLine(s string) string {
+	line, _, _ := strings.Cut(s, "\n")
+	return line
+}
+
+// CallDirect runs one tool for an in-process caller through the same
+// middleware as a protocol call (usage counters, audit log, per-call
+// deadline), with no transport between: the arguments are encoded once and
+// the answer is decoded once. It returns the answer, its JSON as the handler
+// rendered it, and an error when the tool is unknown (ErrUnknownTool) or
+// answered with an error result (*ToolError). Calls are attributed to the
+// front end "direct"; a caller that needs another name or a token opens an
+// Invoker, whose Call takes the same path.
+func (s *Server) CallDirect(ctx context.Context, name string, args map[string]any) (*Response, []byte, error) {
+	s.directOnce.Do(func() { s.directInv, s.directErr = s.NewInvoker(context.Background(), "direct") })
+	if s.directErr != nil {
+		return nil, nil, s.directErr
+	}
+	var raw json.RawMessage
+	if args != nil {
+		b, err := json.Marshal(args)
+		if err != nil {
+			return nil, nil, fmt.Errorf("mcp: encode arguments: %w", err)
+		}
+		raw = b
+	}
+	res, err := s.directInv.Call(ctx, name, raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	if res.IsError {
+		return nil, nil, &ToolError{Tool: name, Text: res.Text}
+	}
+	var resp Response
+	if len(res.Structured) > 0 {
+		if err := json.Unmarshal(res.Structured, &resp); err != nil {
+			return nil, nil, fmt.Errorf("mcp: decode %s answer: %w", name, err)
+		}
+	}
+	return &resp, res.Structured, nil
 }
 
 // hasTool reports whether the active profile registered name.

@@ -66,7 +66,7 @@ The steps:
    it extracts:
 
    ```
-   GRAPHLUME_DUMP_FILE=$PWD/fixtures/langs/nim/sample.nim GRAPHLUME_DUMP_LANG=nim \
+   GRAPHLUME_DUMP_FILE=$PWD/fixtures/langs/crystal/sample.cr GRAPHLUME_DUMP_LANG=crystal \
        go test -count=1 -run TestDumpTree -v ./internal/parse/
    ```
 

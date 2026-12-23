@@ -16,6 +16,7 @@ import (
 // names the caller in another package that would stop compiling, found by
 // type-checking the patch in memory, and nothing is written.
 func TestAnalyzePatchTakesADiffAndTypeChecksGo(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"go.mod":     "module example.com/shop\n\ngo 1.22\n",

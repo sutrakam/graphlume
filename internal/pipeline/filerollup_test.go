@@ -52,7 +52,7 @@ func (h *harness) rollupDiff() []string {
 	}
 	live := read(`
 		SELECT sf.path, df.path, e.kind, e.confidence, count(*)
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN symbols s ON s.id = e.src_id JOIN files sf ON sf.id = s.file_id
 		  JOIN symbols d ON d.id = e.dst_id JOIN files df ON df.id = d.file_id
 		 WHERE e.index_run_id = ? AND sf.id <> df.id

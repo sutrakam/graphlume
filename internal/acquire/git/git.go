@@ -74,6 +74,8 @@ import (
 
 	gogit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
+
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // Sentinel errors. They are values, not message text: callers use errors.Is,
@@ -244,6 +246,18 @@ func Open(path string) (*Repo, error) {
 	return &Repo{root: root, isRepo: true, repo: repo, gitDir: gitDir, probe: &binaryProbe{}}, nil
 }
 
+// IsBareRepository reports whether dir itself is a bare repository: a git
+// directory with no work tree, whose HEAD, config, hooks and objects are
+// files of the repository's machinery, not its source.
+func IsBareRepository(dir string) bool {
+	repo, err := gogit.PlainOpen(dir)
+	if err != nil {
+		return false
+	}
+	_, err = repo.Worktree()
+	return errors.Is(err, gogit.ErrIsBareRepository)
+}
+
 // IsRepo reports whether the opened path is under git control.
 func (r *Repo) IsRepo() bool { return r.isRepo }
 
@@ -270,7 +284,7 @@ func (r *Repo) Info(ctx context.Context) (Info, error) {
 		// stays false rather than being guessed — an unknown reported as
 		// "clean" is a claim, and this package does not make claims it has not
 		// checked.
-		info.HeadSHA = headSHAFromFiles(r.gitDir)
+		info.HeadSHA, _ = readHead(r.gitDir)
 		return info, nil
 	}
 
@@ -325,7 +339,8 @@ func (r *Repo) HeadSHA(ctx context.Context) (string, error) {
 	}
 	if r.repo == nil {
 		// Degraded: read HEAD from the files directly, same as Info does.
-		return headSHAFromFiles(r.gitDir), nil
+		sha, _ := readHead(r.gitDir)
+		return sha, nil
 	}
 	head, err := r.repo.Head()
 	switch {
@@ -470,15 +485,22 @@ func gitDirFor(start string) (string, bool) {
 		case err == nil:
 			// A linked worktree stores `.git` as a file containing
 			// "gitdir: <path>".
-			b, rerr := os.ReadFile(candidate) //nolint:gosec // a .git file in the tree being indexed
+			b, rerr := security.ReadRegularFile(candidate, security.MaxManifestBytes)
 			if rerr != nil {
 				return "", false
 			}
 			line := strings.TrimSpace(string(b))
-			if rest, ok := strings.CutPrefix(line, "gitdir:"); ok {
-				return strings.TrimSpace(rest), true
+			rest, ok := strings.CutPrefix(line, "gitdir:")
+			if !ok {
+				return "", false
 			}
-			return "", false
+			// git writes the path relative to the .git file when
+			// worktree.useRelativePaths is set.
+			gitDir := filepath.FromSlash(strings.TrimSpace(rest))
+			if !filepath.IsAbs(gitDir) {
+				gitDir = filepath.Join(dir, gitDir)
+			}
+			return gitDir, true
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -488,61 +510,10 @@ func gitDirFor(start string) (string, bool) {
 	}
 }
 
-// headSHAFromFiles resolves HEAD without go-git.
-//
-// HEAD is either a raw revision (detached) or "ref: refs/heads/<branch>". A
-// branch resolves to a loose ref file, or to an entry in packed-refs once git
-// has packed it. Anything else yields "" rather than a guess.
-func headSHAFromFiles(gitDir string) string {
-	if gitDir == "" {
-		return ""
-	}
-	b, err := os.ReadFile(filepath.Join(gitDir, "HEAD")) //nolint:gosec // inside the repository being indexed
-	if err != nil {
-		return ""
-	}
-	head := strings.TrimSpace(string(b))
-	ref, isSymbolic := strings.CutPrefix(head, "ref:")
-	if !isSymbolic {
-		if isHexSHA(head) {
-			return head
-		}
-		return ""
-	}
-	ref = strings.TrimSpace(ref)
-
-	if b, err := os.ReadFile(filepath.Join(gitDir, filepath.FromSlash(ref))); err == nil { //nolint:gosec // as above
-		if sha := strings.TrimSpace(string(b)); isHexSHA(sha) {
-			return sha
-		}
-	}
-
-	packed, err := os.ReadFile(filepath.Join(gitDir, "packed-refs")) //nolint:gosec // as above
-	if err != nil {
-		return ""
-	}
-	for _, line := range strings.Split(string(packed), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "^") {
-			continue
-		}
-		sha, name, ok := strings.Cut(line, " ")
-		if ok && strings.TrimSpace(name) == ref && isHexSHA(sha) {
-			return sha
-		}
-	}
-	return ""
-}
-
-// isHexSHA reports whether s is a full 40-character object name.
-func isHexSHA(s string) bool {
-	if len(s) != 40 {
-		return false
-	}
-	for _, c := range s {
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
-			return false
-		}
-	}
-	return true
+// RewriteInProgress reports whether a git operation (rebase, merge,
+// cherry-pick, revert, sequencer, or bisect) is under way in the work tree at
+// root. It wraps OperationInProgress.
+func RewriteInProgress(root string) bool {
+	_, ok := OperationInProgress(root)
+	return ok
 }

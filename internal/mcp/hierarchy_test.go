@@ -32,6 +32,7 @@ func layered(b *indexBuilder) {
 // TestFindImplementationsListsTheTypesThatReachTheTarget: it answered "4" for
 // the four classes that name HandlerInterface while about a hundred reach it.
 func TestFindImplementationsListsTheTypesThatReachTheTarget(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, layered)
 
 	all := mustAnswer(t, fs, "implementations", map[string]any{"name": "Handler"})
@@ -102,6 +103,7 @@ func matcherTrait(b *indexBuilder) {
 // TestAHierarchyAnswerSaysWhatDidNotBecomeAnEdge: "3 … verdict strong" for a
 // trait with six impl blocks, three of them absent without a word.
 func TestAHierarchyAnswerSaysWhatDidNotBecomeAnEdge(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, matcherTrait)
 	text := mustAnswer(t, fs, "implementations", map[string]any{"name": "Matcher"})
 	first := firstLine(text)
@@ -145,6 +147,7 @@ func subscripted(b *indexBuilder) {
 
 // TestADeclarationTheExtractorMissedIsCounted: 13 of 31 returned as plain fact.
 func TestADeclarationTheExtractorMissedIsCounted(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, subscripted)
 	text := mustAnswer(t, fs, "implementations", map[string]any{"name": "ParamType"})
 	first := firstLine(text)
@@ -164,6 +167,7 @@ func TestADeclarationTheExtractorMissedIsCounted(t *testing.T) {
 // TestACyclicHierarchyTerminates: bad data (two types that extend each other)
 // must neither loop nor list the target as its own subtype.
 func TestACyclicHierarchyTerminates(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, func(b *indexBuilder) {
 		b.file("a/Cycle.java", "java", 40, typ("A", model.KindClass, 1, 10), typ("B", model.KindClass, 20, 30))
 		b.edge(symKey("a/Cycle.java", "B", 20), symKey("a/Cycle.java", "A", 1), model.EdgeExtends, model.ConfidenceHigh, "a/Cycle.java", 21)
@@ -178,6 +182,7 @@ func TestACyclicHierarchyTerminates(t *testing.T) {
 
 // TestACompleteHierarchyIsLeftAlone: nothing outstanding, nothing said.
 func TestACompleteHierarchyIsLeftAlone(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, layered)
 	first := firstLine(mustAnswer(t, fs, "implementations", map[string]any{"name": "AbstractHandler"}))
 	if strings.Contains(first, leadIncomplete) && !strings.Contains(first, "rows") {

@@ -34,11 +34,11 @@ type FileLink struct {
 //
 // The scan is of every edge in the run, which is the size of the question: a
 // partition of the whole graph has to read the whole graph once. What is
-// pinned is HOW it is read: each edge once. Edges are reached through
-// idx_edges_conf (index_run_id, confidence), one range for the run, and each
-// endpoint is then one primary-key probe. The index is named and the join
-// order forced (CROSS JOIN) so the plan does not depend on whether the
-// database has statistics; fileStructureSQL records what the planner chose
+// pinned is HOW it is read: each edge once. It reads every edge of the run
+// once, straight from the table (NOT INDEXED: no index leads with the run
+// since 0012, and an index walk would only add a lookup per row), and reaches
+// each endpoint by one primary-key probe. The join order is forced (CROSS
+// JOIN) so the plan does not depend on whether the database has statistics; fileStructureSQL records what the planner chose
 // for a query of this shape when it was left to decide.
 // TestFileLinksReadsEachEdgeOnce pins the plan. Measured on the scale
 // fixture, the fold costs about two microseconds an edge.
@@ -52,11 +52,11 @@ type FileLink struct {
 // out.
 const fileLinksSQL = `
 	SELECT ss.file_id, ds.file_id, e.confidence, COUNT(*)
-	  FROM edges e INDEXED BY idx_edges_conf
+	  FROM edges e NOT INDEXED
 	  CROSS JOIN symbols ss ON ss.id = e.src_id
 	  CROSS JOIN symbols ds ON ds.id = e.dst_id
 	 WHERE e.index_run_id = ?
-	   AND e.kind NOT IN ('CONTAINS', 'DOCUMENTS')
+	   AND e.kind_id NOT IN (SELECT id FROM edge_kinds WHERE name IN ('CONTAINS', 'DOCUMENTS'))
 	   AND ss.file_id <> ds.file_id
 	 GROUP BY ss.file_id, ds.file_id, e.confidence
 	 ORDER BY ss.file_id, ds.file_id, e.confidence`

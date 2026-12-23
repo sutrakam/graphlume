@@ -1,0 +1,78 @@
+{
+  "sections": [
+    {
+      "language": "javascript",
+      "header": "TypeError: Cannot read properties of undefined (reading 'id')",
+      "frames": [
+        {
+          "language": "javascript",
+          "function": "OrderService.place",
+          "file": "/app/src/orders/service.ts",
+          "line": 42,
+          "column": 17,
+          "input_line": 2
+        },
+        {
+          "language": "javascript",
+          "function": "Checkout",
+          "file": "webpack:///./src/checkout.ts",
+          "line": 10,
+          "column": 5,
+          "input_line": 3
+        },
+        {
+          "language": "javascript",
+          "function": "Promise.all",
+          "input_line": 4
+        },
+        {
+          "language": "javascript",
+          "file": "/app/src/server.js",
+          "line": 88,
+          "column": 3,
+          "input_line": 5
+        },
+        {
+          "language": "javascript",
+          "function": "Layer.handle [as handle_request]",
+          "file": "/app/node_modules/express/lib/router/layer.js",
+          "line": 95,
+          "column": 5,
+          "input_line": 6
+        },
+        {
+          "language": "javascript",
+          "function": "process.processTicksAndRejections",
+          "file": "node:internal/process/task_queues",
+          "line": 95,
+          "column": 5,
+          "input_line": 7
+        }
+      ]
+    },
+    {
+      "language": "javascript",
+      "header": "[cause]: Error: connection reset",
+      "frames": [
+        {
+          "language": "javascript",
+          "function": "Socket.onEnd",
+          "file": "file:///C:/a/shop/src/db/socket.js",
+          "line": 12,
+          "column": 9,
+          "input_line": 9
+        },
+        {
+          "language": "javascript",
+          "function": "Object.\u003canonymous\u003e",
+          "file": "C:\\a\\shop\\src\\db\\pool.js",
+          "line": 3,
+          "column": 1,
+          "input_line": 10
+        }
+      ],
+      "caused_by": true
+    }
+  ],
+  "root": 1
+}

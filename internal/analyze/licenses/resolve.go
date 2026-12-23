@@ -8,11 +8,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sutrakam/graphlume/internal/relazy"
 )
 
 // Sources, in order of trust.
@@ -129,7 +130,7 @@ func EnvFromOS(root string) Env {
 	return e
 }
 
-var localRepo = regexp.MustCompile(`<localRepository>([^<]+)</localRepository>`)
+var localRepo = relazy.New(`<localRepository>([^<]+)</localRepository>`)
 
 // Stats describes one resolution.
 type Stats struct {
@@ -283,7 +284,7 @@ func readBounded(path string, max int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = f.Close() }()
+	defer func() { _ = f.Close() }() // read-only: a close error loses nothing
 	info, err := f.Stat()
 	if err != nil {
 		return nil, err
@@ -299,7 +300,7 @@ func isDir(p string) bool {
 	return err == nil && info.IsDir()
 }
 
-var licenseFileName = regexp.MustCompile(`(?i)^(?:un)?(?:licen[cs]e|copying|copyright)(?:[-_. ].*)?$`)
+var licenseFileName = relazy.New(`(?i)^(?:un)?(?:licen[cs]e|copying|copyright)(?:[-_. ].*)?$`)
 
 // maxLicenseFiles bounds the licence files read from one directory.
 const maxLicenseFiles = 6
@@ -614,7 +615,7 @@ func (r *resolver) lockLicense(lock, name string) string {
 
 // ---------------------------------------------------------------- Python
 
-var pyNameSep = regexp.MustCompile(`[-_.]+`)
+var pyNameSep = relazy.New(`[-_.]+`)
 
 func pyNormalize(n string) string {
 	if i := strings.IndexAny(n, "[ ;<>=!~"); i >= 0 {
@@ -799,7 +800,7 @@ func first(vs []string) string {
 
 // ---------------------------------------------------------------- Cargo
 
-var versionStart = regexp.MustCompile(`-[0-9]+\.[0-9]`)
+var versionStart = relazy.New(`-[0-9]+\.[0-9]`)
 
 func (r *resolver) findCrates() {
 	if r.cratesFound {

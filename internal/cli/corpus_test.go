@@ -9,40 +9,9 @@ import (
 )
 
 // corpusRoot copies fixtures/corpus into a temporary directory.
-//
-// A copy, not the fixture in place: indexing writes .graphlume/, and a gate that
-// mutates the repository it is run from is a gate people learn to skip.
 func corpusRoot(t *testing.T) string {
 	t.Helper()
-	src, err := filepath.Abs(filepath.Join("..", "..", "fixtures", "corpus"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(src); err != nil {
-		t.Fatalf("corpus fixture missing at %s: %v", src, err)
-	}
-	dst := isolate(t)
-	if err := filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(src, p)
-		if err != nil {
-			return err
-		}
-		target := filepath.Join(dst, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o750)
-		}
-		b, err := os.ReadFile(p) //nolint:gosec // a fixture inside this repository
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(target, b, 0o600)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	return dst
+	return copyFixture(t, "corpus")
 }
 
 func corpusDB(t *testing.T, root string) *sql.DB {
@@ -80,6 +49,7 @@ func scalar(t *testing.T, db *sql.DB, query string) int {
 //     are the only part that can catch a bug nobody has seen, which is the
 //     class every one of today's defects belonged to.
 func TestCorpusGate(t *testing.T) {
+	parallelTest(t)
 	root := corpusRoot(t)
 	for _, args := range [][]string{{"init"}, {"index"}, {"resolve"}} {
 		if out, err := run(t, root, args...); err != nil {
@@ -202,6 +172,7 @@ func indexDigest(t *testing.T, root string) string {
 // matters, because most people will not report it. They will just stop
 // trusting the tool.
 func TestCorpusInvariantsHold(t *testing.T) {
+	parallelTest(t)
 	root := corpusRoot(t)
 	for _, args := range [][]string{{"init"}, {"index"}, {"resolve"}} {
 		if out, err := run(t, root, args...); err != nil {

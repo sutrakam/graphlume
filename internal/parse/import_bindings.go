@@ -43,7 +43,7 @@ var importBindingLanguages = map[string]bool{
 // reading imports: Rust has no import query since its use lists became a
 // walk (lang_rust_uses.go), and without this it fell to the parsed tier while
 // its calls still bound across files. Keep it in step with the switch below.
-var walkedImports = map[string]bool{"php": true, "rust": true, "scala": true, "solidity": true}
+var walkedImports = map[string]bool{"graphql": true, "php": true, "rust": true, "scala": true, "solidity": true}
 
 // ReadsImports reports whether the parser reads a language's imports, by an
 // import query or by walking the tree.
@@ -55,6 +55,9 @@ func ReadsImports(language string) bool {
 // as Import rows to merge with the import query's. Nil for a language it does
 // not read and for a tree it cannot walk.
 func (p *genericParser) importedBindings(tree *ts.Tree, src []byte) (out []Import) {
+	if p.entry.Name == "graphql" {
+		return p.graphqlImports(tree, src)
+	}
 	if tree != nil && p.entry.Name == "php" {
 		return p.phpUses(tree, src)
 	}
@@ -66,6 +69,10 @@ func (p *genericParser) importedBindings(tree *ts.Tree, src []byte) (out []Impor
 	}
 	if tree != nil && p.entry.Name == "solidity" {
 		return p.solidityBindings(tree, src)
+	}
+	if tree != nil && p.entry.Name == "lua" && tree.RootNode() != nil {
+		defer recoverPanic()
+		return p.luaFieldBindings(tree.RootNode(), src)
 	}
 	if tree == nil || !importBindingLanguages[p.entry.Name] {
 		return nil
@@ -89,13 +96,17 @@ func (p *genericParser) importedBindings(tree *ts.Tree, src []byte) (out []Impor
 		out = append(out, imp)
 	}
 
-	for i := 0; i < root.ChildCount(); i++ {
-		stmt := root.Child(i)
+	for _, kid := range root.Children() {
+		stmt := kid
 		if stmt != nil && stmt.IsNamed() {
 			if t := stmt.Type(lang); t == "lexical_declaration" || t == "variable_declaration" {
 				out = append(out, p.requiredBindings(stmt, src)...)
 				continue
 			}
+		}
+		if stmt != nil && stmt.IsNamed() && stmt.Type(lang) == "export_statement" {
+			out = append(out, p.reExportRow(stmt, src)...)
+			continue
 		}
 		if stmt == nil || !stmt.IsNamed() || stmt.Type(lang) != "import_statement" {
 			continue
@@ -105,13 +116,13 @@ func (p *genericParser) importedBindings(tree *ts.Tree, src []byte) (out []Impor
 			continue
 		}
 		path := unquote(source.Text(src))
-		for j := 0; j < stmt.ChildCount(); j++ {
-			clause := stmt.Child(j)
+		for _, kid := range stmt.Children() {
+			clause := kid
 			if clause == nil || !clause.IsNamed() || clause.Type(lang) != "import_clause" {
 				continue
 			}
-			for k := 0; k < clause.ChildCount(); k++ {
-				c := clause.Child(k)
+			for _, kid := range clause.Children() {
+				c := kid
 				if c == nil || !c.IsNamed() {
 					continue
 				}
@@ -120,14 +131,13 @@ func (p *genericParser) importedBindings(tree *ts.Tree, src []byte) (out []Impor
 					// The default import.
 					add(path, memberAliasPrefix+c.Text(src), c)
 				case "namespace_import":
-					for m := 0; m < c.ChildCount(); m++ {
-						if id := c.Child(m); id != nil && id.IsNamed() && id.Type(lang) == "identifier" {
+					for _, kid := range c.Children() {
+						if id := kid; id != nil && id.IsNamed() && id.Type(lang) == "identifier" {
 							add(path, id.Text(src), id)
 						}
 					}
 				case "named_imports":
-					for m := 0; m < c.ChildCount(); m++ {
-						spec := c.Child(m)
+					for _, spec := range c.Children() {
 						if spec == nil || !spec.IsNamed() || spec.Type(lang) != "import_specifier" {
 							continue
 						}
@@ -152,6 +162,82 @@ func (p *genericParser) importedBindings(tree *ts.Tree, src []byte) (out []Impor
 		}
 	}
 	return out
+}
+
+// # A re-export
+//
+// A barrel file passes names on without binding them in its own scope:
+//
+//	export * from './IsJSON'              Path "./IsJSON", Alias "export"
+//	export { a, b as c } from './m'       Path "./m", Alias "export;show:a"
+//	export * as ns from './m'             no row
+//
+// The rows say what a file that imports the barrel reaches through it, which
+// is how the resolver follows `import { isJSON } from './decorators'` to the
+// file that defines isJSON (barrelMember in internal/resolve/infer). They are
+// written the way a Dart `export` is (parse.ModuleExport, ModuleShowPrefix),
+// and the path stays as written: relative to the barrel. A renamed name is
+// left out of the list: the barrel's name for it is not the one its file
+// defines, so following it there would be a different name. A namespace
+// re-export names a module, not its members, and gives no row. The plain row
+// the import query writes for the same statement is kept beside these.
+
+// reExportRow reads one top-level export statement for a re-export.
+func (p *genericParser) reExportRow(stmt *ts.Node, src []byte) []Import {
+	lang := p.lang
+	source := stmt.ChildByFieldName("source", lang)
+	if source == nil {
+		return nil
+	}
+	path := unquote(source.Text(src))
+	if path == "" {
+		return nil
+	}
+	star, namespace := false, false
+	var shown []string
+	for _, kid := range stmt.Children() {
+		c := kid
+		if c == nil {
+			continue
+		}
+		switch c.Type(lang) {
+		case "*":
+			star = true
+		case "namespace_export":
+			namespace = true
+		case "export_clause":
+			for _, spec := range c.Children() {
+				if spec == nil || !spec.IsNamed() || spec.Type(lang) != "export_specifier" {
+					continue
+				}
+				name := spec.ChildByFieldName("name", lang)
+				alias := spec.ChildByFieldName("alias", lang)
+				if name == nil || (alias != nil && alias.Text(src) != name.Text(src)) {
+					continue
+				}
+				if n := name.Text(src); n != "" && n != "default" && !strings.ContainsAny(n, ",;") {
+					shown = append(shown, n)
+				}
+			}
+		}
+	}
+	var alias string
+	switch {
+	case namespace:
+		return nil
+	case star:
+		alias = ModuleExport
+	case len(shown) > 0:
+		alias = moduleDirectives(ModuleExport, ModuleShowPrefix+strings.Join(shown, ","))
+	default:
+		return nil
+	}
+	imp := Import{Path: path, Alias: alias}
+	imp.Range = model.Range{
+		Start: model.Position{Line: int(stmt.StartPoint().Row) + 1, Col: int(stmt.StartPoint().Column)},
+		End:   model.Position{Line: int(stmt.EndPoint().Row) + 1, Col: int(stmt.EndPoint().Column)},
+	}
+	return []Import{imp}
 }
 
 // # A renamed import

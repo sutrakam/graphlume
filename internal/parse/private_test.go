@@ -19,6 +19,7 @@ func TestPrivateDefinitions(t *testing.T) {
 		{"kotlin", "A.kt", "abstract class Base {\n private fun m() {}\n fun k() {}\n protected fun z() {}\n}\n", "m", ""},
 		{"php", "A.php", "<?php\ntrait T { public function t() {} }\nclass B {\n private function n() {}\n public function k() {}\n static private function s() {}\n}\n", "n,s", "T"},
 		{"c", "A.c", "static int util(int x){ return x; }\nint pub(void){ return 1; }\nstatic int proto(int);\n", "util", ""},
+		{"lua", "a.lua", "local function helper() end\nfunction global() end\nlocal pick = function() end\nlocal M = {}\nfunction M.f() end\nM.g = function() end\nlocal T = { h = function() end }\nreturn M\n", "M,T,helper,pick", ""},
 		{"clojure", "A.clj", "(ns a.b)\n(defn- secret [x] x)\n(defn pub [x] x)\n(def ^:private p 1)\n", "p,secret", ""},
 	}
 	for _, c := range cases {

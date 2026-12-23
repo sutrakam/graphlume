@@ -1,7 +1,7 @@
 package parse
 
 import (
-	"regexp"
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"strings"
 )
 
@@ -95,7 +95,7 @@ const RootedQualifier = `\`
 
 // namespaceStatement matches a PHP `namespace A\B;` or `namespace A\B {`. The
 // global block `namespace {` names no namespace and does not match.
-var namespaceStatement = regexp.MustCompile(`(?m)^\s*namespace\s+[A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff\\]*\s*[;{]`)
+var namespaceStatement = relazy.New(`(?m)^\s*namespace\s+[A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff\\]*\s*[;{]`)
 
 // declaresNamespace reports whether the PHP source before a point names a
 // namespace for the code after it.

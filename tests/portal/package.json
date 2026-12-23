@@ -1,0 +1,17 @@
+{
+  "name": "graphlume-portal-tests",
+  "private": true,
+  "version": "0.0.0",
+  "description": "End-to-end tests for the graphlume ui portal. Test-only; never shipped.",
+  "scripts": {
+    "test": "playwright test",
+    "test:1280": "playwright test --project=desktop-1280",
+    "test:ci": "playwright test --project=desktop-1280 --project=desktop-1440 --project=desktop-1920",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@types/node": "26.6.12",
+    "typescript": "7.0.2"
+  }
+}

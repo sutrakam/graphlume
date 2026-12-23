@@ -8,9 +8,11 @@ import (
 	"syscall"
 
 	"github.com/sutrakam/graphlume/internal/cli"
+	"github.com/sutrakam/graphlume/internal/parse"
 )
 
 func main() {
+	parse.EnableHeapCeilingUnlessSet()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := cli.Execute(ctx)
 	stop()

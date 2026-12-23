@@ -36,6 +36,11 @@ func TestCondDirectiveForms(t *testing.T) {
 		{"an apostrophe in an error line", false, "#error don't\n#if A\n#endif\n", "if endif"},
 		{"continuation lines belong to the directive", false, "#if A && \\\n    B\n#endif\n", "if endif"},
 		{"digit separator", false, "int a = 1'000;\n#if A\n#endif\n", "if endif"},
+		{"a byte order mark before the first directive", false, "\xEF\xBB\xBF#if A\n#endif\n", "if endif"},
+		{"c# byte order mark before the first directive", true, "\xEF\xBB\xBF#if A\n#endif\n", "if endif"},
+		{"a line comment continued over CRLF", false, "// note \\\r\n#if A\n#endif\n", "endif"},
+		{"a string continued over CRLF", false, "const char *s = \"a\\\r\n#if A\";\n#endif\n", "endif"},
+		{"a directive's line comment continued over CRLF", false, "#define X 1 // note \\\r\n#if A\n#endif\n", "endif"},
 		{"c# keeps if elif else endif", true, "#if A\n#elif B\n#else\n#endif\n", "if elif else endif"},
 		{"c# has no ifdef", true, "#ifdef A\n#endif\n", "endif"},
 		{"c# region is ignored", true, "#region Name\n#if A\n#endif\n#endregion\n", "if endif"},
@@ -732,4 +737,92 @@ func wouldMask(t *testing.T, language, src string) bool {
 	}
 	plan := planCondMask([]byte(src), buildCondGroups(scanCondDirectives([]byte(src), language == "c_sharp")), leafErrorSpans(tree.RootNode()))
 	return !plan.empty() && plan.branches > 0
+}
+
+// A C# file whose `#if` groups cut lambdas in the middle of a ternary can make
+// the plain parse fail at the root: from gotreesitter v0.59 the whole file is
+// one ERROR node, and the leaf errors under it sit where the parser gave up,
+// not beside the groups that caused it. Every group is then masked, and the
+// guard keeps the reading that finds the class and its methods.
+func TestCSharpRootErrorMasksEveryGroup(t *testing.T) {
+	src := `namespace Shop.Core
+{
+    static class Converter
+    {
+        private static Result<object, Exception> Scalar(string value, Type type, CultureInfo culture, bool ignoreCase)
+        {
+            Func<object> changeType = () =>
+            {
+                Func<object> safeChangeType = () =>
+                {
+                    var opt = Reflect.IsOptionType(type);
+
+                    Func<Type> getUnderlyingType =
+                        () =>
+#if !SKIP_OPT
+                            opt
+                                ? OptHelper.GetUnderlyingType(type) :
+#endif
+                                Nullable.GetUnderlyingType(type);
+
+                    var type = getUnderlyingType() ?? type;
+
+                    Func<object> withValue =
+                        () =>
+#if !SKIP_OPT
+                            opt
+                                ? OptHelper.Some(type, Convert(value, type, culture)) :
+#endif
+                                Convert(value, type, culture);
+#if !SKIP_OPT
+                    Func<object> empty = () => opt ? OptHelper.None(type) : null;
+#else
+                    Func<object> empty = () => null;
+#endif
+
+                    return (value == null) ? empty() : withValue();
+                };
+
+                return value.IsBooleanString() && type == typeof(bool)
+                    ? value.ToBoolean() : type.GetTypeInfo().IsEnum
+                        ? value.ToEnum(type, ignoreCase) : safeChangeType();
+            };
+
+            Func<object> makeType = () =>
+            {
+                try
+                {
+                    var ctor = type.GetTypeInfo().GetConstructor(new[] { typeof(string) });
+                    return ctor.Invoke(new object[] { value });
+                }
+                catch (Exception)
+                {
+                    throw new FormatException("no string constructor");
+                }
+            };
+
+            if (type.IsCustomStruct()) return Result.Try(makeType);
+            return Result.Try(
+                type.IsPrimitiveEx() || Reflect.IsOptionType(type)
+                    ? changeType
+                    : makeType);
+        }
+
+        private static bool IsDefinedEx(object v)
+        {
+            return true;
+        }
+    }
+}
+`
+	res, err := cppParser(t, "c_sharp").Parse(context.Background(), "Converter.cs", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := kindsByName(res)
+	for _, want := range []string{"Converter", "Scalar", "IsDefinedEx"} {
+		if _, ok := names[want]; !ok {
+			t.Errorf("missing %s; got %v (%v)", want, names, res.Err)
+		}
+	}
 }

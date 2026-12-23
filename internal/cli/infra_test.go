@@ -2,14 +2,11 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/spf13/cobra"
 )
 
 // runInfra executes `infra` against a project root.
@@ -25,24 +22,7 @@ func runInfra(t *testing.T, projectRoot string, args ...string) (string, error) 
 		return run(t, projectRoot, append([]string{"infra"}, args...)...)
 	}
 
-	g := &Global{}
-	root := &cobra.Command{
-		Use: "graphlume", SilenceUsage: true, SilenceErrors: true,
-		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error { return g.setup(cmd) },
-	}
-	pf := root.PersistentFlags()
-	pf.BoolVar(&g.JSON, "json", false, "emit machine-readable JSON on stdout")
-	pf.BoolVarP(&g.Verbose, "verbose", "v", false, "verbose logging")
-	pf.BoolVarP(&g.Quiet, "quiet", "q", false, "suppress all logging")
-	pf.StringVar(&g.Project, "project", "", "project root")
-	root.AddCommand(newInfraCmd(g))
-
-	var out bytes.Buffer
-	root.SetOut(&out)
-	root.SetErr(&out)
-	root.SetArgs(append([]string{"--project", projectRoot, "--quiet", "infra"}, args...))
-	err := root.ExecuteContext(context.Background())
-	return out.String(), err
+	return runAlone(t, projectRoot, "infra", newInfraCmd, args...)
 }
 
 // infraSecrets are the values planted in the fixture. Not one of them may ever
@@ -153,6 +133,7 @@ variable "db_password" {}
 // structural — the extractor has no field a value fits in — and this asserts it
 // at the only place a user would ever see one.
 func TestInfraNeverPrintsAValue(t *testing.T) {
+	parallelTest(t)
 	root := infraFixture(t)
 
 	// Both report paths, because they are two code paths to one guarantee.
@@ -218,6 +199,7 @@ func infraIndexedFixture(t *testing.T) string {
 }
 
 func TestInfraReportsEveryFormat(t *testing.T) {
+	parallelTest(t)
 	root := infraFixture(t)
 	out, err := runInfra(t, root, "--disk")
 	if err != nil {
@@ -237,16 +219,23 @@ func TestInfraReportsEveryFormat(t *testing.T) {
 		}
 	}
 
-	// A CI workflow is YAML and is not a deployment manifest. Reporting one
-	// would make every repository look like it deploys something.
-	if strings.Contains(out, "workflows/ci.yml") {
-		t.Errorf("a CI workflow was reported as a manifest:\n%s", out)
+	// A CI workflow under .github/workflows is read for what it builds,
+	// applies and triggers, and is reported under its own format, never as a
+	// Kubernetes or compose manifest.
+	if !strings.Contains(out, ".github/workflows/ci.yml  [workflow]") {
+		t.Errorf("the CI workflow is not reported as a workflow:\n%s", out)
+	}
+	for _, wrong := range []string{"ci.yml  [kubernetes]", "ci.yml  [compose]", "ci.yml  [helm]"} {
+		if strings.Contains(out, wrong) {
+			t.Errorf("a CI workflow was reported as a deployment manifest (%s):\n%s", wrong, out)
+		}
 	}
 }
 
 // TestInfraReportsWhatItCouldNotRead is the honesty test. "No manifests found"
 // and "your manifests could not be parsed" have opposite consequences.
 func TestInfraReportsWhatItCouldNotRead(t *testing.T) {
+	parallelTest(t)
 	root := infraFixture(t)
 	out, err := runInfra(t, root, "--disk")
 	if err != nil {
@@ -268,6 +257,7 @@ func TestInfraReportsWhatItCouldNotRead(t *testing.T) {
 // TestInfraReportsConsumedButUndeclared covers the cross-file finding: a whole
 // Secret injected into a container that no manifest here declares.
 func TestInfraReportsConsumedButUndeclared(t *testing.T) {
+	parallelTest(t)
 	root := infraFixture(t)
 	out, err := runInfra(t, root, "--disk")
 	if err != nil {
@@ -291,6 +281,7 @@ func TestInfraReportsConsumedButUndeclared(t *testing.T) {
 // reader who cannot tell them apart cannot tell a stale answer from a current
 // one, which is the failure a NOT INDEXED caveat would exist to prevent.
 func TestInfraNamesWhichSourceAnsweredIt(t *testing.T) {
+	parallelTest(t)
 	root := infraIndexedFixture(t)
 
 	out, err := runInfra(t, root)
@@ -355,6 +346,7 @@ func TestInfraNamesWhichSourceAnsweredIt(t *testing.T) {
 // build context does, and only once both are nodes in one graph can the two be
 // put together.
 func TestInfraAnswersWhichServiceCodeRunsIn(t *testing.T) {
+	parallelTest(t)
 	root := infraIndexedFixture(t)
 
 	out, err := runInfra(t, root, "--for", "services/api/main.go")
@@ -380,6 +372,7 @@ func TestInfraAnswersWhichServiceCodeRunsIn(t *testing.T) {
 // needs a key name to be the SAME node whether a manifest declared it or code
 // read it.
 func TestInfraAnswersWhatAConfigKeyRestarts(t *testing.T) {
+	parallelTest(t)
 	root := infraIndexedFixture(t)
 
 	out, err := runInfra(t, root, "--key", "DB_PASSWORD")
@@ -411,6 +404,7 @@ func TestInfraAnswersWhatAConfigKeyRestarts(t *testing.T) {
 // TestInfraWithoutManifests: a repository that deploys nothing must be told so
 // in a way that does not read as a failure, and must say what was looked for.
 func TestInfraWithoutManifests(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -437,6 +431,7 @@ func TestInfraWithoutManifests(t *testing.T) {
 // read a second ago and stored nowhere" produce identical output — and the
 // error has to name the flag, or the advice is useless.
 func TestInfraDiskNeedsNoIndex(t *testing.T) {
+	parallelTest(t)
 	root := infraFixture(t)
 	if _, err := os.Stat(filepath.Join(root, IndexDir, IndexFile)); err == nil {
 		t.Fatal("fixture unexpectedly has an index; this test is meaningless")

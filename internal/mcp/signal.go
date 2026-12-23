@@ -17,6 +17,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"strings"
@@ -84,6 +85,17 @@ type Reliability struct {
 
 	// Reasons are the same finding at full length, with every count.
 	Reasons []string `json:"reasons,omitempty"`
+
+	// language is the index language of the symbol the answer is about, when
+	// coverage knew it. unseenClause reads it to count only the unparsed
+	// files that could hold the answer's rows.
+	language string
+
+	// everyCallBound is set when Level is incomplete for one reason only:
+	// references bound to the definition from outside any indexed function,
+	// which no caller list has a row for. Every call of the name is still
+	// attributed, so the epistemic claim "exact" stands (reconcileEpistemic).
+	everyCallBound bool
 }
 
 // Lead words. Each is the first word of an answer's first line.
@@ -201,6 +213,11 @@ type coverage struct {
 	// says GraphLume looked and found little, the other says it never looked.
 	Known bool
 
+	// Unmeasured is non-empty when the resolution figures could not be read
+	// (the call ran out of time, or the read failed), and holds why. It is not
+	// "no references": zero stats from a failed read are a missing figure.
+	Unmeasured string
+
 	// Extracts is false when the symbol's language yields no reference and no
 	// relationship in this index: its calls are not read at all.
 	Extracts bool
@@ -248,7 +265,9 @@ func (s *Server) coverageFor(ctx context.Context, runID int64, language, filePat
 
 	run, err := s.capDeps.ResolutionStats(ctx, runID)
 	if err != nil {
-		// Zero stats read as "no reference data", which is the safe verdict.
+		// Not zero stats: zero reads as "this index recorded no references
+		// at all", which on the private corpus was said of 2,006,336 references.
+		c.Unmeasured = unmeasuredReason(err)
 		return c
 	}
 	c.setStats(run)
@@ -272,6 +291,14 @@ func (s *Server) coverageFor(ctx context.Context, runID int64, language, filePat
 		c.Known, c.Reliable = true, true
 	}
 	return c
+}
+
+// unmeasuredReason is the parenthesis after "coverage was not measured".
+func unmeasuredReason(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return "timed out"
+	}
+	return "the read failed: " + err.Error()
 }
 
 // requireHierarchy makes the judgement about TYPE relationships rather than
@@ -324,6 +351,8 @@ func (c coverage) rateIsOverridden() bool {
 // level is the one judgement every surface reads.
 func (c coverage) level() ReliabilityLevel {
 	switch {
+	case c.Unmeasured != "":
+		return ReliabilityIncomplete
 	case !c.Extracts, !c.Known, c.NoHierarchy:
 		return ReliabilityNone
 	case !c.Reliable && !c.nameAccounted():
@@ -403,6 +432,9 @@ func (c coverage) lead() string {
 	case ReliabilityUnverified:
 		return c.Misbound
 	case ReliabilityIncomplete:
+		if c.Unmeasured != "" {
+			return fmt.Sprintf("coverage was not measured (%s), so how much of the call graph this answer could see is not known.", c.Unmeasured)
+		}
 		// Every reason the index holds, strongest first. They were one
 		// either-or before, which is how a function passed as a value could not
 		// be said beside an unbound name.
@@ -469,6 +501,10 @@ func (c coverage) caveat(subject string) []string {
 
 	case ReliabilityIncomplete, ReliabilityUnverified:
 		var out []string
+		if c.Unmeasured != "" {
+			out = append(out, "INCOMPLETE — resolution coverage was not measured ("+c.Unmeasured+"). The rows are what "+
+				"the index holds; whether they are all of it is not known. Call again to measure it.")
+		}
 		if c.Misbound != "" {
 			out = append(out, "SOME ROWS ARE PROBABLY NOT CALLS TO THIS DEFINITION — "+c.Misbound+
 				" The rows say how each call is written; discard the ones made on a value, an instance or "+
@@ -546,7 +582,26 @@ func (c coverage) saysWhyNothingIsKnown() bool { return c.level() == Reliability
 
 // reliability is the value Server.reply grades and leads with.
 func (c coverage) reliability(subject string) *Reliability {
-	return &Reliability{Level: c.level(), Lead: c.lead(), Reasons: c.caveat(subject)}
+	r := &Reliability{Level: c.level(), Lead: c.lead(), Reasons: c.caveat(subject)}
+	r.everyCallBound = r.Level == ReliabilityIncomplete && c.onlyCallerlessBindings()
+	if c.HasLang {
+		r.language = c.Lang.Language
+	}
+	return r
+}
+
+// onlyCallerlessBindings reports whether the one thing this coverage holds
+// against the answer is references that ARE bound to the definition and have
+// no enclosing function to list as a caller (module top level, an anonymous
+// callback). Nothing is unbound, ambiguous, pending, unmeasured or declared in
+// a way the index does not read.
+func (c coverage) onlyCallerlessBindings() bool {
+	b := c.Binding
+	if !b.Known || b.Unlisted() == 0 || b.Unlisted() != b.WithoutEdge {
+		return false
+	}
+	return c.Unmeasured == "" && c.Misbound == "" && c.Structural == "" && c.Unlinked == "" &&
+		c.FloorEmpty == "" && !c.Elsewhere.Any()
 }
 
 // worse returns whichever of two reliabilities is the less trustworthy, so a
@@ -623,6 +678,10 @@ type SignalInput struct {
 
 	// Truncated is true when rows exist that the answer does not carry.
 	Truncated bool
+
+	// Pending is true when rows sit in a file an incremental update has not
+	// applied yet, so they may describe the file's earlier text.
+	Pending bool
 }
 
 // OverallSignal is the one function that says how an answer should be taken.
@@ -633,13 +692,15 @@ type SignalInput struct {
 //
 //	coverage none or low     -> never better than unreliable
 //	rows probably misbound   -> never better than mixed
-//	coverage incomplete, or
-//	rows were cut            -> never better than incomplete
+//	coverage incomplete,
+//	rows were cut, or rows
+//	sit in a pending file    -> never better than incomplete
 //
 // So "strong" and "proven" are reachable only from good coverage with nothing
-// cut, which is the only condition under which "act on these" is advice
-// GraphLume can stand behind. TestSignalNeverExceedsItsCoverage states that
-// as a property over every input.
+// cut and nothing pending, which is the only condition under which "act on
+// these" is advice GraphLume can stand behind.
+// TestSignalNeverExceedsItsCoverage states that as a property over every
+// input.
 func OverallSignal(in SignalInput) VerdictStatus {
 	graded := 0
 	for _, n := range in.Counts {
@@ -676,7 +737,7 @@ func OverallSignal(in SignalInput) VerdictStatus {
 		// Rows the index has evidence against are not uniformly strong,
 		// whatever tier the binding gave them.
 		return VerdictMixed
-	case in.Reliability == ReliabilityIncomplete, in.Truncated:
+	case in.Reliability == ReliabilityIncomplete, in.Truncated, in.Pending:
 		return VerdictIncomplete
 	}
 	return rows

@@ -32,15 +32,15 @@ import (
 // class declared with no body (`class A(val x: Int)`, `data class P(...)`) was
 // not indexed at all, and an `object` was indexed as a FUNCTION by the
 // catch-all kind, which made `Registry.lookup()` a call on a callable. It is
-// now a variable: a singleton value, which is neither called nor constructed,
-// so it competes with no class of the same name. (A module was tried and made
-// `extends A` ambiguous wherever a class has a companion of its name.)
+// now a class flagged singleton (memberkind.go), which the resolver neither
+// constructs nor takes for a supertype. A companion object is no symbol of its
+// own: its members are qualified under its class.
 func init() {
 	registerDefinitions("kotlin", `
 (call_expression . (simple_identifier) @name) @reference.call
 (call_expression (navigation_expression (navigation_suffix (simple_identifier) @name .))) @reference.call
 (class_declaration "class" (type_identifier) @name) @definition.class
-(object_declaration (type_identifier) @name) @definition.variable
+(object_declaration (type_identifier) @name) @definition.class
 (source_file (property_declaration (binding_pattern_kind) @_k (variable_declaration (simple_identifier) @name) (#eq? @_k "val")) @definition.constant)
 (source_file (property_declaration (binding_pattern_kind) @_k (variable_declaration (simple_identifier) @name) (#eq? @_k "var")) @definition.variable)
 (secondary_constructor "constructor" @name) @definition.constructor
@@ -48,7 +48,7 @@ func init() {
 	registerNameFix("kotlin", func(name string) string {
 		return strings.Trim(name, "`")
 	})
-	definitionRefiners["kotlin"] = dropAnonymousObjectMembers
+	definitionRefiners["kotlin"] = chainRefiners(dropAnonymousObjectMembers, kotlinObjects, memberMethods("kotlin"))
 }
 
 // Top-level properties, anonymous objects and backticked names.
@@ -79,11 +79,12 @@ func init() {
 // scope walk and leave every method of it unqualified.
 func dropAnonymousObjectMembers(root *ts.Node, lang *ts.Language, _ string, _ []byte, tags []ts.Tag) map[uint32]definitionFix {
 	var fixes map[uint32]definitionFix
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if !strings.HasPrefix(tag.Kind, "definition") {
 			continue
 		}
-		name := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		name := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		if name == nil || name.Type(lang) != "simple_identifier" {
 			continue
 		}
@@ -130,8 +131,7 @@ func (w *shWalker) kotlinField(n *ts.Node, name string) *ts.Node {
 	default:
 		return nil
 	}
-	for i := 0; i < n.ChildCount(); i++ {
-		c := n.Child(i)
+	for _, c := range n.Children() {
 		if c == nil || !c.IsNamed() {
 			continue
 		}
@@ -148,4 +148,83 @@ func (w *shWalker) kotlinField(n *ts.Node, name string) *ts.Node {
 		}
 	}
 	return nil
+}
+
+// genericsOf is the type parameters a scope declares, each to what bounds it:
+// Rust's traits (shape_rust_bounds.go) and Kotlin's upper bounds.
+func (w *shWalker) genericsOf(n *ts.Node) map[string]string {
+	if w.language == "kotlin" {
+		return w.kotlinGenericsOf(n)
+	}
+	return w.rustGenericsOf(n)
+}
+
+// kotlinGenericsOf maps the type parameters a Kotlin function or class
+// declares to the type that bounds each: `fun <T : BaseCliktCommand<T>>
+// parseArgv(root: T)` makes root a BaseCliktCommand, which is the type every
+// call on it reaches a member of. A parameter bounded by another parameter is
+// bounded by what bounds that one; one with no bound (`<T>`), or bounded by
+// a function type, is left out.
+func (w *shWalker) kotlinGenericsOf(n *ts.Node) map[string]string {
+	switch n.Type(w.lang) {
+	case "function_declaration", "class_declaration":
+	default:
+		return nil
+	}
+	var params *ts.Node
+	for i := 0; i < n.NamedChildCount(); i++ {
+		if c := n.NamedChild(i); c != nil && c.Type(w.lang) == "type_parameters" {
+			params = c
+			break
+		}
+	}
+	if params == nil {
+		return nil
+	}
+	var out map[string]string
+	for i := 0; i < params.NamedChildCount(); i++ {
+		p := params.NamedChild(i)
+		if p == nil || p.Type(w.lang) != "type_parameter" {
+			continue
+		}
+		var name, bound string
+		for j := 0; j < p.NamedChildCount(); j++ {
+			c := p.NamedChild(j)
+			if c == nil {
+				continue
+			}
+			switch c.Type(w.lang) {
+			case "type_identifier":
+				if name == "" {
+					name = w.text(c)
+				}
+			case "user_type", "nullable_type":
+				if bound == "" {
+					bound = lastTypeSegment(normalizeType(w.text(c)))
+				}
+			}
+		}
+		if name == "" || bound == "" {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]string, 2)
+		}
+		out[name] = bound
+	}
+	for name, b := range out {
+		for hops := 0; hops < 4; hops++ {
+			next, ok := out[b]
+			if !ok {
+				break
+			}
+			b = next
+		}
+		if _, still := out[b]; still {
+			delete(out, name)
+			continue
+		}
+		out[name] = b
+	}
+	return out
 }

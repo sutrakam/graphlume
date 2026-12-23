@@ -61,6 +61,7 @@ func seedSecretFiles(ctx context.Context, reg *registry.Registry, runID int64) {
 // pack that listed items from a tracked environment template: its variable
 // names and path, in the pack, the preview and the download.
 func TestContextNeverOffersSecretBearingFiles(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedSecretFiles)
 	res := callTool(t, sess, "context", map[string]any{"task": "rotate the ledger database password", "limit": 50})
 	if res.IsError {
@@ -103,6 +104,7 @@ func TestContextNeverOffersSecretBearingFiles(t *testing.T) {
 // answer passes, so definition, outline, explore and search cannot serve an
 // environment template's lines either.
 func TestBoundNeverExcerptsSecretBearingFiles(t *testing.T) {
+	parallelTest(t)
 	r := &Response{Items: []Item{
 		{Kind: "configuration", Path: "svc/.env.production.template", Excerpt: "API_TOKEN=tok_synthetic_123\nDEBUG=1"},
 		{Kind: "function", Path: "svc/app.py", Excerpt: `key = os.getenv("API_TOKEN", "tok_synthetic_456")`},
@@ -123,6 +125,7 @@ func TestBoundNeverExcerptsSecretBearingFiles(t *testing.T) {
 // TestRenameRefusesReservedWords is the regression for a rename to a reserved
 // word that came back as proven, safe edits.
 func TestRenameRefusesReservedWords(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "callers"), 0o755); err != nil {
 		t.Fatal(err)
@@ -163,6 +166,7 @@ func TestRenameRefusesReservedWords(t *testing.T) {
 }
 
 func TestCheckNewName(t *testing.T) {
+	parallelTest(t)
 	cases := []struct {
 		lang, name string
 		ok         bool
@@ -181,6 +185,7 @@ func TestCheckNewName(t *testing.T) {
 }
 
 func TestChangesRejectsAnUnknownKind(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedMixedConfidence)
 	res := callTool(t, fs.sess, "changes", map[string]any{"base": "HEAD~1", "kind": "everything"})
 	if !res.IsError || !strings.Contains(resultText(res), "changed, file, reached or test") {

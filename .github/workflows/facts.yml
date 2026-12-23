@@ -1,0 +1,27 @@
+name: Public facts
+
+# Checks that the public text agrees with the code on every pull request: the
+# tool counts per profile, the language tiers, the agents install configures,
+# the version, and the descriptions every manifest copies from
+# docs/brand/strings.md. It runs only these tests, with a read-only token
+# and no secrets, so it is safe on pull requests from forks. The full suite
+# stays in ci.yml.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  facts:
+    name: public text matches the code
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: consistency tests
+        run: go test ./internal/mcp/ ./internal/cli/ ./internal/indexer/ ./packaging/ -run 'ProfileToolCounts|ProfileSchemaFigures|CompactSchema|PublicFacts|ReadmeExact|ServerJSON|ClaudePlugin'

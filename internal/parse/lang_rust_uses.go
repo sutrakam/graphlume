@@ -113,8 +113,8 @@ func (p *genericParser) rustUses(tree *ts.Tree, src []byte) (out []Import) {
 			use(path, prefix, name.Text(src), depth+1, at)
 		case "use_wildcard":
 			base := prefix
-			for i := 0; i < n.ChildCount(); i++ {
-				if c := n.Child(i); c != nil && c.IsNamed() {
+			for _, kid := range n.Children() {
+				if c := kid; c != nil && c.IsNamed() {
 					base = join(prefix, compact(c.Text(src)))
 				}
 			}
@@ -128,8 +128,8 @@ func (p *genericParser) rustUses(tree *ts.Tree, src []byte) (out []Import) {
 				use(list, base, "", depth+1, at)
 			}
 		case "use_list":
-			for i := 0; i < n.ChildCount(); i++ {
-				if c := n.Child(i); c != nil && c.IsNamed() {
+			for _, kid := range n.Children() {
+				if c := kid; c != nil && c.IsNamed() {
 					use(c, prefix, "", depth+1, at)
 				}
 			}
@@ -146,8 +146,9 @@ func (p *genericParser) rustUses(tree *ts.Tree, src []byte) (out []Import) {
 			use(n.ChildByFieldName("argument", lang), "", "", 0, n)
 			continue
 		}
-		for i := n.ChildCount() - 1; i >= 0; i-- {
-			if c := n.Child(i); c != nil && c.IsNamed() {
+		kids := n.Children()
+		for i := len(kids) - 1; i >= 0; i-- {
+			if c := kids[i]; c != nil && c.IsNamed() {
 				stack = append(stack, c)
 			}
 		}

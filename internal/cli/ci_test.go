@@ -7,6 +7,7 @@ import (
 )
 
 func TestCICheckHelp(t *testing.T) {
+	parallelTest(t)
 	root := NewRoot()
 	root.SetArgs([]string{"ci", "--help"})
 	var out strings.Builder

@@ -31,6 +31,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/sutrakam/graphlume/internal/parse"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
@@ -46,10 +47,11 @@ import (
 // Eight is chosen because genuine overload sets and small interface hierarchies
 // stay under it, while genuinely generic names blow past it immediately.
 //
-// This is the CEILING, and it is a cross-package contract: internal/pipeline
-// sizes its candidate cache at MaxCandidates+1 rows per name. A language may
+// This is the CEILING on how many candidates the resolver chooses between.
+// internal/pipeline loads up to registry.DefaultPerNameLimit (1,000) per name,
+// so the rows are there; the cap is a precision decision. A language may
 // lower its own cap through LanguageSpec.MaxCandidates; it may not raise it
-// past this, because the rows would not be there. TestSpecsRespectCandidateCap
+// past this, because past it a choice is a guess. TestSpecsRespectCandidateCap
 // enforces that.
 const MaxCandidates = 8
 
@@ -69,6 +71,49 @@ type Options struct {
 	// so a caller that has not been wired up resolves exactly as before. See
 	// inherited.go.
 	Ancestry Ancestry
+
+	// OnImportTargets, when set, receives for each resolved file the files
+	// its imports resolve to (importFiles), and wide = true when an import
+	// matched more than maxGuidedPerImport files. Requires a GuidedCandidates
+	// source; without one it is never called.
+	OnImportTargets func(fileID int64, targets []int64, wide bool)
+
+	// NativeBridge, when set, is asked about each JavaScript or TypeScript
+	// file for the native methods its calls reach by module and method name
+	// (analyze/bridges). Each answer becomes a medium-confidence CALLS edge
+	// from the function making the call. Nil adds none.
+	NativeBridge func(fr registry.FileRefs) []NativeLink
+
+	// CallableFlow, when set, is asked about each file for the calls made
+	// through a parameter, variable or field that a function of the same file
+	// reaches as a value (resolve/callableflow). Each answer becomes a
+	// medium-confidence CALLS edge from the function making the call. Nil adds
+	// none.
+	CallableFlow func(fr registry.FileRefs) []CallableSite
+
+	// ReturnedFunction, when set, is asked which nested function the
+	// definition def, starting on defLine of the file at path, returns
+	// (resolve/callableflow.ReturnedFunctions): its name and the line its own
+	// definition starts on. A call made through a local the call of def
+	// initialised is bound to it (returnedfunc.go). Nil binds none.
+	ReturnedFunction func(language, path, def string, defLine int) (name string, line int, ok bool)
+}
+
+// CallableSite is one call made through a parameter, variable or field: the
+// call's line, and the name and definition line of a function of the same
+// file that may reach it.
+type CallableSite struct {
+	Line       int
+	Target     string
+	TargetLine int
+}
+
+// NativeLink is one JS/TS call into a native module: the call's line, and the
+// file and method name of the native export that serves it.
+type NativeLink struct {
+	Line   int
+	Path   string
+	Method string
 }
 
 // Stats reports what a resolution pass achieved. Every field is counted.
@@ -129,6 +174,17 @@ type Stats struct {
 	// is what narrowByReceiver and this saved together. See guided.go.
 	CapGuided int64
 
+	// CapTruncated counts the references whose name has more definitions than
+	// the candidate source reads for one name (registry.DefaultPerNameLimit),
+	// and whose first answer was therefore made from a cut list and taken
+	// back. Those the guided look then bound are in CapGuided; the rest are
+	// ambiguous. Non-zero means the graph is missing edges for those names.
+	CapTruncated int64
+
+	// TruncatedNames counts the distinct names whose definitions were cut at
+	// that limit. Set by the caller that owns the candidate source.
+	TruncatedNames int64
+
 	// CrossLanguageDropped counts candidates refused because the two languages
 	// share no module system. Reported so the exclusion is visible rather than
 	// silent — the same reason CapDropped exists.
@@ -137,6 +193,20 @@ type Stats struct {
 	// ReturnTyped counts calls bound through the type the call that assigned
 	// their receiver declares it returns. See returned.go.
 	ReturnTyped int64
+
+	// ReturnedFunction counts calls made through a local that holds the
+	// nested function the call that initialised it returns (returnedfunc.go).
+	ReturnedFunction int64
+
+	// DestructuredMember counts calls of a name destructured from a call's
+	// result, bound to the function of that name its producer's file
+	// declares (destructured.go).
+	DestructuredMember int64
+
+	// ProducerMember counts calls on a script value assigned from a call
+	// with no stated return type, bound to the function of that name its
+	// producer's file declares (destructured.go).
+	ProducerMember int64
 
 	ByConfidence map[model.Confidence]int64
 }
@@ -176,6 +246,11 @@ type Resolver struct {
 	layout     *Layout
 	opts       Options
 
+	// drained is what the ancestry pass bound each Kotlin reference to, by id,
+	// for the length of one drain: a chained call parked after the call it is
+	// made on reads it (deferredRef.pending).
+	drained map[int64]candidate
+
 	// specs answers every question resolution has about a language. Held per
 	// Resolver rather than reached through a package-level table, so nothing
 	// here depends on global state or on package init order. See language.go.
@@ -184,6 +259,21 @@ type Resolver struct {
 	// deferred holds references awaiting ancestry, in reference order. See
 	// inherited.go for why they cannot be settled during the main loop.
 	deferred []deferredRef
+	// parked is the reference ids in deferred.
+	parked map[int64]bool
+
+	// candScratch and memberScratch are reused from one reference to the
+	// next, so filtering a reference's candidates allocates nothing once they
+	// have grown: candScratch for the candidates ResolveFile keeps, and
+	// memberScratch for memberByName's members. Together they were three
+	// quarters of the bytes resolve allocated on a Go repository of 1,600 files.
+	// Safe because a Resolver is used by one goroutine at a time (it is not
+	// safe for concurrent use: see deferred and the memos below), and because
+	// neither slice is kept past the reference it was filled for: what
+	// outlives a reference (an edge, an outcome, a parked deferredRef) holds
+	// ids, strings and copied entries, never the slice.
+	candScratch   []registry.SymbolIndexEntry
+	memberScratch []registry.SymbolIndexEntry
 
 	// supertypes remembers each type's direct supertypes for the length of one
 	// ResolveDeferred, so a chunk does not ask again what an earlier one
@@ -202,14 +292,26 @@ type Resolver struct {
 	reexportLoaded bool
 
 	// reachGraphs is the same, per language, for the module languages whose
-	// imports are directives (Nim's `export`, D's `public import`); see filemodules.go.
+	// imports are directives (D's `public import`); see filemodules.go.
 	reachGraphs map[string]*reexportGraph
 	reachMemo   map[string][]string
+
+	// esBarrels is every ECMAScript file's re-export rows, keyed by its path
+	// without extension, read on the first file that needs them. See esbarrel.go.
+	esBarrels       map[string]registry.FileDirectives
+	esBarrelsLower  map[string]string
+	esBarrelsLoaded bool
 
 	// importGraphs is each transitive language's import rows, read on first use.
 	// See transitive.go.
 	importGraphs map[string]*reexportGraph
 	importStems  map[string]map[string][]string
+	siblingUnits map[string][]string
+
+	// sourceIncludes is each C header's includes of a source file, keyed by the
+	// header's path without extension, read on first use (pastedSources).
+	sourceIncludes map[string][]string
+	sourceLoaded   bool
 
 	// hclModules are the module blocks of each Terraform directory, by name, built
 	// from the rows of its files on first use. See hcl.go.
@@ -219,6 +321,19 @@ type Resolver struct {
 	// is the run's file index built from it on first use. See guided.go.
 	guide  GuidedCandidates
 	gfiles *guidedFiles
+
+	// objcSelectors is the run's Objective-C selectors by the Swift names they
+	// import as, read on first use (swiftobjc.go).
+	objcSelectors       map[string][]string
+	objcSelectorsLoaded bool
+
+	// objcRenamed is the signatures of the Objective-C methods renamed for
+	// Swift, by selector, loaded with objcSelectors.
+	objcRenamed map[string][]string
+
+	// swiftInits is the initialisers of each Swift type name asked for.
+	// See swiftInitsOf.
+	swiftInits map[string][]registry.SymbolIndexEntry
 
 	// retrying is true while a reference is being looked at again over the
 	// candidates its source points to. Rules that exist only for that second
@@ -291,7 +406,12 @@ func (m mapCandidates) Files(_ context.Context) ([]registry.FileRec, error) {
 	for _, f := range seen {
 		out = append(out, f)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Path != out[j].Path {
+			return out[i].Path < out[j].Path
+		}
+		return out[i].ID < out[j].ID
+	})
 	return out, nil
 }
 
@@ -308,7 +428,7 @@ func (m mapCandidates) InFiles(_ context.Context, names []string, fileIDs []int6
 				out[n] = append(out[n], c)
 			}
 		}
-		sort.Slice(out[n], func(i, j int) bool { return out[n][i].ID < out[n][j].ID })
+		sort.Slice(out[n], func(i, j int) bool { return registry.CandidateBefore(out[n][i], out[n][j]) })
 	}
 	return out, nil
 }
@@ -468,15 +588,35 @@ func (r *Resolver) ResolveFile(
 	if spec.ReExports {
 		fileImports, routes = r.reexports(ctx, spec, fileImports)
 	}
+	if esLanguage(spec.Name) {
+		// A barrel's `export ... from` rows are what it passes on, not what it
+		// sees (esbarrel.go).
+		fileImports = withoutReExports(fileImports)
+		r.loadESBarrels(ctx)
+	}
 	if fileModuleLanguages[spec.Name] || spec.Name == "gdscript" || spec.Name == "hcl" {
 		// What a module re-exports, a script extends, or a directory's module blocks name
 		// (filemodules.go, gdscript.go, hcl.go).
 		r.loadReach(ctx, spec.Name)
 	}
+	if spec.Name == "haskell" {
+		// What a module's export list passes on, and what the module imports
+		// (modules.go, haskellReexported).
+		r.loadReach(ctx, spec.Name)
+		r.loadImportGraph(ctx, spec.Name)
+	}
 	imports := buildImportSet(spec, fileImports)
+	imports.from = fr.Path
+	if err := r.reportImportTargets(ctx, spec, fr, imports); err != nil {
+		return nil, nil, fmt.Errorf("import targets of %s: %w", fr.Path, err)
+	}
 	if spec.TransitiveImports {
 		imports.reached = r.reachedFiles(ctx, spec, fr, fileImports)
+		if spec.HeaderPairs {
+			imports.implementers = r.headerImplementers(ctx, spec, fr, fileImports, imports.reached)
+		}
 	}
+	pasted := r.pastedSources(ctx, fr, imports.reached)
 	imports.layout = r.layout
 	if spec.QualifiedMembers {
 		imports.base = pathSegments(path.Dir(fr.Path))
@@ -490,11 +630,20 @@ func (r *Resolver) ResolveFile(
 	if err != nil {
 		return nil, nil, fmt.Errorf("candidates for %s: %w", fr.Path, err)
 	}
+	// The names whose list the source cut at its window, noted before anything
+	// is added to them: see cutNames.
+	cut := r.cutNames(symbols)
+	if err := r.widenTruncated(ctx, fr, symbols); err != nil {
+		return nil, nil, fmt.Errorf("widen candidates for %s: %w", fr.Path, err)
+	}
 
 	if spec.FoldNames {
 		if err := r.foldCandidates(ctx, spec, fr, symbols); err != nil {
 			return nil, nil, fmt.Errorf("spellings for %s: %w", fr.Path, err)
 		}
+	}
+	if err := r.bridgeSwiftObjC(ctx, spec, fr, symbols); err != nil {
+		return nil, nil, fmt.Errorf("swift and objective-c names for %s: %w", fr.Path, err)
 	}
 	if spec.ReExports {
 		// `show` and `hide`: a name an import does not let through is not
@@ -511,6 +660,7 @@ func (r *Resolver) ResolveFile(
 	// typesNamed finds the types a return type names, which the file itself
 	// may never mention. See returned.go.
 	produced := producedBy{}
+	producedOwner := map[[2]int]model.Confidence{}
 	typesNamed := func(name string) []registry.SymbolIndexEntry {
 		if got, ok := symbols[name]; ok {
 			return got
@@ -539,6 +689,49 @@ func (r *Resolver) ResolveFile(
 				RefID: ref.ID, Resolution: registry.ResolutionAmbiguous})
 			return
 		}
+		if best.entry.SwiftExtension && edgeKindFor(ref.Kind) == model.EdgeCalls {
+			// `Data(...)` bound to `extension Data`. An extension adds members
+			// to a type declared elsewhere. The call constructs that type when
+			// the repository declares exactly one. Otherwise the type is the
+			// platform's: the call reaches this extension only through an
+			// initialiser it declares, and for one of the language's core types
+			// (String, Int, Array), which have many initialisers of their own,
+			// the name alone does not say it is that one.
+			if primary, found := swiftExtendedType(best.entry, symbols[best.entry.Name]); found {
+				best.entry = primary
+				best.confidence = weaker(best.confidence, model.ConfidenceMedium)
+				best.reason += " (the type an extension extends)"
+			} else if !best.entry.SwiftExtensionInit {
+				stats.Unresolved++
+				outcomes = append(outcomes, registry.RefOutcome{
+					RefID: ref.ID, Resolution: registry.ResolutionUnresolved, External: true})
+				return
+			} else if spec.isBuiltinType(best.entry.Name) {
+				best.confidence = weaker(best.confidence, model.ConfidenceMedium)
+				best.reason += " (an initialiser in an extension of a core type, which has its own)"
+			}
+		}
+		if bridgedAcrossSwiftObjC(spec, ref, best.entry) {
+			// Reached through the Swift and Objective-C name mapping
+			// (swiftobjc.go), which models Swift's import rules in part.
+			best.confidence = weaker(best.confidence, model.ConfidenceMedium)
+			best.reason += " (the Objective-C selector " + objcSide(ref, best.entry) + " as Swift names it)"
+		}
+		if best.entry.AddsMethod && best.confidence == model.ConfidenceHigh {
+			// A Julia method on another module's function
+			// (model.Symbol.AddsMethod): the call runs it only when the
+			// arguments are of the types it is written for, which the name
+			// does not say. On DataFrames.jl every `length(v)` in the package
+			// was bound high to `Base.length(itr::PartitionIterator{...})`.
+			best.confidence = model.ConfidenceMedium
+			best.reason += " (a method this repository adds to another module's function; the arguments decide whether it runs)"
+		}
+		if best.entry.Alias && best.confidence == model.ConfidenceHigh {
+			// A destructured alias (model.Symbol.Alias): the call reaches the
+			// declaration, and through it a value the index cannot see.
+			best.confidence = model.ConfidenceMedium
+			best.reason += " (a name destructured from an object the repository does not define)"
+		}
 		stats.Resolved++
 		if stats.ByConfidence == nil {
 			stats.ByConfidence = map[model.Confidence]int64{}
@@ -560,7 +753,7 @@ func (r *Resolver) ResolveFile(
 		// attributed to the file's synthetic caller, which `resolve` creates
 		// for exactly those files; a file without one yields no edge, and the
 		// resolution is still recorded.
-		src, ok := callerOf(fr, ref.Line)
+		src, ok := callerOfRef(fr, ref)
 		if kind := edgeKindFor(ref.Kind); kind == model.EdgeExtends || kind == model.EdgeImplements {
 			// A supertype belongs to the type whose header names it, which on
 			// a one-line class is not the last method on the line.
@@ -577,12 +770,19 @@ func (r *Resolver) ResolveFile(
 			return
 		}
 		kind := edgeKindFor(ref.Kind)
-		if kind == model.EdgeCalls && isConstructibleKind(best.entry.Kind) {
+		if kind == model.EdgeCalls && isConstructible(best.entry) {
 			// A call bound to a type constructs it. Recorded under its own
 			// kind, so "what calls this function" is answered from edges that
 			// point at callables.
 			kind = model.EdgeInstantiates
-			stats.Instantiations++
+			if spec.Calls.CallConverts && !isConstruction(ref.Kind) {
+				// Or converts a value to it, which uses the type and calls
+				// nothing. A Go composite literal `T{}` is parsed as a
+				// construction and does build one.
+				kind = model.EdgeReferences
+			} else {
+				stats.Instantiations++
+			}
 		}
 		edges = append(edges, model.Edge{
 			SrcID:      src,
@@ -600,6 +800,26 @@ func (r *Resolver) ResolveFile(
 			},
 		})
 		stats.Edges++
+		if kind == model.EdgeCalls {
+			// An Objective-C message bound to a header's declaration also
+			// reaches the method the class's @implementation defines.
+			if def, found := objcImplementation(spec, best.entry, symbols[best.entry.Name]); found {
+				e := edges[len(edges)-1]
+				e.DstID = def.ID
+				e.Evidence.Detail = best.reason + ", defined in its @implementation"
+				edges = append(edges, e)
+				stats.Edges++
+			}
+		}
+		if kind == model.EdgeInstantiates {
+			// A Swift construction also runs one of the type's initialisers.
+			if init, found := r.swiftInitialiser(ctx, spec, ref, fr.Path, best, symbols[best.entry.Name]); found {
+				e := edges[len(edges)-1]
+				e.DstID, e.Kind, e.Confidence, e.Evidence.Detail = init.entry.ID, model.EdgeCalls, init.confidence, init.reason
+				edges = append(edges, e)
+				stats.Edges++
+			}
+		}
 	}
 	ambiguous := func(ref registry.Reference) {
 		stats.Ambiguous++
@@ -620,6 +840,15 @@ func (r *Resolver) ResolveFile(
 	// different candidate set.
 	resolveRef := func(ref registry.Reference) {
 
+		// A call the compiler proved leaves the repository has no repository
+		// target, whatever shares its name (external_sites).
+		if len(fr.ExternalSites) > 0 && edgeKindFor(ref.Kind) == model.EdgeCalls {
+			if _, ext := fr.ExternalSites[[2]int{ref.Line, ref.Col}]; ext {
+				unresolved(ref, true)
+				return
+			}
+		}
+
 		// The type an impl block is written for rides in the receiver, which
 		// no tier below should read for a relation that has none.
 		implementer = ""
@@ -633,6 +862,21 @@ func (r *Resolver) ResolveFile(
 		// are not filtered before the tiers" above for the two guards that
 		// tried, and what they cost.
 		cands := symbols[ref.Name]
+
+		// A test function's parameter names the fixture it asks for: no call
+		// exists, and none of the rules below apply (pytestfixture.go).
+		if isFixtureUse(ref.Kind) {
+			d := resolveFixture(fr, ref, cands)
+			switch {
+			case d.verdict == verdictBound && d.best.confidence.AtLeast(r.opts.MinConfidence):
+				bind(ref, d.best)
+			case d.verdict == verdictAmbiguous:
+				ambiguous(ref)
+			default:
+				unresolved(ref, false)
+			}
+			return
+		}
 
 		// A use of a name the file imported under another name is bound through
 		// that import and by no other rule. See renamed.go.
@@ -673,16 +917,24 @@ func (r *Resolver) ResolveFile(
 		// binding in express to a dependency line in package.json.
 		edgeKind := edgeKindFor(ref.Kind)
 		if len(cands) > 0 {
-			kept := cands[:0:0]
+			// Into the scratch slice, never into cands: that is the symbol
+			// table's own slice for the name.
+			kept := r.candScratch[:0]
 			for _, c := range cands {
-				if spec.canBind(c, edgeKind) && !unreachablePrivate(c, fr.Path) && !r.privateElsewhere(spec, ref.Name, fr.Path, c) {
+				if spec.canBind(c, edgeKind) && !unreachablePrivate(c, fr.Path, pasted) && !r.privateElsewhere(spec, ref.Name, fr.Path, c) &&
+					!r.bridgedLabelsDiffer(spec, ref, c) &&
+					(spec.Name != "kotlin" || !kotlinSetUnreachable(fr.Path, c)) {
 					kept = append(kept, c)
 				}
 			}
+			r.candScratch = kept[:0]
 			if len(kept) != len(cands) {
 				stats.CrossLanguageDropped += int64(len(cands) - len(kept))
 			}
 			cands = kept
+			if spec.Name == "kotlin" {
+				cands = kotlinExpectActual(fr.Path, cands)
+			}
 		}
 
 		// A call that is not a macro invocation never reaches a macro: a
@@ -714,6 +966,12 @@ func (r *Resolver) ResolveFile(
 			}
 		}
 
+		// Ruby finds an unqualified constant through the class's lexical
+		// scopes, innermost first (supertype.go).
+		if (edgeKind == model.EdgeExtends || edgeKind == model.EdgeImplements) && ref.Receiver == "" && spec.Calls.DynamicSelf && len(cands) > 1 {
+			cands = lexicalSupertype(fr, ref, cands)
+		}
+
 		// A supertype written with a qualifier is the type that qualifier
 		// names, and not an unqualified namesake (supertype.go).
 		if (edgeKind == model.EdgeExtends || edgeKind == model.EdgeImplements) && ref.Receiver != "" {
@@ -736,6 +994,21 @@ func (r *Resolver) ResolveFile(
 		// definition, and the parser said so. It is a call site, and it is
 		// bound to nothing.
 		if strings.HasSuffix(ref.Kind, indirectCallSuffix) {
+			if best, ok := r.callOfDestructuredMember(ref, produced, typesNamed); ok && best.confidence.AtLeast(r.opts.MinConfidence) {
+				stats.DestructuredMember++
+				bind(ref, best)
+				return
+			}
+			if strings.HasSuffix(ref.Kind, destructuredCallSuffix) {
+				// A member of a call's result is not what the call returns.
+				unresolved(ref, false)
+				return
+			}
+			if best, ok := r.callOfReturnedFunction(ref, produced, typesNamed); ok && best.confidence.AtLeast(r.opts.MinConfidence) {
+				stats.ReturnedFunction++
+				bind(ref, best)
+				return
+			}
 			unresolved(ref, false)
 			return
 		}
@@ -777,7 +1050,7 @@ func (r *Resolver) ResolveFile(
 		if edgeKind == model.EdgeCalls && spec.QualifiedMembers && ref.ReceiverKind == model.ReceiverValue && ref.ValueLine != 0 {
 			cl := call{
 				spec: spec, fr: fr, imports: imports, ref: ref, cands: cands, symbols: symbols,
-				produced: produced, typesNamed: typesNamed, facts: facts,
+				produced: produced, producedOwner: producedOwner, typesNamed: typesNamed, facts: facts,
 			}
 			if d, ok := r.callReturned(cl, stats); ok && d.verdict == verdictBound && d.best.confidence.AtLeast(r.opts.MinConfidence) {
 				bind(ref, d.best)
@@ -788,12 +1061,15 @@ func (r *Resolver) ResolveFile(
 		if edgeKind == model.EdgeCalls && ref.ReceiverKind != "" && !spec.QualifiedMembers {
 			cl := call{
 				spec: spec, fr: fr, imports: imports, ref: ref, cands: cands, symbols: symbols,
-				produced: produced, typesNamed: typesNamed, facts: facts,
+				produced: produced, producedOwner: producedOwner, typesNamed: typesNamed, facts: facts,
 			}
 			d := capConditionalTwins(cl, r.resolveCall(cl, stats))
 			switch {
 			case d.verdict == verdictBound && d.best.confidence.AtLeast(r.opts.MinConfidence):
 				bind(ref, d.best)
+				if d.typeConf != "" && isOverloadedReason(d.best.reason) && edgeKind == model.EdgeCalls {
+					producedOwner[[2]int{ref.Line, ref.Col}] = d.typeConf
+				}
 			case d.verdict == verdictExternal:
 				unresolved(ref, true)
 			case d.verdict == verdictUnresolved:
@@ -900,7 +1176,30 @@ func (r *Resolver) ResolveFile(
 	for _, ref := range fr.Refs {
 		stats.References++
 		snap, nOut, nDeferred := *stats, len(outcomes), len(r.deferred)
+		var undo cutUndo
+		if cut[ref.Name] {
+			undo = snapshotCut(stats, len(edges), produced, producedOwner, ref)
+		}
 		resolveRef(ref)
+
+		// A name the source cut at its window was weighed over an arbitrary
+		// part of its definitions: the one the reference means may be among
+		// the rows that were never read, so a binding made from that list, or
+		// a verdict that nothing in the repository matches, is not one the
+		// index can stand behind. It is taken back and the reference recorded
+		// as ambiguous; the guided look below, which reads the name's
+		// definitions in the files the source points at rather than from the
+		// cut list, is the only thing that may still bind it. A reference
+		// shown to leave the repository, or ignored, was not decided by the
+		// list and stands.
+		if cut[ref.Name] && len(outcomes) == nOut+1 && decidedFromList(outcomes[nOut]) {
+			outcomes = outcomes[:nOut]
+			edges = edges[:undo.edges]
+			r.deferred = r.deferred[:nDeferred]
+			undo.restore(stats, snap, produced, producedOwner, ref)
+			stats.CapTruncated++
+			ambiguous(ref)
+		}
 
 		// A reference the rules refused, whose name is over the cap, is looked at
 		// again with the candidates the source points to. See guided.go. Only an
@@ -938,6 +1237,7 @@ func (r *Resolver) ResolveFile(
 		byConf := stats.ByConfidence
 		*stats = snap
 		stats.ByConfidence = byConf
+		stats.CapTruncated = first.CapTruncated
 
 		saved := make(map[string][]registry.SymbolIndexEntry, len(ov))
 		for name, cs := range ov {
@@ -966,7 +1266,169 @@ func (r *Resolver) ResolveFile(
 		stats.ByConfidence = byConf
 	}
 
+	edges, err = r.bridgeEdges(ctx, fr, edges)
+	if err != nil {
+		return nil, nil, err
+	}
+	edges = r.callableFlowEdges(fr, edges, outcomes)
 	return edges, outcomes, nil
+}
+
+// callableFlowEdges appends the edges from calls made through a parameter,
+// variable or field to the functions of the same file that reach them as
+// values. Only a line holding a call the name-based pass left unbound
+// (unresolved and not shown external, or ambiguous) is considered: a call it
+// bound needs no second answer, and a file with no such call is not analysed
+// at all, which is what keeps the second parse off most files. A site whose
+// function is not a symbol of the file, or whose call has no enclosing caller,
+// makes no edge.
+func (r *Resolver) callableFlowEdges(fr registry.FileRefs, edges []model.Edge, outcomes []registry.RefOutcome) []model.Edge {
+	if r.opts.CallableFlow == nil || !model.ConfidenceMedium.AtLeast(r.opts.MinConfidence) {
+		return edges
+	}
+	unbound := unboundCallLines(fr, outcomes)
+	if len(unbound) == 0 {
+		return edges
+	}
+	sites := r.opts.CallableFlow(fr)
+	type flowKey struct {
+		src, dst int64
+		line     int
+	}
+	seen := map[flowKey]bool{}
+	for _, s := range sites {
+		if !unbound[s.Line] {
+			continue
+		}
+		src, ok := callerOf(fr, s.Line)
+		if !ok {
+			continue
+		}
+		dst := definedAt(fr.Symbols, s.Target, s.TargetLine)
+		if dst == 0 {
+			continue
+		}
+		k := flowKey{src, dst, s.Line}
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		edges = append(edges, model.Edge{
+			SrcID: src, DstID: dst, Kind: model.EdgeCalls,
+			Confidence: model.ConfidenceMedium,
+			Evidence: model.Evidence{
+				FilePath: fr.Path,
+				Range:    model.Range{Start: model.Position{Line: s.Line}, End: model.Position{Line: s.Line}},
+				Source:   model.SourceSourceCode,
+				Detail:   "function value reaches this call through a parameter, variable or field",
+			},
+		})
+	}
+	return edges
+}
+
+// unboundCallLines is the set of lines holding a call reference the
+// name-based pass left unresolved (and not shown external) or ambiguous.
+func unboundCallLines(fr registry.FileRefs, outcomes []registry.RefOutcome) map[int]bool {
+	if len(outcomes) == 0 {
+		return nil
+	}
+	byID := make(map[int64]registry.RefOutcome, len(outcomes))
+	for _, o := range outcomes {
+		byID[o.RefID] = o
+	}
+	var lines map[int]bool
+	for _, ref := range fr.Refs {
+		if edgeKindFor(ref.Kind) != model.EdgeCalls {
+			continue
+		}
+		o, ok := byID[ref.ID]
+		if !ok {
+			continue
+		}
+		if (o.Resolution == registry.ResolutionUnresolved && !o.External) || o.Resolution == registry.ResolutionAmbiguous {
+			if lines == nil {
+				lines = map[int]bool{}
+			}
+			lines[ref.Line] = true
+		}
+	}
+	return lines
+}
+
+// definedAt is the symbol of the file named name whose span holds line, the
+// innermost when several do; 0 when none does.
+func definedAt(symbols []registry.EnclosingSymbol, name string, line int) int64 {
+	var id int64
+	span := -1
+	for _, s := range symbols {
+		if s.Name != name || line < s.StartLine || line > s.EndLine {
+			continue
+		}
+		if w := s.EndLine - s.StartLine; span < 0 || w < span {
+			id, span = s.ID, w
+		}
+	}
+	return id
+}
+
+// bridgeEdges appends the native-module edges of a JS/TS file. A link whose
+// native symbol is not in the index, or whose call has no enclosing caller,
+// makes no edge.
+func (r *Resolver) bridgeEdges(ctx context.Context, fr registry.FileRefs, edges []model.Edge) ([]model.Edge, error) {
+	if r.opts.NativeBridge == nil || !model.ConfidenceMedium.AtLeast(r.opts.MinConfidence) {
+		return edges, nil
+	}
+	switch fr.Language {
+	case "javascript", "typescript", "tsx", "jsx":
+	default:
+		return edges, nil
+	}
+	links := r.opts.NativeBridge(fr)
+	if len(links) == 0 {
+		return edges, nil
+	}
+	names := make([]string, 0, len(links))
+	for _, l := range links {
+		names = append(names, l.Method)
+	}
+	cands, err := r.candidates.Candidates(ctx, names)
+	if err != nil {
+		return nil, fmt.Errorf("native bridge candidates for %s: %w", fr.Path, err)
+	}
+	type bridgeKey struct {
+		src, dst int64
+		line     int
+	}
+	seen := map[bridgeKey]bool{}
+	for _, l := range links {
+		src, ok := callerOf(fr, l.Line)
+		if !ok {
+			continue
+		}
+		for _, c := range cands[l.Method] {
+			if c.FilePath != l.Path || (c.Kind != string(model.KindMethod) && c.Kind != string(model.KindFunction)) {
+				continue
+			}
+			k := bridgeKey{src, c.ID, l.Line}
+			if seen[k] {
+				break
+			}
+			seen[k] = true
+			edges = append(edges, model.Edge{
+				SrcID: src, DstID: c.ID, Kind: model.EdgeCalls,
+				Confidence: model.ConfidenceMedium,
+				Evidence: model.Evidence{
+					FilePath: fr.Path,
+					Range:    model.Range{Start: model.Position{Line: l.Line}, End: model.Position{Line: l.Line}},
+					Source:   model.SourceSourceCode,
+					Detail:   "native module call matched by module and method name",
+				},
+			})
+			break
+		}
+	}
+	return edges, nil
 }
 
 // implementerSource is the symbol an `impl Trait for Type` edge starts at: the
@@ -1062,6 +1524,13 @@ func (r *Resolver) AppendNames(dst []string, seen map[string]struct{}, fr regist
 		switch ref.ReceiverKind {
 		case model.ReceiverName, model.ReceiverType, model.ReceiverScope, model.ReceiverPath:
 			add(lastSegment(ref.Receiver))
+			if ref.ReceiverKind == model.ReceiverType {
+				// `Option.Builder`: the outer type chooses among the nested
+				// types of that name (nestedTypeNamed), so it is looked up too.
+				if segs := receiverSegments(ref.Receiver); len(segs) == 2 && (spec.Name == "java" || spec.Name == "c_sharp") {
+					add(segs[0])
+				}
+			}
 		}
 	}
 	// A class imported under another name (`import a.b.C as D`) is the type a
@@ -1162,10 +1631,8 @@ func (r *Resolver) pickCapped(
 // subprojectOf returns the subproject root for a file path, consulting the
 // repository Layout first and falling back to static path patterns.
 func (r *Resolver) subprojectOf(p string) string {
-	if r != nil && r.layout != nil {
-		if proj := r.layout.ProjectOf(p); proj != "" {
-			return proj
-		}
+	if r != nil {
+		return ProjectScope(r.layout, p)
 	}
 	return subprojectOf(p)
 }
@@ -1325,6 +1792,9 @@ func (r *Resolver) pick(
 		if c, ok := r.pickImported(imports, ref, cands); ok {
 			return c, true
 		}
+		if c, ok := pickImplemented(imports, cands); ok {
+			return c, true
+		}
 		if c, ok := r.pickSameDir(spec, fr, cands); ok {
 			if spec.Name == "cpp" && edgeKindFor(ref.Kind) == model.EdgeExtends {
 				// A C++ base class found only because a file beside this one
@@ -1347,6 +1817,14 @@ func (r *Resolver) pick(
 			// A class of a language with no imports is visible by its name, and
 			// the one the repository declares is the one meant (TypesAreGlobal).
 			return candidate{cands[0], model.ConfidenceHigh, "a type global by name, the only one of that name"}, true
+		}
+		if isTypeUse(ref.Kind) && cands[0].Language == "elixir" && cands[0].Kind == string(model.KindPackage) &&
+			strings.Contains(ref.Name, ".") {
+			// An Elixir module passed by its full name (`action_fallback
+			// MyWeb.FallbackController`): module names are global, and the
+			// one module the repository defines under that name is the one
+			// meant. Medium, not high: nothing but the name was read.
+			return candidate{cands[0], model.ConfidenceMedium, "the one module of that full name, passed as an argument"}, true
 		}
 		if !cands[0].Exported {
 			// An unexported symbol in another file is probably not the target;
@@ -1460,7 +1938,7 @@ func preferByArity(ref registry.Reference, cands []registry.SymbolIndexEntry) (r
 	var match registry.SymbolIndexEntry
 	found := 0
 	for _, c := range cands {
-		if !c.ParamCount.Known() || c.ParamCount.Count() != ref.ArgCount.Count() {
+		if !c.ParamCount.Known() || c.ParamCount.Count() != ref.ArgCount.Count() || labelsRuleOut(ref, c) {
 			continue
 		}
 		found++
@@ -1477,6 +1955,9 @@ func preferByArity(ref registry.Reference, cands []registry.SymbolIndexEntry) (r
 // path NAMES differs by language — a directory in Go and Java, usually a file
 // in Python, TypeScript and JavaScript.
 type importSet struct {
+	// from is the path of the importing file, where the set was built for one.
+	from string
+
 	// spec is the REFERENCING file's language strategy. What an import path
 	// names differs by language — a directory in Go and Java, usually a file in
 	// Python, TypeScript and JavaScript — and matching the wrong one either
@@ -1520,7 +2001,22 @@ type importSet struct {
 	// extension, with how many steps away each is (1 or more). Only for a
 	// language with LanguageSpec.TransitiveImports. See transitive.go.
 	reached map[string]int
+
+	// implementers is the source files that sit beside a header this file
+	// reaches and include it, by path without extension. Only for a language
+	// with LanguageSpec.HeaderPairs. See headerImplementers.
+	implementers map[string]bool
+
+	// luaFields maps a Lua local taken from a required module's table
+	// (`local P = test_env.P`) to that module's path and the field's name.
+	// Kept apart from members, which the rules for imported names read: the
+	// local may hold a function or any other value, and only a bare call of
+	// it is bound through it (luaFieldCall).
+	luaFields map[string]luaField
 }
+
+// luaField is one Lua local taken from a required module's table.
+type luaField struct{ path, field string }
 
 // renameSeparator joins the local name and the exported name in a member
 // import's alias: ".local=exported". internal/parse writes it.
@@ -1536,6 +2032,10 @@ type renamedImport struct {
 // from the path rather than a local name for the path. internal/parse writes
 // it; see memberAliasPrefix there.
 const memberAliasPrefix = "."
+
+// goDotImport is the alias a Go `import . "pkg"` is recorded with: the
+// package's exported names enter the file's scope unqualified.
+const goDotImport = "."
 
 // opaqueReceiver is the receiver internal/parse records for a call on an
 // expression it cannot name. See parse.OpaqueReceiver.
@@ -1588,11 +2088,33 @@ func buildImportSet(spec LanguageSpec, imports []registry.Import) importSet {
 	// rather than its set of modules.
 	var byPath map[string]int
 	for _, imp := range imports {
+		if imp.Alias == parse.CSourceInclude && spec.Name == "c" {
+			// A mark on the row, not a local name: the include is a file's.
+			imp.Alias = ""
+		}
 		member, isMember := strings.CutPrefix(imp.Alias, memberAliasPrefix)
+		if spec.Calls.Imports == ImportsNameDirectories && imp.Alias == goDotImport {
+			// Go's `import . "pkg"` is the whole package, not a member.
+			isMember = false
+		}
 		exported := ""
 		if isMember {
 			// ".local=exported": the member was imported under another name.
 			member, exported, _ = strings.Cut(member, renameSeparator)
+		}
+		if isMember && spec.Name == "lua" {
+			if member != "" {
+				if exported == "" {
+					exported = member
+				}
+				if s.luaFields == nil {
+					s.luaFields = map[string]luaField{}
+				}
+				if _, dup := s.luaFields[member]; !dup {
+					s.luaFields[member] = luaField{path: imp.Path, field: exported}
+				}
+			}
+			continue
 		}
 		p := strings.Trim(imp.Path, "./")
 		if isMember {
@@ -1934,11 +2456,30 @@ func (r *Resolver) pickImported(
 		return candidate{imported[0], model.ConfidenceHigh, "single match in an imported package"}, true
 	}
 	sortCandidates(imported)
+	preferNearestDir(imports.from, imported)
 	if c, ok := preferByArity(ref, imported); ok {
 		return candidate{c, model.ConfidenceMedium,
 			"multiple matches among imports; argument count selects one"}, true
 	}
 	return candidate{imported[0], model.ConfidenceMedium, "multiple matches among imports"}, true
+}
+
+// preferNearestDir orders equally imported candidates by how many leading
+// folders they share with the referencing file, nearest first, keeping the
+// deterministic order among equals.
+//
+// Several files that an import matches equally well are usually copies of one
+// module in sibling projects: Unity's examples each have a src/ProductionCode.c
+// and a test that includes "ProductionCode.h" by its bare name. The first by
+// path was example_1's for every example; the build of example_3 compiles its
+// own src, the copy in the caller's tree.
+func preferNearestDir(from string, cands []registry.SymbolIndexEntry) {
+	if from == "" {
+		return
+	}
+	sort.SliceStable(cands, func(i, j int) bool {
+		return commonDirs(from, cands[i].FilePath) > commonDirs(from, cands[j].FilePath)
+	})
 }
 
 // pickSameDir chooses among candidates beside the referencing file.
@@ -2197,7 +2738,7 @@ func sortCandidates(cs []registry.SymbolIndexEntry) {
 		if cs[i].FQN != cs[j].FQN {
 			return cs[i].FQN < cs[j].FQN
 		}
-		return cs[i].ID < cs[j].ID
+		return registry.CandidateBefore(cs[i], cs[j])
 	})
 }
 
@@ -2229,6 +2770,13 @@ func enclosing(symbols []registry.EnclosingSymbol, line int) (int64, bool) {
 	return best, found
 }
 
+// enclosingAt is enclosing for a position: where two or more definitions sit
+// whole on the position's line, the columns tell them apart. The rule is
+// registry.EnclosingAt, which the importer of compiler facts asks too.
+func enclosingAt(symbols []registry.EnclosingSymbol, line, col int) (int64, bool) {
+	return registry.EnclosingAt(symbols, line, col)
+}
+
 // headerOwner finds the symbol whose span contains a position, by line and
 // column: of those that do, the one that starts last. `class A extends B {
 // void m() {} void k() {} }` on one line holds A, m and k by line alone, and
@@ -2258,19 +2806,21 @@ func headerOwner(symbols []registry.EnclosingSymbol, line, col int) (int64, bool
 
 // fileLocalPrivate are the languages in which a definition the parser read as
 // private is private to its FILE: a C `static` function has internal linkage
-// (its own translation unit), and a Clojure `defn-` is reachable from its own
+// (its own translation unit), as does a C++ one, and anything in an unnamed namespace;
+// and a Clojure `defn-` is reachable from its own
 // namespace, which is a file. A name another file's `extern` declaration or
-// `:refer` writes is a different definition, or none; no call reaches it. A Nim
-// name without the export marker and a D name marked `private` belong to their
-// module, which is the file, and a Crystal `private` method or type is the file's
-// (or the type's) own.
-var fileLocalPrivate = map[string]bool{"c": true, "clojure": true, "nim": true, "d": true, "crystal": true}
+// `:refer` writes is a different definition, or none; no call reaches it. A D
+// name marked `private` belongs to its module, which is the file, and a Crystal
+// `private` method or type is the file's (or the type's) own.
+var fileLocalPrivate = map[string]bool{"c": true, "cpp": true, "clojure": true, "d": true, "crystal": true}
 
 // unreachablePrivate reports whether a call in file `from` cannot reach the
 // candidate because it is private to another file. A definition in a header
 // is the exception: `static inline` in a header is each includer's own copy,
-// and the include tiers decide which header a call sees.
-func unreachablePrivate(c registry.SymbolIndexEntry, from string) bool {
+// and the include tiers decide which header a call sees. So is a C source file
+// pasted into the caller's translation unit (pastedSources), `#include
+// "dict.c"`: its static functions come with it.
+func unreachablePrivate(c registry.SymbolIndexEntry, from string, pasted map[string]bool) bool {
 	if !c.Private || c.FilePath == from || !fileLocalPrivate[c.Language] {
 		return false
 	}
@@ -2278,7 +2828,8 @@ func unreachablePrivate(c registry.SymbolIndexEntry, from string) bool {
 	case ".h", ".hh", ".hpp", ".hxx", ".inc", ".inl":
 		return false
 	}
-	return true
+	return c.Language != "c" || !strings.EqualFold(path.Ext(c.FilePath), ".c") ||
+		!pasted[strings.TrimSuffix(c.FilePath, path.Ext(c.FilePath))]
 }
 
 // callerOf is the symbol an edge written at line starts from: the innermost
@@ -2289,7 +2840,42 @@ func unreachablePrivate(c registry.SymbolIndexEntry, from string) bool {
 // function a line is written in (the owner of `self`, the scope of a local)
 // keeps using enclosing, because a file is neither.
 func callerOf(fr registry.FileRefs, line int) (int64, bool) {
-	if id, ok := enclosing(fr.Symbols, line); ok {
+	id, ok := enclosing(fr.Symbols, line)
+	return callerFrom(fr, id, ok)
+}
+
+// callerOfRef is callerOf for a reference, which also has a column, settling a
+// line several definitions share (enclosingAt), and may say more than where it
+// is: a call written in a definition's header (a Python decorator, a default
+// value, an annotation) is made by the scope the definition is written in,
+// when the definition is made, and not by the function it defines
+// (registry.HeaderScope).
+func callerOfRef(fr registry.FileRefs, ref registry.Reference) (int64, bool) {
+	if ref.Header == model.HeaderNone {
+		id, ok := enclosingAt(fr.Symbols, ref.Line, ref.Col)
+		if ok && edgeKindFor(ref.Kind) == model.EdgeCalls && registry.IsStandIn(fr.Symbols, id) {
+			// The endpoint an analyser put on a route's line is not code, and
+			// no call starts from it: `app.get('/x', handler)` is called by
+			// the function it is written in.
+			id, ok = registry.CallerAt(fr.Symbols, ref.Line, ref.Col)
+		} else if ok && registry.OutsideColumns(fr.Symbols, id, ref.Line, ref.Col) {
+			// On the definition's lines but outside its columns: written
+			// before a function literal on the line it starts, or after it on
+			// the line it ends. The innermost definition that holds the
+			// position by column is the caller, as the compiler import says.
+			id, ok = registry.CallerAt(fr.Symbols, ref.Line, ref.Col)
+		}
+		return callerFrom(fr, id, ok)
+	}
+	id, ok := registry.HeaderScope(fr.Symbols, ref.Line, ref.Col, ref.Header)
+	return callerFrom(fr, id, ok)
+}
+
+func callerFrom(fr registry.FileRefs, id int64, ok bool) (int64, bool) {
+	if ok {
+		if outer, local := localClassFunction(fr, id); local {
+			return outer, true
+		}
 		return id, true
 	}
 	if fr.FileCaller != 0 {
@@ -2301,12 +2887,19 @@ func callerOf(fr registry.FileRefs, line int) (int64, bool) {
 // edgeKindFor maps a tree-sitter reference kind to a graph edge kind.
 func edgeKindFor(refKind string) model.EdgeKind {
 	switch {
+	case strings.Contains(refKind, ".capture"):
+		// An Elixir capture `&f/1`, a Java method reference `A::f` and a
+		// Kotlin callable reference `::f` name a function without calling it
+		// (parse/lang_elixir_arity.go, parse/lang_decorator_refs.go).
+		return model.EdgeReferences
 	case strings.Contains(refKind, "call"):
 		return model.EdgeCalls
 	case strings.Contains(refKind, "implementation"):
 		return model.EdgeImplements
 	case strings.Contains(refKind, "extend"), strings.Contains(refKind, "inherit"):
 		return model.EdgeExtends
+	case strings.HasSuffix(refKind, "reference.write"):
+		return model.EdgeWrites
 	case strings.EqualFold(refKind, "documents"):
 		return model.EdgeDocuments
 	default:
@@ -2327,6 +2920,12 @@ func typeCandidates(cands []registry.SymbolIndexEntry) []registry.SymbolIndexEnt
 		switch c.Kind {
 		case string(model.KindClass), string(model.KindInterface), string(model.KindTypeAlias):
 			out = append(out, c)
+		case string(model.KindPackage):
+			// An Elixir module is the type: `action_fallback
+			// MyWeb.FallbackController` names one (parse/lang_elixir.go).
+			if c.Language == "elixir" {
+				out = append(out, c)
+			}
 		}
 	}
 	return out
@@ -2379,4 +2978,59 @@ func (r *Resolver) foldCandidates(ctx context.Context, spec LanguageSpec, fr reg
 		symbols[ref.Name] = merged
 	}
 	return nil
+}
+
+// localClassFunction answers, for a Kotlin class declared inside a function,
+// the function. Code written directly in such a class's body (a property
+// initialiser, a delegate, an `init` block) runs when the function builds the
+// class, and the function is the caller every reader and every other call
+// graph names: `fun check() { class G : Cmd() { val x by option() } }` calls
+// option from check. A method of the local class is its own caller and never
+// comes here, because the innermost symbol of its line is the method.
+//
+// Only Kotlin, where a test or a builder declares such a class to hold the
+// one thing it checks. The class is not also given the edge: the function is
+// the only caller recorded for that line.
+func localClassFunction(fr registry.FileRefs, id int64) (int64, bool) {
+	if !strings.HasSuffix(fr.Path, ".kt") && !strings.HasSuffix(fr.Path, ".kts") {
+		return 0, false
+	}
+	var cls registry.EnclosingSymbol
+	for _, s := range fr.Symbols {
+		if s.ID == id {
+			cls = s
+			break
+		}
+	}
+	if cls.ID == 0 || cls.Kind != string(model.KindClass) || cls.EndLine == 0 {
+		return 0, false
+	}
+	var outer int64
+	for _, s := range fr.Symbols {
+		if s.StartLine > cls.StartLine {
+			break
+		}
+		if s.ID == cls.ID || !isCallableKind(s.Kind) || s.EndLine < cls.EndLine {
+			continue
+		}
+		if s.StartLine == cls.StartLine && s.EndLine == cls.EndLine && s.StartCol >= cls.StartCol {
+			continue
+		}
+		outer = s.ID
+	}
+	return outer, outer != 0
+}
+
+// swiftExtendedType finds the one declaration of the type a Swift extension
+// record extends, among the same-named entries.
+func swiftExtendedType(ext registry.SymbolIndexEntry, same []registry.SymbolIndexEntry) (registry.SymbolIndexEntry, bool) {
+	var found registry.SymbolIndexEntry
+	n := 0
+	for _, e := range same {
+		if e.Kind == ext.Kind && !e.SwiftExtension && (e.Language == "swift" || e.Language == "objc") {
+			found = e
+			n++
+		}
+	}
+	return found, n == 1
 }

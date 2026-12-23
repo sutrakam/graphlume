@@ -3,7 +3,9 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
+	"github.com/sutrakam/graphlume/internal/indexer"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/internal/resolve/infer"
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -70,6 +72,48 @@ type ResolveOptions struct {
 	// every route name from its own path, so with the Go files as they were it
 	// can only write what is already there.
 	SkipGoMounts bool
+
+	// SkipRouteMounts leaves the Python and Express router-mount passes out.
+	// Set by an incremental pass in which no changed file declares, creates
+	// or mounts a route (see routeMountTouched): the passes re-read every
+	// route of the repository, 5 s on a 17,700-file index, to write what is
+	// already there.
+	SkipRouteMounts bool
+
+	// SkipRunWide leaves out the passes that read the whole run (route and
+	// Go mounts, endpoint handlers, client calls, deployment units, the event
+	// merge). An incremental pass sets it on every step and round and runs
+	// RunWideBinders once when its queue is empty: their cost is O(rows in
+	// the run), and a pass of many steps paid it once per step and round.
+	SkipRunWide bool
+
+	// ClientCallsScoped binds the client calls of ClientCallFiles only. Set by
+	// an incremental pass under engine v2 in which no endpoint declaration
+	// moved and no router mount ran: the calls of the other files are bound as
+	// they were. Unset binds every call of the run.
+	ClientCallsScoped bool
+	ClientCallFiles   []int64
+
+	// RepoRoot is the repository's directory. When set, the tsconfig and
+	// workspace files of the run are read for the import aliases they define
+	// (paths, workspace package names), which the resolver traces TypeScript
+	// and JavaScript specifiers through. Empty leaves aliases to the
+	// spelling-based rules.
+	RepoRoot string
+
+	// Serial keeps the whole pass on the calling goroutine: nothing is parsed
+	// ahead and every batch is written before the next file is resolved. The
+	// pass builds the same graph either way (resolve_concurrent.go); this is
+	// for the test that says so, and for a caller that must not start
+	// goroutines.
+	Serial bool
+
+	// Files, when non-nil, limits the reference loop to these files: only
+	// their pending references are bound. An incremental step that took some
+	// of the selected files sets it, so the files it left (and their pending
+	// references) wait for the step that takes them. Nil is every file
+	// holding a pending reference, which is what a full resolve does.
+	Files []int64
 }
 
 // DefaultResolveBatch is how many edges accumulate before a write.
@@ -104,6 +148,7 @@ func Resolve(
 	opts ResolveOptions,
 ) (infer.Stats, error) {
 	var stats infer.Stats
+	defer reg.MarkMutated(ctx, runID)
 
 	batch := opts.BatchSize
 	if batch <= 0 {
@@ -148,11 +193,46 @@ func Resolve(
 		return stats, fmt.Errorf("read own packages: %w", err)
 	}
 	layout.SetOwnPackages(own)
+	manifests, err := reg.RunDependencyManifests(ctx, runID)
+	if err != nil {
+		return stats, fmt.Errorf("read dependency manifests: %w", err)
+	}
+	layout.SetDependencyManifests(manifests)
+	if opts.RepoRoot != "" {
+		var aliases []infer.ScriptAlias
+		for _, a := range indexer.ScriptAliases(opts.RepoRoot, paths) {
+			aliases = append(aliases, infer.ScriptAlias(a))
+		}
+		layout.SetScriptAliases(aliases)
+		var psr4 []infer.PSR4Mapping
+		for _, m := range indexer.PSR4Mappings(opts.RepoRoot, paths) {
+			psr4 = append(psr4, infer.PSR4Mapping(m))
+		}
+		layout.SetPSR4(psr4)
+	}
+
+	concurrent := concurrentResolve(ctx, reg, opts)
+	flow := callableFlow(opts.RepoRoot)
+	var ahead *flowAhead
+	if concurrent {
+		if ahead = newFlowAhead(flow); ahead != nil {
+			flow = ahead.sites
+		}
+	}
 
 	cands := registry.NewCandidateCache(reg, runID, opts.CandidateBudget, registry.DefaultPerNameLimit)
+	// The files each resolved file's imports point at, as the resolver itself
+	// computed them; written once the loop ends (registry.FileImportTargets).
+	var targetRows []registry.FileImportTargets
 	resolver := infer.NewStreaming(cands, infer.Options{
-		MinConfidence: opts.MinConfidence,
-		Layout:        layout,
+		MinConfidence:    opts.MinConfidence,
+		Layout:           layout,
+		NativeBridge:     nativeBridge(opts.RepoRoot, paths),
+		CallableFlow:     flow,
+		ReturnedFunction: returnedFunction(opts.RepoRoot),
+		OnImportTargets: func(fileID int64, targets []int64, wide bool) {
+			targetRows = append(targetRows, registry.FileImportTargets{FileID: fileID, Targets: targets, Wide: wide})
+		},
 		// A21 — supply the Ancestry port and the deferred inherited-dispatch
 		// pass switches on. Without it the resolver parks nothing and
 		// ResolveDeferred is a no-op, which is how this pass sat inert.
@@ -170,7 +250,24 @@ func Resolve(
 		// find, and two commands disagreeing about one number is worse than
 		// either number being slightly off.
 		written int
+		// held is pass one's outcomes for the references parked for the
+		// inherited-member pass: they stay pending in the index until that
+		// pass has decided them, so a crash leaves them for the next run.
+		held []registry.RefOutcome
 	)
+
+	// writer, while the file loop runs, takes each full batch and writes it on
+	// its own goroutine so the loop goes on resolving. It is closed, and every
+	// batch is in the table, before anything reads what the loop wrote.
+	var writer *resolveWriter
+	if concurrent {
+		writer = startResolveWriter(ctx, reg, runID)
+		defer func() {
+			if writer != nil {
+				_, _ = writer.close()
+			}
+		}()
+	}
 
 	flush := func() error {
 		if len(pending) == 0 && len(outcomes) == 0 {
@@ -179,20 +276,31 @@ func Resolve(
 		if opts.OnFlush != nil {
 			opts.OnFlush(len(pending), len(outcomes))
 		}
-		n, err := reg.AddResolvedEdges(ctx, runID, pending)
-		if err != nil {
-			return fmt.Errorf("write edges: %w", err)
+		if writer != nil {
+			// The writer owns the batch from here; the loop fills new buffers.
+			err := writer.submit(resolveBatch{edges: pending, outcomes: outcomes})
+			pending = make([]model.Edge, 0, batch)
+			outcomes = make([]registry.RefOutcome, 0, batch*outcomeBatchFactor)
+			return err
 		}
+		n, err := writeResolveBatch(ctx, reg, runID, resolveBatch{edges: pending, outcomes: outcomes})
 		written += n
-		if err := reg.MarkResolutions(ctx, outcomes); err != nil {
-			return fmt.Errorf("record outcomes: %w", err)
+		if err != nil {
+			return err
 		}
 		pending = pending[:0]
 		outcomes = outcomes[:0]
 		return nil
 	}
 
-	err = reg.EachFilePageWithRefs(ctx, runID, func(page []registry.FileRefs) error {
+	each := reg.EachFilePageWithRefs
+	if opts.Files != nil {
+		only := opts.Files
+		each = func(ctx context.Context, runID int64, fn func([]registry.FileRefs) error) error {
+			return reg.EachFilePageWithRefsAmong(ctx, runID, only, fn)
+		}
+	}
+	err = each(ctx, runID, func(page []registry.FileRefs) error {
 		// Warm the cache for the whole page before resolving any of it.
 		//
 		// Resolution asks for candidates per file, which on its own costs one
@@ -200,13 +308,18 @@ func Resolve(
 		// measured 31% slower than a preloaded index. Asking
 		// once per page amortises the trip across ~500 files while keeping the
 		// working set bounded by the page, not by the repository.
+		if ahead != nil {
+			// Before the warm-up below, so the first files' sites are ready
+			// by the time the loop reaches them.
+			defer ahead.start(page)()
+		}
 		if names := pageNames(resolver, page); len(names) > 0 {
 			if _, err := cands.Candidates(ctx, names); err != nil {
 				return fmt.Errorf("prefetch candidates: %w", err)
 			}
 		}
 		for _, fr := range page {
-			if err := resolveOne(ctx, resolver, fr, &stats, &pending, &outcomes, flush, opts, &files); err != nil {
+			if err := resolveOne(ctx, resolver, fr, &stats, &pending, &outcomes, &held, flush, opts, &files); err != nil {
 				return err
 			}
 		}
@@ -216,6 +329,19 @@ func Resolve(
 		return stats, err
 	}
 	if err := flush(); err != nil {
+		return stats, err
+	}
+	if writer != nil {
+		// The inherited-dispatch pass below reads the EXTENDS and IMPLEMENTS
+		// edges of the loop from the table: every batch must be there first.
+		n, werr := writer.close()
+		writer = nil
+		written += n
+		if werr != nil {
+			return stats, werr
+		}
+	}
+	if err := reg.SetImportTargets(ctx, runID, targetRows); err != nil {
 		return stats, err
 	}
 
@@ -244,16 +370,35 @@ func Resolve(
 	if err != nil {
 		return stats, fmt.Errorf("resolve inherited dispatch: %w", err)
 	}
+	// A parked reference the pass decided takes that answer; the rest take
+	// pass one's.
+	decided := make(map[int64]bool, len(deferredOutcomes))
+	for _, o := range deferredOutcomes {
+		decided[o.RefID] = true
+	}
+	for _, o := range held {
+		if !decided[o.RefID] {
+			deferredOutcomes = append(deferredOutcomes, o)
+		}
+	}
 	// Written in the same bounded batches the main loop uses. The parked queue
 	// is capped (infer.MaxDeferred) but that cap is 200,000, so appending its
 	// whole yield to one buffer would be the unbounded accumulation the
-	// buffers exist to prevent.
-	for len(deferredEdges) > 0 || len(deferredOutcomes) > 0 {
-		ne := min(len(deferredEdges), batch)
-		no := min(len(deferredOutcomes), batch*outcomeBatchFactor)
-		pending = append(pending, deferredEdges[:ne]...)
-		outcomes = append(outcomes, deferredOutcomes[:no]...)
-		deferredEdges, deferredOutcomes = deferredEdges[ne:], deferredOutcomes[no:]
+	// buffers exist to prevent. Every edge goes before any outcome: an outcome
+	// written ahead of its edge would leave, after a crash, a reference that no
+	// longer looks pending and has no edge.
+	for len(deferredEdges) > 0 {
+		n := min(len(deferredEdges), batch)
+		pending = append(pending, deferredEdges[:n]...)
+		deferredEdges = deferredEdges[n:]
+		if err := flush(); err != nil {
+			return stats, err
+		}
+	}
+	for len(deferredOutcomes) > 0 {
+		n := min(len(deferredOutcomes), batch*outcomeBatchFactor)
+		outcomes = append(outcomes, deferredOutcomes[:n]...)
+		deferredOutcomes = deferredOutcomes[n:]
 		if err := flush(); err != nil {
 			return stats, err
 		}
@@ -275,7 +420,37 @@ func Resolve(
 	// The resolver counted edges it BUILT; report edges that landed. Set after
 	// the deferred drain so the total covers both passes.
 	stats.Edges = int64(written)
+	if st := cands.Stats(); st.Truncated > 0 {
+		// Said where the pass's other figures are, not only in a debug log: a
+		// name cut at the window is a name whose references the index could
+		// not weigh in full (infer.Stats.CapTruncated).
+		stats.TruncatedNames = int64(st.Truncated)
+		slog.Debug("candidate cache truncated names", "candidate_names_truncated", st.Truncated,
+			"references_refused", stats.CapTruncated)
+	}
 
+	if !opts.SkipRunWide {
+		if err := RunWideBinders(ctx, reg, runID, opts); err != nil {
+			return stats, err
+		}
+	}
+	if err := applyCalibration(ctx, reg, runID); err != nil {
+		return stats, err
+	}
+	return stats, nil
+}
+
+// runWideHook, when set by a test, is called each time RunWideBinders runs.
+var runWideHook func()
+
+// RunWideBinders is the part of Resolve that reads the whole run: the router
+// mounts (each unless opts skips it), endpoint handlers, client calls,
+// deployment units and the event merge. Resolve runs it unless
+// opts.SkipRunWide; an incremental pass runs it once, after its last step.
+func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, opts ResolveOptions) error {
+	if runWideHook != nil {
+		runWideHook()
+	}
 	// Client calls bind in the same pass, for exactly the reason references and
 	// table accesses do: the endpoint a call targets may be declared by a file
 	// parsed long after the call was, so the earliest honest moment to bind is
@@ -291,21 +466,39 @@ func Resolve(
 	// blindspot gate counts every such route as an unmapped endpoint.
 	// Routes mounted from another file take their prefix first, so client
 	// calls below bind against the URL the service actually answers.
-	mounts, err := MountPythonRouters(ctx, reg, runID)
-	if err != nil {
-		return stats, fmt.Errorf("mount python routers: %w", err)
+	var mounts RouteMountStats
+	if !opts.SkipRouteMounts {
+		pyMounts, err := MountPythonRouters(ctx, reg, runID)
+		if err != nil {
+			return fmt.Errorf("mount python routers: %w", err)
+		}
+		jsMounts, err := MountExpressRouters(ctx, reg, runID)
+		if err != nil {
+			return fmt.Errorf("mount express routers: %w", err)
+		}
+		csMounts, err := MountASPNetConventions(ctx, reg, runID)
+		if err != nil {
+			return fmt.Errorf("mount asp.net conventions: %w", err)
+		}
+		mounts = pyMounts
+		mounts.Mounts += jsMounts.Mounts + csMounts.Mounts
+		mounts.Renamed += csMounts.Renamed
+		mounts.Ambiguous += csMounts.Ambiguous
+		mounts.Renamed += jsMounts.Renamed
+		mounts.Ambiguous += jsMounts.Ambiguous
+		// Laravel and Symfony routes loaded by another file under a prefix.
+		phpMounts, err := MountPHPRoutes(ctx, reg, runID)
+		if err != nil {
+			return fmt.Errorf("mount php routes: %w", err)
+		}
+		mounts.Mounts += phpMounts.Mounts
+		mounts.Renamed += phpMounts.Renamed
+		mounts.Ambiguous += phpMounts.Ambiguous
 	}
-	jsMounts, err := MountExpressRouters(ctx, reg, runID)
-	if err != nil {
-		return stats, fmt.Errorf("mount express routers: %w", err)
-	}
-	mounts.Mounts += jsMounts.Mounts
-	mounts.Renamed += jsMounts.Renamed
-	mounts.Ambiguous += jsMounts.Ambiguous
 	if !opts.SkipGoMounts {
 		goMounts, err := MountGoRouters(ctx, reg, runID)
 		if err != nil {
-			return stats, fmt.Errorf("mount go routers: %w", err)
+			return fmt.Errorf("mount go routers: %w", err)
 		}
 		mounts.Mounts += goMounts.Mounts
 		mounts.Renamed += goMounts.Renamed
@@ -315,17 +508,52 @@ func Resolve(
 		opts.OnRouteMounts(mounts)
 	}
 
+	if _, err := BindNodeGRPCServices(ctx, reg, runID); err != nil {
+		return fmt.Errorf("bind node grpc services: %w", err)
+	}
+	if _, err := BindJSImportedHandlers(ctx, reg, runID); err != nil {
+		return fmt.Errorf("bind imported js handlers: %w", err)
+	}
 	handlers, err := reg.BindEndpointHandlers(ctx, runID)
 	if err != nil {
-		return stats, fmt.Errorf("bind endpoint handlers: %w", err)
+		return fmt.Errorf("bind endpoint handlers: %w", err)
 	}
 	if opts.OnHandlers != nil {
 		opts.OnHandlers(handlers)
 	}
+	if _, err := BindUIRoutes(ctx, reg, runID); err != nil {
+		return fmt.Errorf("bind ui routes: %w", err)
+	}
 
-	calls, err := reg.BindClientCalls(ctx, runID)
+	// FastAPI dependencies have no call site: the routes and functions they
+	// run for are linked here, where a router's dependencies can be seen from
+	// the routes another file declares on it.
+	if _, err := LinkPythonDependencies(ctx, reg, runID); err != nil {
+		return fmt.Errorf("link python dependencies: %w", err)
+	}
+
+	// Middleware, guards, filters, hooks and interceptors are linked to the
+	// routes they run before once handlers are bound: a controller's
+	// before_action reaches a route through the handler the pass above found.
+	if _, err := LinkRouteGuards(ctx, reg, runID); err != nil {
+		return fmt.Errorf("link route guards: %w", err)
+	}
+
+	// OpenAPI operations and ADRs link to the code once handlers are bound:
+	// an operation is linked through the route that serves it to that
+	// route's handler, which the pass above may only now have found.
+	if _, err := LinkSpecsAndDecisions(ctx, reg, runID); err != nil {
+		return fmt.Errorf("link specs and decisions: %w", err)
+	}
+
+	var calls registry.CallBindStats
+	if opts.ClientCallsScoped {
+		calls, err = reg.BindClientCallsIn(ctx, runID, opts.ClientCallFiles)
+	} else {
+		calls, err = reg.BindClientCalls(ctx, runID)
+	}
 	if err != nil {
-		return stats, fmt.Errorf("bind client calls: %w", err)
+		return fmt.Errorf("bind client calls: %w", err)
 	}
 	if opts.OnClientCalls != nil {
 		opts.OnClientCalls(calls)
@@ -348,20 +576,49 @@ func Resolve(
 	// question this whole feature exists for.
 	unitsBound, err := bindInfra(ctx, reg, runID)
 	if err != nil {
-		return stats, err
+		return err
 	}
 	if opts.OnInfraUnits != nil {
 		opts.OnInfraUnits(unitsBound)
 	}
+	// The deploy chain (compose service -> Dockerfile stage -> entry file, CI
+	// job -> script) is cross-file for the same reason, and reads the
+	// manifests the run indexed.
+	if _, err := bindDeployChain(ctx, reg, runID); err != nil {
+		return fmt.Errorf("bind deploy chain: %w", err)
+	}
+	// Angular templates call their component's members and render other
+	// components by selector, from a file the class's parser never read.
+	if _, err := bindAngularTemplates(ctx, reg, runID); err != nil {
+		return fmt.Errorf("bind angular templates: %w", err)
+	}
+	// A Vue component registered globally (app.component) is rendered by
+	// templates that never import it.
+	if _, err := bindVueGlobalComponents(ctx, reg, runID); err != nil {
+		return fmt.Errorf("bind vue global components: %w", err)
+	}
+	// A GraphQL schema field is implemented by the resolver of its
+	// Type.field.
+	if _, err := bindGraphQLFields(ctx, reg, runID); err != nil {
+		return fmt.Errorf("bind graphql fields: %w", err)
+	}
+	// An RTK Query hook runs the endpoint it is named after.
+	if _, err := bindRTKHooks(ctx, reg, runID); err != nil {
+		return fmt.Errorf("bind rtk hooks: %w", err)
+	}
+	// An AndroidManifest instantiates the classes it declares.
+	if _, err := bindAndroidManifests(ctx, reg, runID); err != nil {
+		return fmt.Errorf("bind android manifests: %w", err)
+	}
 
 	merged, err := reg.UnifyEventSymbols(ctx, runID)
 	if err != nil {
-		return stats, fmt.Errorf("unify event symbols: %w", err)
+		return fmt.Errorf("unify event symbols: %w", err)
 	}
 	if opts.OnEventsMerged != nil {
 		opts.OnEventsMerged(merged)
 	}
-	return stats, nil
+	return nil
 }
 
 // runAncestry binds the registry's supertype read to one run, which is what
@@ -415,6 +672,7 @@ func resolveOne(
 	stats *infer.Stats,
 	pending *[]model.Edge,
 	outcomes *[]registry.RefOutcome,
+	held *[]registry.RefOutcome,
 	flush func() error,
 	opts ResolveOptions,
 	files *int64,
@@ -426,7 +684,13 @@ func resolveOne(
 		}
 
 		*pending = append(*pending, edges...)
-		*outcomes = append(*outcomes, outs...)
+		for _, o := range outs {
+			if resolver.Parked(o.RefID) {
+				*held = append(*held, o)
+			} else {
+				*outcomes = append(*outcomes, o)
+			}
+		}
 
 		*files++
 		if opts.OnProgress != nil {

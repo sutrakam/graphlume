@@ -4,6 +4,8 @@ import (
 	"strings"
 
 	ts "github.com/odvcencio/gotreesitter"
+
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Arity for Kotlin, Scala, C# and C++.
@@ -61,6 +63,11 @@ func init() {
 		opaque: func(n *ts.Node, lang *ts.Language, src []byte) bool {
 			return n.Type(lang) == "parameter_modifiers" && strings.Contains(n.Text(src), "vararg")
 		},
+		tail: func(n *ts.Node, lang *ts.Language, src []byte) bool {
+			return n.Type(lang) == "parameter_modifiers" && strings.Contains(n.Text(src), "vararg")
+		},
+		defaultSibling: true,
+		paramsAsRange:  true,
 	}
 
 	paramCountQueries["scala"] = `
@@ -76,7 +83,9 @@ func init() {
 (call_expression function: (generic_function function: (field_expression field: (identifier) @name)) arguments: (arguments) @args)
 `
 	arityDialects["scala"] = arityDialect{
-		variadic: map[string]bool{"repeated_parameter_type": true, "vararg": true},
+		variadic:      map[string]bool{"repeated_parameter_type": true, "vararg": true},
+		paramsAsRange: true,
+		optional:      scalaDefaulted,
 		opaque: func(n *ts.Node, lang *ts.Language, _ []byte) bool {
 			if n.Type(lang) != "parameter" {
 				return false
@@ -104,10 +113,14 @@ func init() {
 (object_creation_expression type: (qualified_name (identifier) @name .) arguments: (argument_list) @args)
 (object_creation_expression type: (generic_name . (identifier) @name) arguments: (argument_list) @args)
 (object_creation_expression type: (qualified_name (generic_name . (identifier) @name) .) arguments: (argument_list) @args)
+(binary_expression (binary_expression [(identifier) @name (member_access_expression name: (identifier) @name)] "<" [(identifier) (qualified_name) (member_access_expression)]) ">" (tuple_expression) @args)
 `
 	arityDialects["c_sharp"] = arityDialect{
-		items:  map[string]bool{"parameter": true, "argument": true},
-		opaque: csharpOpaqueParameter,
+		items:         map[string]bool{"parameter": true, "argument": true},
+		opaque:        csharpOpaqueParameter,
+		optional:      csharpOpaqueParameter,
+		tail:          csharpParamsArray,
+		paramsAsRange: true,
 	}
 
 	registerScriptArity()
@@ -137,6 +150,8 @@ func init() {
 			"parameter_pack_expansion":       true,
 			"...":                            true,
 		},
+		optionalTypes: map[string]bool{"optional_parameter_declaration": true},
+		paramsAsRange: true,
 		voidList: func(list *ts.Node, lang *ts.Language, src []byte) bool {
 			if list.Type(lang) != "parameter_list" {
 				return false
@@ -144,6 +159,30 @@ func init() {
 			return strings.Join(strings.Fields(list.Text(src)), "") == "(void)"
 		},
 	}
+}
+
+// scalaDefaulted reports a Scala parameter with a default value.
+func scalaDefaulted(n *ts.Node, lang *ts.Language, _ []byte) bool {
+	if n.Type(lang) != "parameter" {
+		return false
+	}
+	for i := 0; i < n.ChildCount(); i++ {
+		if n.FieldNameForChild(i, lang) == "default_value" {
+			return true
+		}
+	}
+	return false
+}
+
+// csharpParamsArray reports the type of a C# `params T[] xs` parameter, which
+// the grammar writes straight into the parameter list after the `params`
+// token rather than as a parameter node.
+func csharpParamsArray(n *ts.Node, lang *ts.Language, src []byte) bool {
+	if n.Type(lang) == "parameter" || n.Parent() == nil || n.Parent().Type(lang) != "parameter_list" {
+		return false
+	}
+	prev := n.PrevSibling()
+	return prev != nil && !prev.IsNamed() && strings.TrimSpace(prev.Text(src)) == "params"
 }
 
 // csharpOpaqueParameter reports a C# parameter whose declaration cannot be set
@@ -155,8 +194,7 @@ func csharpOpaqueParameter(n *ts.Node, lang *ts.Language, src []byte) bool {
 		return false
 	}
 	body := 0
-	for i := 0; i < n.ChildCount(); i++ {
-		c := n.Child(i)
+	for _, c := range n.Children() {
 		if c == nil || !c.IsNamed() || c.IsExtra() {
 			continue
 		}
@@ -311,4 +349,80 @@ func registerRustArity() {
 			return first != nil && first.Type(lang) == "self"
 		},
 	}
+}
+
+// Swift: a call records how many arguments it passes, labelled or not, and
+// each trailing closure is one more (`xs.reduce(0) { ... }` passes two, and
+// `f(1) { } onFail: { }` three). A declaration records its parameters, which
+// the grammar writes straight into the declaration with no list node: a
+// default value (`b: Int = 2`) counts toward the most only, as a call may
+// leave it out, and a variadic parameter (`_ items: Any...`) opens the tail.
+// Labels are read beside the count (lang_swift_labels.go), with which
+// parameters can hold a trailing closure; two overloads of one count and the
+// same labels (`write(_ closure:)` and `write(_ value:)`) otherwise stay a
+// choice neither makes. The count is what
+// sets apart overloads of different lengths and chooses among the
+// Objective-C selectors a Swift name imports (resolve/infer/swiftobjc.go),
+// whose counts are their colons.
+func init() {
+	paramCountQueries["swift"] = `
+(function_declaration (simple_identifier) @name) @params
+(init_declaration "init" @name) @params
+(protocol_function_declaration (simple_identifier) @name) @params
+`
+	argCountQueries["swift"] = `
+(call_expression . (simple_identifier) @name (call_suffix) @args)
+(call_expression (navigation_expression (navigation_suffix (simple_identifier) @name .)) (call_suffix) @args)
+`
+	arityDialects["swift"] = arityDialect{
+		items:   map[string]bool{"value_argument": true, "lambda_literal": true, "annotated_lambda": true},
+		flatten: map[string]bool{"value_arguments": true},
+		// The label of a second or later trailing closure (`onFail:`).
+		skip:         map[string]bool{"simple_identifier": true},
+		customParams: swiftParamRange,
+	}
+}
+
+// swiftParamRange counts the parameters of a Swift function, initialiser or
+// protocol requirement as the fewest and most arguments a call passes.
+func swiftParamRange(n *ts.Node, lang *ts.Language, src []byte) (min, max int, ok bool) {
+	switch n.Type(lang) {
+	case "function_declaration", "init_declaration", "protocol_function_declaration":
+	default:
+		return 0, 0, false
+	}
+	unbounded := false
+	kids := n.Children()
+	for i, kid := range kids {
+		if kid == nil || kid.IsExtra() || !kid.IsNamed() || kid.Type(lang) != "parameter" {
+			continue
+		}
+		optional, variadic := swiftParamForm(kids, i, lang, src)
+		switch {
+		case variadic:
+			unbounded = true
+		case optional:
+			max++
+		default:
+			min++
+			max++
+		}
+	}
+	if unbounded {
+		return min, model.ArityUnbounded, true
+	}
+	return min, max, true
+}
+
+// swiftParamForm reports whether the parameter kids[i] of a declaration has a
+// default value, which the grammar writes after it, or is variadic.
+func swiftParamForm(kids []*ts.Node, i int, lang *ts.Language, src []byte) (optional, variadic bool) {
+	next := ""
+	if i+1 < len(kids) && kids[i+1] != nil && !kids[i+1].IsNamed() {
+		next = kids[i+1].Type(lang)
+	}
+	if next == "..." || strings.HasSuffix(strings.TrimSpace(kids[i].Text(src)), "...") {
+		return false, true
+	}
+	return next == "=", false
 }

@@ -7,6 +7,7 @@ import (
 	"io"
 
 	"github.com/sutrakam/graphlume/internal/config"
+	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 )
 
 // agentLine is the first line an agent would read for the same question: the
@@ -30,7 +31,7 @@ type agentLine struct {
 // returns the zero value, so a command falls back to what it printed before and
 // never fails because the extra line could not be had.
 func askAgentTool(ctx context.Context, g *Global, tool string, args map[string]any) agentLine {
-	srv, closeServer, err := openAgentServer(ctx, g, agentServerOptions{Profile: config.MCPFull})
+	srv, closeServer, err := openAgentServer(ctx, g, agentServerOptions{Profile: config.MCPFull, Limits: agentLineLimits()})
 	if err != nil {
 		return agentLine{}
 	}
@@ -57,6 +58,16 @@ func askAgentTool(ctx context.Context, g *Global, tool string, args map[string]a
 		return agentLine{}
 	}
 	return agentLine{Summary: out.Summary, Outcome: out.Outcome}
+}
+
+// agentLineLimits are the tool limits for the line a command prints above its
+// own table. The table has no byte limit, so the line must not have one
+// either: held to the agent's 24 KB, it said "rows 1-87 of 2385 are shown"
+// above 100 rows. Row counts and the page cap are unchanged.
+func agentLineLimits() devmcp.Limits {
+	l := devmcp.DefaultLimits()
+	l.MaxTotalBytes = 0
+	return l
 }
 
 // print writes the line above a command's own output. An ambiguous name is not

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // supplyFixture indexes a small Go and npm project and returns its root.
@@ -97,8 +98,9 @@ func osvDoc(id, ecosystem, name, events, extra string) string {
 	if extra != "" {
 		extra = ", " + extra
 	}
-	return `{"id": "` + id + `", "summary": "test advisory ` + id + `", "affected": [{"package": {"ecosystem": "` +
-		ecosystem + `", "name": "` + name + `"}, "ranges": [{"type": "SEMVER", "events": [` + events + `]}]` + extra + `}]}`
+	return `{"id": "` + id + `", "modified": "` + time.Now().UTC().Format(time.RFC3339) + `", "summary": "test advisory ` + id +
+		`", "affected": [{"package": {"ecosystem": "` + ecosystem + `", "name": "` + name + `"}, "ranges": [{"type": "SEMVER", "events": [` +
+		events + `]}]` + extra + `}]}`
 }
 
 const (
@@ -112,6 +114,7 @@ const (
 // read of the same index, and building an index per property made this the
 // slowest file in the package for no extra coverage.
 func TestSupplyChainCommands(t *testing.T) {
+	parallelTest(t)
 	root := supplyFixture(t)
 
 	t.Run("sbom is the only thing on stdout", func(t *testing.T) { sbomIsTheOnlyThingOnStdout(t, root) })
@@ -120,6 +123,8 @@ func TestSupplyChainCommands(t *testing.T) {
 	})
 	t.Run("vulns reports the three states", func(t *testing.T) { vulnsReportsTheThreeStates(t, root) })
 	t.Run("vulns --fail-on", func(t *testing.T) { vulnsFailOn(t, root) })
+	t.Run("vulns exit codes", func(t *testing.T) { vulnsExitCodes(t, root) })
+	t.Run("vulns fails closed on unusable data", func(t *testing.T) { vulnsFailsClosedOnUnusableData(t, root) })
 	// Last: it replaces the fixture's lockfile.
 	t.Run("a lockfile cannot point outside the repository", func(t *testing.T) {
 		aLockfileCannotPointOutsideTheRepository(t, root)
@@ -559,5 +564,99 @@ func vulnsFailOn(t *testing.T, root string) {
 	}
 	if _, err := run(t, root, "vulns", "--advisories", filepath.Join(root, "web", "package.json")); err == nil {
 		t.Error("a file that is not an OSV document was accepted as an advisory")
+	}
+}
+
+// vulnsExitCode runs vulns the way main does, through executeRoot, and
+// returns the process exit code with standard output alone (a --json
+// consumer reads only that).
+func vulnsExitCode(t *testing.T, root string, args ...string) (int, string) {
+	t.Helper()
+	cmd := NewRoot()
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	cmd.SetArgs(append([]string{"--project", root, "--quiet", "vulns"}, args...))
+	code := executeRoot(context.Background(), cmd, &out, &errOut)
+	return code, out.String()
+}
+
+// vulnsExitCodes: a CI job branches on the code, so each code means one
+// thing. A typo in the command line must not read as "vulnerable".
+func vulnsExitCodes(t *testing.T, root string) {
+	referenced := advisoryDir(t, map[string]string{
+		"a.json": osvDoc("T-REFERENCED", "Go", "github.com/spf13/cobra", everyVersion, cobraSymbols),
+	})
+	cases := []struct {
+		name string
+		args []string
+		want int
+	}{
+		{"a finding at the gate's level", []string{"--advisories", referenced, "--fail-on", "referenced"}, 1},
+		{"no gate never fails on findings", []string{"--advisories", referenced}, 0},
+		{"a mistyped level", []string{"--advisories", referenced, "--fail-on", "bogus"}, 2},
+		{"an unknown flag", []string{"--advisories", referenced, "--no-such-flag"}, 2},
+		{"a stray argument", []string{"--advisories", referenced, "extra"}, 2},
+		{"a --limit that is not a number", []string{"--advisories", referenced, "--limit", "many"}, 2},
+		{"a path that does not exist", []string{"--advisories", filepath.Join(referenced, "nope.json"), "--fail-on", "affected"}, 3},
+	}
+	for _, tc := range cases {
+		if code, out := vulnsExitCode(t, root, tc.args...); code != tc.want {
+			t.Errorf("%s: exit %d, want %d\n%s", tc.name, code, tc.want, out)
+		}
+	}
+}
+
+// vulnsFailsClosedOnUnusableData reproduces the fail-open: a directory of
+// JSON that is not OSV was "0 advisory records" and exited 0 under a gate.
+func vulnsFailsClosedOnUnusableData(t *testing.T, root string) {
+	junk := advisoryDir(t, map[string]string{"hello.json": `{"hello": "world"}`})
+	stale := advisoryDir(t, map[string]string{"old.json": `{"id": "T-OLD", "modified": "2020-01-02T03:04:05Z", ` +
+		`"affected": [{"package": {"ecosystem": "npm", "name": "lodash"}, "ranges": [{"type": "SEMVER", ` +
+		`"events": [{"introduced": "0"}, {"fixed": "4.17.20"}]}]}]}`})
+	emptyArray := filepath.Join(advisoryDir(t, map[string]string{"empty.json": `[]`}), "empty.json")
+	cases := []struct {
+		name string
+		args []string
+		want int
+	}{
+		{"only non-OSV JSON, gated", []string{"--advisories", junk, "--fail-on", "affected"}, 3},
+		{"only non-OSV JSON, no gate", []string{"--advisories", junk}, 3},
+		{"a named empty array", []string{"--advisories", emptyArray, "--fail-on", "affected"}, 3},
+		{"stale data, gated, nothing found", []string{"--advisories", stale, "--fail-on", "affected"}, 3},
+		{"stale data, no gate", []string{"--advisories", stale}, 0},
+		{"stale data inside a wider max age", []string{"--advisories", stale, "--fail-on", "affected", "--max-age", "3650d"}, 0},
+		{"a max age that is not a duration", []string{"--advisories", stale, "--max-age", "soon"}, 2},
+		{"a zero max age", []string{"--advisories", stale, "--max-age", "0d"}, 2},
+		{"no advisories, gated", []string{"--fail-on", "affected"}, 3},
+	}
+	for _, tc := range cases {
+		if code, out := vulnsExitCode(t, root, tc.args...); code != tc.want {
+			t.Errorf("%s: exit %d, want %d\n%s", tc.name, code, tc.want, out)
+		}
+	}
+
+	// The status is machine-readable, and stdout holds one JSON document.
+	for _, dir := range []string{junk, stale} {
+		code, out := vulnsExitCode(t, root, "--json", "--advisories", dir, "--fail-on", "affected")
+		dec := json.NewDecoder(strings.NewReader(out))
+		var doc struct {
+			AdvisoryData struct {
+				Status   string `json:"status"`
+				Problems []struct {
+					Status string `json:"status"`
+				} `json:"problems"`
+			} `json:"advisory_data"`
+		}
+		if err := dec.Decode(&doc); err != nil {
+			t.Fatalf("%s: not JSON: %v\n%s", dir, err, out)
+		}
+		want := map[string]string{junk: "missing_db", stale: "stale_db"}[dir]
+		if code != 3 || doc.AdvisoryData.Status != want || len(doc.AdvisoryData.Problems) == 0 {
+			t.Errorf("%s: exit %d, advisory_data %+v; want 3 and %s", dir, code, doc.AdvisoryData, want)
+		}
+		if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+			t.Errorf("%s: a second document followed the report on stdout (%v)", dir, err)
+		}
 	}
 }

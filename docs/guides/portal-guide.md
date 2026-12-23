@@ -15,10 +15,10 @@ Contents
 - [How to read an answer](#how-to-read-an-answer)
 - [Pages](#pages)
   - [Home](#home)
-  - [Architecture](#architecture): Visual Graph, Path Explorer, Deep Explorer
+  - [Architecture](#architecture): Visual Graph, Path Explorer, Deep Explorer, Estate
   - [Change and risk](#change-and-risk): PR Blast Radius, Refactor Planner
-  - [Surface inventory](#surface-inventory): HTTP Endpoints, Database Tables, Event Bus and Topics
-  - [Health and quality](#health-and-quality): Blindspots, Index Health, Hotspots and Churn
+  - [Surface inventory](#surface-inventory): HTTP Endpoints, Database Tables, Event Bus and Topics, Dependencies
+  - [Health and quality](#health-and-quality): Blindspots, Index Health, Hotspots and Churn, Policy & CI
   - [Agents](#agents): Tool Activity, SQL Query, Agents and Setup
   - [The console](#the-console)
   - [Search results](#search-results)
@@ -41,29 +41,42 @@ graphlume ui
 `init --index` builds the index and resolves calls between files (for Go, with
 the compiler's type checker), which is what the Map and every caller list read.
 
-`graphlume ui` prints the address and stays in the foreground. Press Ctrl-C to
-stop it.
+`graphlume ui` attaches the repository to the portal hub, starts the hub in
+the background if none is running, prints the repository's address and
+returns to your shell.
 
 ```text
-GraphLume portal: http://127.0.0.1:7777/
-  index      /work/payment-platform/.graphlume/index.db (opened read-only; this portal never writes)
-  binding    loopback only — not reachable from other machines.
-             Requests whose Host header is not a loopback address are refused, so a
-             page on the internet cannot use your browser to read this index.
-
-Press Ctrl-C to stop.
+◆ GRAPHLUME · Portal
+  http://127.0.0.1:7777/p/payment-platform/
+  ├── Project: payment-platform (attached)
+  ├── Hub:     PID 41210 · 127.0.0.1:7777 · started in the background
+  ├── Others:  graphlume ui projects · graphlume ui attach <id>
+  └── Stop:    graphlume ui stop
 ```
 
 Open the address in a browser. Everything is served from the binary: there is
 no npm, no build step and no CDN, so it works offline.
 
+**Several repositories.** Run `graphlume ui` in another indexed repository,
+in any terminal, and it joins the same hub: one process, one port, each
+repository at its own `/p/<id>/` address. The selector beside the logo
+switches between them. **Indexes** (choose *Manage indexes…* in the selector)
+lists every repository GraphLume has registered on this machine, attached or
+not, with Add and Remove; adding or removing changes only which indexes the
+hub serves, never an index. From a terminal: `graphlume ui projects`,
+`graphlume ui attach <id>`, `graphlume ui detach <id>`. The hub opens an index
+only while it is being viewed and closes one unused for 15 minutes, so ten
+attached repositories cost about what one does.
+
 | Flag | Effect |
 |---|---|
-| `--port N` | Port to listen on. `0` picks a free one. Default `7777`. |
+| `--port N` | The hub's port. `0` picks a free one. Default `$GRAPHLUME_UI_PORT`, else `7777`. |
 | `--host ADDR` | Loopback address to bind: `127.0.0.1`, `::1` or `localhost`. Any other address is refused. |
-| `--print-url` | Print the URL that would be served and exit, without listening. |
-| `--project PATH` | Global flag. The repository whose index to serve. |
-| `--json` | Global flag. Print the URL, address and index path as JSON instead of the banner. |
+| `--print-url` | Print this repository's address and exit, without starting anything. |
+| `--open` | Open the page in your default browser. |
+| `--foreground` | Serve the hub in this terminal; Ctrl-C stops it. |
+| `--project PATH` | Global flag. The repository to attach and open. |
+| `--json` | Global flag. Print the URL, project and hub as JSON instead of the banner. |
 
 ---
 
@@ -78,7 +91,7 @@ no npm, no build step and no CDN, so it works offline.
 - **Search and jump.** The search box finds functions, types, files, routes,
   tables and text, and lists the portal's own pages. Press `⌘K` (`Ctrl K`) or `/`
   to jump to it, the arrow keys to choose and Enter to open.
-- **Sidebar.** Fourteen pages in five groups: Architecture, Change and risk,
+- **Sidebar.** Nineteen pages in five groups: Architecture, Change and risk,
   Surface inventory, Health and quality, and Agents.
 - **Pages of their own.** Every function, type, file, route and table has a
   page, reached from search or from a link on another page.
@@ -89,9 +102,12 @@ no npm, no build step and no CDN, so it works offline.
 | `#/map?v=&at=&sym=&path=&line=` | Visual Graph. `v` is the view; `at` is a directory (ending in `/`) or a file. |
 | `#/path?from=&to=&from_path=&to_path=` | Path Explorer |
 | `#/explore` | Deep Explorer |
+| `#/estate?action=&symbol=` | Estate |
 | `#/impact?base=&head=` | PR Blast Radius |
 | `#/change?base=&symbol=` | Refactor Planner |
 | `#/endpoints`, `#/tables`, `#/events` | HTTP Endpoints, Database Tables, Event Bus and Topics |
+| `#/deps?tab=` | Dependencies |
+| `#/policy?base=` | Policy & CI |
 | `#/blindspots`, `#/doctor`, `#/health` | Blindspots, Index Health, Hotspots and Churn |
 | `#/feed`, `#/sql`, `#/agents` | Tool Activity, SQL Query, Agents and Setup |
 | `#/search?q=` | Search results |
@@ -175,6 +191,12 @@ open the page again with `from_path` (or `to_path`) in the address to choose one
 answers each, and the tables it uses, with how many statements read and write
 each one. Every row leads to its own page.
 
+**Estate** reads several repositories together when `estate:` in
+`.graphlume.yml` names an estate file: calls from one member into another,
+callers of a member's symbol from anywhere, and what depends on it. Without one,
+or with a file it cannot read, the page says how to set one up or why the file
+was refused.
+
 ### Change and risk
 
 **PR Blast Radius** reviews a commit range (default `HEAD~1..HEAD`; enter any
@@ -197,6 +219,9 @@ verify the tests) and the tests to run first, each with how it reaches the targe
   repository. **Inspect** opens the table's page.
 - **Event Bus and Topics.** Every topic on Kafka, RabbitMQ, SQS, SNS, Pub/Sub or
   JMS, with the function, file and line of each producer and consumer.
+- **Dependencies.** Every package a manifest declares, with how many indexed
+  files import it; advisories you supply, checked against them (nothing is
+  downloaded); licences read from files on this machine; and the SBOM.
 
 ### Health and quality
 
@@ -210,6 +235,9 @@ verify the tests) and the tests to run first, each with how it reaches the targe
 - **Hotspots and Churn.** How complete the index is, files that are both large
   and changed often (this needs git history), definitions that look unused, and
   what the index could not see.
+- **Policy & CI.** The rules `.graphlume.yml` declares, checked as CI checks
+  them against a base revision: the violations, which components call which and
+  the calls a rule forbids, what each rule checks, and the SARIF command for CI.
 
 ### Agents
 
@@ -286,6 +314,29 @@ them for the whole repository.
 The tabs are Written by, Read by, Routes that reach it and Declared in. Check
 what writes to a table first, then what reads it, before you change a column.
 A statement put together while the program runs may be missing from both lists.
+
+---
+
+## Keep a view as a file
+
+`graphlume ui export` writes one view as a single HTML page (or, with `--svg`,
+an SVG) that opens offline in any browser, without the portal running:
+
+```bash
+graphlume ui export --view pipeline --out pipeline.html
+graphlume ui export --view radial --at CreateOrder --out create-order.html
+graphlume ui export --view map --at services/ --svg --out services.svg
+```
+
+The views are `map`, `pipeline`, `radial`, `cluster`, `sequence` and `tables`.
+The header names the index revision and the confidence legend; a filter box
+and a click on a node narrow the picture to what it touches. The file links to
+nothing and its Content-Security-Policy refuses every request. Anything from a
+secret-bearing path (`.env` files, keys, credentials, `secrets/` directories)
+is left out and counted in the header, never named. The same index writes the
+same bytes. The file carries the structure of your code, so it is written only
+when you run the command, readable by you alone. See
+[`ui export`](../CLI.md#ui-export) for every flag.
 
 ---
 

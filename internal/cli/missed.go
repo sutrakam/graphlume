@@ -1,8 +1,8 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 
@@ -67,9 +67,11 @@ Examples:
 			caps := capability.NewDeps(reg, gr)
 			detector := missed.NewDetector(reg, caps)
 
+			stopDetect := busy(cmd.OutOrStdout(), g, "Looking for blind spots across the index")
 			rep, err := detector.Detect(ctx, currentRun.ID, missed.Options{
 				MaxItemsPerKind: limit,
 			})
+			stopDetect()
 			if err != nil {
 				return fmt.Errorf("blindspot detection: %w", err)
 			}
@@ -89,15 +91,21 @@ Examples:
 			}
 
 			if g.JSON {
-				enc := json.NewEncoder(out)
-				enc.SetIndent("", "  ")
-				if err := enc.Encode(rep); err != nil {
+				if err := emitJSON(out, rep); err != nil {
 					return err
 				}
 				return blindspotGate(rep.Blindspots, failOn)
 			}
 
-			// Human readable output
+			// Human readable output. At a terminal it takes the layout every
+			// report uses (◆ headings, severity marks, ↳ remediation); the
+			// plain text below is what scripts have always read.
+			if colorSupported(out) {
+				writeBlindspotsTTY(out, rep, limit)
+				return blindspotGate(rep.Blindspots, failOn)
+			}
+
+			// Plain text.
 			fmt.Fprintf(out, "GraphLume Blindspot Report (Run %d)\n", rep.RunID)
 			capped := map[missed.BlindspotKind]bool{}
 			for _, k := range rep.Capped {
@@ -123,9 +131,9 @@ Examples:
 			for _, kind := range kinds {
 				n := rep.ByKind[missed.BlindspotKind(kind)]
 				if capped[missed.BlindspotKind(kind)] {
-					fmt.Fprintf(out, "• %s: %d+ (stopped at the limit; raise --limit to count more)\n", kind, n)
+					fmt.Fprintf(out, "%s %s: %d+ (stopped at the limit; raise --limit to count more)\n", infoMark(out), kind, n)
 				} else {
-					fmt.Fprintf(out, "• %s: %d\n", kind, n)
+					fmt.Fprintf(out, "%s %s: %d\n", infoMark(out), kind, n)
 				}
 			}
 			fmt.Fprintln(out)
@@ -149,7 +157,7 @@ Examples:
 	}
 
 	cmd.Flags().StringVar(&kindFilter, "kind", "", "Filter by blindspot kind (unresolved_call, untested_critical, unmapped_endpoint, orphan_table, missing_config, unparsed_file)")
-	cmd.Flags().IntVar(&limit, "limit", 50, "Maximum blindspots to report per category")
+	cmd.Flags().IntVarP(&limit, "limit", "n", 50, "Maximum blindspots to report per category")
 	cmd.Flags().StringVar(&failOn, "fail-on", "", "exit non-zero when a blindspot of this severity or worse exists (high|medium|low)")
 	return cmd
 }
@@ -209,4 +217,64 @@ func blindspotGate(found []missed.Blindspot, failOn string) error {
 		return fmt.Errorf("%d blindspot(s) at severity %s or worse (--fail-on %s)", n, failOn, failOn)
 	}
 	return nil
+}
+
+func writeBlindspotsTTY(out io.Writer, rep *missed.Report, limit int) {
+	ui := NewUI(out)
+	ui.Header(fmt.Sprintf("Blind spots · revision %d", rep.RunID))
+	total := fmt.Sprintf("%d", rep.TotalBlindspots)
+	if len(rep.Capped) > 0 {
+		total = fmt.Sprintf("at least %d (%d of %d categories stopped at --limit %d)", rep.TotalBlindspots, len(rep.Capped), len(rep.ByKind), limit)
+	}
+	figureLine(out, "  Total:", total, "", 34)
+	if rep.TotalBlindspots == 0 {
+		_, _ = fmt.Fprintln(out)
+		ui.Success("No code intelligence blind spots detected. Graph and configurations are complete.")
+		return
+	}
+	capped := map[missed.BlindspotKind]bool{}
+	for _, k := range rep.Capped {
+		capped[k] = true
+	}
+	kinds := make([]string, 0, len(rep.ByKind))
+	for kind := range rep.ByKind {
+		kinds = append(kinds, string(kind))
+	}
+	sort.Strings(kinds)
+	for i, kind := range kinds {
+		n := fmt.Sprintf("%d", rep.ByKind[missed.BlindspotKind(kind)])
+		note := ""
+		if capped[missed.BlindspotKind(kind)] {
+			n += "+"
+			note = dimText("(stopped at the limit; raise --limit to count more)")
+		}
+		figureLine(out, "    "+treeConnector(i, len(kinds))+kind+":", n, note, 34)
+	}
+	_, _ = fmt.Fprintln(out)
+	ui.Header("Top actionable findings")
+	for i, b := range rep.Blindspots {
+		if i >= 20 {
+			_, _ = fmt.Fprintf(out, "  %s\n", dimText(fmt.Sprintf("… and %d more (--json or --limit lists them all)", len(rep.Blindspots)-20)))
+			break
+		}
+		loc := ""
+		if b.Path != "" {
+			loc = dimText(fmt.Sprintf(" %s:%d", b.Path, b.Line))
+		}
+		_, _ = fmt.Fprintf(out, "  %s %s%s%s%s  %s\n", severityMark(b.Severity), ansiBold, b.Target, ansiReset, loc, b.Description)
+		_, _ = fmt.Fprintf(out, "      %s↳%s %s\n", ansiCyan, ansiReset, dimText(b.Remediation))
+	}
+}
+
+// severityMark is a finding's severity as the mark and colour every report
+// uses: high red, medium yellow, low dim.
+func severityMark(sev string) string {
+	switch sev {
+	case "high", "critical":
+		return ansiRed + "✘ " + sev + ansiReset
+	case "medium":
+		return ansiYellow + "⚠ " + sev + ansiReset
+	default:
+		return ansiDim + "○ " + sev + ansiReset
+	}
 }

@@ -22,6 +22,7 @@ import type { LensRequest } from './codeLens';
 import { CallerLensProvider } from './codeLens';
 import { affectsGraphLume, binaryPath, currentProjectRoot, minConfidence, projectRootFor } from './config';
 import { runIndexStep } from './indexTask';
+import { registerMcpProvider } from './mcpProvider';
 import { ResultsView } from './resultsView';
 import { StatusController } from './statusBar';
 
@@ -430,6 +431,8 @@ export function activate(context: vscode.ExtensionContext): void {
     results,
     lenses,
     vscode.commands.registerCommand('graphlume.showCallers', (argument?: unknown) => ask('callers', argument)),
+    vscode.commands.registerCommand('graphlume.showCallees', (argument?: unknown) => ask('callees', argument)),
+    vscode.commands.registerCommand('graphlume.exploreSymbol', (argument?: unknown) => ask('explore', argument)),
     vscode.commands.registerCommand('graphlume.showImpact', (argument?: unknown) => ask('impact', argument)),
     vscode.commands.registerCommand('graphlume.showTests', (argument?: unknown) => ask('tests', argument)),
     vscode.commands.registerCommand('graphlume.showImplementations', (argument?: unknown) => ask('implementations', argument)),
@@ -439,6 +442,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('graphlume.showFullReport', () => results.showFullReport()),
     vscode.commands.registerCommand('graphlume.openResult', (row: Parameters<ResultsView['open']>[0]) => results.open(row)),
     vscode.languages.registerCodeLensProvider({ scheme: 'file' }, lenses),
+    registerMcpProvider(),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (affectsGraphLume(event)) {
         lenses.refresh();

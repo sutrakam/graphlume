@@ -3,7 +3,6 @@ package mcp
 import (
 	stdctx "context"
 	"fmt"
-	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -15,26 +14,40 @@ import (
 	"github.com/sutrakam/graphlume/internal/capability/missed"
 	"github.com/sutrakam/graphlume/internal/capability/planchange"
 	"github.com/sutrakam/graphlume/internal/capability/tests"
+	"github.com/sutrakam/graphlume/internal/security"
 	"github.com/sutrakam/graphlume/pkg/model"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// targetArgs names the symbol a capability tool is asked about, with the
-// selectors that choose between definitions sharing its name.
-type targetArgs struct {
+// planArgs names the symbol plan is asked about, with the selectors that
+// choose between definitions sharing its name. Its default confidence floor
+// is medium (matching impact.DefaultMinConfidence) rather than low.
+type planArgs struct {
 	Symbol string `json:"symbol" jsonschema:"The symbol you are about to change, e.g. 'updateStatus' or 'TransactionService'."`
-	Path   string `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between symbols that share the name."`
+	Path   string `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between namesakes."`
+	lineArg
+
+	contextMinConfidenceArg
+	hubDegreeLimitArg
+	pageArg
+}
+
+// testsArgs names the symbol tests is asked about, with the selectors that
+// choose between definitions sharing its name and the depth tests walks to.
+//
+// Symbol names one symbol; Files or Changed name the files whose symbols' tests
+// are wanted instead, so Symbol is optional in the schema.
+type testsArgs struct {
+	Symbol  string   `json:"symbol,omitempty" jsonschema:"The symbol whose tests to find, e.g. 'updateStatus'. Required unless files or changed is given."`
+	Path    string   `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between namesakes."`
+	Files   []string `json:"files,omitempty" jsonschema:"Instead of one symbol: files (repo-relative) whose symbols' tests to find. The answer lists each test that reaches any symbol defined in them once, strongest evidence first."`
+	Changed string   `json:"changed,omitempty" jsonschema:"Instead of one symbol: 'WORKTREE' finds the tests that reach any symbol in the files git reports changed in the working tree (tracked files only)."`
 	lineArg
 
 	minConfidenceArg
 	hubDegreeLimitArg
 	pageArg
-}
-
-// testsArgs is targetArgs with the depth tests walks to.
-type testsArgs struct {
-	targetArgs
 	MaxDepth int `json:"max_depth,omitempty" jsonschema:"Most calls between a test and the symbol, 1 to 8. 1 lists the tests that call it directly; 2 adds tests that call a function that calls it. Default 4."`
 }
 
@@ -52,11 +65,21 @@ type testsArgs struct {
 // TestImpactFloorIsDocumentedAsItBehaves holds the two together; the decoding
 // is still parseMinConfidence's, via parseImpactFloor.
 type impactArgs struct {
-	Symbol string `json:"symbol" jsonschema:"The symbol you are about to change, e.g. 'updateStatus' or 'TransactionService'."`
-	Path   string `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between symbols that share the name."`
+	// Symbol is optional in the schema only so mode dry_run can be called
+	// with planned_symbols alone; every other mode refuses an empty one.
+	Symbol string `json:"symbol,omitempty" jsonschema:"The symbol you are about to change, e.g. 'updateStatus' or 'TransactionService'. Required unless mode is dry_run."`
+	Path   string `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between namesakes."`
 	lineArg
 
 	MinConfidence string `json:"min_confidence,omitempty" jsonschema:"Lowest confidence to follow: exact, high, medium or low. Default medium, so low relationships (a hint that the name exists, not a defended binding) are left out and counted; pass 'low' to walk them too, or 'high' when the result will gate an automated change."`
+
+	Mode           string   `json:"mode,omitempty" jsonschema:"Empty for the blast radius of symbol. 'dry_run' checks a planned edit before it is made: pass planned_symbols and planned_files, and the answer combines the proven and high callers to update, the routes served or called, the tables and configuration keys touched, the policy rules governing the files, sibling worktrees editing them and the minimal test command. A planned target the index lacks is reported as not in index (new, excluded, or misspelled)."`
+	PlannedSymbols []string `json:"planned_symbols,omitempty" jsonschema:"With mode dry_run: the symbols the edit will change, by name or qualified name."`
+	PlannedFiles   []string `json:"planned_files,omitempty" jsonschema:"With mode dry_run: files the edit will change, relative to the project root."`
+
+	ExcludeTests bool `json:"exclude_tests,omitempty" jsonschema:"Leave out direct and indirect callers whose own file is a test file. The risk score and the tests list are still judged on the whole walk."`
+
+	Enumerate bool `json:"enumerate,omitempty" jsonschema:"List every direct site of the symbol at every confidence, in three buckets: compiler_proven (exact), review_required (high, medium) and low_confidence (low, never dropped), with a count per bucket. Paged by limit and offset."`
 
 	hubDegreeLimitArg
 	pageArg
@@ -71,9 +94,30 @@ func targetQuery(tool, symbol, path string, line int) symbolQuery {
 // paginate hands a response the rows from offset on and records the page, so
 // Bound trims to the limit and says in offsets what it left out. For a tool
 // that holds its whole result in memory; the edge tools page in the store.
+//
+// Under a path scope the rows outside it are left out first, so the total
+// and every offset count only rows the caller may read.
 func paginate(resp *Response, page *Page, items []Item) {
+	if len(page.scope) > 0 {
+		kept := make([]Item, 0, len(items))
+		for _, it := range items {
+			if inPathScope(page.scope, it.Path) {
+				kept = append(kept, it)
+			}
+		}
+		page.scopeDropped += len(items) - len(kept)
+		page.scopeExact = true
+		items = kept
+	}
 	page.Total = len(items)
 	resp.Page = page
+	// A cursor continues after a row, not at a number: when rows came or went
+	// ahead of it the answer resumes after the row, wherever it is now.
+	if c := page.cursor; c != nil && c.Anchor != 0 {
+		if at, ok := relocate(items, c.Anchor, page.Offset-1); ok {
+			page.Offset, page.anchorOK = at+1, true
+		}
+	}
 	resp.Items = items[min(page.Offset, len(items)):]
 }
 
@@ -113,6 +157,28 @@ func (s *Server) registerCapabilities(allowed map[string]bool) {
 		Name:        "patch",
 		Description: descs["patch"],
 	}, s.analyzePatch)
+
+	addTool(s, allowed, &sdk.Tool{
+		Name:        "preview_edit",
+		Description: descs["preview_edit"],
+	}, s.previewEdit)
+}
+
+// previewEditArgs is the proposed content of one file.
+type previewEditArgs struct {
+	Path    string `json:"path" jsonschema:"File path of the file you are about to change, relative to the project root, e.g. 'internal/service.go'."`
+	Content string `json:"content" jsonschema:"The proposed full content of the file. It is analysed in memory and never written."`
+}
+
+// previewEdit answers what an edit would break before it is made. It is the
+// single-file form of patch: the same in-memory overlay, narrowed to a path and
+// the content proposed for it, so nothing is written to the working tree.
+func (s *Server) previewEdit(ctx stdctx.Context, req *sdk.CallToolRequest, args previewEditArgs) (*sdk.CallToolResult, *Response, error) {
+	if strings.TrimSpace(args.Path) == "" || strings.TrimSpace(args.Content) == "" {
+		return failWith("invalid_argument", "Pass path and the full proposed content of that file.",
+			"nothing to preview: pass path and non-empty content")
+	}
+	return s.analyzePatch(ctx, req, patchAnalysisArgs{Path: args.Path, Content: args.Content})
 }
 
 type patchAnalysisArgs struct {
@@ -150,8 +216,10 @@ func (s *Server) analyzePatch(ctx stdctx.Context, req *sdk.CallToolRequest, args
 			if !indexed[p] {
 				return "", fmt.Errorf("%s is not a file in the index", p)
 			}
-			if full, ok := insideRoot(root, p); ok {
-				if b, err := os.ReadFile(full); err == nil { //nolint:gosec // an indexed file, resolved inside the repository root
+			if _, ok := insideRoot(root, p); ok {
+				// Read through os.Root and capped: the file may have been
+				// swapped for a symlink since it was indexed.
+				if b, _, err := security.ReadFileContained(root, p, security.WithMaxBytes(s.maxServedFileBytes())); err == nil {
 					return string(b), nil
 				}
 			}
@@ -159,10 +227,14 @@ func (s *Server) analyzePatch(ctx stdctx.Context, req *sdk.CallToolRequest, args
 		}
 		patches, err = dryrun.ApplyUnifiedDiff(args.Diff, read)
 		if err != nil {
-			return failWith("invalid_argument", "Pass a unified diff that applies to the working tree, or path and content.",
-				"the diff does not apply: %v", err)
+			return failEcho("invalid_argument", "Pass a unified diff that applies to the working tree, or path and content.",
+				"the diff does not apply"+errEvidenceTail, err.Error())
 		}
 	case strings.TrimSpace(args.Path) != "" && strings.TrimSpace(args.Content) != "":
+		if limit := s.maxServedFileBytes(); int64(len(args.Content)) > limit {
+			return failWith("invalid_argument", "Pass content no larger than index.max_file_bytes.",
+				"content is %d bytes, over the %d-byte limit", len(args.Content), limit)
+		}
 		patches = []dryrun.FilePatch{{Path: strings.TrimPrefix(args.Path, "./"), Content: args.Content}}
 	default:
 		return failWith("invalid_argument", "Pass diff, or path and content, then call patch again.",
@@ -225,7 +297,9 @@ func (s *Server) analyzePatch(ctx stdctx.Context, req *sdk.CallToolRequest, args
 	if len(patches) > 1 {
 		resp.Summary = fmt.Sprintf("Patch of %d files: %d definition(s) changed, %d caller(s) broken by name and arity.",
 			len(patches), changed, broken)
-		resp.Notes = append(resp.Notes, summaries...)
+		for _, sm := range summaries {
+			resp.Notes = append(resp.Notes, reportLines(sm)...)
+		}
 	} else if len(summaries) > 0 {
 		resp.Summary = strings.Join(summaries, "; ")
 	}
@@ -251,12 +325,13 @@ func (s *Server) analyzePatch(ctx stdctx.Context, req *sdk.CallToolRequest, args
 			}
 			for _, e := range errs {
 				resp.Items = append(resp.Items, Item{Kind: "compile_error", Path: e.Path, Line: e.Line,
-					Name: e.Path, Why: "stops compiling with the patch: " + e.Msg, Confidence: string(model.ConfidenceExact)})
+					Name: e.Path, Why: "stops compiling with the patch: " + joinReportLines(e.Msg), Confidence: string(model.ConfidenceExact)})
 			}
 			resp.Notes = append(resp.Notes, fmt.Sprintf("Go: the patched packages and the packages importing them were "+
 				"type-checked with and without the patch; %d error(s) are new with it.", len(errs)))
 		}
 	}
+	resp.splitSummaryLines()
 	return s.reply(ctx, req, resp)
 }
 
@@ -344,6 +419,20 @@ func (s *Server) goPatchBreakage(ctx stdctx.Context, runID int64, root string, o
 }
 
 func (s *Server) impactAnalysis(ctx stdctx.Context, req *sdk.CallToolRequest, args impactArgs) (*sdk.CallToolResult, *Response, error) {
+	switch args.Mode {
+	case impactModeDryRun:
+		return s.impactDryRun(ctx, req, args)
+	case "":
+	default:
+		return failWith("invalid_argument",
+			"Pass mode 'dry_run' to check a planned edit, or omit mode for a blast radius.",
+			"unknown impact mode %q", args.Mode)
+	}
+	if len(args.PlannedSymbols)+len(args.PlannedFiles) > 0 {
+		return failWith("invalid_argument",
+			"Pass mode 'dry_run' with planned_symbols and planned_files.",
+			"planned_symbols and planned_files are read only in dry_run mode")
+	}
 	if strings.TrimSpace(args.Symbol) == "" {
 		return failWith("invalid_argument",
 			"Pass a non-empty symbol name, then call impact again.",
@@ -355,12 +444,21 @@ func (s *Server) impactAnalysis(ctx stdctx.Context, req *sdk.CallToolRequest, ar
 	if err != nil {
 		return failFrom(err, "%v", err)
 	}
+	if args.Enumerate && args.ExcludeTests {
+		return failWith("invalid_argument", "Drop exclude_tests, or drop enumerate.",
+			"enumerate lists every direct site, test files included")
+	}
+	if args.Enumerate && (args.MinConfidence != "" || args.HubDegreeLimit != 0) {
+		return failWith("invalid_argument",
+			"Drop min_confidence and hub_degree_limit, or drop enumerate.",
+			"enumerate lists every direct site at every confidence; it takes no floor and walks no hubs")
+	}
 	if err := parseHubDegreeLimit(args.HubDegreeLimit); err != nil {
 		return failFrom(err, "%v", err)
 	}
 	page, err := s.page(args.pageArg, "impacted symbol(s)")
 	if err != nil {
-		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+		return pageFailure(err)
 	}
 	q := targetQuery("impact", args.Symbol, args.Path, args.Line)
 	sel, sc, scResp := s.selectSymbol(ctx, req, q)
@@ -368,18 +466,37 @@ func (s *Server) impactAnalysis(ctx stdctx.Context, req *sdk.CallToolRequest, ar
 		return sc, scResp, nil
 	}
 	runID, status := sel.RunID, sel.Status
+	if args.Enumerate {
+		return s.impactEnumerate(ctx, req, sel, q, page, args)
+	}
 
 	// No floorNote here: the report already names what its floor kept out, as
 	// a "NOT VISIBLE (below_confidence_floor)" unknown rendered below. Saying
 	// it twice would spend the item budget on a repeat.
 	rep, err := impact.AnalyzeTarget(ctx, s.capDeps, runID, capability.TargetFromCandidate(args.Symbol, sel.Target),
-		impact.Options{MinConfidence: minConf, HubDegreeLimit: args.HubDegreeLimit, CheckValueUse: true})
+		impact.Options{MinConfidence: minConf, HubDegreeLimit: args.HubDegreeLimit, CheckValueUse: true,
+			OnLevel: levelProgress(ctx, req, "impact")})
 	if err != nil {
 		// A traversal that errored produced no report, and an agent must not
 		// read that as "nothing depends on this symbol".
 		return failFrom(err, "impact analysis: %v", err)
 	}
 
+	excludedTests := 0
+	if args.ExcludeTests {
+		keep := func(in []impact.Impacted) []impact.Impacted {
+			var out []impact.Impacted
+			for _, d := range in {
+				if capability.IsTestPath(d.FilePath) {
+					excludedTests++
+					continue
+				}
+				out = append(out, d)
+			}
+			return out
+		}
+		rep.Direct, rep.Indirect = keep(rep.Direct), keep(rep.Indirect)
+	}
 	items, reach := impactItems(rep)
 
 	// The gate goes ahead of the risk breakdown, the factors and the unknowns.
@@ -406,11 +523,25 @@ func (s *Server) impactAnalysis(ctx stdctx.Context, req *sdk.CallToolRequest, ar
 	paginate(resp, page, items)
 	s.applyCoverage(resp, cov, "impact")
 
+	// "exact" says every call of the name was attributed, so it is a claim
+	// only about a target that is called. A constant or a variable is read,
+	// and reads are not references: one imported by a hundred files has no
+	// call to miss, and "exact" would describe none of its users. context
+	// cites only functions and methods for the same reason.
+	if callableKind(rep.Target.Kind) {
+		s.setEpistemic(ctx, resp, runID, []string{rep.Target.Name})
+	}
+	s.overloadChoice(ctx, resp, runID, sel.Target)
+
 	// What the dispatch rows mean, and what was folded into a stronger claim.
 	// Both are stated once per response rather than once per row: the per-row
 	// claim is on the item's own Why, and repeating the section's meaning 40
 	// times would spend the budget the items need.
 	resp.Notes = append(resp.Notes, reach.notes(rep)...)
+	if args.ExcludeTests {
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"exclude_tests left out %d caller(s) defined in test files; the risk score above was computed before that.", excludedTests))
+	}
 	if sites := directSites(rep); sites > len(rep.Direct) {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
 			"%d direct counts the SYMBOLS that call the target; they make %d call site(s) between them. "+
@@ -421,6 +552,7 @@ func (s *Server) impactAnalysis(ctx stdctx.Context, req *sdk.CallToolRequest, ar
 	// Show the risk score's inputs. A bare "Risk: HIGH" is unactionable — the
 	// factors are what tell a developer whether to slow down and why.
 	resp.Notes = append(resp.Notes, s.impactCoverageNotes(ctx, runID, rep)...)
+	resp.Notes = append(resp.Notes, s.declaredNotes(ctx, runID)...)
 	if rep.Risk.Formula != "" {
 		resp.Notes = append(resp.Notes, "Risk = "+rep.Risk.Formula)
 	}
@@ -450,6 +582,39 @@ func (s *Server) impactAnalysis(ctx stdctx.Context, req *sdk.CallToolRequest, ar
 		"This is a LOWER BOUND. Static analysis cannot see reflection, dynamic dispatch "+
 			"or runtime wiring, and unresolved references are listed above. Do not treat an "+
 			"empty result as proof that nothing breaks.")
+	return s.reply(ctx, req, resp)
+}
+
+// impactEnumerate answers impact with enumerate: every direct site, bucketed
+// by confidence, the low bucket included, paged like any listed answer.
+func (s *Server) impactEnumerate(ctx stdctx.Context, req *sdk.CallToolRequest, sel selection, q symbolQuery, page *Page, args impactArgs) (*sdk.CallToolResult, *Response, error) {
+	e, err := impact.Enumerate(ctx, s.capDeps, sel.RunID, capability.TargetFromCandidate(args.Symbol, sel.Target))
+	if err != nil {
+		return failFrom(err, "impact enumerate: %v", err)
+	}
+	items := make([]Item, 0, len(e.Sites))
+	for _, site := range e.Sites {
+		items = append(items, Item{
+			Kind: string(site.Bucket), Name: site.Caller.Name, FQN: site.Caller.FQN,
+			Path: site.File, Line: site.Line, Confidence: string(site.Confidence),
+			Why: fmt.Sprintf("%s: a %s edge to the target", site.Bucket, site.Via),
+		})
+	}
+	c := e.Counts
+	resp := &Response{
+		IndexRevision: sel.RunID,
+		IndexStatus:   sel.Status,
+		Summary: fmt.Sprintf("%s (%s:%d): %d direct site(s): %d compiler_proven, %d review_required, %d low_confidence.",
+			e.Target.Name, e.Target.FilePath, e.Target.Line, len(e.Sites), c.CompilerProven, c.ReviewRequired, c.LowConfidence),
+	}
+	paginate(resp, page, items)
+	resp.Notes = append(resp.Notes, e.Notes()...)
+	if e.Truncated {
+		resp.markTruncated(e.TruncatedReason)
+	}
+	if n := sel.note(q); n != "" {
+		resp.Notes = append(resp.Notes, n)
+	}
 	return s.reply(ctx, req, resp)
 }
 
@@ -806,6 +971,9 @@ func testsMissingFrom(unfiltered, filtered []tests.TestHit) int {
 }
 
 func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args testsArgs) (*sdk.CallToolResult, *Response, error) {
+	if len(args.Files) > 0 || args.Changed != "" {
+		return s.findTestsForFiles(ctx, req, args)
+	}
 	if strings.TrimSpace(args.Symbol) == "" {
 		return failWith("invalid_argument",
 			"Pass a non-empty symbol name, then call tests again.",
@@ -824,7 +992,7 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 	}
 	page, err := s.page(args.pageArg, "test(s)")
 	if err != nil {
-		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+		return pageFailure(err)
 	}
 	q := targetQuery("tests", args.Symbol, args.Path, args.Line)
 	sel, sc, scResp := s.selectSymbol(ctx, req, q)
@@ -876,6 +1044,16 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 	default:
 		resp.Summary = fmt.Sprintf("%s: %d test(s), %d proven by a call edge%s.",
 			where, len(runnable), proven, depthBreakdown(runnable))
+		if weak := weakOnly(runnable); weak > 0 {
+			// A test no signal supports above low is a candidate, not
+			// coverage, and the first line must not let it read as either.
+			resp.Summary += fmt.Sprintf(" %d of them rest only on low-confidence evidence (a call bound by name alone, a loose name match or the sibling file).", weak)
+			if weak == len(runnable) {
+				resp.Notes = append(resp.Notes, fmt.Sprintf(
+					"Every test listed is a guess: none is linked to %s above low confidence. Treat %s as not known to be tested, "+
+						"and read a listed test before relying on it.", rep.Target.Name, rep.Target.Name))
+			}
+		}
 	}
 	if helpers > 0 {
 		// A helper is not run by itself; the tests that reach the target
@@ -916,10 +1094,10 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 	// reason a symbol can look untested when it is not.
 	//
 	// dropped can't come from a count already in rep: the floor is applied
-	// inside the graph traversal (naming and co-location signals are never
-	// confidence-scoped — see tests.go), so a test the floor removed from the
-	// graph signal can still be present in rep.Tests via one of those, and rep
-	// carries no count of what the floor alone excluded. Re-running the
+	// per signal (inside the graph traversal, and to each naming and
+	// co-location hit — see tests.go), so a test the floor removed from one
+	// signal can still be present in rep.Tests via another that cleared it,
+	// and rep carries no count of what the floor alone excluded. Re-running the
 	// unfiltered discovery and diffing the symbol sets is the only way to
 	// answer "did the floor actually remove anything a caller would have seen"
 	// from within this package — paid only when a floor was actually
@@ -930,7 +1108,10 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 		// above in exactly one respect, or a test the HUB CUT removed would be
 		// counted as removed by the floor.
 		unfiltered, uerr := tests.FindTestsForTarget(ctx, deps, runID, tgt,
-			tests.Options{HubDegreeLimit: args.HubDegreeLimit})
+			// MinConfidence low, explicitly: left zero, withDefaults raises
+			// it to medium under engine.edge_correctness, and this walk would
+			// be filtered too, hiding what the gap between low and medium dropped.
+			tests.Options{HubDegreeLimit: args.HubDegreeLimit, MinConfidence: model.ConfidenceLow})
 		if uerr == nil {
 			dropped = testsMissingFrom(unfiltered.Tests, rep.Tests)
 		}
@@ -961,6 +1142,9 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 	if n := s.testsCoverageNote(ctx, runID, rep.Target.SymbolID, rep.Target.Name); n != "" {
 		resp.Notes = append(resp.Notes, n)
 	}
+	plan := tests.MinimalCommands(runnable, tests.RootWorkspace(s.deps.Config.RepoRoot))
+	resp.TestPlan = &plan
+	resp.Notes = append(resp.Notes, runNotes(plan)...)
 	for _, s := range tests.SuggestMissingScenarios(rep.Target, rep) {
 		resp.Notes = append(resp.Notes, "Possible gap: "+s.Scenario+" — "+s.Why)
 	}
@@ -973,7 +1157,41 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 	return s.reply(ctx, req, resp)
 }
 
-func (s *Server) planChange(ctx stdctx.Context, req *sdk.CallToolRequest, args targetArgs) (*sdk.CallToolResult, *Response, error) {
+// maxRunCommandBytes is the longest run command a note carries whole. A
+// command naming each test grows with the tests; longer ones are shortened in
+// the note and carried whole in Response.TestPlan.
+const maxRunCommandBytes = 400
+
+// maxUnplannedNotes is how many "run by hand" notes an answer carries.
+const maxUnplannedNotes = 10
+
+// runNotes are the commands that run the tests listed, strongest signal
+// first. Each says which signal found its tests and at what confidence, so a
+// command over tests matched by filename is not mistaken for one over proven
+// callers.
+func runNotes(plan tests.TestPlan) []string {
+	var out []string
+	for i, c := range plan.Commands {
+		line := c.CommandLine()
+		if len(line) > maxRunCommandBytes {
+			line = fmt.Sprintf("%s (shortened from %d bytes: the whole command is test_plan.commands[%d] in the "+
+				"structured answer, and the rows name every test)", clip(line, maxRunCommandBytes), len(line), i)
+		}
+		out = append(out, fmt.Sprintf("Run: %s (%d test(s), found by %s, confidence %s)",
+			line, len(c.Tests), c.Signal, c.Confidence))
+	}
+	for i, u := range plan.Unplanned {
+		if i == maxUnplannedNotes {
+			out = append(out, fmt.Sprintf("%d more test(s) have no command and are run by hand; test_plan.unplanned lists them.",
+				len(plan.Unplanned)-maxUnplannedNotes))
+			break
+		}
+		out = append(out, fmt.Sprintf("Run %s (%s) by hand: %s.", u.Test, u.File, u.Reason))
+	}
+	return out
+}
+
+func (s *Server) planChange(ctx stdctx.Context, req *sdk.CallToolRequest, args planArgs) (*sdk.CallToolResult, *Response, error) {
 	if strings.TrimSpace(args.Symbol) == "" {
 		return failWith("invalid_argument",
 			"Pass a non-empty symbol name, then call plan again.",
@@ -992,7 +1210,7 @@ func (s *Server) planChange(ctx stdctx.Context, req *sdk.CallToolRequest, args t
 	}
 	page, err := s.page(args.pageArg, "plan row(s)")
 	if err != nil {
-		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+		return pageFailure(err)
 	}
 	q := targetQuery("plan", args.Symbol, args.Path, args.Line)
 	sel, sc, scResp := s.selectSymbol(ctx, req, q)
@@ -1067,6 +1285,10 @@ func (s *Server) planChange(ctx stdctx.Context, req *sdk.CallToolRequest, args t
 		Line: plan.Target.Line,
 		Why:  targetWhy,
 	}}
+	// What the source itself says not to break, beside the target it guards.
+	if it, ok := s.markedItem(ctx, runID, sel.Target.SymbolHit); ok {
+		items = append(items, it)
+	}
 	for _, step := range plan.Steps {
 		items = append(items, Item{
 			Kind: "plan_step",
@@ -1095,10 +1317,6 @@ func (s *Server) planChange(ctx stdctx.Context, req *sdk.CallToolRequest, args t
 	if n := sel.note(q); n != "" {
 		resp.Notes = append(resp.Notes, n)
 	}
-	// What the source itself says not to break, in the plan for changing it.
-	if n := s.markedNote(ctx, runID, sel.Target.SymbolHit); n != "" {
-		resp.Notes = append(resp.Notes, n)
-	}
 	return s.reply(ctx, req, resp)
 }
 
@@ -1122,7 +1340,7 @@ func (s *Server) detectBlindspots(ctx stdctx.Context, req *sdk.CallToolRequest, 
 	}
 	page, err := s.page(args.pageArg, "blindspot(s)")
 	if err != nil {
-		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+		return pageFailure(err)
 	}
 	runID, status, err := s.currentRun(ctx)
 	if err != nil {
@@ -1187,11 +1405,22 @@ func splitRunnable(all []tests.TestHit) (runnable []tests.TestHit, helpers, prov
 			continue
 		}
 		runnable = append(runnable, t)
-		if t.Strongest == tests.SignalGraph {
+		if t.Proven() {
 			proven++
 		}
 	}
 	return runnable, helpers, proven
+}
+
+// weakOnly counts the tests no signal supports above low confidence.
+func weakOnly(ts []tests.TestHit) int {
+	n := 0
+	for _, t := range ts {
+		if t.WeakOnly() {
+			n++
+		}
+	}
+	return n
 }
 
 // depthBreakdown says how near the tests are: ": 6 call it directly, 24

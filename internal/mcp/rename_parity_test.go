@@ -15,6 +15,7 @@ import (
 // sites rename shows an agent, or the two surfaces describe different
 // renames. The definition site is the one deliberate addition.
 func TestRenameCollectAgreesWithPlanRename(t *testing.T) {
+	parallelTest(t)
 	var (
 		reg   *registry.Registry
 		runID int64

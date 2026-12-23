@@ -1,7 +1,7 @@
 package api
 
 import (
-	"regexp"
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"strings"
 )
 
@@ -29,7 +29,15 @@ type PyMount struct {
 	// Prefix is the call's prefix= or url_prefix=, "" when there is none.
 	Prefix string
 	Line   int
+	// Module is set for a Django include("app.urls"): the mount names the
+	// urlconf module whose routes it serves, not a router variable, and Child
+	// is empty. Parent is DjangoURLPatterns.
+	Module string
 }
+
+// DjangoURLPatterns stands for a urlconf's own list of routes, as the router
+// that its entries are declared on and that an include() mounts.
+const DjangoURLPatterns = "urlpatterns"
 
 // PyRouters is what one Python file says about its routers.
 type PyRouters struct {
@@ -63,12 +71,15 @@ type PyImport struct {
 }
 
 var (
-	pyMountStart  = regexp.MustCompile(`\b(\w+)\.(?:include_router|register_blueprint)\s*\(`)
-	pyMountChild  = regexp.MustCompile(`(?:include_router|register_blueprint)\s*\(\s*(?:router\s*=\s*|blueprint\s*=\s*)?([A-Za-z_][\w.]*)`)
-	pyMountPrefix = regexp.MustCompile(`\b(?:url_)?prefix\s*=\s*(?:"([^"]*)"|'([^']*)')`)
-	pyFromImport  = regexp.MustCompile(`^from\s+(\.*[\w.]*)\s+import\s+(.+)$`)
-	pyPlainImport = regexp.MustCompile(`^import\s+(.+)$`)
-	pyImportItem  = regexp.MustCompile(`^([\w.]+)(?:\s+as\s+(\w+))?$`)
+	pyAppMountStart = relazy.New(`^\w+\.mount\s*\(`)
+	pyMountStart    = relazy.New(`\b(\w+)\.(?:include_router|register_blueprint)\s*\(`)
+	// path("api/", include("app.urls")): Django's mount, by dotted module.
+	pyDjangoInclude = relazy.New(`^((?:re_)?path|url)\s*\(\s*r?["']([^"']*)["']\s*,\s*include\s*\(\s*["']([\w.]+)["']`)
+	pyMountChild    = relazy.New(`(?:include_router|register_blueprint)\s*\(\s*(?:router\s*=\s*|blueprint\s*=\s*)?([A-Za-z_][\w.]*)`)
+	pyMountPrefix   = relazy.New(`\b(?:url_)?prefix\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+	pyFromImport    = relazy.New(`^from\s+(\.*[\w.]*)\s+import\s+(.+)$`)
+	pyPlainImport   = relazy.New(`^import\s+(.+)$`)
+	pyImportItem    = relazy.New(`^([\w.]+)(?:\s+as\s+(\w+))?$`)
 )
 
 // PythonRouters reads one Python file's routers, mounts and imports.
@@ -105,6 +116,23 @@ func pythonRoutersOf(lines []string) (out PyRouters) {
 		if strings.HasPrefix(t, "#") {
 			continue
 		}
+		if m := pyDjangoInclude.FindStringSubmatch(t); m != nil {
+			out.Mounts = append(out.Mounts, PyMount{
+				Parent: DjangoURLPatterns, Module: m[3], Prefix: djangoRoutePath(m[2], m[1] != "path"), Line: i + 1,
+			})
+			continue
+		}
+		if djangoCallStart.MatchString(t) || drfRegister.MatchString(t) {
+			out.Receivers[i+1] = DjangoURLPatterns
+			continue
+		}
+		if pyAppMountStart.MatchString(t) {
+			call, _ := readBalancedParen(lines, i, 10)
+			if am := pyAppMount.FindStringSubmatch(call); am != nil {
+				out.Mounts = append(out.Mounts, PyMount{Parent: am[1], Child: am[3], Prefix: am[2], Line: i + 1})
+			}
+			continue
+		}
 		m := pyMountStart.FindStringSubmatch(t)
 		if m == nil {
 			continue
@@ -138,7 +166,7 @@ func pythonRoutersOf(lines []string) (out PyRouters) {
 	return out
 }
 
-var pyForStart = regexp.MustCompile(`^for\s+(\w+)\s+in\s*([\(\[])`)
+var pyForStart = relazy.New(`^for\s+(\w+)\s+in\s*([\(\[])`)
 
 // pyLoop is a for loop over a literal tuple or list of names.
 type pyLoop struct {
@@ -252,7 +280,7 @@ func pyJoinedIterable(lines []string, i, j, k int, open byte) string {
 	return b.String()
 }
 
-var pyDottedName = regexp.MustCompile(`^[A-Za-z_][\w]*(?:\.[A-Za-z_]\w*)*$`)
+var pyDottedName = relazy.New(`^[A-Za-z_][\w]*(?:\.[A-Za-z_]\w*)*$`)
 
 // pythonImports maps every name a file's top-level imports bind.
 func pythonImports(lines []string) map[string]PyImport {

@@ -1,0 +1,191 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"time"
+)
+
+// HooksSchemaVersion is the hooks.db schema this build writes.
+//
+// hooks.db is a file of its own, as deps.db is. It is not a table of index.db
+// because an index is rebuilt, replaced by `init --force`, and packed and
+// shared (snapshot, index artifacts), and a machine's command ledger must not
+// be lost with the first two or travel with the last; and because the hook
+// writes while an index run holds index.db's write lock for seconds.
+// v2 adds hook_focus and hook_reads (the PostToolUse recorder). v3 adds
+// hook_searches (the enrich mode's reminder schedule).
+const HooksSchemaVersion = 3
+
+// HooksSchemaDDL defines the schema of .graphlume/hooks.db.
+//
+// There is nowhere to put a command, a prompt or file contents: a command is
+// its SHA-256, and the rest are labels, counters, an exit code and the path of
+// a local log. exit_code is NULL on a routing decision and set on a wrapped
+// command that ran, which is how the two are told apart.
+const HooksSchemaDDL = `
+CREATE TABLE IF NOT EXISTS hook_rewrites (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id       TEXT    NOT NULL DEFAULT '',
+    ts               INTEGER NOT NULL,
+    tool_name        TEXT    NOT NULL,
+    orig_cmd_hash    TEXT    NOT NULL CHECK (length(orig_cmd_hash) = 64),
+    route_target     TEXT    NOT NULL CHECK (route_target IN
+                     ('wrap_compress','semantic_diff','read_guard','grep_guard','passthrough')),
+    raw_bytes        INTEGER NOT NULL DEFAULT 0 CHECK (raw_bytes >= 0),
+    compressed_bytes INTEGER NOT NULL DEFAULT 0 CHECK (compressed_bytes >= 0),
+    exit_code        INTEGER,
+    tee_path         TEXT    NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_hook_rewrites_cmd ON hook_rewrites(session_id, orig_cmd_hash);
+CREATE INDEX IF NOT EXISTS idx_hook_rewrites_ts ON hook_rewrites(ts);
+
+CREATE TABLE IF NOT EXISTS schema_version (
+    id      INTEGER PRIMARY KEY CHECK (id = 1),
+    version INTEGER NOT NULL
+);
+
+-- v2. What a GraphLume MCP answer named, per session: a file (the SHA-256 of
+-- its repository-relative path, hookledger.PathKey) and a line. Never a name
+-- or a line of code.
+CREATE TABLE IF NOT EXISTS hook_focus (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT    NOT NULL DEFAULT '',
+    ts         INTEGER NOT NULL,
+    path_hash  TEXT    NOT NULL CHECK (length(path_hash) = 64),
+    line       INTEGER NOT NULL CHECK (line > 0)
+);
+CREATE INDEX IF NOT EXISTS idx_hook_focus ON hook_focus(session_id, path_hash, ts);
+
+-- v2. Each Read the session made (bytes it returned, as the PostToolUse
+-- recorder saw them) and each Read the hook narrowed (rewritten = 1).
+-- path_hash is hookledger.FileKey of file_path, the same value
+-- hook_rewrites.orig_cmd_hash holds for a Read. A row with rewritten = 1 and
+-- ranged = 0 is a Write of the file that the interlock denied.
+CREATE TABLE IF NOT EXISTS hook_reads (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT    NOT NULL DEFAULT '',
+    ts         INTEGER NOT NULL,
+    path_hash  TEXT    NOT NULL CHECK (length(path_hash) = 64),
+    bytes      INTEGER NOT NULL DEFAULT 0 CHECK (bytes >= 0),
+    ranged     INTEGER NOT NULL DEFAULT 0 CHECK (ranged IN (0, 1)),
+    rewritten  INTEGER NOT NULL DEFAULT 0 CHECK (rewritten IN (0, 1))
+);
+CREATE INDEX IF NOT EXISTS idx_hook_reads ON hook_reads(session_id, path_hash, id);
+CREATE INDEX IF NOT EXISTS idx_hook_reads_ts ON hook_reads(ts);
+
+-- v3. Searches (Grep, Glob, a Bash search) and GraphLume calls, per session,
+-- in order: the searches since the last GraphLume call drive the enrich
+-- mode's reminder. A label and a time; nothing the agent typed.
+CREATE TABLE IF NOT EXISTS hook_searches (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT    NOT NULL DEFAULT '',
+    ts         INTEGER NOT NULL,
+    kind       TEXT    NOT NULL CHECK (kind IN ('search', 'graph'))
+);
+CREATE INDEX IF NOT EXISTS idx_hook_searches ON hook_searches(session_id, id);
+CREATE INDEX IF NOT EXISTS idx_hook_searches_ts ON hook_searches(ts);
+`
+
+// OpenHooksDB opens or creates hooks.db. The schema is written only when the
+// file does not have it, so an ordinary open takes no write lock. A file from
+// a newer build is refused before anything is changed.
+//
+// busy bounds how long a write waits for another process's: the hook passes a
+// few milliseconds, and drops its row rather than make a tool call wait.
+func OpenHooksDB(ctx context.Context, path string, busy time.Duration) (*DB, error) {
+	db, err := Open(ctx, Options{Path: path, BusyTimeout: busy, SingleConn: true})
+	if err != nil {
+		return nil, fmt.Errorf("open hooks db %s: %w", path, err)
+	}
+	if err := migrateHooks(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("apply hooks schema %s: %w", path, err)
+	}
+	return db, nil
+}
+
+func checkHooksVersion(v int) error {
+	if v > HooksSchemaVersion {
+		return fmt.Errorf("hooks.db schema is v%d but this build only understands up to v%d; upgrade graphlume", v, HooksSchemaVersion)
+	}
+	return nil
+}
+
+// afterHooksVersionRead, when set by a test, runs between migrateHooks's
+// unlocked version check and its write transaction.
+var afterHooksVersionRead func()
+
+func migrateHooks(ctx context.Context, db *DB) error {
+	// Read without a lock first, so an ordinary open of a current file takes
+	// no write lock.
+	v, err := depsVersion(ctx, db)
+	if err != nil {
+		return err
+	}
+	if v == HooksSchemaVersion {
+		return nil
+	}
+	if err := checkHooksVersion(v); err != nil {
+		return err
+	}
+	if afterHooksVersionRead != nil {
+		afterHooksVersionRead()
+	}
+	// BeginWrite begins IMMEDIATE, so the version read again here cannot
+	// change before the commit: another process (a newer build included) may
+	// have written the file since the check above.
+	tx, err := db.BeginWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if v, err = depsVersion(ctx, tx); err != nil {
+		return err
+	}
+	if v == HooksSchemaVersion {
+		return nil
+	}
+	if err := checkHooksVersion(v); err != nil {
+		return err
+	}
+	// Every statement is IF NOT EXISTS or an upsert, so two processes that
+	// both found no schema both succeed. The version only ever rises.
+	if _, err := tx.ExecContext(ctx, HooksSchemaDDL); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_version (id, version) VALUES (1, ?)
+		ON CONFLICT(id) DO UPDATE SET version = excluded.version
+		WHERE schema_version.version < excluded.version`, HooksSchemaVersion); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// OpenHooksDBReadOnly opens an existing hooks.db. It never creates one: a
+// missing file is an error that wraps fs.ErrNotExist.
+func OpenHooksDBReadOnly(ctx context.Context, path string) (*DB, error) {
+	if _, err := os.Stat(path); err != nil {
+		return nil, fmt.Errorf("open hooks db: %w", err)
+	}
+	db, err := Open(ctx, Options{Path: path, ReadOnly: true, SingleConn: true})
+	if err != nil {
+		return nil, fmt.Errorf("open hooks db %s: %w", path, err)
+	}
+	v, err := depsVersion(ctx, db)
+	if err == nil {
+		err = checkHooksVersion(v)
+	}
+	// v1 has hook_rewrites, which is all a reader needs; the v2 tables are
+	// read through queries that treat a missing table as "nothing recorded".
+	if err == nil && v < 1 {
+		err = fmt.Errorf("hooks.db has no readable schema (v%d)", v)
+	}
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return db, nil
+}

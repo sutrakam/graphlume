@@ -23,10 +23,11 @@ func indexedProject(t *testing.T) string {
 	return root
 }
 
-// TestResolveReportsAFailedSCIPAutoImport: a corrupt index.scip must be named
-// in the output. Before, the failure was discarded and the user could not tell
-// "upgrade skipped" from "no SCIP index present".
-func TestResolveReportsAFailedSCIPAutoImport(t *testing.T) {
+// TestResolveReportsARefusedSCIPIndex: an index.scip in the repository is
+// named in the output whatever it holds, and is not read. A silent skip could
+// not be told from "no SCIP index present".
+func TestResolveReportsARefusedSCIPIndex(t *testing.T) {
+	parallelTest(t)
 	root := indexedProject(t)
 	if err := os.WriteFile(filepath.Join(root, "index.scip"), []byte("not a scip index"), 0o600); err != nil {
 		t.Fatal(err)
@@ -34,22 +35,23 @@ func TestResolveReportsAFailedSCIPAutoImport(t *testing.T) {
 
 	out, err := run(t, root, "resolve")
 	if err != nil {
-		t.Fatalf("a bad SCIP index must not fail resolve: %v\n%s", err, out)
+		t.Fatalf("an index.scip in the repository must not fail resolve: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "NOT imported") || !strings.Contains(out, "index.scip") {
-		t.Errorf("output does not report the failed import:\n%s", out)
+	if !strings.Contains(out, "NOT imported: unverified") || !strings.Contains(out, "index.scip") {
+		t.Errorf("output does not report the refused index:\n%s", out)
 	}
 
 	jsonOut, err := run(t, root, "--json", "resolve")
 	if err != nil {
 		t.Fatalf("resolve --json: %v\n%s", err, jsonOut)
 	}
-	if !strings.Contains(jsonOut, `"scip"`) || !strings.Contains(jsonOut, `"error"`) {
-		t.Errorf("JSON output has no scip error field:\n%s", jsonOut)
+	if !strings.Contains(jsonOut, `"scip"`) || !strings.Contains(jsonOut, `"reason": "unverified"`) {
+		t.Errorf("JSON output has no scip reason field:\n%s", jsonOut)
 	}
 }
 
 func TestResolveNoSCIPSkipsAutoImport(t *testing.T) {
+	parallelTest(t)
 	root := indexedProject(t)
 	if err := os.WriteFile(filepath.Join(root, "index.scip"), []byte("not a scip index"), 0o600); err != nil {
 		t.Fatal(err)
@@ -60,11 +62,12 @@ func TestResolveNoSCIPSkipsAutoImport(t *testing.T) {
 		t.Fatalf("resolve --no-scip: %v\n%s", err, out)
 	}
 	if strings.Contains(out, "SCIP:") {
-		t.Errorf("--no-scip still attempted an import:\n%s", out)
+		t.Errorf("--no-scip still looked for an index:\n%s", out)
 	}
 }
 
 func TestResolveWithoutSCIPIndexSaysNothing(t *testing.T) {
+	parallelTest(t)
 	root := indexedProject(t)
 	out, err := run(t, root, "resolve")
 	if err != nil {

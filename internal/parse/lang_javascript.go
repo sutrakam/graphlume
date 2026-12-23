@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	ts "github.com/odvcencio/gotreesitter"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // JavaScript, TypeScript and TSX: the definitions and references the shared
@@ -97,6 +98,17 @@ const scriptDefinitions = `
   left: (member_expression)
   right: (object (pair key: (property_identifier) @name value: [(function_expression) (arrow_function)]) @definition.function))
 
+(variable_declarator
+  value: (object (pair key: (property_identifier) @name value: [(function_expression) (arrow_function)]) @definition.function))
+
+(pair
+  key: (property_identifier)
+  value: (object (pair key: (property_identifier) @name value: [(function_expression) (arrow_function)]) @definition.method))
+
+(pair
+  key: (property_identifier) @name
+  value: (call_expression function: (member_expression object: (identifier) property: (property_identifier)))) @definition.function
+
 (program
   (export_statement
     (lexical_declaration
@@ -111,12 +123,58 @@ const scriptDefinitions = `
 (program
   (variable_declaration
     (variable_declarator name: (identifier) @name)) @definition.variable)
+` + scriptDestructured
+
+// scriptDestructured are the names a top-level destructuring declares, every
+// one a candidate the refiner keeps only as a destructured alias (see
+// refineDestructured).
+const scriptDestructured = `
+(program
+  [(lexical_declaration
+     (variable_declarator name: (object_pattern [
+       (shorthand_property_identifier_pattern) @name
+       (pair_pattern value: (identifier) @name)])))
+   (variable_declaration
+     (variable_declarator name: (object_pattern [
+       (shorthand_property_identifier_pattern) @name
+       (pair_pattern value: (identifier) @name)])))] @definition.constant)
+(program
+  (export_statement
+    [(lexical_declaration
+       (variable_declarator name: (object_pattern [
+         (shorthand_property_identifier_pattern) @name
+         (pair_pattern value: (identifier) @name)])))
+     (variable_declaration
+       (variable_declarator name: (object_pattern [
+         (shorthand_property_identifier_pattern) @name
+         (pair_pattern value: (identifier) @name)])))] @definition.constant))
 `
 
 // scriptNewReferences make `new Foo(...)` a call on Foo. The tagged node is
 // the callee, so the shape of the call is read from it and not from the `new`
 // keyword in front.
+// tsNonNullCalls are the calls `this.f!(x)` and `f!(x)`; JavaScript has no
+// non-null assertion.
+const tsNonNullCalls = `(call_expression function: (non_null_expression (member_expression property: (property_identifier) @name))) @reference.call
+(call_expression function: (non_null_expression (identifier) @name)) @reference.call
+`
+
+// tsTypeReferences make a type written in a type position a use of that type
+// (reference.type, bound only to a class, interface or type alias): an
+// Angular constructor parameter `private articles: ArticlesService`, a field
+// or variable's declared type, a return type. `inject(ArticlesService)`, the
+// function form of the same injection, names the type as its token.
+const tsTypeReferences = `
+(type_annotation (type_identifier) @name @reference.type)
+(type_annotation (generic_type name: (type_identifier) @name) @reference.type)
+(call_expression
+  function: (identifier) @_inject
+  arguments: (arguments . (identifier) @name @reference.type)
+  (#eq? @_inject "inject"))
+`
+
 const scriptNewReferences = `
+
 (new_expression constructor: (identifier) @name @reference.call)
 (new_expression constructor: (member_expression property: (property_identifier) @name) @reference.call)
 `
@@ -160,6 +218,8 @@ type definitionFix struct {
 	// range. For a declaration the grammar writes as a signature and a sibling
 	// body (Dart), where the query can capture only the signature.
 	endLine, endCol int
+	// flags are model.SymbolFlag* bits to set on the symbol.
+	flags int
 }
 
 // definitionRefiner reads facts about a file's definitions that no query can
@@ -282,6 +342,15 @@ type scriptRefiner struct {
 	// names an `export { a, b as c }` clause exports.
 	top    map[string]bool
 	listed map[string]bool
+	// imported holds every name an import statement's clause writes.
+	imported map[string]bool
+	// handed holds the top-level names the module gives to other files
+	// without an export clause: `export default name`, `module.exports =
+	// name`, `module.exports = { name }` and `exports.x = name`.
+	handed map[string]bool
+	// called holds the names the file invokes as a bare `name(...)`, read on
+	// first use.
+	called map[string]bool
 }
 
 func (r *scriptRefiner) typ(n *ts.Node) string {
@@ -318,8 +387,8 @@ func (r *scriptRefiner) find(start, end uint32) (scriptNode, bool) {
 			// expression: the node wanted is the innermost of the two.
 			for {
 				var same *ts.Node
-				for i := 0; i < n.ChildCount(); i++ {
-					if c := n.Child(i); c != nil && c.IsNamed() && c.StartByte() == start && c.EndByte() == end {
+				for _, kid := range n.Children() {
+					if c := kid; c != nil && c.IsNamed() && c.StartByte() == start && c.EndByte() == end {
 						same = c
 						break
 					}
@@ -363,9 +432,26 @@ func (r *scriptRefiner) find(start, end uint32) (scriptNode, bool) {
 func (r *scriptRefiner) collectTop() {
 	r.top = make(map[string]bool, 16)
 	r.listed = make(map[string]bool, 8)
+	r.imported = make(map[string]bool, 8)
+	r.handed = make(map[string]bool, 4)
 	for i := 0; i < r.root.NamedChildCount(); i++ {
 		stmt := r.root.NamedChild(i)
+		if r.typ(stmt) == "expression_statement" && stmt.NamedChildCount() > 0 {
+			r.collectHanded(stmt.NamedChild(0))
+			continue
+		}
+		if r.typ(stmt) == "import_statement" {
+			for j := 0; j < stmt.NamedChildCount(); j++ {
+				if clause := stmt.NamedChild(j); r.typ(clause) == "import_clause" {
+					r.collectIdentifiers(clause, r.imported)
+				}
+			}
+			continue
+		}
 		if r.typ(stmt) == "export_statement" {
+			if v := r.field(stmt, "value"); r.typ(v) == "identifier" {
+				r.handed[r.text(v)] = true
+			}
 			if r.field(stmt, "source") == nil {
 				for j := 0; j < stmt.NamedChildCount(); j++ {
 					clause := stmt.NamedChild(j)
@@ -401,6 +487,106 @@ func (r *scriptRefiner) collectTop() {
 				r.top[r.text(name)] = true
 			}
 		}
+	}
+}
+
+// collectHanded records the names a CommonJS export statement hands out:
+// the right side of `module.exports = name`, `module.exports.x = name` and
+// `exports.x = name`, and the plain-name entries of `module.exports = {
+// name, key: name }`.
+func (r *scriptRefiner) collectHanded(n *ts.Node) {
+	if r.typ(n) != "assignment_expression" {
+		return
+	}
+	left := r.field(n, "left")
+	if r.typ(left) != "member_expression" {
+		return
+	}
+	object := r.field(left, "object")
+	target := r.text(left)
+	whole := target == "module.exports"
+	if !whole && r.text(object) != "module.exports" && r.text(object) != "exports" {
+		return
+	}
+	value := r.finalValue(r.field(n, "right"))
+	switch r.typ(value) {
+	case "identifier":
+		r.handed[r.text(value)] = true
+	case "object":
+		if !whole {
+			return
+		}
+		for i := 0; i < value.NamedChildCount(); i++ {
+			e := value.NamedChild(i)
+			switch r.typ(e) {
+			case "shorthand_property_identifier":
+				r.handed[r.text(e)] = true
+			case "pair":
+				if v := r.field(e, "value"); r.typ(v) == "identifier" {
+					r.handed[r.text(v)] = true
+				}
+			}
+		}
+	}
+}
+
+// instanceValue reports whether a value is an object made at load time: a
+// construction, a call that is no require, or one of those behind `||`, `??`,
+// `await`, a cast or parentheses (`global.prisma || new PrismaClient()`). A
+// literal, an object literal or another name is not one.
+func (r *scriptRefiner) instanceValue(v *ts.Node, depth int) bool {
+	if v == nil || depth > 6 {
+		return false
+	}
+	switch r.typ(v) {
+	case "new_expression":
+		return true
+	case "call_expression":
+		return !r.requireValue(v)
+	case "binary_expression":
+		return r.instanceValue(r.field(v, "left"), depth+1) || r.instanceValue(r.field(v, "right"), depth+1)
+	case "await_expression", "parenthesized_expression", "as_expression", "satisfies_expression", "non_null_expression":
+		if v.NamedChildCount() == 0 {
+			return false
+		}
+		return r.instanceValue(v.NamedChild(0), depth+1)
+	case "member_expression":
+		// `require('x').default` and `createApp().server`.
+		return !r.requireValue(v) && r.instanceValue(r.field(v, "object"), depth+1)
+	}
+	return false
+}
+
+// requireValue reports whether a value is `require(...)` or `import(...)`,
+// with or without a member read after it: what another module exports.
+func (r *scriptRefiner) requireValue(v *ts.Node) bool {
+	for i := 0; i < 8 && v != nil; i++ {
+		switch r.typ(v) {
+		case "member_expression":
+			v = r.field(v, "object")
+		case "await_expression", "parenthesized_expression":
+			if v.NamedChildCount() == 0 {
+				return false
+			}
+			v = v.NamedChild(0)
+		case "call_expression":
+			fn := r.field(v, "function")
+			return r.typ(fn) == "import" || (r.typ(fn) == "identifier" && r.text(fn) == "require")
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+// collectIdentifiers adds every identifier under n to names.
+func (r *scriptRefiner) collectIdentifiers(n *ts.Node, names map[string]bool) {
+	if r.typ(n) == "identifier" {
+		names[r.text(n)] = true
+		return
+	}
+	for i := 0; i < n.NamedChildCount(); i++ {
+		r.collectIdentifiers(n.NamedChild(i), names)
 	}
 }
 
@@ -517,6 +703,79 @@ func (r *scriptRefiner) isStyled(call *ts.Node) bool {
 	return rest == "" || rest[0] == '.' || rest[0] == '(' || rest[0] == '<'
 }
 
+// callable reports whether a constant's value is something a call produced
+// (`create(x)`, `f(x) as T`, `await f()`) and the file invokes the constant
+// by its name, or hands it to other files as its default export: `const got =
+// create(); got('/')`. Such a constant is called like a function, so a call to
+// it has a definition to reach. A call-valued constant the file never invokes
+// stays no definition.
+func (r *scriptRefiner) callable(value *ts.Node, name string) bool {
+	cast := false
+	for value != nil {
+		switch r.typ(value) {
+		case "as_expression", "satisfies_expression", "non_null_expression", "parenthesized_expression", "await_expression":
+			if value.NamedChildCount() == 0 {
+				return false
+			}
+			cast = true
+			value = value.NamedChild(0)
+			continue
+		case "ternary_expression":
+			// `const run = dry ? dryRun : exec` holds one of two named
+			// functions. A conditional of anything else is a value.
+			if r.typ(r.field(value, "consequence")) != "identifier" || r.typ(r.field(value, "alternative")) != "identifier" {
+				return false
+			}
+			if r.called == nil {
+				r.collectCalled()
+			}
+			return r.called[name]
+		case "identifier":
+			// `got as unknown as (u: string) => string` retypes another
+			// callable; a bare `const a = b` is only an alias.
+			if !cast {
+				return false
+			}
+			fallthrough
+		case "call_expression":
+			if fn := r.field(value, "function"); r.typ(fn) == "import" || (r.typ(fn) == "identifier" && r.text(fn) == "require") {
+				// `const f = require('./f')` is an import: a call of f reaches
+				// what the module exports, not this constant.
+				return false
+			}
+			if r.called == nil {
+				r.collectCalled()
+			}
+			return r.called[name]
+		}
+		return false
+	}
+	return false
+}
+
+// collectCalled records every name the file invokes as `name(...)`, and the
+// name of a top-level `export default name`.
+func (r *scriptRefiner) collectCalled() {
+	r.called = make(map[string]bool, 16)
+	var walk func(n *ts.Node)
+	walk = func(n *ts.Node) {
+		switch r.typ(n) {
+		case "call_expression":
+			if fn := r.field(n, "function"); r.typ(fn) == "identifier" {
+				r.called[r.text(fn)] = true
+			}
+		case "export_statement":
+			if v := r.field(n, "value"); r.typ(v) == "identifier" {
+				r.called[r.text(v)] = true
+			}
+		}
+		for i := 0; i < n.NamedChildCount(); i++ {
+			walk(n.NamedChild(i))
+		}
+	}
+	walk(r.root)
+}
+
 // ensureTop collects the top-level names once.
 func (r *scriptRefiner) ensureTop() {
 	if r.top == nil {
@@ -538,15 +797,21 @@ func (r *scriptRefiner) refineDeclaration(sn scriptNode, tag ts.Tag, protoOwners
 			break
 		}
 	}
-	if declarator == nil {
-		return definitionFix{}, false
-	}
 	r.ensureTop()
 	topLevel := len(sn.path) >= 2 && (r.typ(sn.path[len(sn.path)-2]) == "program" ||
 		(len(sn.path) >= 3 && r.typ(sn.path[len(sn.path)-2]) == "export_statement" && r.typ(sn.path[len(sn.path)-3]) == "program"))
 	exported := topLevel && (r.typ(sn.path[len(sn.path)-2]) == "export_statement" || r.listed[tag.Name])
+	if declarator == nil {
+		return r.refineDestructured(decl, tag, exported), true
+	}
 	value := r.field(declarator, "value")
 	name := tag.Name
+	// A shared instance the module hands out by name (`const db = knex(cfg);
+	// module.exports = db`, `export default prisma`) is exported as much as
+	// `export const db` is. What a require returned is another module's.
+	if topLevel && !exported && r.handed[name] && r.instanceValue(value, 0) {
+		exported = true
+	}
 
 	switch r.typ(value) {
 	case "arrow_function", "function_expression", "generator_function":
@@ -565,6 +830,9 @@ func (r *scriptRefiner) refineDeclaration(sn scriptNode, tag ts.Tag, protoOwners
 			return definitionFix{kind: "definition.constant"}, true
 		}
 	}
+	if !exported && r.callable(value, name) {
+		return definitionFix{kind: "definition.constant"}, true
+	}
 	if !exported {
 		// A pattern for call-valued constants matched a plain value.
 		return definitionFix{drop: true}, true
@@ -573,6 +841,73 @@ func (r *scriptRefiner) refineDeclaration(sn scriptNode, tag ts.Tag, protoOwners
 		return definitionFix{kind: "definition.variable"}, true
 	}
 	return definitionFix{kind: "definition.constant"}, true
+}
+
+// # Destructured aliases
+//
+// A top-level `const { assign } = Object` declares `assign`, and a bare
+// `assign(...)` in the file calls what that declaration holds. The name is a
+// definition, flagged an alias (model.Symbol.Alias), when:
+//
+//   - the object it is read from is a name or a member path (`Object`,
+//     `globalThis.performance`) whose first name the file neither declares at
+//     its top level nor imports: a property of an object the repository holds
+//     is better reached through that object, and `require(...)` or any other
+//     call is not a plain object;
+//   - it is a shorthand (`{ assign }`) or renamed (`{ keys: listKeys }`)
+//     property, without a default;
+//   - the file calls it as `name(...)`, or exports the declaration: an alias
+//     nothing invokes is no more a definition than `const x = 5` is.
+//
+// A parameter or a local of the same name is a different binding, which the
+// parser's walk already records as such (reference.call.indirect).
+
+// refineDestructured decides what one name of a top-level destructuring
+// defines.
+func (r *scriptRefiner) refineDestructured(decl *ts.Node, tag ts.Tag, exported bool) definitionFix {
+	drop := definitionFix{drop: true}
+	var value *ts.Node
+	for i := 0; i < decl.NamedChildCount(); i++ {
+		d := decl.NamedChild(i)
+		if r.typ(d) != "variable_declarator" {
+			continue
+		}
+		if name := r.field(d, "name"); r.typ(name) == "object_pattern" &&
+			name.StartByte() <= tag.NameRange.StartByte && tag.NameRange.EndByte <= name.EndByte() {
+			value = r.field(d, "value")
+			break
+		}
+	}
+	root := value
+	for i := 0; i < 8 && r.typ(root) == "member_expression"; i++ {
+		root = r.field(root, "object")
+	}
+	first := r.identifier(root)
+	kind := "definition.constant"
+	if r.typ(decl) == "variable_declaration" || (decl.ChildCount() > 0 && r.typ(decl.Child(0)) == "let") {
+		kind = "definition.variable"
+	}
+	if exported && value != nil {
+		// `export const { useGetPostQuery } = apiSlice`, `export const {
+		// selectById: selectUserById } = adapter.getSelectors()`: other files
+		// import the name, so it is a definition whatever it is read from.
+		// It is no alias of a global: it holds what this file built.
+		if first == "" || first == "require" || r.top[first] || r.imported[first] {
+			return definitionFix{kind: kind}
+		}
+	}
+	if first == "" || first == "require" || r.top[first] || r.imported[first] {
+		return drop
+	}
+	if !exported {
+		if r.called == nil {
+			r.collectCalled()
+		}
+		if !r.called[tag.Name] {
+			return drop
+		}
+	}
+	return definitionFix{kind: kind, flags: model.SymbolFlagAlias}
 }
 
 // refineScriptDefinitions is the refiner of the three script grammars.
@@ -691,13 +1026,23 @@ func (r *scriptRefiner) refineAssignment(sn scriptNode, tag ts.Tag) definitionFi
 }
 
 // refinePair decides whether a function-valued entry of an object literal
-// defines something: only the entries of `module.exports = { ... }`.
+// defines something: the entries of `module.exports = { ... }`, and those of a
+// top-level `const x = { ... }`, which are methods of x.
 func (r *scriptRefiner) refinePair(sn scriptNode) definitionFix {
 	if len(sn.path) < 3 {
 		return definitionFix{drop: true}
 	}
+	if r.typ(r.field(sn.n, "value")) == "call_expression" {
+		return r.refineEndpointPair(sn)
+	}
+	if len(sn.path) >= 4 && r.typ(sn.path[len(sn.path)-3]) == "pair" {
+		return r.refineResolverPair(sn)
+	}
 	object := sn.path[len(sn.path)-2]
 	assign := sn.path[len(sn.path)-3]
+	if r.typ(object) == "object" && r.typ(assign) == "variable_declarator" {
+		return r.refineConstantPair(sn, object, assign)
+	}
 	if r.typ(object) != "object" || r.typ(assign) != "assignment_expression" {
 		return definitionFix{drop: true}
 	}
@@ -711,6 +1056,128 @@ func (r *scriptRefiner) refinePair(sn scriptNode) definitionFix {
 		return definitionFix{drop: true}
 	}
 	return definitionFix{kind: "definition.function"}
+}
+
+// gqlRootTypes are the keys that make an object literal a GraphQL resolver
+// map.
+var gqlRootTypes = map[string]bool{"Query": true, "Mutation": true, "Subscription": true}
+
+// refineResolverPair decides a function-valued entry of an object that is
+// itself the value of an entry: in a GraphQL resolver map,
+//
+//	{ Query: { launch: (_, { id }) => ... }, Launch: { isBooked: async () => ... } }
+//
+// each entry is the resolver of a field, a method named after the field and
+// owned by the type (Query.launch, Launch.isBooked), wherever the map is
+// written. An object is a resolver map when one of its keys is Query,
+// Mutation or Subscription; the other capitalized keys beside it are the
+// object types it resolves. Any other nested literal (`{ a: { b: () => 1 } }`)
+// defines nothing.
+func (r *scriptRefiner) refineResolverPair(sn scriptNode) definitionFix {
+	drop := definitionFix{drop: true}
+	n := len(sn.path)
+	typePair, outer := sn.path[n-3], sn.path[n-4]
+	typeName := r.text(r.field(typePair, "key"))
+	if typeName == "" || typeName[0] < 'A' || typeName[0] > 'Z' || r.typ(outer) != "object" {
+		return drop
+	}
+	if gqlRootTypes[typeName] {
+		return definitionFix{kind: "definition.method", owner: typeName}
+	}
+	for _, kid := range outer.Children() {
+		if kid != nil && r.typ(kid) == "pair" && gqlRootTypes[r.text(r.field(kid, "key"))] {
+			return definitionFix{kind: "definition.method", owner: typeName}
+		}
+	}
+	return drop
+}
+
+// rtkEndpointBuilders are the methods of an RTK Query endpoint builder.
+var rtkEndpointBuilders = map[string]bool{"query": true, "mutation": true, "infiniteQuery": true}
+
+// refineEndpointPair decides an entry whose value is a call: an RTK Query
+// endpoint, `getPost: builder.query({ query: (id) => ... })`, written in the
+// object the `endpoints: (builder) => ({ ... })` option returns, is a function
+// named after the endpoint, which the generated hooks (useGetPostQuery) run.
+// Any other call-valued entry defines nothing.
+func (r *scriptRefiner) refineEndpointPair(sn scriptNode) definitionFix {
+	drop := definitionFix{drop: true}
+	fn := r.field(r.field(sn.n, "value"), "function")
+	builder := r.text(r.field(fn, "object"))
+	if !rtkEndpointBuilders[r.text(r.field(fn, "property"))] || builder == "" {
+		return drop
+	}
+	// Up from the entry: the object, then (through parentheses or a return)
+	// the arrow or function whose parameter is the builder, the value of an
+	// `endpoints` entry.
+	for i := len(sn.path) - 2; i >= 1; i-- {
+		n := sn.path[i]
+		switch r.typ(n) {
+		case "arrow_function", "function_expression":
+			param := r.field(n, "parameter")
+			if param == nil {
+				param = r.field(n, "parameters")
+			}
+			holder := sn.path[i-1]
+			if r.typ(holder) != "pair" || r.text(r.field(holder, "key")) != "endpoints" {
+				return drop
+			}
+			for _, id := range strings.FieldsFunc(r.text(param), func(c rune) bool { return c == '(' || c == ')' || c == ',' || c == ' ' }) {
+				if id == builder {
+					return definitionFix{kind: "definition.function"}
+				}
+			}
+			return drop
+		case "object", "parenthesized_expression", "return_statement", "statement_block":
+		default:
+			return drop
+		}
+	}
+	return drop
+}
+
+// refineConstantPair decides a function-valued entry of an object literal that
+// is the value of a declarator: a method of the declared name when the
+// declaration is at the top level of the file (exported or not), and nothing
+// otherwise. `const c = { bold: (s) => ... }` makes `c.bold(x)` a call of it,
+// as `c.bold = (s) => ...` written as a statement already did; a literal in a
+// function body, or one passed as an argument, is a value and not a namespace
+// the file defines. Nor is one in a component's script (.vue, .svelte,
+// .astro): its top level is the component's setup, run once per instance, and
+// its constants are that instance's locals.
+func (r *scriptRefiner) refineConstantPair(sn scriptNode, object, declarator *ts.Node) definitionFix {
+	if r.field(declarator, "value") != object || componentScript(r.file) {
+		return definitionFix{drop: true}
+	}
+	name := r.field(declarator, "name")
+	if r.typ(name) != "identifier" {
+		return definitionFix{drop: true}
+	}
+	n := len(sn.path)
+	if n < 5 {
+		return definitionFix{drop: true}
+	}
+	decl := sn.path[n-4]
+	if t := r.typ(decl); t != "lexical_declaration" && t != "variable_declaration" {
+		return definitionFix{drop: true}
+	}
+	parent := sn.path[n-5]
+	top := r.typ(parent) == "program" ||
+		(n >= 6 && r.typ(parent) == "export_statement" && r.typ(sn.path[n-6]) == "program")
+	if !top {
+		return definitionFix{drop: true}
+	}
+	return definitionFix{kind: "definition.method", owner: r.text(name)}
+}
+
+// componentScript reports a single-file component, whose script is parsed
+// with the script grammars.
+func componentScript(file string) bool {
+	switch strings.ToLower(path.Ext(file)) {
+	case ".vue", ".svelte", ".astro":
+		return true
+	}
+	return false
 }
 
 // scriptRequireImports records the path of every `require('p')` in a file,

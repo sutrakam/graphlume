@@ -60,3 +60,6 @@ Table.svelte	21	function	reset
 Table.svelte	25	class	Cell
 Table.svelte	26	method	value
 Table.svelte	29	method	render
+Uses.svelte	1	class	Uses
+Uses.svelte	4	function	twice
+Uses.svelte	8	function	run

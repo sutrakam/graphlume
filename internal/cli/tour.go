@@ -88,12 +88,16 @@ func buildTour(ctx context.Context, src tourSource, runID int64, opts tourOption
 			add(ep.HandlerID, ep.Signature)
 		}
 	}
-	mains, err := src.FindSymbolsByName(ctx, runID, "main", "function", 20)
-	if err != nil {
-		return nil, fmt.Errorf("tour: read main: %w", err)
-	}
-	for _, m := range mains {
-		add(m.ID, "")
+	// A main written in a type is a method: Scala's `object Main { def main }`,
+	// Java's static main.
+	for _, kind := range []model.EntityKind{model.KindFunction, model.KindMethod} {
+		mains, err := src.FindSymbolsByName(ctx, runID, "main", string(kind), 20)
+		if err != nil {
+			return nil, fmt.Errorf("tour: read main: %w", err)
+		}
+		for _, m := range mains {
+			add(m.ID, "")
+		}
 	}
 
 	filter := registry.EdgeFilter{Kinds: []string{string(model.EdgeCalls)}, MinConfidence: opts.MinConfidence}
@@ -416,7 +420,7 @@ same every run. Every line is a relationship the index holds at or above
 			return nil
 		},
 	}
-	cmd.Flags().IntVar(&opts.Stops, "limit", 8, "maximum entry points to show")
+	cmd.Flags().IntVarP(&opts.Stops, "limit", "n", 8, "maximum entry points to show")
 	cmd.Flags().IntVar(&opts.Depth, "depth", 2, "how many calls deep to follow from each entry point")
 	cmd.Flags().IntVar(&opts.Width, "width", 5, "most callees to follow from each symbol")
 	cmd.Flags().StringVar(&minConfidence, "min-confidence", "high", "lowest confidence to follow: exact, high, medium, low")

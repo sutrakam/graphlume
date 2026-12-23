@@ -367,7 +367,7 @@ func TestFilesOverTheSizeLimitAreNamed(t *testing.T) {
 		if err := cfg.Validate(); err != nil {
 			t.Fatalf("config with limit %d: %v", limit, err)
 		}
-		w, err := fs.NewWalker(root, cfg)
+		w, err := fs.NewWalker(root, cfg, fs.WithScanBound(1))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -437,7 +437,7 @@ func TestParseSummaryNamesTheLargestSkippedFiles(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	h := newHarnessWithConfig(t, files, func(c *config.Config) { c.MaxFileBytes = 2 << 10 })
+	h := newHarnessWithWalker(t, files, func(c *config.Config) { c.MaxFileBytes = 2 << 10 }, Options{}, fs.WithScanBound(1))
 	sum, err := h.reg.ParseSummary(ctx, h.runID)
 	if err != nil {
 		t.Fatal(err)

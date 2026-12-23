@@ -22,7 +22,7 @@ tmpdir="$(mktemp -d)"
 trap 'rm -rf "$tmpdir"' EXIT
 out="$tmpdir/graphlume"
 
-go build -trimpath \
+go build -tags "$(scripts/grammar-tags.sh)" -trimpath \
   -ldflags "-X ${pkg}.Version=${want} -X ${pkg}.Commit=test -X ${pkg}.BuildTime=test" \
   -o "$out" ./cmd/graphlume
 
@@ -31,4 +31,11 @@ echo "$got"
 case "$got" in
   *"$want"*) echo "stamp OK" ;;
   *) echo "::error::-ldflags did not stamp the version: wanted ${want}, got: ${got}"; exit 1 ;;
+esac
+
+# A binary built without the grammar tags embeds grammar tables this project
+# does not ship. `version` names such a build; a release must not be one.
+case "$got" in
+  *"grammar set: development"*) echo "::error::the binary was built without the grammar tags"; exit 1 ;;
+  *) echo "grammar set OK" ;;
 esac

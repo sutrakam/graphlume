@@ -34,6 +34,13 @@ func (f *fakeEstate) Unreadable(context.Context) map[string]string {
 	return map[string]string{"gone": "no index at /estate/gone/.graphlume/index.db"}
 }
 
+func (f *fakeEstate) Find(context.Context, string, int) ([]multirepo.Fused, map[string]string, error) {
+	return multirepo.FuseRRF([]multirepo.RankedList{
+		{Member: "lib", Keys: []string{"lib.go:Do", "x.go:Do"}},
+		{Member: "app", Keys: []string{"app.go:Do"}},
+	}, multirepo.RRFK), map[string]string{"gone": "no index"}, nil
+}
+
 func (f *fakeEstate) Links(context.Context) (*multirepo.Report, error) { return f.links, nil }
 
 // pickOrRefuse resolves symbol against a member list the way the service
@@ -149,6 +156,7 @@ func estateEnvelope(t *testing.T, sess *sdk.ClientSession, args map[string]any) 
 }
 
 func TestEstateIsListedOnlyWhenAnEstateIsConfigured(t *testing.T) {
+	parallelTest(t)
 	has := func(srv *Server) bool {
 		for _, n := range srv.Tools() {
 			if n == "estate" {
@@ -184,6 +192,7 @@ func TestEstateIsListedOnlyWhenAnEstateIsConfigured(t *testing.T) {
 }
 
 func TestEstateLinksNameMembersAndNeverClaimExactAcrossThem(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withEstate(newFakeEstate()))
 	r, text := estateEnvelope(t, fs.sess, map[string]any{"action": "links"})
 
@@ -246,6 +255,7 @@ func strip(text string) string {
 }
 
 func TestEstateCallersPagesAndKeepsLocalGrades(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withEstate(newFakeEstate()))
 	r, text := estateEnvelope(t, fs.sess, map[string]any{"action": "callers", "symbol": "lib:Do", "limit": 2})
 	if len(r.Items) != 2 || r.Page == nil || r.Page.Total != 4 || r.Page.NextOffset != 2 {
@@ -275,6 +285,7 @@ func TestEstateCallersPagesAndKeepsLocalGrades(t *testing.T) {
 }
 
 func TestEstateImpactUsesTheCLIDefaultsAndCapsCrossings(t *testing.T) {
+	parallelTest(t)
 	fake := newFakeEstate()
 	fs := newFullServer(t, seedChain, withEstate(fake))
 	r, text := estateEnvelope(t, fs.sess, map[string]any{"action": "impact", "symbol": "lib:Do"})
@@ -318,6 +329,7 @@ func TestEstateImpactUsesTheCLIDefaultsAndCapsCrossings(t *testing.T) {
 // A member that cannot be read is an answer about the estate, not a failure
 // of the tool.
 func TestEstateUnreadableMemberIsReportedNotFatal(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withEstate(newFakeEstate()))
 	res := callTool(t, fs.sess, "estate", map[string]any{"action": "callers", "symbol": "gone:Do"})
 	text := resultText(res)
@@ -330,6 +342,7 @@ func TestEstateUnreadableMemberIsReportedNotFatal(t *testing.T) {
 }
 
 func TestEstateThroughTheFrontDoor(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile(config.MCPCompact), withEstate(newFakeEstate()))
 	res := callTool(t, fs.sess, "graphlume", map[string]any{"action": "estate", "kind": "callers", "name": "lib:Do"})
 	if text := resultText(res); res.IsError || !strings.Contains(text, "4 caller(s) of lib:Do") {
@@ -350,6 +363,7 @@ func TestEstateThroughTheFrontDoor(t *testing.T) {
 // A token's allow-list is checked against ToolsOf before any server exists,
 // and against a real server by Scoped.
 func TestEstateCanBeNamedInAScope(t *testing.T) {
+	parallelTest(t)
 	found := false
 	for _, n := range ToolsOf(config.MCPFull) {
 		found = found || n == "estate"

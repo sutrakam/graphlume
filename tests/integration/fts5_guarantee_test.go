@@ -12,6 +12,7 @@ package integration
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/sutrakam/graphlume/internal/search"
@@ -42,7 +43,8 @@ func TestFTS5IsAvailable(t *testing.T) {
 
 // TestFTS5SearchPipeline exercises the exact query shape the search layer uses:
 // insert into files + files_fts with an expanded identifier column, then rank
-// with bm25 and extract a snippet from the ORIGINAL text.
+// with bm25 and read a snippet of the ORIGINAL text from file_blobs (files_fts
+// is contentless and keeps no text of its own).
 func TestFTS5SearchPipeline(t *testing.T) {
 	ctx := context.Background()
 	db := mustOpen(t)
@@ -76,6 +78,11 @@ func TestFTS5SearchPipeline(t *testing.T) {
 		}
 		if _, err := db.ExecContext(ctx,
 			`INSERT INTO files_fts_map(fts_rowid, file_id) VALUES(?,?)`, id, id); err != nil {
+			t.Fatal(err)
+		}
+		z, n, sum := store.EncodeFileBlob(s.content)
+		if _, err := db.ExecContext(ctx,
+			`INSERT INTO file_blobs(file_id, zstd, raw_len, sha256) VALUES(?,?,?,?)`, id, z, n, sum); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -115,12 +122,13 @@ func TestFTS5SearchPipeline(t *testing.T) {
 	t.Run("snippet_returns_original_source", func(t *testing.T) {
 		var snip string
 		if err := db.QueryRowContext(ctx, `
-			SELECT snippet(files_fts, 1, '[', ']', '...', 10)
-			FROM files_fts WHERE files_fts MATCH ? LIMIT 1`, "updatestatus").Scan(&snip); err != nil {
+			SELECT gl_file_blob(fb.zstd, fb.raw_len)
+			FROM files_fts JOIN file_blobs fb ON fb.file_id = files_fts.rowid
+			WHERE files_fts MATCH ? LIMIT 1`, "updatestatus").Scan(&snip); err != nil {
 			t.Fatalf("snippet: %v", err)
 		}
-		if snip == "" {
-			t.Fatal("snippet() returned empty; bounded source ranges are unavailable")
+		if !strings.Contains(snip, "updateStatus(") {
+			t.Fatalf("the hit's text is not the original source: %q", snip)
 		}
 		t.Logf("snippet=%q", snip)
 	})

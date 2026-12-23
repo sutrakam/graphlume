@@ -96,6 +96,24 @@ small: 54s before, 54s after on the 10,920-file tree, at 1,595 MB rather
 than 6,531 MB peak.
 ```
 
+## Stash and reset while the server runs
+
+The tool server's edit check compares the commit HEAD names and the state of
+the git index file with what it saw on the previous call. A `git stash`,
+`git reset --hard`, checkout or commit changes one of them, so the next call
+checks the working tree at once instead of waiting out the usual couple of
+seconds, and the answer reflects the files git just rewrote.
+
+## Husky, lefthook and other shared hooks
+
+When `core.hooksPath` points inside the work tree (`.husky`, `.githooks`) or a
+runner such as lefthook owns the hooks, `graphlume hooks install` also prints
+the exact line to add to the post-commit, post-merge, post-checkout and
+post-rewrite entries. It uses the absolute path of the binary when one is
+known and falls back to `command -v graphlume`, so a teammate whose binary
+lives elsewhere still gets the update and a machine without it does nothing
+and never fails the git operation.
+
 ## Before you commit
 
 ```bash
@@ -169,9 +187,16 @@ Add `NNNN_name.sql` with the next version number instead. Filenames must match
 order, each in its own transaction so an interrupted run resumes from the last
 fully-applied version.
 
-The first release ships one migration, `0001_schema`, which creates the whole
-schema, so `graphlume init` reports schema v1 and the next migration is
-`0002_`. Its comments say why each table, column and index exists; read the
+The first release shipped one migration, `0001_schema`, which creates the whole
+schema. `0002_semantic` adds the two tables of opt-in semantic search
+(`symbol_embeddings`, `semantic_meta`), `0003_generated_from` records
+generated-file headers, `0004_schema_columns` records what each schema
+source says about each table column, `0005_invariants` stores approved
+architectural invariants, `0006_dep_summaries` keeps the per-package dependency
+summaries the policy rules read, `0007_markdown_headings` gives Markdown
+section titles a kind of their own, `0008_edge_withdrawals` keeps the resolver's claim of each edge a compiler withdrew, `0009_resolve_queue` keeps an in-place update's re-resolution debt in the index, `0010_redact_symbol_text` redacts credentials in stored symbol signatures and doc comments, and `0011_edges_prior_detail` preserves an edge's pre-upgrade detail alongside `prior_confidence` and `prior_source`, and `0012_storage_indexes` drops five redundant indexes, makes the edge indexes symbol-first and refuses an edge with an empty source, `0013_extractor_version` records which extractor version read each file, `0014_stable_identity` gives every symbol a stable key, `0015_scip_symbol_keys` lets SCIP join a stale document by that key, `0016_file_hashes` keeps the per-file summary hash for the early cutoff, `0017_file_import_targets` keeps what each file's imports resolve to, and `0018_file_text` holds the optional compressed file text, so the next migration is
+`0019_`. Their comments say why each table, column and
+index exists; read the
 relevant one before adding to it. Several tables follow one pattern (extract a
 fact during indexing, stage it, bind it in a second pass), and the comment
 above `symbol_references` explains it.
@@ -184,7 +209,8 @@ The same logic applies to two things that are not migrations but behave like
 schema:
 
 - **Skip reason strings** (`too_large`, `binary`, `symlink`,
-  `symlink_escapes_root`, `irregular`, `unreadable`). They are written into the
+  `symlink_escapes_root`, `irregular`, `unreadable`, `data_dump`,
+  `lfs_pointer`, `control_char_in_path`). They are written into the
   index and read back out. `walk.go` says so explicitly: "These are stable
   identifiers, not prose... changing one is a schema change."
 - **The digest version** (`graphlume/registry-digest/v1`). It is part of the

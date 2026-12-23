@@ -1,9 +1,11 @@
 package cli
 
 import (
+	stdctx "context"
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -11,6 +13,8 @@ import (
 	"github.com/sutrakam/graphlume/internal/capability"
 	"github.com/sutrakam/graphlume/internal/capability/deadcode"
 	"github.com/sutrakam/graphlume/internal/capability/hotspots"
+	"github.com/sutrakam/graphlume/internal/capability/impact"
+	"github.com/sutrakam/graphlume/internal/capability/testgap"
 	"github.com/sutrakam/graphlume/internal/capability/tests"
 	"github.com/sutrakam/graphlume/internal/graph"
 	"github.com/sutrakam/graphlume/internal/registry"
@@ -414,7 +418,7 @@ func newPathCmd(g *Global) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "path <from> <to>",
 		Short: "Show how one symbol reaches another, hop by hop",
-		Long: `Finds the shortest chains of calls and references from one symbol to another.
+		Long: `Finds the chains of calls and references from one symbol to another.
 
   graphlume path handleCallback saveTransaction
   graphlume path Execute openReadOnly --max-depth 8
@@ -422,7 +426,12 @@ func newPathCmd(g *Global) *cobra.Command {
 Each hop is printed with the file and line that evidences it and the confidence
 of that one relationship. A route is as trustworthy as its weakest hop.
 
-Only SHORTEST routes are shown. "No route found" is not proof of independence:
+The shortest routes are shown, unless a longer route is stronger on every hop
+(a chain the compiler proved behind a one-hop name match): then the shortest of
+those stronger routes are shown, and the shorter, weaker ones are counted with
+their confidence. --max-depth set to the shorter length lists them.
+
+"No route found" is not proof of independence:
 a route passes only through relationships the index bound, so one unresolved
 call, an interface dispatch or a callback anywhere along the way breaks it.`,
 		Args: cobra.ExactArgs(2),
@@ -440,18 +449,28 @@ call, an interface dispatch or a callback anywhere along the way breaks it.`,
 			}
 			defer s.close()
 
-			from, fromAll, err := resolveTarget(ctx, s, strings.TrimSpace(args[0]), fromPath)
+			_, fromAll, err := resolveTarget(ctx, s, strings.TrimSpace(args[0]), fromPath)
 			if err != nil {
 				return err
 			}
-			to, toAll, err := resolveTarget(ctx, s, strings.TrimSpace(args[1]), toPath)
+			_, toAll, err := resolveTarget(ctx, s, strings.TrimSpace(args[1]), toPath)
 			if err != nil {
 				return err
 			}
+			// The trace tool's choice among same-named definitions.
+			from, to := preferKinds(fromAll, preferCallable), preferKinds(toAll, preferCallable)
 
-			routes, err := graph.NewForRun(s.db, s.runID).Paths(ctx, from.ID, to.ID, maxPaths, maxDepth)
+			// The strongest routes, as the trace tool lists them: a short
+			// route through a guess does not stand in for a longer proven one.
+			set, err := graph.NewForRun(s.db, s.runID).PathsStrongest(ctx, from.ID, to.ID, maxPaths, maxDepth, nil, "", nil)
 			if err != nil {
 				return fmt.Errorf("path search: %w", err)
+			}
+			routes := set.Paths
+			// shorter describes the weaker, shorter routes passed over.
+			var shorter map[string]any
+			if w := set.Weaker; set.Floor != "" && w != nil && len(w.Paths) > 0 {
+				shorter = map[string]any{"hops": len(w.Paths[0]) - 1, "routes": w.Total, "confidence": string(w.Strongest)}
 			}
 
 			type hop struct {
@@ -490,13 +509,17 @@ call, an interface dispatch or a callback anywhere along the way breaks it.`,
 				return writeDiagram(cmd.OutOrStdout(), diagram, from.Name+" to "+to.Name, edges)
 			}
 			if g.JSON {
-				return emitJSON(cmd.OutOrStdout(), map[string]any{
+				doc := map[string]any{
 					"index_revision": s.runID,
 					"from":           map[string]any{"name": from.Name, "path": from.FilePath, "line": from.StartLine},
 					"to":             map[string]any{"name": to.Name, "path": to.FilePath, "line": to.StartLine},
 					"max_depth":      maxDepth,
 					"routes":         rendered,
-				})
+				}
+				if shorter != nil {
+					doc["shorter_weaker"] = shorter
+				}
+				return emitJSON(cmd.OutOrStdout(), doc)
 			}
 
 			out := cmd.OutOrStdout()
@@ -520,7 +543,15 @@ call, an interface dispatch or a callback anywhere along the way breaks it.`,
 				_ = tw.Flush()
 				fmt.Fprintln(out)
 			}
-			if len(rendered) > 0 {
+			switch {
+			case shorter != nil:
+				fmt.Fprintln(out, wrapText(fmt.Sprintf("These are the shortest routes whose every hop is %s or better. "+
+					"%d shorter route(s) of %d hop(s) also exist at %s confidence and are not shown; --max-depth %d lists them.",
+					set.Floor, shorter["routes"], shorter["hops"], shorter["confidence"], shorter["hops"]), 100))
+			case set.Floor != "":
+				fmt.Fprintln(out, wrapText(fmt.Sprintf("These are the shortest routes whose every hop is %s or better; "+
+					"a shorter, weaker one may exist.", set.Floor), 100))
+			case len(rendered) > 0:
 				fmt.Fprintln(out, "Only shortest routes are shown; longer ones may exist.")
 			}
 			reportAmbiguity(out, fromAll, from.Name)
@@ -586,10 +617,12 @@ exist.`,
 			}
 			defer s.close()
 
-			target, all, err := resolveTarget(ctx, s, name, path)
+			_, all, err := resolveTarget(ctx, s, name, path)
 			if err != nil {
 				return err
 			}
+			// The implementations tool's choice among same-named definitions.
+			target := preferKinds(all, preferType)
 			agentArgs := relationshipArgs(name, path, minConfidence, limit)
 			if directOnly {
 				agentArgs["direct_only"] = true
@@ -615,11 +648,12 @@ exist.`,
 			if g.JSON {
 				return emitJSON(cmd.OutOrStdout(), map[string]any{
 					"name": name, "index_revision": s.runID,
-					"summary": line.Summary,
+					"summary": jsonSummary(line, all, name, target),
 					"target": map[string]any{
 						"id": target.ID, "kind": target.Kind, "path": target.FilePath, "line": target.StartLine,
 					},
 					"ambiguous":  len(all) > 1,
+					"candidates": candidatesJSON(all),
 					"subtypes":   subtypes,
 					"supertypes": supertypes,
 				})
@@ -685,6 +719,8 @@ exist.`,
 
 func newTestsCmd(g *Global) *cobra.Command {
 	var minConfidence, path string
+	var gaps, selectTests bool
+	var selBase, selEvidence string
 	cmd := &cobra.Command{
 		Use:   "tests <symbol>",
 		Short: "Find the tests that reach a symbol",
@@ -700,9 +736,33 @@ the SIGNAL column says which you have. Run the first kind first.
 "No tests found" is reported as a finding and still not as proof: a test that
 reaches the symbol through an unresolved reference is one the index cannot see.
 
+The Run block names the smallest commands that run those tests: go test -run
+per package, pytest -k, Jest or Vitest by file, Maven -Dtest and Gradle --tests.
+Tests found by different signals get different commands, each labelled.
+
+--gaps answers the other half: what changing the symbol reaches that no test
+was found for, as a queue. The gaps with the most compiler-proven callers come
+first, then (when history can be read) the ones in the files that change most,
+then by file and line.
+
+--select takes no symbol and picks the tests a CI run should execute for the
+commits since --base: the selection rules (.graphlume-select.yml) are read from
+the merge base, so the change cannot weaken them; --evidence names a coverage
+map that is used only when it was measured at the merge base and matches its
+SHA-256 digest; a test the evidence does not cover is uncertain and always
+selected.
+
 To find the tests for everything a change touches, use 'graphlume impact'.`,
-		Args: cobra.ExactArgs(1),
+		Args: func(cmd *cobra.Command, args []string) error {
+			if sel, _ := cmd.Flags().GetBool("select"); sel {
+				return cobra.NoArgs(cmd, args)
+			}
+			return cobra.ExactArgs(1)(cmd, args)
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if selectTests {
+				return runTestsSelect(cmd, g, selBase, selEvidence)
+			}
 			ctx := cmd.Context()
 			name := strings.TrimSpace(args[0])
 			if name == "" {
@@ -725,16 +785,28 @@ To find the tests for everything a change touches, use 'graphlume impact'.`,
 			}
 
 			deps := capability.NewDeps(s.reg, graph.NewForRun(s.db, s.runID))
+			if gaps {
+				return runTestGaps(cmd, g, deps, s, name, opts)
+			}
 			opts.CheckValueUse = true
 			rep, err := tests.FindTestsWith(ctx, deps, s.runID, name, opts)
 			if err != nil {
 				if errors.Is(err, capability.ErrTargetNotFound) {
-					return fmt.Errorf("no symbol named %q in the index\n%s", name, absenceDiagnosis(ctx, s, name))
+					return classed(errNotFound, fmt.Errorf("no symbol named %q in the index\n%s", name, absenceDiagnosis(ctx, s, name)))
 				}
 				return err
 			}
+			runnable, helpers := splitRunnableCLI(rep.Tests)
+			plan := tests.MinimalCommands(runnable, tests.RootWorkspace(g.Config().RepoRoot))
 			if g.JSON {
-				return emitJSON(cmd.OutOrStdout(), rep)
+				// runnable is the total the tests tool states; tests also lists
+				// the helpers in test files, which a runner does not run.
+				return emitJSON(cmd.OutOrStdout(), struct {
+					tests.TestReport
+					Runnable int            `json:"runnable"`
+					Helpers  int            `json:"helpers"`
+					Plan     tests.TestPlan `json:"plan"`
+				}{rep, len(runnable), len(helpers), plan})
 			}
 			testArgs := map[string]any{"symbol": name}
 			if minConfidence != "" {
@@ -760,7 +832,6 @@ To find the tests for everything a change touches, use 'graphlume impact'.`,
 			// Helpers in test files (_create, _make_task_at) reach the symbol
 			// too, but a runner never runs them, so they are not tests to
 			// run: listed apart, as tests does, rather than under TEST.
-			runnable, helpers := splitRunnableCLI(rep.Tests)
 			tw := tabwriter.NewWriter(out, 0, 8, 2, ' ', 0)
 			fmt.Fprintln(tw, "TEST\tFILE\tKIND\tSIGNAL\tCONFIDENCE")
 			for _, t := range runnable {
@@ -774,11 +845,14 @@ To find the tests for everything a change touches, use 'graphlume impact'.`,
 				}
 			}
 			if dispatched > 0 {
-				fmt.Fprintf(out, "\n%d test(s) to run; %d reached through a recorded call edge, %d through a method %s implements, the rest by convention.\n",
+				fmt.Fprintf(out, "\n%d test(s) to run; %d reached through a recorded call edge of medium confidence or better, %d through a method %s implements, the rest by a weaker link or by convention.\n",
 					len(runnable), countProven(runnable), dispatched, rep.Target.Name)
 			} else {
-				fmt.Fprintf(out, "\n%d test(s) to run; %d reached through a recorded call edge, the rest by convention.\n",
+				fmt.Fprintf(out, "\n%d test(s) to run; %d reached through a recorded call edge of medium confidence or better, the rest by a weaker link or by convention.\n",
 					len(runnable), countProven(runnable))
+			}
+			if weak := countWeakOnly(runnable); weak > 0 {
+				fmt.Fprintf(out, "%d of them rest only on low-confidence evidence (a call bound by name alone, a loose name match or the sibling file): candidates, not coverage.\n", weak)
 			}
 			if len(helpers) > 0 {
 				names := make([]string, 0, len(helpers))
@@ -792,6 +866,7 @@ To find the tests for everything a change touches, use 'graphlume impact'.`,
 				fmt.Fprintf(out, "%d helper(s) in test files also reach it and are not run on their own: %s.\n",
 					len(helpers), strings.Join(names, ", "))
 			}
+			writeTestPlan(out, plan)
 			if rep.Truncated {
 				fmt.Fprintf(out, "TRUNCATED: %s.\n", rep.TruncatedReason)
 			}
@@ -801,7 +876,115 @@ To find the tests for everything a change touches, use 'graphlume impact'.`,
 	cmd.Flags().StringVar(&minConfidence, "min-confidence", "",
 		"only follow edges at or above this confidence (exact, high, medium, low)")
 	cmd.Flags().StringVar(&path, "path", "", "choose a definition by file path, as explore and callers do")
+	cmd.Flags().BoolVar(&gaps, "gaps", false,
+		"list what changing the symbol reaches that no test was found for, in the order to write tests")
+	cmd.Flags().BoolVar(&selectTests, "select", false, "pick the tests a CI run should execute for the commits since --base (takes no symbol)")
+	cmd.Flags().StringVar(&selBase, "base", "", "with --select: the branch the change is compared with (its merge base with HEAD is used)")
+	cmd.Flags().StringVar(&selEvidence, "evidence", "", "with --select: a coverage map measured at the merge base, bound to it by SHA-256")
 	return cmd
+}
+
+// runTestGaps prints the gap queue for name's blast radius.
+func runTestGaps(cmd *cobra.Command, g *Global, deps capability.Deps, s *session, name string, opts tests.Options) error {
+	ctx := cmd.Context()
+	rep, err := testgap.AnalyzeWith(ctx, deps, s.runID, name, testgap.Options{
+		Impact: impact.Options{MinConfidence: opts.MinConfidence},
+		Tests:  opts,
+	})
+	if err != nil {
+		if errors.Is(err, capability.ErrTargetNotFound) {
+			return classed(errNotFound, fmt.Errorf("no symbol named %q in the index\n%s", name, absenceDiagnosis(ctx, s, name)))
+		}
+		return err
+	}
+	hist := openHistory(g)
+	churn, err := commitsPerPath(ctx, hist, hotspots.DefaultCommitWindow)
+	if err != nil {
+		return err
+	}
+	q, err := testgap.BuildQueue(ctx, deps, s.runID, rep, testgap.QueueSignals{Churn: churn})
+	if err != nil {
+		return err
+	}
+	if g.JSON {
+		return emitJSON(cmd.OutOrStdout(), struct {
+			Report testgap.Report `json:"report"`
+			Queue  testgap.Queue  `json:"queue"`
+		}{rep, q})
+	}
+
+	out := cmd.OutOrStdout()
+	fmt.Fprintf(out, "Changing %s reaches %d symbol(s); %d examined, %d with no test found, %d not examined.\n",
+		rep.Target.Name, rep.Reached, rep.Examined, len(rep.Uncovered), rep.NotExamined)
+	if len(q.Entries) > 0 {
+		fmt.Fprintf(out, "\nWrite tests in this order (%s):\n", q.Order)
+		tw := tabwriter.NewWriter(out, 0, 8, 2, ' ', 0)
+		fmt.Fprintln(tw, "SYMBOL\tFILE\tREACH\tPROVEN CALLERS\tCHURN")
+		for _, e := range q.Entries {
+			proven := strconv.Itoa(e.ProvenCallers)
+			if e.ProvenCallersAtLeast {
+				proven += "+"
+			}
+			churnCol := "-"
+			if q.HistoryRead {
+				churnCol = strconv.Itoa(e.Churn)
+			}
+			fmt.Fprintf(tw, "%s\t%s:%d\t%s\t%s\t%s\n", e.Name, e.FilePath, e.Line, e.Reach, proven, churnCol)
+		}
+		_ = tw.Flush()
+	}
+	fmt.Fprintln(out)
+	if q.HistoryRead {
+		fmt.Fprintf(out, "History: commits per file over the last %d commits read.\n", hotspots.DefaultCommitWindow)
+	} else {
+		fmt.Fprintln(out, "Churn is not a key. "+strings.TrimSuffix(hist.note, " The blast radius below is still the index's."))
+	}
+	fmt.Fprintln(out, "Trace data: not loaded; span counts are not a key.")
+	fmt.Fprintln(out, testgap.UncoveredCaveat)
+	return nil
+}
+
+// commitsPerPath counts the commits that touched each path in the last
+// window commits, merges left out as hotspots leaves them out. Nil when no
+// history could be read, so the count is not mistaken for zero changes.
+func commitsPerPath(ctx stdctx.Context, hist *gitHistory, window int) (map[string]int, error) {
+	if hist.repo == nil {
+		return nil, nil
+	}
+	commits, err := hist.Commits(ctx, window)
+	if err != nil {
+		return nil, fmt.Errorf("read history: %w", err)
+	}
+	churn := map[string]int{}
+	for _, c := range commits {
+		if c.Merge {
+			continue
+		}
+		seen := map[string]bool{}
+		for _, p := range c.Paths {
+			if !seen[p] {
+				seen[p] = true
+				churn[p]++
+			}
+		}
+	}
+	return churn, nil
+}
+
+// writeTestPlan prints the commands that run the tests found, strongest
+// signal first, each with the signal and confidence its tests share.
+func writeTestPlan(out io.Writer, plan tests.TestPlan) {
+	if len(plan.Commands) == 0 && len(plan.Unplanned) == 0 {
+		return
+	}
+	fmt.Fprintln(out, "\nRun:")
+	for _, c := range plan.Commands {
+		fmt.Fprintf(out, "  %s\n    %d test(s), found by %s, confidence %s\n",
+			c.CommandLine(), len(c.Tests), c.Signal, c.Confidence)
+	}
+	for _, u := range plan.Unplanned {
+		fmt.Fprintf(out, "  %s (%s): no command written; %s\n", u.Test, u.File, u.Reason)
+	}
 }
 
 // splitRunnableCLI separates the tests a runner runs from helpers in test files.
@@ -819,7 +1002,18 @@ func splitRunnableCLI(all []tests.TestHit) (runnable, helpers []tests.TestHit) {
 func countProven(hits []tests.TestHit) int {
 	n := 0
 	for _, t := range hits {
-		if t.Strongest == tests.SignalGraph {
+		if t.Proven() {
+			n++
+		}
+	}
+	return n
+}
+
+// countWeakOnly counts the tests no signal supports above low confidence.
+func countWeakOnly(hits []tests.TestHit) int {
+	n := 0
+	for _, t := range hits {
+		if t.WeakOnly() {
 			n++
 		}
 	}

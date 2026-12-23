@@ -28,55 +28,177 @@ import (
 // while run_stats.valid is set, and every write to files, symbols, references
 // or edges clears it (the triggers in the migration). Forgetting to call this
 // after a new kind of write makes answers slower, never wrong.
+//
+// What valid = 1 must mean is that no commit landed between the read of the
+// figures and the write that vouches for them. The figures are scans of the
+// whole run (about half a second on this repository's own index, linear in
+// references) and this runs after every edit batch, so holding the write lock
+// across them stalled every other writer for that long. With a separate writer
+// pool they are therefore computed first, outside the lock, and the write
+// transaction checks that nothing was committed to the file since the scans
+// began (refreshRunStatsOptimistic). When something was, the figures may
+// describe a mix of two states and are thrown away: one more try, then the
+// figures are computed with the lock held, as before, so a busy writer cannot
+// starve the refresh.
 func (r *Registry) RefreshRunStats(ctx context.Context, runID int64) error {
-	langs, err := r.computeLanguageBindings(ctx, runID)
-	if err != nil {
+	// A run that has per-file shares recounts only the files written since
+	// (runstats_files.go); the scans below are for the first computation and
+	// for a write that touched most of the run.
+	if done, err := r.refreshRunStatsDelta(ctx, runID); err != nil || done {
 		return err
 	}
-	// A plain scan: with the index the planner chose, each of the 3.8 million
-	// rows of a large run was fetched from the table in name order, 24 s of
-	// random reads for a count that is zero unless a compiler index was imported.
-	var byCompiler int64
-	if err := r.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM symbol_references NOT INDEXED WHERE index_run_id = ? AND resolution_source = 'compiler'`,
-		runID).Scan(&byCompiler); err != nil {
-		return fmt.Errorf("registry: run stats: %w", err)
+	if r.db.SeparateWriter() {
+		for range runStatsOptimisticAttempts {
+			done, err := r.refreshRunStatsOptimistic(ctx, runID)
+			if err != nil || done {
+				return err
+			}
+		}
 	}
+	return r.refreshRunStatsLocked(ctx, runID)
+}
 
-	unreferenced, err := r.countUnreferenced(ctx, runID)
+// runStatsOptimisticAttempts bounds the unlocked computations RefreshRunStats
+// tries before it takes the write lock for the computation.
+const runStatsOptimisticAttempts = 2
+
+// runStatsComputedHook, when set (tests only), runs after an unlocked
+// computation of the figures and before the write transaction begins: the
+// window in which a concurrent commit must be noticed.
+var runStatsComputedHook func()
+
+// refreshRunStatsOptimistic computes the figures on the reader pool without the
+// write lock, then stores them only if no commit reached the database file in
+// between. It reports false, with nothing written, when one did.
+//
+// The witness is PRAGMA data_version on a reader connection held for the
+// whole attempt: SQLite changes it whenever another connection commits to the
+// file (and on a checkpoint that resets the WAL, which costs only a needless
+// retry). It is read before the scans start, so every scan sees at least that
+// state, and again once BEGIN IMMEDIATE holds the write lock, so no commit
+// can land after the second read. Equal values mean the scans and the write
+// see one and the same committed state, which is what the locked path
+// guarantees by holding the lock throughout.
+//
+// The run_stats.valid flag itself cannot be the witness: the triggers only
+// clear it when it is set, and a run being refreshed is usually already
+// invalid, so a write during the scans would leave no trace there. Nor can
+// index_runs.mutation_seq: MarkMutated moves it once at the end of a pass,
+// not on each of the pass's commits.
+func (r *Registry) refreshRunStatsOptimistic(ctx context.Context, runID int64) (bool, error) {
+	watch, err := r.db.Conn(ctx)
 	if err != nil {
-		return err
+		return false, fmt.Errorf("registry: run stats: %w", err)
+	}
+	defer func() { _ = watch.Close() }()
+	dataVersion := func() (int64, error) {
+		var v int64
+		if err := watch.QueryRowContext(ctx, `PRAGMA data_version`).Scan(&v); err != nil {
+			return 0, fmt.Errorf("registry: run stats: data version: %w", err)
+		}
+		return v, nil
+	}
+	before, err := dataVersion()
+	if err != nil {
+		return false, err
+	}
+	figs, err := r.computeBindingFiguresOn(ctx, r.db, true, runID, true)
+	if err != nil {
+		return false, err
+	}
+	if runStatsComputedHook != nil {
+		runStatsComputedHook()
 	}
 
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
+	if err != nil {
+		return false, fmt.Errorf("registry: run stats: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	after, err := dataVersion()
+	if err != nil {
+		return false, err
+	}
+	if after != before {
+		return false, nil
+	}
+	if err := writeRunStats(ctx, tx, runID, figs); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("registry: run stats: %w", err)
+	}
+	return true, nil
+}
+
+// refreshRunStatsLocked takes the write lock first, then computes the figures:
+// no other writer can commit between the read and the valid = 1 written
+// below, which is what makes valid = 1 true. With a separate writer pool the
+// five scans still run in parallel on reader connections, which see exactly
+// the committed state this transaction writes against; without one
+// (in-memory, single-connection) they run on the transaction itself.
+func (r *Registry) refreshRunStatsLocked(ctx context.Context, runID int64) error {
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: run stats: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	var q queryer = tx
+	parallel := false
+	if r.db.SeparateWriter() {
+		q, parallel = r.db, true
+	}
+	figs, err := r.computeBindingFiguresOn(ctx, q, parallel, runID, true)
+	if err != nil {
+		return err
+	}
+	if err := writeRunStats(ctx, tx, runID, figs); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// writeRunStats replaces the run's stored figures inside tx.
+func writeRunStats(ctx context.Context, tx *sql.Tx, runID int64, figs bindingFigures) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM run_language_stats WHERE index_run_id = ?`, runID); err != nil {
 		return fmt.Errorf("registry: run stats: %w", err)
 	}
-	for lang, l := range langs {
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO run_language_stats (index_run_id, language, files, definitions, relationships,
-			       hierarchy, total, resolved, ambiguous, unresolved, ignored, pending)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+	// One prepared statement for every language: modernc prepares the
+	// statement again on each ExecContext otherwise.
+	ins, err := tx.PrepareContext(ctx, `
+		INSERT INTO run_language_stats (index_run_id, language, files, definitions, relationships,
+		       hierarchy, total, resolved, ambiguous, unresolved, ignored, pending)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+	if err != nil {
+		return fmt.Errorf("registry: run stats: %w", err)
+	}
+	defer func() { _ = ins.Close() }()
+	for lang, l := range figs.langs {
+		if _, err := ins.ExecContext(ctx,
 			runID, lang, l.Files, l.Definitions, l.Relationships, l.Hierarchy,
 			l.Total, l.Resolved, l.Ambiguous, l.Unresolved, l.Ignored, l.Pending); err != nil {
 			return fmt.Errorf("registry: run stats: %w", err)
 		}
 	}
+	// The per-file shares the language rows are the sum of, and an empty dirty
+	// list: this computation saw every file as it is.
+	if err := writeFileStats(ctx, tx, runID, figs.files); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM run_stats_dirty WHERE index_run_id = ?`, runID); err != nil {
+		return fmt.Errorf("registry: run stats: %w", err)
+	}
 	// Written last, in the same transaction, so a reader never sees valid = 1
 	// beside rows from an earlier computation.
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO run_stats (index_run_id, valid, by_compiler, computed_unix, unreferenced) VALUES (?, 1, ?, ?, ?)
+		INSERT INTO run_stats (index_run_id, valid, by_compiler, computed_unix, unreferenced, per_file) VALUES (?, 1, ?, ?, ?, 1)
 		ON CONFLICT(index_run_id) DO UPDATE SET valid = 1, by_compiler = excluded.by_compiler,
-		       computed_unix = excluded.computed_unix, unreferenced = excluded.unreferenced`,
-		runID, byCompiler, time.Now().Unix(), unreferenced); err != nil {
+		       computed_unix = excluded.computed_unix, unreferenced = excluded.unreferenced, per_file = 1`,
+		runID, figs.byCompiler, time.Now().Unix(), figs.unreferenced); err != nil {
 		return fmt.Errorf("registry: run stats: %w", err)
 	}
-	return tx.Commit()
+	return nil
 }
 
 // storedRunStats reports whether the run has valid stored statistics. A missing
@@ -146,16 +268,14 @@ func (r *Registry) storedResolutionStats(ctx context.Context, runID int64) (Reso
 	return s, true, nil
 }
 
-// countUnreferenced is how many definitions UnreferencedSymbols would return for
-// the run: the number a full dead-code scan examines.
-func (r *Registry) countUnreferenced(ctx context.Context, runID int64) (int64, error) {
+func (r *Registry) countUnreferencedOn(ctx context.Context, q queryer, runID int64) (int64, error) {
 	args := make([]any, 0, len(unreferencedKinds)+1)
 	args = append(args, runID)
 	for _, k := range unreferencedKinds {
 		args = append(args, k)
 	}
 	var n int64
-	if err := r.db.QueryRowContext(ctx, `
+	if err := q.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM symbols s NOT INDEXED
 		 WHERE s.index_run_id = ?
 		   AND s.kind IN (`+placeholders(len(unreferencedKinds))+`)

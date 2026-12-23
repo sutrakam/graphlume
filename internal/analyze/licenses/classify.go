@@ -1,8 +1,10 @@
 package licenses
 
 import (
-	"regexp"
 	"strings"
+	"sync"
+
+	"github.com/sutrakam/graphlume/internal/relazy"
 )
 
 // The classifier identifies licence TEXT. It is deliberately small and
@@ -51,7 +53,7 @@ type Match struct {
 // 40 KB; a longer file is a bundle of many, and its head is what matters.
 const maxClassifyBytes = 256 << 10
 
-var spdxLine = regexp.MustCompile(`(?mi)SPDX-License-Identifier:\s*(.+?)\s*(?:\*/|-->|#\})?\s*$`)
+var spdxLine = relazy.New(`(?mi)SPDX-License-Identifier:\s*(.+?)\s*(?:\*/|-->|#\})?\s*$`)
 
 // Classify identifies the licence in text.
 func Classify(text []byte) Match {
@@ -80,7 +82,7 @@ func Classify(text []byte) Match {
 	if m, ok := matchFingerprints(norm); ok {
 		return m
 	}
-	for _, n := range notices {
+	for _, n := range notices() {
 		if strings.Contains(norm, n.phrase) {
 			return Match{ID: n.id, Confidence: Medium, How: "notice"}
 		}
@@ -89,13 +91,13 @@ func Classify(text []byte) Match {
 }
 
 var (
-	listMarker = regexp.MustCompile(`^\s*(?:\(?[0-9]{1,2}[.)]|\(?[a-z][.)]|[*\-•])\s+`)
+	listMarker = relazy.New(`^\s*(?:\(?[0-9]{1,2}[.)]|\(?[a-z][.)]|[*\-•])\s+`)
 	// copyrightLine is a notice line ("Copyright (c) 2020 Ada", "Copyright The
 	// Go Authors"), not a sentence of the licence that wraps onto a line
 	// starting with "copyright notice" or "COPYRIGHT HOLDERS".
-	copyrightLine = regexp.MustCompile(`^\s*(?:(?i:copyright)\s*(?:\([cC]\)|©|[0-9]|:)|[Cc]opyright\s+[A-Z][a-z]|\([cC]\)\s|©|(?i:all rights reserved))`)
-	hyphenJoin    = regexp.MustCompile(`([a-z])[-‐–]\s*\n?\s*([a-z])`)
-	nonAlnum      = regexp.MustCompile(`[^a-z0-9]+`)
+	copyrightLine = relazy.New(`^\s*(?:(?i:copyright)\s*(?:\([cC]\)|©|[0-9]|:)|[Cc]opyright\s+[A-Z][a-z]|\([cC]\)\s|©|(?i:all rights reserved))`)
+	hyphenJoin    = relazy.New(`([a-z])[-‐–]\s*\n?\s*([a-z])`)
+	nonAlnum      = relazy.New(`[^a-z0-9]+`)
 )
 
 // spellings folds the variants licence copies differ by.
@@ -167,7 +169,10 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.`},
 }
 
-var templates = func() []template {
+// templates, fingerprints and notices normalise a few hundred kilobytes of
+// licence text, 2 ms that every process paid at start, the hook Claude Code
+// runs before each tool call included. They are built on first use.
+var templates = sync.OnceValue(func() []template {
 	out := make([]template, 0, len(templateTexts))
 	for _, t := range templateTexts {
 		parts := strings.Split(t.text, wild)
@@ -178,13 +183,13 @@ var templates = func() []template {
 		out = append(out, tpl)
 	}
 	return out
-}()
+})
 
 // matchTemplates tries each template against the normalised text and keeps
 // the match with the least surrounding text.
 func matchTemplates(norm string) (Match, bool) {
 	best, bestExtra := "", -1
-	for _, t := range templates {
+	for _, t := range templates() {
 		extra, ok := t.match(norm)
 		if !ok {
 			continue
@@ -354,7 +359,7 @@ var fingerprintTexts = []fingerprint{
 	}},
 }
 
-var fingerprints = func() []fingerprint {
+var fingerprints = sync.OnceValue(func() []fingerprint {
 	out := make([]fingerprint, len(fingerprintTexts))
 	for i, f := range fingerprintTexts {
 		g := fingerprint{id: f.id, title: normalize(f.title)}
@@ -367,14 +372,14 @@ var fingerprints = func() []fingerprint {
 		out[i] = g
 	}
 	return out
-}()
+})
 
 // matchFingerprints scores every fingerprint and keeps the best. Ties go to
 // the earlier entry, which is why the longer licences are listed first.
 func matchFingerprints(norm string) (Match, bool) {
 	var best Match
 	bestScore := 0.0
-	for _, f := range fingerprints {
+	for _, f := range fingerprints() {
 		excluded := false
 		for _, a := range f.absent {
 			if strings.Contains(norm, a) {
@@ -417,7 +422,7 @@ func matchFingerprints(norm string) (Match, bool) {
 
 // notices are the standard short licence notices a source header or README
 // carries instead of the licence.
-var notices = func() []struct{ phrase, id string } {
+var notices = sync.OnceValue(func() []struct{ phrase, id string } {
 	raw := []struct{ phrase, id string }{
 		{"Licensed under the Apache License, Version 2.0", "Apache-2.0"},
 		{"GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version", "GPL-3.0-or-later"},
@@ -431,4 +436,4 @@ var notices = func() []struct{ phrase, id string } {
 		raw[i].phrase = normalize(raw[i].phrase)
 	}
 	return raw
-}()
+})

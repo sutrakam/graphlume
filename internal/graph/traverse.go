@@ -2,10 +2,10 @@ package graph
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"sort"
+	"time"
 
+	"github.com/sutrakam/graphlume/internal/engine"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
@@ -69,6 +69,20 @@ type Query struct {
 	// than a silent clamp: a caller who wrote 99 meaning 99% has a bug, and
 	// quietly pruning at the maximum degree would hide it.
 	HubPercentile float64
+
+	// Deadline, when set, stops the walk once the time passes: the nodes
+	// reached so far are returned, with Truncated set and TruncatedReason
+	// starting "deadline". Zero means no soft deadline. See SoftDeadline.
+	Deadline time.Time
+
+	// OnLevel, when set, runs after each expanded level with the depth just
+	// reached and the nodes found so far. It lets a caller report progress; it
+	// must not block, and the walk's result does not depend on it.
+	OnLevel func(depth, nodes int)
+
+	// singleFloor is set on the passes floorPasses makes, so they run the
+	// plain walk.
+	singleFloor bool
 }
 
 // Node is one reachable symbol.
@@ -86,29 +100,18 @@ type Node struct {
 	// roots.
 	Via model.EdgeKind `json:"via,omitempty"`
 
-	// Confidence is the MINIMUM confidence along the path that reached this
-	// node — how strongly the reachability itself is believed, not how strongly
-	// any one edge is. Roots are exact because a root is an input, not an
-	// inference.
+	// Confidence is the MINIMUM confidence along this node's cheapest route
+	// within MaxDepth hops — how strongly the reachability itself is believed,
+	// not how strongly any one edge is. Roots are exact because a root is an
+	// input, not an inference.
 	Confidence model.Confidence `json:"confidence"`
 
-	// cost is the accumulated EdgeCost of the path recorded for this node — the
+	// cost is the accumulated EdgeCost of this node's cheapest route — the
 	// same route that determined Via and Confidence above. It is not exported:
 	// it exists only to order Result.Nodes so that a chain of proofs outranks a
 	// shorter chain of guesses, not to be presented to callers as a score.
-	//
-	// KNOWN LIMITATION: this only reorders the RESULT, not the search. Traverse
-	// still expands the BFS frontier unweighted, level by level, and only sorts
-	// by cost once the walk (or MaxNodes) stops it — see finish(). Under
-	// MaxNodes truncation the two are not equivalent: BFS discovers nodes in
-	// hop order, so a low-confidence node reached in 2 hops is already in
-	// res.Nodes and counted against MaxNodes before a high-confidence node 3
-	// hops away is ever visited. If the cap is hit first, the shallow guess
-	// survives in the result and the deeper proof is never discovered at all —
-	// sorting what was kept cannot recover a node that BFS never reached. This
-	// is exactly the failure cost.go's package comment says weighting exists to
-	// fix; it covers the fixed-size case (ties among nodes all found
-	// within budget) but not the truncated case.
+	// Traverse searches in this order (search.go), so under a MaxNodes cap the
+	// nodes kept are the cheapest ones.
 	cost int
 }
 
@@ -153,15 +156,26 @@ type Result struct {
 //
 // Semantics worth knowing before relying on the output:
 //
-//   - Each node is visited once, at its SHALLOWEST depth. Cycles therefore
+//   - Routes are searched cheapest first (search.go), so when MaxNodes
+//     truncates, the nodes kept are the MaxNodes cheapest: a chain of proofs
+//     is never dropped behind a shorter chain of guesses.
+//
+//   - Node.Depth is the fewest hops from a root, except with
+//     engine.edge_correctness on (below), where it is the hop count of the
+//     strongest floor's route, and PrunedHub.Depth follows it. Cycles
 //     terminate and diamonds are not double-counted.
 //
-//   - Node.Confidence is the strongest path-minimum among the shortest paths to
-//     that node. A longer path built from stronger edges is not preferred, so a
-//     node's reported confidence can be weaker than the best that exists in the
-//     graph. That bias is intentional and one-directional: this package will
-//     under-claim certainty, never over-claim it.
+//   - Node.Via, Node.Confidence and its cost come from the node's cheapest
+//     route within MaxDepth hops (ties: stronger path confidence, fewer hops,
+//     edge kind, symbol id), which may be longer than its shortest route.
+//
+//   - A walk that is not truncated returns the same node set as a plain BFS.
+//     With engine.edge_correctness on, Traverse walks once per confidence floor
+//     and reports each node's strongest path (floors.go).
 func (g *Graph) Traverse(ctx context.Context, q Query) (Result, error) {
+	if engine.EdgeCorrectness() && !q.singleFloor {
+		return g.floorPasses(ctx, q)
+	}
 	scans, err := q.Direction.scans()
 	if err != nil {
 		return Result{}, err
@@ -186,7 +200,9 @@ func (g *Graph) Traverse(ctx context.Context, q Query) (Result, error) {
 		if err != nil {
 			return Result{}, err
 		}
-		return c.Traverse(ctx, q)
+		if c != nil {
+			return c.Traverse(ctx, q)
+		}
 	}
 
 	// Resolved once per traversal, and only when asked for: hubLimit returns
@@ -198,129 +214,23 @@ func (g *Graph) Traverse(ctx context.Context, q Query) (Result, error) {
 		return Result{}, err
 	}
 
-	var res Result
-	// index maps symbol id to its position in res.Nodes. It doubles as the
-	// visited set, which is what makes cycles terminate: a node already present
-	// is never queued again.
-	index := make(map[int64]int, len(q.Roots)*8)
-	frontier := make([]int64, 0, len(q.Roots))
-	// Seeds are exempt from pruning, so they have to stay identifiable after
-	// they leave the frontier: a root can be rediscovered at depth > 0 through
-	// a cycle, and pruning it then would still withhold what was asked for.
-	roots := make(map[int64]struct{}, len(q.Roots))
-
-	for _, root := range q.Roots {
-		if _, ok := index[root]; ok {
-			continue
-		}
-		if len(res.Nodes) >= q.MaxNodes {
-			res.truncate(fmt.Sprintf(
-				"node limit %d reached while seeding roots, and %d root(s) were dropped and nothing was expanded",
-				q.MaxNodes, len(q.Roots)-len(res.Nodes)))
-			return res.finish(), nil
-		}
-		index[root] = len(res.Nodes)
-		roots[root] = struct{}{}
-		res.Nodes = append(res.Nodes, Node{
-			SymbolID: root,
-			Depth:    0,
-			// A root was named by the caller, so its presence is not an
-			// inference and must not dilute the path minimum of its descendants.
-			Confidence: model.ConfidenceExact,
-			// A root is not reached through any edge, so it costs nothing.
-			cost: 0,
-		})
-		frontier = append(frontier, root)
-	}
-
-	for depth := 1; depth <= q.MaxDepth && len(frontier) > 0; depth++ {
-		if hubLimit > 0 {
-			// Filtering the frontier — rather than testing each node as an
-			// edge reaches it — is what keeps this level-synchronous: the whole
-			// level's degrees come back in one grouped query per direction.
-			keep, hubs, err := g.partitionHubs(ctx, runID, frontier, roots, depth, hubLimit, q, scans)
-			if err != nil {
-				return Result{}, err
-			}
-			res.PrunedHubs = append(res.PrunedHubs, hubs...)
-			frontier = keep
-			if len(frontier) == 0 {
-				// Every node at this level was a hub. Nothing is left to
-				// expand, and noteHubPruning below records why.
-				break
-			}
-		}
-
-		var next []int64
-
-		visit := func(h hop) error {
-			// The source's own path confidence is read fresh each time because
-			// it may have been upgraded earlier in this same level.
-			parent := &res.Nodes[index[h.from]]
-			pathConf := weaker(parent.Confidence, h.conf)
-			pathCost := parent.cost + EdgeCost(h.conf)
-
-			if at, ok := index[h.to]; ok {
-				// Already reached. Only an alternative route at the SAME depth
-				// may improve the recorded provenance; a deeper route never
-				// overrides a shallower one, which is what keeps the walk
-				// finite in a cyclic graph.
-				n := &res.Nodes[at]
-				if n.Depth == depth && betterVia(pathConf, pathCost, h.kind, n.Confidence, n.cost, n.Via) {
-					n.Confidence, n.Via, n.cost = pathConf, h.kind, pathCost
+	hk := searchHooks{
+		expand: func(ctx context.Context, from []int64, visit func(hop) error) error {
+			for _, dir := range scans {
+				if err := g.forEachHop(ctx, runID, from, q.Kinds, q.MinConfidence, dir, visit); err != nil {
+					return err
 				}
-				return nil
 			}
-			if len(res.Nodes) >= q.MaxNodes {
-				return errNodeCap
-			}
-			index[h.to] = len(res.Nodes)
-			res.Nodes = append(res.Nodes, Node{
-				SymbolID:   h.to,
-				Depth:      depth,
-				Via:        h.kind,
-				Confidence: pathConf,
-				cost:       pathCost,
-			})
-			next = append(next, h.to)
 			return nil
-		}
-
-		for _, dir := range scans {
-			err := g.forEachHop(ctx, runID, frontier, q.Kinds, q.MinConfidence, dir, visit)
-			if errors.Is(err, errNodeCap) {
-				res.truncate(fmt.Sprintf(
-					"node limit %d reached at depth %d, and the reachable set is larger than this result",
-					q.MaxNodes, depth))
-				res.noteHubPruning(hubLimit)
-				return res.finish(), nil
-			}
-			if err != nil {
-				return Result{}, err
-			}
-		}
-
-		if g.afterLevel != nil {
-			g.afterLevel(depth)
-		}
-		if err := ctx.Err(); err != nil {
-			return Result{}, err
-		}
-		frontier = next
+		},
+		afterLevel: g.afterLevel,
 	}
-
-	// Nodes discovered at the depth limit were never expanded, so whatever lies
-	// beyond them is missing from this answer. Saying so is the difference
-	// between "nothing else is reachable" and "we stopped looking".
-	if len(frontier) > 0 {
-		res.truncate(fmt.Sprintf(
-			"depth limit %d reached, and %d node(s) at the limit were not expanded",
-			q.MaxDepth, len(frontier)))
+	if hubLimit > 0 {
+		hk.degrees = func(ctx context.Context, ids []int64) (map[int64]int, error) {
+			return g.degrees(ctx, runID, ids, q, scans)
+		}
 	}
-	// A walk can be incomplete for both reasons at once, so this appends rather
-	// than replaces; see noteHubPruning.
-	res.noteHubPruning(hubLimit)
-	return res.finish(), nil
+	return costSearch(ctx, q, q.Roots, hubLimit, hk)
 }
 
 func (r *Result) truncate(reason string) {
@@ -349,38 +259,19 @@ func (r Result) finish() Result {
 		}
 		return r.Nodes[i].SymbolID < r.Nodes[j].SymbolID
 	})
-	// PrunedHubs is discovered in whatever order SQLite returned frontier rows
-	// in, which is not an order callers may depend on. (Depth, SymbolID) is
-	// total here because a node is pruned at most once, at one depth.
+	r.sortPrunedHubs()
+	return r
+}
+
+// sortPrunedHubs orders PrunedHubs by (Depth, SymbolID). They are discovered
+// in whatever order SQLite returned frontier rows in, which is not an order
+// callers may depend on. The order is total because a node is pruned at most
+// once, at one depth.
+func (r *Result) sortPrunedHubs() {
 	sort.Slice(r.PrunedHubs, func(i, j int) bool {
 		if r.PrunedHubs[i].Depth != r.PrunedHubs[j].Depth {
 			return r.PrunedHubs[i].Depth < r.PrunedHubs[j].Depth
 		}
 		return r.PrunedHubs[i].SymbolID < r.PrunedHubs[j].SymbolID
 	})
-	return r
-}
-
-// betterVia reports whether a newly found same-depth route should replace the
-// recorded one. The keys, in order: stronger path confidence, then cheaper
-// accumulated cost, then edge kind.
-//
-// Cost has to be compared here, not only in finish(). Result.finish ranks the
-// whole result by Node.cost, and callers truncate in that rank order, so the
-// cost this function chooses to keep decides which symbols a bounded answer
-// shows. Two same-depth routes can tie on confidence and kind and still differ
-// in cost — root -(exact)-> P1 -(medium)-> X costs 6, root -(medium)-> P2
-// -(medium)-> X costs 10, and both are medium CALLS. Without this comparison
-// the recorded cost was whichever route the level scan happened to return
-// first, which is a database row order, so re-indexing identical source could
-// reorder the answer. Cheaper wins: it is the route with the better evidence,
-// by the same argument cost.go makes.
-func betterVia(newConf model.Confidence, newCost int, newKind model.EdgeKind, oldConf model.Confidence, oldCost int, oldKind model.EdgeKind) bool {
-	if newConf.Rank() != oldConf.Rank() {
-		return newConf.Rank() > oldConf.Rank()
-	}
-	if newCost != oldCost {
-		return newCost < oldCost
-	}
-	return newKind < oldKind
 }

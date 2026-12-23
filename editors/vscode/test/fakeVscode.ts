@@ -133,6 +133,17 @@ class RelativePattern {
     readonly pattern: string,
   ) {}
 }
+class McpStdioServerDefinition {
+  constructor(
+    readonly label: string,
+    readonly command: string,
+    readonly args: string[] = [],
+    readonly env: Record<string, string | number | null> = {},
+    readonly version?: string,
+  ) {}
+  cwd?: Uri;
+}
+
 class DocumentSymbol {
   children: DocumentSymbol[] = [];
   constructor(
@@ -203,6 +214,7 @@ export class Control {
   readonly treeViews = new Map<string, { view: any; provider: any }>();
   readonly contentProviders = new Map<string, any>();
   readonly codeLensProviders: any[] = [];
+  readonly mcpProviders = new Map<string, any>();
 
   /** Answers a notification: return the label of the button to press. */
   answerMessage: (message: Message) => string | undefined = () => undefined;
@@ -296,6 +308,7 @@ export function createFakeVscode(): { api: Record<string, unknown>; control: Con
     ProcessExecution,
     RelativePattern,
     DocumentSymbol,
+    McpStdioServerDefinition,
     TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
     StatusBarAlignment: { Left: 1, Right: 2 },
     ProgressLocation: { Notification: 15 },
@@ -381,6 +394,13 @@ export function createFakeVscode(): { api: Record<string, unknown>; control: Con
       registerCodeLensProvider: (_selector: unknown, provider: unknown) => {
         control.codeLensProviders.push(provider);
         return disposable;
+      },
+    },
+
+    lm: {
+      registerMcpServerDefinitionProvider: (id: string, provider: unknown) => {
+        control.mcpProviders.set(id, provider);
+        return { dispose: () => void control.mcpProviders.delete(id) };
       },
     },
 

@@ -19,6 +19,20 @@
 #
 # COMPAT_KEEP=1 keeps each clone (for diagnosing a failure); delete it yourself.
 #
+# COMPAT_INIT_FLAGS adds flags to the init command. With no terminal, init
+# installs nothing on its own, so the default run measures a checkout with no
+# indexer at all; "--yes --allow-repo-build" measures the user who says yes to
+# every offer, indexers installed and the repository's build allowed.
+#
+# COMPAT_TTY_YES=1 runs init in a pseudo-terminal (tty_yes.py beside this
+# script) that answers "y" to every question, as a person who accepts every
+# offer would: the pinned indexers, and also what --yes never accepts, the
+# toolchains (Homebrew on macOS), rust-analyzer through rustup and repository
+# builds. THOSE INSTALL ON THIS MACHINE, outside the throwaway HOME. The
+# compiler pass runs in the foreground (GRAPHLUME_ENRICH=foreground) so the
+# record is taken after it. Each repository's raw directory says which mode
+# ran it (mode.txt) and, at a terminal, what was answered (answers.txt).
+#
 # Low CPU by design: GOMAXPROCS=2 and nice -n 19; repositories run serially.
 set -eu
 
@@ -38,6 +52,10 @@ case $bin in */*) bin=$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin") ;; esa
 mkdir -p "$work/raw" "$work/shim" "$work/home"
 work=$(cd "$work" && pwd)
 "$bin" --version >"$work/version.txt" 2>&1 || true
+printf '%s\n' "${COMPAT_INIT_FLAGS:-}" >"$work/init_flags.txt"
+mode=no-terminal
+case ${COMPAT_TTY_YES:-} in 1) mode=tty-yes ;; esac
+printf '%s\n' "$mode" >"$work/mode.txt"
 
 # Real locations of toolchain state, kept when HOME is swapped out.
 real_home=$HOME
@@ -51,6 +69,15 @@ for t in node npm npx pnpm yarn corepack cargo rustc rustup; do
 	p=$(command -v "$t" 2>/dev/null || true)
 	[ -n "$p" ] && ln -sf "$p" "$work/shim/$t"
 done
+# A person who says yes to rust-analyzer gets it from rustup, behind the
+# proxy rustup keeps beside cargo; with that proxy off PATH the yes could
+# never take effect. Terminal mode only: the default run measures a checkout
+# with no indexer, and a link left by an earlier terminal run is removed.
+if [ "$mode" = tty-yes ] && [ -x "$CARGO_HOME/bin/rust-analyzer" ]; then
+	ln -sf "$CARGO_HOME/bin/rust-analyzer" "$work/shim/rust-analyzer"
+else
+	rm -f "$work/shim/rust-analyzer"
+fi
 gobin=$(dirname "$(command -v go)")
 export PATH="$work/shim:$gobin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export HOME="$work/home"
@@ -80,18 +107,25 @@ while IFS='	' read -r id stack url pin why; do
 
 	start=$(date +%s)
 	set +e
-	(cd "$repo" && nice -n 19 /usr/bin/time -l "$bin" init --index --indexers </dev/null >"$raw/init.out" 2>"$raw/init.err")
-	echo $? >"$raw/exit_code.txt"
+	if [ "$mode" = tty-yes ]; then
+		# tty_yes.py writes init.out, init.err, answers.txt and time.txt.
+		(cd "$repo" && nice -n 19 python3 -I "$here/tty_yes.py" "$raw" -- "$bin" init --index --indexers ${COMPAT_INIT_FLAGS:-})
+		echo $? >"$raw/exit_code.txt"
+	else
+		(cd "$repo" && nice -n 19 /usr/bin/time -l "$bin" init --index --indexers ${COMPAT_INIT_FLAGS:-} </dev/null >"$raw/init.out" 2>"$raw/init.err")
+		echo $? >"$raw/exit_code.txt"
+		# /usr/bin/time -l writes to the same stderr stream; keep its lines apart.
+		grep -E 'maximum resident set size|real' "$raw/init.err" >"$raw/time.txt" || true
+	fi
 	set -e
+	echo "$mode" >"$raw/mode.txt"
 	echo $(($(date +%s) - start)) >"$raw/wall_seconds.txt"
-	# /usr/bin/time -l writes to the same stderr stream; keep its lines apart.
-	grep -E 'maximum resident set size|real' "$raw/init.err" >"$raw/time.txt" || true
 
 	(cd "$repo" && "$bin" status >"$raw/status.txt" 2>&1 || true)
 	(cd "$repo" && "$bin" status --json >"$raw/status.json" 2>/dev/null || true)
 	(cd "$repo" && "$bin" indexers list >"$raw/indexers_list.txt" 2>&1 || true)
 
-	echo "   exit $(cat "$raw/exit_code.txt"), $(cat "$raw/wall_seconds.txt")s"
+	echo "   exit $(cat "$raw/exit_code.txt"), $(cat "$raw/wall_seconds.txt")s, $mode"
 	if [ -z "${COMPAT_KEEP:-}" ]; then
 		rm -rf "$repo/.graphlume" "$repo"
 	else

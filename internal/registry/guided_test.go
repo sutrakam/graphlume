@@ -42,19 +42,20 @@ func TestInFilesReturnsOnlyTheDefinitionsInThoseFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got["IDisposable"]) != 2 || got["IDisposable"][0].FileID != 3 || got["IDisposable"][1].FileID != 25 {
-		t.Fatalf("IDisposable in files 3, 25, 31 = %+v, want the definitions in files 3 and 25 in id order", got["IDisposable"])
+	// Candidate order, by path: pkg25/ sorts before pkg3/.
+	if len(got["IDisposable"]) != 2 || got["IDisposable"][0].FileID != 25 || got["IDisposable"][1].FileID != 3 {
+		t.Fatalf("IDisposable in files 3, 25, 31 = %+v, want the definitions in files 25 and 3, in path order", got["IDisposable"])
 	}
 	if _, ok := got["Absent"]; ok {
 		t.Errorf("a name with no definition appeared: %+v", got["Absent"])
 	}
-	if e := got["IDisposable"][1]; e.FilePath != "pkg25/types.ts" || e.Kind != "interface" || !e.Exported || e.Language != "typescript" {
+	if e := got["IDisposable"][0]; e.FilePath != "pkg25/types.ts" || e.Line != 25 || e.Kind != "interface" || !e.Exported || e.Language != "typescript" {
 		t.Errorf("the row is incomplete: %+v", e)
 	}
 
 	files, err := c.Files(ctx)
-	if err != nil || len(files) != 31 || files[0].Path != "pkg1/types.ts" {
-		t.Errorf("Files = %d rows (err %v), want 31 in id order", len(files), err)
+	if err != nil || len(files) != 31 || files[0].Path != "other.ts" || files[1].Path != "pkg1/types.ts" || files[2].Path != "pkg10/types.ts" {
+		t.Errorf("Files = %d rows (err %v), want 31 in path order", len(files), err)
 	}
 	if c.PerNameLimit() != 10 {
 		t.Errorf("PerNameLimit = %d, want 10", c.PerNameLimit())
@@ -84,5 +85,30 @@ func TestInFilesUsesTheFileNameIndex(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(plan, "\n"), "idx_symbols_file_name") {
 		t.Errorf("plan does not use idx_symbols_file_name:\n%s", strings.Join(plan, "\n"))
+	}
+}
+
+// TestGuidedCandidatesReadTheGenericColumn: both guided lookups return rows of
+// the same shape as fetch, including whether the definition is generic.
+func TestGuidedCandidatesReadTheGenericColumn(t *testing.T) {
+	ctx := context.Background()
+	r, run := seedDefinitions(t, "Box", 2)
+	if _, err := r.db.ExecContext(ctx, `UPDATE symbols SET signature = 'class Box<T>' WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	c := NewCandidateCache(r, run, 0, 10)
+	inFiles, err := c.InFiles(ctx, []string{"Box"}, []int64{1, 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	under, err := c.InPathPrefix(ctx, []string{"Box"}, "pkg1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := inFiles["Box"]; len(got) != 2 || !got[0].Generic || got[1].Generic {
+		t.Errorf("InFiles = %+v, want the first generic and the second not", got)
+	}
+	if got := under["Box"]; len(got) != 1 || !got[0].Generic {
+		t.Errorf("InPathPrefix(pkg1) = %+v, want the one generic definition", got)
 	}
 }

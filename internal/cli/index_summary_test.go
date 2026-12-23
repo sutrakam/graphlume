@@ -21,6 +21,7 @@ import (
 // nothing out of is recorded as a partial parse, which the stored run counts
 // as a parse failure and the summary did not count at all.
 func TestIndexSummaryMatchesTheStoredRunAndStatus(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	for rel, body := range map[string]string{
 		"svc/ok.go":    "package svc\n\nfunc Ok() int { return 1 }\n\nfunc Also() int { return 2 }\n",

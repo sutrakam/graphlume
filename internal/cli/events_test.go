@@ -50,6 +50,7 @@ func HandleEvents() {
 }
 
 func TestEventsCmd(t *testing.T) {
+	parallelTest(t)
 	root := eventsFixture(t)
 
 	// 1. Text output
@@ -113,6 +114,7 @@ func TestEventsCmd(t *testing.T) {
 }
 
 func TestEventsCmdNegativeEmpty(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	full := filepath.Join(root, "main.go")
 	if err := os.WriteFile(full, []byte("package main\nfunc main() {}\n"), 0o600); err != nil {

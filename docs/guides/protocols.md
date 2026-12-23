@@ -67,14 +67,60 @@ the last path segment (`/mcp/<token>`) when the client cannot set headers. The
 token comes from `GRAPHLUME_MCP_TOKEN`, or is generated for the run and written to
 `.graphlume/mcp-token`. Details: [coding agents guide](coding-agents.md#remote-mcp-over-http).
 
+### Stateless HTTP
+
+MCP 2026-07-28 removed the initialize handshake and the `Mcp-Session-Id`
+header. A client negotiates that version only with a server that keeps no
+sessions:
+
+```bash
+graphlume serve --http 127.0.0.1:7788 --stateless
+```
+
+Or set it once in the user config (`.graphlume.yml` cannot):
+
+```yaml
+serve:
+  stateless: true
+```
+
+| Server | 2026-07-28 client | 2025-11-25 client |
+|---|---|---|
+| default (stateful) | negotiates down to 2025-11-25 | 2025-11-25, with a session |
+| `--stateless` | 2026-07-28; each request stands alone | 2025-11-25, without a session |
+
+The default stays stateful in this release, so clients that rely on a session
+keep one. On 2026-07-28 every request must carry `Mcp-Method`, and `tools/call`
+must carry `Mcp-Name`, matching its body; a request whose headers are missing or
+disagree is refused with `400` and JSON-RPC error `-32020`.
+
+Without sessions, state that belongs to one conversation has nowhere to live:
+
+- Source already sent is never withheld, since there is no conversation to
+  remember it ([tools reference](../reference/mcp-tools.md#source-already-sent-in-this-session)).
+- `stats` counts per client, not per conversation: every call from one
+  client name and version, or every call sending one `X-GraphLume-Session`
+  value, and its answer says which (`scope=client`).
+- The audit log records `session: unknown` with the client beside it; see
+  [which session a call belongs to](#which-session-a-call-belongs-to).
+
 The server also sends:
 
 - **Instructions**, once per session: where to start, what the confidence tiers
   license, and that an empty result is not proof. Under 900 bytes, and they name
   only tools the active profile exposes.
-- **Three prompts** a user can start by name: `plan_refactor`, `changes`
-  and `get_oriented`. Each is the sequence of tool calls an experienced user
-  would ask for.
+- **Five prompts** a user can start by name: `plan_refactor`,
+  `review_change`, `review_brief`, `get_oriented` and `partition_work`. Each is the sequence of
+  tool calls an experienced user would ask for; `review_brief` also lists the
+  range's changed symbols ordered by proven callers, churn, untested and
+  policy violations, each shown raw, with no weighted score; `partition_work` splits
+  a task's symbols into groups for sub-agents with `graphlume partition`, and keeps a
+  group marked `independence_unproven` with the work its reason names.
+- **Two resources**, `graphlume://deny-list` (the files GraphLume never
+  offers, and the files not to read in full) and `graphlume://policy` (the
+  active `policy:` rules). `overview` carries the same two documents for
+  clients without resource support
+  ([tools reference](../reference/mcp-tools.md#resources)).
 
 ## REST
 
@@ -88,6 +134,7 @@ The same listener serves the tools as plain HTTP at `/api/v1`.
 | `POST /api/v1/tools/{name}` | Calls it. The body is the JSON arguments object |
 | `GET /api/v1/openapi.json` | The same surface as an OpenAPI 3.1 document |
 | `GET /healthz` | `{"status":"ok"}`. No token needed; reveals nothing else |
+| `GET /metrics` | Prometheus text: calls, errors and latency per repo, tool and token name, and watcher updates and lag. Needs a token; with a tokens file, an `admin` token with no `repos` or `paths` |
 
 Call a tool:
 
@@ -205,10 +252,10 @@ on this build:
 
 | Profile | Tools | Schema per request |
 |---|---|---|
-| `compact` | 1 (`graphlume`, a front door to all the others) | about 720 tokens |
-| `minimal` (default for `serve`) | 8 | about 2,420 tokens |
-| `standard` | 19 | about 6,120 tokens |
-| `full` | 42 | about 12,770 tokens |
+| `compact` | 1 (`graphlume`, a front door to all the others) | about 1,410 tokens |
+| `minimal` (default for `serve`) | 8 | about 3,180 tokens |
+| `standard` | 21 | about 9,140 tokens |
+| `full` | 55 (56 over stdio or with an estate) | about 18,540 tokens |
 
 Tokens are estimated as bytes divided by four. Set the profile in `.graphlume.yml`:
 
@@ -220,7 +267,7 @@ The REST endpoint follows the same profile, because an OpenAPI document handed
 to a model is a list of functions with the same cost.
 
 A client that also forwards each tool's output schema to its model pays a
-little more: about 15,000 tokens on `full`. Every tool advertises one compact
+little more: about 17,000 tokens on `full`. Every tool advertises one compact
 output schema rather than a full copy per tool.
 `graphlume tool list --json` reports both as `schema_bytes` and `wire_bytes`.
 
@@ -233,25 +280,99 @@ graphlume serve --audit-log .graphlume/audit.jsonl
 export GRAPHLUME_AUDIT_LOG=~/.graphlume-audit.jsonl    # or for every invocation
 ```
 
+The log is written `0600`: it maps what every session is working on. No tool
+serves a file under `.graphlume/` or `.git/`, so `outline` and `skeleton`
+cannot hand it back to a caller. A log kept anywhere else in the checkout has
+no such guard; keep it under `.graphlume/` or outside the repository.
+
 ```json
-{"time":"2026-11-12T09:15:20Z","transport":"cli","tool":"callers","arguments":{"name":"openReadOnly"},"duration_ms":182,"outcome":"ok","result_bytes":1824,"structured_bytes":2490,"cited_files":9,"cited_file_bytes":154677}
+{"time":"2026-11-12T09:15:20Z","transport":"cli","tool":"callers","arg_shape":[{"name":"name","type":"string","bytes":14}],"arg_bytes":23,"duration_ms":182,"outcome":"ok","result_bytes":1824,"structured_bytes":2490,"cited_files":9,"cited_file_bytes":154677,"arg_hash":"3f9a0c1e"}
 ```
 
 | Field | Meaning |
 |---|---|
 | `transport` | `mcp`, `rest` or `cli` |
+| `session` | Which conversation the call belongs to; see [sessions](#which-session-a-call-belongs-to) below. Absent for `rest` and `cli` |
+| `client` | On stateless HTTP only: the client's `name@version`, which calls without a session are grouped by. Absent when the client did not say |
+| `trace` | The trace id of the call's W3C `traceparent`, when it sent one. It correlates this one call with the client's traces and is never used as the session |
 | `token_name` | The name of the token that made the call, on a server started with `--tokens-file`. Never the token or its hash. Absent otherwise |
 | `tool` | The tool that was called |
-| `arguments` | As sent, cut at 2 KB and marked `arguments_truncated` |
+| `arg_shape`, `arg_bytes` | The call's arguments without their values: each top-level name, its JSON type and its size, and the total size. A name that is not an identifier is recorded as `(invalid)` |
+| `arg_hash` | 8 hex digits of a salted SHA-256 of the tool and its arguments (keys sorted), so a repeated call can be spotted without recording what was asked. The salt is yours: `audit.salt`, mode 0600, beside your user configuration (`GRAPHLUME_CONFIG_HOME` when set), never in the repository |
 | `outcome` | `ok`, `tool_error` or `protocol_error`. A call to a tool outside the token's scope is recorded as `protocol_error`, like a call to a tool that does not exist |
 | `result_bytes` | The size of the answer's text |
 | `structured_bytes` | The size of the structured copy of the same answer |
 | `cited_files`, `cited_file_bytes` | How many indexed files this answer named that no earlier answer in the same session had, and their total size when indexed. Left out when zero |
 
-The log records the call and never the answer. The answer is repository content,
-and copying it into a second file would double the places private source can
-leak from. The sizes are numbers only: the paths of the cited files are part of
+The log records the call and never the answer, and never the arguments' values.
+The answer is repository content, and copying it into a second file would double
+the places private source can leak from; the arguments say what someone was
+working on, and a pasted task can carry a credential. The sizes are numbers only: the paths of the cited files are part of
 the answer and are not written. The file is created readable only by you.
+
+A relative `--audit-log` path is the project's: it is resolved against the
+project root, whatever directory the agent starts the server in, which is how
+the `.mcp.json` that `init` writes names it.
+
+### Which session a call belongs to
+
+`session` is taken from the first of these that exists. None is invented.
+
+| Transport | `session` | Meaning |
+|---|---|---|
+| stdio | `stdio-<pid>-<start-unix>` | One server process is one agent session |
+| HTTP with an `X-GraphLume-Session` header | `hdr-` and 16 hex digits of a salted hash of its value | A grouping the client asserts, for CI and multi-agent runners. It groups calls and proves nothing. The value itself is never written |
+| Stateful HTTP | The `Mcp-Session-Id` the server issued | As before |
+| Stateless HTTP without the header | `unknown`, with `client` set | No session exists. `graphlume stats` groups these calls by client, says how many of its sessions are such groups, and counts their loops and streaks per client, not per conversation |
+
+A `traceparent` is not a session, because many clients start a trace per
+request, and neither is a hash of client, host and time, which merges two
+instances of one client and splits one session at every time boundary.
+
+### Rotating it
+
+Every agent runs its own server, so one log usually has several writers. None
+keeps the file open. Each line is written under an exclusive lock on a file
+beside the log (`audit.lock` for `audit.jsonl`; `flock` on Unix, `LockFileEx`
+on Windows): open, check the size, rotate if this line would pass the limit,
+write, close. Every writer sees a rotation at once, and no line is split or
+written to a file another writer has just rotated away.
+
+A line waits at most 500 ms for the lock. One that cannot get it is dropped,
+not allowed to hold up the tool call it records; the server counts the drops
+and logs a warning with the count when it exits.
+
+The limits are in the user config (`config.yml` in `GRAPHLUME_CONFIG_HOME`
+when set), never in `.graphlume.yml`, which refuses an `audit:` block: a
+repository has no say in how much of the record of what was read from it is
+kept.
+
+```yaml
+audit:
+  max_mb: 100          # rotate before a line would take the log past this; default 100
+  max_backups: 8       # rotated files kept, oldest removed first; default 0 keeps all
+  retention_days: 90   # remove rotated files older than this; default 0 keeps all
+```
+
+A rotated file is named for when it was rotated, `audit-20261127T091520.000000000Z.jsonl`
+beside `audit.jsonl`, so the names sort oldest first. Only files with that
+pattern are ever removed. By default nothing is: removing audit records is a
+choice you make by setting `max_backups` or `retention_days`.
+
+The system's tool still works alongside it. Both `copytruncate` and the default
+rename are safe, because the next line opens the path anew (created `0600`).
+
+```text
+/path/to/project/.graphlume/audit.jsonl {
+    weekly
+    rotate 8
+    compress
+    missingok
+}
+```
+
+`graphlume stats` reads one file. To summarise the rotated files too, join them:
+`cat .graphlume/audit-*.jsonl .graphlume/audit.jsonl | graphlume stats -`.
 
 ### Reading it back
 
@@ -262,6 +383,15 @@ never the arguments.
 ```bash
 graphlume stats .graphlume/audit.jsonl
 graphlume stats --since 2026-11-01 --json
+```
+
+Logs written before 1.0.1 kept each call's arguments as sent, cut at 2 KB.
+`graphlume stats` says when a log holds such events, and `--purge-args`
+rewrites the file without them, keeping every other field. Stop any server
+writing to the log first: the file is replaced.
+
+```bash
+graphlume stats --purge-args .graphlume/audit.jsonl
 ```
 
 An agent can ask for the same accounting of its own session with the
@@ -290,13 +420,13 @@ graphlume serve create-token --name dev-bot  --profile full --role editor --toke
 
 # 2. Serve the index with that file.
 graphlume serve --http 127.0.0.1:7788 --tokens-file team-tokens.jsonl \
-      --allowed-host code-index.example.internal --audit-log audit.jsonl
+      --allowed-host code-index.example.internal --audit-log .graphlume/audit.jsonl
 ```
 
 ```console
 MCP over HTTP: http://127.0.0.1:7788/mcp
 REST API:      http://127.0.0.1:7788/api/v1  (OpenAPI: http://127.0.0.1:7788/api/v1/openapi.json)
-Tokens: 4 named token(s) from team-tokens.jsonl, read once at start; restart to apply a change to the file
+Tokens: 4 named token(s) from team-tokens.jsonl, read at start and again on 'graphlume reload' or when the file changes
   ci: role viewer, profile minimal, no expiry
   reviewer: role viewer, profile standard, expires 2027-02-01T00:00:00Z
   docs-bot: role viewer, profile standard, only definition, search, no expiry
@@ -324,7 +454,10 @@ One JSON object per line. Blank lines and lines starting with `#` are skipped.
 | `tools` | no | Narrows the profile to these tools. Each must be a tool on that profile; the list can remove tools and never add one |
 | `role` | no | `viewer` (the default), `editor` or `admin`. A viewer's editing tools only preview, even on a server started with `--allow-edits`. An editor's write when the server allows edits. An admin is an editor whose `projects` action lists every project registered on the server's machine. A role never grants what the server withholds |
 | `expires` | no | A date (`2027-01-31`: the token works through that day, UTC) or an RFC 3339 time. Without it the token does not expire |
+| `rate` | no | The token's sustained request rate: `10/s`, `600/m` or `36000/h`. Each token has its own bucket, so one looping caller cannot use up another's. Over the limit the server answers 429 with `Retry-After`. Without it the token is not limited |
+| `burst` | no | How many requests may arrive at once (the bucket size). Needs `rate`; defaults to four seconds of it, at least 1 |
 
+- **Requests with no valid token** are limited per client address (10 a second, bursts of 40), so guessing a token cannot run at wire speed. The address is the connection's peer, never a forwarded-for header.
 - **The file holds hashes, not tokens.** A token is 256 random bits, shown once
   by `create-token` and stored nowhere. A copy of the file lets nobody in. Lose
   a token and you make another; it cannot be recovered. The hash is unsalted,

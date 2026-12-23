@@ -51,6 +51,7 @@ func coverageServer(t *testing.T, withProfile, changeAfter bool) fullServer {
 }
 
 func TestImpactAndTestsUseStoredCoverage(t *testing.T) {
+	parallelTest(t)
 	fs := coverageServer(t, true, false)
 
 	text, _ := answer(t, fs.sess, "impact", map[string]any{"symbol": "serve"})
@@ -81,6 +82,7 @@ func TestImpactAndTestsUseStoredCoverage(t *testing.T) {
 }
 
 func TestCoverageNotesAreSilentWithoutAProfile(t *testing.T) {
+	parallelTest(t)
 	fs := coverageServer(t, false, false)
 	for tool, sym := range map[string]string{"impact": "serve", "tests": "start"} {
 		text, _ := answer(t, fs.sess, tool, map[string]any{"symbol": sym})
@@ -91,6 +93,7 @@ func TestCoverageNotesAreSilentWithoutAProfile(t *testing.T) {
 }
 
 func TestCoverageOfAChangedFileIsStaleAndNotCounted(t *testing.T) {
+	parallelTest(t)
 	fs := coverageServer(t, true, true)
 	text, _ := answer(t, fs.sess, "impact", map[string]any{"symbol": "serve"})
 	flat := strings.Join(strings.Fields(text), " ")

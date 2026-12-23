@@ -49,3 +49,5 @@ esm.js	27	class	Vault
 esm.js	28	field	#secret
 esm.js	30	method	#check
 esm.js	31	method	read
+generators.js	1	function	ids
+generators.js	5	function	pages

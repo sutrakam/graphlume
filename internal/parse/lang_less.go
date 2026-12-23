@@ -10,7 +10,9 @@ package parse
 //     captured;
 //   - @keyframes names, and a top-level rule set whose whole selector is one
 //     bare .class or #id (which includes a namespace), are a class. Descendant,
-//     compound, listed and nested selectors are uses.
+//     compound, listed and nested selectors are uses, and so is an
+//     interpolated one (.@{name}-wide), which gotreesitter v0.59 reads as one
+//     class name.
 //
 // A plain .class { } rule that is called as a mixin looks the same as a rule
 // set, so it is a class here, not a function.
@@ -35,7 +37,8 @@ const lessDefinitions = `
 
 (stylesheet
   (rule_set
-    (selectors . (class_selector . (class_name) @name .) .)) @definition.class)
+    (selectors . (class_selector . (class_name) @name .) .)) @definition.class
+  (#not-match? @name "@[{]"))
 
 (stylesheet
   (rule_set
@@ -43,7 +46,8 @@ const lessDefinitions = `
 
 (ERROR
   (rule_set
-    (selectors . (class_selector . (class_name) @name .) .)) @definition.class)
+    (selectors . (class_selector . (class_name) @name .) .)) @definition.class
+  (#not-match? @name "@[{]"))
 
 (ERROR
   (rule_set

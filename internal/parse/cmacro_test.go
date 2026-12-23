@@ -120,7 +120,7 @@ func TestMaskKeepsEveryOffset(t *testing.T) {
 
 func cppParser(t *testing.T, language string) *genericParser {
 	t.Helper()
-	p, ok := NewRegistry().ForLanguage(language).(*genericParser)
+	p, ok := NewRegistry().(*registry).plainFor(language).(*genericParser)
 	if !ok || p == nil {
 		t.Fatalf("no generic parser for %s", language)
 	}
@@ -165,6 +165,10 @@ func TestGuardAcceptsAMaskThatHelps(t *testing.T) {
 	for _, src := range []string{
 		"class LEVELDB_EXPORT Comparator {\n public:\n  virtual int Compare(int a, int b) const = 0;\n};\n",
 		"struct API_EXPORT Foo : Bar {\n  int a;\n};\n",
+		// gotreesitter v0.58.0 (ccore) leaves an ERROR around the unknown
+		// leading token, as C does; the mask removes it and finds the same
+		// definition, so keeping it is right.
+		"EXPORT_TYPE Wrapper Make(int a) { Wrapper w; return w; }\n",
 		"void Foo::Compact() LOCKS_EXCLUDED(mu_) {\n}\nint Foo::Other() { return 1; }\n",
 		"static REDIS_NO_SANITIZE(\"bounds\") int f(int a) { return a; }\n",
 	} {
@@ -180,7 +184,6 @@ func TestGuardAcceptsAMaskThatHelps(t *testing.T) {
 func TestGuardRefusesAMaskThatDoesNotHelp(t *testing.T) {
 	for _, src := range []string{
 		"BOOL WINAPI Foo(void) { return 1; }\n",
-		"EXPORT_TYPE Wrapper Make(int a) { Wrapper w; return w; }\n",
 		"BOOL WINAPI Foo(void) { return 1; }\nint x = ;\n",
 	} {
 		better, had := verdict(t, "cpp", src)
@@ -207,8 +210,14 @@ func TestParseKeepsThePlainResultWhenTheMaskCannotHelp(t *testing.T) {
 		}
 		for _, s := range res.Symbols {
 			switch s.Name {
-			case "FILE", "BOOL", "WINAPI", "DO_THING", "RED_VAL":
+			case "FILE", "BOOL", "WINAPI", "DO_THING":
 				t.Errorf("%s: unexpected symbol %s", name, s.Name)
+			case "RED_VAL":
+				// An enumerator is a constant; read as anything else, a mask
+				// took it for a macro.
+				if s.Kind != model.KindConstant {
+					t.Errorf("%s: RED_VAL is a %s, want the enumerator (constant)", name, s.Kind)
+				}
 			}
 		}
 	}
@@ -358,6 +367,8 @@ char* name(int a) { return 0; }
 		"Make":  {model.KindMethod, ":Table.Make"},
 		"Close": {model.KindMethod, ":Table.Close"},
 		"name":  {model.KindFunction, ""},
+		// The namespace is a definition itself.
+		"ns": {model.KindPackage, ""},
 	}
 	for _, s := range res.Symbols {
 		w, ok := want[s.Name]
@@ -407,5 +418,89 @@ class Real { };
 	}
 	if _, ok := cn["Bar"]; !ok {
 		t.Error("C: struct Bar is missing")
+	}
+}
+
+// The masked parse is held to the same depth bound as the plain one: a masked
+// tree nested past maxQueryDepth is not queried, and the retry is dropped.
+func TestMaskedParsePastTheDepthBoundIsDropped(t *testing.T) {
+	src := []byte("class LEVELDB_EXPORT Comparator {\n public:\n  virtual ~Comparator();\n};\n")
+	p := cppParser(t, "cpp")
+	tree, stop, err := p.parseOnce(context.Background(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tags, _, _ := p.tagTree(tree, src)
+	if mp := p.retryMasked(context.Background(), tree, stop, src, tags); mp == nil {
+		t.Fatal("expected the masked retry to be kept at the default depth bound")
+	}
+	old := maxQueryDepth
+	maxQueryDepth = 2
+	t.Cleanup(func() { maxQueryDepth = old })
+	if mp := p.retryMasked(context.Background(), tree, stop, src, tags); mp != nil {
+		t.Fatal("a masked tree deeper than maxQueryDepth was queried and kept")
+	}
+}
+
+// A byte order mark does not hide a directive on the first line, and a line
+// comment ended by a backslash before CRLF continues onto the next line.
+func TestCTokensBOMAndCRLFContinuation(t *testing.T) {
+	toks := scanCTokens([]byte("\xEF\xBB\xBF#define X 1\nint a;\n"))
+	if len(toks) == 0 || toks[0].kind != ctDir {
+		t.Errorf("after a byte order mark the first token is %+v, want the directive", toks)
+	}
+	src := []byte("// note \\\r\nint hidden;\nint b;\n")
+	for _, tk := range scanCTokens(src) {
+		if tk.text(src) == "hidden" {
+			t.Errorf("the continued comment's second line was read as code: %+v", tk)
+		}
+	}
+}
+
+// A macro alone on its line that opens a namespace (`LIB_NAMESPACE_BEGIN`,
+// defined elsewhere as `namespace lib {`) can be read, with no error on the
+// macro itself, as the return type of a function whose name is the next
+// declaration's first word; the error is in the declaration after it. That
+// is trouble at the macro too, so the masked parse is tried, and kept: it
+// finds the namespace, the class and the constructor the plain parse lost.
+func TestParseReadsThroughANamespaceOpeningMacro(t *testing.T) {
+	for name, c := range map[string]struct {
+		src  string
+		want []string
+	}{
+		"namespace": {"#include <atomic>\n\nLIB_NAMESPACE_BEGIN\nnamespace details {\nstruct null_mutex {\n    void lock() const {}\n};\n}\nLIB_NAMESPACE_END\n",
+			[]string{"details", "null_mutex", "lock"}},
+		"class": {"LIB_NAMESPACE_BEGIN\nclass stopwatch {\n    using clock = std::chrono::steady_clock;\npublic:\n    stopwatch()\n        : start_tp_{clock::now()} {}\n    void reset() { start_tp_ = clock::now(); }\n};\nLIB_NAMESPACE_END\n",
+			[]string{"stopwatch", "clock", "reset"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res, err := cppParser(t, "cpp").Parse(context.Background(), "include/x.h", []byte(c.src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.MacrosMasked == 0 {
+				t.Errorf("no macro masked: %v", res.Err)
+			}
+			names := kindsByName(res)
+			for _, want := range c.want {
+				if _, ok := names[want]; !ok {
+					t.Errorf("missing %s; got %v", want, names)
+				}
+			}
+			if name == "class" {
+				class := false
+				for _, s := range res.Symbols {
+					class = class || s.Name == "stopwatch" && s.Kind == "class"
+				}
+				if !class {
+					t.Errorf("stopwatch is not a class: %v", res.Symbols)
+				}
+			}
+			for _, bad := range []string{"LIB_NAMESPACE_BEGIN", "LIB_NAMESPACE_END"} {
+				if _, ok := names[bad]; ok {
+					t.Errorf("%s is a symbol", bad)
+				}
+			}
+		})
 	}
 }

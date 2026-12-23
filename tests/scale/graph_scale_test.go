@@ -391,16 +391,32 @@ func TestEveryToolAnswerStaysBoundedAtScale(t *testing.T) {
 		"outline":         {"path": "pkg0/file0.go"},
 		"patch":           {"patch": "diff --git a/pkg0/file0.go b/pkg0/file0.go\n--- a/pkg0/file0.go\n+++ b/pkg0/file0.go\n@@ -1 +1 @@\n-old\n+new\n"},
 		"diff":            {"diff": "diff --git a/x.go b/x.go\n--- a/x.go\n+++ b/x.go\n@@ -1 +1 @@\n-old\n+new\n"},
+		"compress_diff":   {"diff": "diff --git a/x.go b/x.go\n--- a/x.go\n+++ b/x.go\n@@ -1 +1 @@\n-old\n+new\n"},
+		"preview_edit":    {"path": "pkg0/file0.go", "content": "package pkg0\n\nfunc F() {}\n"},
 		"blindspots":      {},
 		"deadcode":        {"include_exported": true},
 		"hotspots":        {"include_tests": true},
+		"deprecated":      {"min_confidence": "low"},
 		// The widest call it accepts: every confidence counted, so every
 		// edge in the fixture becomes part of a link.
 		"communities": {"min_confidence": "low"},
 		"graph":       {"query": "SELECT count(*) FROM symbols"},
 		"stats":       {},
 		"explore":     {"name": ordinary},
-		"structure":   {},
+		"scope":       {"task": "change how " + hub + " validates its input"},
+		"prompt":      {"task": "change how " + hub + " validates its input"},
+		"handoff":     {},
+		"skeleton":    {"path": "pkg0/file0.go"},
+		"precheck":    {"file_path": "pkg0/file0.go", "proposed_content": "package pkg0\n\nfunc F() {}\n"},
+		"taint":       {},
+		"dependency":  {"package": "example.com/nonexistent/pkg"},
+		// A goroutine dump of 2,000 frames, half in an indexed file and half
+		// in files the index does not hold: every frame is listed in the
+		// structured result, and the text must still fit.
+		"stacktrace": {"trace": goroutineDump(2_000)},
+		// The widest grouping: every folder level, counted with its
+		// subfolders, and who changed it.
+		"structure": {"depth": 3},
 	}
 
 	tools, err := inv.Tools(ctx)
@@ -525,4 +541,19 @@ func firstLines(s string, n int) string {
 		lines = lines[:n]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// goroutineDump is a Go goroutine dump of n frames, alternating between the
+// fixture's pkg0/file0.go and a file no index holds, under a container prefix.
+func goroutineDump(n int) string {
+	var b strings.Builder
+	b.WriteString("goroutine 1 [running]:\n")
+	for i := 0; i < n; i++ {
+		file := "pkg0/file0.go"
+		if i%2 == 1 {
+			file = "vendor/lib/lib.go"
+		}
+		fmt.Fprintf(&b, "example.com/scale/pkg0.F%d()\n\t/app/%s:%d +0x1\n", i, file, i+1)
+	}
+	return b.String()
 }

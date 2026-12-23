@@ -1,8 +1,8 @@
 package parse
 
 import (
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"path"
-	"regexp"
 	"strings"
 )
 
@@ -49,6 +49,7 @@ func init() {
 }
 
 const crystalDefinitions = `
+(annotation_def "annotation" . (constant) @name) @definition.interface
 (class_def "class" . (constant) @name) @definition.class
 (struct_def "struct" . (constant) @name) @definition.class
 (enum_def "enum" . (constant) @name) @definition.class
@@ -106,4 +107,4 @@ func crystalImport(filePath string, imp Import) []Import {
 	return []Import{imp}
 }
 
-var crystalRequire = regexp.MustCompile(`^require\s+"([^"]+)"`)
+var crystalRequire = relazy.New(`^require\s+"([^"]+)"`)

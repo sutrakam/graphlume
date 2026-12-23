@@ -89,6 +89,12 @@ const memberAliasPrefix = "."
 // marked reference is still a call wherever calls are counted.
 const IndirectCallSuffix = ".indirect"
 
+// DestructuredCallSuffix comes before IndirectCallSuffix on the kind of an
+// indirect call of a name destructured from a call's result (`const { save }
+// = useStore(); save()`): the reference's Value is that call, and the callee
+// is the member of its result named like the local.
+const DestructuredCallSuffix = ".destructured"
+
 // pySuper is the receiver recorded for `super().method()`.
 //
 // The receiver query captures only an identifier receiver and `super()` is a
@@ -178,6 +184,13 @@ type pyFacts struct {
 	// `json.dumps()` were itself a call.
 	notCalls map[pySite]bool
 
+	// headers holds the calls written in a definition's header: in a
+	// decorator, or in a function's parameters or return annotation. Python
+	// runs those where the `def` or `class` statement is, not in what it
+	// defines, so the caller is the scope around the definition. A call absent
+	// from the map is in a body, a class's base list or the module.
+	headers map[pySite]model.HeaderPart
+
 	// members are the names imported from a module by `from M import N`.
 	members []Import
 }
@@ -228,6 +241,14 @@ type pyWalker struct {
 	lang  *ts.Language
 	src   []byte
 	facts *pyFacts
+	// moduleReturns is what each module-level function declares it returns,
+	// and classAttrsOf the attributes of each class of the file, by name, for
+	// a subclass of it (pyscope_attrs.go).
+	moduleReturns map[string]string
+	classAttrsOf  map[string]map[string]string
+	// header is the part of a definition's header the walk is inside, or
+	// HeaderNone (pyFacts.headers).
+	header model.HeaderPart
 }
 
 // scopeAnalysis walks one language's syntax tree for its scope-dependent facts.
@@ -283,9 +304,11 @@ func analyzePython(lang *ts.Language, tree *ts.Tree, src []byte) (facts *pyFacts
 			producers: make(map[pySite]pySite, 16),
 			indirect:  make(map[pySite]bool, 8),
 			notCalls:  make(map[pySite]bool, 32),
+			headers:   make(map[pySite]model.HeaderPart, 8),
 			kinds:     make(map[pySite]string, 64),
 		},
 	}
+	w.collectModuleReturns(root)
 	w.visit(root, &pyScope{kind: pyModule}, 0)
 	sort.SliceStable(w.facts.members, func(i, j int) bool {
 		a, b := w.facts.members[i], w.facts.members[j]
@@ -333,13 +356,29 @@ func (w *pyWalker) visit(n *ts.Node, scope *pyScope, depth int) {
 		w.bindParameters(w.field(n, "parameters"), inner)
 		w.visit(w.field(n, "body"), inner, depth+1)
 		return
+	case "list_comprehension", "set_comprehension", "dictionary_comprehension", "generator_expression":
+		inner := &pyScope{kind: pyFunction, parent: scope, prefix: scope.prefix,
+			bindings: map[string]*pyBinding{}}
+		for _, kid := range n.Children() {
+			w.visit(kid, inner, depth+1)
+		}
+		return
+	case "decorator":
+		// `@app.get("/items")` runs when the definition below it is made, in
+		// this scope. A lambda among its arguments is still written here.
+		// A decorator written without parentheses (`@log`) is a call of its
+		// function too, and part of the header like any call in it.
+		defer w.inHeader(model.HeaderDecorator)()
+		if expr := n.NamedChild(0); expr != nil && w.typeOf(expr) != "call" {
+			w.recordCallOf(expr, expr, scope)
+		}
 	case "call":
 		w.recordCall(n, scope)
 	case "import_from_statement":
 		w.recordMembers(n)
 	}
-	for i := 0; i < n.ChildCount(); i++ {
-		w.visit(n.Child(i), scope, depth+1)
+	for _, kid := range n.Children() {
+		w.visit(kid, scope, depth+1)
 	}
 }
 
@@ -362,6 +401,7 @@ func (w *pyWalker) visitDefinition(n *ts.Node, scope *pyScope, depth int, kind p
 		inner.prefix = qual + "."
 		inner.classAttrs = make(map[string]string)
 		w.collectClassAttributes(body, inner)
+		w.classSelfAttributes(n, body, inner)
 	} else {
 		inner.prefix = qual + "." + pyLocals + "."
 		inner.bindings = map[string]*pyBinding{}
@@ -370,15 +410,33 @@ func (w *pyWalker) visitDefinition(n *ts.Node, scope *pyScope, depth int, kind p
 	}
 
 	// Everything that is not the body — base classes, decorators' arguments,
-	// default values, annotations — is evaluated in the ENCLOSING scope.
-	for i := 0; i < n.ChildCount(); i++ {
-		c := n.Child(i)
+	// default values, annotations — is evaluated in the ENCLOSING scope. A
+	// function's own are inside its span, so each call among them is marked;
+	// a class's base list is left with the class, as its body is.
+	leave := func() {}
+	if kind == pyFunction {
+		leave = w.inHeader(model.HeaderSignature)
+	}
+	for _, c := range n.Children() {
 		if c == nil || c == body {
 			continue
 		}
 		w.visit(c, scope, depth+1)
 	}
+	leave()
+	// The body is not a header, whatever the definition is written in (a
+	// lambda in a decorator's arguments cannot hold a `def`, but nothing
+	// here depends on that).
+	defer w.inHeader(model.HeaderNone)()
 	w.visit(body, inner, depth+1)
+}
+
+// inHeader marks the walk as inside part of a definition's header and
+// returns what restores the mark it replaced.
+func (w *pyWalker) inHeader(part model.HeaderPart) func() {
+	prev := w.header
+	w.header = part
+	return func() { w.header = prev }
 }
 
 // collectClassAttributes collects type-annotated or constructed attributes
@@ -387,8 +445,7 @@ func (w *pyWalker) collectClassAttributes(body *ts.Node, classScope *pyScope) {
 	if body == nil {
 		return
 	}
-	for i := 0; i < body.ChildCount(); i++ {
-		c := body.Child(i)
+	for _, c := range body.Children() {
 		if c == nil {
 			continue
 		}
@@ -417,8 +474,7 @@ func (w *pyWalker) bindParameters(params *ts.Node, scope *pyScope) {
 	if params == nil {
 		return
 	}
-	for i := 0; i < params.ChildCount(); i++ {
-		c := params.Child(i)
+	for _, c := range params.Children() {
 		if c == nil || !c.IsNamed() {
 			continue
 		}
@@ -481,24 +537,8 @@ func (w *pyWalker) collectBindings(n *ts.Node, scope *pyScope, depth int) {
 				}
 			}
 		} else if left != nil && w.typeOf(left) == "attribute" {
-			obj, attr := w.field(left, "object"), w.field(left, "attribute")
-			if obj != nil && attr != nil && w.typeOf(obj) == "identifier" && w.text(obj) == "self" {
-				class := w.annotationClass(w.field(n, "type"))
-				if class == "" && w.field(n, "type") == nil {
-					class = w.constructedClass(w.field(n, "right"))
-				}
-				if class == "" && w.field(n, "type") == nil {
-					right := w.field(n, "right")
-					if right != nil && w.typeOf(right) == "identifier" {
-						class = w.classOf(w.text(right), scope)
-					}
-				}
-				if class != "" {
-					if cs := scope.enclosingClass(); cs != nil && cs.classAttrs != nil {
-						cs.classAttrs[w.text(attr)] = class
-					}
-				}
-			}
+			// `self.x = ...` types the attribute when the class's methods
+			// agree; that was read on entering the class (pyscope_attrs.go).
 			w.bindTargets(left, scope, 0)
 		} else {
 			w.bindTargets(left, scope, 0)
@@ -510,14 +550,14 @@ func (w *pyWalker) collectBindings(n *ts.Node, scope *pyScope, depth int) {
 	case "for_statement", "for_in_clause":
 		w.bindTargets(w.field(n, "left"), scope, 0)
 	case "as_pattern_target":
-		for i := 0; i < n.ChildCount(); i++ {
-			w.bindTargets(n.Child(i), scope, 0)
+		for _, kid := range n.Children() {
+			w.bindTargets(kid, scope, 0)
 		}
 	case "global_statement", "nonlocal_statement":
 		// The name lives in another scope, where this function cannot see how
 		// often it is bound or to what.
-		for i := 0; i < n.ChildCount(); i++ {
-			if c := n.Child(i); c != nil && w.typeOf(c) == "identifier" {
+		for _, kid := range n.Children() {
+			if c := kid; c != nil && w.typeOf(c) == "identifier" {
 				w.bindValue(scope, w.text(c), "")
 				w.bindValue(scope, w.text(c), "")
 			}
@@ -529,8 +569,8 @@ func (w *pyWalker) collectBindings(n *ts.Node, scope *pyScope, depth int) {
 		// `case Point(x=0) as p` and `case p` both bind.
 		w.bindTargets(n, scope, 0)
 	}
-	for i := 0; i < n.ChildCount(); i++ {
-		w.collectBindings(n.Child(i), scope, depth+1)
+	for _, kid := range n.Children() {
+		w.collectBindings(kid, scope, depth+1)
 	}
 }
 
@@ -569,8 +609,8 @@ func (w *pyWalker) bindTargets(n *ts.Node, scope *pyScope, depth int) {
 	case "attribute", "subscript", "call":
 		return
 	default:
-		for i := 0; i < n.ChildCount(); i++ {
-			w.bindTargets(n.Child(i), scope, depth+1)
+		for _, kid := range n.Children() {
+			w.bindTargets(kid, scope, depth+1)
 		}
 	}
 }
@@ -666,7 +706,13 @@ func (w *pyWalker) isLocalValue(name string, scope *pyScope) bool {
 // recordCall notes what a call was made on, and whether it is a call through a
 // local value.
 func (w *pyWalker) recordCall(call *ts.Node, scope *pyScope) {
-	fn := w.field(call, "function")
+	w.recordCallOf(call, w.field(call, "function"), scope)
+}
+
+// recordCallOf is recordCall for a call whose site is call and whose callee
+// expression is fn. A decorator written without parentheses (`@functools.cache`)
+// is a call whose site and callee are the one expression (lang_decorator_refs.go).
+func (w *pyWalker) recordCallOf(call, fn *ts.Node, scope *pyScope) {
 	if fn == nil {
 		return
 	}
@@ -674,7 +720,11 @@ func (w *pyWalker) recordCall(call *ts.Node, scope *pyScope) {
 	case "identifier":
 		// A bare call. `callback()` where callback is a parameter names no
 		// definition; `helper()` where helper is a nested def does.
-		if name := w.text(fn); w.isLocalValue(name, scope) {
+		name := w.text(fn)
+		if w.header != model.HeaderNone {
+			w.facts.headers[siteOf(call, name)] = w.header
+		}
+		if w.isLocalValue(name, scope) {
 			w.facts.indirect[siteOf(call, name)] = true
 		}
 		return
@@ -688,6 +738,9 @@ func (w *pyWalker) recordCall(call *ts.Node, scope *pyScope) {
 		return
 	}
 	site := siteOf(call, w.text(attr))
+	if w.header != model.HeaderNone {
+		w.facts.headers[site] = w.header
+	}
 
 	recv, kind := OpaqueReceiver, model.ReceiverExpr
 	switch w.typeOf(object) {
@@ -715,6 +768,10 @@ func (w *pyWalker) recordCall(call *ts.Node, scope *pyScope) {
 		if callee := w.field(object, "function"); callee != nil &&
 			w.typeOf(callee) == "identifier" && w.text(callee) == pySuper {
 			recv, kind = pySuper, model.ReceiverSuper
+		} else if class := w.constructedClass(object); class != "" {
+			// `Schema().load(x)`: the value is a class constructed where it
+			// is used, as it would be through `s = Schema()`.
+			recv, kind = class, model.ReceiverType
 		}
 	case "attribute":
 		subObj, subAttr := w.field(object, "object"), w.field(object, "attribute")
@@ -910,12 +967,30 @@ func (w *pyWalker) recordMembers(n *ts.Node) {
 		if c == nil || c == module || n.FieldNameForChild(i, w.lang) != "name" {
 			continue
 		}
-		if w.typeOf(c) != "dotted_name" || c.NamedChildCount() != 1 {
+		alias := ""
+		switch w.typeOf(c) {
+		case "dotted_name":
+			if c.NamedChildCount() != 1 {
+				continue
+			}
+			alias = memberAliasPrefix + w.text(c)
+		case "aliased_import":
+			// `from app.services import non_po_reasons as svc`: the member
+			// under its local name, as a renamed member is recorded
+			// elsewhere (".local=exported"). Dropping it left `svc.f()` with
+			// no import to bind through, and it bound by name alone to an f
+			// in another service.
+			name, local := w.field(c, "name"), w.field(c, "alias")
+			if name == nil || local == nil || w.typeOf(name) != "dotted_name" || name.NamedChildCount() != 1 {
+				continue
+			}
+			alias = renamedMember(w.text(local), w.text(name))
+		default:
 			continue
 		}
 		start := c.StartPoint()
 		end := c.EndPoint()
-		imp := Import{Path: path, Alias: memberAliasPrefix + w.text(c)}
+		imp := Import{Path: path, Alias: alias}
 		imp.Range.Start.Line, imp.Range.Start.Col = int(start.Row)+1, int(start.Column)
 		imp.Range.End.Line, imp.Range.End.Col = int(end.Row)+1, int(end.Column)
 		w.facts.members = append(w.facts.members, imp)

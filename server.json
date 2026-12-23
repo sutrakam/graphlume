@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.sutrakam/graphlume",
   "title": "GraphLume",
-  "description": "Local code graph for AI coding agents: symbols, callers, impact and change safety over MCP.",
-  "version": "1.0.0",
+  "description": "Compiler-proven code intelligence for AI coding agents, served locally over MCP.",
+  "version": "1.1.0",
   "websiteUrl": "https://github.com/sutrakam/graphlume",
   "repository": {
     "url": "https://github.com/sutrakam/graphlume",
@@ -12,7 +12,7 @@
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/sutrakam/graphlume:1.0.0",
+      "identifier": "ghcr.io/sutrakam/graphlume:1.1.0",
       "runtimeHint": "docker",
       "transport": {
         "type": "stdio"
@@ -20,8 +20,27 @@
       "runtimeArguments": [
         {
           "type": "named",
+          "name": "--user",
+          "description": "Runs the container as the host user, so it can write .graphlume in the mounted repository on Linux. Pass the output of id -u and id -g.",
+          "value": "{uid}:{gid}",
+          "isRequired": true,
+          "variables": {
+            "uid": {
+              "description": "Numeric user id of the host user (id -u)",
+              "format": "number",
+              "isRequired": true
+            },
+            "gid": {
+              "description": "Numeric group id of the host user (id -g)",
+              "format": "number",
+              "isRequired": true
+            }
+          }
+        },
+        {
+          "type": "named",
           "name": "--mount",
-          "description": "Mounts the repository to serve at /workspace. It must already hold an index (.graphlume/index.db).",
+          "description": "Mounts the repository to serve at /workspace. With no index yet (.graphlume/index.db), the server still starts and every tool answers with the commands that build one.",
           "value": "type=bind,src={repository},dst=/workspace",
           "isRequired": true,
           "variables": {
@@ -41,8 +60,36 @@
       ]
     },
     {
+      "registryType": "npm",
+      "identifier": "@sutrakam/graphlume",
+      "version": "1.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "serve"
+        }
+      ]
+    },
+    {
+      "registryType": "pypi",
+      "identifier": "graphlume",
+      "version": "1.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "serve"
+        }
+      ]
+    },
+    {
       "registryType": "mcpb",
-      "identifier": "https://github.com/sutrakam/graphlume/releases/download/v1.0.0/graphlume_v1.0.0_darwin_universal.mcpb",
+      "identifier": "https://github.com/sutrakam/graphlume/releases/download/v1.1.0/graphlume_v1.1.0_darwin_universal.mcpb",
       "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "transport": {
         "type": "stdio"
@@ -50,7 +97,7 @@
     },
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/sutrakam/graphlume/releases/download/v1.0.0/graphlume_v1.0.0_windows_amd64.mcpb",
+      "identifier": "https://github.com/sutrakam/graphlume/releases/download/v1.1.0/graphlume_v1.1.0_windows_amd64.mcpb",
       "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "transport": {
         "type": "stdio"
@@ -58,7 +105,7 @@
     },
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/sutrakam/graphlume/releases/download/v1.0.0/graphlume_v1.0.0_linux_amd64.mcpb",
+      "identifier": "https://github.com/sutrakam/graphlume/releases/download/v1.1.0/graphlume_v1.1.0_windows_arm64.mcpb",
       "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "transport": {
         "type": "stdio"
@@ -66,7 +113,15 @@
     },
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/sutrakam/graphlume/releases/download/v1.0.0/graphlume_v1.0.0_linux_arm64.mcpb",
+      "identifier": "https://github.com/sutrakam/graphlume/releases/download/v1.1.0/graphlume_v1.1.0_linux_amd64.mcpb",
+      "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "transport": {
+        "type": "stdio"
+      }
+    },
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/sutrakam/graphlume/releases/download/v1.1.0/graphlume_v1.1.0_linux_arm64.mcpb",
       "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "transport": {
         "type": "stdio"
