@@ -10,7 +10,7 @@ repository-code: "https://github.com/sutrakam/graphlume"
 url: "https://github.com/sutrakam/graphlume"
 license: Apache-2.0
 version: "1.1.0"
-date-released: "2026-12-23"
+date-released: "2026-12-24"
 keywords:
   - mcp-server
   - model-context-protocol
