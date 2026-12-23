@@ -134,12 +134,134 @@ More: [confidence levels](docs/confidence.md) and the [glossary](docs/glossary.m
 | **Keep context small** | Which few files matter for this task, within my token budget? | `context` `scope` `pack` `outline` |
 | **Share it with a team** | Can everyone use one fresh index? | `watch` `index pull` `snapshot` `serve --http` |
 
-The same answers are served over MCP, the command line (`--json`), a REST API and a GitHub Action, and in a local read-only web portal (`graphlume ui`). Every command is listed in [capabilities](docs/capabilities.md).
+Every command is listed in [capabilities](docs/capabilities.md). The sections below follow the work from one change to a whole estate.
+
+### From task to pull request
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/change-loop-dark.svg">
+  <img alt="Five steps of a change: scope the task, check its impact, edit, verify the finished change, and report on the pull request" src="docs/assets/change-loop-light.svg" width="100%">
+</picture>
+
+```bash
+graphlume scope "add idempotency to payment capture"   # files to read, tests to run
+graphlume impact --enumerate PaymentService.Capture    # every place that uses it
+graphlume verify                                       # callers and rules your edit broke
+graphlume pr-impact --base main                        # BLOCK, REVIEW or APPROVE, with reasons
+```
+
+Also here: `rename --apply` writes only when every site is proven, `trace-lookup` ties a stack trace to the code, and `handoff` briefs the next session on what changed.
+
+### Many repositories, one portal
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/portal-hub-dark.svg">
+  <img alt="Four repositories attached to one local portal on one port. One of them is detached and attached again while its index stays. The portal answers questions that cross repositories" src="docs/assets/portal-hub-light.svg" width="100%">
+</picture>
+
+Run `graphlume ui` in any indexed repository, from any terminal. The first run starts the portal; every later one joins it. Each project gets its own address, `http://127.0.0.1:7777/p/<project>/`, and you switch between them from the selector at the top.
+
+| To | Run |
+|---|---|
+| Open this repository in the portal | `graphlume ui` |
+| See which projects are attached and which are available | `graphlume ui projects` |
+| Attach a project | `graphlume ui attach <project>` |
+| Detach a project and keep its index | `graphlume ui detach <project>` |
+| Point a project at its new folder after a move | `graphlume ui relocate <project> <path>` |
+| Stop the portal and keep the attached list | `graphlume ui stop` |
+
+You can also attach and detach from the **Indexes** page. The portal opens an index only while someone is viewing it and closes it after 15 idle minutes, so ten attached projects cost about what one does.
+
+**Ask across repositories.** List the members once in a file. GraphLume then joins the HTTP calls, Go module calls and shared tables between them. Each repository keeps its own index, and nothing is merged.
+
+```yaml
+# graphlume.system.yml
+members:
+  - name: billing-web
+    index: ../billing-web/.graphlume/index.db
+  - name: checkout-api
+    index: ../checkout-api/.graphlume/index.db
+```
+
+```console
+$ graphlume system --members graphlume.system.yml
+CROSS-REPOSITORY EDGES (2)
+
+  [high] billing-web -> checkout-api
+    Create  src/clients/payments.ts:8
+    calls POST /v1/payments  via fetch
+    answered by POST /v1/payments  internal/api/routes.go:20
+```
+
+<sub>From the demo project in this repository, shortened. A match between two repositories is never marked <code>exact</code>, because no compiler sees both sides.</sub>
+
+Agents get the same view with `graphlume serve --profile full --estate graphlume.system.yml`.
+
+### See it in the portal
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/portal-dark.png">
   <img alt="The GraphLume web portal's visual graph of a demo project: folders joined by lines whose colour shows whether each relationship is proven, very likely, uncertain or a guess" src="docs/assets/portal-light.png" width="100%">
 </picture>
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<a href="docs/assets/portal-impact-light.png"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/portal-impact-dark.png">
+  <img alt="The Impact view: rings of what a change to Capture reaches, nearest first, with its callers listed beside it" src="docs/assets/portal-impact-light.png" width="100%">
+</picture></a>
+<br><b>Impact.</b> What a change reaches, nearest first.
+</td>
+<td width="50%" valign="top">
+<a href="docs/assets/portal-risk-light.png"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/portal-risk-dark.png">
+  <img alt="The Risk view: a treemap of files sized by how big they are and coloured by how often they change" src="docs/assets/portal-risk-light.png" width="100%">
+</picture></a>
+<br><b>Risk.</b> Big files that change often stand out.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<a href="docs/assets/portal-estate-light.png"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/portal-estate-dark.png">
+  <img alt="The Estate page: calls from one repository into another, each with how sure GraphLume is" src="docs/assets/portal-estate-light.png" width="100%">
+</picture></a>
+<br><b>Estate.</b> Calls that cross repositories, each graded.
+</td>
+<td width="50%" valign="top">
+<a href="docs/assets/portal-indexes-light.png"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/portal-indexes-dark.png">
+  <img alt="The Indexes page: attached projects with a Remove button and available ones with an Add button" src="docs/assets/portal-indexes-light.png" width="100%">
+</picture></a>
+<br><b>Indexes.</b> Attach and detach projects with one click.
+</td>
+</tr>
+</table>
+
+The portal also has pages for routes, tables, events, dependencies, policy, blind spots and agent activity. It is read-only over your code and answers only on this machine. Tour: [portal guide](docs/guides/portal-guide.md).
+
+### Use it wherever you work
+
+| Where | How | Good for |
+|---|---|---|
+| **AI agents** | `graphlume init --all` | Answers over MCP while the agent works |
+| **Command line** | any command, with `--json` for scripts | Quick questions and automation |
+| **Web portal** | `graphlume ui` | Exploring and reviewing by eye |
+| **Editor** | [editor extension](docs/guides/editor-extension.md) | Callers, impact and tests beside the code |
+| **Pull requests** | [GitHub Action](#pull-request-checks) | A report and policy gates on every change |
+| **Team server** | `graphlume serve --http 127.0.0.1:7788 --tokens-file <file>` | One shared index, with named and scoped tokens |
+
+### Keep the index fresh, and share it
+
+| To | Run |
+|---|---|
+| Update the index as files change | `graphlume watch`, or `watch --all` for every project |
+| Update it on commits, merges and checkouts | `graphlume hooks` (set up by `init --all`) |
+| Start from the index CI already built | `graphlume index pull` |
+| Move an index to another machine as one verified file | `graphlume snapshot pack` and `snapshot pull` |
+| Open an index someone sent you | `graphlume view <index>` |
+| Ask about another commit, branch or tag | add `--at <revision>` to a query |
 
 ## How GraphLume compares
 
@@ -170,8 +292,8 @@ GraphLume is open source, and it includes features that commercial tools often k
 ## How it works
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-it-works-dark.png">
-  <img alt="How GraphLume works: your repository is indexed into a local code graph, which your coding agent queries over MCP" src="docs/assets/how-it-works-light.png" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/flow-dark.svg">
+  <img alt="How GraphLume works: source code, compiler facts, Git history and test coverage are indexed into one local code graph with four confidence levels, which agents, the command line, the web portal, pull requests and scripts all ask" src="docs/assets/flow-light.svg" width="100%">
 </picture>
 
 1. **Index.** GraphLume parses your code with tree-sitter and adds compiler facts where an indexer is available. The index stays in `.graphlume/`.
