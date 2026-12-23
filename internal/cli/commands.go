@@ -302,8 +302,17 @@ func statusRun(cmd *cobra.Command, g *Global, render func(*cobra.Command, *Globa
 			l, err := registry.New(db).CompilerCoverage(ctx, runID, gotypes.Detail)
 			covCh <- coverage{l, err}
 		}()
-		langSymbolsCh := make(chan map[string]int64, 1)
-		go func() { langSymbolsCh <- symbolsByLanguage(ctx, db, runID) }()
+		type symbolCounts struct {
+			byLang          map[string]int64
+			total, headings int64
+			err             error
+		}
+		symCh := make(chan symbolCounts, 1)
+		go func() {
+			var c symbolCounts
+			c.byLang, c.total, c.headings, c.err = countSymbols(ctx, db, runID)
+			symCh <- c
+		}()
 		semCh := make(chan semanticStatus, 1)
 		go func() { semCh <- g.semanticStatusFor(ctx, false) }()
 
@@ -318,7 +327,6 @@ func statusRun(cmd *cobra.Command, g *Global, render func(*cobra.Command, *Globa
 		row := db.QueryRowContext(ctx, `
 				SELECT r.status, COALESCE(r.git_revision,''),
 				       (SELECT count(*) FROM files   WHERE index_run_id = r.id),
-				       (SELECT count(*) FROM symbols WHERE index_run_id = r.id AND kind NOT IN ('file', 'heading')),
 				       (SELECT count(*) FROM edges_v   WHERE index_run_id = r.id),
 				       (SELECT count(*) FROM files   WHERE index_run_id = r.id
 				                                       AND detected_by = 'extension_ambiguous'),
@@ -327,14 +335,15 @@ func statusRun(cmd *cobra.Command, g *Global, render func(*cobra.Command, *Globa
 				FROM index_runs r WHERE r.id = ?`, runID)
 		var finished int64
 		var persistedPanics int64
-		if err := row.Scan(&st.IndexStatus, &st.GitRevision, &st.Files, &st.Symbols,
+		if err := row.Scan(&st.IndexStatus, &st.GitRevision, &st.Files,
 			&st.Edges, &st.AmbiguousLanguages, &finished, &st.AccuracyMode, &persistedPanics); err != nil {
 			return err
 		}
-		if err := db.QueryRowContext(ctx,
-			`SELECT count(*) FROM symbols WHERE index_run_id = ? AND kind = 'heading'`, runID).Scan(&st.Headings); err != nil {
-			return err
+		syms := <-symCh
+		if syms.err != nil {
+			return syms.err
 		}
+		st.Symbols, st.Headings = syms.total-syms.headings, syms.headings
 		st.RecoveredParserPanics = persistedPanics
 		// The per-file breakdown, read live for the same reason the counts
 		// above are: an incremental update changes it and nothing rewrites
@@ -400,7 +409,7 @@ func statusRun(cmd *cobra.Command, g *Global, render func(*cobra.Command, *Globa
 		st.ParseFailures = summary.Abandoned()
 		st.PartialParses = summary.SyntaxErrors + summary.Incomplete + summary.LegacyPartial
 		st.IndexRun = runID
-		st.ScopeBreakdown = buildScopeBreakdown(ctx, db, runID, &st, <-langSymbolsCh)
+		st.ScopeBreakdown = buildScopeBreakdown(ctx, db, runID, &st, syms.byLang)
 		if finished > 0 {
 			st.LastIndexed = time.Unix(finished, 0).Format(time.RFC3339)
 		}
@@ -935,27 +944,32 @@ func scopeCategory(lang string) string {
 	return "Config & Infra"
 }
 
-// symbolsByLanguage counts a run's symbols per file language, for
-// buildScopeBreakdown. A read that fails leaves the counts it could not make out.
-func symbolsByLanguage(ctx context.Context, db *store.DB, runID int64) map[string]int64 {
-	langSymbols := make(map[string]int64)
-	sRows, err := db.QueryContext(ctx, `
-		SELECT COALESCE(f.language, ''), count(s.id)
-		FROM symbols s
-		JOIN files f ON f.id = s.file_id AND f.index_run_id = s.index_run_id
-		WHERE s.index_run_id = ? AND s.kind <> 'file'
-		GROUP BY f.language`, runID)
-	if err == nil {
-		defer sRows.Close()
-		for sRows.Next() {
-			var lang string
-			var count int64
-			if err := sRows.Scan(&lang, &count); err == nil {
-				langSymbols[lang] = count
-			}
-		}
+// countSymbols counts a run's symbols (file rows excepted) by the language of
+// their file, in all, and those that are headings of a document: every symbol
+// figure status prints, from one read of them.
+func countSymbols(ctx context.Context, db *store.DB, runID int64) (byLang map[string]int64, total, headings int64, err error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT COALESCE(f.language, ''), count(*), sum(s.kind = 'heading')
+		  FROM symbols s
+		  JOIN files f ON f.id = s.file_id
+		 WHERE s.index_run_id = ? AND s.kind <> 'file'
+		 GROUP BY f.language`, runID)
+	if err != nil {
+		return nil, 0, 0, err
 	}
-	return langSymbols
+	defer func() { _ = rows.Close() }()
+	byLang = map[string]int64{}
+	for rows.Next() {
+		var lang string
+		var n, h int64
+		if err := rows.Scan(&lang, &n, &h); err != nil {
+			return nil, 0, 0, err
+		}
+		byLang[lang] += n
+		total += n
+		headings += h
+	}
+	return byLang, total, headings, rows.Err()
 }
 
 func buildScopeBreakdown(ctx context.Context, db *store.DB, runID int64, st *statusReport, langSymbols map[string]int64) []ScopeTypeAnalysis {
