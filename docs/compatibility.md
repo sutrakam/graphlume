@@ -13,7 +13,7 @@ version it expects is fixed.
 | Release | Schema version it writes |
 |---|---|
 | v1.0.0 | v1 |
-| v1.1.0 | v41 |
+| v1.1.0 | v52 |
 
 Check what a build expects with `graphlume migrate --check`.
 
@@ -32,4 +32,6 @@ migration that stops it. The way back from there is the `index.db.pre-vN` copy
 `migrate` keeps before an upgrade, or `graphlume init` followed by
 `graphlume index`.
 
-Down steps ship for: 0041.
+Down steps ship for 0041 to 0052, so a v1.1.0 index steps back as far as v40.
+That does not reach v1.0.0, which reads only v1: to return to it, restore the
+`index.db.pre-v1` copy, or index again with that build.

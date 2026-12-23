@@ -344,6 +344,23 @@ type CheckedLanguage struct {
 	Tool string `json:"tool,omitempty"`
 }
 
+// CompilerCoverage's and CompilerCoverageFiles' reads of a run's compiler
+// edges, through idx_edges_compiler for the reason goTypesCoverageSQL gives.
+var (
+	goCheckedSQL = `
+		SELECT count(DISTINCT ` + evidenceFileSQL + `), COALESCE(sum(e.confidence = 'exact'), 0) FROM edges e
+		 WHERE e.index_run_id = ? AND e.source_id = 1 AND ` + detailIs("e.detail")
+	goCheckedFilesSQL = `
+		SELECT DISTINCT ` + evidenceFileSQL + ` FROM edges e
+		 WHERE e.index_run_id = ? AND e.source_id = 1 AND ` + detailIs("e.detail")
+	languageExactEdgesSQL = `
+		SELECT count(*) FROM edges e
+		 WHERE e.index_run_id = ? AND e.source_id = 1 AND e.confidence = 'exact'
+		   AND e.evidence_file_id IN (
+		       SELECT f.id FROM files f JOIN compiler_coverage c ON c.file_id = f.id
+		        WHERE f.index_run_id = ? AND f.language = ?)`
+)
+
 // CompilerCoverage reports, for each language with indexed files that carry
 // definitions, how many files a compiler read. goDetail is the detail the Go
 // type check writes on its edges; a Go file counts as read when one of them has
@@ -381,9 +398,7 @@ func (r *Registry) CompilerCoverage(ctx context.Context, runID int64, goDetail s
 		switch l.Language {
 		case "go":
 			l.Checked, l.ExactEdges, l.Tool = 0, 0, ""
-			if err := r.db.QueryRowContext(ctx, `
-				SELECT count(DISTINCT evidence_file), COALESCE(sum(confidence = 'exact'), 0) FROM edges_v
-				 WHERE index_run_id = ? AND source = 'compiler' AND `+detailIs("detail"),
+			if err := r.db.QueryRowContext(ctx, goCheckedSQL,
 				append([]any{runID}, detailArgs(goDetail)...)...).Scan(&l.Checked, &l.ExactEdges); err != nil {
 				return nil, fmt.Errorf("registry: count type-checked edges: %w", err)
 			}
@@ -394,12 +409,7 @@ func (r *Registry) CompilerCoverage(ctx context.Context, runID int64, goDetail s
 			if l.Checked == 0 {
 				continue
 			}
-			if err := r.db.QueryRowContext(ctx, `
-				SELECT count(*) FROM edges_v e
-				 WHERE e.index_run_id = ? AND e.source = 'compiler' AND e.confidence = 'exact'
-				   AND e.evidence_file IN (
-				       SELECT f.path FROM files f JOIN compiler_coverage c ON c.file_id = f.id
-				        WHERE f.index_run_id = ? AND f.language = ?)`,
+			if err := r.db.QueryRowContext(ctx, languageExactEdgesSQL,
 				runID, runID, l.Language).Scan(&l.ExactEdges); err != nil {
 				return nil, fmt.Errorf("registry: count compiler edges of %s: %w", l.Language, err)
 			}
@@ -421,9 +431,7 @@ type CheckedFile struct {
 // one language are covered separately.
 func (r *Registry) CompilerCoverageFiles(ctx context.Context, runID int64, goDetail string) ([]CheckedFile, error) {
 	goRead := map[string]bool{}
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT DISTINCT evidence_file FROM edges_v
-		 WHERE index_run_id = ? AND source = 'compiler' AND `+detailIs("detail"),
+	rows, err := r.db.QueryContext(ctx, goCheckedFilesSQL,
 		append([]any{runID}, detailArgs(goDetail)...)...)
 	if err != nil {
 		return nil, fmt.Errorf("registry: type-checked files: %w", err)

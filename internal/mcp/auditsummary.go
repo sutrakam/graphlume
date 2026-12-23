@@ -118,7 +118,7 @@ type AuditSummary struct {
 	TokenEstimate string `json:"token_estimate"`
 
 	// LegacyArgumentEvents counts events, anywhere in the file, written by a
-	// version before 1.0.1 that kept the call's arguments as sent. Only the
+	// version before 1.1.0 that kept the call's arguments as sent. Only the
 	// count is reported; `graphlume stats --purge-args` removes them.
 	LegacyArgumentEvents int64 `json:"legacy_argument_events,omitempty"`
 
@@ -844,7 +844,7 @@ func dropMisspelledKeys(fields map[string]json.RawMessage) bool {
 	return changed
 }
 
-// legacyShape gives an event from before 1.0.1 the shape its arguments would
+// legacyShape gives an event from before 1.1.0 the shape its arguments would
 // be recorded with now.
 func legacyShape(fields map[string]json.RawMessage, args json.RawMessage, salt []byte, vocab auditVocabulary) {
 	trimmed := bytes.TrimSpace(args)

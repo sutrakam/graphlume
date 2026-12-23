@@ -31,6 +31,7 @@ func compilerPlanOf(t *testing.T, tx *sql.Tx, q string, args ...any) string {
 // check's import runs after every Go edit find a run's compiler edges, or one
 // file's, through idx_edges_compiler. Through edges_v's source name they read
 // every edge of the run, which on a large repository was most of an update.
+// So do the counts status prints, which read every edge three times a call.
 func TestCompilerEdgeQueriesUseTheCompilerIndex(t *testing.T) {
 	ctx := context.Background()
 	const detail = "go/types (built in)"
@@ -61,6 +62,11 @@ func TestCompilerEdgeQueriesUseTheCompilerIndex(t *testing.T) {
 		"compiler sites":            {compilerSitesSQL, []any{runID}},
 		"scoped compiler sites":     {compilerSitesInSQL, []any{runID}},
 		"kept compiler edges":       {keptCompilerEdgesSQL, []any{runID, int64(1), "a.go", "[]", "[]"}},
+		"go/types coverage":         {goTypesCoverageSQL, retractArgs},
+		"files only graded":         {goFilesOnlyGradedSQL, retractArgs},
+		"checked Go files":          {goCheckedSQL, retractArgs},
+		"checked Go file list":      {goCheckedFilesSQL, retractArgs},
+		"a language's exact edges":  {languageExactEdgesSQL, []any{runID, runID, "java"}},
 	} {
 		if plan := compilerPlanOf(t, tx, c.q, c.args...); !strings.Contains(plan, "idx_edges_compiler") {
 			t.Errorf("%s: the plan does not use idx_edges_compiler:\n%s", name, plan)

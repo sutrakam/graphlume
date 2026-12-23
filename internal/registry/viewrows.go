@@ -82,6 +82,52 @@ func (r *Registry) SymbolsInFiles(ctx context.Context, runID int64, fileIDs []in
 	return out, nil
 }
 
+// DeprecatedSymbols returns the symbols of the run their authors marked
+// deprecated, as Symbols reads them.
+func (r *Registry) DeprecatedSymbols(ctx context.Context, runID int64) ([]model.Symbol, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT s.id, s.file_id, s.kind, s.name, s.fqn,
+		       s.start_line, s.start_col, s.end_line, s.end_col,
+		       COALESCE(s.signature,''), COALESCE(s.doc,''), s.exported, s.confidence, s.source,
+		       s.param_count, s.flags
+		  FROM symbols s JOIN files f ON f.id = s.file_id
+		 WHERE s.index_run_id = ? AND s.kind <> 'file' AND s.flags & ? <> 0
+		 ORDER BY f.path, s.start_line, s.fqn`, runID, model.SymbolFlagDeprecated)
+	if err != nil {
+		return nil, fmt.Errorf("registry: deprecated symbols: %w", err)
+	}
+	out, err := scanSymbolRows(rows, nil)
+	if err != nil {
+		return nil, fmt.Errorf("registry: deprecated symbols: %w", err)
+	}
+	return out, nil
+}
+
+// SymbolRowsByIDs returns the run's symbols among ids, as Symbols reads them
+// (file rows excepted), in no order across chunks of ids.
+func (r *Registry) SymbolRowsByIDs(ctx context.Context, runID int64, ids []int64) ([]model.Symbol, error) {
+	var out []model.Symbol
+	for start := 0; start < len(ids); start += idChunk {
+		chunk := ids[start:min(start+idChunk, len(ids))]
+		rows, err := r.db.QueryContext(ctx, `
+		SELECT s.id, s.file_id, s.kind, s.name, s.fqn,
+		       s.start_line, s.start_col, s.end_line, s.end_col,
+		       COALESCE(s.signature,''), COALESCE(s.doc,''), s.exported, s.confidence, s.source,
+		       s.param_count, s.flags
+		  FROM symbols s
+		 WHERE s.index_run_id = ? AND s.kind <> 'file' AND s.id IN (`+placeholders(len(chunk))+`)
+		 ORDER BY s.id`, runArgs(runID, chunk)...)
+		if err != nil {
+			return nil, fmt.Errorf("registry: symbols by id: %w", err)
+		}
+		out, err = scanSymbolRows(rows, out)
+		if err != nil {
+			return nil, fmt.Errorf("registry: symbols by id: %w", err)
+		}
+	}
+	return out, nil
+}
+
 // scanSymbolRows appends the rows of a Symbols-shaped query to out and
 // closes rows.
 func scanSymbolRows(rows *sql.Rows, out []model.Symbol) ([]model.Symbol, error) {

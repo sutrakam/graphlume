@@ -55,7 +55,7 @@ func ReturnedFunctions(ctx context.Context, lang string, src []byte) ([]Returned
 		return nil, err
 	}
 	ps := ts.NewParser(tl)
-	ps.SetTimeoutMicros(parseTimeoutMicros * raceClockScale)
+	ps.SetTimeoutMicros(parseCeilingMicros)
 	tree, err := ps.Parse(src)
 	if err != nil {
 		return nil, err

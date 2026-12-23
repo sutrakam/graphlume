@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"errors"
 	"fmt"
 	"sync/atomic"
 
@@ -71,6 +72,10 @@ func drainBackend(src <-chan fsnotify.Event, dst chan<- fsnotify.Event, dropped 
 	}
 }
 
+// ErrEventsDropped is matched by the error reported when the watcher's own
+// queue was full: the next batch may not name every path that changed.
+var ErrEventsDropped = errors.New("because the queue was full")
+
 // overflowError describes lost events.
 //
 // Deliberately an error rather than a log line: a consumer that receives it
@@ -78,7 +83,7 @@ func drainBackend(src <-chan fsnotify.Event, dst chan<- fsnotify.Event, dropped 
 // `graphlume watch` re-diffs the tree on every batch, so a reported overflow
 // costs one extra scan and loses nothing.
 func overflowError(n int64) error {
-	return fmt.Errorf("watch: %d filesystem event(s) dropped because the queue was full; "+
+	return fmt.Errorf("watch: %d filesystem event(s) dropped %w; "+
 		"changes may be missing — reconcile against the filesystem rather than trusting "+
-		"the last batch", n)
+		"the last batch", n, ErrEventsDropped)
 }

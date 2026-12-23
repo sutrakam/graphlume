@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/capability/architecture"
+	"github.com/sutrakam/graphlume/internal/capability/deprecated"
 	"github.com/sutrakam/graphlume/internal/capability/impact"
 	"github.com/sutrakam/graphlume/internal/engine"
 	"github.com/sutrakam/graphlume/internal/multirepo"
@@ -86,7 +87,10 @@ func (r Result) Count(s policy.Severity) int {
 func (r Result) Failed() bool { return r.Count(policy.SeverityError) > 0 }
 
 // Registry is the index read surface the cycle rule needs.
-type Registry = architecture.Registry
+type Registry interface {
+	architecture.Registry
+	deprecated.Registry
+}
 
 // Env is what Evaluate needs from its caller.
 type Env struct {

@@ -169,7 +169,7 @@ func TestDoctorModelIntegrityOffline(t *testing.T) {
 }
 
 // TestDoctorEnforcedAuditRedaction: under enforce_audit_redaction, a project
-// audit log that still holds a call's arguments (written before 1.0.1) is a
+// audit log that still holds a call's arguments (written before 1.1.0) is a
 // failed check naming the purge; one without them passes. With nothing
 // enforcing redaction, doctor says nothing about the log.
 func TestDoctorEnforcedAuditRedaction(t *testing.T) {

@@ -74,7 +74,7 @@ func hashOf(line string) string {
 }
 
 // TestStatsPurgeArgsRewritesOldLogs: stats says once a log holds events from
-// before 1.0.1, --purge-args removes their arguments in place, keeps the file
+// before 1.1.0, --purge-args removes their arguments in place, keeps the file
 // owner-only, and the note is gone afterwards.
 func TestStatsPurgeArgsRewritesOldLogs(t *testing.T) {
 	parallelTest(t)
@@ -91,7 +91,7 @@ func TestStatsPurgeArgsRewritesOldLogs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stats: %v\n%s", err, out)
 	}
-	if !strings.Contains(flat(out), "2 event(s) in this log were written by a GraphLume version before 1.0.1") ||
+	if !strings.Contains(flat(out), "2 event(s) in this log were written by a GraphLume version before 1.1.0") ||
 		!strings.Contains(out, "--purge-args") {
 		t.Errorf("stats did not note the old events:\n%s", out)
 	}
@@ -128,7 +128,7 @@ func TestStatsPurgeArgsRewritesOldLogs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stats after purge: %v\n%s", err, out)
 	}
-	if strings.Contains(out, "before 1.0.1") {
+	if strings.Contains(out, "before 1.1.0") {
 		t.Errorf("the note survived the purge:\n%s", out)
 	}
 	if !strings.Contains(flat(out), "2 call(s) from") {
@@ -168,7 +168,7 @@ func TestStatsNeverPrintsUndeclaredNames(t *testing.T) {
 }
 
 // TestStatsPurgeArgsScrubsUndeclaredNames: --purge-args removed the arguments
-// of pre-1.0.1 events and left a client's invented argument and tool names in
+// of pre-1.1.0 events and left a client's invented argument and tool names in
 // the file. It now replaces those too, with the same (unknown), count and
 // salted hash a current server writes, and a second purge changes nothing.
 func TestStatsPurgeArgsScrubsUndeclaredNames(t *testing.T) {

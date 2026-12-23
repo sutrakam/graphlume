@@ -4,6 +4,7 @@ import (
 	"slices"
 	"sort"
 	"testing"
+	"time"
 
 	"github.com/sutrakam/graphlume/internal/registry"
 )
@@ -50,23 +51,40 @@ func stepOps(from, to map[string]string) []equivOp {
 	return ops
 }
 
+// shrinkBudget is how long shrinkStep looks for a smaller diverging step. Each
+// try indexes the tree four times, and on a repository of thousands of files
+// an unbounded search ran into the test's own timeout, whose panic lost the
+// report. Past it the smallest step found so far is the answer.
+const shrinkBudget = 5 * time.Minute
+
 // shrinkStep reduces a diverging step from→to to the fewest per-path changes
-// that still diverge, by the same two-tier comparison replay runs.
+// that still diverge, by the same two-tier comparison replay runs, within
+// shrinkBudget.
 func shrinkStep(t *testing.T, from, to map[string]string) []equivOp {
 	t.Helper()
+	began := time.Now()
 	fails := func(ops []equivOp) bool {
+		if time.Since(began) > shrinkBudget {
+			return false
+		}
 		after := applyOps(from, ops)
 		return !quietEquivalent(t, from, after)
 	}
 	return ddmin(stepOps(from, to), fails)
 }
 
-// quietEquivalent compares one step on the plain tier without reporting.
+// quietEquivalent compares one step on the plain tier, then on the typed one,
+// without reporting.
 func quietEquivalent(t *testing.T, from, to map[string]string) bool {
 	t.Helper()
-	inc := oracleFull(t, from, false)
-	inc.refreshTo(from, to, false, nil)
-	full := oracleFull(t, to, false)
+	return quietEquivalentOn(t, from, to, false) && quietEquivalentOn(t, from, to, true)
+}
+
+func quietEquivalentOn(t *testing.T, from, to map[string]string, withTypes bool) bool {
+	t.Helper()
+	inc := oracleFull(t, from, withTypes)
+	inc.refreshTo(from, to, withTypes, nil)
+	full := oracleFull(t, to, withTypes)
 	core, _ := registry.OracleSectionNames()
 	for _, s := range inc.oracle(registry.OracleOptions{}).Diff(full.oracle(registry.OracleOptions{})) {
 		if slices.Contains(core, s) {

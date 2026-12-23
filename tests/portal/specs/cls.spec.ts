@@ -4,8 +4,11 @@ import { test, expect, open, SYM } from '../fixtures/portal';
 // A click opens a 500 ms window in which shifts are marked hadRecentInput and
 // left out of CLS, so each switch is driven by setting location.hash from
 // script (not input): every shift the redraw causes is counted.
+// The page's own first answer may be in the document and not yet painted; its
+// shift is not the switch's, so the watch starts once that frame has been drawn.
 async function watchShifts(page: Page): Promise<void> {
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
+    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
     const w = window as unknown as { __cls: number };
     w.__cls = 0;
     new PerformanceObserver((list) => {

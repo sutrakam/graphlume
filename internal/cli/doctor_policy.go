@@ -211,7 +211,7 @@ func semanticModelCheck(cfg config.Config) check {
 // auditRedactionCheck applies enforce_audit_redaction to the audit logs this
 // project writes (.graphlume/audit.jsonl, and $GRAPHLUME_AUDIT_LOG when set).
 // This build never writes a call's arguments, so what can break the rule is
-// a log written before 1.0.1 that still holds them. Nothing is reported when
+// a log written before 1.1.0 that still holds them. Nothing is reported when
 // no restriction enforces redaction.
 func auditRedactionCheck(cfg config.Config) (check, bool) {
 	r := cfg.Restrictions

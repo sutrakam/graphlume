@@ -5,7 +5,7 @@
 # re-plan only with: go test ./internal/store -run TestEveryIndexIsUsed -update
 # Sites starting "fk " are not captured: they are the child lookup SQLite runs
 # for each foreign key when a parent row is deleted.
-# source-fingerprint: 5a68b82520ed23ce
+# source-fingerprint: 00ec624099793341
 
 ### captest.BuildSynthetic
 SELECT count(*) FROM edges_v WHERE index_run_id = ?
@@ -876,56 +876,6 @@ WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4,?5)) SELECT e.
   CORRELATED SCALAR SUBQUERY 8
   SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
 
-### graph.(*Graph).readFileEdges
-WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4,?5,?6)) SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.src_id IN (SELECT id FROM cs) UNION ALL SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.dst_id IN (SELECT id FROM cs) AND e.src_id NOT IN (SELECT id FROM cs)
-  COMPOUND QUERY
-  LEFT-MOST SUBQUERY
-  SEARCH ss USING INTEGER PRIMARY KEY (rowid=?)
-  LIST SUBQUERY 2
-  SEARCH symbols USING COVERING INDEX idx_symbols_file (file_id=?)
-  REUSE LIST SUBQUERY 2
-  SEARCH e USING INDEX idx_edges_src (src_id=?)
-  SEARCH ds USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 12
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  UNION ALL
-  SEARCH ds USING INTEGER PRIMARY KEY (rowid=?)
-  LIST SUBQUERY 4
-  SEARCH symbols USING COVERING INDEX idx_symbols_file (file_id=?)
-  REUSE LIST SUBQUERY 4
-  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
-  LIST SUBQUERY 5
-  SEARCH symbols USING COVERING INDEX idx_symbols_file (file_id=?)
-  CREATE BLOOM FILTER
-  SEARCH ss USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 8
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-
-### graph.(*Graph).readFileEdges
-WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4,?5,?6,?7)) SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.src_id IN (SELECT id FROM cs) UNION ALL SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.dst_id IN (SELECT id FROM cs) AND e.src_id NOT IN (SELECT id FROM cs)
-  COMPOUND QUERY
-  LEFT-MOST SUBQUERY
-  SEARCH ss USING INTEGER PRIMARY KEY (rowid=?)
-  LIST SUBQUERY 2
-  SEARCH symbols USING COVERING INDEX idx_symbols_file (file_id=?)
-  REUSE LIST SUBQUERY 2
-  SEARCH e USING INDEX idx_edges_src (src_id=?)
-  SEARCH ds USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 12
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  UNION ALL
-  SEARCH ds USING INTEGER PRIMARY KEY (rowid=?)
-  LIST SUBQUERY 4
-  SEARCH symbols USING COVERING INDEX idx_symbols_file (file_id=?)
-  REUSE LIST SUBQUERY 4
-  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
-  LIST SUBQUERY 5
-  SEARCH symbols USING COVERING INDEX idx_symbols_file (file_id=?)
-  CREATE BLOOM FILTER
-  SEARCH ss USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 8
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-
 ### graph.loadNodeFiles
 SELECT id, file_id FROM symbols WHERE index_run_id = ?
   SEARCH symbols USING COVERING INDEX sqlite_autoindex_symbols_1 (index_run_id=?)
@@ -1308,25 +1258,17 @@ SELECT registry_digest FROM index_runs WHERE committed = 1
   SEARCH index_runs USING INDEX idx_index_runs_current (committed=?)
 
 ### registry.(*Registry).CompilerCoverage
-SELECT count(*) FROM edges_v e WHERE e.index_run_id = ? AND e.source = 'compiler' AND e.confidence = 'exact' AND e.evidence_file IN ( SELECT f.path FROM files f JOIN compiler_coverage c ON c.file_id = f.id WHERE f.index_run_id = ? AND f.language = ?)
-  SEARCH e USING INDEX edges_identity (index_run_id=?)
-  CORRELATED SCALAR SUBQUERY 6
-  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
+SELECT count(*) FROM edges e WHERE e.index_run_id = ? AND e.source_id = 1 AND e.confidence = 'exact' AND e.evidence_file_id IN ( SELECT f.id FROM files f JOIN compiler_coverage c ON c.file_id = f.id WHERE f.index_run_id = ? AND f.language = ?)
+  SEARCH e USING INDEX idx_edges_compiler (index_run_id=? AND evidence_file_id=?)
   LIST SUBQUERY 1
-  SEARCH f USING INDEX idx_files_lang (index_run_id=? AND language=?)
-  BLOOM FILTER ON c (file_id=?)
-  SEARCH c USING AUTOMATIC COVERING INDEX (file_id=?)
-  CREATE BLOOM FILTER
-  CORRELATED SCALAR SUBQUERY 5
+  SCAN c
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).CompilerCoverage
-SELECT count(DISTINCT evidence_file), COALESCE(sum(confidence = 'exact'), 0) FROM edges_v WHERE index_run_id = ? AND source = 'compiler' AND (detail = ? OR instr(detail, ?) = 1)
+SELECT count(DISTINCT COALESCE((SELECT f.path FROM files f WHERE f.id = e.evidence_file_id), e.evidence_path, '')), COALESCE(sum(e.confidence = 'exact'), 0) FROM edges e WHERE e.index_run_id = ? AND e.source_id = 1 AND (e.detail = ? OR instr(e.detail, ?) = 1)
   USE TEMP B-TREE FOR count(DISTINCT)
-  SEARCH e USING INDEX edges_identity (index_run_id=?)
-  CORRELATED SCALAR SUBQUERY 5
-  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
+  SEARCH e USING INDEX idx_edges_compiler (index_run_id=?)
+  CORRELATED SCALAR SUBQUERY 1
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).CompilerCoverage
@@ -1336,11 +1278,9 @@ SELECT f.language, COUNT(*), SUM(CASE WHEN c.file_id IS NOT NULL THEN 1 ELSE 0 E
   SEARCH s EXISTS USING INDEX idx_symbols_file (file_id=?)
 
 ### registry.(*Registry).CompilerCoverageFiles
-SELECT DISTINCT evidence_file FROM edges_v WHERE index_run_id = ? AND source = 'compiler' AND (detail = ? OR instr(detail, ?) = 1)
-  SEARCH e USING INDEX edges_identity (index_run_id=?)
-  CORRELATED SCALAR SUBQUERY 5
-  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
+SELECT DISTINCT COALESCE((SELECT f.path FROM files f WHERE f.id = e.evidence_file_id), e.evidence_path, '') FROM edges e WHERE e.index_run_id = ? AND e.source_id = 1 AND (e.detail = ? OR instr(e.detail, ?) = 1)
+  SEARCH e USING INDEX idx_edges_compiler (index_run_id=?)
+  CORRELATED SCALAR SUBQUERY 1
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR DISTINCT
 
@@ -1498,6 +1438,12 @@ SELECT EXISTS (SELECT 1 FROM index_runs WHERE id = ?1 AND committed = 1) AND NOT
   SEARCH index_runs USING INTEGER PRIMARY KEY (rowid=?)
   SCALAR SUBQUERY 2
   SEARCH file_rollup_dirty USING PRIMARY KEY (index_run_id=?)
+
+### registry.(*Registry).DeprecatedSymbols
+SELECT s.id, s.file_id, s.kind, s.name, s.fqn, s.start_line, s.start_col, s.end_line, s.end_col, COALESCE(s.signature,''), COALESCE(s.doc,''), s.exported, s.confidence, s.source, s.param_count, s.flags FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind <> 'file' AND s.flags & ? <> 0 ORDER BY f.path, s.start_line, s.fqn
+  SEARCH s USING INDEX idx_symbols_name (index_run_id=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).DocLinks
 SELECT e.id, e.src_id, e.dst_id, e.kind, e.confidence, e.source, e.evidence_file, e.evidence_line, COALESCE(e.detail, '') FROM edges_v e WHERE e.src_id IN (SELECT value FROM json_each(?)) AND e.index_run_id = ?
@@ -2089,6 +2035,19 @@ SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, 
   SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
 
+### registry.(*Registry).EdgeRowsInto
+SELECT id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, evidence_col, source, COALESCE(detail,'') FROM edges_v WHERE index_run_id = ? AND dst_id IN (?) AND NOT EXISTS (SELECT 1 FROM symbols fc WHERE fc.id = edges_v.src_id AND fc.kind = 'file') ORDER BY src_id, dst_id, kind, evidence_file, evidence_line
+  SEARCH e USING INDEX edges_identity (index_run_id=?)
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH fc USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 6
+  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 4
+  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 5
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR LAST 3 TERMS OF ORDER BY
+
 ### registry.(*Registry).EdgeTargets
 SELECT DISTINCT dst_id FROM edges_v WHERE index_run_id = ? AND kind = ? ORDER BY dst_id
   SEARCH e USING COVERING INDEX edges_identity (index_run_id=?)
@@ -2372,22 +2331,14 @@ SELECT s.id, s.name, s.fqn, f.path, s.start_line FROM symbols s JOIN files f ON 
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).GoFilesWithOnlyGradedCode
-SELECT count(*) FROM ( SELECT e.evidence_file FROM edges_v e WHERE e.index_run_id = ? AND e.evidence_file IN (SELECT path FROM files WHERE index_run_id = ? AND language = 'go') GROUP BY e.evidence_file HAVING sum(e.kind IN ('CALLS','REFERENCES','INSTANTIATES','IMPLEMENTS','EXTENDS')) > 0 AND sum(e.source = 'compiler' AND (e.detail = ? OR instr(e.detail, ?) = 1)) = 0)
-  CO-ROUTINE (subquery-2)
-  SEARCH e USING INDEX edges_identity (index_run_id=?)
+SELECT count(*) FROM files f WHERE f.index_run_id = ? AND f.language = 'go' AND EXISTS (SELECT 1 FROM edges e WHERE e.evidence_file_id = f.id AND e.index_run_id = f.index_run_id AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('CALLS','REFERENCES','INSTANTIATES','IMPLEMENTS','EXTENDS'))) AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.index_run_id = f.index_run_id AND e.evidence_file_id = f.id AND e.source_id = 1 AND (e.detail = ? OR instr(e.detail, ?) = 1))
+  SEARCH f USING COVERING INDEX idx_files_lang (index_run_id=? AND language=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH e USING INDEX idx_edges_compiler (index_run_id=? AND evidence_file_id=?)
+  SEARCH e EXISTS USING INDEX idx_edges_evidence (evidence_file_id=?)
   LIST SUBQUERY 1
-  SEARCH files USING INDEX idx_files_lang (index_run_id=? AND language=?)
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
   CREATE BLOOM FILTER
-  CORRELATED SCALAR SUBQUERY 6
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-  USE TEMP B-TREE FOR GROUP BY
-  CORRELATED SCALAR SUBQUERY 6
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 5
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 7
-  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
-  SCAN (subquery-2)
 
 ### registry.(*Registry).GoImportedCalls
 SELECT r.id, r.file_id, f.path, r.start_line, r.start_col, r.name, r.receiver, r.receiver_kind, r.resolution, i.path, i.alias FROM symbol_references r JOIN files f ON f.id = r.file_id JOIN file_imports i ON i.file_id = r.file_id WHERE r.index_run_id = ? AND f.path LIKE '%.go' AND r.kind LIKE 'reference.call%' AND r.resolution <> 'resolved' AND (i.path = ? OR i.path LIKE ? ESCAPE '\') ORDER BY f.path, r.start_line, r.start_col, r.id, i.path, i.alias LIMIT ?
@@ -2450,12 +2401,10 @@ SELECT count(*) FROM files WHERE index_run_id = ? AND language = 'go'
   SEARCH files USING COVERING INDEX idx_files_lang (index_run_id=? AND language=?)
 
 ### registry.(*Registry).GoTypesCoverage
-SELECT count(DISTINCT evidence_file), count(*) FROM edges_v WHERE index_run_id = ? AND source = 'compiler' AND confidence = 'exact' AND (detail = ? OR instr(detail, ?) = 1)
+SELECT count(DISTINCT COALESCE((SELECT f.path FROM files f WHERE f.id = e.evidence_file_id), e.evidence_path, '')), count(*) FROM edges e WHERE e.index_run_id = ? AND e.source_id = 1 AND e.confidence = 'exact' AND (e.detail = ? OR instr(e.detail, ?) = 1)
   USE TEMP B-TREE FOR count(DISTINCT)
-  SEARCH e USING INDEX edges_identity (index_run_id=?)
-  CORRELATED SCALAR SUBQUERY 5
-  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
+  SEARCH e USING INDEX idx_edges_compiler (index_run_id=?)
+  CORRELATED SCALAR SUBQUERY 1
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).GuardsOfEndpoint
@@ -3792,6 +3741,10 @@ SELECT s.id, f.content_hash, cf.content_hash, sc.covered_lines, sc.total_lines, 
 SELECT COALESCE(doc,'') FROM symbols WHERE id = ?
   SEARCH symbols USING INTEGER PRIMARY KEY (rowid=?)
 
+### registry.(*Registry).SymbolRowsByIDs
+SELECT s.id, s.file_id, s.kind, s.name, s.fqn, s.start_line, s.start_col, s.end_line, s.end_col, COALESCE(s.signature,''), COALESCE(s.doc,''), s.exported, s.confidence, s.source, s.param_count, s.flags FROM symbols s WHERE s.index_run_id = ? AND s.kind <> 'file' AND s.id IN (?) ORDER BY s.id
+  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
+
 ### registry.(*Registry).SymbolStableKey
 SELECT stable_key FROM symbols WHERE index_run_id = ? AND id = ?
   SEARCH symbols USING INTEGER PRIMARY KEY (rowid=?)
@@ -4341,7 +4294,7 @@ SELECT s.file_id, s.id, s.name, s.kind, COALESCE(s.doc, ''), s.start_line, s.end
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).bindClientCalls
-SELECT id, file_id, method, path, COALESCE(src_symbol_id, 0), start_line, dynamic, confidence, client FROM client_calls WHERE index_run_id = ? AND file_id IN (SELECT value FROM json_each(?)) ORDER BY file_id, start_line, path, id
+SELECT id, file_id, method, path, COALESCE(src_symbol_id, 0), start_line, dynamic, confidence, client, COALESCE(bound_symbol_id, 0) FROM client_calls WHERE index_run_id = ? AND file_id IN (SELECT value FROM json_each(?)) ORDER BY file_id, start_line, path, id
   SEARCH client_calls USING INDEX idx_calls_binding (index_run_id=?)
   LIST SUBQUERY 1
   SCAN json_each VIRTUAL TABLE INDEX 1:
@@ -4349,23 +4302,23 @@ SELECT id, file_id, method, path, COALESCE(src_symbol_id, 0), start_line, dynami
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).bindClientCalls
-SELECT id, file_id, method, path, COALESCE(src_symbol_id, 0), start_line, dynamic, confidence, client FROM client_calls WHERE index_run_id = ? ORDER BY file_id, start_line, path, id
+SELECT id, file_id, method, path, COALESCE(src_symbol_id, 0), start_line, dynamic, confidence, client, COALESCE(bound_symbol_id, 0) FROM client_calls WHERE index_run_id = ? ORDER BY file_id, start_line, path, id
   SEARCH client_calls USING INDEX idx_calls_binding (index_run_id=?)
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).bindConfigUsages
-SELECT id, key_name, mechanism, COALESCE(src_symbol_id, 0), start_line, file_id FROM config_usages WHERE index_run_id = ?
+SELECT id, key_name, mechanism, COALESCE(src_symbol_id, 0), start_line, file_id, COALESCE(bound_symbol_id, 0) FROM config_usages WHERE index_run_id = ?
   SEARCH config_usages USING INDEX idx_cfguse_binding (index_run_id=?)
 
 ### registry.(*Registry).bindConfigUsages
-SELECT id, key_name, mechanism, COALESCE(src_symbol_id, 0), start_line, file_id FROM config_usages WHERE index_run_id = ? AND file_id IN (SELECT value FROM json_each(?))
+SELECT id, key_name, mechanism, COALESCE(src_symbol_id, 0), start_line, file_id, COALESCE(bound_symbol_id, 0) FROM config_usages WHERE index_run_id = ? AND file_id IN (SELECT value FROM json_each(?))
   SEARCH config_usages USING INDEX idx_cfguse_binding (index_run_id=?)
   LIST SUBQUERY 1
   SCAN json_each VIRTUAL TABLE INDEX 1:
   CREATE BLOOM FILTER
 
 ### registry.(*Registry).bindTableAccesses
-SELECT id, table_name, access, verb, COALESCE(src_symbol_id, 0), start_line, certain, file_id FROM table_accesses WHERE index_run_id = ? AND file_id IN (SELECT value FROM json_each(?))
+SELECT id, table_name, access, verb, COALESCE(src_symbol_id, 0), start_line, certain, file_id, COALESCE(bound_symbol_id, 0) FROM table_accesses WHERE index_run_id = ? AND file_id IN (SELECT value FROM json_each(?))
   SEARCH table_accesses USING INDEX idx_access_src (index_run_id=?)
   LIST SUBQUERY 1
   SCAN json_each VIRTUAL TABLE INDEX 1:
@@ -4445,6 +4398,28 @@ SELECT DISTINCT f.language FROM symbols s INDEXED BY idx_symbols_name JOIN files
   SEARCH s USING INDEX idx_symbols_name (index_run_id=? AND name=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR DISTINCT
+
+### registry.(*Registry).dropReboundEdges
+DELETE FROM edges WHERE src_id = ? AND kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('CONFIGURED_BY')) AND evidence_file_id = ? AND evidence_line = ? AND source_id = (SELECT id FROM edge_sources WHERE name = 'source_code') AND EXISTS (SELECT 1 FROM symbols s WHERE s.id = edges.dst_id AND s.kind = ?)
+  SEARCH edges USING INDEX idx_edges_evidence (evidence_file_id=? AND evidence_line=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CREATE BLOOM FILTER
+  SCALAR SUBQUERY 2
+  SEARCH edge_sources USING COVERING INDEX sqlite_autoindex_edge_sources_1 (name=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).dropReboundEdges
+DELETE FROM edges WHERE src_id = ? AND kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('CONSUMES')) AND evidence_file_id = ? AND evidence_line = ? AND source_id = (SELECT id FROM edge_sources WHERE name = 'source_code') AND EXISTS (SELECT 1 FROM symbols s WHERE s.id = edges.dst_id AND s.kind = ?)
+  SEARCH edges USING INDEX idx_edges_evidence (evidence_file_id=? AND evidence_line=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CREATE BLOOM FILTER
+  SCALAR SUBQUERY 2
+  SEARCH edge_sources USING COVERING INDEX sqlite_autoindex_edge_sources_1 (name=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).eachLanguageRow
 SELECT COALESCE(NULLIF(f.language, ''), 'unknown') AS lang, COUNT(*), 0 FROM edge_withdrawals w JOIN symbols s ON s.id = w.src_id JOIN files f ON f.id = s.file_id WHERE w.index_run_id = ? AND w.kind IN ('CALLS', 'INSTANTIATES') AND w.source = 'source_code' AND w.reason NOT LIKE 'declared-disputed%' GROUP BY lang
@@ -6497,9 +6472,9 @@ UPDATE symbol_references SET resolution = 'pending', resolved_symbol_id = NULL, 
   SEARCH symbol_references USING INDEX idx_refs_file_line (file_id=?)
 
 ### registry.resetResolutions
-DELETE FROM edges WHERE id IN ( SELECT e.id FROM files f CROSS JOIN edges e INDEXED BY idx_edges_evidence ON e.evidence_file_id = f.id WHERE f.index_run_id = ? AND e.index_run_id = f.index_run_id AND e.source_id <> 1 AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('CALLS','INSTANTIATES','EXTENDS','IMPLEMENTS','REFERENCES','DOCUMENTS')) AND (EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.resolved_symbol_id = e.dst_id AND sr.resolution = 'resolved' AND sr.resolution_source <> 'compiler') OR (e.source_id = (SELECT id FROM edge_sources WHERE name = 'source_code') AND EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.start_col = e.evidence_col AND sr.resolution_source <> 'compiler') AND NOT EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.start_col = e.evidence_col AND sr.resolution_source = 'compiler'))) UNION ALL SELECT e.id FROM files f CROSS JOIN edges e INDEXED BY idx_edges_evidence_path ON e.evidence_path = f.path AND e.index_run_id = f.index_run_id WHERE f.index_run_id = ? AND e.source_id <> 1 AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('CALLS','INSTANTIATES','EXTENDS','IMPLEMENTS','REFERENCES','DOCUMENTS')) AND (EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.resolved_symbol_id = e.dst_id AND sr.resolution = 'resolved' AND sr.resolution_source <> 'compiler') OR (e.source_id = (SELECT id FROM edge_sources WHERE name = 'source_code') AND EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.start_col = e.evidence_col AND sr.resolution_source <> 'compiler') AND NOT EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.start_col = e.evidence_col AND sr.resolution_source = 'compiler'))))
+DELETE FROM edges WHERE id IN ( SELECT e.id FROM files f CROSS JOIN edges e INDEXED BY idx_edges_evidence ON e.evidence_file_id = f.id WHERE f.index_run_id = ? AND e.index_run_id = f.index_run_id AND e.source_id <> 1 AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('CALLS','INSTANTIATES','EXTENDS','IMPLEMENTS','REFERENCES','DOCUMENTS','WRITES')) AND NOT (e.kind_id = (SELECT id FROM edge_kinds WHERE name = 'WRITES') AND EXISTS ( SELECT 1 FROM table_accesses ta WHERE ta.file_id = f.id AND ta.start_line = e.evidence_line AND ta.bound_symbol_id = e.dst_id)) AND (EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.resolved_symbol_id = e.dst_id AND sr.resolution = 'resolved' AND sr.resolution_source <> 'compiler') OR (e.source_id = (SELECT id FROM edge_sources WHERE name = 'source_code') AND EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.start_col = e.evidence_col AND sr.resolution_source <> 'compiler') AND NOT EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.start_col = e.evidence_col AND sr.resolution_source = 'compiler'))) UNION ALL SELECT e.id FROM files f CROSS JOIN edges e INDEXED BY idx_edges_evidence_path ON e.evidence_path = f.path AND e.index_run_id = f.index_run_id WHERE f.index_run_id = ? AND e.source_id <> 1 AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('CALLS','INSTANTIATES','EXTENDS','IMPLEMENTS','REFERENCES','DOCUMENTS','WRITES')) AND NOT (e.kind_id = (SELECT id FROM edge_kinds WHERE name = 'WRITES') AND EXISTS ( SELECT 1 FROM table_accesses ta WHERE ta.file_id = f.id AND ta.start_line = e.evidence_line AND ta.bound_symbol_id = e.dst_id)) AND (EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.resolved_symbol_id = e.dst_id AND sr.resolution = 'resolved' AND sr.resolution_source <> 'compiler') OR (e.source_id = (SELECT id FROM edge_sources WHERE name = 'source_code') AND EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.start_col = e.evidence_col AND sr.resolution_source <> 'compiler') AND NOT EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.start_col = e.evidence_col AND sr.resolution_source = 'compiler'))))
   SEARCH edges USING INTEGER PRIMARY KEY (rowid=?)
-  LIST SUBQUERY 12
+  LIST SUBQUERY 16
   COMPOUND QUERY
   LEFT-MOST SUBQUERY
   SEARCH f USING COVERING INDEX idx_files_lang (index_run_id=?)
@@ -6507,33 +6482,41 @@ DELETE FROM edges WHERE id IN ( SELECT e.id FROM files f CROSS JOIN edges e INDE
   LIST SUBQUERY 1
   SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
   CREATE BLOOM FILTER
-  CORRELATED SCALAR SUBQUERY 2
-  SEARCH sr USING INDEX idx_refs_bound_sites (resolved_symbol_id=? AND file_id=? AND start_line=?)
-  SCALAR SUBQUERY 3
-  SEARCH edge_sources USING COVERING INDEX sqlite_autoindex_edge_sources_1 (name=?)
+  SCALAR SUBQUERY 2
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH ta USING INDEX idx_access_bound_fk (bound_symbol_id=?)
   CORRELATED SCALAR SUBQUERY 4
+  SEARCH sr USING INDEX idx_refs_bound_sites (resolved_symbol_id=? AND file_id=? AND start_line=?)
+  SCALAR SUBQUERY 5
+  SEARCH edge_sources USING COVERING INDEX sqlite_autoindex_edge_sources_1 (name=?)
+  CORRELATED SCALAR SUBQUERY 6
   SEARCH sr USING INDEX idx_refs_file_line (file_id=? AND start_line=?)
-  CORRELATED SCALAR SUBQUERY 5
+  CORRELATED SCALAR SUBQUERY 7
   SEARCH sr USING INDEX idx_refs_file_line (file_id=? AND start_line=?)
   UNION ALL
   SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
   SEARCH e USING INDEX idx_edges_evidence_path (evidence_path=? AND index_run_id=?)
-  LIST SUBQUERY 7
+  LIST SUBQUERY 9
   SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
   CREATE BLOOM FILTER
-  CORRELATED SCALAR SUBQUERY 8
-  SEARCH sr USING INDEX idx_refs_bound_sites (resolved_symbol_id=? AND file_id=? AND start_line=?)
-  SCALAR SUBQUERY 9
-  SEARCH edge_sources USING COVERING INDEX sqlite_autoindex_edge_sources_1 (name=?)
-  CORRELATED SCALAR SUBQUERY 10
-  SEARCH sr USING INDEX idx_refs_file_line (file_id=? AND start_line=?)
+  SCALAR SUBQUERY 10
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
   CORRELATED SCALAR SUBQUERY 11
+  SEARCH ta USING INDEX idx_access_bound_fk (bound_symbol_id=?)
+  CORRELATED SCALAR SUBQUERY 12
+  SEARCH sr USING INDEX idx_refs_bound_sites (resolved_symbol_id=? AND file_id=? AND start_line=?)
+  SCALAR SUBQUERY 13
+  SEARCH edge_sources USING COVERING INDEX sqlite_autoindex_edge_sources_1 (name=?)
+  CORRELATED SCALAR SUBQUERY 14
+  SEARCH sr USING INDEX idx_refs_file_line (file_id=? AND start_line=?)
+  CORRELATED SCALAR SUBQUERY 15
   SEARCH sr USING INDEX idx_refs_file_line (file_id=? AND start_line=?)
 
 ### registry.resetResolutions
-DELETE FROM edges WHERE id IN ( SELECT e.id FROM files f CROSS JOIN edges e INDEXED BY idx_edges_evidence ON e.evidence_file_id = f.id WHERE f.index_run_id = ? AND f.id IN (?) AND e.index_run_id = f.index_run_id AND e.source_id <> 1 AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('CALLS','INSTANTIATES','EXTENDS','IMPLEMENTS','REFERENCES','DOCUMENTS')) AND (EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.resolved_symbol_id = e.dst_id AND sr.resolution = 'resolved' AND sr.resolution_source <> 'compiler') OR (e.source_id = (SELECT id FROM edge_sources WHERE name = 'source_code') AND EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.start_col = e.evidence_col AND sr.resolution_source <> 'compiler') AND NOT EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.start_col = e.evidence_col AND sr.resolution_source = 'compiler'))) UNION ALL SELECT e.id FROM files f CROSS JOIN edges e INDEXED BY idx_edges_evidence_path ON e.evidence_path = f.path AND e.index_run_id = f.index_run_id WHERE f.index_run_id = ? AND f.id IN (?) AND e.source_id <> 1 AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('CALLS','INSTANTIATES','EXTENDS','IMPLEMENTS','REFERENCES','DOCUMENTS')) AND (EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.resolved_symbol_id = e.dst_id AND sr.resolution = 'resolved' AND sr.resolution_source <> 'compiler') OR (e.source_id = (SELECT id FROM edge_sources WHERE name = 'source_code') AND EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.start_col = e.evidence_col AND sr.resolution_source <> 'compiler') AND NOT EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.start_col = e.evidence_col AND sr.resolution_source = 'compiler'))))
+DELETE FROM edges WHERE id IN ( SELECT e.id FROM files f CROSS JOIN edges e INDEXED BY idx_edges_evidence ON e.evidence_file_id = f.id WHERE f.index_run_id = ? AND f.id IN (?) AND e.index_run_id = f.index_run_id AND e.source_id <> 1 AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('CALLS','INSTANTIATES','EXTENDS','IMPLEMENTS','REFERENCES','DOCUMENTS','WRITES')) AND NOT (e.kind_id = (SELECT id FROM edge_kinds WHERE name = 'WRITES') AND EXISTS ( SELECT 1 FROM table_accesses ta WHERE ta.file_id = f.id AND ta.start_line = e.evidence_line AND ta.bound_symbol_id = e.dst_id)) AND (EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.resolved_symbol_id = e.dst_id AND sr.resolution = 'resolved' AND sr.resolution_source <> 'compiler') OR (e.source_id = (SELECT id FROM edge_sources WHERE name = 'source_code') AND EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.start_col = e.evidence_col AND sr.resolution_source <> 'compiler') AND NOT EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.start_col = e.evidence_col AND sr.resolution_source = 'compiler'))) UNION ALL SELECT e.id FROM files f CROSS JOIN edges e INDEXED BY idx_edges_evidence_path ON e.evidence_path = f.path AND e.index_run_id = f.index_run_id WHERE f.index_run_id = ? AND f.id IN (?) AND e.source_id <> 1 AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('CALLS','INSTANTIATES','EXTENDS','IMPLEMENTS','REFERENCES','DOCUMENTS','WRITES')) AND NOT (e.kind_id = (SELECT id FROM edge_kinds WHERE name = 'WRITES') AND EXISTS ( SELECT 1 FROM table_accesses ta WHERE ta.file_id = f.id AND ta.start_line = e.evidence_line AND ta.bound_symbol_id = e.dst_id)) AND (EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.resolved_symbol_id = e.dst_id AND sr.resolution = 'resolved' AND sr.resolution_source <> 'compiler') OR (e.source_id = (SELECT id FROM edge_sources WHERE name = 'source_code') AND EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.start_col = e.evidence_col AND sr.resolution_source <> 'compiler') AND NOT EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.start_col = e.evidence_col AND sr.resolution_source = 'compiler'))))
   SEARCH edges USING INTEGER PRIMARY KEY (rowid=?)
-  LIST SUBQUERY 12
+  LIST SUBQUERY 16
   COMPOUND QUERY
   LEFT-MOST SUBQUERY
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
@@ -6541,27 +6524,35 @@ DELETE FROM edges WHERE id IN ( SELECT e.id FROM files f CROSS JOIN edges e INDE
   LIST SUBQUERY 1
   SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
   CREATE BLOOM FILTER
-  CORRELATED SCALAR SUBQUERY 2
-  SEARCH sr USING INDEX idx_refs_bound_sites (resolved_symbol_id=? AND file_id=? AND start_line=?)
-  SCALAR SUBQUERY 3
-  SEARCH edge_sources USING COVERING INDEX sqlite_autoindex_edge_sources_1 (name=?)
+  SCALAR SUBQUERY 2
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH ta USING INDEX idx_access_bound_fk (bound_symbol_id=?)
   CORRELATED SCALAR SUBQUERY 4
+  SEARCH sr USING INDEX idx_refs_bound_sites (resolved_symbol_id=? AND file_id=? AND start_line=?)
+  SCALAR SUBQUERY 5
+  SEARCH edge_sources USING COVERING INDEX sqlite_autoindex_edge_sources_1 (name=?)
+  CORRELATED SCALAR SUBQUERY 6
   SEARCH sr USING INDEX idx_refs_file_line (file_id=? AND start_line=?)
-  CORRELATED SCALAR SUBQUERY 5
+  CORRELATED SCALAR SUBQUERY 7
   SEARCH sr USING INDEX idx_refs_file_line (file_id=? AND start_line=?)
   UNION ALL
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH e USING INDEX idx_edges_evidence_path (evidence_path=? AND index_run_id=?)
-  LIST SUBQUERY 7
+  LIST SUBQUERY 9
   SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
   CREATE BLOOM FILTER
-  CORRELATED SCALAR SUBQUERY 8
-  SEARCH sr USING INDEX idx_refs_bound_sites (resolved_symbol_id=? AND file_id=? AND start_line=?)
-  SCALAR SUBQUERY 9
-  SEARCH edge_sources USING COVERING INDEX sqlite_autoindex_edge_sources_1 (name=?)
-  CORRELATED SCALAR SUBQUERY 10
-  SEARCH sr USING INDEX idx_refs_file_line (file_id=? AND start_line=?)
+  SCALAR SUBQUERY 10
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
   CORRELATED SCALAR SUBQUERY 11
+  SEARCH ta USING INDEX idx_access_bound_fk (bound_symbol_id=?)
+  CORRELATED SCALAR SUBQUERY 12
+  SEARCH sr USING INDEX idx_refs_bound_sites (resolved_symbol_id=? AND file_id=? AND start_line=?)
+  SCALAR SUBQUERY 13
+  SEARCH edge_sources USING COVERING INDEX sqlite_autoindex_edge_sources_1 (name=?)
+  CORRELATED SCALAR SUBQUERY 14
+  SEARCH sr USING INDEX idx_refs_file_line (file_id=? AND start_line=?)
+  CORRELATED SCALAR SUBQUERY 15
   SEARCH sr USING INDEX idx_refs_file_line (file_id=? AND start_line=?)
 
 ### registry.restoreDisputedTx

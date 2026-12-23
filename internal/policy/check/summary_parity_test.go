@@ -24,6 +24,15 @@ import (
 // (loadDepGraphJoined), as it does whenever the summaries are not fresh.
 type liveRegistry struct{ r *registry.Registry }
 
+func (l liveRegistry) DeprecatedSymbols(ctx context.Context, id int64) ([]model.Symbol, error) {
+	return l.r.DeprecatedSymbols(ctx, id)
+}
+func (l liveRegistry) EdgeRowsInto(ctx context.Context, id int64, dst []int64) ([]model.Edge, error) {
+	return l.r.EdgeRowsInto(ctx, id, dst)
+}
+func (l liveRegistry) SymbolRowsByIDs(ctx context.Context, id int64, ids []int64) ([]model.Symbol, error) {
+	return l.r.SymbolRowsByIDs(ctx, id, ids)
+}
 func (l liveRegistry) Files(ctx context.Context, run int64) ([]model.File, error) {
 	return l.r.Files(ctx, run)
 }
