@@ -39,6 +39,15 @@ func (l depLiveRegistry) Symbols(ctx context.Context, run int64) ([]model.Symbol
 func (l depLiveRegistry) Edges(ctx context.Context, run int64) ([]model.Edge, error) {
 	return l.r.Edges(ctx, run)
 }
+func (l depLiveRegistry) DeprecatedSymbols(ctx context.Context, id int64) ([]model.Symbol, error) {
+	return l.r.DeprecatedSymbols(ctx, id)
+}
+func (l depLiveRegistry) EdgeRowsInto(ctx context.Context, id int64, dst []int64) ([]model.Edge, error) {
+	return l.r.EdgeRowsInto(ctx, id, dst)
+}
+func (l depLiveRegistry) SymbolRowsByIDs(ctx context.Context, id int64, ids []int64) ([]model.Symbol, error) {
+	return l.r.SymbolRowsByIDs(ctx, id, ids)
+}
 func (l depLiveRegistry) TopLevelEdges(ctx context.Context, run int64) ([]registry.TopLevelEdge, error) {
 	return l.r.TopLevelEdges(ctx, run)
 }

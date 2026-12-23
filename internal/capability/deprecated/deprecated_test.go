@@ -2,6 +2,7 @@ package deprecated
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -13,9 +14,34 @@ type fake struct {
 	edges []model.Edge
 }
 
-func (f fake) Files(context.Context, int64) ([]model.File, error)     { return f.files, nil }
-func (f fake) Symbols(context.Context, int64) ([]model.Symbol, error) { return f.syms, nil }
-func (f fake) Edges(context.Context, int64) ([]model.Edge, error)     { return f.edges, nil }
+func (f fake) Files(context.Context, int64) ([]model.File, error) { return f.files, nil }
+
+func (f fake) DeprecatedSymbols(context.Context, int64) (out []model.Symbol, _ error) {
+	for _, s := range f.syms {
+		if s.Deprecated {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+func (f fake) EdgeRowsInto(_ context.Context, _ int64, dst []int64) (out []model.Edge, _ error) {
+	for _, e := range f.edges {
+		if slices.Contains(dst, e.DstID) {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+func (f fake) SymbolRowsByIDs(_ context.Context, _ int64, ids []int64) (out []model.Symbol, _ error) {
+	for _, s := range f.syms {
+		if slices.Contains(ids, s.ID) {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
 
 func call(src, dst int64, c model.Confidence, file string, line int) model.Edge {
 	return model.Edge{SrcID: src, DstID: dst, Kind: "CALLS", Confidence: c,

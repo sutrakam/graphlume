@@ -26,8 +26,9 @@ import (
 // Registry is the index read surface the report needs.
 type Registry interface {
 	Files(ctx context.Context, runID int64) ([]model.File, error)
-	Symbols(ctx context.Context, runID int64) ([]model.Symbol, error)
-	Edges(ctx context.Context, runID int64) ([]model.Edge, error)
+	DeprecatedSymbols(ctx context.Context, runID int64) ([]model.Symbol, error)
+	EdgeRowsInto(ctx context.Context, runID int64, dstIDs []int64) ([]model.Edge, error)
+	SymbolRowsByIDs(ctx context.Context, runID int64, ids []int64) ([]model.Symbol, error)
 }
 
 // DefaultLimit is how many deprecated definitions a report lists.
@@ -81,27 +82,46 @@ type Report struct {
 	Limits    string         `json:"limits"`
 }
 
-// Find builds the report for one index run.
+// Find builds the report for one index run. It reads the deprecated
+// definitions, the edges into them and those edges' sources, not the whole
+// index: few definitions of a repository are deprecated, and on an index of
+// 250,000 symbols reading every symbol and edge took 7 seconds.
 func Find(ctx context.Context, reg Registry, runID int64, o Options) (Report, error) {
 	files, err := reg.Files(ctx, runID)
 	if err != nil {
 		return Report{}, fmt.Errorf("deprecated: files: %w", err)
 	}
-	syms, err := reg.Symbols(ctx, runID)
+	syms, err := reg.DeprecatedSymbols(ctx, runID)
 	if err != nil {
 		return Report{}, fmt.Errorf("deprecated: symbols: %w", err)
 	}
-	edges, err := reg.Edges(ctx, runID)
+	ids := make([]int64, len(syms))
+	for i := range syms {
+		ids[i] = syms[i].ID
+	}
+	edges, err := reg.EdgeRowsInto(ctx, runID, ids)
 	if err != nil {
 		return Report{}, fmt.Errorf("deprecated: edges: %w", err)
+	}
+	var srcIDs []int64
+	seen := map[int64]bool{}
+	for _, e := range edges {
+		if !seen[e.SrcID] {
+			seen[e.SrcID] = true
+			srcIDs = append(srcIDs, e.SrcID)
+		}
+	}
+	sources, err := reg.SymbolRowsByIDs(ctx, runID, srcIDs)
+	if err != nil {
+		return Report{}, fmt.Errorf("deprecated: callers: %w", err)
 	}
 	path := make(map[int64]string, len(files))
 	for _, f := range files {
 		path[f.ID] = f.Path
 	}
-	byID := make(map[int64]*model.Symbol, len(syms))
-	for i := range syms {
-		byID[syms[i].ID] = &syms[i]
+	byID := make(map[int64]*model.Symbol, len(sources))
+	for i := range sources {
+		byID[sources[i].ID] = &sources[i]
 	}
 	deps := map[string]bool{}
 	for _, k := range model.DependencyKinds {
@@ -110,9 +130,8 @@ func Find(ctx context.Context, reg Registry, runID int64, o Options) (Report, er
 	floor := o.MinConfidence.Rank()
 	callers := map[int64][]Caller{}
 	for _, e := range edges {
-		dst := byID[e.DstID]
 		src := byID[e.SrcID]
-		if dst == nil || src == nil || !dst.Deprecated || src.Deprecated || e.SrcID == e.DstID {
+		if src == nil || src.Deprecated {
 			continue
 		}
 		if !deps[string(e.Kind)] || e.Confidence.Rank() < floor {
@@ -122,7 +141,7 @@ func Find(ctx context.Context, reg Registry, runID int64, o Options) (Report, er
 		if file == "" {
 			file, line = path[src.FileID], src.Range.Start.Line
 		}
-		callers[dst.ID] = append(callers[dst.ID], Caller{
+		callers[e.DstID] = append(callers[e.DstID], Caller{
 			Name: src.Name, Path: file, Line: line,
 			Kind: strings.ToLower(string(e.Kind)), Confidence: string(e.Confidence),
 		})
@@ -130,7 +149,7 @@ func Find(ctx context.Context, reg Registry, runID int64, o Options) (Report, er
 	rep := Report{Entries: []Entry{}, ByTier: map[string]int{}, Limits: Limits}
 	for i := range syms {
 		s := &syms[i]
-		if !s.Deprecated || !strings.HasPrefix(path[s.FileID], o.Path) {
+		if !strings.HasPrefix(path[s.FileID], o.Path) {
 			continue
 		}
 		rep.Deprecated++

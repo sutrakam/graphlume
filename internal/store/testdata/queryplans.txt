@@ -5,7 +5,7 @@
 # re-plan only with: go test ./internal/store -run TestEveryIndexIsUsed -update
 # Sites starting "fk " are not captured: they are the child lookup SQLite runs
 # for each foreign key when a parent row is deleted.
-# source-fingerprint: cce8936ec44e79b1
+# source-fingerprint: 00ec624099793341
 
 ### captest.BuildSynthetic
 SELECT count(*) FROM edges_v WHERE index_run_id = ?
@@ -1439,6 +1439,12 @@ SELECT EXISTS (SELECT 1 FROM index_runs WHERE id = ?1 AND committed = 1) AND NOT
   SCALAR SUBQUERY 2
   SEARCH file_rollup_dirty USING PRIMARY KEY (index_run_id=?)
 
+### registry.(*Registry).DeprecatedSymbols
+SELECT s.id, s.file_id, s.kind, s.name, s.fqn, s.start_line, s.start_col, s.end_line, s.end_col, COALESCE(s.signature,''), COALESCE(s.doc,''), s.exported, s.confidence, s.source, s.param_count, s.flags FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind <> 'file' AND s.flags & ? <> 0 ORDER BY f.path, s.start_line, s.fqn
+  SEARCH s USING INDEX idx_symbols_name (index_run_id=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
 ### registry.(*Registry).DocLinks
 SELECT e.id, e.src_id, e.dst_id, e.kind, e.confidence, e.source, e.evidence_file, e.evidence_line, COALESCE(e.detail, '') FROM edges_v e WHERE e.src_id IN (SELECT value FROM json_each(?)) AND e.index_run_id = ?
   SEARCH e USING INDEX edges_identity (index_run_id=? AND src_id=?)
@@ -2028,6 +2034,19 @@ SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, 
   CORRELATED SCALAR SUBQUERY 3
   SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).EdgeRowsInto
+SELECT id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, evidence_col, source, COALESCE(detail,'') FROM edges_v WHERE index_run_id = ? AND dst_id IN (?) AND NOT EXISTS (SELECT 1 FROM symbols fc WHERE fc.id = edges_v.src_id AND fc.kind = 'file') ORDER BY src_id, dst_id, kind, evidence_file, evidence_line
+  SEARCH e USING INDEX edges_identity (index_run_id=?)
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH fc USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 6
+  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 4
+  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 5
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR LAST 3 TERMS OF ORDER BY
 
 ### registry.(*Registry).EdgeTargets
 SELECT DISTINCT dst_id FROM edges_v WHERE index_run_id = ? AND kind = ? ORDER BY dst_id
@@ -3721,6 +3740,10 @@ SELECT s.id, f.content_hash, cf.content_hash, sc.covered_lines, sc.total_lines, 
 ### registry.(*Registry).SymbolDoc
 SELECT COALESCE(doc,'') FROM symbols WHERE id = ?
   SEARCH symbols USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).SymbolRowsByIDs
+SELECT s.id, s.file_id, s.kind, s.name, s.fqn, s.start_line, s.start_col, s.end_line, s.end_col, COALESCE(s.signature,''), COALESCE(s.doc,''), s.exported, s.confidence, s.source, s.param_count, s.flags FROM symbols s WHERE s.index_run_id = ? AND s.kind <> 'file' AND s.id IN (?) ORDER BY s.id
+  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).SymbolStableKey
 SELECT stable_key FROM symbols WHERE index_run_id = ? AND id = ?

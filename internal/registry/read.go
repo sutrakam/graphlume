@@ -302,9 +302,34 @@ func (r *Registry) Edges(ctx context.Context, runID int64) ([]model.Edge, error)
 	if err != nil {
 		return nil, fmt.Errorf("registry: list edges: %w", err)
 	}
-	defer rows.Close()
+	return scanEdgeRows(rows, runID, nil)
+}
 
+// EdgeRowsInto returns the edges of the run that end at one of dstIDs, as Edges
+// reads them; the edges of one destination keep the order Edges gives them.
+func (r *Registry) EdgeRowsInto(ctx context.Context, runID int64, dstIDs []int64) ([]model.Edge, error) {
 	var out []model.Edge
+	for start := 0; start < len(dstIDs); start += idChunk {
+		chunk := dstIDs[start:min(start+idChunk, len(dstIDs))]
+		rows, err := r.db.QueryContext(ctx, `
+			SELECT id, src_id, dst_id, kind, confidence,
+			       evidence_file, evidence_line, evidence_col, source, COALESCE(detail,'')
+			  FROM edges_v WHERE index_run_id = ? AND dst_id IN (`+placeholders(len(chunk))+`)
+			   AND NOT EXISTS (SELECT 1 FROM symbols fc WHERE fc.id = edges_v.src_id AND fc.kind = 'file')
+			 ORDER BY src_id, dst_id, kind, evidence_file, evidence_line`, runArgs(runID, chunk)...)
+		if err != nil {
+			return nil, fmt.Errorf("registry: edges into symbols: %w", err)
+		}
+		if out, err = scanEdgeRows(rows, runID, out); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// scanEdgeRows appends the rows of an Edges-shaped query to out and closes rows.
+func scanEdgeRows(rows *sql.Rows, runID int64, out []model.Edge) ([]model.Edge, error) {
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var e model.Edge
 		var kind, conf, src string

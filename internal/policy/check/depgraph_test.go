@@ -26,6 +26,15 @@ func (p plainRegistry) Symbols(ctx context.Context, id int64) ([]model.Symbol, e
 func (p plainRegistry) Edges(ctx context.Context, id int64) ([]model.Edge, error) {
 	return p.r.Edges(ctx, id)
 }
+func (p plainRegistry) DeprecatedSymbols(ctx context.Context, id int64) ([]model.Symbol, error) {
+	return p.r.DeprecatedSymbols(ctx, id)
+}
+func (p plainRegistry) EdgeRowsInto(ctx context.Context, id int64, dst []int64) ([]model.Edge, error) {
+	return p.r.EdgeRowsInto(ctx, id, dst)
+}
+func (p plainRegistry) SymbolRowsByIDs(ctx context.Context, id int64, ids []int64) ([]model.Symbol, error) {
+	return p.r.SymbolRowsByIDs(ctx, id, ids)
+}
 func (p plainRegistry) TopLevelEdges(ctx context.Context, id int64) ([]registry.TopLevelEdge, error) {
 	return p.r.TopLevelEdges(ctx, id)
 }
