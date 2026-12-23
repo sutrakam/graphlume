@@ -3158,11 +3158,16 @@ function sqlQueryView() {
   });
   const resultBox = h('div', { id: 'sql-result-container' });
 
+  // Only the last query run may draw: the default query's answer can arrive
+  // after the answer to one the reader typed meanwhile.
+  let latest = 0;
   async function execute(sql) {
+    const seq = ++latest;
     resultBox.replaceChildren(h('p', { class: 'sub', text: 'Executing query against graph index...' }));
     try {
       const LIMIT = 200;
       const a = await ask('graph', { query: sql, limit: LIMIT });
+      if (seq !== latest) return;
       if (a.failed) { resultBox.replaceChildren(emptyState(a)); return; }
       const rows = structuredRows(a);
       if (!rows.length) {
@@ -3186,6 +3191,7 @@ function sqlQueryView() {
       );
       toast('SQL query executed successfully');
     } catch (err) {
+      if (seq !== latest) return;
       resultBox.replaceChildren(h('div', { class: 'note caution' }, h('h3', { text: 'SQL Error' }), h('p', { text: err.message })));
     }
   }

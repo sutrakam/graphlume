@@ -21,3 +21,28 @@ test('guard: the SQL page refuses a write statement with a clear message', async
   await input.press('Enter');
   await expect(page.locator('#sql-result-container')).toContainText(/read-only|not allowed|only SELECT/i);
 });
+
+test('the SQL page keeps the answer to the last query run, whichever arrives last', async ({ page }) => {
+  // The page runs its default query when it opens. Hold that answer back until
+  // the reader's own query has been answered.
+  let release = () => {};
+  const held = new Promise<void>((r) => { release = r; });
+  await page.route('**/api/v1/tools/graph', async (r) => {
+    if (!(r.request().postData() ?? '').includes('GROUP BY kind')) return r.continue();
+    const answer = await r.fetch();
+    await held;
+    await r.fulfill({ response: answer });
+  });
+  await open(page, 'sql');
+  const input = page.locator('#view input.term-input');
+  await input.fill('delete from symbols');
+  await input.press('Enter');
+  const box = page.locator('#sql-result-container');
+  await expect(box).toContainText(/read-only|not allowed|only SELECT/i);
+  const response = page.waitForResponse((x) => (x.request().postData() ?? '').includes('GROUP BY kind'));
+  release();
+  await (await response).finished();
+  // Give the page time to handle the late answer.
+  await page.evaluate(() => new Promise((r) => { setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(r)), 100); }));
+  await expect(box).toContainText(/read-only|not allowed|only SELECT/i);
+});
