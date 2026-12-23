@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -329,6 +330,23 @@ func (v *viewGate) authorised(w http.ResponseWriter, r *http.Request) bool {
 	}
 	http.Error(w, "this viewer needs the one-time URL 'graphlume view' printed; that URL works once", http.StatusUnauthorized)
 	return false
+}
+
+// withoutToken is the address u names, on this server, with its login token
+// dropped: where a gate sends the browser once the token became a cookie. A
+// request path that reads as another host ("//host/", "/\\host/") or holds
+// a character a browser drops from an address goes to "/" instead, so a
+// login never sends the browser to another site.
+func withoutToken(u *url.URL) string {
+	q := u.Query()
+	q.Del("token")
+	next := *u
+	next.RawQuery = q.Encode()
+	t := next.RequestURI()
+	if !strings.HasPrefix(t, "/") || strings.HasPrefix(t, "//") || strings.HasPrefix(t, "/\\") || strings.ContainsFunc(t, unicode.IsControl) {
+		return "/"
+	}
+	return t
 }
 
 // checkPaths refuses a tool call that names a file the index does not hold.

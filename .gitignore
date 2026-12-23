@@ -86,24 +86,22 @@ docs/archive/
 /docs/plans/
 /docs/rfc-review/
 /docs/verification/
-/docs/architecture-gtm-audit-*.md
-/docs/competitive-cto-strategy-*.md
+/docs/*-audit-20*.md
+/docs/*-strategy-20*.md
 /docs/*-gap-analysis-*.md
-/docs/scaling-challenges-for-architect-review.md
+/docs/*-for-*-review.md
 /internal-notes/
 
 # Growth planning working copies (kept local)
 docs/growth/ALIGNMENT.md
 docs/growth/PLAN.md
+docs/growth/SUBMISSIONS.md
 
 # Maintainer-only documents kept on disk under internal-notes/ (never published)
 /docs/design/
 /docs/corpus.md
-/docs/growth/SUBMISSIONS.md
-/docs/growth/ALIGNMENT.md
-/docs/growth/PLAN.md
 /docs/internal/
-/RELEASE_READINESS_REPORT.md
+/*_REPORT.md
 
 # Docs site (mkdocs.yml): build output and the local toolchain
 /site/

@@ -12,7 +12,7 @@ import (
 
 // refreshCostEnv names an indexed repository root to measure the edit check
 // on, or "fixture" for a small project indexed here. Unset, the test skips: it
-// measures, it does not judge (audit finding C5).
+// measures, it does not judge.
 const refreshCostEnv = "GRAPHLUME_BENCH_REFRESH_ROOT"
 
 // TestMeasureNoChangeRefreshCost times Refresh on a tree with nothing changed:

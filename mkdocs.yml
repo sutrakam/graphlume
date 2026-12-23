@@ -103,9 +103,9 @@ exclude_docs: |
   /plans/
   /superpowers/
   /rfc-review/
-  /architecture-gtm-audit-2026-11-25.md
-  /competitive-cto-strategy-2026-11-25.md
-  /scaling-challenges-for-*.md
+  /*-audit-20*.md
+  /*-strategy-20*.md
+  /*-for-*-review.md
   /corpus.md
   /reference/cli.md
   /assets/architecture-*

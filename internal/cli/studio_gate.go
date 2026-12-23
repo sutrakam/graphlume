@@ -5,9 +5,6 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"net/http"
-	"net/url"
-	"strings"
-	"unicode"
 )
 
 // studioCookie is the session cookie a Studio visit trades the login token for.
@@ -45,21 +42,4 @@ func (s *studioGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("WWW-Authenticate", `Cookie realm="graphlume-studio"`)
 	http.Error(w, "this Studio needs the URL 'graphlume studio' printed; it belongs to the user who started it", http.StatusUnauthorized)
-}
-
-// withoutToken is the address u names, on this server, with its login token
-// dropped: where a gate sends the browser once the token became a cookie. A
-// request path that reads as another host ("//host/", "/\\host/") or holds
-// a character a browser drops from an address goes to "/" instead, so a
-// login never sends the browser to another site.
-func withoutToken(u *url.URL) string {
-	q := u.Query()
-	q.Del("token")
-	next := *u
-	next.RawQuery = q.Encode()
-	t := next.RequestURI()
-	if !strings.HasPrefix(t, "/") || strings.HasPrefix(t, "//") || strings.HasPrefix(t, "/\\") || strings.ContainsFunc(t, unicode.IsControl) {
-		return "/"
-	}
-	return t
 }

@@ -23,8 +23,7 @@ func TestShippedDocsMakeNoBannedClaims(t *testing.T) {
 	}
 	// Internal notes, absent from the public tree.
 	skip := []string{"docs/rfc-review/", "docs/plans/", "docs/design/", "docs/verification/", "docs/superpowers/", // publish: private path
-		"docs/internal/", "docs/architecture-gtm-audit", "docs/competitive-cto-strategy",
-		"docs/scaling-challenges-for-architect-review.md", "CHANGELOG.md"} // publish: private path
+		"docs/internal/", "CHANGELOG.md"}
 	root := filepath.Join("..", "..")
 	var files []string
 	for _, rel := range doccheck.VisibleFiles(root) {

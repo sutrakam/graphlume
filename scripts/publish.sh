@@ -96,6 +96,7 @@ leaks=$(cd "$out" && grep -rnI -i -e 'github.com/satyendrakumarsingh' -e 'satyen
 # to it as a repository file dangles; naming it (the generator) does not.
 dangling=$(cd "$out" && grep -rnI -e 'docs/verification/' -e 'docs/design/' -e 'docs/plans/' -e 'internal/studio' -e 'tests/studio' \
   -e "'internal', 'studio'" -e 'docs/superpowers' -e 'docs/rfc-review' -e 'architecture-and-implementation.md' \
+  -e 'architecture-gtm' -e 'competitive-cto' -e 'RELEASE_READINESS' -e 'studio_gate' \
   -e 'scaling-challenges-for-architect-review' -e 'scripts/publish' -e 'scripts/pre-push.sh' -e 'scripts/importpr' \
   -e '](llms-full.txt' -e '](\.\./llms-full.txt' -e 'blob/main/llms-full.txt' -e 'sutrakam/graphlume/main/llms-full.txt' -e 'docs/reference/cli.md' \
   -e 'docs/alternatives.md' -e 'growth/messaging' -e 'benchmarks/agent' -e 'run_agent_eval' -e 'evals/agentic' \
