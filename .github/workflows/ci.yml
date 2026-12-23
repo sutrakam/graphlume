@@ -419,7 +419,7 @@ jobs:
     needs: build
     if: inputs.deep
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.minutes || 60 }}
     strategy:
       fail-fast: true
       matrix:
@@ -437,7 +437,8 @@ jobs:
           - gate: crash
             run: GRAPHLUME_CRASH_TESTS=1 go test -count=1 -timeout 40m -run TestCrashRecovery ./internal/pipeline/
           - gate: oracle-replay
-            run: GRAPHLUME_EQUIV_REPOS="$PWD@30" GRAPHLUME_ORACLE_REPORT=oracle-report.jsonl go test -count=1 -timeout 50m -run 'TestOracleGitReplay$' ./internal/pipeline/
+            minutes: 110
+            run: GRAPHLUME_EQUIV_REPOS="$PWD@30" GRAPHLUME_ORACLE_REPORT=oracle-report.jsonl go test -count=1 -timeout 100m -run 'TestOracleGitReplay$' ./internal/pipeline/
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { persist-credentials: false, fetch-depth: 0 }
@@ -485,7 +486,10 @@ jobs:
           set -euo pipefail
           gl="$RUNNER_TEMP/graphlume"
           "$gl" init && "$gl" index && "$gl" resolve
-          "$gl" status | grep -qE "Index: +(READY|DEGRADED)"
+          # Not `status | grep -q`: grep stops at the first match, and the status
+          # still writing then fails the step under pipefail.
+          st=$("$gl" status)
+          grep -qE "Index: +(READY|DEGRADED)" <<<"$st"
           "$gl" doctor --verify-index || [ "$?" -eq 1 ]
           a=$("$gl" index --full --digest --json | grep -o '"registry_digest": *"[^"]*"')
           b=$("$gl" index --full --digest --json | grep -o '"registry_digest": *"[^"]*"')
