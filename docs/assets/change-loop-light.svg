@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 250" role="img" aria-labelledby="t d"><title id="t">A safer change, from task to pull request</title><desc id="d">Five steps: scope the task, check its impact, edit, verify the finished change, and report on the pull request.</desc><style>text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif}.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}@media (prefers-reduced-motion:no-preference){.f{animation:f 1.6s linear infinite}@keyframes f{to{stroke-dashoffset:-28}}.p{animation:p 3s ease-in-out infinite}@keyframes p{50%{stroke-opacity:.75}}.s{animation:s 7s ease-in-out infinite}@keyframes s{0%{stroke-opacity:0}6%,18%{stroke-opacity:1}26%,100%{stroke-opacity:0}}}</style><rect width="1200" height="250" rx="20" fill="#f7f8fb"/><g ><path d="M234 135H264" fill="none" stroke="#dfe2ea" stroke-width="3"/><path d="M234 135H264" class="f" style="animation-delay:-0.0s" fill="none" stroke="#0e9f8e" stroke-width="3" stroke-linecap="round" stroke-dasharray="10 18"/></g>
+<rect x="30" y="30" width="204" height="190" rx="14" fill="#ffffff" stroke="#dfe2ea" stroke-width="1.5" />
+<rect x="30" y="30" width="204" height="190" rx="14" fill="#ffffff" stroke="#0e9f8e" stroke-width="3" fill-opacity="0" class="s" style="animation-delay:0.0s" stroke-opacity="0"/>
+<circle cx="64" cy="70" r="15" fill="#e3f3f0"/>
+<text x="64" y="76" font-size="16" font-weight="700" fill="#0a7468" text-anchor="middle" >1</text>
+<text x="90" y="77" font-size="21" font-weight="700" fill="#12142a" text-anchor="start" >Scope</text>
+<text x="50" y="124" font-size="17" font-weight="600" fill="#0a7468" text-anchor="start" class="m" >scope</text>
+<text x="50" y="164" font-size="16" font-weight="400" fill="#5b6177" text-anchor="start" >Files to read,</text>
+<text x="50" y="188" font-size="16" font-weight="400" fill="#5b6177" text-anchor="start" >tests to run</text>
+<g ><path d="M468 135H498" fill="none" stroke="#dfe2ea" stroke-width="3"/><path d="M468 135H498" class="f" style="animation-delay:-0.3s" fill="none" stroke="#0e9f8e" stroke-width="3" stroke-linecap="round" stroke-dasharray="10 18"/></g>
+<rect x="264" y="30" width="204" height="190" rx="14" fill="#ffffff" stroke="#dfe2ea" stroke-width="1.5" />
+<rect x="264" y="30" width="204" height="190" rx="14" fill="#ffffff" stroke="#0e9f8e" stroke-width="3" fill-opacity="0" class="s" style="animation-delay:1.4s" stroke-opacity="0"/>
+<circle cx="298" cy="70" r="15" fill="#e3f3f0"/>
+<text x="298" y="76" font-size="16" font-weight="700" fill="#0a7468" text-anchor="middle" >2</text>
+<text x="324" y="77" font-size="21" font-weight="700" fill="#12142a" text-anchor="start" >Impact</text>
+<text x="284" y="124" font-size="17" font-weight="600" fill="#0a7468" text-anchor="start" class="m" >impact</text>
+<text x="284" y="164" font-size="16" font-weight="400" fill="#5b6177" text-anchor="start" >What the change</text>
+<text x="284" y="188" font-size="16" font-weight="400" fill="#5b6177" text-anchor="start" >can break</text>
+<g ><path d="M702 135H732" fill="none" stroke="#dfe2ea" stroke-width="3"/><path d="M702 135H732" class="f" style="animation-delay:-0.6s" fill="none" stroke="#0e9f8e" stroke-width="3" stroke-linecap="round" stroke-dasharray="10 18"/></g>
+<rect x="498" y="30" width="204" height="190" rx="14" fill="#ffffff" stroke="#dfe2ea" stroke-width="1.5" />
+<rect x="498" y="30" width="204" height="190" rx="14" fill="#ffffff" stroke="#0e9f8e" stroke-width="3" fill-opacity="0" class="s" style="animation-delay:2.8s" stroke-opacity="0"/>
+<circle cx="532" cy="70" r="15" fill="#e3f3f0"/>
+<text x="532" y="76" font-size="16" font-weight="700" fill="#0a7468" text-anchor="middle" >3</text>
+<text x="558" y="77" font-size="21" font-weight="700" fill="#12142a" text-anchor="start" >Edit</text>
+<text x="518" y="124" font-size="17" font-weight="600" fill="#0a7468" text-anchor="start" class="m" >your agent</text>
+<text x="518" y="164" font-size="16" font-weight="400" fill="#5b6177" text-anchor="start" >The index updates</text>
+<text x="518" y="188" font-size="16" font-weight="400" fill="#5b6177" text-anchor="start" >as files change</text>
+<g ><path d="M936 135H966" fill="none" stroke="#dfe2ea" stroke-width="3"/><path d="M936 135H966" class="f" style="animation-delay:-0.8999999999999999s" fill="none" stroke="#0e9f8e" stroke-width="3" stroke-linecap="round" stroke-dasharray="10 18"/></g>
+<rect x="732" y="30" width="204" height="190" rx="14" fill="#ffffff" stroke="#dfe2ea" stroke-width="1.5" />
+<rect x="732" y="30" width="204" height="190" rx="14" fill="#ffffff" stroke="#0e9f8e" stroke-width="3" fill-opacity="0" class="s" style="animation-delay:4.199999999999999s" stroke-opacity="0"/>
+<circle cx="766" cy="70" r="15" fill="#e3f3f0"/>
+<text x="766" y="76" font-size="16" font-weight="700" fill="#0a7468" text-anchor="middle" >4</text>
+<text x="792" y="77" font-size="21" font-weight="700" fill="#12142a" text-anchor="start" >Verify</text>
+<text x="752" y="124" font-size="17" font-weight="600" fill="#0a7468" text-anchor="start" class="m" >verify</text>
+<text x="752" y="164" font-size="16" font-weight="400" fill="#5b6177" text-anchor="start" >Broken callers</text>
+<text x="752" y="188" font-size="16" font-weight="400" fill="#5b6177" text-anchor="start" >and rules</text>
+<rect x="966" y="30" width="204" height="190" rx="14" fill="#ffffff" stroke="#dfe2ea" stroke-width="1.5" />
+<rect x="966" y="30" width="204" height="190" rx="14" fill="#ffffff" stroke="#0e9f8e" stroke-width="3" fill-opacity="0" class="s" style="animation-delay:5.6s" stroke-opacity="0"/>
+<circle cx="1000" cy="70" r="15" fill="#e3f3f0"/>
+<text x="1000" y="76" font-size="16" font-weight="700" fill="#0a7468" text-anchor="middle" >5</text>
+<text x="1026" y="77" font-size="21" font-weight="700" fill="#12142a" text-anchor="start" >Review</text>
+<text x="986" y="124" font-size="17" font-weight="600" fill="#0a7468" text-anchor="start" class="m" >pr-impact</text>
+<text x="986" y="164" font-size="16" font-weight="400" fill="#5b6177" text-anchor="start" >A report on the</text>
+<text x="986" y="188" font-size="16" font-weight="400" fill="#5b6177" text-anchor="start" >pull request</text></svg>
