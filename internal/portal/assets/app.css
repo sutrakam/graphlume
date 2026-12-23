@@ -87,6 +87,9 @@ button { font: inherit; color: inherit; }
 }
 .top-brand { display: flex; align-items: center; gap: 8px; }
 .crumb-sep { color: var(--ink-3); margin: 0 2px; }
+/* Copy link is one of the bar's controls: as tall as they are, so the width it
+   gives back goes to the search, whose hint must fit in any system's font. */
+.top > .btn { flex: none; height: 32px; padding: 0 14px; font-size: 13px; line-height: 30px; white-space: nowrap; }
 .top-crumb { font-size: 13px; font-weight: 600; color: var(--ink-2); white-space: nowrap; }
 .brand { display: flex; align-items: center; gap: 10px; height: 100%; min-width: 0; text-decoration: none; color: var(--ink); }
 .logo { width: 28px; height: 28px; flex: none; }
@@ -106,6 +109,13 @@ button { font: inherit; color: inherit; }
 .search input:focus { border-color: var(--accent); background: var(--sheet); outline: none; }
 .search input::placeholder { color: var(--ink-3); }
 .search kbd { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); font: 12px var(--mono); color: var(--ink-3); border: 1px solid var(--line-strong); border-radius: 4px; padding: 1px 6px; pointer-events: none; }
+/* A form inside a page: its fields and button in one row, with no room kept
+   for the icon and the key hint only the header's search has. */
+main .search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; min-width: 0; }
+main .note .search { margin-top: 10px; }
+main .search:has(.top-action-btn) { max-width: 820px; }
+main .search input { flex: 1 1 200px; width: auto; min-width: 0; height: 36px; padding: 0 16px; }
+main .search .top-action-btn { flex: none; height: 36px; padding: 0 16px; }
 .jump { position: absolute; left: 0; right: 0; top: calc(100% + 6px); background: var(--sheet); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: 0 18px 48px color-mix(in srgb, var(--ink) 22%, transparent); max-height: min(70vh, 560px); overflow: auto; padding: 6px; display: none; z-index: 40; }
 .jump.on { display: block; }
 .jump-group { font: 650 11px var(--body); text-transform: uppercase; letter-spacing: .6px; color: var(--ink-3); padding: 8px 10px 4px; }
@@ -143,6 +153,7 @@ button { font: inherit; color: inherit; }
    text is still the accessible name; only its size is zero), and the index
    chip keeps its coloured dot. The chip's title still gives the revision. */
 @media (max-width: 1439px) {
+  .top { gap: 10px; }
   #reindex-btn, #doctor-btn, #theme, #dock-btn { width: 32px; padding: 0; }
   .top-right .b-t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .index-chip { font-size: 0; gap: 0; width: 32px; padding: 0; justify-content: center; }
@@ -186,6 +197,7 @@ body.is-map main { padding: 0; max-width: none; height: calc(100vh - 56px - var(
 /* ---------------------------------------------------------------- page */
 .page-title { font-weight: 400; font-size: clamp(24px, 2.1vw, 30px); max-width: 48ch; text-wrap: balance; }
 .lede { margin-top: 6px; font-size: 15px; color: var(--ink-2); max-width: 80ch; }
+.lede + .cols { margin-top: 16px; }
 .actions { margin-top: 18px; display: flex; flex-wrap: wrap; gap: 10px; }
 .section { margin-top: 20px; padding: 20px 24px 24px; background: var(--sheet); border: 1px solid var(--line); border-radius: 12px; }
 .section > h2 { font-size: 18px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
@@ -248,10 +260,10 @@ body.is-map main { padding: 0; max-width: none; height: calc(100vh - 56px - var(
 .proof-steps { margin: 8px 0; }
 .proof-box .top-action-btn { margin-top: 8px; }
 @media (max-width: 1439px) { .proof-chip { display: none; } }
-/* From 1440 to 1599 the header has no room for the pill's words (the right
+/* From 1440 to 1879 the header has no room for the pill's words (the right
    cluster would push the page sideways): it shows its dot, as the index chip
    does below 1440, and its title says the rest. */
-@media (min-width: 1440px) and (max-width: 1599px) {
+@media (min-width: 1440px) and (max-width: 1879px) {
   /* The buttons' words would leave the search placeholder cut off, as below
      1440: they keep them for a screen reader and the title, as there. */
   #reindex-btn, #doctor-btn, #theme, #dock-btn { width: 32px; padding: 0; }
@@ -854,10 +866,15 @@ table.locked-table thead th, .table-wrap thead th { height: 40px; min-height: 40
 .mp-guide[hidden] { display: none; }
 .mp-guide-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 
-.diff-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+/* What changed, then what it reaches. Side by side only where the table still
+   has its width; the side notes then go under it. */
+.diff-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
 .diff-changed { margin-top: 20px; }
 .hunk-file { margin: 10px 0; }
 .hunk-file summary { cursor: pointer; }
 .hunk-syms { margin: 6px 0; padding-left: 20px; }
-.impact-worktree { display: block; margin: 8px 0; }
-@media (max-width: 900px) { .diff-split { grid-template-columns: minmax(0, 1fr); } }
+.impact-worktree { display: block; margin: 12px 0 8px; }
+@media (min-width: 1600px) {
+  .diff-split { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+  .diff-reach .with-aside { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+}

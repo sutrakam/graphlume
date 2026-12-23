@@ -26,6 +26,22 @@ test('P-7: the search placeholder is shown whole', async ({ page }) => {
   await expect.poll(() => placeholderFits(page)).toBe(true);
 });
 
+// A Linux system without the page's own fonts draws its text some 15% wider than
+// a Mac does. The hint is checked in such a font on every system, and at the
+// widths between the projects' own, where the header changes its form.
+test('P-7: the search placeholder is shown whole in a wide font at every header form', async ({ page, viewport }) => {
+  test.skip(viewport!.width !== 1280, 'it sets its own widths');
+  await open(page, 'home');
+  await page.evaluate(() => {
+    for (const t of ['--body', '--display']) document.documentElement.style.setProperty(t, 'Verdana, "DejaVu Sans", sans-serif');
+  });
+  for (const width of [1280, 1366, 1440, 1600, 1760, 1880, 1920]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect.poll(() => placeholderFits(page), `at ${width}px`).toBe(true);
+    await noHorizontalOverflow(page);
+  }
+});
+
 test('P-1: every control in the header right cluster is 32px high', async ({ page, viewport }) => {
   await open(page, 'home');
   // The compiler-proof pill (audit plan 5) is drawn from 1440 once upkeep
