@@ -1,14 +1,18 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/sutrakam/graphlume/internal/capability"
 	"github.com/sutrakam/graphlume/internal/capability/deadcode"
+	"github.com/sutrakam/graphlume/internal/capability/deprecated"
 	"github.com/sutrakam/graphlume/internal/capability/hotspots"
 	"github.com/sutrakam/graphlume/internal/graph"
 	"github.com/sutrakam/graphlume/internal/registry"
@@ -30,7 +34,7 @@ import (
 
 type pathArgs struct {
 	From     string   `json:"from" jsonschema:"Symbol the path starts at, e.g. 'handleCallback'."`
-	To       string   `json:"to" jsonschema:"Symbol the path should reach, e.g. 'saveTransaction'."`
+	To       string   `json:"to,omitempty" jsonschema:"Symbol the path should reach, e.g. 'saveTransaction'. Required unless member is set."`
 	FromPath string   `json:"from_path,omitempty" jsonschema:"File or directory of the 'from' definition, when several symbols share the name."`
 	FromLine int      `json:"from_line,omitempty" jsonschema:"Line the 'from' definition starts on."`
 	ToPath   string   `json:"to_path,omitempty" jsonschema:"File or directory of the 'to' definition, when several symbols share the name."`
@@ -42,7 +46,12 @@ type pathArgs struct {
 	Through  []string `json:"through,omitempty" jsonschema:"Further symbols the path must pass through, in order, after 'via' (at most 3; each must name one definition)."`
 	Exclude  []string `json:"exclude,omitempty" jsonschema:"Symbol names to exclude from paths."`
 	Kinds    []string `json:"kinds,omitempty" jsonschema:"Edge kinds to traverse (e.g. ['calls'])."`
+	Member   string   `json:"member,omitempty" jsonschema:"Trace across repositories: the estate member that holds 'from'. Follows its HTTP calls to the routes and handlers they reach in other members, and on from those handlers. 'to' then only narrows the answer to routes ending at that handler. Needs an estate."`
 	minConfidenceArg
+
+	// verdict (flow_verdict) answers FOUND, NO_FLOW or UNKNOWN instead of
+	// only listing routes.
+	verdict bool
 }
 
 type deadCodeArgs struct {
@@ -51,6 +60,12 @@ type deadCodeArgs struct {
 	IncludeExported bool   `json:"include_exported,omitempty" jsonschema:"Also report exported definitions, which are never better than 'possible'. Default false: in a library the whole public API has no caller in the index."`
 	IncludeTestOnly bool   `json:"include_test_only,omitempty" jsonschema:"Also list definitions that DO have callers, every one of them in a test file. They come in their own section, always 'possible' and never 'likely': production code only its tests keep alive is a judgement call, not unused code. Default false: it is a second pass over the index."`
 	Limit           int    `json:"limit,omitempty" jsonschema:"Most candidates to return. Default 25."`
+}
+
+type deprecatedArgs struct {
+	Path          string `json:"path,omitempty" jsonschema:"Only report definitions in files under this path prefix, e.g. 'internal/billing/'."`
+	MinConfidence string `json:"min_confidence,omitempty" jsonschema:"Weakest caller to count: exact, high, medium or low. Default: every tier is counted and reported."`
+	Limit         int    `json:"limit,omitempty" jsonschema:"Most deprecated definitions to return. Default 25."`
 }
 
 type hotspotArgs struct {
@@ -82,6 +97,11 @@ func (s *Server) registerStructure(allowed map[string]bool) {
 	}, s.findDeadCode)
 
 	addTool(s, allowed, &sdk.Tool{
+		Name:        "deprecated",
+		Description: descs["deprecated"],
+	}, s.findDeprecated)
+
+	addTool(s, allowed, &sdk.Tool{
 		Name:        "hotspots",
 		Description: descs["hotspots"],
 	}, s.findHotspots)
@@ -106,7 +126,7 @@ func outgoingItems(edges []registry.EdgeHit) []Item {
 	for _, e := range edges {
 		items = append(items, Item{
 			Kind:       strings.ToLower(e.Kind),
-			Name:       e.DstName,
+			Name:       cmp.Or(e.DstQualified, e.DstName),
 			Path:       e.EvidenceFile,
 			Line:       e.EvidenceLine,
 			Confidence: e.Confidence,
@@ -139,6 +159,10 @@ func (s *Server) applyCoverage(resp *Response, cov coverage, subject string) {
 // ---------------------------------------------------------------- callees
 
 func (s *Server) findCallees(ctx context.Context, req *sdk.CallToolRequest, args relationArgs) (*sdk.CallToolResult, *Response, error) {
+	var err error
+	if ctx, err = withFieldsArg(ctx, args.fieldsArg); err != nil {
+		return failEcho("invalid_argument", "Pass valid fields (kind, symbol, fqn, path, line, evidence, confidence, source, why, excerpt).", "invalid fields"+errEvidenceTail, err.Error())
+	}
 	if strings.TrimSpace(args.Name) == "" {
 		return failWith("invalid_argument",
 			"Pass a non-empty name, then call callees again.",
@@ -150,7 +174,7 @@ func (s *Server) findCallees(ctx context.Context, req *sdk.CallToolRequest, args
 	}
 	page, err := s.page(args.pageArg, "callee(s)")
 	if err != nil {
-		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+		return pageFailure(err)
 	}
 	q := symbolQuery{Tool: "callees", Param: "name", PathParam: "path", LineParam: "line",
 		Name: args.Name, Path: args.Path, Line: args.Line,
@@ -161,7 +185,8 @@ func (s *Server) findCallees(ctx context.Context, req *sdk.CallToolRequest, args
 	}
 
 	filter := registry.EdgeFilter{MinConfidence: minConf, Kinds: []string{string(model.EdgeCalls)}}
-	edges, total, err := s.deps.Registry.EdgePage(ctx, sel.RunID, sel.Target.ID, false, page.Limit, page.Offset, filter)
+	limit, offset := page.window()
+	edges, total, err := s.deps.Registry.EdgePage(ctx, sel.RunID, sel.Target.ID, false, limit, offset, filter)
 	if err != nil {
 		return failFrom(err, "relationship lookup failed: %v", err)
 	}
@@ -174,6 +199,24 @@ func (s *Server) findCallees(ctx context.Context, req *sdk.CallToolRequest, args
 			sel.Target.Name, sel.Target.FilePath, sel.Target.StartLine, total),
 		Items: outgoingItems(edges),
 		Page:  page,
+	}
+	resp.Items = page.takeAnchor(resp.Items)
+	// The calls of the inline handlers of routes declared here, on the first
+	// page, after the definition's own (inlinehandler.go).
+	if offset == 0 {
+		if endpoints, err := s.endpointReport(ctx, sel.RunID); err == nil {
+			calls, n, err := s.inlineCalleeItems(ctx, sel.RunID, endpoints, &sel.Target.SymbolHit, minConf, limit)
+			if err != nil {
+				resp.Notes = append(resp.Notes, fmt.Sprintf("inline handler callees unavailable: %v", err))
+			}
+			if n > 0 {
+				resp.Items = append(resp.Items, calls...)
+				resp.Summary += fmt.Sprintf(" The inline handlers of routes it declares make %d more, listed after its own as callee rows naming the route.", n)
+				if n > len(calls) {
+					resp.markTruncated(fmt.Sprintf("showing %d of %d inline handler call(s)", len(calls), n))
+				}
+			}
+		}
 	}
 	s.gate(ctx, resp, sel, "callee lookup", aboutCallees)
 	// The gap here has a different shape from callers', so it gets its
@@ -214,7 +257,7 @@ func (s *Server) findImplementations(ctx context.Context, req *sdk.CallToolReque
 	}
 	page, err := s.page(args.pageArg, "type relationship(s)")
 	if err != nil {
-		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+		return pageFailure(err)
 	}
 	// The question is about a TYPE. "What implements Render" was answered for
 	// a method named Render, because the first definition of the name was
@@ -247,13 +290,14 @@ func (s *Server) findImplementations(ctx context.Context, req *sdk.CallToolReque
 	// They are not the direct ones alone, which would let a base class with a hundred
 	// descendants answer "4 implementing it" for the four that name it.
 	filter := registry.EdgeFilter{MinConfidence: minConf, Kinds: hierarchyKinds}
-	up, upTotal, err := s.deps.Registry.EdgePage(ctx, sel.RunID, target.ID, false, page.Limit, page.Offset, filter)
+	limit, offset := page.window()
+	up, upTotal, err := s.deps.Registry.EdgePage(ctx, sel.RunID, target.ID, false, limit, offset, filter)
 	if err != nil {
 		return failFrom(err, "relationship lookup failed: %v", err)
 	}
 	// Asked for even when the page is already full of supertypes, with a
 	// limit of one, because the counts come back with it.
-	downLimit, downOffset := page.Limit-len(up), max(page.Offset-upTotal, 0)
+	downLimit, downOffset := limit-len(up), max(offset-upTotal, 0)
 	fetchOnlyCounts := downLimit <= 0
 	if fetchOnlyCounts {
 		downLimit = 1
@@ -290,6 +334,7 @@ func (s *Server) findImplementations(ctx context.Context, req *sdk.CallToolReque
 		resp.Items = append(resp.Items, subtypeItem(e, target.Name))
 		proven = proven || e.Confidence == string(model.ConfidenceExact)
 	}
+	resp.Items = page.takeAnchor(resp.Items)
 
 	cov := s.coverageFor(ctx, sel.RunID, target.Language, target.FilePath, capability.TargetBinding{}, aboutHierarchy)
 	cov.requireHierarchy()
@@ -511,6 +556,9 @@ const (
 )
 
 func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, args pathArgs) (*sdk.CallToolResult, *Response, error) {
+	if strings.TrimSpace(args.Member) != "" {
+		return s.traceAcrossRepos(ctx, req, args)
+	}
 	if strings.TrimSpace(args.From) == "" || strings.TrimSpace(args.To) == "" {
 		return failWith("invalid_argument",
 			"Pass both 'from' and 'to' as symbol names, then call trace again.",
@@ -535,7 +583,10 @@ func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, ar
 	toQ := symbolQuery{Tool: "trace", Param: "to", PathParam: "to_path", LineParam: "to_line",
 		Name: args.To, Path: args.ToPath, Line: args.ToLine,
 		Prefer: callableKinds, PreferWord: "functions and methods", PreferNoun: "function or method",
-		Rest: " from=" + quoteArg(args.From)}
+		// A route's reach ends at a table, which a call path can end at (a
+		// statement reads or writes it); a table named alone is answered for.
+		Tolerate: []string{"table"},
+		Rest:     " from=" + quoteArg(args.From)}
 	from, sc, scResp := s.selectSymbol(ctx, req, fromQ)
 	if sc != nil {
 		return sc, scResp, nil
@@ -617,10 +668,56 @@ func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, ar
 	}
 	minConf := model.Confidence(args.MinConfidence)
 
-	paths, err := s.deps.Graph.PathsThrough(ctx, from.Target.ID, waypoints, to.Target.ID, maxTracedPaths, depth, kinds, minConf, excludeFunc)
-	if err != nil {
-		return failFrom(err, "path search failed: %v", err)
+	var (
+		paths   [][]int64
+		summary RouteSummary
+		stubs   map[int64]string
+		// stronger is the confidence every hop of the listed routes holds
+		// when they were preferred to shorter, weaker ones; empty otherwise.
+		stronger string
+		// longerLegs says a waypoint leg took a longer, stronger route.
+		longerLegs bool
+	)
+	if len(waypoints) == 0 {
+		// The strongest routes, not merely the shortest: a one-hop name
+		// match must not stand in for a longer chain a compiler proved.
+		set, err := s.deps.Graph.PathsStrongest(ctx, from.Target.ID, to.Target.ID, routePool, depth, kinds, minConf, excludeFunc)
+		if err != nil {
+			return failFrom(err, "path search failed: %v", err)
+		}
+		if w := set.Weaker; set.Floor != "" && w != nil && len(w.Paths) > 0 {
+			stronger = string(set.Floor)
+			summary.Shorter = &ShorterRoutes{Hops: len(w.Paths[0]) - 1, Routes: w.Total, Confidence: string(w.Strongest)}
+		} else if set.Floor != "" {
+			stronger = string(set.Floor)
+		}
+		var ranked []rankedRoute
+		ranked, stubs = s.rankRoutes(ctx, from.RunID, set.Paths, kinds)
+		for i, r := range ranked {
+			if i >= maxTracedPaths {
+				break
+			}
+			paths = append(paths, r.path)
+		}
+		if len(ranked) > 0 {
+			summary.Confidence = string(ranked[0].weakC)
+		}
+		summary.Routes, summary.Capped = set.Total, set.Capped
+	} else {
+		var err error
+		paths, longerLegs, err = s.deps.Graph.PathsThroughStrongest(ctx, from.Target.ID, waypoints, to.Target.ID, maxTracedPaths, depth, kinds, minConf, excludeFunc)
+		if err != nil {
+			return failFrom(err, "path search failed: %v", err)
+		}
+		// A search through waypoints lists the first routes its legs join;
+		// it has no count of the rest, so a full list may be a cut one.
+		summary.Routes, summary.Capped = len(paths), len(paths) >= maxTracedPaths
+		var ranked []rankedRoute
+		if ranked, stubs = s.rankRoutes(ctx, from.RunID, paths, kinds); len(ranked) > 0 {
+			summary.Confidence = string(ranked[0].weakC)
+		}
 	}
+	summary.Shown = len(paths)
 
 	resp := &Response{IndexRevision: from.RunID, IndexStatus: from.Status}
 	// A route is only as good as the weaker of its two ends: a path into a
@@ -636,36 +733,127 @@ func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, ar
 			to.Target.Name, to.Target.FilePath, to.Target.StartLine, depth)
 		resp.Notes = append(resp.Notes,
 			"This is not proof that none exists. A route passes only through relationships the "+
-				"index bound, so one unresolved call, an interface dispatch or a callback anywhere "+
+				"index bound, so one unresolved call or a callback anywhere "+
 				"along the way breaks it. Try callers on the destination and callees on "+
 				"the start to see where the two halves stop.")
+		if rep := s.boundaryReport(ctx, from.RunID, from.Target.ID, depth, kinds, minConf); rep != nil {
+			resp.Boundary = rep
+			resp.Notes = append(resp.Notes, boundaryNotes(rep)...)
+		}
 	} else {
 		hops := len(paths[0]) - 1
-		resp.Summary = fmt.Sprintf("%d shortest route(s) from %s (%s:%d) to %s (%s:%d), %d hop(s) each.",
-			len(paths), from.Target.Name, from.Target.FilePath, from.Target.StartLine,
+		word := "shortest"
+		switch {
+		case stronger != "":
+			word = "strongest"
+		case longerLegs:
+			word = "strongest-leg"
+		}
+		resp.Summary = fmt.Sprintf("%d %s route(s) from %s (%s:%d) to %s (%s:%d), %d hop(s) each.",
+			len(paths), word, from.Target.Name, from.Target.FilePath, from.Target.StartLine,
 			to.Target.Name, to.Target.FilePath, to.Target.StartLine, hops)
+		if sh := summary.Shorter; sh != nil {
+			resp.Summary += fmt.Sprintf(" Every hop is %s or better. A shorter route of %d hop(s) also exists at %s confidence and is not listed.",
+				stronger, sh.Hops, sh.Confidence)
+		}
+		if summary.Routes > len(paths) {
+			resp.Summary += fmt.Sprintf(" %d tied in all; the cleanest and strongest are listed.", summary.Routes)
+		} else if summary.Routes > 1 {
+			resp.Summary += fmt.Sprintf(" %d tied.", summary.Routes)
+		}
 		for pi, p := range paths {
 			for hi := 0; hi+1 < len(p); hi++ {
-				resp.Items = append(resp.Items, s.hopItem(ctx, from.RunID, p[hi], p[hi+1], pi+1, hi+1, len(p)-1))
+				it := s.hopItem(ctx, from.RunID, p[hi], p[hi+1], pi+1, hi+1, len(p)-1, kinds)
+				if name, ok := stubs[p[hi+1]]; ok && hi+2 < len(p) {
+					it.Why += "; " + name + " has no source of its own (a stub), so this route ranks below clean ones"
+				}
+				resp.Items = append(resp.Items, it)
 			}
 		}
-		resp.Notes = append(resp.Notes,
-			"Only SHORTEST routes are shown. Longer routes between the same two symbols may exist "+
-				"and are not listed. A route is as trustworthy as its weakest hop: read the "+
-				"confidence on each one.")
+		resp.Route = &summary
+		if len(kinds) == 0 {
+			// The search follows every kind of edge, and a reference between
+			// two symbols is often proven where the call is not: trace answered
+			// with an exact reference and "proven" while the call was medium
+			// (E2E D13). Nothing is false, but the route is not a call chain.
+			other := map[string]int{}
+			for _, it := range resp.Items {
+				if it.Kind != "calls" && it.Kind != "implemented_by" && it.Kind != "hop" {
+					other[it.Kind]++
+				}
+			}
+			if len(other) > 0 {
+				var parts []string
+				for _, k := range slices.Sorted(maps.Keys(other)) {
+					parts = append(parts, fmt.Sprintf("%d %s", other[k], k))
+				}
+				resp.notCallHops = strings.Join(parts, ", ")
+				resp.Notes = append(resp.Notes, fmt.Sprintf("Not every hop shown is a call (%s): a reference proves "+
+					"that one symbol names the other, not that it calls it, and its confidence says nothing about a "+
+					"call between the two. For a route made of calls alone, pass kinds=[\"CALLS\"].", strings.Join(parts, ", ")))
+			}
+		}
+		if summary.Capped {
+			resp.Notes = append(resp.Notes, "The search reached a limit (capped): there may be more tied routes than counted.")
+		}
+		if summary.Confidence != "" {
+			resp.Notes = append(resp.Notes, fmt.Sprintf("Route confidence is %s: the weakest hop of the strongest tied route.", summary.Confidence))
+		}
+		switch {
+		case summary.Shorter != nil:
+			sh := summary.Shorter
+			resp.Notes = append(resp.Notes, fmt.Sprintf(
+				"These are the shortest routes whose every hop is %s or better, preferred to %d shorter route(s) of %d hop(s) "+
+					"that pass through a %s-confidence hop. To see the shorter ones, call trace again with max_depth=%d. "+
+					"A route is as trustworthy as its weakest hop: read the confidence on each one.",
+				stronger, sh.Routes, sh.Hops, sh.Confidence, sh.Hops))
+		case stronger != "":
+			resp.Notes = append(resp.Notes, fmt.Sprintf(
+				"These are the shortest routes whose every hop is %s or better. The search for shorter routes at any "+
+					"confidence reached its limit, so a shorter, weaker one may exist. "+
+					"A route is as trustworthy as its weakest hop: read the confidence on each one.", stronger))
+		case longerLegs:
+			resp.Notes = append(resp.Notes,
+				"Between two of the stops a longer route was preferred because every hop of it is stronger than any "+
+					"shortest route's weakest hop. Shorter, weaker routes exist and are not listed. "+
+					"A route is as trustworthy as its weakest hop: read the confidence on each one.")
+		default:
+			resp.Notes = append(resp.Notes,
+				"Only SHORTEST routes are shown. Longer routes between the same two symbols may exist "+
+					"and are not listed. A route is as trustworthy as its weakest hop: read the "+
+					"confidence on each one.")
+		}
 	}
 	for _, n := range []string{from.note(fromQ), to.note(toQ)} {
 		if n != "" {
 			resp.Notes = append(resp.Notes, n)
 		}
 	}
+	if args.verdict {
+		applyFlowVerdict(resp, len(paths) > 0, depth, summary.Capped)
+	}
 	return s.reply(ctx, req, resp)
 }
 
 // hopItem renders one step of a route, with the evidence for that step.
-func (s *Server) hopItem(ctx context.Context, runID, src, dst int64, pathNo, hopNo, hops int) Item {
+func (s *Server) hopItem(ctx context.Context, runID, src, dst int64, pathNo, hopNo, hops int, kinds []model.EdgeKind) Item {
 	where := fmt.Sprintf("route %d, hop %d of %d", pathNo, hopNo, hops)
-	e, ok, err := s.deps.Registry.EdgeBetween(ctx, runID, src, dst)
+	e, ok, err := s.hopEdge(ctx, runID, src, dst, kinds)
+	if err == nil && !ok {
+		// A step through an interface: the edge is the implementer's own
+		// IMPLEMENTS edge, read from the interface method to the code that runs.
+		if back, found, berr := s.deps.Registry.EdgeBetween(ctx, runID, dst, src); berr == nil && found && back.Kind == string(model.EdgeImplements) {
+			return Item{
+				Kind:       "implemented_by",
+				Name:       ifaceStepName(back),
+				Path:       back.EvidenceFile,
+				Line:       back.EvidenceLine,
+				Confidence: back.Confidence,
+				Source:     back.Source,
+				Why:        where + "; a call to the interface method runs this implementation",
+			}
+		}
+	}
 	if err != nil || !ok {
 		// The traversal found the hop moments ago, so this is a reindex
 		// committing mid-request. Say so rather than inventing a line.
@@ -674,7 +862,7 @@ func (s *Server) hopItem(ctx context.Context, runID, src, dst int64, pathNo, hop
 	}
 	return Item{
 		Kind:       strings.ToLower(e.Kind),
-		Name:       e.SrcName + " -> " + e.DstName,
+		Name:       cmp.Or(e.SrcQualified, e.SrcName) + " -> " + cmp.Or(e.DstQualified, e.DstName),
 		Path:       e.EvidenceFile,
 		Line:       e.EvidenceLine,
 		Confidence: e.Confidence,
@@ -940,12 +1128,14 @@ func (s *Server) findHotspots(ctx context.Context, req *sdk.CallToolRequest, arg
 	}
 	limit = min(limit, s.limits.MaxItems)
 
-	rep, err := hotspots.Rank(ctx, s.deps.History, s.deps.Registry, runID, hotspots.Options{
+	// Through the server's ranking cache: the portal's Health page and an
+	// agent asking twice on one revision read git log once.
+	rep, _, err := s.rankHotspotsFor(ctx, runID, hotspots.Options{
 		Limit:        limit,
 		CommitWindow: args.Commits,
 		PathPrefix:   strings.TrimSpace(args.Path),
 		IncludeTests: args.IncludeTests,
-	})
+	}, 0, stepProgress(ctx, req, "hotspots", "item(s)"))
 	if err != nil {
 		return failFrom(err, "hotspot ranking: %v", err)
 	}
@@ -956,7 +1146,8 @@ func (s *Server) findHotspots(ctx context.Context, req *sdk.CallToolRequest, arg
 		Summary: fmt.Sprintf("%d file(s) ranked by change frequency x size, from the last %d commit(s) "+
 			"touching %d indexed file(s)%s.", len(rep.Hotspots), rep.CommitsRead, rep.FilesChanged,
 			mergesPhrase(rep.MergesSkipped)),
-		Notes: rep.Notes,
+		// A copy: the notes below are appended, and the report is the cache's.
+		Notes: slices.Clone(rep.Notes),
 	}
 	if rep.CommitsRead > 0 && len(rep.Hotspots) > 0 {
 		// The window stated so a count can be checked: git lists no paths for
@@ -1027,3 +1218,78 @@ func humanSize(n int64) string {
 var _ interface {
 	Paths(ctx context.Context, from, to int64, maxPaths, maxDepth int) ([][]int64, error)
 } = (*graph.Graph)(nil)
+
+// ifaceStepName names an interface hop "Iface.Method -> Impl.Method". When both
+// sides carry the same qualified name (a Store interface and the Store that
+// implements it), each is followed by its file so the two can be told apart.
+func ifaceStepName(e registry.EdgeHit) string {
+	iface, impl := cmp.Or(e.DstQualified, e.DstName), cmp.Or(e.SrcQualified, e.SrcName)
+	if iface == impl {
+		iface += " (" + e.DstPath + ")"
+		impl += " (" + e.SrcPath + ")"
+	}
+	return iface + " -> " + impl
+}
+
+// findDeprecated lists the definitions marked deprecated with the callers the
+// index still holds for each, by confidence tier.
+func (s *Server) findDeprecated(ctx context.Context, req *sdk.CallToolRequest, args deprecatedArgs) (*sdk.CallToolResult, *Response, error) {
+	if args.Limit < 0 {
+		return failWith("invalid_argument", "Pass limit as a positive number, or omit it.",
+			"limit must not be negative")
+	}
+	floor := model.Confidence(strings.ToLower(strings.TrimSpace(args.MinConfidence)))
+	if floor != "" && !floor.Valid() {
+		return failWith("invalid_argument", "Pass min_confidence as exact, high, medium or low, or omit it.",
+			"unknown min_confidence %q", args.MinConfidence)
+	}
+	runID, status, err := s.currentRun(ctx)
+	if err != nil {
+		return s.noRun(ctx, req, err)
+	}
+	limit := args.Limit
+	if limit == 0 {
+		limit = defaultDeadCodeItems
+	}
+	limit = min(limit, s.limits.MaxItems)
+	rep, err := deprecated.Find(ctx, s.deps.Registry, runID, deprecated.Options{
+		Path: strings.TrimSpace(args.Path), Limit: limit, MinConfidence: floor,
+	})
+	if err != nil {
+		return failFrom(err, "deprecated scan: %v", err)
+	}
+	resp := &Response{
+		IndexRevision: runID,
+		IndexStatus:   status,
+		Summary: fmt.Sprintf("%d deprecated definition(s); %d remaining caller(s) in the index. Showing %d.",
+			rep.Deprecated, rep.Callers, len(rep.Entries)),
+		Notes: []string{deprecated.Limits},
+	}
+	for _, e := range rep.Entries {
+		resp.Items = append(resp.Items, Item{
+			Kind: e.Kind, Name: e.Name, FQN: e.FQN, Path: e.Path, Line: e.Line,
+			Why: deprecatedWhy(e),
+		})
+		for _, c := range e.Callers {
+			resp.Items = append(resp.Items, Item{
+				Kind: c.Kind, Name: c.Name, Path: c.Path, Line: c.Line, Confidence: c.Confidence,
+				Why: "calls deprecated " + e.Name,
+			})
+		}
+	}
+	return s.reply(ctx, req, resp)
+}
+
+// deprecatedWhy is the one-line reason of a deprecated definition's row.
+func deprecatedWhy(e deprecated.Entry) string {
+	if len(e.Callers) == 0 {
+		return "marked deprecated; no caller in the index"
+	}
+	parts := make([]string, 0, 4)
+	for _, t := range []string{"exact", "high", "medium", "low"} {
+		if n := e.ByTier[t]; n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", n, t))
+		}
+	}
+	return fmt.Sprintf("marked deprecated; %d caller(s): %s", len(e.Callers), strings.Join(parts, ", "))
+}

@@ -30,8 +30,9 @@ import (
 //	auto, full and expression-bodied property  field
 //	event (`event Action E;`, `event ... E {}`) field
 //	indexer                                    nothing: it has no name, only `this`
-//	delegate, operator, destructor, local function
-//	                                           not defined, as before
+//	local function                             function, local to its member
+//	                                           (`A.Run.<locals>.Go`)
+//	delegate                                   not defined, as before
 //
 // A property is a field because it is read and written as one: the index
 // answers "where is Name declared" with the property, and `x.Name` is a use of
@@ -61,6 +62,11 @@ func init() {
 (property_declaration (identifier) @name . [(accessor_list) (arrow_expression_clause)]) @definition.field
 (event_declaration (identifier) @name . [(accessor_list) (arrow_expression_clause)]) @definition.field
 (event_field_declaration (variable_declaration (variable_declarator (identifier) @name))) @definition.field
+(namespace_declaration name: [(identifier) (qualified_name)] @name) @definition.module
+(file_scoped_namespace_declaration name: [(identifier) (qualified_name)] @name) @definition.module
+(operator_declaration operator: _ @name) @definition.method
+(destructor_declaration (identifier) @name) @definition.method
+(local_function_statement (identifier) @name . [(parameter_list) (type_parameter_list)]) @definition.function
 
 (object_creation_expression
   type: (identifier) @name @reference.call.new)
@@ -71,6 +77,26 @@ func init() {
 (object_creation_expression
   type: (qualified_name (generic_name . (identifier) @name) .) @reference.call.new)
 `, true)
+	tagAdjusters["c_sharp"] = csDestructorNames
+}
+
+// csDestructorNames names a finalizer `~C`, not `C`: the grammar's identifier
+// in `~C() { }` is the class name alone, and a method named C is the
+// constructor. The tilde is taken into the name when it stands right before it.
+func csDestructorNames(src []byte, tags []ts.Tag) []ts.Tag {
+	for i, t := range tags {
+		if t.Kind != "definition.method" {
+			continue
+		}
+		at := t.NameRange.StartByte
+		if at == 0 || int(at) > len(src) || src[at-1] != '~' || t.NameRange.StartPoint.Column == 0 {
+			continue
+		}
+		tags[i].Name = "~" + t.Name
+		tags[i].NameRange.StartByte--
+		tags[i].NameRange.StartPoint.Column--
+	}
+	return tags
 }
 
 // A call that follows `=>` is not a declaration.
@@ -91,6 +117,7 @@ func init() {
 func init() {
 	definitionRefiners["c_sharp"] = func(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
 		var fixes map[uint32]definitionFix
+		byRange := newDescIndex(root)
 		for _, tag := range tags {
 			if !strings.HasPrefix(tag.Kind, "definition") {
 				continue
@@ -102,7 +129,7 @@ func init() {
 				fixes[tag.NameRange.StartByte] = definitionFix{drop: true}
 				continue
 			}
-			if iface := explicitInterface(root, lang, src, tag); iface != "" {
+			if iface := explicitInterface(byRange, lang, src, tag); iface != "" {
 				if fixes == nil {
 					fixes = map[uint32]definitionFix{}
 				}
@@ -118,11 +145,11 @@ func init() {
 // reach, and `M()` written in the class does not call it. It is indexed under
 // the interface-qualified name (`I.M`), which no unqualified call can match.
 // "" for any other definition.
-func explicitInterface(root *ts.Node, lang *ts.Language, src []byte, tag ts.Tag) string {
-	if root == nil {
+func explicitInterface(byRange *descIndex, lang *ts.Language, src []byte, tag ts.Tag) string {
+	if byRange == nil || byRange.root == nil {
 		return ""
 	}
-	n := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+	n := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 	if n == nil {
 		return ""
 	}
@@ -155,3 +182,27 @@ func followsArrow(src []byte, pos uint32) bool {
 	}
 	return i >= 2 && src[i-2] == '=' && src[i-1] == '>'
 }
+
+// csGenericCallMisread tags a generic method call the grammar read as two
+// comparisons.
+//
+// `var r = InvokeBuild<Options>(args);` is parsed as `(InvokeBuild < Options)
+// > (args)` when the call is a variable's initializer and its one type argument
+// is a plain name: a binary `>` whose left side is a binary `<` and whose right
+// side is a parenthesized or tuple expression (two or more arguments, or a
+// named one). The language settles that ambiguity the other way (C# spec,
+// "Grammar ambiguities": a `>` followed by `(` closes a type argument list), so
+// the shape is a call of the name before the `<`, with the receiver written
+// before it. A comparison chained like that is not valid C#: `a < b` is a bool,
+// and a bool has no `>`.
+//
+// The argument count is read from a tuple (each element is an argument); one
+// argument in parentheses is left unknown.
+const csGenericCallMisread = `
+(binary_expression
+  (binary_expression (identifier) @name "<" [(identifier) (qualified_name) (member_access_expression)])
+  ">" [(parenthesized_expression) (tuple_expression)]) @reference.call
+(binary_expression
+  (binary_expression (member_access_expression name: (identifier) @name) "<" [(identifier) (qualified_name) (member_access_expression)])
+  ">" [(parenthesized_expression) (tuple_expression)]) @reference.call
+`

@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "base": {
+      "type": "string"
+    },
+    "block_count": {
+      "type": "integer"
+    },
+    "files_checked": {
+      "type": "integer"
+    },
+    "findings": {
+      "items": {
+        "properties": {
+          "after_cnt": {
+            "type": "integer"
+          },
+          "before_cnt": {
+            "type": "integer"
+          },
+          "file_path": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "rule_id": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "symbol_key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_path",
+          "line",
+          "message",
+          "rule_id",
+          "severity"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "schema_version": {
+      "const": 1,
+      "description": "The version of this document's shape. It changes only when a field is removed or its meaning changes.",
+      "type": "integer"
+    },
+    "skipped": {
+      "items": {
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "warn_count": {
+      "type": "integer"
+    }
+  },
+  "required": [
+    "base",
+    "block_count",
+    "files_checked",
+    "findings",
+    "warn_count"
+  ],
+  "title": "guard-diff",
+  "type": "object"
+}

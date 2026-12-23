@@ -9,7 +9,8 @@ import "strings"
 // Tools follow clean, concise single-word enterprise primitives (e.g. context,
 // callers, symbol, definition, explore, references, impact, tests, trace, deadcode).
 //
-// THERE ARE NO ALIASES. A tool has one name.
+// A tool has one name. The one exception is diff, the old name of
+// compress_diff, kept for one release.
 
 var validToolNames = map[string]bool{
 	"overview":        true,
@@ -23,6 +24,7 @@ var validToolNames = map[string]bool{
 	"context":         true,
 	"impact":          true,
 	"patch":           true,
+	"preview_edit":    true,
 	"tests":           true,
 	"endpoints":       true,
 	"tables":          true,
@@ -30,6 +32,7 @@ var validToolNames = map[string]bool{
 	"config":          true,
 	"outline":         true,
 	"diff":            true,
+	"compress_diff":   true,
 	"plan":            true,
 	"blindspots":      true,
 	"changes":         true,
@@ -40,6 +43,7 @@ var validToolNames = map[string]bool{
 	"implementations": true,
 	"trace":           true,
 	"deadcode":        true,
+	"deprecated":      true,
 	"hotspots":        true,
 	"communities":     true,
 	"graph":           true,
@@ -55,13 +59,25 @@ var validToolNames = map[string]bool{
 	"adr":             true,
 	"lessons":         true,
 	"events":          true,
+	"upkeep":          true,
+	"rundiff":         true,
 	"graphlume":       true,
+	"prompt":          true,
+	"handoff":         true,
+	"taint":           true,
+	"skeleton":        true,
+	"precheck":        true,
+	"scope":           true,
+	"stacktrace":      true,
+	"dependency":      true,
 }
 
 var validPromptNames = map[string]bool{
-	"plan_refactor": true,
-	"review_change": true,
-	"get_oriented":  true,
+	"plan_refactor":  true,
+	"review_change":  true,
+	"review_brief":   true,
+	"get_oriented":   true,
+	"partition_work": true,
 }
 
 // ValidToolName reports whether name follows the GraphLume tool naming convention.

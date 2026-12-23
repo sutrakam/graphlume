@@ -166,6 +166,7 @@ func goEstateFixture(t *testing.T) (ws, estate string) {
 }
 
 func TestSystemStitchesGoModuleCallsAcrossMembers(t *testing.T) {
+	parallelTest(t)
 	ws, estate := goEstateFixture(t)
 
 	out, err := run(t, ws, "--json", "system", "--members", estate)
@@ -318,6 +319,7 @@ func TestSystemStitchesGoModuleCallsAcrossMembers(t *testing.T) {
 // TestSystemGoCommandsAreDocumented: a subcommand nobody can find in the
 // reference is a subcommand nobody runs.
 func TestSystemGoCommandsAreDocumented(t *testing.T) {
+	parallelTest(t)
 	for _, doc := range []string{"CLI.md"} {
 		raw, err := os.ReadFile(filepath.Join("..", "..", "docs", doc))
 		if err != nil {
@@ -344,6 +346,7 @@ func goSection(t *testing.T, js string) string {
 }
 
 func TestSystemCallersAndImpactCrossRepositories(t *testing.T) {
+	parallelTest(t)
 	ws, estate := goEstateFixture(t)
 
 	out, err := run(t, ws, "system", "callers", "lib:Do", "--members", estate)
@@ -454,6 +457,7 @@ func TestSystemCallersAndImpactCrossRepositories(t *testing.T) {
 // local traced to NewClient and a provider variable that declares its type,
 // and neither the untyped lib.Default nor the reassigned local is among them.
 func TestSystemCallersAndImpactFollowMethodLinks(t *testing.T) {
+	parallelTest(t)
 	ws, estate := goEstateFixture(t)
 
 	js, err := run(t, ws, "--json", "system", "callers", "lib:Client.Send", "--members", estate)

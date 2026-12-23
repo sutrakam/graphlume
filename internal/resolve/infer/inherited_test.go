@@ -548,3 +548,36 @@ func TestDepthCapStopsAVeryLongChain(t *testing.T) {
 func chainName(i int) string {
 	return "T" + string(rune('0'+i/10)) + string(rune('0'+i%10))
 }
+
+// Ruby puts the modules a class includes before its superclass: in `class
+// Error < Base; include ContentTypes`, a bare `content_type` that both declare
+// is the module's. Both are one level up, and the walk found them equally
+// near.
+func TestRubyIncludedModuleBeatsTheSuperclass(t *testing.T) {
+	anc := &fakeAncestry{edges: map[string][]string{"error": {"Base", "ContentTypes"}}}
+	idx := index(
+		def(1, "class", "lib/m/base.rb", "M.Base", 11),
+		def(2, "package", "lib/m/content_types.rb", "M.ContentTypes", 12),
+		def(3, "method", "lib/m/base.rb", "M.Base.content_type", 11),
+		def(4, "method", "lib/m/content_types.rb", "M.ContentTypes.content_type", 12),
+		def(5, "method", "lib/other.rb", "Other.content_type", 13),
+	)
+	r := New(idx, Options{Ancestry: anc})
+	fr := registry.FileRefs{
+		FileID: 20, Path: "lib/m/error.rb", Language: "ruby",
+		Symbols: []registry.EnclosingSymbol{
+			{ID: 50, Name: "M", StartLine: 1, EndLine: 100, FQN: "lib/m/error.rb:M", Kind: "package"},
+			{ID: 51, Name: "Error", StartLine: 2, EndLine: 90, FQN: "lib/m/error.rb:M.Error", Kind: "class"},
+			{ID: 52, Name: "render", StartLine: 10, EndLine: 13, FQN: "lib/m/error.rb:M.Error.render", Kind: "method"},
+		},
+		Refs: []registry.Reference{callRef(42, "content_type", model.ReceiverBare, "", 12)},
+	}
+	edges, _, _ := runTwoPasses(t, r, fr)
+	var got []int64
+	for _, e := range edges {
+		got = append(got, e.DstID)
+	}
+	if len(got) != 1 || got[0] != 4 {
+		t.Errorf("content_type bound to %v, want the included module's (4)", got)
+	}
+}

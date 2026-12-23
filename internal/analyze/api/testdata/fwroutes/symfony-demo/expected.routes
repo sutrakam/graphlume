@@ -1,0 +1,7 @@
+GET /admin/post -> BlogController.index [high] src/Controller/Admin/BlogController.php:10
+GET /admin/post/page/{page} -> BlogController.page [high] src/Controller/Admin/BlogController.php:20
+GET /admin/post/{id}/edit -> BlogController.edit [high] src/Controller/Admin/BlogController.php:15
+POST /admin/post/{id}/edit -> BlogController.edit [high] src/Controller/Admin/BlogController.php:15
+# absent
+POST /admin/post/{id}/publish
+GET /admin/post/{id:post}/edit

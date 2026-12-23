@@ -7,17 +7,20 @@ import (
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/search"
+	"github.com/sutrakam/graphlume/internal/symarena"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // catalogue is the whole run's structure, held in memory for one Assemble call.
 //
 // Two queries build it — registry.Files and registry.Symbols — and nothing
-// downstream issues a per-symbol lookup. That is the same trade internal/resolve
-// makes for the same reason: a name-keyed index costs roughly 10 MB per 100,000
-// symbols, while asking SQLite once per candidate turns an interactive request
-// into thousands of round trips. The graph package's own comment puts the number
-// on it: node-at-a-time access is two orders of magnitude slower.
+// downstream issues a per-symbol lookup but one: a doc comment, read by id for
+// the few signature-only items a pack shows it on (catalogue.doc). That is the
+// same trade internal/resolve makes for the same reason: a name-keyed index
+// costs roughly 10 MB per 100,000 symbols, while asking SQLite once per
+// candidate turns an interactive request into thousands of round trips. The
+// graph package's own comment puts the number on it: node-at-a-time access is
+// two orders of magnitude slower.
 type catalogue struct {
 	files   map[int64]model.File
 	symbols map[int64]model.Symbol
@@ -87,6 +90,10 @@ type catalogue struct {
 	// it is indexed by subject, once per catalogue instead of once per query.
 	testsBySubject map[string][]int64
 
+	// docs reads a symbol's doc comment when one is shown; nil when the
+	// registry cannot, and then symbols keep the docs they were loaded with.
+	docs docSource
+
 	// modTimeRange is the observed span of file modification times, used to
 	// normalise the recency signal.
 	minMod, maxMod int64
@@ -124,7 +131,48 @@ func loadCatalogue(ctx context.Context, reg Registry, runID int64) (*catalogue, 
 	if err != nil {
 		return nil, err
 	}
+	return buildCatalogue(ctx, reg, runID, files, symbols)
+}
 
+// patchCatalogue builds the catalogue of runID from base, the catalogue of
+// an earlier state of the run, and the rows of the changed files read again:
+// every other file and its symbols are taken from base. The result is what
+// loadCatalogue builds from the run as it is now, because both build from
+// the same rows with buildCatalogue, whose output does not depend on the
+// order of its input; only the reading of the unchanged files is saved.
+func patchCatalogue(ctx context.Context, reg Registry, pr patchSource, base *catalogue, runID int64, changed []int64) (*catalogue, error) {
+	drop := make(map[int64]bool, len(changed))
+	for _, id := range changed {
+		drop[id] = true
+	}
+	fresh, err := pr.FilesByIDs(ctx, runID, changed)
+	if err != nil {
+		return nil, err
+	}
+	freshSyms, err := pr.SymbolsInFiles(ctx, runID, changed)
+	if err != nil {
+		return nil, err
+	}
+	files := make([]model.File, 0, len(base.files)+len(fresh))
+	for id, f := range base.files {
+		if !drop[id] {
+			files = append(files, f)
+		}
+	}
+	files = append(files, fresh...)
+	symbols := make([]model.Symbol, 0, len(base.order)+len(freshSyms))
+	for _, id := range base.order {
+		if s := base.symbols[id]; !drop[s.FileID] {
+			symbols = append(symbols, s)
+		}
+	}
+	symbols = append(symbols, freshSyms...)
+	return buildCatalogue(ctx, reg, runID, files, symbols)
+}
+
+// buildCatalogue builds the catalogue of runID from its files and symbols,
+// in any order.
+func buildCatalogue(ctx context.Context, reg Registry, runID int64, files []model.File, symbols []model.Symbol) (*catalogue, error) {
 	c := &catalogue{
 		files:          make(map[int64]model.File, len(files)),
 		symbols:        make(map[int64]model.Symbol, len(symbols)),
@@ -137,8 +185,14 @@ func loadCatalogue(ctx context.Context, reg Registry, runID int64) (*catalogue, 
 		testsBySubject: make(map[string][]int64),
 	}
 
+	// The capability symbol index holds the same names, qualified names and
+	// paths; both intern through the run's arena so each is held once.
+	arena := symarena.ForRun(runID)
+	c.docs, _ = reg.(docSource)
+
 	c.testFiles = make(map[int64]bool)
 	for _, f := range files {
+		f.Path = arena.Intern(f.Path)
 		c.files[f.ID] = f
 		if isTestFilePath(f.Path) {
 			c.testFiles[f.ID] = true
@@ -174,6 +228,11 @@ func loadCatalogue(ctx context.Context, reg Registry, runID int64) (*catalogue, 
 	for _, s := range symbols {
 		if proseLanguages[c.files[s.FileID].Language] {
 			continue
+		}
+		s.Name, s.FQN = arena.Intern(s.Name), arena.Intern(s.FQN)
+		s.Kind = model.EntityKind(arena.Intern(string(s.Kind)))
+		if c.docs != nil {
+			s.Doc = ""
 		}
 		c.symbols[s.ID] = s
 		c.order = append(c.order, s.ID)
@@ -346,6 +405,20 @@ func (c *catalogue) resolveEnclosure(syms []model.Symbol) {
 	}
 }
 
+// doc returns the symbol's doc comment: read by id when the catalogue keeps
+// none, else the one it holds. A failed read yields no doc; a missing doc
+// comment costs the pack one line of context, never the request.
+func (c *catalogue) doc(ctx context.Context, symbolID int64) string {
+	if c.docs == nil {
+		return c.symbols[symbolID].Doc
+	}
+	doc, err := c.docs.SymbolDoc(ctx, symbolID)
+	if err != nil {
+		return ""
+	}
+	return doc
+}
+
 // unit returns the owning declaration's id, falling back to the symbol itself.
 func (c *catalogue) unit(symbolID int64) int64 {
 	if u, ok := c.unitOf[symbolID]; ok {
@@ -373,7 +446,21 @@ func (c *catalogue) isTestUnit(symbolID int64) bool {
 	} else if isTestFilePath(c.path(symbolID)) {
 		return true
 	}
-	return isTestName(s.Name)
+	return testTypeKind(s.Kind) && isTestName(s.Name)
+}
+
+// testTypeKind reports whether a symbol of this kind can be a test by its
+// name alone. The name conventions isTestName knows (CallbackControllerTest,
+// UserServiceSpec, TestPayments) name test TYPES. A function or method is a
+// test by where it lives — a Go TestX outside a _test.go file does not run —
+// so FindTests, a function that finds tests, is code, not a test: read as a
+// test it never roots the walk and is cut with the tests it is not.
+func testTypeKind(k model.EntityKind) bool {
+	switch k {
+	case model.KindClass, model.KindInterface, model.KindTypeAlias, model.KindTest:
+		return true
+	}
+	return false
 }
 
 // isTestFilePath is the path half of isTestUnit.
@@ -478,8 +565,71 @@ func nameSignal(name string, terms []Term) (score float64, matched []string) {
 	if score > 1 {
 		score = 1
 	}
+	score *= nameCoverageFloor + (1-nameCoverageFloor)*nameCoverage(lower, parts, terms)
 	sort.Strings(matched)
 	return score, matched
+}
+
+// nameCoverageFloor is what a name keeps of its score when the task accounts
+// for none of its words beyond the ones that matched; see nameCoverage.
+//
+// 0.6 keeps a two-word name the task half-names (CallbackController for
+// "callback") above SeedName, as it always was, and puts a three-word name the
+// task names one word of below it: one word in three is how a common word
+// reaches every symbol that happens to spell it.
+const nameCoverageFloor = 0.6
+
+// nameCoverage is the share of a name's words the task accounts for, in
+// [0,1]: 1 when the task names the whole symbol, less the more of the name is
+// words the task never used.
+//
+// The task naming a symbol and the task naming a word the symbol contains are
+// different strengths of evidence, and the second weakens as the name grows.
+// "find the tests" names FindTests outright and FindTestsForTarget only in
+// part; a test function whose name is a sentence matches some word of almost
+// any task, and on a large repository those names took every seed slot from
+// the symbols the task described.
+//
+// Words too short or too common to ever be a task term ("of", "the", "for")
+// are not counted against a name: no task could have supplied them.
+func nameCoverage(lower string, parts []string, terms []Term) float64 {
+	whole := strings.Join(parts, "")
+	for _, t := range terms {
+		if matchesTerm(lower, t) > 0 || matchesTerm(whole, t) > 0 {
+			return 1
+		}
+	}
+	counted, covered := 0, 0
+	for i, p := range parts {
+		if len([]rune(p)) < minTermRunes || stopwords[p] {
+			continue
+		}
+		counted++
+		if partCovered(parts, i, terms) {
+			covered++
+		}
+	}
+	if counted == 0 {
+		return 1
+	}
+	return float64(covered) / float64(counted)
+}
+
+// partCovered reports whether a term matches parts[i] itself or a compound
+// form (see compoundForms) that includes it.
+func partCovered(parts []string, i int, terms []Term) bool {
+	for _, t := range terms {
+		if matchesTerm(parts[i], t) > 0 {
+			return true
+		}
+		if i > 0 && matchesTerm(parts[i-1]+parts[i], t) > 0 {
+			return true
+		}
+		if i+1 < len(parts) && matchesTerm(parts[i]+parts[i+1], t) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // packagePrefix is the leading path segments used for module affinity.

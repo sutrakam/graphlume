@@ -1,11 +1,13 @@
 # Go: every top-level declaration, each method, and each method an interface
-# declares. Struct fields are not listed. A var or const is a definition only at the package level; one declared inside a function is a local.
+# declares, and each struct field. A var or const is a definition only at the package level; one declared inside a function is a local.
 sample.go	7	constant	Limit
 sample.go	9	variable	counter
 sample.go	12	variable	ErrEmpty
 sample.go	15	interface	Shape
 sample.go	16	method	Area
 sample.go	20	class	Rect
+sample.go	21	field	W
+sample.go	21	field	H
 sample.go	25	class	ID
 sample.go	27	type_alias	Alias
 sample.go	30	method	Area

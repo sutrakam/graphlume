@@ -1,7 +1,7 @@
 package parse
 
 import (
-	"regexp"
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"strings"
 
 	ts "github.com/odvcencio/gotreesitter"
@@ -20,6 +20,10 @@ import (
 //   - a variable written at the top of the module is a variable (`auto x = 1;`,
 //     `int n;`) and one written in the body of an aggregate is a field. A `const`
 //     or `immutable` one is a constant. A local of a function is not a definition.
+//   - a template (`template Foo(T) { ... }`, and the template of a `mixin template
+//     Bar(T) { ... }`) is a module: a named scope its parameters instantiate
+//     (`Foo!int.x`), neither a type nor a function. Its members are qualified
+//     under it (`Foo.x`), a variable in it is a variable as at module level.
 //
 // Not definitions: parameters, enum members, a `unittest` block (its calls belong
 // to the file), a destructor, template parameters.
@@ -43,6 +47,7 @@ func init() {
 	definitionRefiners["d"] = ownersBy(map[string]string{
 		"class_declaration": "identifier", "struct_declaration": "identifier",
 		"union_declaration": "identifier", "interface_declaration": "identifier",
+		"template_declaration": "identifier",
 	})
 }
 
@@ -63,14 +68,22 @@ const dDefinitions = `
 (source_file (variable_declaration (declarator (identifier) @name)) @definition.variable)
 (source_file (auto_declaration (identifier) @name) @definition.variable)
 (aggregate_body (variable_declaration (declarator (identifier) @name)) @definition.field)
+
+(template_declaration (identifier) @name) @definition.module
+(template_declaration (variable_declaration (declarator (identifier) @name)) @definition.variable)
 `
 
+// dCalls: from gotreesitter v0.59 a qualified call, `m.scale(2)`, `Cart.make()`
+// or `a.b.f(x)`, is read as a call of a type whose dotted name is the callee
+// (`(call_expression (type (identifier) (identifier)))`); the last name is
+// the call, and the text before it the receiver.
 const dCalls = `
 (call_expression (identifier) @name) @reference.call
 (call_expression (property_expression (identifier) @name .)) @reference.call
 (call_expression (property_expression (template_instance . (identifier) @name))) @reference.call
 (call_expression (template_instance . (identifier) @name)) @reference.call
 (call_expression (type (template_instance . (identifier) @name))) @reference.call
+(call_expression (type (identifier) @name .)) @reference.call
 (call_expression (new_expression (type (identifier) @name))) @reference.call.new
 `
 
@@ -149,20 +162,20 @@ func dImport(_ string, imp Import) []Import {
 }
 
 var (
-	dImportStmt = regexp.MustCompile(`^(?:(public|private|package|export)\s+)?(?:(static)\s+)?import\s+(.*?)\s*;?$`)
-	dModule     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$`)
-	dIdent      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	dImportStmt = relazy.New(`^(?:(public|private|package|export)\s+)?(?:(static)\s+)?import\s+(.*?)\s*;?$`)
+	dModule     = relazy.New(`^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$`)
+	dIdent      = relazy.New(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
 // dPrivate reports whether a definition is private to its module: it carries the
 // `private` attribute itself, or follows a `private:` section marker in the
 // same body and no later `public:` (or other) one.
 func dPrivate(def *ts.Node, lang *ts.Language, src []byte) bool {
-	for i := 0; i < def.ChildCount(); i++ {
-		if c := def.Child(i); c != nil && c.Type(lang) == "private" {
+	for _, kid := range def.Children() {
+		if c := kid; c != nil && c.Type(lang) == "private" {
 			return true
 		}
-		if c := def.Child(i); c != nil && c.Type(lang) == "public" {
+		if c := kid; c != nil && c.Type(lang) == "public" {
 			return false
 		}
 	}
@@ -171,8 +184,7 @@ func dPrivate(def *ts.Node, lang *ts.Language, src []byte) bool {
 		return false
 	}
 	private := false
-	for i := 0; i < parent.ChildCount(); i++ {
-		c := parent.Child(i)
+	for _, c := range parent.Children() {
 		if c == nil || c == def {
 			break
 		}

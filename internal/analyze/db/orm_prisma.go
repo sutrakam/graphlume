@@ -45,9 +45,18 @@ var prismaWrite = map[string]bool{
 	"$executeRawUnsafe":   true,
 }
 
-// prismaSchemaStatements extracts table declarations and column mappings from schema.prisma.
+// prismaSchemaStatements extracts table declarations and their columns from
+// schema.prisma.
+//
+// A model's columns are its scalar fields: one per line, `name Type`, with
+// the column named by the field unless `@map("column")` renames it. A field
+// whose type is another model, or that carries `@relation`, is a relation:
+// the foreign key lives in the scalar field its `fields: [...]` names, which
+// is a column of its own, and the relation field is no column at all. An
+// enum-typed field is a column.
 func prismaSchemaStatements(src string) []ORMStatement {
 	toks := lexBraced(src)
+	models := prismaBlockNames(toks)
 	var out []ORMStatement
 
 	for i := 0; i < len(toks); i++ {
@@ -65,8 +74,8 @@ func prismaSchemaStatements(src string) []ORMStatement {
 		// Scan inside block until matching }
 		depth := 0
 		tableName := snakeCase(modelName)
-		var cols []string
 		mapped := false
+		var defs []ColumnDef
 
 		j := i + 2
 		for ; j < len(toks); j++ {
@@ -82,51 +91,108 @@ func prismaSchemaStatements(src string) []ORMStatement {
 				}
 				continue
 			}
-			if depth == 1 {
-				// Check for @@map("custom_table_name")
-				if tok.text == "@" && j+1 < len(toks) && toks[j+1].text == "@" {
-					if j+2 < len(toks) && toks[j+2].text == "map" {
-						if j+4 < len(toks) && toks[j+3].text == "(" && toks[j+4].kind == tokString {
-							tableName = strings.ToLower(toks[j+4].text)
-							mapped = true
-						}
-					}
-				}
-				// Check for field declarations: identifier at line start
-				if tok.kind == tokIdent && !strings.HasPrefix(tok.text, "@") {
-					// Ensure it's not a block-level keyword
-					if tok.text != "model" && tok.text != "enum" && tok.text != "datasource" && tok.text != "generator" {
-						// Only collect field if followed by a type identifier
-						if j+1 < len(toks) && toks[j+1].kind == tokIdent {
-							cols = append(cols, tok.text)
-						}
-					}
-				}
+			if depth != 1 {
+				continue
+			}
+			// @@map("custom_table_name")
+			if tok.text == "@" && j+4 < len(toks) && toks[j+1].text == "@" && toks[j+2].text == "map" &&
+				toks[j+3].text == "(" && toks[j+4].kind == tokString && prismaName(toks[j+4].text) {
+				tableName = strings.ToLower(toks[j+4].text)
+				mapped = true
+			}
+			// @@map(name: "custom_table_name"), the named-argument spelling.
+			if tok.text == "@" && j+6 < len(toks) && toks[j+1].text == "@" && toks[j+2].text == "map" &&
+				toks[j+3].text == "(" && toks[j+4].text == "name" && toks[j+5].text == ":" &&
+				toks[j+6].kind == tokString && prismaName(toks[j+6].text) {
+				tableName = strings.ToLower(toks[j+6].text)
+				mapped = true
+			}
+			// A field: the first token of its line, then its type on the same line.
+			if tok.kind != tokIdent || (j > 0 && toks[j-1].line == tok.line) {
+				continue
+			}
+			if j+1 >= len(toks) || toks[j+1].kind != tokIdent || toks[j+1].line != tok.line {
+				continue
+			}
+			if d, ok := prismaField(toks, j, models); ok {
+				defs = append(defs, d)
 			}
 		}
 		i = j
 
-		stmt := ORMStatement{
-			Statement: Statement{
-				Verb:    "prisma.model",
-				Access:  AccessDDL,
-				Tables:  []string{tableName},
-				Columns: cols,
-				Certain: mapped || !isCompound(modelName),
-			},
-			Line:      modelLine,
-			Framework: "prisma",
+		stmt, ok := emit("prisma", "prisma.model", AccessDDL, modelLine, mapped || !isCompound(modelName), tableName)
+		if !ok {
+			continue
+		}
+		stmt.Defs = defs
+		for _, d := range defs {
+			stmt.Columns = append(stmt.Columns, d.Name)
 		}
 		out = append(out, stmt)
 	}
 	return out
 }
 
+// prismaBlockNames collects the names of the schema's models and composite
+// types: a field of one of those types is a relation or an embedded
+// document, not a column.
+func prismaBlockNames(toks []token) map[string]bool {
+	out := map[string]bool{}
+	for i := 0; i+2 < len(toks); i++ {
+		if toks[i].kind == tokIdent && (toks[i].text == "model" || toks[i].text == "type") &&
+			toks[i+1].kind == tokIdent && toks[i+2].text == "{" {
+			out[toks[i+1].text] = true
+		}
+	}
+	return out
+}
+
+// prismaField reads the field whose name is toks[at]: its column name and
+// type, or false when it is a relation and declares no column.
+func prismaField(toks []token, at int, models map[string]bool) (ColumnDef, bool) {
+	name, typ := toks[at].text, toks[at+1].text
+	if models[typ] {
+		return ColumnDef{}, false
+	}
+	column := name
+	suffix := ""
+	line := toks[at].line
+	for k := at + 2; k < len(toks) && toks[k].line == line; k++ {
+		switch {
+		case k == at+2 && toks[k].text == "?":
+			suffix = "?"
+		case k == at+2 && toks[k].text == "[" && k+1 < len(toks) && toks[k+1].text == "]":
+			suffix = "[]"
+		case toks[k].text == "@" && k+1 < len(toks) && toks[k+1].text == "relation":
+			return ColumnDef{}, false
+		case toks[k].text == "@" && k+4 < len(toks) && toks[k+1].text == "map" &&
+			toks[k+2].text == "(" && toks[k+3].kind == tokString && toks[k-1].text != "@" && prismaName(toks[k+3].text):
+			column = toks[k+3].text
+		}
+	}
+	return ColumnDef{Name: strings.ToLower(column), Type: strings.ToLower(typ) + suffix, Op: OpDeclare}, true
+}
+
 // prismaClientStatements extracts Prisma Client operations in TypeScript/JavaScript.
 func prismaClientStatements(src string) []ORMStatement {
 	toks := lexBraced(src)
+	// A client another module creates and this file imports, under whatever
+	// name (`import { db } from "@/lib/db"`): the file shows no Prisma
+	// import, so each `db.post.delete(…)` is staged as a reference to the
+	// model with the module the client came from, and is a table access only
+	// if the schema declares that model (internal/registry).
+	var imported map[string]pyImport
 	if !usesPrisma(toks) {
-		return nil
+		imported = map[string]pyImport{}
+		for name, imp := range jsLocalImports(src) {
+			l := strings.ToLower(name)
+			if l == "db" || l == "database" || l == "client" || strings.Contains(l, "prisma") {
+				imported[name] = imp
+			}
+		}
+		if len(imported) == 0 {
+			return nil
+		}
 	}
 
 	var out []ORMStatement
@@ -141,7 +207,14 @@ func prismaClientStatements(src string) []ORMStatement {
 			continue
 		}
 		name := toks[i].text
-		if name != "prisma" && name != "prismaClient" && name != "db" {
+		imp, isImported := imported[name]
+		if imported != nil && !isImported {
+			continue
+		}
+		if imported == nil && name != "prisma" && name != "prismaClient" && name != "db" {
+			continue
+		}
+		if i > 0 && toks[i-1].text == "." && imported != nil {
 			continue
 		}
 
@@ -167,16 +240,12 @@ func prismaClientStatements(src string) []ORMStatement {
 		}
 
 		table := snakeCase(modelName)
-		out = append(out, ORMStatement{
-			Statement: Statement{
-				Verb:    "prisma." + op,
-				Access:  access,
-				Tables:  []string{table},
-				Certain: false,
-			},
-			Line:      opLine,
-			Framework: "prisma",
-		})
+		if isImported {
+			table = EntityRef(imp.module, modelName)
+		}
+		if st, ok := emit("prisma", "prisma."+op, access, opLine, false, table); ok {
+			out = append(out, st)
+		}
 	}
 
 	return out
@@ -198,4 +267,20 @@ func usesPrisma(toks []token) bool {
 		}
 	}
 	return false
+}
+
+// prismaName reports whether a @map or @@map argument is a name this index
+// can carry: letters, digits, underscores and dollars. Anything else (an
+// empty string, a name with a space) is not taken, and the model's own name
+// stands, uncertain as a convention always is.
+func prismaName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if !isIdentPart(s[i]) || s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
 }

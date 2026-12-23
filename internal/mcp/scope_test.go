@@ -51,6 +51,7 @@ func sorted(names []string) []string {
 // A scope is the profile, or the profile narrowed to an allow-list, and the
 // wide server it was cut from does not show through.
 func TestScopedServerExposesExactlyItsScope(t *testing.T) {
+	parallelTest(t)
 	full := newFullServer(t, seedChain).srv
 
 	minimal, err := full.Scoped(config.MCPMinimal, nil)
@@ -84,6 +85,7 @@ func TestScopedServerExposesExactlyItsScope(t *testing.T) {
 // exactly like a tool that was never written. If the two answers differed in
 // any byte, calling names would enumerate the tools a token is being denied.
 func TestOutOfScopeToolIsIndistinguishableFromAnUnknownOne(t *testing.T) {
+	parallelTest(t)
 	full := newFullServer(t, seedChain).srv
 	scoped, err := full.Scoped(config.MCPMinimal, nil)
 	if err != nil {
@@ -129,6 +131,7 @@ func TestOutOfScopeToolIsIndistinguishableFromAnUnknownOne(t *testing.T) {
 
 // An allow-list removes tools from a profile. It must never add one.
 func TestAllowListCannotReachPastTheProfile(t *testing.T) {
+	parallelTest(t)
 	full := newFullServer(t, seedChain).srv
 
 	if _, err := full.Scoped(config.MCPMinimal, []string{"callers", "hotspots"}); err == nil {
@@ -148,6 +151,7 @@ func TestAllowListCannotReachPastTheProfile(t *testing.T) {
 // ToolsOf is what `serve create-token` checks a tool name against before any
 // server exists, so it has to agree with what a server registers.
 func TestToolsOfMatchesWhatAServerRegisters(t *testing.T) {
+	parallelTest(t)
 	for _, p := range []config.MCPProfile{config.MCPMinimal, config.MCPStandard, config.MCPFull} {
 		// With an estate and a report runner, so the tools that register only
 		// when their dependency is configured are registered too.
@@ -161,6 +165,7 @@ func TestToolsOfMatchesWhatAServerRegisters(t *testing.T) {
 // Instructions and prompts are derived from the tool list, so they are two
 // more places a scope could show a tool it withholds.
 func TestScopedGuidanceNamesOnlyToolsInScope(t *testing.T) {
+	parallelTest(t)
 	full := newFullServer(t, seedChain).srv
 	allow := []string{"search", "definition"}
 	scoped, err := full.Scoped(config.MCPStandard, allow)
@@ -193,20 +198,22 @@ func TestScopedGuidanceNamesOnlyToolsInScope(t *testing.T) {
 
 	// A profile's text is the fixed one: scoping must not have reworded it.
 	const lookups = "Start a task with context; look up one thing with symbol or definition; " +
-		"use callers before changing a signature."
+		"use overview only to orient in a repository you do not know; use callers before changing a signature."
 	for _, p := range []config.MCPProfile{config.MCPMinimal, config.MCPStandard, config.MCPFull} {
 		if !strings.Contains(serverInstructions(p), lookups) {
 			t.Errorf("%s: the profile's instructions changed:\n%s", p, serverInstructions(p))
 		}
 	}
-	if len(scoped.Prompts()) != 0 || len(full.Prompts()) != 3 {
-		t.Errorf("prompts: scoped has %d (want 0), an unscoped server has %d (want 3)", len(scoped.Prompts()), len(full.Prompts()))
+	if len(scoped.Prompts()) != 0 || len(full.Prompts()) != len(promptSpecs()) {
+		t.Errorf("prompts: scoped has %d (want 0), an unscoped server has %d (want %d)",
+			len(scoped.Prompts()), len(full.Prompts()), len(promptSpecs()))
 	}
 }
 
 // The audit log names the token behind a call, and nothing a client sends can
 // name a different one.
 func TestAuditRecordsTheTokenNameAndNothingAClientClaims(t *testing.T) {
+	parallelTest(t)
 	var buf bytes.Buffer
 	full := newFullServer(t, seedPaymentGraph, withAudit(NewAuditLog(&buf)))
 	scoped, err := full.srv.Scoped(config.MCPMinimal, nil)
@@ -262,11 +269,11 @@ func TestAuditRecordsTheTokenNameAndNothingAClientClaims(t *testing.T) {
 		t.Errorf("REST call recorded as %+v, want token_name ci-bot over rest", events[0])
 	}
 	if ev := events[1]; ev.TokenName != "ci-bot" || ev.Transport != "rest" || ev.Tool != "hotspots" ||
-		ev.Outcome != "protocol_error" || !strings.Contains(string(ev.Arguments), "limit") {
+		ev.Outcome != "protocol_error" || !hasAuditArg(ev.ArgShape, "limit", "number") {
 		t.Errorf("refused REST call recorded as %+v, want hotspots / protocol_error under ci-bot", ev)
 	}
-	if len(events[2].Tool) != auditToolBytes {
-		t.Errorf("an unmatched tool name was recorded at %d bytes, want it cut to %d", len(events[2].Tool), auditToolBytes)
+	if events[2].Tool != auditUnknownTool || len(events[2].ToolHash) != 8 {
+		t.Errorf("an invented tool name was recorded as %q (hash %q), want %s and a hash", events[2].Tool, events[2].ToolHash, auditUnknownTool)
 	}
 	if events[3].TokenName != "" {
 		t.Errorf("a client named its own token through _meta: recorded %q", events[3].TokenName)
@@ -278,6 +285,7 @@ func TestAuditRecordsTheTokenNameAndNothingAClientClaims(t *testing.T) {
 
 // Without named tokens the record is what it always was: no token_name key.
 func TestAuditOmitsTheTokenNameWithoutNamedTokens(t *testing.T) {
+	parallelTest(t)
 	var buf bytes.Buffer
 	fs := newFullServer(t, seedChain, withAudit(NewAuditLog(&buf)))
 	callTool(t, fs.sess, "search", map[string]any{"query": "entry"})

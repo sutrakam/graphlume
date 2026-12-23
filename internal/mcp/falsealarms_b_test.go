@@ -20,6 +20,7 @@ func hierarchyBase(b *indexBuilder, lang, ext, target string) {
 }
 
 func TestAGenericConstraintAWildcardAndAForwardDeclarationAreNotSubtypes(t *testing.T) {
+	parallelTest(t)
 	cases := []struct {
 		name   string
 		target string
@@ -70,6 +71,7 @@ func TestAGenericConstraintAWildcardAndAForwardDeclarationAreNotSubtypes(t *test
 // reference behind is counted, in a source file, and a documentation page that
 // shows the same line beside it is not.
 func TestASubtypeDeclarationTheExtractorMissedStillFires(t *testing.T) {
+	parallelTest(t)
 	for _, tc := range []struct {
 		lang, ext, line, target string
 	}{

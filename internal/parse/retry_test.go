@@ -2,6 +2,7 @@ package parse
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"testing"
 
@@ -37,12 +38,15 @@ func cDefineInsideInitialiser() string {
 // default route and the alternate the same thing.
 const cRecoveryEnv = "GOT_C_RECOVERY"
 
-// TestDefaultRecoveryStillAbandonsTheConstruct documents WHY the second
-// attempt exists, by showing the first one fail. If a library upgrade makes
-// this test fail, the default route now reads the file, and the alternate
-// parser (a second copy of the grammar, kept only for the retry) may no longer
-// be earning its keep: measure on real C, and consider deleting it.
-func TestDefaultRecoveryStillAbandonsTheConstruct(t *testing.T) {
+// TestDefaultRecoveryReadsTheConstruct records what changed in gotreesitter
+// v0.58.0. Until v0.57.0 the default recovery route abandoned this file at the
+// #define inside the initialiser, and the alternate parser (a second copy of
+// the grammar, kept only for the retry) existed to read the rest. C now parses
+// through ccore, which reads the file to its end on the default route, so the
+// alternate is idle for this input. It stays: other inputs and the opt-out
+// engines can still stop early. If it never fires on real C, measure and
+// consider deleting it.
+func TestDefaultRecoveryReadsTheConstruct(t *testing.T) {
 	if os.Getenv(cRecoveryEnv) != "" {
 		t.Skipf("%s is set, which overrides the route under test", cRecoveryEnv)
 	}
@@ -54,11 +58,9 @@ func TestDefaultRecoveryStillAbandonsTheConstruct(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !stop.early {
-		t.Fatal("the default recovery route read the file to its end; see this test's comment")
+	if stop.early {
+		t.Fatalf("the default route stopped at byte %d: %s", stop.parsedBytes, stop.reason)
 	}
-	t.Logf("default route stopped at byte %d: %s", stop.parsedBytes, stop.reason)
-
 	alt := p.alternate()
 	if alt == nil {
 		t.Fatal("C has no alternate recovery route")
@@ -119,19 +121,37 @@ func TestRetryLeavesTheDefaultRouteAlone(t *testing.T) {
 		reg := NewRegistry()
 		p := reg.ForFile("bitops.c").(*genericParser)
 
-		// The full path, which uses the alternate.
-		if res, err := p.Parse(context.Background(), "bitops.c", src); err != nil || res.Reason == model.ParseReasonStoppedEarly {
-			t.Fatalf("round %d: full parse: reason=%v err=%v", round, res.Reason, err)
-		}
-		// The default route alone must still stop where it always did.
-		_, stop, err := p.parseOnce(context.Background(), src)
+		before, err := defaultRouteShape(p, src)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !stop.early {
-			t.Fatalf("round %d: the default route changed behaviour after the alternate was used", round)
+		// Use the alternate directly: with ccore the default route no longer
+		// stops early here, so the full path would not reach it.
+		alt := p.alternate()
+		if alt == nil {
+			t.Fatal("C has no alternate recovery route")
+		}
+		if _, _, err := alt.parseOnce(context.Background(), src); err != nil {
+			t.Fatal(err)
+		}
+		after, err := defaultRouteShape(p, src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if before != after {
+			t.Fatalf("round %d: the default route changed behaviour after the alternate was used:\n before %s\n after  %s", round, before, after)
 		}
 	}
+}
+
+// defaultRouteShape is what the default route made of src: its tree and where
+// it stopped.
+func defaultRouteShape(p *genericParser, src []byte) (string, error) {
+	tree, stop, err := p.parseOnce(context.Background(), src)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("early=%v bytes=%d %s", stop.early, stop.parsedBytes, tree.RootNode().SExpr(p.lang)), nil
 }
 
 // TestRetriesDoNotDisturbConcurrentParses runs files that need the second

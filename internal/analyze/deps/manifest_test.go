@@ -40,6 +40,49 @@ require github.com/stretchr/testify v1.9.0
 	}
 }
 
+// A require that a replace directive points at a directory on disk is source
+// read from that directory, not a module fetched from elsewhere. An example
+// module inside a repository that requires the repository's own module this
+// way must not make that module a third-party dependency.
+func TestParseGoModLocalReplace(t *testing.T) {
+	m, ok := Parse("go.mod", []byte(`module example.com/app/_examples/fn
+
+go 1.22
+
+replace example.com/app/v2 => ../..
+
+replace (
+	example.com/other v1.0.0 => ./other
+	example.com/fork => example.com/fork2 v1.2.0
+)
+
+require example.com/app/v2 v2.0.0
+
+require (
+	example.com/other v1.0.0
+	example.com/fork v1.0.0
+	example.com/plain v1.0.0
+)
+`))
+	if !ok {
+		t.Fatal("go.mod not recognised")
+	}
+	byName := index(m.Dependencies)
+	for name, want := range map[string]bool{
+		"example.com/app/v2": true, "example.com/other": true,
+		"example.com/fork": false, "example.com/plain": false,
+	} {
+		d, ok := byName[name]
+		if !ok {
+			t.Errorf("%s not read: %v", name, names(m.Dependencies))
+			continue
+		}
+		if d.Local != want {
+			t.Errorf("%s Local = %v, want %v", name, d.Local, want)
+		}
+	}
+}
+
 func TestParseGoModOnThisRepository(t *testing.T) {
 	src, err := os.ReadFile("../../../go.mod")
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/policy"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // contracts implements the contracts rule: run the cross-repository contract
@@ -56,11 +57,18 @@ func contracts(ctx context.Context, env Env, r policy.Contracts) ([]Violation, [
 		if !want[string(f.Kind)] {
 			continue
 		}
+		// A finding below medium confidence is reported but never fails the
+		// check: a policy never fails on a `low` guess, and SARIF already
+		// caps the same finding to a note.
+		vsev, note := sev, ""
+		if f.Confidence != "" && !f.Confidence.AtLeast(model.ConfidenceMedium) {
+			vsev, note = policy.SeverityWarning, fmt.Sprintf(" (%s confidence, below medium: reported, does not fail)", f.Confidence)
+		}
 		v := Violation{
-			Rule: policy.RuleContracts, RuleID: id, Severity: sev,
+			Rule: policy.RuleContracts, RuleID: id, Severity: vsev,
 			Confidence: string(f.Confidence),
 			Message: fmt.Sprintf("%s: %s %s called from %s (%s:%d): %s",
-				f.Kind, orDefault(f.Call.Method, "(no verb)"), f.Call.Path, f.Call.Member, f.Call.File, f.Call.Line, f.Detail),
+				f.Kind, orDefault(f.Call.Method, "(no verb)"), f.Call.Path, f.Call.Member, f.Call.File, f.Call.Line, f.Detail) + note,
 			// A call in this repository gets its own file and line. A call in
 			// another repository must not: "src/api.go" there is a different
 			// file from "src/api.go" here, and code scanning would annotate

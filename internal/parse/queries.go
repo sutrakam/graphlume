@@ -8,7 +8,7 @@ import (
 
 // Tags-query supplements.
 //
-// gotreesitter ships 206 grammars but ZERO explicit tags queries — every query
+// gotreesitter ships some 200 grammars but ZERO explicit tags queries — every query
 // is inferred from grammar symbols at runtime. Inference is a reasonable
 // default, but its coverage is uneven, and the gaps are not cosmetic.
 //
@@ -63,14 +63,35 @@ var supplements = map[string]string{
 	// local, and cobra had 13 of them indexed as variables in two files. The
 	// grouped form `var ( ... )` wraps its specs in a var_spec_list; a grouped
 	// const does not.
+	//
+	// `f[T](a, b)`, a call of a function instantiated with a stated type
+	// argument, is read from gotreesitter v0.59 as a call of an index
+	// expression; the grammar cannot tell it from `fs[i](x)`. The operand is
+	// recorded as the call when the index is a name: a function can only be
+	// indexed by type arguments, so the name binds only where it names a
+	// function, and a container indexed by a literal is not matched. A
+	// const_spec's names are matched by position, not by
+	// the name field: the grammar gives its commas that field too, and from
+	// gotreesitter v0.59 a `name:` pattern then matches the first name only
+	// (`const a, b = 1, 2`). Its other children (a type, the values) are never
+	// a bare identifier. A composite literal of a named type, `T{}` or
+	// `pkg.T{}`, is how Go constructs a value, and is recorded as the
+	// construction of T (reference.call.new), as `new T()` is elsewhere.
 	"go": `
 (type_spec name: (type_identifier) @name type: (struct_type)) @definition.class
 (type_spec name: (type_identifier) @name type: (interface_type)) @definition.interface
 (type_spec name: (type_identifier) @name) @definition.type
 (type_alias name: (type_identifier) @name) @definition.type_alias
-(source_file (const_declaration (const_spec name: (identifier) @name) @definition.constant))
+(struct_type (field_declaration_list (field_declaration name: (field_identifier) @name) @definition.field))
+(source_file (const_declaration (const_spec (identifier) @name) @definition.constant))
 (source_file (var_declaration (var_spec name: (identifier) @name) @definition.variable))
 (source_file (var_declaration (var_spec_list (var_spec name: (identifier) @name) @definition.variable)))
+(call_expression function: (index_expression operand: (identifier) @name index: [(identifier) (selector_expression)])) @reference.call
+(call_expression function: (index_expression operand: (selector_expression field: (field_identifier) @name) index: [(identifier) (selector_expression)])) @reference.call
+(composite_literal type: (type_identifier) @name @reference.call.new)
+(composite_literal type: (qualified_type name: (type_identifier) @name) @reference.call.new)
+(composite_literal type: (generic_type type: (type_identifier) @name) @reference.call.new)
+(composite_literal type: (generic_type type: (qualified_type name: (type_identifier) @name)) @reference.call.new)
 `,
 
 	// Interfaces, enums, records and fields are how Java expresses most
@@ -151,10 +172,13 @@ var supplements = map[string]string{
     value: [(arrow_function) (function_expression)])) @definition.function
 `,
 
-	// javascript has its own supplement entry. The two patterns
+	// javascript has its own supplement entry. The binding patterns
 	// are identical to typescript/tsx because the JS, TS and TSX grammars
 	// share these node types for variable declarations and function values.
+	// The inferred query has no generator declaration, so `function* ids()`
+	// and `async function* pages()` were lost.
 	"javascript": `
+(generator_function_declaration name: (identifier) @name) @definition.function
 (lexical_declaration
   (variable_declarator
     name: (identifier) @name
@@ -192,10 +216,13 @@ var supplements = map[string]string{
 	// affected, which is why fixtures without decorators miss it.
 	"python": `
 (module (assignment left: (identifier) @name) @definition.constant)
+(type_alias_statement left: (type (identifier) @name)) @definition.type_alias
+(type_alias_statement left: (type (generic_type (identifier) @name))) @definition.type_alias
 `,
 
 	"rust": `
 (struct_item name: (type_identifier) @name) @definition.class
+(union_item name: (type_identifier) @name) @definition.class
 (enum_item name: (type_identifier) @name) @definition.enum
 (trait_item name: (type_identifier) @name) @definition.interface
 (const_item name: (identifier) @name) @definition.constant
@@ -204,8 +231,15 @@ var supplements = map[string]string{
 	"cpp": `
 (class_specifier name: (type_identifier) @name body: (field_declaration_list)) @definition.class
 (struct_specifier name: (type_identifier) @name body: (field_declaration_list)) @definition.class
+(class_specifier name: (template_type name: (type_identifier) @name) body: (field_declaration_list)) @definition.class
+(struct_specifier name: (template_type name: (type_identifier) @name) body: (field_declaration_list)) @definition.class
 (enum_specifier name: (type_identifier) @name body: (enumerator_list)) @definition.enum
-`,
+` + cppScopes,
+
+	// CUDA and HLSL are C++ grammars; their inferred queries find functions
+	// and types, and these add the scopes and aliases.
+	"cuda": cppScopes,
+	"hlsl": cppScopes,
 
 	"c_sharp": `
 (class_declaration name: (identifier) @name) @definition.class
@@ -214,14 +248,24 @@ var supplements = map[string]string{
 (enum_declaration name: (identifier) @name) @definition.enum
 (record_declaration name: (identifier) @name) @definition.class
 (invocation_expression (member_access_expression (identifier) (identifier) @name)) @reference.call
+(invocation_expression (member_access_expression expression: [(invocation_expression) (member_access_expression) (parenthesized_expression) (element_access_expression) (object_creation_expression)] name: (identifier) @name)) @reference.call
+(invocation_expression (generic_name . (identifier) @name)) @reference.call
+(invocation_expression (member_access_expression expression: (_) name: (generic_name . (identifier) @name))) @reference.call
 (invocation_expression (identifier) @name) @reference.call
 (invocation_expression (member_access_expression "this" (identifier) @name)) @reference.call
 (invocation_expression (member_access_expression "base" (identifier) @name)) @reference.call
-`,
+(type_argument_list (identifier) @name @reference.type)
+(type_argument_list (qualified_name (identifier) @name @reference.type .))
+(parameter type: (identifier) @name @reference.type)
+(parameter type: (generic_name . (identifier) @name) @reference.type)
+(parameter type: (nullable_type (identifier) @name @reference.type))
+` + csGenericCallMisread,
 
 	"ruby": `
 (class name: (constant) @name) @definition.class
 (module name: (constant) @name) @definition.module
+(class name: (scope_resolution name: (constant) @name)) @definition.class
+(module name: (scope_resolution name: (constant) @name)) @definition.module
 (call receiver: (_) method: (identifier) @name) @reference.call
 (call !receiver method: (identifier) @name (#not-any-of? @name "include" "extend" "prepend")) @reference.call
 `,
@@ -281,7 +325,15 @@ var supplements = map[string]string{
 	// field, a parameter, a local, a return type, a type argument) is a use of
 	// that type: `reference.type` binds only to a type and, where the org holds
 	// none of the name (String, Account, a standard SObject), is ignored.
+	//
+	// A field is a field, as Java's is: `private Integer count;`, a constant
+	// (`static final`, or one declared in an interface) and a property with
+	// accessors (`String name { get; set; }`) alike, each declarator its own.
+	// A local of a method is a local_variable_declaration and is not taken.
 	"apex": `
+(trigger_declaration . (identifier) @name) @definition.class
+(field_declaration declarator: (variable_declarator name: (identifier) @name)) @definition.field
+(constant_declaration declarator: (variable_declarator name: (identifier) @name)) @definition.field
 (object_creation_expression . (type_identifier) @name @reference.call.new)
 (object_creation_expression . (generic_type . (type_identifier) @name) @reference.call.new)
 (object_creation_expression . (scoped_type_identifier (type_identifier) @name .) @reference.call.new)
@@ -562,6 +614,15 @@ var inheritanceQueries = map[string]string{
 	// dependent type, names nothing a symbol could be bound to, and capturing its
 	// `type` would be a false edge. Out-of-line method definitions `A::m()` are a
 	// separate gap and not read here.
+	//
+	// An alias of a class, `typedef HandlerTest GenEmitterTest;` or `using
+	// AliasTest = HandlerTest;`, is that class under another name, and a member
+	// of the alias (a googletest TEST_F on it) reaches what the class declares,
+	// as it would through a base. Only a plain type name, or one qualified by
+	// namespaces, aliased under a plain name: `typedef Foo* FooPtr;` is not Foo,
+	// and `typedef int Id;` names no class. Only at namespace scope: an alias in
+	// a class or a template (`using Result = R;`) names a template parameter as
+	// often as a class.
 	"cpp": `
 (base_class_clause (type_identifier) @name @reference.extends)
 (base_class_clause (template_type . (type_identifier) @name @reference.extends))
@@ -571,6 +632,14 @@ var inheritanceQueries = map[string]string{
 (base_class_clause (qualified_identifier . (namespace_identifier) (qualified_identifier . (namespace_identifier) (type_identifier) @name @reference.extends .) .))
 (base_class_clause (qualified_identifier . (namespace_identifier) (qualified_identifier . (namespace_identifier) (template_type . (type_identifier) @name @reference.extends) .) .))
 (base_class_clause (qualified_identifier . (namespace_identifier) (qualified_identifier . (namespace_identifier) (qualified_identifier . (namespace_identifier) (type_identifier) @name @reference.extends .) .) .))
+(translation_unit (type_definition type: (type_identifier) @name @reference.extends declarator: (type_identifier)))
+(declaration_list (type_definition type: (type_identifier) @name @reference.extends declarator: (type_identifier)))
+(translation_unit (type_definition type: (qualified_identifier . (namespace_identifier) (type_identifier) @name @reference.extends .) declarator: (type_identifier)))
+(declaration_list (type_definition type: (qualified_identifier . (namespace_identifier) (type_identifier) @name @reference.extends .) declarator: (type_identifier)))
+(translation_unit (alias_declaration name: (type_identifier) type: (type_descriptor !declarator type: (type_identifier) @name @reference.extends)))
+(declaration_list (alias_declaration name: (type_identifier) type: (type_descriptor !declarator type: (type_identifier) @name @reference.extends)))
+(translation_unit (alias_declaration name: (type_identifier) type: (type_descriptor !declarator type: (qualified_identifier . (namespace_identifier) (type_identifier) @name @reference.extends .))))
+(declaration_list (alias_declaration name: (type_identifier) type: (type_descriptor !declarator type: (qualified_identifier . (namespace_identifier) (type_identifier) @name @reference.extends .))))
 `,
 
 	// Rust has no classes; the hierarchy is traits.
@@ -681,11 +750,16 @@ var inheritanceQueries = map[string]string{
 	// Kotlin: the first supertype of `class A : B(), C` is written with a
 	// constructor call and is the superclass; the others are interfaces. A
 	// supertype may be qualified (`a.B`, last segment) or generic (`B<T>`).
+	// A type alias extends the type it stands for (`typealias RawOption =
+	// NullableOption<String, String>`): what is declared on the type is
+	// reached through the alias, as through a superclass.
 	"kotlin": `
 (class_declaration (delegation_specifier (constructor_invocation (user_type (type_identifier) @name @reference.extends .))))
 (class_declaration (delegation_specifier (constructor_invocation (user_type (type_identifier) @name @reference.extends . (type_arguments)))))
 (class_declaration (delegation_specifier (user_type (type_identifier) @name @reference.implementation .)))
 (class_declaration (delegation_specifier (user_type (type_identifier) @name @reference.implementation . (type_arguments))))
+(type_alias (user_type (type_identifier) @name @reference.extends .))
+(type_alias (user_type (type_identifier) @name @reference.extends . (type_arguments)))
 `,
 
 	// Scala: `extends A with B with C`. The first is the superclass or a trait
@@ -733,6 +807,7 @@ var importQueries = map[string]string{
 	"go": `
 (import_spec path: (interpreted_string_literal) @path)
 (import_spec name: (package_identifier) @alias path: (interpreted_string_literal) @path)
+(import_spec name: (dot) @alias path: (interpreted_string_literal) @path)
 `,
 
 	"java": `
@@ -889,6 +964,7 @@ var importQueries = map[string]string{
 	// captured. objcImport (lang_objc.go) drops the extension.
 	"objc": `
 (preproc_include path: (string_literal) @path)
+(preproc_include path: (system_lib_string) @path)
 `,
 
 	// Apex has no imports. A class is global to the org by its name: `Foo` in
@@ -908,6 +984,12 @@ var importQueries = map[string]string{
 	// names the directive binds are read from the tree (solidityBindings).
 	"solidity": `
 (import_directive (string) @path)
+`,
+
+	// Protocol Buffers: `import "a/b.proto";`, `import public "a/b.proto";` and
+	// `import weak "a/b.proto";`. protoImport (lang_proto.go) rewrites the path.
+	"proto": `
+(import (string) @path)
 `,
 
 	// Lua: `require("a.b")`, `require "a.b"` and `local m = require("a.b")`. The
@@ -931,13 +1013,21 @@ var importQueries = map[string]string{
 	// concatenation), because which spellings name a file of the repository is a
 	// question about text that bashImport (lang_bash.go) answers.
 	//
+	// `\. file` is `.` with the alias lookup escaped (nvm's tests write it
+	// so), and the same command. The grammar joins a line that starts with
+	// `\` to the command on the line before, so after the first such line
+	// `\.` and its path arrive as two more words of that command; the second
+	// pattern reads them there.
+	//
 	// bats's `load helper` names a file beside the test too. The command name is
 	// captured as the alias so that bashImport can tell the two apart (and keeps
 	// `load` only in a .bats file, where it is not some script's own function);
 	// it is cleared there, because an alias would read as a module qualifier.
 	"bash": `
 (command (command_name (word) @alias) . [(word) (string) (raw_string) (concatenation)] @path
-  (#any-of? @alias "source" "." "load"))
+  (#any-of? @alias "source" "." "\\." "load"))
+(command (word) @alias . [(word) (string) (raw_string) (concatenation)] @path
+  (#match? @alias "^\\s*\\\\[.]$"))
 `,
 
 	// R: `source("x.R")` and `sys.source("x.R", env)` name a file; `library(pkg)`,
@@ -1011,9 +1101,11 @@ var importQueries = map[string]string{
 	// Haskell: `import A.B`, `import qualified A.B as C`, `import A.B (f, g)` and
 	// `import A.B hiding (f)`. The whole statement is captured, because what it
 	// says (a qualifier, a list of names, hiding) is text that haskellImport
-	// (lang_haskell.go) reads, and each row names a module.
+	// (lang_haskell.go) reads, and each row names a module. The module header is
+	// captured too, for what its export list passes on.
 	"haskell": `
 (import) @path
+(header) @path
 `,
 
 	// OCaml: `open A`, `include A` and `module X = A.B`, each captured whole
@@ -1054,12 +1146,14 @@ var importQueries = map[string]string{
   (#match? @path "^_\\s*=\\s*@import"))
 `,
 
-	// F#: `open A.B` and `module X = A.B`, each captured whole because what it says
+	// F#: `open A.B` and `module X = A.B` (a module_abbrev; a runtime that misread
+	// the line before it saw a module_defn), each captured whole because what it says
 	// is text that fsharpImport (lang_fsharp.go) reads, and each row names a module.
 	// A module is declared and not a file, so no statement is needed for `A.f` to be
 	// written: these are for what brings a module's names in bare, or renames it.
 	"fsharp": `
 (import_decl) @path
+(module_abbrev) @path
 (module_defn (identifier) block: (long_identifier_or_op)) @path
 `,
 
@@ -1092,16 +1186,6 @@ var importQueries = map[string]string{
 	// (lang_d.go) reads, and each row names a module.
 	"d": `
 (import_declaration) @path
-`,
-
-	// Nim: `import a/b`, `from a import f`, `include x` and `export a`, each captured
-	// whole because what it says (a list of modules, aliases, names, an `except`)
-	// is text that nimImport (lang_nim.go) reads, and each row names a module.
-	"nim": `
-(import_statement) @path
-(import_from_statement) @path
-(include_statement) @path
-(export_statement) @path
 `,
 
 	// ReScript: `open Foo`, `include Foo` and `module X = Foo.Bar` at the top of a
@@ -1202,7 +1286,7 @@ func SupplementedLanguages() []string {
 // MEASURED is a narrower claim, and it is the one the tier makes. Adding a
 // language here is a statement about a measurement, not about the parser.
 var receiverLanguages = map[string]bool{
-	"java": true, "go": true, "python": true, "typescript": true, "javascript": true,
+	"java": true, "go": true, "python": true, "typescript": true, "tsx": true, "javascript": true,
 	"kotlin": true, "rust": true, "c_sharp": true, "cpp": true, "ruby": true,
 	"php": true, "scala": true,
 }
@@ -1280,6 +1364,8 @@ var argCountQueries = map[string]string{
 	"go": `
 (call_expression function: (identifier) @name arguments: (argument_list) @args)
 (call_expression function: (selector_expression field: (field_identifier) @name) arguments: (argument_list) @args)
+(call_expression function: (index_expression operand: (identifier) @name) arguments: (argument_list) @args)
+(call_expression function: (index_expression operand: (selector_expression field: (field_identifier) @name)) arguments: (argument_list) @args)
 `,
 	"java": `
 (method_invocation name: (identifier) @name arguments: (argument_list) @args)
@@ -1356,6 +1442,40 @@ type arityDialect struct {
 	// voidList reports a list that declares nothing although it has a child:
 	// C and C++ write `f(void)` for a function of no parameters.
 	voidList func(list *ts.Node, lang *ts.Language, src []byte) bool
+
+	// The fields below apply to PARAMETER lists only, and turn what would be
+	// no count into a range (model.RangeArity): the argument counts a call can
+	// pass. An argument list is always one exact count or none.
+	//
+	// optional reports a parameter a call may leave out: one with a default
+	// value, or the `this` of a C# extension method, which a call written on
+	// the receiver does not pass. It counts toward the range's upper end only.
+	optional func(item *ts.Node, lang *ts.Language, src []byte) bool
+	// optionalTypes are parameter node types that are optional by type (C++'s
+	// optional_parameter_declaration).
+	optionalTypes map[string]bool
+	// defaultSibling: the grammar writes a default value as the named sibling
+	// after its parameter (Kotlin, Swift), so a non-item there makes the
+	// parameter before it optional instead of making the list unknown.
+	defaultSibling bool
+	// tail reports a node that opens a variable tail although its type is not
+	// in variadic: C#'s `params T[] xs`, which the grammar writes bare in the
+	// list as a type and a name, and Kotlin's `vararg` modifiers before their
+	// parameter. The named node after it is the tail's own and is not counted.
+	tail func(n *ts.Node, lang *ts.Language, src []byte) bool
+	// paramsAsRange: a variadic parameter makes the list's range unbounded
+	// rather than unknown. Set for each language whose overload resolution
+	// reads a variable tail as "this many or more".
+	paramsAsRange bool
+
+	// custom, when set, counts the node itself in place of every rule above,
+	// for a language whose parameters and arguments sit in no list node of
+	// their own (Objective-C's selector parts). ok false is unknown.
+	custom func(n *ts.Node, lang *ts.Language, src []byte) (count int, ok bool)
+	// customParams, when set beside custom, counts a PARAMETER list as the
+	// fewest and most arguments it takes, for a custom language whose
+	// parameters can have defaults (Elixir's `b \\ 1`).
+	customParams func(n *ts.Node, lang *ts.Language, src []byte) (min, max int, ok bool)
 }
 
 // arityDialects is keyed by the same language names as the queries above. A
@@ -1375,6 +1495,7 @@ var arityDialects = map[string]arityDialect{
 		variadic: map[string]bool{
 			"spread_parameter": true,
 		},
+		paramsAsRange: true,
 	},
 	"typescript": {
 		variadic: map[string]bool{
@@ -1397,3 +1518,13 @@ func arityDialectFor(language string) (arityDialect, bool) {
 	d, ok := arityDialects[language]
 	return d, ok
 }
+
+// cppScopes are the named declarations of the C++ grammars that are not
+// functions or types: a namespace (package; `namespace a::b` is one named
+// a::b), a `using Name = Type` alias and a C++20 concept (an interface: a set
+// of requirements on a type, the nearest kind in the vocabulary).
+const cppScopes = `
+(namespace_definition name: [(namespace_identifier) (nested_namespace_specifier)] @name) @definition.module
+(alias_declaration name: (type_identifier) @name) @definition.type_alias
+(concept_definition name: (identifier) @name) @definition.interface
+`

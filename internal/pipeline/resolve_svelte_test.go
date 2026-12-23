@@ -29,6 +29,8 @@ func TestSvelteResolution(t *testing.T) {
 		{"src/routes/Cart.svelte:Cart", "src/lib/Badge.svelte:Badge", high},
 		{"src/routes/Cart.svelte:Cart", "src/lib/Icon.svelte:Icon", model.ConfidenceMedium},
 		{"src/routes/Static.svelte:show", "src/lib/money.ts:formatMoney", high},
+		// The template's expression {show()} is a call by the component.
+		{"src/routes/Static.svelte:Static", "src/routes/Static.svelte:show", high},
 		{"src/lib/format.ts:label", "src/lib/Badge.svelte:fmt", high},
 	}
 	forbid := []want{

@@ -108,38 +108,11 @@ func readPyCallMarkers(t *testing.T, root string) (map[string]pyDefSite, []pyCal
 // pyCallsRoot copies fixtures/pycalls into a temporary project.
 func pyCallsRoot(t *testing.T) string {
 	t.Helper()
-	src, err := filepath.Abs(filepath.Join("..", "..", "fixtures", "pycalls"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(src); err != nil {
-		t.Fatalf("pycalls fixture missing at %s: %v", src, err)
-	}
-	dst := isolate(t)
-	if err := filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(src, p)
-		if err != nil {
-			return err
-		}
-		target := filepath.Join(dst, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o750)
-		}
-		b, err := os.ReadFile(p) //nolint:gosec // a fixture inside this repository
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(target, b, 0o600)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	return dst
+	return copyFixture(t, "pycalls")
 }
 
 func TestPythonCallGroundTruth(t *testing.T) {
+	parallelTest(t)
 	root := pyCallsRoot(t)
 	for _, args := range [][]string{{"init"}, {"index"}, {"resolve", "--no-scip"}} {
 		if out, err := run(t, root, args...); err != nil {
@@ -160,7 +133,7 @@ func TestPythonCallGroundTruth(t *testing.T) {
 	edgesAt := func(c pyCallSite) []edge {
 		rows, err := db.Query(`
 			SELECT e.confidence, f.path, s.start_line, COALESCE(e.detail, ''), e.kind, s.kind
-			  FROM edges e
+			  FROM edges_v e
 			  JOIN symbols s ON s.id = e.dst_id
 			  JOIN files f ON f.id = s.file_id
 			 WHERE e.kind IN ('CALLS', 'INSTANTIATES') AND e.source = 'source_code'

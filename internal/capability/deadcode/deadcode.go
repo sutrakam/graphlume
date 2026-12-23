@@ -60,6 +60,7 @@ import (
 
 	"github.com/sutrakam/graphlume/internal/capability"
 	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/search"
 )
 
 // Certainty grades one candidate. It is not a model.Confidence: that type
@@ -657,6 +658,11 @@ func usedOutside(mentions []registry.Mention, defs []span) bool {
 // normal state, so listing it would be noise rather than a finding.
 func isExpectedUncalled(kind, name, filePath string) bool {
 	if capability.IsTestSymbol(kind, name, filePath) || capability.IsTestPath(filePath) {
+		return true
+	}
+	// Third-party code is not this repository's to delete: its definitions are
+	// indexed for search but never listed as dead code.
+	if search.VendoredPath(filePath) {
 		return true
 	}
 	switch name {

@@ -3,6 +3,7 @@ package registry
 import (
 	"container/list"
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 
@@ -94,6 +95,14 @@ type CandidateCache struct {
 	// spellings the run defines it under. Read once on first use. See Spellings.
 	spellings map[string]map[string][]string
 
+	// swiftRenamed is ObjCSwiftRenames' table, read once on first use.
+	swiftRenamed       map[string][]string
+	swiftRenamedLoaded bool
+
+	// swiftAliases is the run's Swift typealiases, read once on first use, and
+	// whether each can name a function type. See settleSwiftTypes.
+	swiftAliases map[string]bool
+
 	// directives holds, per language, each file's export and part rows. Read
 	// once on first use. See Directives.
 	directives map[string]map[string]FileDirectives
@@ -102,7 +111,14 @@ type CandidateCache struct {
 	// first use. See ImportGraph.
 	importGraphs map[string]map[string][]string
 
+	// markedImports holds, per language and alias, the import rows carrying
+	// that alias. Read once on first use. See MarkedImports.
+	markedImports map[string]map[string][]string
+
 	hits, misses, evictions int
+	// cutNames is the names whose rows stopped at perName, each once however
+	// often eviction made the cache read it again.
+	cutNames map[string]struct{}
 }
 
 // cacheEntry is one name's candidates, held so the LRU list can find its map
@@ -248,6 +264,87 @@ func (c *CandidateCache) admit(name string, cands []SymbolIndexEntry) {
 	}
 }
 
+// CandidateBefore is the order of a name's candidates: by file path, then
+// where the definition starts, and by id only between two definitions at one
+// position. Ids number rows in the order they were written, which an
+// incremental index changes for every file it re-indexes; nothing else here
+// does.
+func CandidateBefore(a, b SymbolIndexEntry) bool {
+	if a.FilePath != b.FilePath {
+		return a.FilePath < b.FilePath
+	}
+	if a.Line != b.Line {
+		return a.Line < b.Line
+	}
+	if a.Col != b.Col {
+		return a.Col < b.Col
+	}
+	return a.ID < b.ID
+}
+
+// genericColumn reads whether a definition's signature declares type
+// parameters on its own name; every query scanCandidates reads selects it,
+// followed by extendsColumn.
+const genericColumn = `COALESCE(instr(CASE WHEN instr(s.signature, ':') > 0 THEN substr(s.signature, 1, instr(s.signature, ':') - 1) ELSE s.signature END, s.name || '<') > 0, 0)`
+
+// readSignature fills the fields of an entry read from its signature, as
+// extendsColumn selected it.
+func (c *CandidateCache) readSignature(e *SymbolIndexEntry, sig string) {
+	switch {
+	case sig == "":
+	case e.Language == "c_sharp":
+		e.Static, e.Extension, e.ThisType = CSharpStatic(sig, e.Name)
+		e.ThisClosed = CSharpThisClosed(sig, e.Name)
+		e.ThisType = c.internKind(e.ThisType)
+	case e.Language == "swift" && e.Kind == "class":
+		e.SwiftExtension = SwiftExtensionDecl(sig)
+		e.SwiftExtensionInit = e.SwiftExtension && SwiftExtensionInit(sig)
+	case e.Language == "swift":
+		e.SwiftLabels = c.internKind(model.SwiftLabelsOfSignature(sig, e.Name))
+		// The types as written, until settleSwiftTypes has the typealiases.
+		e.SwiftHolds = model.SwiftTypesOfSignature(sig, e.Name)
+		e.SwiftSelector = model.SwiftSelectorOfSignature(sig)
+	default:
+		e.Extends, e.ReturnsReceiver = KotlinExtension(sig, e.Name)
+		e.Extends = c.internKind(e.Extends)
+		if e.Language == "kotlin" {
+			e.KotlinExpect, e.KotlinActual = KotlinPlatformDecl(sig)
+		}
+	}
+}
+
+// scanCandidates appends each row (the column list fetch selects) to out by
+// name, interning as fetch does, and closes rows.
+func (c *CandidateCache) scanCandidates(rows *sql.Rows, out map[string][]SymbolIndexEntry) error {
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var e SymbolIndexEntry
+		var exported, paramCount, flags int
+		var sig string
+		if err := rows.Scan(&e.ID, &e.Name, &e.FQN, &e.Kind, &e.FileID, &e.FilePath,
+			&exported, &paramCount, &e.Language, &e.ReturnType, &flags, &e.Line, &e.Col, &e.Generic, &sig); err != nil {
+			return err
+		}
+		c.readSignature(&e, sig)
+		e.Exported = exported == 1
+		e.setFlags(flags)
+		e.ParamCount = model.Arity(paramCount)
+		e.FilePath = c.internPath(e.FilePath)
+		e.Kind = c.internKind(e.Kind)
+		e.Language = c.internKind(e.Language)
+		e.ReturnType = c.internKind(e.ReturnType)
+		// The name is this bucket's key; reuse that copy rather than
+		// keeping one more per candidate.
+		if bucket, ok := out[e.Name]; ok {
+			e.Name = bucket[0].Name
+			out[e.Name] = append(bucket, e)
+			continue
+		}
+		out[e.Name] = []SymbolIndexEntry{e}
+	}
+	return rows.Err()
+}
+
 // fetch reads candidates for names straight from the run.
 func (c *CandidateCache) fetch(ctx context.Context, names []string) (map[string][]SymbolIndexEntry, error) {
 	out := make(map[string][]SymbolIndexEntry, len(names))
@@ -263,61 +360,51 @@ func (c *CandidateCache) fetch(ctx context.Context, names []string) (map[string]
 		}
 
 		// ROW_NUMBER caps each name's rows inside SQLite rather than reading
-		// them all and discarding the tail in Go. ORDER BY s.id inside the
-		// partition reproduces the order the preloaded index happened to have:
-		// that index came from a table scan with no ORDER BY, so its buckets
-		// arrived in rowid order, and the resolver's single-candidate tiers
-		// read cands[0] directly. Leaving the order to the planner would make
-		// resolution's output depend on which index it chose.
-		q := `SELECT id, name, fqn, kind, file_id, path, exported, param_count, language, return_type, flags FROM (
+		// them all and discarding the tail in Go. The order, inside the
+		// partition and out, is CandidateBefore's: path, line, column, and
+		// the id last. The resolver reads cands[0] directly in its
+		// single-candidate tiers, and the cap keeps a name's first rows, so
+		// the order decides answers. It was the id, and ids number rows in the
+		// order they were written: an incremental index gives a re-indexed
+		// file new, higher ids, which moved its definitions to the end of
+		// every name, and out of the cap, where an index of the same tree from
+		// scratch kept them in front.
+		q := `SELECT id, name, fqn, kind, file_id, path, exported, param_count, language, return_type, flags,
+		             line, col, generic, sig FROM (
 		        SELECT s.id AS id, s.name AS name, s.fqn AS fqn, s.kind AS kind,
 		               s.file_id AS file_id, f.path AS path, s.exported AS exported,
 		               s.param_count AS param_count, f.language AS language,
 		               s.return_type AS return_type, s.flags AS flags,
-		               ROW_NUMBER() OVER (PARTITION BY s.name ORDER BY s.id) AS rn
+		               s.start_line AS line, s.start_col AS col,
+		               ` + genericColumn + ` AS generic,
+		               ` + extendsColumn + ` AS sig,
+		               ROW_NUMBER() OVER (PARTITION BY s.name
+		                                  ORDER BY f.path, s.start_line, s.start_col, s.id) AS rn
 		          FROM symbols s
 		          JOIN files f ON f.id = s.file_id
 		         WHERE s.index_run_id = ? AND s.name IN (` +
 			strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",") + `))
 		       WHERE rn <= ?
-		       ORDER BY name, id`
+		       ORDER BY name, path, line, col, id`
 		args = append(args, c.perName)
 
 		rows, err := c.reg.db.QueryContext(ctx, q, args...)
 		if err != nil {
 			return nil, fmt.Errorf("registry: load candidates: %w", err)
 		}
-		for rows.Next() {
-			var e SymbolIndexEntry
-			var exported, paramCount, flags int
-			if err := rows.Scan(&e.ID, &e.Name, &e.FQN, &e.Kind, &e.FileID, &e.FilePath,
-				&exported, &paramCount, &e.Language, &e.ReturnType, &flags); err != nil {
-				_ = rows.Close()
-				return nil, err
-			}
-			e.Exported = exported == 1
-			e.setFlags(flags)
-			e.ParamCount = model.Arity(paramCount)
-			e.FilePath = c.internPath(e.FilePath)
-			e.Kind = c.internKind(e.Kind)
-			e.Language = c.internKind(e.Language)
-			e.ReturnType = c.internKind(e.ReturnType)
-			// The name is this bucket's key; reuse that copy rather than
-			// keeping one more per candidate.
-			if bucket, ok := out[e.Name]; ok {
-				e.Name = bucket[0].Name
-				out[e.Name] = append(bucket, e)
-				continue
-			}
-			out[e.Name] = []SymbolIndexEntry{e}
-		}
-		if err := rows.Err(); err != nil {
-			_ = rows.Close()
+		if err := c.scanCandidates(rows, out); err != nil {
 			return nil, err
 		}
-		_ = rows.Close()
+		for _, n := range chunk {
+			if len(out[n]) >= c.perName {
+				if c.cutNames == nil {
+					c.cutNames = map[string]struct{}{}
+				}
+				c.cutNames[n] = struct{}{}
+			}
+		}
 	}
-	return out, nil
+	return out, c.settleSwiftTypes(ctx, out)
 }
 
 // maxSpellings bounds the names one language's spelling table holds. A
@@ -364,11 +451,46 @@ func (c *CandidateCache) Spellings(ctx context.Context, language string) (map[st
 	return out, nil
 }
 
+// ObjCSwiftRenames returns the signatures of the run's Objective-C methods
+// whose declaration renames them for Swift, by selector: the parser writes the
+// rename into the signature as NS_SWIFT_NAME(name(labels:))
+// (parse.withObjCSwiftName), and the resolver reads it from there to bind a
+// Swift call of the new name (resolve/infer/swiftobjc.go). Read once.
+func (c *CandidateCache) ObjCSwiftRenames(ctx context.Context) (map[string][]string, error) {
+	if c.swiftRenamedLoaded {
+		return c.swiftRenamed, nil
+	}
+	rows, err := c.reg.db.QueryContext(ctx,
+		`SELECT DISTINCT s.name, s.signature FROM symbols s JOIN files f ON f.id = s.file_id
+		  WHERE s.index_run_id = ? AND f.language = 'objc' AND s.kind = 'method'
+		    AND s.signature LIKE '%NS_SWIFT_NAME(%' ORDER BY s.name, s.signature LIMIT ?`,
+		c.runID, maxSpellings)
+	if err != nil {
+		return nil, fmt.Errorf("registry: load swift renames: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string][]string{}
+	for rows.Next() {
+		var name, sig string
+		if err := rows.Scan(&name, &sig); err != nil {
+			return nil, err
+		}
+		out[name] = append(out[name], sig)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	c.swiftRenamed, c.swiftRenamedLoaded = out, true
+	return out, nil
+}
+
 // CandidateStats reports cache behaviour. For tests and diagnostics; resolution
 // does not read it.
 type CandidateStats struct {
 	Hits, Misses, Evictions, Rows int
 	Paths, Kinds                  int
+	// Truncated counts names whose rows stopped at the per-name cap: their candidate lists may be incomplete.
+	Truncated int
 }
 
 // Stats returns a snapshot of cache behaviour.
@@ -380,5 +502,6 @@ func (c *CandidateCache) Stats() CandidateStats {
 		Rows:      c.rows,
 		Paths:     len(c.paths),
 		Kinds:     len(c.kinds),
+		Truncated: len(c.cutNames),
 	}
 }

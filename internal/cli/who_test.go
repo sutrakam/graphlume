@@ -33,7 +33,7 @@ func execWho(t *testing.T, root string, jsonOut bool, args ...string) (string, e
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
-	cmd.SetArgs(args)
+	cmd.SetArgs(append([]string{}, args...)) // never nil: cobra reads os.Args for nil
 	err := cmd.ExecuteContext(context.Background())
 	return out.String(), err
 }
@@ -47,13 +47,9 @@ func execWho(t *testing.T, root string, jsonOut bool, args ...string) (string, e
 // than the one we ship.
 func whoFixture(t *testing.T) string {
 	t.Helper()
-	// The history walk stops at historyWalkBudget of wall-clock time. These
-	// tests assert what four commits say, not how fast git answers, so a slow
-	// or loaded machine (a CI runner under -race) must not cut the walk short.
-	// TestHistoryWalk* covers the budget itself.
-	saved := historyWalkBudget
-	historyWalkBudget = 2 * time.Minute
-	t.Cleanup(func() { historyWalkBudget = saved })
+	// The history walk stops at historyWalkBudget of wall-clock time, which
+	// TestMain raises for the whole run (testHistoryWalkBudget): these tests
+	// assert what four commits say, not how fast git answers.
 	root := queryFixture(t)
 
 	// go-git reports the resolved worktree root; on macOS t.TempDir() lives
@@ -174,6 +170,7 @@ func whoJSON(t *testing.T, root string, args ...string) whoReport {
 // REACHED code first, and must not name the person whose commits are entirely
 // outside the radius however many of them there are.
 func TestWhoRanksByReachability(t *testing.T) {
+	parallelTest(t)
 	root := whoFixture(t)
 	rep := whoJSON(t, root, "Save")
 
@@ -216,7 +213,7 @@ func TestWhoRanksByReachability(t *testing.T) {
 	}
 
 	// Two spellings of one address are one identity.
-	if first.Identity != "robin@example.com" || first.CommitCount != 2 {
+	if first.Identity != "Robin Vega" || first.CommitCount != 2 {
 		t.Errorf("Robin = %+v; two differently-cased addresses did not merge into one identity", first)
 	}
 
@@ -248,6 +245,7 @@ func TestWhoRanksByReachability(t *testing.T) {
 // between a routing hint and an accusation. The framing is asserted on the
 // COMMAND'S OWN OUTPUT, because that is where a reader meets it.
 func TestWhoFramesContextNotOwnership(t *testing.T) {
+	parallelTest(t)
 	root := whoFixture(t)
 	out, err := execWho(t, root, false, "Save")
 	if err != nil {
@@ -262,11 +260,8 @@ func TestWhoFramesContextNotOwnership(t *testing.T) {
 		"never a finding about who is responsible",
 		"per FILE, not per line",
 		"\"they\"",
-		// The address is printed as the newest commit spelled it, not as the
-		// lower-cased key it was grouped under: the key is an implementation
-		// detail of the grouping, and rewriting somebody's address in the
-		// output would misquote the record the report rests on.
-		"Robin Vega <Robin@Example.com>",
+		// Addresses are not printed by default unless --show-emails is given.
+		"Robin Vega",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output does not contain %q:\n%s", want, out)
@@ -319,6 +314,7 @@ func TestWhoFramesContextNotOwnership(t *testing.T) {
 // unordered file list or an unordered caveat set is just as much a determinism
 // bug as an unordered ranking, and only comparing the bytes catches all three.
 func TestWhoIsDeterministic(t *testing.T) {
+	parallelTest(t)
 	root := whoFixture(t)
 
 	first, err := execWho(t, root, false, "Save")
@@ -355,6 +351,7 @@ func TestWhoIsDeterministic(t *testing.T) {
 // has touched this lately" are different answers that render identically in a
 // list of names.
 func TestWhoBoundsTheHistoryWindow(t *testing.T) {
+	parallelTest(t)
 	root := whoFixture(t)
 
 	// The newest two commits are Ash's (outside the radius) and Robin's second.
@@ -383,6 +380,7 @@ func TestWhoBoundsTheHistoryWindow(t *testing.T) {
 // tarball or a vendored tree is a supported state (see internal/acquire/git), and
 // an empty ranking there must not read as "nobody has ever touched this code".
 func TestWhoWithoutAGitRepositorySaysSo(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t) // indexed, never a repository
 
 	out, err := execWho(t, root, false, "Save")
@@ -408,6 +406,7 @@ func TestWhoWithoutAGitRepositorySaysSo(t *testing.T) {
 // TestWhoRejectsBadInput covers the argument and flag handling, including the
 // ambiguity path: an answer about the wrong `Save` is not a partial answer.
 func TestWhoRejectsBadInput(t *testing.T) {
+	parallelTest(t)
 	root := whoFixture(t)
 
 	if out, err := execWho(t, root, false, "NoSuchSymbolAnywhere"); err == nil {
@@ -421,4 +420,24 @@ func TestWhoRejectsBadInput(t *testing.T) {
 	}
 
 	_ = newWhoCmd(&Global{}) // the constructor must not panic
+}
+
+// bus-factor never prints an address; owners printed "Name <email>" and an
+// email field. Both are pasted into tickets and chat.
+func TestOwnersPrintsAddressesOnlyWhenAsked(t *testing.T) {
+	parallelTest(t)
+	root := whoFixture(t)
+	for _, args := range [][]string{{"owners", "Save"}, {"--json", "owners", "Save"}} {
+		out, err := run(t, root, args...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+		if strings.Contains(out, "@example.com") {
+			t.Errorf("%v: an address reached the output:\n%s", args, out)
+		}
+	}
+	out, err := run(t, root, "owners", "Save", "--show-emails")
+	if err != nil || !strings.Contains(strings.ToLower(out), "robin@example.com") {
+		t.Errorf("--show-emails: %v\n%s", err, out)
+	}
 }

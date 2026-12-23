@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"testing"
+
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 func TestFuzzyScoreOrdersTheKindsOfResemblance(t *testing.T) {
@@ -63,5 +65,57 @@ func TestFuzzySymbolsFindsAMisspelledName(t *testing.T) {
 	none, err := r.FuzzySymbols(ctx, 1, "%", "", 5)
 	if err != nil || len(none) != 0 {
 		t.Errorf("a percent sign matched %d names: %v", len(none), err)
+	}
+}
+
+// TestFuzzyFindsTurkishGermanGreek: names indexed through the writer are found
+// by a query that differs only in case folding or normalisation: German ß for
+// ss, Turkish dotted and dotless I, Greek final sigma, decomposed accents.
+func TestFuzzyFindsTurkishGermanGreek(t *testing.T) {
+	ctx := context.Background()
+	r, _ := newTestRegistry(t)
+	run, err := r.BeginRun(ctx, "auto", "fuzzy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := r.NewWriter(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fid, err := w.AddFile(ctx, &model.File{Path: "a.go", Language: "go", ContentHash: "h", ParseStatus: "ok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"Straße", "İstanbulYolu", "ΟΔΟΣ", "Café", "PaymentGateway"}
+	for i, n := range names {
+		if _, err := w.AddSymbol(ctx, &model.Symbol{
+			FileID: fid, Kind: model.KindClass, Name: n, FQN: "a." + n,
+			Range:      model.Range{Start: model.Position{Line: i + 1}, End: model.Position{Line: i + 1}},
+			Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ query, want string }{
+		{"STRASSE", "Straße"},
+		{"straße", "Straße"},
+		{"istanbulyolu", "İstanbulYolu"},
+		{"ISTANBULYOLU", "İstanbulYolu"},
+		{"οδος", "ΟΔΟΣ"},
+		{"Café", "Café"},
+	} {
+		got, err := r.FuzzySymbols(ctx, run.ID, c.query, "", 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) == 0 || got[0].Name != c.want || got[0].Score != 1 {
+			t.Errorf("query %q: got %+v, want %q with score 1", c.query, got, c.want)
+		}
 	}
 }

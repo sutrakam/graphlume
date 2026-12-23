@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/config"
@@ -58,6 +59,9 @@ func instructionsFor(allowed map[string]bool) string {
 	case has("definition"):
 		first = append(first, "look up one thing with definition")
 	}
+	if has("overview") {
+		first = append(first, "use overview only to orient in a repository you do not know")
+	}
 	if has("callers") {
 		first = append(first, "use callers before changing a signature")
 	}
@@ -99,6 +103,10 @@ type promptSpec struct {
 	description string
 	args        []*sdk.PromptArgument
 	build       func(s *Server, args map[string]string) string
+	// compute, when set, builds the message from the index at the time the
+	// prompt is asked for, in place of build. An error is the prompt's
+	// answer: what could not be read, and what to do instead.
+	compute func(ctx context.Context, s *Server, args map[string]string) (string, error)
 	// needs are the tools the prompt's steps name unconditionally. Every
 	// profile has them, so this matters only for a token whose scope is an
 	// allow-list: see registerPrompts.
@@ -162,6 +170,19 @@ func promptSpecs() []promptSpec {
 			},
 		},
 		{
+			name:        "review_brief",
+			needs:       []string{"changes", "callers"},
+			title:       "Review brief for a change",
+			description: "Order the symbols a range of commits changed by raw factors (proven callers, churn, untested, policy violations) and walk a review down that list.",
+			args: []*sdk.PromptArgument{
+				{Name: "base", Description: "The revision the change starts from, e.g. main or origin/main.", Required: true},
+				{Name: "head", Description: "The revision it ends at. Default HEAD."},
+			},
+			compute: func(ctx context.Context, s *Server, a map[string]string) (string, error) {
+				return s.reviewBrief(ctx, a["base"], a["head"])
+			},
+		},
+		{
 			name:        "get_oriented",
 			needs:       []string{"overview", "context"},
 			title:       "Get oriented",
@@ -189,7 +210,57 @@ func promptSpecs() []promptSpec {
 				return workflow("I am new to this repository.", steps)
 			},
 		},
+		{
+			name:        "partition_work",
+			needs:       []string{"callers"},
+			title:       "Partition work for sub-agents",
+			description: "Split the symbols a task changes into groups separate sub-agents can work on apart, and keep together what the index cannot show to be apart.",
+			args: []*sdk.PromptArgument{
+				{Name: "symbols", Description: "Comma-separated names of the functions, methods or types the task will change.", Required: true},
+				{Name: "task", Description: "What the task is, in a sentence."},
+			},
+			build: func(s *Server, a map[string]string) string {
+				var names []string
+				for _, n := range strings.Split(a["symbols"], ",") {
+					if n = strings.TrimSpace(n); n != "" {
+						names = append(names, shellWord(n))
+					}
+				}
+				cmd := "graphlume partition " + strings.Join(names, " ") + " --json"
+				steps := []string{
+					"Run `" + cmd + "` in the repository and read each partition: its members, its couplings " +
+						"and, where independence_unproven is true, its reasons.",
+					"If you cannot run it, call callers for each symbol and put two symbols together when they " +
+						"share a file, when one calls the other at exact or high confidence, or when both call a " +
+						"symbol this task also changes. Treat any pair you could not check as together.",
+					"Give each partition that is not independence_unproven to its own sub-agent, with its " +
+						"symbols, its files and the couplings that hold it together.",
+					"Do not run a partition marked independence_unproven in parallel with the others: keep it " +
+						"with the partition its reason names, or run it after them. Nothing found between two " +
+						"partitions is not proof they are apart.",
+				}
+				if s.hasTool("tests") {
+					steps = append(steps, "For each partition, call tests for its symbols and give the sub-agent the commands to run.")
+				}
+				steps = append(steps,
+					"When a sub-agent finishes, run `graphlume verify` on its change before merging it with the others.",
+					"Show me the partitions and who gets which. Do not start a sub-agent yet.")
+				return workflow("I want to split this work across sub-agents: "+a["symbols"]+"."+
+					optional(" Task: ", a["task"]), steps)
+			},
+		},
 	}
+}
+
+// shellWord quotes a symbol name for a POSIX shell when it needs quoting.
+func shellWord(s string) string {
+	for _, r := range s {
+		safe := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_./:#-", r)
+		if !safe {
+			return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+		}
+	}
+	return s
 }
 
 // registerPrompts adds the workflow prompts.
@@ -207,7 +278,7 @@ func (s *Server) registerPrompts() {
 			Title:       spec.title,
 			Description: spec.description,
 			Arguments:   spec.args,
-		}, func(_ context.Context, req *sdk.GetPromptRequest) (*sdk.GetPromptResult, error) {
+		}, func(ctx context.Context, req *sdk.GetPromptRequest) (*sdk.GetPromptResult, error) {
 			args := map[string]string{}
 			if req != nil && req.Params != nil {
 				for k, v := range req.Params.Arguments {
@@ -219,11 +290,21 @@ func (s *Server) registerPrompts() {
 					return nil, fmt.Errorf("prompt %s: argument %q is required", spec.name, a.Name)
 				}
 			}
+			var text string
+			if spec.compute != nil {
+				t, err := spec.compute(ctx, s, args)
+				if err != nil {
+					return nil, fmt.Errorf("prompt %s: %w", spec.name, err)
+				}
+				text = t
+			} else {
+				text = spec.build(s, args)
+			}
 			return &sdk.GetPromptResult{
 				Description: spec.description,
 				Messages: []*sdk.PromptMessage{{
 					Role:    "user",
-					Content: &sdk.TextContent{Text: spec.build(s, args)},
+					Content: &sdk.TextContent{Text: text},
 				}},
 			}, nil
 		})
@@ -260,4 +341,63 @@ func optional(prefix, v string) string {
 		return ""
 	}
 	return prefix + v
+}
+
+// maxCompletions bounds the values a completion request returns.
+const maxCompletions = 20
+
+// completeArgument answers a client's completion request for a prompt
+// argument that names symbols (symbol, or the comma-separated symbols): the
+// definitions whose name starts with what was typed, from the committed index,
+// at most maxCompletions distinct names. A list completes its last name and
+// keeps the ones before it. Any other argument, an empty prefix or a project
+// with no index completes to nothing, never to an error.
+func (s *Server) completeArgument(ctx context.Context, req *sdk.CompleteRequest) (*sdk.CompleteResult, error) {
+	none := &sdk.CompleteResult{Completion: sdk.CompletionResultDetails{Values: []string{}}}
+	if req == nil || req.Params == nil || req.Params.Ref == nil || req.Params.Ref.Type != "ref/prompt" {
+		return none, nil
+	}
+	arg := req.Params.Argument.Name
+	if arg != "symbol" && arg != "symbols" {
+		return none, nil
+	}
+	known := false
+	for _, spec := range promptSpecs() {
+		if spec.name == req.Params.Ref.Name && slices.ContainsFunc(spec.args, func(a *sdk.PromptArgument) bool { return a.Name == arg }) {
+			known = true
+		}
+	}
+	if !known || s.deps.Registry == nil {
+		return none, nil
+	}
+	head, last := "", req.Params.Argument.Value
+	if arg == "symbols" {
+		if i := strings.LastIndex(last, ","); i >= 0 {
+			head, last = last[:i+1]+" ", last[i+1:]
+		}
+	}
+	last = strings.TrimSpace(last)
+	if last == "" {
+		return none, nil
+	}
+	runID, _, err := s.currentRun(ctx)
+	if err != nil {
+		return none, nil //nolint:nilerr // no index yet: a completion offers nothing rather than failing
+	}
+	// Several definitions can share a name, so read more rows than are shown.
+	hits, _, err := s.deps.Registry.SymbolsByPrefix(ctx, runID, last, "", "", maxCompletions*4, 0)
+	if err != nil {
+		return none, nil //nolint:nilerr // a failed lookup offers no completions rather than failing
+	}
+	values := make([]string, 0, maxCompletions)
+	for _, h := range hits {
+		v := head + h.Name
+		if !slices.Contains(values, v) {
+			values = append(values, v)
+		}
+		if len(values) == maxCompletions {
+			break
+		}
+	}
+	return &sdk.CompleteResult{Completion: sdk.CompletionResultDetails{Values: values}}, nil
 }

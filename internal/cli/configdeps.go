@@ -43,6 +43,10 @@ Kubernetes, Helm, Terraform and CI definitions are NOT read.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
+			offset, limit, err := listPageArgs(cmd)
+			if err != nil {
+				return err
+			}
 			s, err := openQuery(ctx, g)
 			if err != nil {
 				return err
@@ -52,22 +56,6 @@ Kubernetes, Helm, Terraform and CI definitions are NOT read.`,
 			keys, err := s.reg.ConfigReport(ctx, s.runID)
 			if err != nil {
 				return err
-			}
-
-			if g.JSON {
-				return emitJSON(cmd.OutOrStdout(), map[string]any{
-					"index_revision": s.runID, "keys": keys,
-				})
-			}
-
-			out := cmd.OutOrStdout()
-			if len(keys) == 0 {
-				fmt.Fprintln(out, "No configuration keys found.")
-				fmt.Fprintln(out, "\nDeclarations are read from .env, YAML, JSON, TOML and "+
-					".properties files; usage from os.Getenv, @Value, process.env and similar "+
-					"lookups. Kubernetes, Helm, Terraform and CI definitions are not read — "+
-					"that is a coverage limit, not a finding about your code.")
-				return nil
 			}
 
 			var missing, unread, secrets int
@@ -83,17 +71,50 @@ Kubernetes, Helm, Terraform and CI definitions are NOT read.`,
 				}
 			}
 
+			if g.JSON {
+				rows, pg := pageRows(keys, offset, limit)
+				return emitJSON(cmd.OutOrStdout(), map[string]any{
+					"index_revision": s.runID, "keys": rows,
+					"total": pg.Total, "truncated": pg.Truncated, "page": pg,
+					// Counted over every key, not the page: the mismatch
+					// counts are the finding, and a page must not shrink them.
+					"summary": map[string]int{
+						"keys": len(keys), "read_not_declared": missing,
+						"declared_not_read": unread, "sensitive": secrets,
+					},
+				})
+			}
+
+			out := cmd.OutOrStdout()
+			if len(keys) == 0 {
+				fmt.Fprintln(out, "No configuration keys found.")
+				fmt.Fprintln(out, "\nDeclarations are read from .env, YAML, JSON, TOML and "+
+					".properties files, container environments, Terraform variables and Helm "+
+					"values; usage from environment and config lookups in source and from "+
+					"Terraform and Helm references. A key assembled at run time is not seen — "+
+					"that is a coverage limit, not a finding about your code.")
+				return nil
+			}
+
 			if missing > 0 {
 				fmt.Fprintf(out, "READ BUT NOT DECLARED (%d) — a service that needs these and "+
 					"finds nothing fails at start-up\n", missing)
 				tw := tabwriter.NewWriter(out, 0, 8, 2, ' ', 0)
+				shown := 0
 				for _, k := range keys {
 					if k.Declared {
 						continue
 					}
+					if limit > 0 && shown == limit {
+						break
+					}
+					shown++
 					fmt.Fprintf(tw, "  %s\t%d reader(s)\t%s\n", k.Name, k.Readers, sensitivity(k.Secret))
 				}
 				_ = tw.Flush()
+				if shown < missing {
+					fmt.Fprintf(out, "  …and %d more (config --json --limit 0 lists them)\n", missing-shown)
+				}
 				fmt.Fprintln(out)
 			}
 
@@ -104,9 +125,10 @@ Kubernetes, Helm, Terraform and CI definitions are NOT read.`,
 				return nil
 			}
 
+			rows, pg := pageRows(keys, offset, limit)
 			tw := tabwriter.NewWriter(out, 0, 8, 2, ' ', 0)
 			fmt.Fprintln(tw, "KEY\tREADERS\tDECLARED AT\tSENSITIVE")
-			for _, k := range keys {
+			for _, k := range rows {
 				where := "(not declared)"
 				if k.Declared {
 					where = fmt.Sprintf("%s:%d", k.FilePath, k.Line)
@@ -114,12 +136,15 @@ Kubernetes, Helm, Terraform and CI definitions are NOT read.`,
 				fmt.Fprintf(tw, "%s\t%d\t%s\t%s\n", k.Name, k.Readers, where, sensitivity(k.Secret))
 			}
 			_ = tw.Flush()
+			writePageFooter(out, pg, "keys")
 			fmt.Fprintf(out, "\n%d key(s). No configuration VALUE was read to produce this report.\n",
 				len(keys))
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&showAll, "all", false, "list every key, not only the mismatches")
+	addListPageFlags(cmd)
+	cmd.AddCommand(newConfigValidateCmd(g))
 	return cmd
 }
 
@@ -154,7 +179,12 @@ scanner can consume them; the lookup belongs against a live database.
 
 An unused dependency is a PROMPT, not a verdict: a package can be loaded by
 reflection, required by a build plugin, or imported under a name that does not
-match its distribution name.`,
+match its distribution name.
+
+The subcommands keep .graphlume/deps.db, the signatures of the dependencies
+the repository imports and pins directly, read from the pinned version:
+'deps lookup' answers from it, 'deps warm' fills it, 'deps status' shows it
+against deps.max_mb and 'deps prune' trims it.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
@@ -261,6 +291,7 @@ match its distribution name.`,
 		},
 	}
 	cmd.Flags().BoolVar(&showAll, "all", false, "list every dependency, not only the unused ones")
+	addDepsDBCommands(cmd, g)
 	return cmd
 }
 

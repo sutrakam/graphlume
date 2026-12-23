@@ -1,6 +1,7 @@
 package parse
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -228,5 +229,67 @@ func TestSFCMethodsOutsideOptionsObject(t *testing.T) {
 		if !hasSymbol(res, n, model.KindMethod) {
 			t.Errorf("%s should be a method: %v", n, defs(res))
 		}
+	}
+}
+
+// A component saved with lone carriage returns reports the lines it would
+// report saved with line feeds.
+func TestSFCLoneCRLinesMatchLF(t *testing.T) {
+	lf := "<template>\n  <Child/>\n</template>\n\n<script setup lang=\"ts\">\nimport Child from './Child.vue'\nconst a = 1\nfunction run() {}\n</script>\n"
+	cr := strings.ReplaceAll(lf, "\n", "\r")
+	got, want := defs(parse(t, "A.vue", cr)), defs(parse(t, "A.vue", lf))
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("lone-CR definitions differ from LF\n got: %q\nwant: %q", got, want)
+	}
+}
+
+// The tree that decides which methods are foreign is read from the same
+// masked text as the definitions: a `using` the TypeScript mask renamed does
+// not leave the object of createTable({...}) unread, and its methods are
+// still dropped.
+func TestSFCForeignMethodsAfterAMaskedParse(t *testing.T) {
+	src := "<script setup lang=\"ts\">\nconst t = createTable({\n  get data() { const using = 1; return using.length },\n  other() { return using }\n})\nexport function keep() {}\n</script>\n"
+	res := parse(t, "A.vue", src)
+	for _, n := range []string{"data", "other"} {
+		if hasSymbol(res, n, "") {
+			t.Errorf("%s is in an object that is not the options object: %v", n, defs(res))
+		}
+	}
+	if !hasSymbol(res, "keep", model.KindFunction) {
+		t.Errorf("keep is missing: %v", defs(res))
+	}
+}
+
+// A script block whose tree is nested past maxQueryDepth is not walked for
+// foreign methods: its symbols are left as the delegate reported them.
+func TestSFCForeignMethodWalkIsBounded(t *testing.T) {
+	r := NewRegistry().(*registry)
+	inner := r.sfcDelegate("ts")
+	body := []byte("const t = createTable({\n  get data() { return 1 },\n})\n")
+	sub := &Result{Symbols: []model.Symbol{{Name: "data", Kind: model.KindMethod, Range: model.Range{Start: model.Position{Line: 2}}}}}
+	old := maxQueryDepth
+	maxQueryDepth = 2
+	t.Cleanup(func() { maxQueryDepth = old })
+	dropForeignMethods(context.Background(), inner, body, sub)
+	if len(sub.Symbols) != 1 {
+		t.Errorf("a tree past the depth bound was walked: %+v", sub.Symbols)
+	}
+}
+
+// A script block read with masked constructs says so on the component, as the
+// same script in its own file does: a reader asking why a definition is
+// missing must be able to see the mask.
+func TestSFCCarriesTheMaskNote(t *testing.T) {
+	src := "<script setup lang=\"ts\">\nconst t = createTable({\n  get data() { const using = 1; return using.length },\n})\nexport function keep() {}\n</script>\n"
+	res := parse(t, "A.vue", src)
+	alone := parse(t, "a.ts", "const t = createTable({\n  get data() { const using = 1; return using.length },\n})\nexport function keep() {}\n")
+	if alone.ConstructsMasked == 0 {
+		t.Skip("the TypeScript parse needed no mask here; nothing to carry")
+	}
+	if res.ConstructsMasked != alone.ConstructsMasked {
+		t.Errorf("ConstructsMasked = %d, want %d as for the script alone", res.ConstructsMasked, alone.ConstructsMasked)
+	}
+	if res.Err == nil || !strings.Contains(res.Err.Error(), "masked") {
+		t.Errorf("the component carries no mask note: %v", res.Err)
 	}
 }

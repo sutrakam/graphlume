@@ -32,6 +32,13 @@ func argsByName(res *Result, name string) string {
 }
 
 func arityText(a model.Arity) string {
+	if a.IsRange() {
+		min, max, _ := a.Range()
+		if max == model.ArityUnbounded {
+			return fmt.Sprintf("%d+", min)
+		}
+		return fmt.Sprintf("%d-%d", min, max)
+	}
 	if !a.Known() {
 		return "?"
 	}
@@ -98,8 +105,8 @@ fun main() {
 		"fromJson":     "1,1,1",
 		"toJson":       "2,2,1",
 		"none":         "0",
-		"withDefault":  "?",
-		"withVararg":   "?",
+		"withDefault":  "1-2",
+		"withVararg":   "0+",
 		"withModifier": "2",
 		"adapter":      "1,2,3",
 		"ext":          "1",
@@ -152,8 +159,8 @@ object M {
 		"one":      "1",
 		"two":      "2",
 		"curried":  "1",
-		"dflt":     "?",
-		"vara":     "?",
+		"dflt":     "1-2",
+		"vara":     "0+",
 		"gen":      "2",
 		"noparens": "?",
 	}, map[string]string{
@@ -202,16 +209,16 @@ func TestCSharpArity(t *testing.T) {
 `)
 	checkArity(t, res, map[string]string{
 		"Logger": "?,0,1",
-		"Write":  "2,3,?,3",
-		"Dflt":   "?",
-		"Dflt2":  "?",
+		"Write":  "2,3,2+,3",
+		"Dflt":   "1-2",
+		"Dflt2":  "1-2",
 		"Ref":    "3",
-		"Ext":    "?",
+		"Ext":    "1-2",
 		"Expr":   "1",
 		"None":   "0",
 	}, map[string]string{
 		"None":  "0",
-		"Write": "2,4,4,2",
+		"Write": "2,4,3,4,2",
 		"Ref":   "3",
 		"Expr":  "1",
 		"foo":   "2",
@@ -262,15 +269,15 @@ int main() {
 		"voidp":    "0",
 		"none":     "0",
 		"unnamed":  "2",
-		"dflt":     "?",
-		"va":       "?",
-		"pack":     "?",
+		"dflt":     "1-2",
+		"va":       "1+",
+		"pack":     "0+",
 		"Out":      "2",
 		"C":        "?,0,1",
 		"M":        "2",
 	}, map[string]string{
 		"FormatKV": "2,2",
-		"none":     "0",
+		"none":     "0,0", // `none();` and the qualified `ns::none();`
 		"voidp":    "0",
 		"M":        "2,2",
 		"va":       "3",
@@ -392,4 +399,32 @@ fn run() {
 		map[string]string{
 			"plain": "2", "new": "1", "none": "0", "method": "2",
 		})
+}
+
+// Objective-C: a method's count is the parts of its selector that take a
+// value, on both sides. `make:` and `make:with:` are two names; a variadic
+// method is not counted.
+func TestObjCArity(t *testing.T) {
+	res := parseAs(t, "objc", "A.m", `@interface A : NSObject
++ (id)make:(id)a;
++ (id)make:(id)a with:(int)b;
+- (void)plain;
++ (id)format:(NSString *)f, ...;
+@end
+
+@implementation A
++ (id)make:(id)a { return [A make:a with:1]; }
++ (id)make:(id)a with:(int)b { return nil; }
+- (void)plain { [self plain]; [A make:nil]; [A format:@"%d", 1]; }
+- (void)wrapped {
+    [A
+        make:nil
+        with:2];
+}
++ (id)format:(NSString *)f, ... { return nil; }
+@end
+`)
+	checkArity(t, res,
+		map[string]string{"make:": "1,1", "make:with:": "2,2", "plain": "0,0", "format:": "?,?"},
+		map[string]string{"make:": "1", "make:with:": "2,2", "plain": "0", "format:": "1"})
 }

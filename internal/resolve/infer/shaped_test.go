@@ -384,3 +384,34 @@ func TestEveryLanguageHasItsCallTraits(t *testing.T) {
 		t.Errorf("an unmeasured language's unknown-receiver rule is %s, want low", got)
 	}
 }
+
+// A method a repository's trait gives a primitive type — `impl U8 for u8 {
+// fn as_usize(self) }` — is the one `b.as_usize()` calls when b is a u8. The
+// primitive is on the builtin list, so the call was taken for the standard
+// library's and bound to nothing; the repository's own impl for exactly that
+// type is evidence it is not. A primitive the repository gives no such method
+// stays external.
+func TestMethodOfARepositoryTraitOnAPrimitiveIsBound(t *testing.T) {
+	idx := index(
+		def(1, "function", "src/int.rs", "U8.as_usize", 10),
+		def(2, "function", "src/int.rs", "u8.as_usize", 10),
+		def(3, "function", "src/int.rs", "u16.as_usize", 10),
+		def(4, "function", "src/lib.rs", "go", 11),
+	)
+	r := New(idx, Options{})
+	edges, _, _ := resolveOne(t, r, registry.FileRefs{
+		FileID: 11, Path: "src/lib.rs", Language: "rust",
+		Symbols: within(4, "src/lib.rs", "go"),
+		Refs: []registry.Reference{
+			callRef(1, "as_usize", model.ReceiverType, "u8", 5),
+			callRef(2, "as_usize", model.ReceiverType, "u32", 6),
+		},
+	})
+	got := edgesByLine(edges)
+	if got[5].dst != 2 {
+		t.Errorf("u8.as_usize() bound as %+v, want the impl for u8 (symbol 2)", got[5])
+	}
+	if e, ok := got[6]; ok {
+		t.Errorf("u32.as_usize() bound to %+v, but the repository gives u32 no such method", e)
+	}
+}

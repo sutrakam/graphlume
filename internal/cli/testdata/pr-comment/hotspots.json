@@ -1,0 +1,16 @@
+{
+  "run_id": 3,
+  "hotspots": [
+    {"path": "web/cart.go", "commits": 31, "size_bytes": 18211, "symbols": 24, "inbound_relationships": 40, "score": 100},
+    {"path": "store.go", "commits": 14, "size_bytes": 5321, "symbols": 9, "inbound_relationships": 22, "score": 61},
+    {"path": "service.go", "commits": 14, "size_bytes": 2048, "symbols": 3, "inbound_relationships": 5, "score": 20}
+  ],
+  "commits_read": 200,
+  "window_full": true,
+  "shallow_clone": false,
+  "merges_skipped": 12,
+  "large_commits_skipped": 1,
+  "files_changed": 57,
+  "changed_paths_not_indexed": 0,
+  "non_code_files_skipped": 3
+}

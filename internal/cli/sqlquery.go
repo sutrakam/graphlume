@@ -49,7 +49,7 @@ func newQueryCmd(g *Global) *cobra.Command {
   graphlume query --schema
   graphlume query "SELECT kind, COUNT(*) AS n FROM symbols WHERE index_run_id = :run GROUP BY kind ORDER BY n DESC"
   graphlume query "SELECT s.name, COUNT(*) AS callers
-                    FROM edges e JOIN symbols s ON s.id = e.dst_id
+                    FROM edges_v e JOIN symbols s ON s.id = e.dst_id
                     WHERE e.index_run_id = :run AND e.kind = 'CALLS'
                     GROUP BY s.id ORDER BY callers DESC" --limit 20
 
@@ -79,7 +79,7 @@ other commands, or 'graphlume tool call', for anything a script depends on.`,
 			case schema:
 				sqlText = `SELECT m.name AS "table", p.name AS "column", p.type AS "type"
 				             FROM sqlite_master m JOIN pragma_table_info(m.name) p
-				            WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%' AND m.name NOT LIKE '%_fts%'
+				            WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite_%' AND m.name NOT LIKE '%_fts%'
 				            ORDER BY m.name, p.cid`
 				limit = maxQueryRows
 			case len(args) == 0:

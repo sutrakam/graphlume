@@ -258,16 +258,40 @@ func isCompilerSource(s string) bool {
 }
 
 // matchKeyFor is the normalised key counterparts are joined on in SQL.
+//
+// A route is joined on its segment count, and its match_key records its
+// method (httpMethodKey) so the candidates of a route with a method can leave
+// out the routes whose method can never match it.
 func matchKeyFor(kind, key string) (matchKey string, segCount int) {
 	switch kind {
 	case "http_route":
-		_, path := splitMethodPath(key)
-		return "", len(splitSegments(path))
+		method, path := splitMethodPath(key)
+		return httpMethodKey(method), len(splitSegments(path))
 	case "queue_topic":
 		return cleanTopic(key), 0
 	default:
 		return strings.ToLower(strings.TrimSpace(key)), 0
 	}
+}
+
+// httpMethodPrefix starts the match_key of a route written by this build.
+// Upper case on purpose: the v2 migration backfilled every older row's
+// match_key with lower(trim(canonical_key)), which holds no upper-case ASCII,
+// so no older row can be read as carrying a method it does not.
+const httpMethodPrefix = "M:"
+
+// httpMethodKey is a route's match_key: httpMethodPrefix and its method as
+// splitMethodPath gives it (upper case), "M:" alone for a route with no
+// method, and "" — unknown, never filtered on — for a method that is not
+// plain ASCII letters, where byte equality and matchHTTPKeys' EqualFold could
+// disagree.
+func httpMethodKey(method string) string {
+	for i := 0; i < len(method); i++ {
+		if c := method[i]; c < 'A' || c > 'Z' {
+			return ""
+		}
+	}
+	return httpMethodPrefix + method
 }
 
 // SyncService updates the service record, refreshes its exported contracts,
@@ -290,7 +314,7 @@ func (w *WorkspaceManager) SyncService(ctx context.Context, svc WorkspaceService
 		confs[i] = conf
 	}
 
-	tx, err := w.db.BeginTx(ctx, nil)
+	tx, err := w.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("begin sync tx: %w", err)
 	}
@@ -426,23 +450,65 @@ INSERT OR IGNORE INTO contract_links (
 	}
 	defer func() { _ = linkStmt.Close() }()
 
-	for _, c := range own {
+	// Contracts of the service that ask the same question get the same
+	// answer: the candidate query depends only on the kind and the match key
+	// (for a route, the segment count and the method), and nothing it reads
+	// is written in this loop. So each distinct question is asked once, not
+	// once per contract; a service with hundreds of routes of a few shapes
+	// runs a few queries.
+	type candQuestion struct {
+		kind, matchKey string
+		segCount       int
+	}
+	asked := map[candQuestion][]contractRow{}
+	candidates := func(c contractRow) ([]contractRow, error) {
+		var qk candQuestion
 		var q string
 		var args []any
 		if c.kind == "http_route" {
-			q = `SELECT ` + contractCols + ` FROM exported_contracts
-			     WHERE contract_kind = 'http_route' AND seg_count = ? AND service_id <> ? ORDER BY id LIMIT ?`
-			args = []any{c.segCount, serviceID, maxCandidatesPerContract + 1}
+			// A route with a method leaves out the routes that state a
+			// different one: matchHTTPKeys refuses those pairs whichever way
+			// round. A route stating none, or written before match_key held
+			// the method (anything not starting httpMethodPrefix), stays a
+			// candidate, so no pair the matcher would accept is lost.
+			method := ""
+			if len(c.matchKey) > len(httpMethodPrefix) && strings.HasPrefix(c.matchKey, httpMethodPrefix) {
+				method = c.matchKey
+			}
+			qk = candQuestion{kind: c.kind, matchKey: method, segCount: c.segCount}
+			if method == "" {
+				q = `SELECT ` + contractCols + ` FROM exported_contracts
+				     WHERE contract_kind = 'http_route' AND seg_count = ? AND service_id <> ? ORDER BY id LIMIT ?`
+				args = []any{c.segCount, serviceID, maxCandidatesPerContract + 1}
+			} else {
+				q = `SELECT ` + contractCols + ` FROM exported_contracts
+				     WHERE contract_kind = 'http_route' AND seg_count = ? AND service_id <> ?
+				       AND (match_key NOT GLOB 'M:?*' OR match_key = ?) ORDER BY id LIMIT ?`
+				args = []any{c.segCount, serviceID, method, maxCandidatesPerContract + 1}
+			}
 		} else {
+			qk = candQuestion{kind: c.kind, matchKey: c.matchKey}
 			q = `SELECT ` + contractCols + ` FROM exported_contracts
 			     WHERE contract_kind = ? AND match_key = ? AND service_id <> ? ORDER BY id LIMIT ?`
 			args = []any{c.kind, c.matchKey, serviceID, maxCandidatesPerContract + 1}
 		}
+		if cands, ok := asked[qk]; ok {
+			return cands, nil
+		}
 		crows, err := tx.QueryContext(ctx, q, args...)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 		cands, err := scanContracts(crows, 0)
+		if err != nil {
+			return nil, err
+		}
+		asked[qk] = cands
+		return cands, nil
+	}
+
+	for _, c := range own {
+		cands, err := candidates(c)
 		if err != nil {
 			return false, err
 		}

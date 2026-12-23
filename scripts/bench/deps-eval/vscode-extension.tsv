@@ -1,0 +1,21 @@
+# Real API questions about the vscode module GraphLume's own editor
+# extension (editors/vscode) imports, typed by its devDependency
+# @types/vscode 1.125.0, each checked by hand against that package's
+# index.d.ts. Run on a copy of editors/vscode with its node_modules
+# installed (npm ci), indexed.
+# ecosystem	package	symbol	expected signature (a substring), or ABSENT
+npm	vscode	window.showInformationMessage	export function showInformationMessage<T extends string>(message: string, ...items: T[]): Thenable<T | undefined>
+npm	vscode	window.showWarningMessage	export function showWarningMessage<T extends string>(message: string, ...items: T[]): Thenable<T | undefined>
+npm	vscode	window.createOutputChannel	export function createOutputChannel(name: string, languageId?: string): OutputChannel
+npm	vscode	window.createStatusBarItem	export function createStatusBarItem(id: string, alignment?: StatusBarAlignment, priority?: number): StatusBarItem
+npm	vscode	commands.registerCommand	export function registerCommand(command: string, callback: (...args: any[]) => any, thisArg?: any): Disposable
+npm	vscode	commands.executeCommand	export function executeCommand<T = unknown>(command: string, ...rest: any[]): Thenable<T>
+npm	vscode	workspace.getConfiguration	export function getConfiguration(section?: string, scope?: ConfigurationScope | null): WorkspaceConfiguration
+npm	vscode	workspace.findFiles	findFiles(include: GlobPattern, exclude?: GlobPattern | null, maxResults?: number, token?: CancellationToken): Thenable<Uri[]>
+npm	vscode	languages.registerCodeLensProvider	export function registerCodeLensProvider(selector: DocumentSelector, provider: CodeLensProvider): Disposable
+npm	vscode	Uri.file	static file(path: string): Uri
+npm	vscode	TextEditor.revealRange	revealRange(range: Range, revealType?: TextEditorRevealType): void
+npm	vscode	Disposable.from	static from(...disposableLikes: { dispose: () => any; }[]): Disposable
+npm	vscode	window.showToast	ABSENT
+npm	vscode	commands.registerCommandAsync	ABSENT
+npm	vscode	workspace.getConfigurationSync	ABSENT

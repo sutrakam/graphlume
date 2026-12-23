@@ -1,0 +1,90 @@
+# GraphLume container image, full: the binary with its toolchain pack staged.
+#
+# The lean image (Dockerfile) is FROM scratch and proves Go only. This one is
+# debian:bookworm-slim with the toolchain pack for its platform staged where the
+# binary looks for them (<bin>/../share/graphlume/toolchains), the Go standard
+# library source go/types reads, git and python3, so Go, TypeScript, Python
+# and Svelte are proven with no network from the first run, on linux/amd64
+# and linux/arm64. scip-ruby and scip-clang have pinned releases for
+# linux/amd64 only, so Ruby (and C/C++, with --allow-repo-build) is proven
+# only in the linux/amd64 image.
+#
+#   docker build -f Dockerfile.full -t graphlume:full .
+#   docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/workspace" graphlume:full index
+#
+# Building it downloads every pinned toolchain, verified against the digests
+# compiled into the binary (graphlume indexers bundle). Running it downloads
+# nothing. The release passes GO_TAGS=embedmodel, as for Dockerfile. Not a
+# release blocker; see IMAGE_FULL_NOTICE for what it contains.
+
+# Keep in step with GO_VERSION in .github/workflows/*.yml and Dockerfile.
+ARG GO_VERSION=1.26.12
+
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-bookworm AS build
+
+# BuildKit sets these to the target platform; the defaults are for a builder
+# that does not.
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+ARG VERSION=dev
+ARG COMMIT=unknown
+ARG BUILD_TIME=unknown
+# embedmodel compiles in the semantic model, which
+# scripts/release/build-model.sh must have put in internal/semantic/builtin.
+ARG GO_TAGS=""
+
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+
+COPY . .
+# Two binaries: one for this machine, which builds and stages the pack, and
+# the image's own.
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    pkg=github.com/sutrakam/graphlume/internal/cli && \
+    CGO_ENABLED=0 go build -tags "$(sh scripts/grammar-tags.sh)" -trimpath -o /out/host/graphlume ./cmd/graphlume && \
+    CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" go build -tags "$(sh scripts/grammar-tags.sh)${GO_TAGS:+,${GO_TAGS}}" -trimpath \
+      -ldflags "-s -w -X ${pkg}.Version=${VERSION} -X ${pkg}.Commit=${COMMIT} -X ${pkg}.BuildTime=${BUILD_TIME}" \
+      -o /out/graphlume ./cmd/graphlume
+
+RUN /out/host/graphlume indexers bundle --platform "${TARGETOS}/${TARGETARCH}" --out /out/pack.tar.gz && \
+    /out/host/graphlume indexers stage --from /out/pack.tar.gz --into /out/toolchains && \
+    mkdir -p /out/doc && tar -xzf /out/pack.tar.gz -C /out/doc licenses/NOTICE.txt
+
+FROM debian:bookworm-slim
+
+ARG VERSION=dev
+ARG COMMIT=unknown
+ARG BUILD_TIME=unknown
+
+LABEL org.opencontainers.image.title="GraphLume (full image)" \
+      org.opencontainers.image.description="GraphLume with every pinned compiler indexer pre-installed: Go, TypeScript, Python and Svelte proven with no network; Ruby too on linux/amd64." \
+      org.opencontainers.image.url="https://github.com/sutrakam/graphlume" \
+      org.opencontainers.image.source="https://github.com/sutrakam/graphlume" \
+      org.opencontainers.image.vendor="Sutrakam" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${COMMIT}" \
+      org.opencontainers.image.created="${BUILD_TIME}"
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates git python3 && \
+    rm -rf /var/lib/apt/lists/* && \
+    groupadd -g 65532 graphlume && \
+    useradd -u 65532 -g 65532 -d /home/graphlume -m -s /usr/sbin/nologin graphlume && \
+    mkdir -p /workspace/.graphlume && chown -R 65532:65532 /workspace && chmod 1777 /home/graphlume
+
+COPY --from=build /out/graphlume /usr/local/bin/graphlume
+COPY --from=build /out/toolchains /usr/local/share/graphlume/toolchains
+COPY --from=build /usr/local/go/src /usr/local/go/src
+COPY --from=build /usr/local/go/VERSION /usr/local/go/VERSION
+COPY --from=build /out/doc/licenses/NOTICE.txt /usr/share/doc/graphlume/TOOLCHAINS_NOTICE.txt
+COPY LICENSE NOTICE THIRD_PARTY.md IMAGE_FULL_NOTICE /usr/share/doc/graphlume/
+
+ENV HOME=/home/graphlume GOROOT=/usr/local/go
+USER 65532:65532
+WORKDIR /workspace
+
+ENTRYPOINT ["/usr/local/bin/graphlume"]
+CMD ["serve"]

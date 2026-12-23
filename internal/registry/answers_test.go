@@ -73,7 +73,7 @@ func (f *answersFixture) refOn(path, lang, name, kind, qualifier string, line in
 }
 
 func (f *answersFixture) edge(src, dst int64, kind, conf, evFile string, evLine int) {
-	f.exec(`INSERT INTO edges (index_run_id, src_id, dst_id, kind, confidence, evidence_file,
+	f.exec(`INSERT INTO edges_v (index_run_id, src_id, dst_id, kind, confidence, evidence_file,
 	                           evidence_line, source)
 	        VALUES (?,?,?,?,?,?,?,'source_code')`, f.run, src, dst, kind, conf, evFile, evLine)
 }

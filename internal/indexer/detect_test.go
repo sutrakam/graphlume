@@ -7,7 +7,10 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
+
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 func TestDetectSingleLanguage(t *testing.T) {
@@ -38,7 +41,7 @@ func TestDetectSingleLanguage(t *testing.T) {
 		},
 		{
 			name:  "python",
-			files: map[string]string{"pyproject.toml": "", "requirements.txt": ""},
+			files: map[string]string{"pyproject.toml": "", "requirements.txt": "", "app.py": ""},
 			want:  []string{"python:."},
 		},
 		{
@@ -81,6 +84,71 @@ func TestDetectSingleLanguage(t *testing.T) {
 	}
 }
 
+// TestSettingsGradleMarker: a settings.gradle(.kts) file alone marks a Gradle
+// build root, the same way build.gradle(.kts) does, so a multi-project build
+// whose root has no build script is still detected as Java.
+func TestSettingsGradleMarker(t *testing.T) {
+	cases := []struct {
+		name  string
+		files map[string]string
+		want  []string
+	}{
+		{
+			name:  "settings.gradle alone",
+			files: map[string]string{"settings.gradle": "rootProject.name = 'app'\n"},
+			want:  []string{"java:."},
+		},
+		{
+			name:  "settings.gradle.kts alone",
+			files: map[string]string{"settings.gradle.kts": "rootProject.name = \"app\"\n"},
+			want:  []string{"java:."},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Detect(context.Background(), writeRepo(t, tc.files))
+			if err != nil {
+				t.Fatalf("Detect: %v", err)
+			}
+			if !reflect.DeepEqual(projectDirs(got), tc.want) {
+				t.Fatalf("got %v, want %v", projectDirs(got), tc.want)
+			}
+		})
+	}
+}
+
+// TestSlnxAccepted: the XML-based .slnx solution format is a C# marker exactly
+// like .sln, and a .slnx that names only non-C# sources is not C#.
+func TestSlnxAccepted(t *testing.T) {
+	cases := []struct {
+		name  string
+		files map[string]string
+		want  []string
+	}{
+		{
+			name:  "slnx with csharp sources",
+			files: map[string]string{"Solution.slnx": "<Solution/>", "src/Program.cs": ""},
+			want:  []string{"csharp:."},
+		},
+		{
+			name:  "slnx without csharp",
+			files: map[string]string{"Solution.slnx": "<Solution/>", "main.cpp": ""},
+			want:  []string{},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Detect(context.Background(), writeRepo(t, tc.files))
+			if err != nil {
+				t.Fatalf("Detect: %v", err)
+			}
+			if !reflect.DeepEqual(projectDirs(got), tc.want) {
+				t.Fatalf("got %v, want %v", projectDirs(got), tc.want)
+			}
+		})
+	}
+}
+
 // TestDetectMonorepo is the case the plan shape exists for: several projects,
 // each with its own sub-root, in one repository.
 func TestDetectMonorepo(t *testing.T) {
@@ -95,6 +163,7 @@ func TestDetectMonorepo(t *testing.T) {
 		"tools/mixed/package.json":   "{}",
 		"tools/mixed/index.js":       "",
 		"tools/mixed/pyproject.toml": "",
+		"tools/mixed/run.py":         "",
 		// Must not be detected: build output and dependencies.
 		"node_modules/left-pad/package.json": "{}",
 		"services/api/target/pom.xml":        "<project/>",
@@ -230,7 +299,7 @@ func TestSlugForIsPathSafe(t *testing.T) {
 func TestBarePackageJSONWithoutSourcesIsNotAProject(t *testing.T) {
 	root := writeRepo(t, map[string]string{
 		"e2e/package.json": "{}",
-		"e2e/specs/a.mjs":  "",
+		"e2e/specs/a.txt":  "",
 		"app/package.json": "{}",
 		"app/src/index.ts": "",
 	})
@@ -270,5 +339,120 @@ func TestBareRootPackageJSONWithSourcesInSubprojectsIsSkipped(t *testing.T) {
 	want := []string{"rust:crates", "typescript:sub"}
 	if fmt.Sprint(dirs) != fmt.Sprint(want) {
 		t.Fatalf("got %v, want %v", dirs, want)
+	}
+}
+
+// Module-format JavaScript and TypeScript (.mjs, .cjs, .mts, .cts) is program
+// input for scip-typescript, so a bare package.json next to such files is a
+// real project.
+func TestESMExtensionsDetected(t *testing.T) {
+	for _, ext := range []string{".mjs", ".cjs", ".mts", ".cts"} {
+		t.Run(ext, func(t *testing.T) {
+			root := writeRepo(t, map[string]string{
+				"pkg/package.json":    "{}",
+				"pkg/src/index" + ext: "export {};",
+			})
+			got, err := Detect(context.Background(), root)
+			if err != nil {
+				t.Fatalf("Detect: %v", err)
+			}
+			var dirs []string
+			for _, p := range got {
+				dirs = append(dirs, string(p.Language)+":"+p.Dir)
+			}
+			want := []string{"typescript:pkg"}
+			if fmt.Sprint(dirs) != fmt.Sprint(want) {
+				t.Fatalf("got %v, want %v", dirs, want)
+			}
+		})
+	}
+}
+
+// A Python marker with no Python source beneath it is not a project:
+// scip-python run there indexes nothing, and the plan must not call it ready.
+// A notebook or a stub counts as Python source.
+func TestPythonMarkerWithoutSourcesIsNotAProject(t *testing.T) {
+	root := writeRepo(t, map[string]string{
+		"docs/requirements.txt":   "sphinx\n",
+		"docs/index.rst":          "",
+		"app/pyproject.toml":      "",
+		"app/src/app/__init__.py": "",
+		"nb/requirements.txt":     "",
+		"nb/analysis.ipynb":       "{}",
+		"stubs/setup.cfg":         "",
+		"stubs/pkg/__init__.pyi":  "",
+	})
+	got, err := Detect(context.Background(), root)
+	if err != nil {
+		t.Fatalf("Detect: %v", err)
+	}
+	want := []string{"python:app", "python:nb", "python:stubs"}
+	if !reflect.DeepEqual(projectDirs(got), want) {
+		t.Fatalf("got %v, want %v", projectDirs(got), want)
+	}
+}
+
+// A C tree built by a plain Makefile (redis: src/*.c beside a root Makefile,
+// with a CMake library under deps/) is planned as one C/C++ project at the
+// Makefile, blocked until a compile_commands.json exists, and the CMake tree
+// beneath it folds into it. A Makefile with no C or C++ source beneath it (a
+// Go repository's task runner) is not a C project, and neither is one whose
+// C sources all belong to a CMake project of their own.
+func TestMakefileBuiltCIsPlanned(t *testing.T) {
+	root := writeRepo(t, map[string]string{
+		"Makefile":                    "all:\n",
+		"src/Makefile":                "all:\n",
+		"src/server.c":                "",
+		"src/server.h":                "",
+		"deps/hiredis/CMakeLists.txt": "",
+		"deps/hiredis/hiredis.c":      "",
+	})
+	got, err := Detect(context.Background(), root)
+	if err != nil {
+		t.Fatalf("Detect: %v", err)
+	}
+	if want := []string{"cpp:."}; !reflect.DeepEqual(projectDirs(got), want) {
+		t.Fatalf("got %v, want %v", projectDirs(got), want)
+	}
+	if !reflect.DeepEqual(got[0].Markers, []string{"Makefile"}) {
+		t.Fatalf("markers = %v", got[0].Markers)
+	}
+
+	for name, files := range map[string]map[string]string{
+		"go task runner":   {"Makefile": "", "go.mod": "module x", "main.go": ""},
+		"cmake wrapper":    {"Makefile": "", "lib/CMakeLists.txt": "", "lib/a.c": ""},
+		"makefile no code": {"docs/Makefile": "", "docs/index.rst": "", "tools/x.c": ""},
+	} {
+		got, err := Detect(context.Background(), writeRepo(t, files))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for _, p := range got {
+			if p.Language == LangCPP && p.hasMarker("Makefile") {
+				t.Errorf("%s: a Makefile project was planned: %v", name, projectDirs(got))
+			}
+		}
+	}
+}
+
+// The Makefile-built tree reaches the plan as a blocked scip-clang step whose
+// reason is the missing compilation database; planning runs nothing.
+func TestMakefileBuiltCPlanIsBlockedNotRun(t *testing.T) {
+	t.Setenv("GRAPHLUME_CONFIG_HOME", t.TempDir())
+	root := writeRepo(t, map[string]string{"Makefile": "all:\n", "src/server.c": ""})
+	r := newFakeRunner("scip-clang")
+	audit := &MemoryAudit{}
+	plan, err := NewPlanWith(context.Background(), root, testConfig(root, config.AccuracyAuto), Options{Runner: r, Audit: audit})
+	if err != nil {
+		t.Fatalf("NewPlanWith: %v", err)
+	}
+	if len(plan.Steps) != 1 || plan.Steps[0].Project.Language != LangCPP || !plan.Steps[0].Blocked ||
+		!strings.Contains(plan.Steps[0].Reason, "compile_commands.json") {
+		t.Fatalf("steps = %+v", plan.Steps)
+	}
+	for _, rec := range audit.Records() {
+		if strings.Contains(strings.Join(rec.Result.Argv, " "), "make") {
+			t.Fatalf("planning ran %v", rec.Result.Argv)
+		}
 	}
 }

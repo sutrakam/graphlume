@@ -8,6 +8,10 @@ import (
 	"github.com/sutrakam/graphlume/internal/indexer"
 )
 
+// langPHP identifies PHP files for LSP bridge probing while scip-php remains
+// blocked by Composer security advisories.
+const langPHP = indexer.Language("php")
+
 // ServerSpec describes a candidate language server for a language.
 type ServerSpec struct {
 	Language   indexer.Language
@@ -108,6 +112,38 @@ var candidateServers = map[indexer.Language][]ServerSpec{
 			Binary:     "typescript-language-server",
 			Args:       []string{"--stdio"},
 			LanguageID: "typescript",
+		},
+	},
+	indexer.LangRuby: {
+		{
+			Language:   indexer.LangRuby,
+			Name:       "ruby-lsp",
+			Binary:     "ruby-lsp",
+			Args:       nil,
+			LanguageID: "ruby",
+		},
+		{
+			Language:   indexer.LangRuby,
+			Name:       "solargraph",
+			Binary:     "solargraph",
+			Args:       []string{"stdio"},
+			LanguageID: "ruby",
+		},
+	},
+	langPHP: {
+		{
+			Language:   langPHP,
+			Name:       "phpactor",
+			Binary:     "phpactor",
+			Args:       []string{"language-server"},
+			LanguageID: "php",
+		},
+		{
+			Language:   langPHP,
+			Name:       "intelephense",
+			Binary:     "intelephense",
+			Args:       []string{"--stdio"},
+			LanguageID: "php",
 		},
 	},
 }

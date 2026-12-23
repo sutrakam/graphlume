@@ -2,10 +2,11 @@ package context
 
 import (
 	stdctx "context"
-	"fmt"
 	"sync"
 
 	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/snapshot"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // catalogueCache reuses a built catalogue across Assemble calls.
@@ -30,8 +31,23 @@ import (
 // immutable — incremental indexing updates it in place, so the same id can mean
 // different content minute to minute while a developer edits. Keying on the id
 // alone would serve pre-edit answers forever, which is the precise staleness
-// this product exists to remove. registry.CatalogueFingerprint costs four
-// indexed aggregates and is checked on every call.
+// this product exists to remove. registry.CatalogueFingerprint is checked on
+// every call (its aggregates are read again only when the run's write
+// position moved). Its mutation_seq and its write count (migration 0044)
+// together make the generation's sequence: the count moves with every write
+// to the run's symbols and files, so a writer that forgets MarkMutated still
+// invalidates the catalogue. The vector write count is left out of the key:
+// the catalogue reads no vectors.
+//
+// GENERATIONS. The catalogue is a snapshot.Store generation. After an edit
+// the next one is patched from the published one with the files the change
+// log names (registry.ChangedFilesSince): their rows are read again, every
+// other file's are taken from the published catalogue, and the result is
+// built exactly as a clean load builds it. When the log cannot name the
+// changes (pruned, a bulk load, counts that moved with no write counted) the
+// run is loaded whole. A reader that arrives while the next generation is
+// built is answered from the published one; builds run detached from the
+// request that started them.
 //
 // WHY THE REGISTRY IDENTITY IS PART OF THE KEY. A fingerprint describes CONTENT
 // within one database; it does not identify the database. Two registries opened
@@ -45,34 +61,51 @@ import (
 // database and several use fixtures of identical shape. The same collision
 // would hit any process holding two projects open.
 //
-// A single entry is deliberate. One server serves one index; an LRU would add
-// eviction policy and bookkeeping to solve a problem nobody has. Switching
-// registries simply misses and rebuilds, which is correct if not optimal.
+// A single store is deliberate. One server serves one index; an LRU would
+// add eviction policy and bookkeeping to solve a problem nobody has.
+// Switching registries simply starts a new store and loads, which is correct
+// if not optimal.
 type catalogueCache struct {
+	// view holds the store of generations; its owner is the Registry the
+	// generations came from, compared by identity: two Registry values are
+	// the same store only if they are the same object.
+	view fpView[*catGen]
+
 	mu sync.Mutex
-
-	// reg identifies WHICH database the cached catalogue came from. Compared by
-	// pointer: two Registry values are the same store only if they are the same
-	// object.
-	reg    Registry
-	fp     registry.Fingerprint
-	cat    *catalogue
-	loaded bool
-
 	// hits and misses are for the benchmark and for `doctor`, so the cache's
-	// effectiveness is observable rather than assumed.
+	// effectiveness is observable rather than assumed. A miss is a build,
+	// patched or whole.
 	hits, misses int64
-
-	flight *catFlight
 }
 
-type catFlight struct {
-	done chan struct{}
-	reg  Registry
-	fp   registry.Fingerprint
-	cat  *catalogue
-	err  error
+// catGen is one generation's catalogue with the key read before its rows
+// were: the change log since key.fp.MutationSeq names every file written
+// after it.
+type catGen struct {
+	cat *catalogue
+	key viewKey
 }
+
+func catKeyOf(g *catGen) viewKey { return g.key }
+
+// catKey is the catalogue's key of a fingerprint: it reads no vectors.
+func catKey(fp registry.Fingerprint) viewKey { return viewKey{fp: fp.WithoutVectors()} }
+
+// changeSource names the files written since a mutation sequence; the
+// registry's change log (registry.ChangedFilesSince). Optional: a Registry
+// without it is loaded whole after every change.
+type changeSource interface {
+	ChangedFilesSince(ctx stdctx.Context, runID, since int64) ([]int64, bool, error)
+}
+
+// patchSource reads some files' rows, for patching.
+type patchSource interface {
+	FilesByIDs(ctx stdctx.Context, runID int64, ids []int64) ([]model.File, error)
+	SymbolsInFiles(ctx stdctx.Context, runID int64, fileIDs []int64) ([]model.Symbol, error)
+}
+
+// current returns the published generation, or nil.
+func (c *catalogueCache) current() *snapshot.Generation[*catGen] { return c.view.current() }
 
 // get returns a catalogue for runID, building one only when the run's content
 // has actually changed.
@@ -85,64 +118,28 @@ func (c *catalogueCache) get(
 	if err != nil {
 		// A fingerprint failure must not fail the request: fall back to
 		// building fresh, which is always correct, merely slower.
-		cat, lerr := loadCatalogue(ctx, reg, runID)
-		return cat, lerr
+		return loadCatalogue(ctx, reg, runID)
 	}
-
-	c.mu.Lock()
-	if c.loaded && c.reg == reg && c.fp == fp {
+	k := catKey(fp)
+	st := c.view.storeFor(reg, runID, k, catKeyOf, func() snapshot.Source[*catGen] {
+		return &catSource{reg: reg, c: c}
+	})
+	seq := k.seq()
+	if g := st.Current(); g != nil && g.Run == runID && g.Seq >= seq {
+		c.mu.Lock()
 		c.hits++
-		cat := c.cat
 		c.mu.Unlock()
-		return cat, nil
+		return g.Value.cat, nil
 	}
-	if c.flight != nil && c.flight.reg == reg && c.flight.fp == fp {
-		fl := c.flight
-		c.mu.Unlock()
-		select {
-		case <-fl.done:
-			return fl.cat, fl.err
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
+	g, err := st.AtDetached(ctx, runID, seq)
+	if err != nil {
+		return nil, err
 	}
-	fl := &catFlight{done: make(chan struct{}), reg: reg, fp: fp}
-	c.flight = fl
-	go func() {
-		var cat *catalogue
-		var loadErr error
-		defer func() {
-			if r := recover(); r != nil {
-				loadErr = fmt.Errorf("catalogue load panicked: %v", r)
-			}
-			c.mu.Lock()
-			// Store unless a newer load has started since this one: flights
-			// begin with the fingerprint current at that moment, so the most
-			// recently started flight describes the newest content. Requiring
-			// the fingerprint to be unchanged instead kept the first catalogue
-			// forever and rebuilt on every call after the first edit.
-			if loadErr == nil && cat != nil && (c.flight == fl || !c.loaded) {
-				c.reg, c.fp, c.cat, c.loaded = reg, fp, cat, true
-				c.misses++
-			}
-			fl.cat, fl.err = cat, loadErr
-			if c.flight == fl {
-				c.flight = nil
-			}
-			close(fl.done)
-			c.mu.Unlock()
-		}()
-		loadCtx := stdctx.WithoutCancel(ctx)
-		cat, loadErr = loadCatalogue(loadCtx, reg, runID)
-	}()
-	c.mu.Unlock()
-
-	select {
-	case <-fl.done:
-		return fl.cat, fl.err
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	if g.Run != runID {
+		// A newer run's generation: this older run is read on its own.
+		return loadCatalogue(ctx, reg, runID)
 	}
+	return g.Value.cat, nil
 }
 
 // stats reports hit/miss counts.
@@ -150,4 +147,65 @@ func (c *catalogueCache) stats() (hits, misses int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.hits, c.misses
+}
+
+func (c *catalogueCache) miss() {
+	c.mu.Lock()
+	c.misses++
+	c.mu.Unlock()
+}
+
+// catSource builds the catalogue generations of one registry.
+type catSource struct {
+	baseChanges
+	reg Registry
+	c   *catalogueCache
+}
+
+var _ snapshot.BaseChanger[*catGen] = (*catSource)(nil)
+
+// read reads the catalogue's key of run, when no reader read one.
+func (s *catSource) read(ctx stdctx.Context, run int64) (viewKey, error) {
+	fp, err := s.reg.CatalogueFingerprint(ctx, run)
+	return catKey(fp), err
+}
+
+func (s *catSource) Load(ctx stdctx.Context, run, _ int64) (*catGen, error) {
+	k, err := s.c.view.position(ctx, run, s.read)
+	if err != nil {
+		return nil, err
+	}
+	cat, err := loadCatalogue(ctx, s.reg, run)
+	if err != nil {
+		return nil, err
+	}
+	s.c.miss()
+	return &catGen{cat: cat, key: k}, nil
+}
+
+// ChangedSince names the files written since base's rows were read, when the
+// registry keeps a change log and can read some files' rows. Vector writes
+// are not in that log: the catalogue reads no vectors.
+func (s *catSource) ChangedSince(ctx stdctx.Context, base *catGen, run int64) ([]int64, bool, error) {
+	cs, ok := s.reg.(changeSource)
+	if _, canPatch := s.reg.(patchSource); !ok || !canPatch {
+		return nil, false, nil
+	}
+	return s.c.view.changedSince(ctx, run, s.read, func(viewKey) ([]int64, bool, error) {
+		return cs.ChangedFilesSince(ctx, run, base.key.fp.MutationSeq)
+	})
+}
+
+func (s *catSource) Patch(ctx stdctx.Context, base *catGen, run int64, files []int64) (*catGen, error) {
+	k := s.c.view.next
+	if len(files) == 0 {
+		// The sequence moved and nothing the catalogue reads changed.
+		return &catGen{cat: base.cat, key: k}, nil
+	}
+	cat, err := patchCatalogue(ctx, s.reg, s.reg.(patchSource), base.cat, run, files)
+	if err != nil {
+		return nil, err
+	}
+	s.c.miss()
+	return &catGen{cat: cat, key: k}, nil
 }

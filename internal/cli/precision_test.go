@@ -101,7 +101,7 @@ func seedPrecision(t *testing.T, root string, withCompiler bool) {
 	}
 	for _, e := range heuristic {
 		stmts = append(stmts, fmt.Sprintf(
-			`INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence,
+			`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence,
 			                   evidence_file, evidence_line, source)
 			   VALUES(1,%d,%d,'CALLS','%s','%s',%d,'source_code')`,
 			e.src, e.dst, e.confidence, e.file, e.line))
@@ -123,7 +123,7 @@ func seedPrecision(t *testing.T, root string, withCompiler bool) {
 		compiler = append(compiler, cEdge{2, 501}, cEdge{3, 501})
 		for _, e := range compiler {
 			stmts = append(stmts, fmt.Sprintf(
-				`INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence,
+				`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence,
 				                   evidence_file, evidence_line, source)
 				   VALUES(1,1,%d,'REFERENCES','exact','pkg/a.go',%d,'compiler')`,
 				e.dst, e.line))
@@ -152,6 +152,7 @@ func precisionFixture(t *testing.T, withCompiler bool) string {
 // numbers, the coverage denominator, the unmeasured language, and the caveat
 // that it is not recall.
 func TestPrecisionReportIsActionable(t *testing.T) {
+	parallelTest(t)
 	root := precisionFixture(t, true)
 
 	out, err := run(t, root, "doctor", "--resolution-precision")
@@ -221,6 +222,7 @@ func TestPrecisionReportIsActionable(t *testing.T) {
 
 // TestPrecisionJSONShapeIsStable pins the contract a CI job gates on.
 func TestPrecisionJSONShapeIsStable(t *testing.T) {
+	parallelTest(t)
 	root := precisionFixture(t, true)
 
 	out, err := run(t, root, "doctor", "--resolution-precision", "--json")
@@ -394,6 +396,7 @@ func TestPrecisionJSONShapeIsStable(t *testing.T) {
 // "unmeasured" rather than printing a table of zeros — and still names every
 // language it did not measure.
 func TestPrecisionWithoutCompilerFactsRefusesToScore(t *testing.T) {
+	parallelTest(t)
 	root := precisionFixture(t, false)
 
 	out, err := run(t, root, "doctor", "--resolution-precision")
@@ -458,6 +461,7 @@ func TestPrecisionWithoutCompilerFactsRefusesToScore(t *testing.T) {
 // the numbers are here so the layout is exercised at a real magnitude rather
 // than to restate a measurement. docs/accuracy.md is the measurement.
 func TestRenderPrecisionAtMeasuredScale(t *testing.T) {
+	parallelTest(t)
 	rep := buildPrecisionReport(registry.PrecisionReport{
 		Rows: []registry.PrecisionRow{
 			{Confidence: "high", Judged: 39_361, Agree: 34_126, Disagree: 5_235},
@@ -499,6 +503,7 @@ func TestRenderPrecisionAtMeasuredScale(t *testing.T) {
 
 // TestHighTierBandWarning pins when the report stops vouching for `high`.
 func TestHighTierBandWarning(t *testing.T) {
+	parallelTest(t)
 	rows := func(highJudged, highAgree int64) registry.PrecisionReport {
 		return registry.PrecisionReport{
 			Rows: []registry.PrecisionRow{
@@ -526,6 +531,7 @@ func TestHighTierBandWarning(t *testing.T) {
 }
 
 func TestHumanCountGroupsDigits(t *testing.T) {
+	parallelTest(t)
 	for _, tc := range []struct {
 		in   int64
 		want string

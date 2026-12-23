@@ -39,9 +39,37 @@ func TestIndexersPinsIsAStableCacheKey(t *testing.T) {
 			t.Errorf("line has %d fields, want 5: %q", n, l)
 		}
 	}
+	// A peer is part of what a pin installs, so the line changes with it.
+	for _, p := range indexer.Pins() {
+		for _, peer := range p.Peers {
+			want := peer.Package + "@" + peer.Version + "=" + peer.TarballSHA256
+			if !strings.Contains(first, want) {
+				t.Errorf("pin %s: peer %s missing from:\n%s", p.Indexer, want, first)
+			}
+		}
+	}
+	// So is a closure pinned by SHA-512: re-pinning any package in it, not
+	// only a peer, changes the line.
+	for _, p := range indexer.Pins() {
+		m, ok := indexer.NPMManifestFor(p.Indexer)
+		if !ok {
+			continue
+		}
+		want := ",closure=sha256:" + m.ClosureDigest()
+		var line string
+		for _, l := range lines {
+			if strings.HasPrefix(l, string(p.Indexer)+"\t") {
+				line = l
+			}
+		}
+		if !strings.HasSuffix(line, want) {
+			t.Errorf("pin %s: line %q does not end with %q", p.Indexer, line, want)
+		}
+	}
 }
 
 func TestPrepareIndexerOutDir(t *testing.T) {
+	parallelTest(t)
 	base := t.TempDir()
 	nonEmpty := filepath.Join(base, "full")
 	if err := os.MkdirAll(nonEmpty, 0o700); err != nil {
@@ -116,5 +144,14 @@ func TestIndexersInstallRefusesANonEmptyOutDir(t *testing.T) {
 	got, err := run(t, root, "indexers", "install", "--yes", "--out-dir", out)
 	if err == nil || !strings.Contains(err.Error(), "not empty") {
 		t.Fatalf("err = %v, want one containing %q\n%s", err, "not empty", got)
+	}
+}
+
+// An unknown platform is refused before anything is planned or downloaded.
+func TestIndexersBundleRefusesAnUnknownPlatform(t *testing.T) {
+	root := isolate(t)
+	_, err := run(t, root, "indexers", "bundle", "--platform", "plan9/386", "--out", filepath.Join(t.TempDir(), "p.tar.gz"))
+	if err == nil || !strings.Contains(err.Error(), "no toolchain pack for \"plan9/386\"") {
+		t.Fatalf("err = %v", err)
 	}
 }

@@ -77,6 +77,13 @@ const (
 	// ParseReasonTooLarge (status skipped): the file is over the size limit.
 	ParseReasonTooLarge ParseReason = "too_large"
 
+	// ParseReasonOversized (status skipped): the file is over the size limit
+	// but is text and within config.OversizedScanMaxBytes. Its text is in
+	// the full-text index and its definitions come from a line scan, not a
+	// parse; a C or C++ file is instead parsed in pieces cut at top-level
+	// boundaries, and its calls are read too.
+	ParseReasonOversized ParseReason = "oversized"
+
 	// ParseReasonEmpty (status skipped): the file has no bytes.
 	ParseReasonEmpty ParseReason = "empty"
 
@@ -87,6 +94,13 @@ const (
 	ParseReasonSymlinkEscape ParseReason = "symlink_escapes_root"
 	ParseReasonIrregular     ParseReason = "irregular"
 	ParseReasonUnreadable    ParseReason = "unreadable"
+	// ParseReasonDataDump (status skipped): the walk left the file out as data (index.include_data_dumps).
+	ParseReasonDataDump ParseReason = "data_dump"
+	// ParseReasonLFSPointer (status skipped): the file is a Git LFS pointer, a stand-in for content that is not in the checkout.
+	ParseReasonLFSPointer ParseReason = "lfs_pointer"
+	// ParseReasonControlChar (status skipped): the path holds a control
+	// character, so the walk refused the file without opening it.
+	ParseReasonControlChar ParseReason = "control_char_in_path"
 
 	// ParseReasonLegacy marks a row an older build wrote under the old meaning
 	// of partial: "parsed, but no symbol or reference was recorded". It says
@@ -101,6 +115,7 @@ const (
 // knownParseReasons is the set a stored token is checked against, so free text
 // that happens to contain a colon is never mistaken for a reason.
 var knownParseReasons = map[ParseReason]bool{
+	ParseReasonLFSPointer:         true,
 	ParseReasonSyntaxErrors:       true,
 	ParseReasonBudgetExceeded:     true,
 	ParseReasonStoppedEarly:       true,
@@ -108,12 +123,15 @@ var knownParseReasons = map[ParseReason]bool{
 	ParseReasonGrammarUnavailable: true,
 	ParseReasonNoGrammar:          true,
 	ParseReasonTooLarge:           true,
+	ParseReasonOversized:          true,
 	ParseReasonEmpty:              true,
 	ParseReasonBinary:             true,
 	ParseReasonSymlink:            true,
 	ParseReasonSymlinkEscape:      true,
 	ParseReasonIrregular:          true,
 	ParseReasonUnreadable:         true,
+	ParseReasonDataDump:           true,
+	ParseReasonControlChar:        true,
 }
 
 // FormatParseError builds the text stored in files.parse_error: the reason
@@ -230,7 +248,7 @@ func TextIndexed(status, parseError string) bool {
 		return true
 	}
 	switch ParseReasonOf(status, parseError) {
-	case ParseReasonTextOnly, ParseReasonGrammarUnavailable:
+	case ParseReasonTextOnly, ParseReasonGrammarUnavailable, ParseReasonOversized:
 		return true
 	}
 	return false
@@ -277,6 +295,8 @@ func ParseOutcomeLabel(status, parseError string) string {
 			return "text only, grammar unavailable"
 		case ParseReasonTooLarge:
 			return "skipped: over the size limit"
+		case ParseReasonOversized:
+			return "oversized: text and line scan, or parsed in pieces"
 		case ParseReasonNoGrammar:
 			return "skipped: no grammar"
 		case ParseReasonEmpty:
@@ -287,4 +307,19 @@ func ParseOutcomeLabel(status, parseError string) string {
 		return "skipped: " + string(reason)
 	}
 	return status
+}
+
+// ParseNoteRunDependent is the phrase a stored parse error carries when the
+// limit that stopped the parse depends on the run rather than the bytes: the
+// wall-clock ceiling, or the process-wide memory or heap ceiling. The reason
+// token stays budget_exceeded (summaries and queries group by it); this note is
+// what tells such a stop apart from a work limit the same bytes always hit.
+const ParseNoteRunDependent = "the result can differ between runs"
+
+// ParseErrorDependsOnRun reports whether a stored parse error records a stop
+// that depends on the run (see ParseNoteRunDependent). Such a verdict says how
+// busy the machine was, not what the file holds, so a later index reads the
+// file again even when its content is unchanged.
+func ParseErrorDependsOnRun(parseError string) bool {
+	return strings.Contains(parseError, ParseNoteRunDependent)
 }

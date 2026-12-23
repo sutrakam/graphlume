@@ -1,6 +1,6 @@
-# Rust: fn (free, in an impl, a trait signature), struct and enum (listed as classes), trait (interface), const and static (constant; static mut is a variable), type aliases including
-# associated types in a trait and in an impl, inline `mod name { ... }` (listed as a package), and macro_rules! (listed as a function).
-# Not definitions: `mod external;` (a file, not a body), a use, a call, a macro invocation (format!, vec!, print_error!), a field, a local binding.
+# Rust: fn (a function when free, a method in an impl or a trait, signature or not, with or without self), struct, union and enum (listed as classes), trait (interface), const and static (constant; static mut is a variable), type aliases including
+# associated types in a trait and in an impl, `mod name { ... }` and `mod name;` (listed as a package), enum variants (constant), and macro_rules! (listed as a function).
+# Not definitions: a use, a call, a macro invocation (format!, vec!, print_error!), a field, a local binding.
 sample.rs	3	constant	GLOBAL
 sample.rs	4	variable	COUNTER
 sample.rs	5	constant	LIMIT
@@ -9,15 +9,17 @@ sample.rs	8	package	inline
 sample.rs	9	function	helper
 sample.rs	10	package	deep
 sample.rs	11	function	deeper
+sample.rs	15	package	external
 sample.rs	17	function	print_error
 sample.rs	21	interface	Shape
 sample.rs	22	type_alias	Output
 sample.rs	23	constant	SIDES
-sample.rs	24	function	area
+sample.rs	24	method	area
 sample.rs	27	class	Sq
 sample.rs	30	type_alias	Output
 sample.rs	31	constant	SIDES
-sample.rs	32	function	area
+sample.rs	32	method	area
 sample.rs	36	type_alias	Item
-sample.rs	37	function	next
+sample.rs	37	method	next
 sample.rs	40	function	main
+sample.rs	53	class	Word

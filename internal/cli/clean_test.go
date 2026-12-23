@@ -10,6 +10,7 @@ import (
 
 	"github.com/sutrakam/graphlume/internal/config"
 	"github.com/sutrakam/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/pipeline"
 )
 
 func TestCleanCommandDefault(t *testing.T) {
@@ -92,6 +93,7 @@ func TestCleanCommandDryRun(t *testing.T) {
 }
 
 func TestUnmergeClientConfig(t *testing.T) {
+	parallelTest(t)
 	jsonConfig := []byte(`{
   "mcpServers": {
     "other-tool": {
@@ -126,6 +128,7 @@ func TestUnmergeClientConfig(t *testing.T) {
 }
 
 func TestCleanExplain(t *testing.T) {
+	parallelTest(t)
 	g := &Global{}
 	cmd := newCleanCmd(g)
 	cmd.SetArgs([]string{"--explain"})
@@ -141,6 +144,7 @@ func TestCleanExplain(t *testing.T) {
 }
 
 func TestCleanGuidanceStripping(t *testing.T) {
+	parallelTest(t)
 	projDir := t.TempDir()
 
 	// 1. File that only has guidance (AGENTS.md) should be deleted
@@ -184,6 +188,7 @@ func TestCleanGuidanceStripping(t *testing.T) {
 }
 
 func TestProjectCleanRefusesHomeRootAndNonProjects(t *testing.T) {
+	parallelTest(t)
 	home := t.TempDir()
 	proj := filepath.Join(home, "work", "svc")
 	if err := os.MkdirAll(filepath.Join(proj, ".git"), 0o750); err != nil {
@@ -210,6 +215,7 @@ func TestProjectCleanRefusesHomeRootAndNonProjects(t *testing.T) {
 }
 
 func TestGlobalAgentConfigsAreNeverProjectScoped(t *testing.T) {
+	parallelTest(t)
 	home := t.TempDir()
 	for _, c := range mcpClients(home, home) {
 		if isProjectScoped(c, home) && !strings.HasSuffix(c.Name, projectScopedSuffix) {
@@ -232,6 +238,7 @@ func TestGlobalAgentConfigsAreNeverProjectScoped(t *testing.T) {
 }
 
 func TestPackageManagerInstallsAreNotSelfRemoved(t *testing.T) {
+	parallelTest(t)
 	for path, want := range map[string]string{
 		"/opt/homebrew/Cellar/graphlume/1.4.0/bin/graphlume":    "Homebrew",
 		"/home/linuxbrew/.linuxbrew/bin/graphlume":              "Homebrew",
@@ -247,6 +254,7 @@ func TestPackageManagerInstallsAreNotSelfRemoved(t *testing.T) {
 }
 
 func TestWriteFileAtomicKeepsMode(t *testing.T) {
+	parallelTest(t)
 	p := filepath.Join(t.TempDir(), "cfg.json")
 	if err := os.WriteFile(p, []byte("old"), 0o644); err != nil {
 		t.Fatal(err)
@@ -267,12 +275,12 @@ func TestWriteFileAtomicKeepsMode(t *testing.T) {
 
 func TestFullCleanRefusesWithoutATerminal(t *testing.T) {
 	root := t.TempDir()
-	out, err := run(t, root, "clean", "--all")
-	if err == nil || !strings.Contains(out+err.Error(), "--force") {
-		t.Fatalf("clean --all without a terminal ran: %v\n%s", err, out)
+	out, err := run(t, root, "clean", "--everything")
+	if err == nil || !strings.Contains(out+err.Error(), "--yes") {
+		t.Fatalf("clean --everything without a terminal ran: %v\n%s", err, out)
 	}
 	out, err = run(t, root, "uninstall")
-	if err == nil || !strings.Contains(out+err.Error(), "--force") {
+	if err == nil || !strings.Contains(out+err.Error(), "--yes") {
 		t.Fatalf("uninstall without a terminal ran: %v\n%s", err, out)
 	}
 }
@@ -280,6 +288,7 @@ func TestFullCleanRefusesWithoutATerminal(t *testing.T) {
 // A dry run changes nothing: not the hooks, not the global registry. Both must
 // survive the preview, which reports "would".
 func TestCleanDryRunKeepsHooksAndRegistry(t *testing.T) {
+	parallelTest(t)
 	home := t.TempDir()
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, ".git", "hooks"), 0o750); err != nil {
@@ -323,5 +332,88 @@ func TestCleanDryRunKeepsHooksAndRegistry(t *testing.T) {
 	reg, _ = multirepo.LoadGlobalRegistry(home)
 	if projectRegistered(reg, root) {
 		t.Error("clean left the registry entry")
+	}
+}
+
+func TestCleanRemovesTheCompilerCache(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	t.Setenv("GRAPHLUME_SCIP_CACHE_DIR", "")
+	root := t.TempDir()
+	dir, err := pipeline.CompilerCacheDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cleanCurrentProject(root, home, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("the compiler cache %s survived clean (stat err %v)", dir, err)
+	}
+}
+
+// On a package-manager install, --self leaves the binary alone, names the
+// manager's own command and still exits 0: the rest of the cleanup is done.
+func TestUninstallSelfOnBrewSkipsBinary(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GRAPHLUME_CONFIG_HOME", t.TempDir())
+	bin := filepath.Join(t.TempDir(), "Cellar", "graphlume", "1.0.0", "bin", "graphlume")
+	if err := os.MkdirAll(filepath.Dir(bin), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, []byte("binary"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := selfExecutable
+	selfExecutable = func() (string, error) { return bin, nil }
+	t.Cleanup(func() { selfExecutable = old })
+
+	for _, args := range [][]string{
+		{"uninstall", "--self", "--dry-run"},
+		{"clean", "--self", "--yes"},
+	} {
+		out, err := run(t, t.TempDir(), args...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+		if !strings.Contains(out, "brew uninstall graphlume") {
+			t.Errorf("%v: output does not name the package manager's command:\n%s", args, out)
+		}
+		if strings.Contains(out, "Removed GraphLume binary") || strings.Contains(out, "Would remove GraphLume binary") {
+			t.Errorf("%v: claims to remove a package-managed binary:\n%s", args, out)
+		}
+		if _, err := os.Stat(bin); err != nil {
+			t.Fatalf("%v: the binary was removed: %v", args, err)
+		}
+	}
+}
+
+// --everything is the name of the machine-wide wipe; --all stays for one
+// release as a deprecated alias that says so, and -a is the short form of --everything.
+func TestCleanEverything(t *testing.T) {
+	for _, flag := range []string{"--everything", "--all", "-a"} {
+		root := t.TempDir()
+		out, err := run(t, root, "clean", flag)
+		if err == nil || !strings.Contains(out+err.Error(), "--yes") {
+			t.Fatalf("clean %s without a terminal ran: %v\n%s", flag, err, out)
+		}
+		warned := strings.Contains(out, "deprecated") && strings.Contains(out, "--everything")
+		if flag != "--all" && strings.Contains(out, "deprecated") {
+			t.Errorf("clean %s warned: %s", flag, out)
+		}
+		if flag == "--all" && !warned {
+			t.Errorf("clean %s did not warn that it is deprecated in favour of --everything:\n%s", flag, out)
+		}
+	}
+	cmd := newCleanCmd(&Global{})
+	if f := cmd.Flags().Lookup("all"); f == nil || f.Deprecated == "" || !f.Hidden {
+		t.Errorf("--all is not a hidden, deprecated flag: %+v", f)
+	}
+	if f := cmd.Flags().Lookup("everything"); f == nil || f.Deprecated != "" {
+		t.Errorf("--everything is missing or deprecated: %+v", f)
 	}
 }

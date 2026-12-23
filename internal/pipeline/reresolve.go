@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/resolve/infer"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
@@ -62,7 +63,13 @@ import (
 //       defined under it), or a go.mod or __init__.py did (every Go or Python
 //       file: the whole class, because module and package roots decide how
 //       every import of the language reads, and that is not scoped by name).
-//  5. Its class's ancestry moved. This one cannot be known before resolving,
+//  5. It is in the incremental group of a file that was added, deleted, or
+//     changed what it defines (infer.Specs.IncrementalGroup): the other files
+//     of a Go, Java or Kotlin package directory, or of a C# namespace, see
+//     its definitions without importing it. The files importing the group
+//     are chosen with it. A body-only edit changes nothing the group sees and
+//     selects nothing here.
+//  6. Its class's ancestry moved. This one cannot be known before resolving,
 //     because the EXTENDS edge that says so is what resolution writes. So the
 //     selected files are resolved, the supertype relations they evidence are
 //     compared with what they were, and the members of every supertype that
@@ -75,13 +82,14 @@ import (
 // left alone, because resolution does not re-create it; the compiler passes
 // that do run after resolution.
 //
-// COST. Rules 1, 2 and 4 cost what changed. Rule 3 reads the run's distinct
+// COST. Rules 1, 2 and 4 cost what changed. Rule 5 compares paths, and for
+// a C# change reads the stored text of the run's C# files. Rule 3 reads the run's distinct
 // receivers and imports once (an index scan) when a signature changed, which a
 // body-only edit never does, and selects only the files that name one of the
-// changed names. Rule 5 costs a second resolve when, and only when, a
+// changed names. Rule 6 costs a second resolve when, and only when, a
 // supertype relation actually moved.
 
-// maxAncestryRounds bounds rule 5. Each round can only follow supertype
+// maxAncestryRounds bounds rule 6. Each round can only follow supertype
 // relations that the previous one changed, so real code settles in one or two.
 const maxAncestryRounds = 4
 
@@ -102,16 +110,46 @@ type reresolvePlan struct {
 	// oldPaths is the run's file list before the pass; read only when files
 	// are added or deleted, which is when the layout can move.
 	oldPaths []string
+
+	// cutoff holds the modified files whose summary hash did not change (v2):
+	// rules 3-5 have nothing to learn from them.
+	cutoff map[string]bool
+	// durable holds the changed files that take the coarse path under v2:
+	// vendored and generated files (durable.go).
+	durable map[string]bool
+	// lazy (v2): the old snapshot and inheritance of a modified file are read
+	// just before it is replaced, and only when its summary changed.
+	lazy bool
+
+	// namespacesBefore holds the namespace groups a modified or deleted C#
+	// file declared before the pass (rule 5).
+	namespacesBefore map[string][]string
+	// configBefore holds the fields the resolver reads of a modified layout
+	// config file (package.json, composer.json, tsconfig), as the index held
+	// them before the pass; see rule 7 in reresolve_config.go.
+	configBefore map[string]string
 }
 
 // planReresolve reads what the committed run holds for the files a pass is
 // about to replace or delete.
 func planReresolve(ctx context.Context, reg *registry.Registry, runID int64, changes []FileChange) (*reresolvePlan, error) {
+	return planReresolveFor(ctx, reg, runID, changes, EngineV1)
+}
+
+// planReresolveFor is planReresolve under an engine. A pass with no changes
+// (a backlog step) plans the same under both.
+func planReresolveFor(ctx context.Context, reg *registry.Registry, runID int64, changes []FileChange, engine Engine) (*reresolvePlan, error) {
 	p := &reresolvePlan{
-		kinds:  map[string]ChangeKind{},
-		before: map[string]registry.FileSnapshot{},
-		after:  map[string]registry.FileSnapshot{},
+		kinds:   map[string]ChangeKind{},
+		before:  map[string]registry.FileSnapshot{},
+		after:   map[string]registry.FileSnapshot{},
+		cutoff:  map[string]bool{},
+		durable: map[string]bool{},
+		lazy:    engine.V2(),
+
+		namespacesBefore: map[string][]string{},
 	}
+	var specs *infer.Specs
 	var old []string
 	layoutMoves := false
 	for _, ch := range changes {
@@ -125,7 +163,26 @@ func planReresolve(ctx context.Context, reg *registry.Registry, runID int64, cha
 			continue
 		}
 		p.kinds[ch.Path] = ch.Kind
-		if ch.Kind == ChangeAdded {
+		if ch.Kind != ChangeAdded {
+			if specs == nil {
+				specs = infer.NewSpecs()
+			}
+			if specs.GroupsByNamespace(ch.Path) {
+				text, ok, err := reg.FileText(ctx, runID, ch.Path)
+				if err != nil {
+					return nil, err
+				}
+				if ok {
+					p.namespacesBefore[ch.Path] = infer.DeclaredNamespaces(text)
+				}
+			}
+		}
+		if ch.Kind == ChangeModified {
+			if err := p.noteLayoutConfigBefore(ctx, reg, runID, ch.Path); err != nil {
+				return nil, err
+			}
+		}
+		if ch.Kind == ChangeAdded || (p.lazy && ch.Kind == ChangeModified) {
 			continue
 		}
 		snap, ok, err := reg.SnapshotFile(ctx, runID, ch.Path)
@@ -141,7 +198,21 @@ func planReresolve(ctx context.Context, reg *registry.Registry, runID int64, cha
 		return p, nil
 	}
 	var err error
-	if p.touching, err = reg.EdgeEvidenceTouching(ctx, runID, old); err != nil {
+	// v1 reads, before the cascade, every file with an edge into a changed or
+	// deleted file. v2 keeps the ids of surviving definitions, so for a changed
+	// file ReplaceFile reports exactly the files that lost an edge
+	// (ReplaceReport.Touching, added by notePlaced); only deleted files are
+	// read here.
+	pre := old
+	if engine.V2() {
+		pre = nil
+		for _, path := range old {
+			if p.kinds[path] == ChangeDeleted {
+				pre = append(pre, path)
+			}
+		}
+	}
+	if p.touching, err = reg.EdgeEvidenceTouching(ctx, runID, pre); err != nil {
 		return nil, err
 	}
 	if p.inheritance, err = reg.HeuristicInheritance(ctx, runID, old); err != nil {
@@ -159,6 +230,37 @@ func planReresolve(ctx context.Context, reg *registry.Registry, runID int64, cha
 	return p, nil
 }
 
+// noteBefore (v2) compares the file's stored summary with the new one. Equal:
+// the file is a cutoff and its old state is not read. Different or unknown:
+// its old snapshot and inheritance are read now, before the replace
+// overwrites them.
+func (p *reresolvePlan) noteBefore(ctx context.Context, reg *registry.Registry, runID int64, path, summary string) error {
+	if !p.lazy || p.kinds[path] != ChangeModified {
+		return nil
+	}
+	stored, ok, err := reg.StoredFileHashes(ctx, runID, path)
+	if err != nil {
+		return err
+	}
+	if ok && stored.Summary != "" && stored.Summary == summary && !p.durable[path] {
+		p.cutoff[path] = true
+		return nil
+	}
+	snap, found, err := reg.SnapshotFile(ctx, runID, path)
+	if err != nil {
+		return err
+	}
+	if found {
+		p.before[path] = snap
+	}
+	inh, err := reg.HeuristicInheritance(ctx, runID, []string{path})
+	if err != nil {
+		return err
+	}
+	p.inheritance = append(p.inheritance, inh...)
+	return nil
+}
+
 // noteWritten records a replaced or added file's new definitions and imports.
 func (p *reresolvePlan) noteWritten(f model.File, symbols []model.Symbol, imports []registry.Import) {
 	snap := registry.FileSnapshot{Path: f.Path, Language: f.Language, Imports: imports}
@@ -166,12 +268,16 @@ func (p *reresolvePlan) noteWritten(f model.File, symbols []model.Symbol, import
 		if string(s.Kind) == registry.FileCallerKind {
 			continue
 		}
-		snap.Symbols = append(snap.Symbols, registry.SymbolSignature{
-			Name: s.Name, Kind: string(s.Kind), FQN: s.FQN, Exported: s.Exported,
-			ParamCount: int(s.ParamCount), ReturnType: s.ReturnType,
-		})
+		snap.Symbols = append(snap.Symbols, registry.SignatureOf(s))
+
 	}
 	p.after[f.Path] = snap
+}
+
+// notePlaced adds the files a v2 in-place replacement reported as having lost
+// an edge, to be resolved again with the rest.
+func (p *reresolvePlan) notePlaced(rep registry.ReplaceReport) {
+	p.touching = append(p.touching, rep.Touching...)
 }
 
 // foldedLanguages are the languages whose names resolution compares without
@@ -217,6 +323,23 @@ func (s selection) add(ids ...int64) {
 	}
 }
 
+// from adds ids to the selection and, when ctx carries a SelectionTrace,
+// records that rule chose them.
+func (s selection) from(ctx context.Context, rule string, byID map[int64]registry.FileRef, ids ...int64) {
+	s.add(ids...)
+	t := selectionTraceFrom(ctx)
+	if t == nil || len(ids) == 0 {
+		return
+	}
+	paths := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if f, ok := byID[id]; ok {
+			paths = append(paths, f.Path)
+		}
+	}
+	t.note(rule, paths...)
+}
+
 func (s selection) sorted() []int64 {
 	out := make([]int64, 0, len(s))
 	for id := range s {
@@ -238,6 +361,8 @@ func reresolveIncremental(
 	reg *registry.Registry,
 	runID int64,
 	p *reresolvePlan,
+	routesTouched bool,
+	lim resolveLimit,
 ) ([]string, error) {
 	files, err := reg.RunFiles(ctx, runID)
 	if err != nil {
@@ -257,15 +382,40 @@ func reresolveIncremental(
 	if err != nil {
 		return nil, err
 	}
-	sel.add(pending...)
+	sel.from(ctx, "pending", byID, pending...)
+	// Files an earlier step selected and did not reach. Taken first (see
+	// orderFirst below) when this step takes the queue at all.
+	var queued []string
+	var queuedIDs []int64
+	if lim.backlog != nil {
+		var err error
+		if queued, _, err = lim.backlog.load(ctx); err != nil {
+			return nil, fmt.Errorf("read the resolve queue: %w", err)
+		}
+	}
+	if lim.take {
+		for _, path := range queued {
+			if f, ok := byPath[path]; ok {
+				sel.from(ctx, "backlog", byID, f.ID)
+				queuedIDs = append(queuedIDs, f.ID)
+			}
+		}
+	}
+	var changedIDs []int64
 	for path := range p.after {
 		if f, ok := byPath[path]; ok {
-			sel.add(f.ID)
+			changedIDs = append(changedIDs, f.ID)
+		}
+	}
+	sort.Slice(changedIDs, func(i, j int) bool { return changedIDs[i] < changedIDs[j] })
+	for path := range p.after {
+		if f, ok := byPath[path]; ok {
+			sel.from(ctx, "changed", byID, f.ID)
 		}
 	}
 	for _, path := range p.touching {
 		if f, ok := byPath[path]; ok {
-			sel.add(f.ID)
+			sel.from(ctx, "touching", byID, f.ID)
 		}
 	}
 
@@ -282,11 +432,66 @@ func reresolveIncremental(
 		changed = append(changed, path)
 	}
 	sort.Strings(changed)
+
+	// Changes replaced by a pass that never re-resolved them (it died, or ran
+	// without resolving): their rows are still queued. Their callers are
+	// chosen as rule 3 chooses them, from the names the file defined before
+	// (kept with the row) and the names it defines now; the import rule is
+	// applied as for an added file, since what changed is not known.
+	leftovers, err := reg.QueuedChanges(ctx, runID)
+	if err != nil {
+		return nil, fmt.Errorf("read queued changes: %w", err)
+	}
+	var recovered []string
+	for _, c := range leftovers {
+		if _, inPlan := p.kinds[c.Path]; inPlan {
+			continue
+		}
+		recovered = append(recovered, c.Path)
+		for _, n := range c.NamesBefore {
+			names[n] = struct{}{}
+		}
+		for _, k := range importKeysOf(c.Path) {
+			importKeys[k] = struct{}{}
+		}
+		if f, ok := byPath[c.Path]; ok {
+			sel.from(ctx, "recovered", byID, f.ID)
+			syms, err := reg.FileSymbols(ctx, f.ID)
+			if err != nil {
+				return nil, err
+			}
+			for _, s := range syms {
+				if s.Kind != registry.FileCallerKind && s.Kind != string(model.KindConfiguration) &&
+					s.Kind != string(model.KindLocale) {
+					names[s.Name] = struct{}{}
+				}
+			}
+		}
+	}
+	var grouped []string // rule 5: changes whose group sees what changed
 	for _, rel := range changed {
+		if p.cutoff[rel] {
+			continue
+		}
 		kind := p.kinds[rel]
 		before, after := p.before[rel], p.after[rel]
-		for _, n := range changedNames(before, after) {
+		refNames := referenceableNames(before, after)
+		if kind != ChangeModified || len(refNames) > 0 {
+			grouped = append(grouped, rel)
+		}
+		for _, n := range refNames {
 			names[n.Name] = struct{}{}
+			if n.Kind == string(model.KindTypeAlias) && (before.Language == "swift" || after.Language == "swift") {
+				// A Swift typealias decides which overloads take a trailing
+				// closure (registry settleSwiftTypes), and no call spells it.
+				classes["swift"] = struct{}{}
+			}
+			if n.Name == "init" && (before.Language == "swift" || after.Language == "swift") {
+				// A Swift initialiser is called by its type's name.
+				if owner := ownerOfFQN(n.FQN); owner != "" {
+					names[owner] = struct{}{}
+				}
+			}
 			if n.Kind == "dependency" {
 				deps[strings.ToLower(n.Name)] = struct{}{}
 			}
@@ -313,6 +518,16 @@ func reresolveIncremental(
 			subtrees = append(subtrees, dir)
 		}
 	}
+	if len(grouped) > 0 {
+		ids, keysOfGroups, err := groupSelection(ctx, reg, runID, p, files, grouped)
+		if err != nil {
+			return nil, err
+		}
+		sel.from(ctx, "group", byID, ids...)
+		for _, k := range keysOfGroups {
+			importKeys[k] = struct{}{}
+		}
+	}
 	for t := range layoutTokens(p.oldPaths, files, len(p.oldPaths) > 0) {
 		tokens[t] = struct{}{}
 	}
@@ -326,7 +541,7 @@ func reresolveIncremental(
 		}
 		for _, f := range files {
 			if strings.HasPrefix(f.Path, dir+"/") {
-				sel.add(f.ID)
+				sel.from(ctx, "marker-subtree", byID, f.ID)
 			}
 		}
 	}
@@ -335,46 +550,97 @@ func reresolveIncremental(
 			classes[lang] = struct{}{}
 		}
 	}
+	// Rule 7: a file the resolver reads for its layout. Without the root
+	// Resolve reads none of them, so none can rebind anything.
+	if lim.root != "" {
+		if err := layoutConfigClasses(ctx, reg, runID, p, changed, classes); err != nil {
+			return nil, err
+		}
+	}
 	for _, f := range files {
 		if _, ok := classes[f.Language]; ok {
-			sel.add(f.ID)
+			sel.from(ctx, "language-class", byID, f.ID)
 		}
 	}
 
-	byName, err := filesNaming(ctx, reg, runID, files, keys(names), keys(tokens))
+	// v2: a name with more definitions than the candidate cap, before and
+	// after the pass, binds only inside the scopes pickCapped narrows to, so
+	// only the files in those scopes need it (crossing.go). Files that came
+	// or went do not widen it: the scopes are read under the layout before
+	// the pass and the one after. Not when a marker moved a subtree or a
+	// queued change contributed names: the origins of those names are not
+	// all known here.
+	wideNames := names
+	if p.lazy && len(recovered) == 0 && len(subtrees) == 0 && len(names) > 0 {
+		wide, scoped, err := splitCrossing(ctx, reg, runID, p, changed, names)
+		if err != nil {
+			return nil, err
+		}
+		if len(scoped) > 0 {
+			paths, depNames, err := reg.RunLayout(ctx, runID)
+			if err != nil {
+				return nil, err
+			}
+			// The binding before the pass read the old layout, the one after
+			// reads the new: a file whose binding can change is in scope under
+			// one of them.
+			layouts := []*infer.Layout{infer.NewLayout(paths, depNames)}
+			if len(p.oldPaths) > 0 {
+				layouts = append(layouts, infer.NewLayout(p.oldPaths, depNames))
+			}
+			ids, err := scopedSelection(ctx, reg, runID, layouts, byID, scoped)
+			if err != nil {
+				return nil, err
+			}
+			sel.from(ctx, "crossing", byID, ids...)
+		}
+		wideNames = wide
+	}
+	byName, err := filesNaming(ctx, reg, runID, files, keys(wideNames), keys(tokens))
 	if err != nil {
 		return nil, err
 	}
-	sel.add(byName...)
+	sel.from(ctx, "names", byID, byName...)
 
 	if len(names) > 0 {
 		ids, err := reg.FilesBoundToReturnTypes(ctx, runID, keys(names))
 		if err != nil {
 			return nil, err
 		}
-		sel.add(ids...)
+		sel.from(ctx, "return-types", byID, ids...)
 	}
 
-	importers, err := filesImporting(ctx, reg, runID, byID, names, tokens, deps, importKeys)
+	importers, err := filesImporting(ctx, reg, runID, byID, wideNames, tokens, deps, importKeys)
 	if err != nil {
 		return nil, err
 	}
-	sel.add(importers...)
+	sel.from(ctx, "importers", byID, importers...)
 
 	// The Go router mounts read only Go files and go.mod; with none of them
 	// changed they would rewrite what is there. See ResolveOptions.
 	goChanged := false
-	for _, rel := range changed {
+	for _, rel := range append(append([]string(nil), changed...), recovered...) {
 		if strings.HasSuffix(rel, ".go") || path.Base(rel) == "go.mod" || path.Base(rel) == "go.work" {
 			goChanged = true
 			break
 		}
 	}
 
-	// Resolve, then follow any ancestry that moved (rule 5).
+	// Resolve, then follow any ancestry that moved (rule 6).
+	var deferred []string
+	deferredIDs := map[int64]struct{}{}
 	done := selection{}
 	inheritanceBefore := p.inheritance
-	extraPaths := changed
+	extraPaths := make([]string, 0, len(changed))
+	for _, rel := range changed {
+		if !p.cutoff[rel] {
+			extraPaths = append(extraPaths, rel)
+		}
+	}
+	consumedPaths := append(append([]string(nil), changed...), recovered...)
+	// The run-wide binders read the whole run, so a pass runs them once,
+	// when its queue is empty (settleOwed): a step only records them.
+	stepOwed := registry.ResolveOwed{Binders: true, GoMounts: goChanged, RouteMounts: routesTouched}
 	for round := 0; round == 0 || len(sel) > 0; round++ {
 		if round == maxAncestryRounds {
 			// Still moving after the bound: resolve everything not yet
@@ -382,11 +648,21 @@ func reresolveIncremental(
 			// cheap. Real hierarchies do not get here.
 			for _, f := range files {
 				if _, ok := done[f.ID]; !ok {
-					sel.add(f.ID)
+					sel.from(ctx, "converge-all", byID, f.ID)
 				}
 			}
 		}
 		ids := sel.sorted()
+		if round == 0 {
+			ids = orderFirst(ids, queuedIDs, changedIDs, pending)
+		}
+		if round == 0 && lim.cap > 0 && len(ids) > lim.cap {
+			for _, id := range ids[lim.cap:] {
+				deferred = append(deferred, byID[id].Path)
+				deferredIDs[id] = struct{}{}
+			}
+			ids = ids[:lim.cap]
+		}
 		paths := make([]string, 0, len(ids)+len(extraPaths))
 		for _, id := range ids {
 			paths = append(paths, byID[id].Path)
@@ -398,10 +674,42 @@ func reresolveIncremental(
 			return nil, err
 		}
 		old = append(old, inheritanceBefore...)
-		if _, _, err := reg.ResetFileResolutions(ctx, runID, ids); err != nil {
+		if lim.backlog != nil {
+			// What this step leaves (and everything still owed from before)
+			// is committed with the resets that start it: stopping anywhere
+			// from here loses no file. The changed rows whose names chose this
+			// selection are consumed by the same commit.
+			//
+			// The files reset here are queued too, with the run-wide passes
+			// the step owes: their references are pending and their edges gone
+			// until Resolve below commits, and a process that dies before
+			// then leaves nothing else naming them, so the next pass would
+			// find no change and leave them unbound. The save after the last
+			// round takes them off again.
+			owe := append([]string(nil), deferred...)
+			if !lim.take {
+				owe = append(append([]string(nil), queued...), deferred...)
+			}
+			owe = append(owe, paths[:len(ids)]...)
+			owed := lim.owed.Or(owedFor(deferred)).Or(stepOwed).Or(owedFor(paths[:len(ids)]))
+			consumed := consumedPaths
+			if round > 0 {
+				consumed = nil
+			}
+			if _, _, err := reg.ResetAndQueue(ctx, runID, ids, owe, owed, consumed); err != nil {
+				return nil, fmt.Errorf("reset and queue: %w", err)
+			}
+		} else if _, _, err := reg.ResetFileResolutions(ctx, runID, ids); err != nil {
 			return nil, err
 		}
-		if _, err := Resolve(ctx, reg, runID, ResolveOptions{SkipGoMounts: !goChanged}); err != nil {
+		ropts := ResolveOptions{SkipGoMounts: !goChanged, SkipRouteMounts: !routesTouched, SkipRunWide: true, RepoRoot: lim.root}
+		if lim.cap > 0 {
+			// Only what this step took. Without it Resolve would bind every
+			// pending reference in the run, including those of the files just
+			// left for the next step, and the cap would bound the resets only.
+			ropts.Files = append([]int64(nil), ids...)
+		}
+		if _, err := Resolve(ctx, reg, runID, ropts); err != nil {
 			return nil, err
 		}
 		for _, id := range ids {
@@ -429,12 +737,28 @@ func reresolveIncremental(
 		sel = selection{}
 		for _, id := range next {
 			if _, ok := done[id]; !ok {
-				sel.add(id)
+				if _, def := deferredIDs[id]; !def {
+					sel.from(ctx, "ancestry", byID, id)
+				}
 			}
 		}
 		inheritanceBefore, extraPaths = nil, nil
 	}
 
+	// What this step left is all that is owed now; with nothing left the
+	// backlog is gone. A deferred Go file is a type check still to run.
+	if lim.backlog != nil {
+		left := deferred
+		if !lim.take {
+			// Not this step's queue to settle: keep it as it was.
+			left = append(append([]string(nil), queued...), deferred...)
+		}
+		if err := lim.backlog.save(ctx, left, lim.owed.Or(owedFor(deferred)).Or(stepOwed)); err != nil {
+			return nil, fmt.Errorf("record the files left for the next step: %w", err)
+		}
+	} else if err := RunWideBinders(ctx, reg, runID, ResolveOptions{SkipGoMounts: !goChanged, SkipRouteMounts: !routesTouched}); err != nil {
+		return nil, err
+	}
 	out := make([]string, 0, len(done))
 	for id := range done {
 		if f, ok := byID[id]; ok {
@@ -443,6 +767,113 @@ func reresolveIncremental(
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// groupSelection is rule 5: the files sharing an incremental group with one
+// of the changed paths, and the import keys that name those groups (the last
+// segment of a package directory or of a namespace), for the import rule to
+// choose the group's importers. A group of one file has no other member and
+// adds no key: the file's own importers are the import rule's already.
+func groupSelection(
+	ctx context.Context,
+	reg *registry.Registry,
+	runID int64,
+	p *reresolvePlan,
+	files []registry.FileRef,
+	changed []string,
+) ([]int64, []string, error) {
+	specs := infer.NewSpecs()
+	packages := map[string]struct{}{}
+	namespaces := map[string]struct{}{}
+	for _, rel := range changed {
+		if specs.GroupsByNamespace(rel) {
+			for _, g := range p.namespacesBefore[rel] {
+				namespaces[g] = struct{}{}
+			}
+			if p.kinds[rel] == ChangeDeleted {
+				continue
+			}
+			text, ok, err := reg.FileText(ctx, runID, rel)
+			if err != nil {
+				return nil, nil, err
+			}
+			if ok {
+				for _, g := range infer.DeclaredNamespaces(text) {
+					namespaces[g] = struct{}{}
+				}
+			}
+			continue
+		}
+		if g := specs.IncrementalGroup(rel); strings.HasPrefix(g, "package:") {
+			packages[g] = struct{}{}
+		}
+	}
+	importKeys := map[string]struct{}{}
+	for g := range packages {
+		if d := path.Base(strings.TrimPrefix(g, "package:")); d != "." && d != "/" {
+			importKeys[strings.ToLower(d)] = struct{}{}
+		}
+	}
+	for g := range namespaces {
+		name := strings.TrimPrefix(g, "namespace:")
+		if i := strings.LastIndexByte(name, '.'); i >= 0 {
+			name = name[i+1:]
+		}
+		if name != "" {
+			importKeys[strings.ToLower(name)] = struct{}{}
+		}
+	}
+	// Only a file whose index holds every segment of a namespace can declare
+	// it, so the stored text (a decode per file) is read for those alone and
+	// not for every C# file of the run.
+	var holding map[int64]struct{}
+	if len(namespaces) > 0 {
+		sets := make([][]string, 0, len(namespaces))
+		for g := range namespaces {
+			sets = append(sets, strings.Split(strings.TrimPrefix(g, "namespace:"), "."))
+		}
+		ids, ok, err := reg.FilesHoldingWords(ctx, runID, sets)
+		if err != nil {
+			return nil, nil, err
+		}
+		if ok {
+			holding = ids
+		}
+	}
+	var ids []int64
+	for _, f := range files {
+		if specs.GroupsByNamespace(f.Path) {
+			if len(namespaces) == 0 {
+				continue
+			}
+			if holding != nil {
+				if _, may := holding[f.ID]; !may {
+					continue
+				}
+			}
+			text, ok, err := reg.FileText(ctx, runID, f.Path)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !ok {
+				continue
+			}
+			for _, g := range infer.DeclaredNamespaces(text) {
+				if _, hit := namespaces[g]; hit {
+					ids = append(ids, f.ID)
+					break
+				}
+			}
+			continue
+		}
+		if len(packages) == 0 {
+			continue
+		}
+		if _, hit := packages[specs.IncrementalGroup(f.Path)]; hit {
+			ids = append(ids, f.ID)
+		}
+	}
+	return ids, keys(importKeys), nil
 }
 
 // changedNames is the definitions present in one version of a file and not
@@ -468,6 +899,24 @@ func changedNames(before, after registry.FileSnapshot) []registry.SymbolSignatur
 	for _, s := range after.Symbols {
 		if count[s.Key()] < 0 {
 			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// referenceableNames is changedNames without the configuration keys and
+// locale files. No reference in code binds to one, so a changed key or
+// translation file cannot rebind any file;
+// the code that reads it is linked by the configuration pass, which an edit
+// to a configuration file already triggers. Selecting by such a name matched
+// every source file that merely contained the word: adding .mcp.json with an
+// "mcpServers" key re-resolved sixty Go files and then type-checked the whole
+// module, fourteen seconds after `graphlume init` had finished.
+func referenceableNames(before, after registry.FileSnapshot) []registry.SymbolSignature {
+	var out []registry.SymbolSignature
+	for _, n := range changedNames(before, after) {
+		if n.Kind != string(model.KindConfiguration) && n.Kind != string(model.KindLocale) {
+			out = append(out, n)
 		}
 	}
 	return out
@@ -511,13 +960,7 @@ func importKeysOf(p string) []string {
 // segments splits an import path, a receiver or a qualified name into the
 // names it is written with, lower-cased.
 func segments(s string) []string {
-	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
-		switch r {
-		case '/', '\\', '.', ':', '>', '-', '$', '@', '(', ')', '*', '&', '<', ' ', ',', '\'', '"':
-			return true
-		}
-		return false
-	})
+	return registry.NameSegments(s)
 }
 
 // lastSegments is the names the final element of an import path is written
@@ -560,7 +1003,14 @@ func layoutTokens(oldPaths []string, now []registry.FileRef, moved bool) map[str
 			if _, ok := y[k]; ok {
 				continue
 			}
-			_, v, _ := strings.Cut(k, "\x00")
+			kind, v, _ := strings.Cut(k, "\x00")
+			// A directory path key names the full path so unchanged ancestors
+			// match both sides, but only the directory's own base name is new
+			// or gone; splitting ancestor segments would re-resolve every file
+			// whose imports or receivers share a parent folder name.
+			if kind == "dir" {
+				v = path.Base(v)
+			}
 			for _, s := range segments(v) {
 				out[s] = struct{}{}
 			}
@@ -617,18 +1067,9 @@ func filesNaming(
 	}
 	out = append(out, ids...)
 
-	receivers, err := reg.DistinctReceivers(ctx, runID)
+	hit, err := reg.ReceiversWithSegments(ctx, runID, keys(want))
 	if err != nil {
 		return nil, err
-	}
-	var hit []string
-	for _, r := range receivers {
-		for _, s := range segments(r) {
-			if _, ok := want[s]; ok {
-				hit = append(hit, r)
-				break
-			}
-		}
 	}
 	if ids, err = reg.FilesWithReceivers(ctx, runID, hit); err != nil {
 		return nil, err
@@ -650,10 +1091,6 @@ func filesImporting(
 	if len(names) == 0 && len(tokens) == 0 && len(deps) == 0 && len(importKeys) == 0 {
 		return nil, nil
 	}
-	imports, err := reg.DistinctImportRows(ctx, runID)
-	if err != nil {
-		return nil, err
-	}
 	wanted := map[string]struct{}{}
 	for n := range names {
 		for _, s := range segments(n) {
@@ -662,6 +1099,41 @@ func filesImporting(
 	}
 	for t := range tokens {
 		wanted[t] = struct{}{}
+	}
+
+	// Only the import rows with a segment some filter below can match are
+	// read: every name or token segment, every import key, and the last
+	// segment of each moved dependency (a path declares names holds all of
+	// its dependency's segments, '/' being a separator).
+	lookup := map[string]struct{}{}
+	for k := range wanted {
+		lookup[k] = struct{}{}
+	}
+	for k := range importKeys {
+		lookup[k] = struct{}{}
+	}
+	wholeRun := false
+	for d := range deps {
+		ds := segments(d)
+		if len(ds) == 0 {
+			wholeRun = true
+			break
+		}
+		lookup[ds[len(ds)-1]] = struct{}{}
+	}
+	var imports []registry.ImportRow
+	var err error
+	if wholeRun {
+		imports, err = reg.DistinctImportRows(ctx, runID)
+	} else {
+		imports, err = reg.ImportRowsWithSegments(ctx, runID, keys(lookup))
+	}
+	if err != nil {
+		return nil, err
+	}
+	have := map[string]struct{}{}
+	for _, imp := range imports {
+		have[imp.Path+"\x00"+imp.Alias] = struct{}{}
 	}
 
 	matched := map[string]struct{}{}
@@ -679,6 +1151,19 @@ func filesImporting(
 	for first := true; first || len(frontier) > 0; first = false {
 		for k := range frontier {
 			keysSeen[k] = struct{}{}
+		}
+		if !first && !wholeRun {
+			more, err := reg.ImportRowsWithSegments(ctx, runID, keys(frontier))
+			if err != nil {
+				return nil, err
+			}
+			for _, imp := range more {
+				k := imp.Path + "\x00" + imp.Alias
+				if _, ok := have[k]; !ok {
+					have[k] = struct{}{}
+					imports = append(imports, imp)
+				}
+			}
 		}
 		for _, imp := range imports {
 			if hasAny(lastSegments(imp.Path), frontier) {
@@ -809,4 +1294,90 @@ func ancestryMembers(
 		frontier = next
 	}
 	return reg.NamesInFilesDefining(ctx, runID, keys(types))
+}
+
+// resolveLimit bounds one re-resolution step. The zero value is no bound and
+// no queue.
+type resolveLimit struct {
+	// cap is the most files one step re-resolves; the rest are queued.
+	cap int
+	// take is whether the step takes the queue into its selection. A pass
+	// with a cap takes it; an uncapped pass (the edit refresher's check)
+	// leaves it to the writer that drains it.
+	take    bool
+	backlog *resolveBacklog
+	// owed is what the run already owed before this step.
+	owed registry.ResolveOwed
+	// root is the repository root (IncrementalOptions.Root), handed to
+	// Resolve as RepoRoot: the import aliases of tsconfig and workspace files
+	// and the Composer PSR-4 maps are read from it. A full resolve reads them,
+	// so a re-resolved file must bind under them too, or it loses every edge
+	// an alias or a namespace map gave it.
+	root string
+}
+
+// orderFirst returns ids (a sorted selection) with the members of each group,
+// in group order, first, and the rest after them in ascending order. A step
+// with a cap takes the head, so this is the order debt is paid in.
+func orderFirst(ids []int64, groups ...[]int64) []int64 {
+	in := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		in[id] = true
+	}
+	out := make([]int64, 0, len(ids))
+	placed := make(map[int64]bool, len(ids))
+	for _, g := range groups {
+		for _, id := range g {
+			if in[id] && !placed[id] {
+				placed[id] = true
+				out = append(out, id)
+			}
+		}
+	}
+	for _, id := range ids {
+		if !placed[id] {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// owedFor is what deferring these paths owes.
+func owedFor(paths []string) registry.ResolveOwed {
+	return registry.ResolveOwed{GoTypes: goPath(paths)}
+}
+
+func goPath(paths []string) bool {
+	for _, p := range paths {
+		if strings.HasSuffix(p, ".go") {
+			return true
+		}
+	}
+	return false
+}
+
+// declMoved reports, per family, whether the declaration side differs from
+// what the index recorded. A missing row or an empty hash means "not
+// computed", which counts as moved.
+func declMoved(stored registry.FileHashes, ok bool, now registry.FileHashes) (tables, config, calls bool) {
+	if !ok {
+		return true, true, true
+	}
+	moved := func(was, is string) bool { return was == "" || was != is }
+	return moved(stored.Tables, now.Tables), moved(stored.Config, now.Config), moved(stored.ClientCalls, now.ClientCalls)
+}
+
+// changedFileIDs is the ids of the files this pass wrote.
+func (p *reresolvePlan) changedFileIDs(ctx context.Context, reg *registry.Registry, runID int64) []int64 {
+	files, err := reg.RunFiles(ctx, runID)
+	if err != nil {
+		return nil
+	}
+	var ids []int64
+	for _, f := range files {
+		if _, ok := p.after[f.Path]; ok {
+			ids = append(ids, f.ID)
+		}
+	}
+	return ids
 }

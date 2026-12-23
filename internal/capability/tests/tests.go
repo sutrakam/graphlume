@@ -56,6 +56,7 @@ import (
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/engine"
 	"github.com/sutrakam/graphlume/internal/graph"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
@@ -165,6 +166,32 @@ type TestHit struct {
 	Runnable bool `json:"runnable"`
 }
 
+// ProvenFloor is the weakest call path a test may reach its subject through
+// and still count as proven to run it. A path with a `low` hop is a name
+// match the resolver could not confirm: the test is listed, with that
+// confidence, but it is evidence of a name, not of execution. The floor holds
+// whatever engine.edge_correctness says and whatever floor the caller asked
+// the search to apply.
+const ProvenFloor = model.ConfidenceMedium
+
+// Proven reports whether a recorded call path of at least ProvenFloor leads
+// from this test to the target.
+func (h TestHit) Proven() bool {
+	return h.Strongest == SignalGraph && h.Confidence.AtLeast(ProvenFloor)
+}
+
+// WeakOnly reports whether nothing better than a low-confidence signal found
+// this test: a call path through a guess, a loose name match or the sibling
+// file. Such a test is a candidate to look at, not coverage.
+func (h TestHit) WeakOnly() bool {
+	for _, s := range h.Signals {
+		if s.Confidence.AtLeast(ProvenFloor) {
+			return false
+		}
+	}
+	return true
+}
+
 // ErrorPath is a proven outgoing call from the target to a symbol that
 // constructs or raises an error.
 //
@@ -195,9 +222,15 @@ type TestReport struct {
 	// filenames.
 	SignalCounts map[Signal]int `json:"signal_counts"`
 
-	// ProvenByGraph is the count of tests reached through recorded edges — the
-	// only number here that is evidence of execution.
+	// ProvenByGraph is the count of tests reached through recorded edges of at
+	// least ProvenFloor — the only number here that is evidence of execution.
+	// A test whose only call path crosses a `low` edge is not in it.
 	ProvenByGraph int `json:"proven_by_graph"`
+
+	// WeakOnly is the count of tests no signal supports above `low`
+	// (TestHit.WeakOnly). When it equals len(Tests) the report has candidates
+	// and no evidence of coverage.
+	WeakOnly int `json:"weak_only"`
 
 	// ErrorPaths are the target's proven calls into error construction. Input
 	// to SuggestMissingScenarios.
@@ -292,6 +325,12 @@ func (o Options) withDefaults() Options {
 	if o.MaxNodes <= 0 {
 		o.MaxNodes = DefaultMaxNodes
 	}
+	if o.MinConfidence == "" && engine.EdgeCorrectness() {
+		// "These tests cover X" through a low edge is a guess about a guess.
+		// Medium is the weakest edge an answer about coverage rests on unless
+		// the caller asks for less.
+		o.MinConfidence = model.ConfidenceMedium
+	}
 	return o
 }
 
@@ -358,6 +397,7 @@ func findTestsFor(ctx context.Context, deps capability.Deps, runID int64, tgt ca
 
 	if !opts.SkipGraph {
 		res, err := deps.Graph.Traverse(ctx, graph.Query{
+			Deadline:       graph.SoftDeadline(ctx),
 			Roots:          []int64{tgt.SymbolID},
 			Kinds:          graphKinds,
 			MinConfidence:  opts.MinConfidence,
@@ -392,8 +432,10 @@ func findTestsFor(ctx context.Context, deps capability.Deps, runID int64, tgt ca
 		}
 	}
 
+	var dispatchNotes []string
 	if !opts.SkipGraph {
-		dt, dreason, err := addDispatchHits(ctx, deps, idx, acc, tgt, opts)
+		dt, dreason, notes, err := addDispatchHits(ctx, deps, runID, idx, acc, tgt, opts)
+		dispatchNotes = notes
 		if err != nil {
 			return TestReport{}, err
 		}
@@ -403,10 +445,10 @@ func findTestsFor(ctx context.Context, deps capability.Deps, runID int64, tgt ca
 	}
 
 	if !opts.SkipNaming {
-		addNamingHits(acc, idx, tgt)
+		addNamingHits(acc, idx, tgt, opts.MinConfidence)
 	}
 	if !opts.SkipColocation {
-		addColocationHits(acc, idx, tgt)
+		addColocationHits(acc, idx, tgt, opts.MinConfidence)
 	}
 
 	var errPaths []ErrorPath
@@ -431,14 +473,18 @@ func findTestsFor(ctx context.Context, deps capability.Deps, runID int64, tgt ca
 		TruncatedReason: truncReason,
 		Completeness:    capability.NewCompleteness(stats, idx.Len(), truncated, truncReason),
 	}
+	rep.Completeness.Caveats = append(rep.Completeness.Caveats, dispatchNotes...)
 	rep.Untested = len(rep.Tests) == 0
 	rep.SignalCounts = map[Signal]int{}
 	for _, t := range rep.Tests {
 		for _, s := range t.Signals {
 			rep.SignalCounts[s.Signal]++
 		}
-		if t.Strongest == SignalGraph {
+		if t.Proven() {
 			rep.ProvenByGraph++
+		}
+		if t.WeakOnly() {
+			rep.WeakOnly++
 		}
 	}
 	if opts.CoverageOnly {
@@ -493,7 +539,11 @@ func orUnknown(s string) string {
 // search. What may follow the prefix is constrained (see
 // capability.ConventionalTestSuffix) because an unconstrained prefix match
 // would let target `Update` claim `TestUpdateStatus`.
-func addNamingHits(acc *accumulator, idx *capability.SymbolIndex, tgt capability.Target) {
+//
+// minConf is the run's confidence floor. A naming hit below it is dropped like
+// a graph edge below it is: a floor that held for one signal and not the
+// others would let a low-confidence guess through under a medium promise.
+func addNamingHits(acc *accumulator, idx *capability.SymbolIndex, tgt capability.Target, minConf model.Confidence) {
 	for _, cand := range capability.TestNameCandidates(tgt.Name) {
 		hits := idx.WithPrefix(cand, capability.ConventionalTestSuffix)
 		if len(hits) > maxNamingHits {
@@ -503,11 +553,11 @@ func addNamingHits(acc *accumulator, idx *capability.SymbolIndex, tgt capability
 			if sym.ID == tgt.SymbolID {
 				continue
 			}
-			// A conventional name in a non-test file is a coincidence more
-			// often than a test — a production helper called ParserSpec, say.
-			// Requiring the file to look like test code as well costs almost no
-			// recall and removes most of the false positives.
-			if !capability.IsTestPath(sym.FilePath) && !capability.IsTestName(sym.Name) {
+			// A conventional name in a non-test file is not a test — a
+			// production helper called ParserSpec, or a Go TestConnection in
+			// conn.go that go test never runs. The name is the signal; the
+			// file must look like test code for the name to mean anything.
+			if !capability.IsTestPath(sym.FilePath) {
 				continue
 			}
 			conf := model.ConfidenceLow
@@ -519,6 +569,9 @@ func addNamingHits(acc *accumulator, idx *capability.SymbolIndex, tgt capability
 				conf = model.ConfidenceMedium
 				detail = fmt.Sprintf("name %q is exactly the test-naming convention for %q, in test file %s",
 					sym.Name, tgt.Name, sym.FilePath)
+			}
+			if !conf.AtLeast(minConf) {
+				continue
 			}
 			acc.add(sym, SignalMatch{Signal: SignalNaming, Detail: detail, Confidence: conf})
 		}
@@ -532,8 +585,12 @@ func addNamingHits(acc *accumulator, idx *capability.SymbolIndex, tgt capability
 // co-location asserts that all twenty tests beside a file cover that file,
 // which is wrong nineteen times out of twenty and is precisely the "something
 // loosely related" this package must not return.
-func addColocationHits(acc *accumulator, idx *capability.SymbolIndex, tgt capability.Target) {
-	if tgt.FilePath == "" {
+//
+// Every co-location hit is low confidence, so a floor above low (the default
+// with engine.edge_correctness on) turns the signal off rather than letting a
+// filename guess through under it.
+func addColocationHits(acc *accumulator, idx *capability.SymbolIndex, tgt capability.Target, minConf model.Confidence) {
+	if tgt.FilePath == "" || !model.ConfidenceLow.AtLeast(minConf) {
 		return
 	}
 	dir := tgt.FilePath
@@ -722,6 +779,13 @@ type declaration struct {
 	sym  capability.Symbol
 	conf model.Confidence // the weakest edge on the way up
 	why  string           // how it was found, for the detail line
+
+	// edges are the evidence of every IMPLEMENTS or EXTENDS edge it was
+	// found through, where the generic arguments it implements are read
+	// (GX11): a type may state the same interface at several places with
+	// different arguments. An empty evidence (found further up the
+	// hierarchy) is unknown arguments, which narrow nothing.
+	edges []model.Evidence
 }
 
 // addDispatchHits finds tests that call a method the target implements.
@@ -739,20 +803,21 @@ type declaration struct {
 // declaration are walked as the target's are, and a test found that way is
 // at most medium when the declaration has another implementation: the test
 // may hold that one instead.
-func addDispatchHits(ctx context.Context, deps capability.Deps, idx *capability.SymbolIndex, acc *accumulator, tgt capability.Target, opts Options) (bool, string, error) {
+func addDispatchHits(ctx context.Context, deps capability.Deps, runID int64, idx *capability.SymbolIndex, acc *accumulator, tgt capability.Target, opts Options) (bool, string, []string, error) {
 	if tgt.Kind != string(model.KindMethod) && tgt.Kind != string(model.KindFunction) {
-		return false, "", nil
+		return false, "", nil, nil
 	}
 	decls, err := declarationsOf(ctx, deps, idx, tgt, opts.MinConfidence)
 	if err != nil || len(decls) == 0 {
-		return false, "", err
+		return false, "", nil, err
 	}
 	truncated, reason := false, ""
+	var notes []string
 	for _, d := range decls {
 		conf := d.conf
 		impls, cut, why, err := capability.NeighboursChecked(ctx, deps.Graph, d.sym.ID, graph.Incoming, supertypeKinds, opts.MinConfidence)
 		if err != nil {
-			return false, "", fmt.Errorf("tests: implementations of %s: %w", d.sym.FQN, err)
+			return false, "", nil, fmt.Errorf("tests: implementations of %s: %w", d.sym.FQN, err)
 		}
 		if cut && !truncated {
 			truncated, reason = true, "implementations of "+d.sym.Name+": "+why
@@ -767,7 +832,7 @@ func addDispatchHits(ctx context.Context, deps capability.Deps, idx *capability.
 			// Type-level edges: count the supertype's other subtypes.
 			subs, cut, why, err := capability.NeighboursChecked(ctx, deps.Graph, owner.ID, graph.Incoming, supertypeKinds, opts.MinConfidence)
 			if err != nil {
-				return false, "", fmt.Errorf("tests: subtypes of %s: %w", owner.FQN, err)
+				return false, "", nil, fmt.Errorf("tests: subtypes of %s: %w", owner.FQN, err)
 			}
 			if cut && !truncated {
 				truncated, reason = true, "subtypes of "+owner.Name+": "+why
@@ -780,22 +845,50 @@ func addDispatchHits(ctx context.Context, deps capability.Deps, idx *capability.
 			conf = model.ConfidenceMedium
 		}
 
-		res, err := deps.Graph.Traverse(ctx, graph.Query{
-			Roots:          []int64{d.sym.ID},
-			Kinds:          graphKinds,
-			MinConfidence:  opts.MinConfidence,
-			MaxDepth:       max(opts.MaxDepth-1, 1),
-			MaxNodes:       opts.MaxNodes,
-			HubDegreeLimit: opts.HubDegreeLimit,
-			Direction:      graph.Incoming,
-		})
+		traverse := func(roots []int64, depth int) ([]graph.Node, error) {
+			res, err := deps.Graph.Traverse(ctx, graph.Query{
+				Deadline:       graph.SoftDeadline(ctx),
+				Roots:          roots,
+				Kinds:          graphKinds,
+				MinConfidence:  opts.MinConfidence,
+				MaxDepth:       depth,
+				MaxNodes:       opts.MaxNodes,
+				HubDegreeLimit: opts.HubDegreeLimit,
+				Direction:      graph.Incoming,
+			})
+			if err != nil {
+				return nil, fmt.Errorf("tests: traverse from %s: %w", d.sym.FQN, err)
+			}
+			if res.Truncated && !truncated {
+				truncated, reason = true, "dispatch through "+d.sym.Name+": "+res.TruncatedReason
+			}
+			return res.Nodes, nil
+		}
+		// Callers whose generic arguments rule this implementation out are
+		// not walked (capability.NarrowDispatch, GX11).
+		nw, err := capability.NarrowDispatch(ctx, deps, runID, d.sym, d.edges, graphKinds, opts.MinConfidence)
 		if err != nil {
-			return false, "", fmt.Errorf("tests: traverse from %s: %w", d.sym.FQN, err)
+			return false, "", nil, fmt.Errorf("tests: generic arguments of %s: %w", d.sym.FQN, err)
 		}
-		if res.Truncated && !truncated {
-			truncated, reason = true, "dispatch through "+d.sym.Name+": "+res.TruncatedReason
+		if nw.Truncated && !truncated {
+			truncated, reason = true, nw.Reason
 		}
-		for _, n := range res.Nodes {
+		var nodes []graph.Node
+		if len(nw.RuledOut) > 0 {
+			notes = append(notes, nw.RuledOutNote(capability.TargetDisplay(tgt), func(id int64) string {
+				if s, ok := idx.Lookup(id); ok {
+					return s.Name
+				}
+				return fmt.Sprintf("symbol#%d", id)
+			}))
+			nodes, err = capability.NarrowedReach([]capability.DispatchNarrowing{nw}, max(opts.MaxDepth-1, 1), traverse)
+		} else {
+			nodes, err = traverse([]int64{d.sym.ID}, max(opts.MaxDepth-1, 1))
+		}
+		if err != nil {
+			return false, "", nil, err
+		}
+		for _, n := range nodes {
 			if n.Depth == 0 {
 				continue
 			}
@@ -815,19 +908,25 @@ func addDispatchHits(ctx context.Context, deps capability.Deps, idx *capability.
 			acc.add(sym, SignalMatch{Signal: SignalDispatch, Detail: detail, Confidence: c, Depth: n.Depth + 1})
 		}
 	}
-	return truncated, reason, nil
+	return truncated, reason, notes, nil
 }
 
 // declarationsOf returns the methods the target implements or overrides.
 func declarationsOf(ctx context.Context, deps capability.Deps, idx *capability.SymbolIndex, tgt capability.Target, minConf model.Confidence) ([]declaration, error) {
 	var out []declaration
-	seen := map[int64]bool{tgt.SymbolID: true}
-	addDecl := func(sym capability.Symbol, conf model.Confidence, why string) {
-		if seen[sym.ID] {
+	// at is each declaration's index in out. A declaration found again keeps
+	// its first claim and gains the evidence of the edge it was found by.
+	at := map[int64]int{}
+	addDecl := func(sym capability.Symbol, conf model.Confidence, why string, edge model.Evidence) {
+		if sym.ID == tgt.SymbolID {
 			return
 		}
-		seen[sym.ID] = true
-		out = append(out, declaration{sym: sym, conf: conf, why: why})
+		if i, ok := at[sym.ID]; ok {
+			out[i].edges = append(out[i].edges, edge)
+			return
+		}
+		at[sym.ID] = len(out)
+		out = append(out, declaration{sym: sym, conf: conf, why: why, edges: []model.Evidence{edge}})
 	}
 
 	direct, err := deps.Graph.Neighbours(ctx, tgt.SymbolID, graph.Outgoing, supertypeKinds, minConf)
@@ -836,7 +935,7 @@ func declarationsOf(ctx context.Context, deps capability.Deps, idx *capability.S
 	}
 	for _, n := range direct {
 		if sym, ok := idx.Lookup(n.SymbolID); ok && sym.Kind == string(model.KindMethod) {
-			addDecl(sym, n.Confidence, verbPhrase(n.Kind)+" "+qualifiedName(sym))
+			addDecl(sym, n.Confidence, verbPhrase(n.Kind)+" "+qualifiedName(sym), n.Evidence)
 		}
 	}
 
@@ -858,21 +957,28 @@ func declarationsOf(ctx context.Context, deps capability.Deps, idx *capability.S
 				return nil, fmt.Errorf("tests: supertypes of %s: %w", owner.FQN, err)
 			}
 			for _, n := range ups {
-				if visited[n.SymbolID] {
-					continue
-				}
+				// A supertype reached again (a second clause naming it, or
+				// another path up) is not walked again, but the edge still
+				// counts as evidence for its member: addDecl keeps every one.
+				again := visited[n.SymbolID]
 				visited[n.SymbolID] = true
 				conf := n.Confidence
 				if st.conf.Rank() < conf.Rank() {
 					conf = st.conf
 				}
-				next = append(next, step{n.SymbolID, conf})
+				if !again {
+					next = append(next, step{n.SymbolID, conf})
+				}
 				super, ok := idx.Lookup(n.SymbolID)
 				if !ok {
 					continue
 				}
 				if m, ok := idx.ByFQN(super.FQN + "." + tgt.Name); ok {
-					addDecl(m, conf, fmt.Sprintf("is in %s, which %s %s", owner.Name, verbPhrase(n.Kind), super.Name))
+					var edge model.Evidence
+					if hop == 0 {
+						edge = n.Evidence
+					}
+					addDecl(m, conf, fmt.Sprintf("is in %s, which %s %s", owner.Name, verbPhrase(n.Kind), super.Name), edge)
 				}
 			}
 		}

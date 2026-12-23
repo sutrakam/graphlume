@@ -1,5 +1,5 @@
 # TypeScript definitions. Rule, in addition to JavaScript's (fixtures/langs/javascript):
-#  - interfaces are interface, type aliases type_alias, enums and classes (abstract or not) class, methods method, class fields field;
+#  - interfaces are interface, type aliases type_alias, enums and classes (abstract or not) class, enum members constant, methods method, class fields field;
 #  - `export const/let/var x = value` is a constant (variable for let and var), whatever the type annotation; a constant that is not exported, or whose value is a call that builds nothing (`const built = build()`), is not a definition;
 #  - `export const h = async () => {}` is a function; a component built by a wrapper (memo, forwardRef, lazy, styled) is a function; createContext(...) is a constant;
 #  - CommonJS and prototype assignments are definitions under the same limits as JavaScript.
@@ -8,6 +8,8 @@
 module.ts	1	interface	Options
 module.ts	2	type_alias	Handler
 module.ts	3	class	Mode
+module.ts	3	constant	Fast
+module.ts	3	constant	Slow
 module.ts	5	constant	API_URL
 module.ts	6	variable	current
 module.ts	7	constant	defaults
@@ -37,3 +39,5 @@ module.ts	47	method	read
 module.ts	51	class	Account
 module.ts	52	method	balance
 module.ts	53	method	balance
+uses.ts	3	function	load
+uses.ts	7	function	parse

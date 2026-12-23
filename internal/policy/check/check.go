@@ -18,10 +18,13 @@ package check
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sort"
+	"strings"
 
 	"github.com/sutrakam/graphlume/internal/capability/architecture"
 	"github.com/sutrakam/graphlume/internal/capability/impact"
+	"github.com/sutrakam/graphlume/internal/engine"
 	"github.com/sutrakam/graphlume/internal/multirepo"
 	"github.com/sutrakam/graphlume/internal/policy"
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -111,6 +114,10 @@ type Env struct {
 	// in another repository is not given a path that would point at the wrong
 	// file here.
 	LocalIndex string
+
+	// Log receives debug lines about how the evaluation read the index (the
+	// dependency summaries, or every edge). Nil: slog.Default().
+	Log *slog.Logger
 }
 
 // Evaluate runs every configured rule. A rule that cannot run returns an
@@ -145,8 +152,48 @@ func Evaluate(ctx context.Context, env Env) (Result, error) {
 			return res, fmt.Errorf("max_blast_radius: %w", err)
 		}
 		res.Evaluated = append(res.Evaluated, policy.RuleMaxBlastRadius)
-		res.Violations = append(res.Violations, blastRadius(*r, d, floor)...)
+		vs := blastRadius(*r, d, floor)
+		if floor == model.ConfidenceLow && len(vs) > 0 {
+			// The report read at low holds every dependant, so the count at
+			// medium is the same report filtered.
+			vs = standDownOnLow(vs, blastRadius(*r, d, model.ConfidenceMedium), blastKey)
+		}
+		res.Violations = append(res.Violations, vs...)
 	}
+
+	// The architecture and contracts rules read an index through their
+	// callbacks. They run here, before the whole-graph rules open their read
+	// transaction: an in-memory index has one connection, and a callback
+	// reading it while the transaction holds it would wait forever. Their
+	// results are reported below in rule order, as if they had run there.
+	var archRep architecture.Report
+	var archErr error
+	if p.Architecture != nil {
+		archRep, archErr = env.Arch(ctx)
+	}
+	var conVs []Violation
+	var conNotes []string
+	var conErr error
+	if r := p.Contracts; r != nil {
+		conVs, conNotes, conErr = contracts(ctx, env, *r)
+	}
+
+	// no_new_deprecated_callers reads the index through the registry, so like
+	// the two above it runs before the whole-graph read transaction opens.
+	var depVs []Violation
+	var depErr error
+	if r := p.NoNewDeprecatedCallers; r != nil {
+		d, err := getDiff(impact.DefaultMinConfidence)
+		if err != nil {
+			return res, fmt.Errorf("no_new_deprecated_callers: %w", err)
+		}
+		depVs, depErr = deprecatedCallers(ctx, env, *r, d)
+	}
+
+	// The whole-graph rules read the index through one source, which chooses
+	// once between the dependency summaries and every edge (graphSource).
+	gs := newGraphSource(ctx, env.Reg, env.RunID, env.Log)
+	defer gs.close()
 
 	if r := p.NoNewCycles; r != nil {
 		// The cycle rule needs the changed files, which only the diff holds,
@@ -155,7 +202,7 @@ func Evaluate(ctx context.Context, env Env) (Result, error) {
 		if err != nil {
 			return res, fmt.Errorf("no_new_cycles: %w", err)
 		}
-		vs, notes, err := cycles(ctx, env.Reg, env.RunID, *r, d)
+		vs, notes, err := cycles(ctx, gs, *r, d)
 		if err != nil {
 			return res, fmt.Errorf("no_new_cycles: %w", err)
 		}
@@ -165,24 +212,78 @@ func Evaluate(ctx context.Context, env Env) (Result, error) {
 	}
 
 	if r := p.Architecture; r != nil {
-		rep, err := env.Arch(ctx)
-		if err != nil {
-			return res, fmt.Errorf("architecture: %w", err)
+		if archErr != nil {
+			return res, fmt.Errorf("architecture: %w", archErr)
 		}
 		res.Evaluated = append(res.Evaluated, policy.RuleArchitecture)
-		res.Violations = append(res.Violations, archViolations(*r, rep)...)
+		res.Violations = append(res.Violations, archViolations(*r, archRep)...)
 	}
 
-	if r := p.Contracts; r != nil {
-		vs, notes, err := contracts(ctx, env, *r)
-		if err != nil {
-			return res, fmt.Errorf("contracts: %w", err)
+	if p.Contracts != nil {
+		if conErr != nil {
+			return res, fmt.Errorf("contracts: %w", conErr)
 		}
 		res.Evaluated = append(res.Evaluated, policy.RuleContracts)
+		res.Violations = append(res.Violations, conVs...)
+		res.Notes = append(res.Notes, conNotes...)
+	}
+
+	if r := p.MaxOutDegree; r != nil {
+		if err := gs.ready(); err != nil {
+			return res, fmt.Errorf("max_out_degree: %w", err)
+		}
+		res.Evaluated = append(res.Evaluated, policy.RuleMaxOutDegree)
+		vs, err := gs.maxOutDegree(*r)
+		if err != nil {
+			return res, fmt.Errorf("max_out_degree: %w", err)
+		}
+		if r.MinConfidence == string(model.ConfidenceLow) && len(vs) > 0 {
+			atMedium := *r
+			atMedium.MinConfidence = string(model.ConfidenceMedium)
+			firm, err := gs.maxOutDegree(atMedium)
+			if err != nil {
+				return res, fmt.Errorf("max_out_degree: %w", err)
+			}
+			vs = standDownOnLow(vs, firm, fanoutKey)
+		}
+		res.Violations = append(res.Violations, vs...)
+	}
+
+	if len(p.ForbidEdge) > 0 {
+		if err := gs.ready(); err != nil {
+			return res, fmt.Errorf("forbid_edge: %w", err)
+		}
+		vs, notes, err := gs.forbidEdges(p.ForbidEdge)
+		if err != nil {
+			return res, fmt.Errorf("forbid_edge: %w", err)
+		}
+		res.Evaluated = append(res.Evaluated, policy.RuleForbidEdge)
 		res.Violations = append(res.Violations, vs...)
 		res.Notes = append(res.Notes, notes...)
 	}
 
+	if r := p.Acyclic; r != nil {
+		if err := gs.ready(); err != nil {
+			return res, fmt.Errorf("acyclic_packages: %w", err)
+		}
+		vs, notes, err := gs.acyclicPackages(*r)
+		if err != nil {
+			return res, fmt.Errorf("acyclic_packages: %w", err)
+		}
+		res.Evaluated = append(res.Evaluated, policy.RuleAcyclic)
+		res.Violations = append(res.Violations, vs...)
+		res.Notes = append(res.Notes, notes...)
+	}
+
+	if p.NoNewDeprecatedCallers != nil {
+		if depErr != nil {
+			return res, fmt.Errorf("no_new_deprecated_callers: %w", depErr)
+		}
+		res.Evaluated = append(res.Evaluated, policy.RuleNoNewDeprecatedCallers)
+		res.Violations = append(res.Violations, depVs...)
+	}
+
+	neverFailOnLow(res.Violations)
 	sort.SliceStable(res.Violations, func(i, j int) bool {
 		// Errors first, so the ones that fail the build are read first; the
 		// sort is stable, so rule order and each rule's own order survive.
@@ -191,13 +292,74 @@ func Evaluate(ctx context.Context, env Env) (Result, error) {
 	return res, nil
 }
 
+// lowEdgeNote is what a violation says when it is reported and does not fail.
+const lowEdgeNote = " (low confidence: reported, does not fail)"
+
+// neverFailOnLow holds the gate's invariant for every rule: a violation that
+// rests on a `low` edge is a guess the index itself would not act on, so it
+// is reported as a warning, whatever severity the rule has and whatever
+// min_confidence it asked for. min_confidence: low still decides what is
+// reported; it cannot make a guess fail a build. The two counting rules are
+// handled where they run (standDownOnLow): their Confidence is the floor they
+// counted at, not that of an edge they rest on.
+func neverFailOnLow(vs []Violation) {
+	for i := range vs {
+		v := &vs[i]
+		if v.Severity != policy.SeverityError || v.Confidence != string(model.ConfidenceLow) ||
+			v.Rule == policy.RuleMaxOutDegree || v.Rule == policy.RuleMaxBlastRadius {
+			continue
+		}
+		v.Severity = policy.SeverityWarning
+		v.Message += lowEdgeNote
+	}
+}
+
+// standDownOnLow is neverFailOnLow for a rule that counts edges. counted are
+// its violations with `low` edges counted, firm the ones that hold with
+// medium or better alone. A bound that is exceeded only when guesses are
+// counted is reported as a warning and says so.
+func standDownOnLow(counted, firm []Violation, key func(Violation) string) []Violation {
+	holds := make(map[string]bool, len(firm))
+	for _, v := range firm {
+		holds[key(v)] = true
+	}
+	for i := range counted {
+		v := &counted[i]
+		if v.Severity != policy.SeverityError || holds[key(*v)] {
+			continue
+		}
+		v.Severity = policy.SeverityWarning
+		v.Message += " (over the bound only when low-confidence edges are counted: reported, does not fail)"
+	}
+	return counted
+}
+
+// fanoutKey names the definition a max_out_degree violation is about: its
+// place, and its name as the message leads with it.
+func fanoutKey(v Violation) string {
+	name, _, _ := strings.Cut(v.Message, " has ")
+	return fmt.Sprintf("%s:%d:%s", v.Path, v.Line, name)
+}
+
+// blastKey tells the two bounds of max_blast_radius apart.
+func blastKey(v Violation) string {
+	if strings.Contains(v.Message, " symbols at risk") {
+		return "symbols"
+	}
+	return "files"
+}
+
 // archViolations turns architecture findings into policy violations at the
 // rule's severity. The architecture block's own per-rule severity (high,
 // medium, low) is kept in the message, because the policy severity decides
 // whether the build fails and the rule's severity still tells a reader how
 // much the rule's author cared.
+//
+// A violation resting on an edge (or, for a data rule, a path) below the floor
+// is reported as a warning: see [archFloor].
 func archViolations(r policy.ArchRule, rep architecture.Report) []Violation {
 	sev := r.Severity.Or()
+	floor := archFloor(r)
 	id := policy.RuleID(policy.RuleArchitecture)
 	var out []Violation
 	for _, v := range rep.Violations {
@@ -205,18 +367,23 @@ func archViolations(r policy.ArchRule, rep architecture.Report) []Violation {
 		if rule == "" {
 			rule = "(unnamed rule)"
 		}
+		vsev, note := belowFloor(sev, floor, v.Confidence)
 		out = append(out, Violation{
-			Rule: policy.RuleArchitecture, RuleID: id, Severity: sev,
+			Rule: policy.RuleArchitecture, RuleID: id, Severity: vsev,
 			Message: fmt.Sprintf("architecture rule %s (%s, %s): %s -> %s, %s %s %s",
-				rule, v.Severity, v.Verdict, v.From, v.To, v.FromName, v.Kind, v.ToName),
+				rule, v.Severity, v.Verdict, v.From, v.To, v.FromName, v.Kind, v.ToName) + note,
 			Path: v.FilePath, Line: v.Line, Confidence: v.Confidence,
 			Evidence: []Evidence{{Path: v.FilePath, Line: v.Line, Detail: orDefault(v.Detail, v.Kind+" edge")}},
 		})
 	}
 	for _, v := range rep.DataViolations {
+		// A data path is only as believed as its weakest hop, which is what
+		// Path.Confidence records, so the floor applies to it as to an edge.
+		vsev, note := belowFloor(sev, floor, v.Path.Confidence)
 		out2 := Violation{
-			Rule: policy.RuleArchitecture, RuleID: id, Severity: sev,
-			Message: "architecture data rule " + v.String(),
+			Rule: policy.RuleArchitecture, RuleID: id, Severity: vsev,
+			Message:    "architecture data rule " + v.String() + note,
+			Confidence: v.Path.Confidence,
 		}
 		for _, s := range v.Path.Steps {
 			if s.FilePath != "" {
@@ -227,6 +394,37 @@ func archViolations(r policy.ArchRule, rep architecture.Report) []Violation {
 		out = append(out, out2)
 	}
 	return out
+}
+
+// archFloor is the weakest confidence an architecture violation may rest on
+// and still carry the rule's severity. With engine.edge_correctness on it is
+// the rule's min_confidence (default high for an error rule); with it off it
+// is medium. Either way it is never below medium: a policy never fails on a
+// `low` edge, which is a guess the index itself would not act on.
+// Empty means no floor, which only a warning rule without min_confidence has
+// (with the switch on): nothing it reports can fail the check anyway.
+func archFloor(r policy.ArchRule) model.Confidence {
+	if !engine.EdgeCorrectness() {
+		return model.ConfidenceMedium
+	}
+	f := model.Confidence(r.Floor())
+	if f != "" && f.Rank() < model.ConfidenceMedium.Rank() {
+		f = model.ConfidenceMedium
+	}
+	return f
+}
+
+// belowFloor is the severity a violation at confidence conf carries under a
+// rule of severity sev: sev itself, or a warning with a note saying why when
+// conf is below floor. An empty confidence is unknown, not low, and keeps sev.
+func belowFloor(sev policy.Severity, floor model.Confidence, conf string) (policy.Severity, string) {
+	if floor == "" || conf == "" || model.Confidence(conf).AtLeast(floor) {
+		return sev, ""
+	}
+	if !engine.EdgeCorrectness() {
+		return policy.SeverityWarning, fmt.Sprintf(" (%s confidence, below %s: reported, does not fail)", conf, floor)
+	}
+	return policy.SeverityWarning, fmt.Sprintf(" (below min_confidence %s: reported, does not fail)", floor)
 }
 
 func orDefault(s, d string) string {

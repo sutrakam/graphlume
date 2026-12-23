@@ -17,14 +17,21 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
+	"slices"
 	"strings"
 
+	"github.com/spf13/cobra"
+
+	"github.com/sutrakam/graphlume/internal/claudeconfig"
+	"github.com/sutrakam/graphlume/internal/config"
+	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 	"gopkg.in/yaml.v3"
 )
 
@@ -58,7 +65,20 @@ type mcpClient struct {
 	// OnlyIfExists: update this file when it is already there, never create
 	// it. Used for paths a client has moved away from.
 	OnlyIfExists bool
-	Docs         string
+	// GUI: a desktop app, started by the system with its own PATH, which
+	// rarely holds the folder `graphlume` lives in. Its user-level entry
+	// names the executable by absolute path.
+	GUI bool
+	// ToolLimit is the most tools the client accepts from servers (0: none
+	// known). Over it the client drops tools or refuses the server, so a
+	// profile with more is warned about. DefaultProfile is the profile its
+	// entry names when `install` is not given one.
+	ToolLimit int
+	// Hook registers the read and search interception in the client's own
+	// settings file; nil when GraphLume has none for the client.
+	Hook           *clientHook
+	DefaultProfile config.MCPProfile
+	Docs           string
 }
 
 // manualClient is an agent whose MCP config is set through its own CLI or UI,
@@ -163,9 +183,9 @@ func mcpClients(home, root string) []mcpClient {
 	clients := []mcpClient{
 		{Name: "Amp", Path: filepath.Join(cfg, "amp", "settings.json"), Format: fmtJSONMap, Key: "amp.mcpServers", Entry: stdioEntry,
 			DetectBins: []string{"amp"}, Docs: "https://ampcode.com/docs/customize/mcp"},
-		{Name: "Antigravity", Path: filepath.Join(home, ".gemini", "config", "mcp_config.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
+		{Name: "Antigravity", GUI: true, Path: filepath.Join(home, ".gemini", "config", "mcp_config.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectDirs: []string{filepath.Join(home, ".gemini", "config"), filepath.Join(home, ".gemini", "antigravity")}, Docs: "https://antigravity.google/docs/mcp"},
-		{Name: "Antigravity (earlier path)", Path: filepath.Join(home, ".gemini", "antigravity", "mcp_config.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
+		{Name: "Antigravity (earlier path)", GUI: true, Path: filepath.Join(home, ".gemini", "antigravity", "mcp_config.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			OnlyIfExists: true, Docs: "https://antigravity.google/docs/mcp"},
 		{Name: "Augment (Auggie)", Path: filepath.Join(home, ".augment", "settings.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectBins: []string{"auggie"}, Docs: "https://docs.augmentcode.com/cli/integrations"},
@@ -173,14 +193,14 @@ func mcpClients(home, root string) []mcpClient {
 			DetectDirs: []string{filepath.Join(home, ".claude")}, DetectBins: []string{"claude"}, Docs: "https://code.claude.com/docs/en/mcp"},
 		{Name: "Claude Code (this project)", Path: filepath.Join(root, ".mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectDirs: []string{filepath.Join(root, ".claude"), filepath.Join(root, ".mcp.json"), filepath.Join(home, ".claude")}, DetectBins: []string{"claude"}, Docs: "https://code.claude.com/docs/en/mcp"},
-		{Name: "Claude Desktop", Path: claudeDesktopPath(home), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
+		{Name: "Claude Desktop", GUI: true, Path: claudeDesktopPath(home), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			Docs: "https://modelcontextprotocol.io/docs/develop/connect-local-servers"},
 		{Name: "Cline CLI", Path: filepath.Join(home, ".cline", "data", "settings", "cline_mcp_settings.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectDirs: []string{filepath.Join(home, ".cline")}, DetectBins: []string{"cline"}, Docs: "https://docs.cline.bot/mcp/configuring-mcp-servers"},
 		{Name: "Codex CLI", Path: filepath.Join(codexHome(home), "config.toml"), Format: fmtCodexTOML,
 			DetectDirs: []string{codexHome(home)}, DetectBins: []string{"codex"}, Docs: "https://learn.chatgpt.com/docs/extend/mcp?surface=cli"},
 		{Name: "Continue (this project)", Path: filepath.Join(root, ".continue", "mcpServers", "graphlume.yaml"), Format: fmtContinueYAML,
-			DetectDirs: []string{filepath.Join(root, ".continue"), filepath.Join(home, ".continue")}, Docs: "https://docs.continue.dev/customize/deep-dives/mcp"},
+			DetectDirs: []string{filepath.Join(root, ".continue"), filepath.Join(home, ".continue")}, DefaultProfile: config.MCPCompact, Docs: "https://docs.continue.dev/customize/deep-dives/mcp"},
 		{Name: "Codebuff", Path: filepath.Join(home, ".agents", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectBins: []string{"codebuff"}, Docs: "https://www.codebuff.com/docs/tips/mcp-servers"},
 		{Name: "CodeBuddy CLI", Path: filepath.Join(home, ".codebuddy", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
@@ -188,18 +208,19 @@ func mcpClients(home, root string) []mcpClient {
 		{Name: "Copilot CLI", Path: filepath.Join(home, ".copilot", "mcp-config.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: copilotCLIEntry,
 			DetectDirs: []string{filepath.Join(home, ".copilot")}, DetectBins: []string{"copilot"}, Docs: "https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers"},
 		{Name: "Cursor", Path: filepath.Join(home, ".cursor", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
-			Docs: "https://cursor.com/docs/context/mcp"},
+			ToolLimit: cursorToolLimit, DefaultProfile: config.MCPStandard, Docs: "https://cursor.com/docs/context/mcp"},
 		{Name: "Cursor (this project)", Path: filepath.Join(root, ".cursor", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
-			DetectDirs: []string{filepath.Join(root, ".cursor")}, Docs: "https://cursor.com/docs/context/mcp"},
+			DetectDirs: []string{filepath.Join(root, ".cursor")}, ToolLimit: cursorToolLimit, DefaultProfile: config.MCPStandard, Docs: "https://cursor.com/docs/context/mcp"},
 		{Name: "Devin Desktop", Path: filepath.Join(devinDir, "mcp_config.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectBins: []string{"devin"}, Docs: "https://docs.devin.ai/windsurf/plugins/cascade/mcp.md"},
 		{Name: "Factory Droid", Path: filepath.Join(home, ".factory", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
-			DetectDirs: []string{filepath.Join(home, ".factory")}, DetectBins: []string{"droid"}, Docs: "https://docs.factory.com/cli/configuration/mcp"},
+			DetectDirs: []string{filepath.Join(home, ".factory")}, DetectBins: []string{"droid"},
+			Hook: &clientHook{Path: filepath.Join(home, ".factory", "settings.json"), Matcher: "Read|Grep"}, Docs: "https://docs.factory.com/cli/configuration/mcp"},
 		{Name: "Gemini CLI", Path: filepath.Join(home, ".gemini", "settings.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
-			DetectBins: []string{"gemini"}, Docs: "https://geminicli.com/docs/tools/mcp-server/"},
-		{Name: "Goose", Path: gooseFile, Format: fmtGooseYAML,
-			DetectBins: []string{"goose"}, Docs: "https://goose-docs.ai/docs/guides/config-files"},
-		{Name: "Junie (JetBrains)", Path: filepath.Join(home, ".junie", "mcp", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
+			DetectBins: []string{"gemini"}, DefaultProfile: config.MCPCompact, Docs: "https://geminicli.com/docs/tools/mcp-server/"},
+		{Name: "Goose", GUI: true, Path: gooseFile, Format: fmtGooseYAML,
+			DetectBins: []string{"goose"}, DefaultProfile: config.MCPCompact, Docs: "https://goose-docs.ai/docs/guides/config-files"},
+		{Name: "Junie (JetBrains)", GUI: true, Path: filepath.Join(home, ".junie", "mcp", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectDirs: []string{filepath.Join(home, ".junie")}, Docs: "https://junie.jetbrains.com/docs/junie-cli-mcp-configuration.html"},
 		{Name: "Kilo Code", Path: filepath.Join(cfg, "kilo", "kilo.json"), Format: fmtJSONMap, Key: "mcp", Entry: kiloEntry,
 			DetectBins: []string{"kilo"}, Docs: "https://kilo.ai/docs/features/mcp/using-mcp-in-kilo-code"},
@@ -207,10 +228,10 @@ func mcpClients(home, root string) []mcpClient {
 			DetectDirs: []string{kimiHome(home)}, Docs: "https://www.kimi.com/code/docs/en/kimi-code-cli/customization/mcp.html"},
 		{Name: "Kiro", Path: filepath.Join(home, ".kiro", "settings", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectDirs: []string{filepath.Join(home, ".kiro")}, DetectBins: []string{"kiro-cli"}, Docs: "https://kiro.dev/docs/mcp/configuration/"},
-		{Name: "LM Studio", Path: filepath.Join(home, ".lmstudio", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
-			DetectDirs: []string{filepath.Join(home, ".lmstudio")}, Docs: "https://lmstudio.ai/docs/app/mcp"},
+		{Name: "LM Studio", GUI: true, Path: filepath.Join(home, ".lmstudio", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
+			DetectDirs: []string{filepath.Join(home, ".lmstudio")}, DefaultProfile: config.MCPCompact, Docs: "https://lmstudio.ai/docs/app/mcp"},
 		{Name: "mcphub.nvim (Neovim: avante, CodeCompanion)", Path: filepath.Join(cfg, "mcphub", "servers.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
-			Docs: "https://ravitemer.github.io/mcphub.nvim/mcp/servers_json.html"},
+			DetectDirs: []string{filepath.Join(cfg, "mcphub")}, Docs: "https://ravitemer.github.io/mcphub.nvim/mcp/servers_json.html"},
 		{Name: "Qoder CLI", Path: filepath.Join(home, ".qoder", "settings.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectDirs: []string{filepath.Join(home, ".qoder")}, DetectBins: []string{"qoder"}, Docs: "https://docs.qoder.com/cli/mcp-servers"},
 		{Name: "Qwen Code", Path: filepath.Join(home, ".qwen", "settings.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
@@ -224,15 +245,15 @@ func mcpClients(home, root string) []mcpClient {
 		{Name: "Warp", Path: filepath.Join(home, ".warp", ".mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectDirs: []string{filepath.Join(home, ".warp")}, Docs: "https://docs.warp.dev/agent-platform/warp-agents/agent-context/mcp"},
 		{Name: "Windsurf", Path: filepath.Join(home, ".codeium", "windsurf", "mcp_config.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
-			Docs: "https://docs.devin.ai/windsurf/plugins/cascade/mcp.md"},
+			DefaultProfile: config.MCPCompact, Docs: "https://docs.devin.ai/windsurf/plugins/cascade/mcp.md"},
 		{Name: "Windsurf Next", Path: filepath.Join(home, ".codeium", "windsurf-next", "mcp_config.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
-			Docs: "https://docs.devin.ai/windsurf/plugins/cascade/mcp.md"},
+			DefaultProfile: config.MCPCompact, Docs: "https://docs.devin.ai/windsurf/plugins/cascade/mcp.md"},
 	}
 	if !win {
 		// Zed documents ~/.config/zed/settings.json; its Windows path is not
 		// documented, so it is left to the manual step there.
 		clients = append(clients, mcpClient{Name: "Zed", Path: filepath.Join(home, ".config", "zed", "settings.json"), Format: fmtJSONMap, Key: "context_servers", Entry: stdioEntry,
-			Docs: "https://zed.dev/docs/ai/mcp"})
+			DefaultProfile: config.MCPCompact, Docs: "https://zed.dev/docs/ai/mcp"})
 	}
 	if win {
 		clients = append(clients, mcpClient{Name: "Visual Studio", Path: filepath.Join(home, ".mcp.json"), Format: fmtJSONMap, Key: "servers", Entry: typedStdioEntry,
@@ -338,7 +359,10 @@ func clientInstalled(c mcpClient) bool {
 	}
 	dirs := c.DetectDirs
 	if len(dirs) == 0 && len(c.DetectBins) == 0 {
-		dirs = []string{filepath.Dir(c.Path)}
+		parent := filepath.Dir(c.Path)
+		if !isSharedConfigParent(parent) {
+			dirs = []string{parent}
+		}
 	}
 	for _, d := range dirs {
 		if fi, err := os.Stat(d); err == nil && fi.IsDir() {
@@ -349,6 +373,17 @@ func clientInstalled(c mcpClient) bool {
 		if _, err := exec.LookPath(b); err == nil {
 			return true
 		}
+	}
+	return false
+}
+
+func isSharedConfigParent(dir string) bool {
+	base := filepath.Base(dir)
+	if base == "." || base == "/" || base == ".config" || base == "Application Support" {
+		return true
+	}
+	if home, err := os.UserHomeDir(); err == nil && filepath.Clean(dir) == filepath.Clean(home) {
+		return true
 	}
 	return false
 }
@@ -366,6 +401,109 @@ func isProjectScoped(c mcpClient, root string) bool {
 	cleanRoot := filepath.Clean(root)
 	cleanPath := filepath.Clean(c.Path)
 	return strings.HasPrefix(cleanPath, cleanRoot+string(filepath.Separator))
+}
+
+// readClientConfig reads c's config file. A project-scoped one is a file of
+// the repository, which can commit it as a link to /dev/zero or a pipe, so it
+// is read as a settings file: a regular file of bounded size or an error. A
+// user-level file is the user's own and is read whole; ~/.claude.json keeps
+// per-project history and has no useful ceiling.
+func readClientConfig(c mcpClient, root string) ([]byte, error) {
+	if isProjectScoped(c, root) {
+		return claudeconfig.ReadFile(c.Path)
+	}
+	return os.ReadFile(c.Path) // #nosec G304 -- path comes from the fixed client list
+}
+
+// cursorToolLimit is the number of MCP tools Cursor uses across all servers.
+const cursorToolLimit = 40
+
+// specProfile is the profile the spec's serve arguments name, or "".
+func specProfile(spec agentServerSpec) string {
+	for i, a := range spec.Args {
+		if a == "--profile" && i+1 < len(spec.Args) {
+			return spec.Args[i+1]
+		}
+		if v, ok := strings.CutPrefix(a, "--profile="); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+// entryProfile is the profile the entry written for client c names, and the
+// one place it is decided, whichever command writes the entry (install, init,
+// setup, and init's dry run): the profile the user asked for on the command
+// line, else the client's own (Cursor takes 40 tools from all its servers, so
+// it gets standard; a client that defers tool loading gets compact), else
+// none. An entry that names none starts `serve` with config.DefaultProfile,
+// minimal, or with mcp.profile when .graphlume.yml sets one.
+//
+// asked is "" when the user named no profile. A command whose --profile flag
+// has a default passes "" unless the flag was given (askedProfile).
+func entryProfile(c mcpClient, asked string) config.MCPProfile {
+	if asked != "" {
+		return config.MCPProfile(asked)
+	}
+	return c.DefaultProfile
+}
+
+// askedProfile is the profile named on cmd's command line, "" when --profile
+// was not given: init and setup show minimal as the flag's default, which is
+// what the user gets, not something they asked every client to be pinned to.
+func askedProfile(cmd *cobra.Command, value string) string {
+	if cmd == nil || !cmd.Flags().Changed("profile") {
+		return ""
+	}
+	return value
+}
+
+// serverSpec is the launch every command registers for the project at root:
+// the profile only when the user asked for one, so entryProfile can give each
+// client its own.
+func serverSpec(root, asked string) agentServerSpec {
+	args := []string{"--project", root, "serve"}
+	if asked != "" {
+		args = append(args, "--profile", asked)
+	}
+	args = append(args, "--audit-log", filepath.Join(root, IndexDir, "audit.jsonl"))
+	return agentServerSpec{Name: agentMCPName, Command: "graphlume", Args: args}
+}
+
+// withProfile returns spec naming profile, after `serve`.
+func withProfile(spec agentServerSpec, profile config.MCPProfile) agentServerSpec {
+	args := make([]string, 0, len(spec.Args)+2)
+	done := false
+	for _, a := range spec.Args {
+		args = append(args, a)
+		if a == "serve" && !done {
+			args = append(args, "--profile", string(profile))
+			done = true
+		}
+	}
+	if !done {
+		return spec
+	}
+	spec.Args = args
+	return spec
+}
+
+// toolLimitWarning says so when profile exposes more tools than the client
+// takes, or "" when it fits or the client has no known limit. An empty profile
+// is the default one.
+func toolLimitWarning(c mcpClient, profile string) string {
+	if c.ToolLimit == 0 {
+		return ""
+	}
+	p := config.MCPProfile(profile)
+	if p == "" {
+		p = config.DefaultProfile
+	}
+	n := devmcp.ProfileToolCount(p)
+	if n <= c.ToolLimit {
+		return ""
+	}
+	return fmt.Sprintf("profile %q exposes up to %d tools, over this client's limit of %d: use --profile standard", p, n, c.ToolLimit)
 }
 
 // projectScopedSuffix marks the clients whose config file lives in the
@@ -388,74 +526,73 @@ func mergeClientConfig(c mcpClient, existing []byte, spec agentServerSpec) ([]by
 	return nil, fmt.Errorf("unknown config format")
 }
 
-// mergeJSONKey inserts entry under doc[key][name], preserving every other key.
-func mergeJSONKey(existing []byte, key, name string, entry map[string]any) ([]byte, error) {
-	doc := map[string]any{}
-	if len(bytes.TrimSpace(existing)) > 0 {
-		if err := json.Unmarshal(existing, &doc); err != nil {
-			return nil, fmt.Errorf("existing config is not plain JSON (it may contain comments); refusing to rewrite it: %w", err)
-		}
-	}
-	servers, ok := doc[key].(map[string]any)
-	if !ok {
-		if _, present := doc[key]; present {
-			return nil, fmt.Errorf("existing %q is not an object; refusing to rewrite it", key)
-		}
-		servers = map[string]any{}
-	}
-	servers[name] = entry
-	doc[key] = servers
+// managedArgs are the serve flags install writes itself, each with a value.
+var managedArgs = []string{"--profile", "--project", "--audit-log"}
 
-	out, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("encode config: %w", err)
+// keepUserSettings carries what the user added to an existing GraphLume entry
+// into the one install writes: every member install does not set (env, cwd,
+// a timeout, an allow-list), and every argument after `serve` that is not
+// one install manages. Install replaced the entry whole, so an "env" or a
+// "--custom-flag" the user had added was lost on every run. Install's own
+// members (command, args, type) are its own; a file that is not plain JSON is
+// left to SetNested, which keeps everything but the entry.
+func keepUserSettings(existing []byte, key, name string, entry map[string]any) map[string]any {
+	if len(bytes.TrimSpace(existing)) == 0 {
+		return entry
 	}
-	return append(out, '\n'), nil
+	var doc map[string]any
+	if json.Unmarshal(existing, &doc) != nil {
+		return entry
+	}
+	servers, _ := doc[key].(map[string]any)
+	prev, _ := servers[name].(map[string]any)
+	if prev == nil {
+		return entry
+	}
+	out := make(map[string]any, len(entry)+len(prev))
+	for k, v := range prev {
+		if _, ours := entry[k]; !ours && k != "args" {
+			out[k] = v
+		}
+	}
+	for k, v := range entry {
+		out[k] = v
+	}
+	ours, okOurs := entry["args"].([]string)
+	theirs, okTheirs := prev["args"].([]any)
+	if !okTheirs || !okOurs {
+		return out
+	}
+	have := make(map[string]bool, len(ours))
+	for _, a := range ours {
+		have[a] = true
+	}
+	merged := append([]string(nil), ours...)
+	for i := 0; i < len(theirs); i++ {
+		a, isString := theirs[i].(string)
+		if !isString || (i == 0 && a == "serve") {
+			continue
+		}
+		if slices.Contains(managedArgs, a) {
+			i++ // and its value
+			continue
+		}
+		if f, _, hasValue := strings.Cut(a, "="); hasValue && slices.Contains(managedArgs, f) {
+			continue
+		}
+		if !have[a] {
+			merged = append(merged, a)
+		}
+	}
+	out["args"] = merged
+	return out
 }
 
-// mergeCodexTOML writes a [mcp_servers.<name>] table. The rest of the file is
-// kept byte for byte: an existing table of the same name is replaced up to the
-// next table header, otherwise the table is appended.
-func mergeCodexTOML(existing []byte, spec agentServerSpec) []byte {
-	quoted := make([]string, len(spec.Args))
-	for i, a := range spec.Args {
-		quoted[i] = strconv.Quote(a)
-	}
-	header := "[mcp_servers." + spec.Name + "]"
-	block := header + "\n" +
-		"command = " + strconv.Quote(spec.Command) + "\n" +
-		"args = [" + strings.Join(quoted, ", ") + "]\n"
-
-	lines := strings.SplitAfter(string(existing), "\n")
-	start := -1
-	for i, l := range lines {
-		if strings.TrimSpace(l) == header {
-			start = i
-			break
-		}
-	}
-	if start < 0 {
-		body := string(existing)
-		if body != "" && !strings.HasSuffix(body, "\n") {
-			body += "\n"
-		}
-		if body != "" {
-			body += "\n"
-		}
-		return []byte(body + block)
-	}
-	end := len(lines)
-	for i := start + 1; i < len(lines); i++ {
-		if strings.HasPrefix(strings.TrimSpace(lines[i]), "[") {
-			end = i
-			break
-		}
-	}
-	rest := strings.Join(lines[end:], "")
-	if rest != "" {
-		rest = "\n" + rest
-	}
-	return []byte(strings.Join(lines[:start], "") + block + rest)
+// mergeJSONKey inserts entry under doc[key][name]. Only that member is
+// edited (claudeconfig.SetNested): every other byte of the file, key order and
+// number literals included, stays as it was.
+func mergeJSONKey(existing []byte, key, name string, entry map[string]any) ([]byte, error) {
+	return claudeconfig.SetNested(existing, key, name, keepUserSettings(existing, key, name, entry))
 }
 
 // mergeGooseYAML sets extensions.<name> in Goose's config.yaml. The document is
@@ -466,6 +603,12 @@ func mergeGooseYAML(existing []byte, spec agentServerSpec) ([]byte, error) {
 		if err := yaml.Unmarshal(existing, &doc); err != nil {
 			return nil, fmt.Errorf("existing config is not valid YAML; refusing to rewrite it: %w", err)
 		}
+	}
+	if doc.Kind != 0 && (len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode) {
+		return nil, fmt.Errorf("existing config is not a YAML mapping; refusing to rewrite it")
+	}
+	if out, ok := mergeGooseText(existing, spec); ok {
+		return out, nil
 	}
 	if doc.Kind == 0 {
 		doc = yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode}}}
@@ -568,63 +711,13 @@ func unmergeClientConfig(c mcpClient, existing []byte, name string) ([]byte, boo
 	case fmtGooseYAML:
 		return unmergeGooseYAML(existing, name)
 	case fmtContinueYAML:
-		return nil, false, nil
+		return unmergeContinueYAML(existing, name)
 	}
 	return nil, false, fmt.Errorf("unknown config format")
 }
 
 func unmergeJSONKey(existing []byte, key, name string) ([]byte, bool, error) {
-	if len(bytes.TrimSpace(existing)) == 0 {
-		return nil, false, nil
-	}
-	doc := map[string]any{}
-	if err := json.Unmarshal(existing, &doc); err != nil {
-		return nil, false, fmt.Errorf("existing config is not plain JSON: %w", err)
-	}
-	servers, ok := doc[key].(map[string]any)
-	if !ok {
-		return nil, false, nil
-	}
-	if _, present := servers[name]; !present {
-		return nil, false, nil
-	}
-	delete(servers, name)
-	doc[key] = servers
-
-	out, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return nil, false, fmt.Errorf("encode config: %w", err)
-	}
-	return append(out, '\n'), true, nil
-}
-
-func unmergeCodexTOML(existing []byte, name string) ([]byte, bool, error) {
-	header := "[mcp_servers." + name + "]"
-	s := string(existing)
-	if !strings.Contains(s, header) {
-		return nil, false, nil
-	}
-	lines := strings.SplitAfter(s, "\n")
-	start := -1
-	for i, l := range lines {
-		if strings.TrimSpace(l) == header {
-			start = i
-			break
-		}
-	}
-	if start < 0 {
-		return nil, false, nil
-	}
-	end := len(lines)
-	for i := start + 1; i < len(lines); i++ {
-		if strings.HasPrefix(strings.TrimSpace(lines[i]), "[") {
-			end = i
-			break
-		}
-	}
-	remaining := append([]string{}, lines[:start]...)
-	remaining = append(remaining, lines[end:]...)
-	return []byte(strings.Join(remaining, "")), true, nil
+	return claudeconfig.RemoveNested(existing, key, name)
 }
 
 func unmergeGooseYAML(existing []byte, name string) ([]byte, bool, error) {
@@ -634,6 +727,9 @@ func unmergeGooseYAML(existing []byte, name string) ([]byte, bool, error) {
 	}
 	if err := yaml.Unmarshal(existing, &doc); err != nil {
 		return nil, false, fmt.Errorf("existing config is not valid YAML: %w", err)
+	}
+	if out, ok := unmergeGooseText(existing, name); ok {
+		return out, true, nil
 	}
 	if doc.Kind == 0 || len(doc.Content) == 0 {
 		return nil, false, nil
@@ -669,4 +765,118 @@ func unmergeGooseYAML(existing []byte, name string) ([]byte, bool, error) {
 		return nil, false, fmt.Errorf("encode YAML: %w", err)
 	}
 	return buf.Bytes(), true, nil
+}
+
+// clientHook is where and for which tools a client's PreToolUse hook goes.
+// Only a client with a hook shape (hookrouter.ShapeFor, by its short name) has
+// one: the router answers in that shape.
+type clientHook struct {
+	Path    string
+	Matcher string
+}
+
+// hookSupport is the one line `install --list` shows for a client's hooks.
+func hookSupport(c mcpClient) string {
+	switch {
+	case c.Hook != nil:
+		return "hooks: pre-tool on " + c.Hook.Matcher + " (" + c.Hook.Path + ")"
+	case c.Name == "Claude Code":
+		return "hooks: pre-tool, post-tool and session (graphlume init --claude)"
+	case hookPayloadDiffers[c.Name]:
+		return "hooks: none (the client has hooks, but a payload GraphLume does not read yet)"
+	}
+	return "hooks: none (client has no hook API)"
+}
+
+// hookPayloadDiffers names clients that have a hook mechanism whose input or
+// output is not Claude Code's, or is not documented in full: not wired, so
+// that a hook is never registered that cannot answer.
+var hookPayloadDiffers = map[string]bool{"Cursor": true, "Gemini CLI": true, "Windsurf": true, "Windsurf Next": true}
+
+// installClientHook adds the client's hook. It returns what was done, "" for
+// a client with no hook or one already in place. Dry-run writes nothing.
+func installClientHook(home, root string, c mcpClient, dryRun bool) (string, error) {
+	if c.Hook == nil {
+		return "", nil
+	}
+	var write func([]byte) error
+	if !dryRun {
+		write = func(b []byte) error {
+			if err := os.MkdirAll(filepath.Dir(c.Hook.Path), 0o750); err != nil {
+				return err
+			}
+			return writeFileAtomic(c.Hook.Path, b)
+		}
+	}
+	before, after, err := claudeconfig.Apply(c.Hook.Path,
+		func() ([]byte, error) { return os.ReadFile(c.Hook.Path) }, // #nosec G304 -- fixed client path
+		claudeconfig.SetHookFor(c.Hook.Matcher), write)
+	if err != nil {
+		return "", fmt.Errorf("hook for %s: %w", c.Name, err)
+	}
+	if before != nil && string(before) == string(after) {
+		return "", nil
+	}
+	if before == nil && !dryRun {
+		recordCreatedConfig(home, root, c.Hook.Path)
+	}
+	if dryRun {
+		return "would add the pre-tool hook (" + c.Hook.Matcher + ") to " + c.Hook.Path, nil
+	}
+	return "added the pre-tool hook (" + c.Hook.Matcher + ") to " + c.Hook.Path, nil
+}
+
+// unmergeContinueYAML reports whether the standalone Continue file is
+// GraphLume's. The file is owned by GraphLume, so removing the server removes
+// the file: the result is empty and the caller deletes it (see
+// writeUnmerged).
+func unmergeContinueYAML(existing []byte, name string) ([]byte, bool, error) {
+	var doc struct {
+		MCPServers []struct {
+			Name string `yaml:"name"`
+		} `yaml:"mcpServers"`
+	}
+	if err := yaml.Unmarshal(existing, &doc); err != nil {
+		return nil, false, nil //nolint:nilerr // a file that does not parse holds no entry of ours; it is left as it is
+	}
+	for _, s := range doc.MCPServers {
+		if s.Name == name {
+			return nil, true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+// writeUnmerged stores the result of unmergeClientConfig: the file is
+// rewritten, or deleted for a client whose file only holds GraphLume.
+func writeUnmerged(home, root string, c mcpClient, unmerged []byte) error {
+	// A config left with nothing in it once GraphLume's entry is out goes,
+	// rather than staying behind as "{}", when install created it; the
+	// user's own file is kept (createdconfigs.go, CLI end-to-end C2).
+	if c.Format == fmtContinueYAML {
+		return removeIfPresent(c.Path)
+	}
+	return removeEmptiedConfig(home, root, c.Path, unmerged)
+}
+
+// emptyConfigDocument reports a config with nothing in it: blank, or a JSON
+// object with no members. A file holding comments only is not empty.
+func emptyConfigDocument(b []byte) bool {
+	t := bytes.TrimSpace(b)
+	if len(t) == 0 {
+		return true
+	}
+	if t[0] != '{' {
+		return false
+	}
+	var m map[string]json.RawMessage
+	return json.Unmarshal(t, &m) == nil && len(m) == 0
+}
+
+// removeIfPresent removes path; one already gone is not an error.
+func removeIfPresent(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }

@@ -28,7 +28,8 @@ const guidedParamBudget = 900
 // about: a shorter list already holds every definition of its name.
 func (c *CandidateCache) PerNameLimit() int { return c.perName }
 
-// Files returns every file of the run, in id order.
+// Files returns every file of the run, in path order (not id order: ids
+// change when an incremental index replaces a file).
 //
 // It is what lets the resolver turn an import specifier or a directory into
 // file ids without a query per reference. It is one row per FILE, not per
@@ -40,7 +41,7 @@ func (c *CandidateCache) Files(ctx context.Context) ([]FileRec, error) {
 		return c.files, nil
 	}
 	rows, err := c.reg.db.QueryContext(ctx,
-		`SELECT id, path, language FROM files WHERE index_run_id = ? ORDER BY id`, c.runID)
+		`SELECT id, path, language FROM files WHERE index_run_id = ? ORDER BY path, id`, c.runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: list files: %w", err)
 	}
@@ -71,8 +72,8 @@ func (c *CandidateCache) Files(ctx context.Context) ([]FileRec, error) {
 // bounded by the files and not by the name: it reads one index probe per
 // (file, name) pair (idx_symbols_file_name, migration 0001).
 //
-// Rows come back in the order Candidates returns them (by id) so a rule that
-// reads the first of several sees the same one either way. Names with no
+// Rows come back in the order Candidates returns them (CandidateBefore) so a
+// rule that reads the first of several sees the same one either way. Names with no
 // definition in the files are absent from the result. Nothing is cached here:
 // the caller memoises per source file, which is the unit that repeats.
 func (c *CandidateCache) InFiles(ctx context.Context, names []string, fileIDs []int64) (map[string][]SymbolIndexEntry, error) {
@@ -96,9 +97,9 @@ func (c *CandidateCache) InFiles(ctx context.Context, names []string, fileIDs []
 	}
 	for n := range out {
 		b := out[n]
-		sort.Slice(b, func(i, j int) bool { return b[i].ID < b[j].ID })
+		sort.Slice(b, func(i, j int) bool { return CandidateBefore(b[i], b[j]) })
 	}
-	return out, nil
+	return out, c.settleSwiftTypes(ctx, out)
 }
 
 func (c *CandidateCache) inFilesChunk(ctx context.Context, names []string, fileIDs []int64, out map[string][]SymbolIndexEntry) error {
@@ -110,7 +111,8 @@ func (c *CandidateCache) inFilesChunk(ctx context.Context, names []string, fileI
 	for _, id := range fileIDs {
 		args = append(args, id)
 	}
-	q := `SELECT s.id, s.name, s.fqn, s.kind, s.file_id, f.path, s.exported, s.param_count, f.language, s.return_type, s.flags
+	q := `SELECT s.id, s.name, s.fqn, s.kind, s.file_id, f.path, s.exported, s.param_count, f.language, s.return_type, s.flags,
+	             s.start_line, s.start_col, ` + genericColumn + `, ` + extendsColumn + `
 	        FROM symbols s INDEXED BY idx_symbols_file_name
 	        JOIN files f ON f.id = s.file_id
 	       WHERE s.index_run_id = ?
@@ -124,10 +126,12 @@ func (c *CandidateCache) inFilesChunk(ctx context.Context, names []string, fileI
 	for rows.Next() {
 		var e SymbolIndexEntry
 		var exported, paramCount, flags int
+		var sig string
 		if err := rows.Scan(&e.ID, &e.Name, &e.FQN, &e.Kind, &e.FileID, &e.FilePath,
-			&exported, &paramCount, &e.Language, &e.ReturnType, &flags); err != nil {
+			&exported, &paramCount, &e.Language, &e.ReturnType, &flags, &e.Line, &e.Col, &e.Generic, &sig); err != nil {
 			return err
 		}
+		c.readSignature(&e, sig)
 		e.Exported = exported == 1
 		e.setFlags(flags)
 		e.ParamCount = model.Arity(paramCount)
@@ -138,4 +142,36 @@ func (c *CandidateCache) inFilesChunk(ctx context.Context, names []string, fileI
 		out[e.Name] = append(out[e.Name], e)
 	}
 	return rows.Err()
+}
+
+// InPathPrefix returns the definitions of each name in files whose path
+// starts with prefix + "/", past the per-name window, in CandidateBefore
+// order.
+func (c *CandidateCache) InPathPrefix(ctx context.Context, names []string, prefix string) (map[string][]SymbolIndexEntry, error) {
+	out := make(map[string][]SymbolIndexEntry, len(names))
+	if len(names) == 0 || prefix == "" {
+		return out, nil
+	}
+	lo, hi := prefix+"/", prefix+"0" // '0' is the byte after '/'
+	for start := 0; start < len(names); start += candidateChunk {
+		chunk := names[start:min(start+candidateChunk, len(names))]
+		args := []any{c.runID, lo, hi}
+		for _, n := range chunk {
+			args = append(args, n)
+		}
+		rows, err := c.reg.db.QueryContext(ctx, `
+			SELECT s.id, s.name, s.fqn, s.kind, s.file_id, f.path, s.exported, s.param_count,
+			       f.language, s.return_type, s.flags, s.start_line, s.start_col, `+genericColumn+`, `+extendsColumn+`
+			  FROM files f JOIN symbols s ON s.file_id = f.id
+			 WHERE f.index_run_id = ? AND f.path >= ? AND f.path < ?
+			   AND s.name IN (`+placeholders(len(chunk))+`)
+			 ORDER BY s.name, f.path, s.start_line, s.start_col, s.id`, args...)
+		if err != nil {
+			return nil, fmt.Errorf("registry: candidates under %s: %w", prefix, err)
+		}
+		if err := c.scanCandidates(rows, out); err != nil {
+			return nil, err
+		}
+	}
+	return out, c.settleSwiftTypes(ctx, out)
 }

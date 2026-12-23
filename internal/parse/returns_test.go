@@ -51,7 +51,7 @@ func TestReturnTypesAndProducers(t *testing.T) {
     q.save();
   }
 }`, []string{
-			"call copy recv=?/expr at 10:12",
+			"call copy recv=?/expr at 10:25 from 10:12",
 			"call find recv=repo/name at 10:12",
 			"call find recv=repo/name at 6:12",
 			"call find recv=repo/name at 8:14",
@@ -59,7 +59,7 @@ func TestReturnTypesAndProducers(t *testing.T) {
 			"call save recv=Order/type at 9:4",
 			"call save recv=o/value at 7:4 from 6:12",
 			// A chain is not one call: q holds what copy returns.
-			"call save recv=q/value at 11:4",
+			"call save recv=q/value at 11:4 from 10:25",
 			"def find -> Order",
 			// The outer type, as a stated Optional<Order> is read.
 			"def maybe -> java.util.Optional",

@@ -5,8 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/sutrakam/graphlume/internal/langdetect"
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -47,10 +48,10 @@ type sfcParser struct {
 // Array<string>">` is a Vue 3.3 generic component, and `[^>]*` ended the tag at
 // the `>` inside the value, so the body began in the middle of the attribute
 // and the script parsed as garbage. Quoted values are matched as a unit.
-var scriptBlock = regexp.MustCompile(`(?is)<script((?:"[^"]*"|'[^']*'|[^>"'])*)>(.*?)</script>`)
+var scriptBlock = relazy.New(`(?is)<script((?:"[^"]*"|'[^']*'|[^>"'])*)>(.*?)</script>`)
 
 // styleBlock matches a <style> element; template analysis must not read it.
-var styleBlock = regexp.MustCompile(`(?is)<style(?:"[^"]*"|'[^']*'|[^>"'])*>.*?</style>`)
+var styleBlock = relazy.New(`(?is)<style(?:"[^"]*"|'[^']*'|[^>"'])*>.*?</style>`)
 
 // scriptBlocks returns the submatch indexes of every <script> element that is
 // markup, in order. An element inside an HTML comment (a commented-out script,
@@ -84,7 +85,7 @@ func scriptBlocks(src []byte) [][]int {
 }
 
 // langAttr pulls `lang="ts"` out of a script tag's attributes.
-var langAttr = regexp.MustCompile(`(?i)\blang\s*=\s*["']([a-z]+)["']`)
+var langAttr = relazy.New(`(?i)\blang\s*=\s*["']([a-z]+)["']`)
 
 func (p *sfcParser) Language() string { return p.language }
 
@@ -102,8 +103,18 @@ func (p *sfcParser) Parse(ctx context.Context, path string, src []byte) (*Result
 		skip(res, model.ParseReasonTooLarge, tooLargeDetail(int64(len(src)), int64(limit)))
 		return res, nil
 	}
+	// A lone carriage return is a line break, as the script's own parser reads
+	// it (see normalizeLoneCR). Normalised once here, the block offsets, the
+	// component's own lines and the template's agree with the script's.
+	src = langdetect.BlankBOM(normalizeLoneCR(src))
 
 	blocks := scriptBlocks(src)
+	if p.language == "astro" {
+		// The front matter between the two `---` fences is TypeScript.
+		if fm := astroFrontMatter(src); fm != nil {
+			blocks = append([][]int{fm}, blocks...)
+		}
+	}
 
 	// The component is itself a definition: `Button.vue` defines `Button`,
 	// whatever its script holds, and a component with no script at all
@@ -134,9 +145,9 @@ func (p *sfcParser) Parse(ctx context.Context, path string, src []byte) (*Result
 		if inner == nil {
 			continue
 		}
-		// Lines before the body start, so ranges can be moved back into the
-		// .vue file's own coordinates.
-		offset := strings.Count(string(src[:b[4]]), "\n")
+		// Where the body starts, so ranges can be moved back into the
+		// component's own coordinates.
+		shift := shiftTo(src, b[4])
 
 		sub, err := inner.Parse(ctx, path, body)
 		if err != nil {
@@ -148,12 +159,18 @@ func (p *sfcParser) Parse(ctx context.Context, path string, src []byte) (*Result
 			continue
 		}
 		dropForeignMethods(ctx, inner, body, sub)
-		adoptBlockStatus(res, sub, offset)
-		mergeShifted(res, sub, offset)
+		adoptBlockStatus(res, sub, shift)
+		mergeShifted(res, sub, shift)
+	}
+	if res.Status == StatusOK && res.Err == nil && res.maskNote() != "" {
+		// A clean masked parse of a block carries its note on the
+		// component, as the same script in its own file does.
+		res.Err = errors.New(strings.TrimPrefix(res.maskNote(), "; "))
 	}
 	res.Symbols = dropShadowedBindings(res.Symbols)
 	refs, bindings := templateComponents(src, blocks, res.Imports)
 	res.References = append(res.References, refs...)
+	res.References = append(res.References, templateCalls(p.language, src, blocks, scriptNames(res.Symbols, res.Imports))...)
 	res.Imports = append(res.Imports, bindings...)
 	return res, nil
 }
@@ -181,12 +198,29 @@ func dropForeignMethods(ctx context.Context, inner *genericParser, body []byte, 
 	if !hasMethod {
 		return
 	}
+	if sub.ConstructsMasked > 0 {
+		// The definitions came from the masked text; this tree must read the
+		// same text, or an object the mask made readable is not one here.
+		// Same-length spans, so rows and offsets are unchanged.
+		if sm := spanMasks[inner.entry.Name]; sm.find != nil {
+			if spans := sm.find(body); len(spans) > 0 {
+				body = applyMaskSpans(body, spans)
+			}
+		}
+	}
 	_, tree, _, err := inner.parseTree(ctx, body)
 	if err != nil || tree == nil {
 		return
 	}
+	// Every node read below is read before this returns; what survives is
+	// strings and positions, so the arena can go back to the pool.
+	defer tree.Release()
 	lang := tree.Language()
 	root := tree.RootNode()
+	if deeper(root, maxQueryDepth) {
+		// Not walked: the delegate's own parse is held to the same bound.
+		return
+	}
 
 	type span struct{ start, end uint32 }
 	own := map[span]bool{}
@@ -195,16 +229,31 @@ func dropForeignMethods(ctx context.Context, inner *genericParser, body []byte, 
 			return
 		}
 		own[span{n.StartByte(), n.EndByte()}] = true
-		for i := 0; i < n.ChildCount(); i++ {
-			if pair := n.Child(i); pair.Type(lang) == "pair" {
+		for _, kid := range n.Children() {
+			if pair := kid; pair.Type(lang) == "pair" {
 				if v := pair.ChildByFieldName("value", lang); v != nil && v.Type(lang) == "object" {
 					own[span{v.StartByte(), v.EndByte()}] = true
 				}
 			}
 		}
 	}
+	topVars := map[string]*ts.Node{}
+	for _, kid := range root.Children() {
+		top := kid
+		if tp := top.Type(lang); tp == "lexical_declaration" || tp == "variable_declaration" {
+			for _, decl := range top.Children() {
+				if decl.Type(lang) != "variable_declarator" {
+					continue
+				}
+				if nm, val := decl.ChildByFieldName("name", lang), decl.ChildByFieldName("value", lang); nm != nil && val != nil && nm.Type(lang) == "identifier" {
+					topVars[nm.Text(body)] = val
+				}
+			}
+		}
+	}
 	// the object itself, or the object a call such as defineComponent({}) is given
-	optionsOf := func(v *ts.Node) {
+	var optionsOf func(v *ts.Node)
+	optionsOf = func(v *ts.Node) {
 		if v == nil {
 			return
 		}
@@ -213,20 +262,24 @@ func dropForeignMethods(ctx context.Context, inner *genericParser, body []byte, 
 			ownObject(v)
 		case "call_expression":
 			if args := v.ChildByFieldName("arguments", lang); args != nil {
-				for i := 0; i < args.ChildCount(); i++ {
-					ownObject(args.Child(i))
+				for _, kid := range args.Children() {
+					ownObject(kid)
 				}
+			}
+		case "identifier":
+			if init := topVars[v.Text(body)]; init != nil {
+				delete(topVars, v.Text(body))
+				optionsOf(init)
 			}
 		}
 	}
-	for i := 0; i < root.ChildCount(); i++ {
-		top := root.Child(i)
+	for _, kid := range root.Children() {
+		top := kid
 		switch top.Type(lang) {
 		case "export_statement":
 			optionsOf(top.ChildByFieldName("value", lang))
 		case "expression_statement":
-			for j := 0; j < top.ChildCount(); j++ {
-				assign := top.Child(j)
+			for _, assign := range top.Children() {
 				if assign.Type(lang) != "assignment_expression" {
 					continue
 				}
@@ -238,9 +291,12 @@ func dropForeignMethods(ctx context.Context, inner *genericParser, body []byte, 
 	}
 
 	// Walk the tree for object-shorthand methods outside those objects.
+	// An explicit stack, not recursion, so the walk's depth costs heap only.
 	foreign := map[string]bool{}
-	var walk func(n *ts.Node)
-	walk = func(n *ts.Node) {
+	stack := []*ts.Node{root}
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
 		if n.Type(lang) == "method_definition" {
 			if parent := n.Parent(); parent != nil && parent.Type(lang) == "object" && !own[span{parent.StartByte(), parent.EndByte()}] {
 				if name := n.ChildByFieldName("name", lang); name != nil {
@@ -248,11 +304,12 @@ func dropForeignMethods(ctx context.Context, inner *genericParser, body []byte, 
 				}
 			}
 		}
-		for i := 0; i < n.ChildCount(); i++ {
-			walk(n.Child(i))
+		for _, kid := range n.Children() {
+			if c := kid; c != nil {
+				stack = append(stack, c)
+			}
 		}
 	}
-	walk(root)
 	if len(foreign) == 0 {
 		return
 	}
@@ -273,7 +330,7 @@ func dropForeignMethods(ctx context.Context, inner *genericParser, body []byte, 
 // one. A block that failed outright leaves the component partial, not failed,
 // because the other blocks and the component itself are still in the index.
 // The first-error line is moved into the file's coordinates.
-func adoptBlockStatus(res, sub *Result, offset int) {
+func adoptBlockStatus(res, sub *Result, shift blockShift) {
 	rank := func(r *Result) int {
 		switch {
 		case r.Status == StatusFailed:
@@ -287,8 +344,11 @@ func adoptBlockStatus(res, sub *Result, offset int) {
 	}
 	res.ErrorNodes += sub.ErrorNodes
 	res.MissingTokens += sub.MissingTokens
+	res.MacrosMasked += sub.MacrosMasked
+	res.BranchesBlanked += sub.BranchesBlanked
+	res.ConstructsMasked += sub.ConstructsMasked
 	if sub.FirstErrorLine > 0 {
-		if line := sub.FirstErrorLine + offset; res.FirstErrorLine == 0 || line < res.FirstErrorLine {
+		if line := sub.FirstErrorLine + shift.lines; res.FirstErrorLine == 0 || line < res.FirstErrorLine {
 			res.FirstErrorLine = line
 		}
 	}
@@ -314,7 +374,7 @@ func adoptBlockStatus(res, sub *Result, offset int) {
 	default:
 		res.Reason = sub.Reason
 		res.Err = sub.Err
-		res.ParsedBytes = sub.ParsedBytes
+		res.ParsedBytes = sub.ParsedBytes + shift.bytes
 	}
 }
 
@@ -339,22 +399,54 @@ func scriptExt(attrs string) string {
 	}
 }
 
-// mergeShifted appends sub's facts to res, moving every line into the outer
-// file's coordinates.
-func mergeShifted(res, sub *Result, offset int) {
+// blockShift is where a script block's body starts in the component: the
+// lines before it, its column on its first line (the text of the `<script>`
+// tag), and its byte offset.
+type blockShift struct {
+	lines, col, bytes int
+}
+
+// shiftTo is the blockShift of a body starting at byte off of src.
+func shiftTo(src []byte, off int) blockShift {
+	return blockShift{
+		lines: bytes.Count(src[:off], []byte{'\n'}),
+		col:   off - (bytes.LastIndexByte(src[:off], '\n') + 1),
+		bytes: off,
+	}
+}
+
+// pos moves a position of the block into the component. A position on the
+// block's first line also moves right by the text before the body on that
+// line; the zero position (no position) stays zero.
+func (s blockShift) pos(p model.Position) model.Position {
+	if p == (model.Position{}) {
+		return p
+	}
+	if p.Line == 1 {
+		p.Col += s.col
+	}
+	p.Line += s.lines
+	return p
+}
+
+func (s blockShift) rng(r model.Range) model.Range {
+	return model.Range{Start: s.pos(r.Start), End: s.pos(r.End)}
+}
+
+// mergeShifted appends sub's facts to res, moving every position into the
+// outer file's coordinates.
+func mergeShifted(res, sub *Result, shift blockShift) {
 	for _, s := range sub.Symbols {
-		s.Range.Start.Line += offset
-		s.Range.End.Line += offset
+		s.Range = shift.rng(s.Range)
 		res.Symbols = append(res.Symbols, s)
 	}
 	for _, r := range sub.References {
-		r.Range.Start.Line += offset
-		r.Range.End.Line += offset
+		r.Range = shift.rng(r.Range)
+		r.Value = shift.pos(r.Value)
 		res.References = append(res.References, r)
 	}
 	for _, i := range sub.Imports {
-		i.Range.Start.Line += offset
-		i.Range.End.Line += offset
+		i.Range = shift.rng(i.Range)
 		res.Imports = append(res.Imports, i)
 	}
 }
@@ -362,15 +454,30 @@ func mergeShifted(res, sub *Result, offset int) {
 // componentName is a file stem that names a component. `+page.svelte`,
 // `[id].vue`, `404.vue` and `Foo.stories.svelte` are routes or companions, and
 // naming a symbol after them would be wrong.
-var componentName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
+var componentName = relazy.New(`^[A-Za-z_][A-Za-z0-9_-]*$`)
+
+// componentStem is the name of the component a file defines: its stem, or,
+// for `ArticleList/index.svelte`, its directory. That component is imported by
+// its directory (`$lib/ArticleList`) and rendered as `<ArticleList>`, never as
+// `index`.
+func componentStem(path string) string {
+	path = filepath.ToSlash(path)
+	base := filepath.Base(path)
+	stem := strings.TrimSuffix(base, filepath.Ext(base))
+	if stem == "index" {
+		if dir := filepath.Base(filepath.Dir(path)); componentName.MatchString(dir) {
+			return dir
+		}
+	}
+	return stem
+}
 
 // componentSymbol is the symbol for the component a file defines.
 func componentSymbol(path string, src []byte) (model.Symbol, bool) {
 	if len(bytes.TrimSpace(src)) == 0 {
 		return model.Symbol{}, false
 	}
-	base := filepath.Base(path)
-	stem := strings.TrimSuffix(base, filepath.Ext(base))
+	stem := componentStem(path)
 	if !componentName.MatchString(stem) {
 		return model.Symbol{}, false
 	}
@@ -390,8 +497,8 @@ func componentSymbol(path string, src []byte) (model.Symbol, bool) {
 
 // snippetToken finds the ends of a Svelte 5 `{#snippet name(...)}` block.
 var (
-	snippetOpen  = regexp.MustCompile(`\{#snippet\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*[(<]`)
-	snippetToken = regexp.MustCompile(`\{#snippet\b|\{/snippet\}`)
+	snippetOpen  = relazy.New(`\{#snippet\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*[(<]`)
+	snippetToken = relazy.New(`\{#snippet\b|\{/snippet\}`)
 )
 
 // svelteSnippets are the `{#snippet name(...)}` blocks of a Svelte 5 template.
@@ -471,7 +578,7 @@ func markupOnly(src []byte, blocks [][]int) []byte {
 
 // componentTag matches the opening of an element whose name is a component's:
 // `<Badge`, `<Badge/>`, `<my-badge`, and Vue's `<component is=...>` is not one.
-var componentTag = regexp.MustCompile(`<([A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*)[\s/>]`)
+var componentTag = relazy.New(`<([A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*)[\s/>]`)
 
 // templateComponents are the components a template renders that the script
 // imported: `<Badge />` where the script has `import Badge from './Badge.vue'`,
@@ -503,8 +610,8 @@ func templateComponents(src []byte, blocks [][]int, imports []Import) ([]Referen
 		}
 		bound[a] = a
 		ext := filepath.Ext(imp.Path)
-		if ext == ".vue" || ext == ".svelte" {
-			stem := strings.TrimSuffix(filepath.Base(imp.Path), ext)
+		if ext == ".vue" || ext == ".svelte" || ext == ".astro" {
+			stem := componentStem(imp.Path)
 			if componentName.MatchString(stem) && stem != a {
 				bound[a] = stem
 				// The import states the component under its own name too, so the
@@ -657,7 +764,7 @@ func (r *registry) sfcDelegate(ext string) *genericParser {
 	if plain.initErr == nil && plain.tagsQ != nil {
 		if built := newGenericParser(plain.entry, plain.cfg); built.initErr == nil {
 			query := built.tagsQuery + "\n" + hostedDefinitions(sfcDefinitions)
-			if q, err := ts.NewQuery(query, built.lang); err == nil {
+			if q, err := newQuery(query, built.lang); err == nil {
 				built.tagsQuery, built.tagsQ = query, q
 				d = built
 			}
@@ -676,7 +783,7 @@ func (r *registry) sfcDelegate(ext string) *genericParser {
 // or re-labelled every symbol the component patterns exist to add.
 const hostedTagSuffix = ".hosted"
 
-var definitionCapture = regexp.MustCompile(`@definition\.[a-z_]+`)
+var definitionCapture = relazy.New(`@definition\.[a-z_]+`)
 
 // unmarkHostedTags removes the mark from every tag that carries it and reports
 // which tags did, by position. It runs before anything else reads a tag's
@@ -763,3 +870,36 @@ func dropShadowedBindings(in []model.Symbol) []model.Symbol {
 
 // interface assertion: sfcParser is a Parser.
 var _ Parser = (*sfcParser)(nil)
+
+// astroFrontMatter returns the block indexes (shaped like a scriptBlocks
+// entry, with no attributes) of an Astro component's front matter: the code
+// between a `---` line at the top of the file and the next `---` line. Nil
+// when the file has none.
+func astroFrontMatter(src []byte) []int {
+	start := 0
+	if bytes.HasPrefix(src, []byte("\xEF\xBB\xBF")) {
+		start = 3
+	}
+	rest := src[start:]
+	first := bytes.IndexByte(rest, '\n')
+	if first < 0 || strings.TrimSpace(string(rest[:first])) != "---" {
+		return nil
+	}
+	bodyStart := start + first + 1
+	pos := bodyStart
+	for pos <= len(src) {
+		end := bytes.IndexByte(src[pos:], '\n')
+		lineEnd := len(src)
+		if end >= 0 {
+			lineEnd = pos + end
+		}
+		if strings.TrimSpace(string(src[pos:lineEnd])) == "---" {
+			return []int{start, lineEnd, start, start, bodyStart, pos}
+		}
+		if end < 0 {
+			return nil
+		}
+		pos = lineEnd + 1
+	}
+	return nil
+}

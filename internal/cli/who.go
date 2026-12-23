@@ -56,7 +56,9 @@ file — not that they understand it, own it, still work here, or introduced a
 defect. Attribution is per file rather than per line, the history window is
 bounded, and a git identity is an address rather than a person. Every one of
 those limits is printed with the answer, because a list of names read without
-them turns into an accusation the first time something breaks.`,
+them turns into an accusation the first time something breaks.
+
+Addresses are not printed; --show-emails prints them for local use.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			path, _ := cmd.Flags().GetString("path")
@@ -68,7 +70,8 @@ them turns into an accusation the first time something breaks.`,
 	cmd.Flags().Int("depth", 0, "hops to follow out from the symbol (0 = default)")
 	cmd.Flags().String("min-confidence", "", "confidence floor for the blast radius (exact|high|medium|low)")
 	cmd.Flags().Int("commits", 0, "how far back from HEAD to read history (0 = default)")
-	cmd.Flags().Int("limit", 0, "maximum identities to list (0 = default)")
+	cmd.Flags().IntP("limit", "n", 0, "maximum identities to list (0 = default)")
+	cmd.Flags().Bool("show-emails", false, "print each person's git address (never in --json without this flag, never over MCP)")
 	return cmd
 }
 
@@ -105,11 +108,14 @@ func runWho(cmd *cobra.Command, g *Global, target, path string) error {
 	if err != nil {
 		var amb *capability.AmbiguousTargetError
 		if errors.As(err, &amb) {
+			if g.JSON {
+				return whoAmbiguousJSON(cmd.OutOrStdout(), amb)
+			}
 			return whoAmbiguous(cmd.OutOrStdout(), amb)
 		}
 		if errors.Is(err, capability.ErrTargetNotFound) {
-			return fmt.Errorf("no symbol named %q in the index; names must match exactly — "+
-				"use 'graphlume search' for partial matches", target)
+			return classed(errNotFound, fmt.Errorf("no symbol named %q in the index; names must match exactly — "+
+				"use 'graphlume search' for partial matches", target))
 		}
 		return fmt.Errorf("who: blast radius of %q: %w", target, err)
 	}
@@ -130,6 +136,19 @@ func runWho(cmd *cobra.Command, g *Global, target, path string) error {
 	rep, err := an.Analyze(ctx, blast)
 	if err != nil {
 		return fmt.Errorf("who: %w", err)
+	}
+
+	showEmails, _ := cmd.Flags().GetBool("show-emails")
+	if !showEmails {
+		for i := range rep.People {
+			rep.People[i].Email = ""
+			if idx := strings.Index(rep.People[i].Name, "@"); idx >= 0 {
+				rep.People[i].Name = rep.People[i].Name[:idx]
+			}
+			if idx := strings.Index(rep.People[i].Identity, "@"); idx >= 0 {
+				rep.People[i].Identity = rep.People[i].Identity[:idx]
+			}
+		}
 	}
 
 	if g.JSON {
@@ -156,6 +175,24 @@ func whoAmbiguous(out io.Writer, amb *capability.AmbiguousTargetError) error {
 	}
 	_ = tw.Flush()
 	return &ExitCodeError{Code: 1, Silent: true}
+}
+
+// whoAmbiguousJSON is whoAmbiguous under --json: one document listing every
+// definition the name matches, and the same exit status.
+func whoAmbiguousJSON(out io.Writer, amb *capability.AmbiguousTargetError) error {
+	cands := make([]candidateJSON, 0, len(amb.Candidates))
+	for _, c := range amb.Candidates {
+		cands = append(cands, candidateJSON{ID: c.SymbolID, Name: c.Name, FQN: c.FQN, Kind: c.Kind, Path: c.FilePath, Line: c.Line})
+	}
+	if err := emitJSON(out, map[string]any{
+		"ambiguous":  true,
+		"query":      amb.Query,
+		"message":    amb.Error(),
+		"candidates": cands,
+	}); err != nil {
+		return err
+	}
+	return &ExitCodeError{Code: 1, Silent: true, Err: amb}
 }
 
 // ---------------------------------------------------------------- rendering
@@ -501,7 +538,7 @@ func (h *gitHistory) storeCommits(c *historyCache) {
 		return
 	}
 	if data, err := json.Marshal(c); err == nil {
-		_ = os.WriteFile(h.cachePath, data, 0o600)
+		_ = writeFileAtomic(h.cachePath, data)
 	}
 }
 

@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
+
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // FuzzyHit is a definition whose name resembles the query, with how closely.
@@ -45,7 +48,7 @@ func (r *Registry) FuzzySymbols(ctx context.Context, runID int64, name, kind str
 	if limit <= 0 {
 		limit = 10
 	}
-	q := strings.ToLower(strings.TrimSpace(name))
+	q := store.FoldName(strings.TrimSpace(name))
 	if q == "" {
 		return nil, nil
 	}
@@ -89,75 +92,154 @@ func (r *Registry) FuzzySymbols(ctx context.Context, runID int64, name, kind str
 
 // fuzzyCandidateNames returns the distinct names that share a trigram with q.
 // A query shorter than three letters has no trigram: it takes the names that
-// start with it.
+// start with it. Each trigram brings at most fuzzyNamesPerTrigram names, in
+// name order.
+//
+// The run's names are read in one pass and matched here. A LIKE '%abc%' can
+// use no index, so each trigram asked of the store walked every definition of
+// the run and read each one's row for its folded name and kind: eight trigrams
+// were eight walks, 1.5 s on a 58,000-definition index, for what one walk
+// answers.
 func (r *Registry) fuzzyCandidateNames(ctx context.Context, runID int64, q, kind string) ([]string, error) {
-	seen := map[string]struct{}{}
-	var names []string
-	for _, p := range fuzzyPatterns(q) {
-		got, err := r.namesLike(ctx, runID, p, kind)
-		if err != nil {
-			return nil, fmt.Errorf("registry: fuzzy candidates for %q: %w", q, err)
-		}
-		for _, n := range got {
-			if _, dup := seen[n]; !dup {
-				seen[n] = struct{}{}
-				names = append(names, n)
-			}
-		}
-	}
-	return names, nil
-}
-
-// namesLike returns up to fuzzyNamesPerTrigram distinct definition names whose
-// lower-cased form matches a LIKE pattern.
-func (r *Registry) namesLike(ctx context.Context, runID int64, pattern, kind string) ([]string, error) {
-	query := `SELECT DISTINCT s.name FROM symbols s
-	           WHERE s.index_run_id = ? AND s.kind <> 'file' AND lower(s.name) LIKE ? ESCAPE '\'`
-	args := []any{runID, pattern}
+	query := `SELECT DISTINCT s.name, s.name_fold FROM symbols s
+	           WHERE s.index_run_id = ? AND s.kind <> 'file'`
+	args := []any{runID}
 	if kind != "" {
 		query += ` AND s.kind = ?`
 		args = append(args, kind)
 	}
-	query += fmt.Sprintf(` LIMIT %d`, fuzzyNamesPerTrigram)
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
+		return nil, fmt.Errorf("registry: fuzzy candidates for %q: %w", q, err)
+	}
+	var all []foldedName
+	for rows.Next() {
+		var f foldedName
+		if err := rows.Scan(&f.name, &f.fold); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("registry: fuzzy candidates for %q: %w", q, err)
+		}
+		if f.fold == "" {
+			// No folded form yet: matched on the ASCII-lowered name, as
+			// SQLite's lower() would.
+			f.fold = asciiLower(f.name)
+		}
+		all = append(all, f)
+	}
+	if err := rows.Close(); err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
-			return nil, err
-		}
-		out = append(out, n)
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("registry: fuzzy candidates for %q: %w", q, err)
 	}
-	return out, rows.Err()
+	// Sorted here rather than in SQL, so the read stays on the covering
+	// idx_symbols_fold (migration 0048) and needs no sort step there.
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].name != all[j].name {
+			return all[i].name < all[j].name
+		}
+		return all[i].fold < all[j].fold
+	})
+
+	return matchCandidates(all, fuzzyPatterns(q), fuzzyNamesPerTrigram), nil
 }
 
-// fuzzyPatterns are the LIKE patterns that fetch candidates for q.
-func fuzzyPatterns(q string) []string {
+// foldedName is a definition name and its folded form.
+type foldedName struct{ name, fold string }
+
+// matchCandidates returns the names whose folded form matches a pattern, each
+// pattern taking at most perPattern names in name order (all is sorted by
+// name). One walk over each name's three-letter windows answers every
+// trigram at once.
+func matchCandidates(all []foldedName, pats []fuzzyPattern, perPattern int) []string {
+	if len(pats) == 0 {
+		return nil
+	}
+	tri := make(map[string]int, len(pats))
+	for i, p := range pats {
+		if !p.prefix {
+			tri[p.text] = i
+		}
+	}
+	taken := make([]int, len(pats))
+	var names []string
+	var bounds []int
+	for k := 0; k < len(all); {
+		// Rows of one name (a folded and an unfolded one) count once.
+		name := all[k].name
+		var mask uint64
+		for ; k < len(all) && all[k].name == name; k++ {
+			fold := all[k].fold
+			for i, p := range pats {
+				if p.prefix && strings.HasPrefix(fold, p.text) {
+					mask |= 1 << i
+				}
+			}
+			if len(tri) == 0 {
+				continue
+			}
+			bounds = bounds[:0]
+			for b := range fold {
+				bounds = append(bounds, b)
+			}
+			bounds = append(bounds, len(fold))
+			for w := 0; w+3 < len(bounds); w++ {
+				if i, ok := tri[fold[bounds[w]:bounds[w+3]]]; ok {
+					mask |= 1 << i
+				}
+			}
+		}
+		keep := false
+		for i := range pats {
+			if mask&(1<<i) != 0 && taken[i] < perPattern {
+				taken[i]++
+				keep = true
+			}
+		}
+		if keep {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// asciiLower lowers ASCII letters only, as SQLite's lower() does.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
+}
+
+// fuzzyPattern is a trigram a name must contain, or for a query shorter than
+// three letters the start a name must have.
+type fuzzyPattern struct {
+	text   string
+	prefix bool
+}
+
+// fuzzyPatterns are the patterns that fetch candidates for q: its distinct
+// trigrams, at most fuzzyTrigramCap of them, or q itself as a prefix when it
+// is shorter than three letters.
+func fuzzyPatterns(q string) []fuzzyPattern {
 	runes := []rune(q)
 	if len(runes) < 3 {
-		return []string{likeEscape(q) + "%"}
+		return []fuzzyPattern{{text: q, prefix: true}}
 	}
 	seen := map[string]struct{}{}
-	var out []string
+	var out []fuzzyPattern
 	for i := 0; i+3 <= len(runes) && len(out) < fuzzyTrigramCap; i++ {
 		tri := string(runes[i : i+3])
 		if _, dup := seen[tri]; dup {
 			continue
 		}
 		seen[tri] = struct{}{}
-		out = append(out, "%"+likeEscape(tri)+"%")
+		out = append(out, fuzzyPattern{text: tri})
 	}
 	return out
-}
-
-// likeEscape escapes the characters a LIKE pattern gives a meaning to.
-func likeEscape(s string) string {
-	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return r.Replace(s)
 }
 
 // FuzzyScore says how closely name resembles query, from 0 (not at all) to 1
@@ -166,8 +248,8 @@ func likeEscape(s string) string {
 // query's letters in order, and a name within a typo or two (one edit per four
 // letters, at least one).
 func FuzzyScore(query, name string) float64 {
-	q := strings.ToLower(query)
-	n := strings.ToLower(name)
+	q := store.FoldName(query)
+	n := store.FoldName(name)
 	if q == "" || n == "" {
 		return 0
 	}
@@ -176,7 +258,7 @@ func FuzzyScore(query, name string) float64 {
 	}
 	// A longer name is a weaker match for the same query: the query covers less
 	// of it.
-	cover := float64(len(q)) / float64(len(n))
+	cover := float64(len([]rune(q))) / float64(len([]rune(n)))
 	switch {
 	case strings.HasPrefix(n, q):
 		return 0.8 + 0.15*cover
@@ -186,7 +268,7 @@ func FuzzyScore(query, name string) float64 {
 	best := 0.0
 	// The same letters in order are a resemblance only where they fill most of
 	// the name: in a long name almost any short query is a subsequence.
-	if len(q) >= 4 && cover >= 0.5 && isSubsequence(q, n) {
+	if len([]rune(q)) >= 4 && cover >= 0.5 && isSubsequence(q, n) {
 		best = 0.5 + 0.15*cover
 	}
 	maxEdits := len([]rune(q)) / 4
@@ -255,4 +337,46 @@ func min3(a, b, c int) int {
 		m = c
 	}
 	return m
+}
+
+// NearNames returns up to limit distinct indexed names that plausibly were
+// meant by name (score at least SuggestionMinScore), best first, for an exact
+// lookup that found nothing. The work is held to deadline: when it runs out the
+// names found so far are returned with complete false, so a caller can say the
+// list may be short. These are spelling matches only; a name that resembles the
+// query is not evidence it is the one wanted.
+func (r *Registry) NearNames(ctx context.Context, runID int64, name string, limit int, deadline time.Duration) (names []string, complete bool, err error) {
+	if limit <= 0 {
+		limit = 5
+	}
+	if deadline > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, deadline)
+		defer cancel()
+	}
+	hits, ferr := r.FuzzySymbols(ctx, runID, name, "", limit*3)
+	if ferr != nil {
+		if ctx.Err() != nil {
+			return nil, false, nil
+		}
+		return nil, false, ferr
+	}
+	seen := map[string]bool{}
+	for _, h := range hits {
+		if h.Score < SuggestionMinScore || seen[h.Name] || h.Name == name {
+			continue
+		}
+		seen[h.Name] = true
+		names = append(names, h.Name)
+		if len(names) == limit {
+			break
+		}
+	}
+	return names, ctx.Err() == nil, nil
+}
+
+// likeEscape escapes the characters a LIKE pattern gives a meaning to.
+func likeEscape(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(s)
 }

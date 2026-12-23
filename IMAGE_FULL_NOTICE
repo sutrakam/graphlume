@@ -1,0 +1,36 @@
+GraphLume container image, full (Dockerfile.full): notices
+
+The image is built FROM debian:bookworm-slim. Beyond the Debian base it contains:
+
+  /usr/local/bin/graphlume                 GraphLume, Apache-2.0. Its linked Go
+                                           modules and their licences are listed
+                                           in /usr/share/doc/graphlume/THIRD_PARTY.md.
+  /usr/local/share/graphlume/toolchains/   The toolchain pack's compiler indexers and
+                                           Node.js, each downloaded from its upstream
+                                           release and checked against the digest
+                                           pinned in GraphLume. Every item, its
+                                           version, licence and source URL is listed
+                                           in /usr/share/doc/graphlume/TOOLCHAINS_NOTICE.txt;
+                                           each archive carries its own licence text.
+  /usr/local/go/src, /usr/local/go/VERSION The Go standard library source, read (never
+                                           run) by GraphLume's built-in Go type
+                                           checker. BSD-3-Clause, from the official
+                                           golang:<GO_VERSION>-bookworm image; source
+                                           at https://go.dev/dl/.
+  Debian packages ca-certificates, git and python3, with their dependencies,
+                                           installed from the Debian bookworm archive.
+                                           Each package's licence, among them GPL-2.0
+                                           (git) and the PSF licence (python3), is in
+                                           /usr/share/doc/<package>/copyright; sources
+                                           are at https://sources.debian.org/.
+  /usr/share/doc/graphlume/                LICENSE, NOTICE, THIRD_PARTY.md,
+                                           TOOLCHAINS_NOTICE.txt and this file.
+
+What is not part of this image:
+
+  Container indexer images. When you run `graphlume indexers install` or
+  `resolve` with a container runner, GraphLume pulls each such indexer's image
+  from its upstream registry by a pinned digest: for example
+  sourcegraph/scip-java (which contains a JDK under GPL-2.0 with the Classpath
+  Exception). Those images are distributed by their publishers under their own
+  licences; GraphLume does not redistribute them.

@@ -19,9 +19,10 @@
 package licenses
 
 import (
-	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/sutrakam/graphlume/internal/relazy"
 )
 
 // Category groups licences by the obligation they put on a distributor.
@@ -82,7 +83,7 @@ var linkingExceptions = map[string]bool{
 	"openjdk-assembly-exception-1.0": true, "bison-exception-2.2": true, "autoconf-exception-3.0": true,
 }
 
-var idToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+-]*$`)
+var idToken = relazy.New(`^[A-Za-z0-9][A-Za-z0-9.+-]*$`)
 
 // NormalizeExpression returns the canonical spelling of an SPDX licence
 // expression, or "" when s is not one this package recognises. Identifiers
@@ -310,7 +311,7 @@ var licenseNames = map[string]string{
 	"mit x11":                                    "MIT",
 }
 
-var nonWord = regexp.MustCompile(`[^a-z0-9]+`)
+var nonWord = relazy.New(`[^a-z0-9]+`)
 
 // FromName maps a free-text licence name to an SPDX expression, or "".
 func FromName(name string) string {
@@ -325,7 +326,7 @@ func FromName(name string) string {
 }
 
 // licenseURL maps a licence URL to an SPDX identifier.
-var licenseURL = regexp.MustCompile(`(?i)(?:opensource\.org/licenses?|spdx\.org/licenses)/([A-Za-z0-9.+-]+?)(?:\.html|\.php|/)?$`)
+var licenseURL = relazy.New(`(?i)(?:opensource\.org/licenses?|spdx\.org/licenses)/([A-Za-z0-9.+-]+?)(?:\.html|\.php|/)?$`)
 
 // FromURL maps the URL a POM gives for a licence to an SPDX identifier.
 func FromURL(u string) string {

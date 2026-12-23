@@ -6,12 +6,14 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
+
+	"github.com/sutrakam/graphlume/internal/relazy"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 var (
-	scriptTagRegex = regexp.MustCompile(`(?is)<script\b[^>]*>(.*?)</script>`)
+	scriptTagRegex = relazy.New(`(?is)<script\b[^>]*>(.*?)</script>`)
 )
 
 // SvelteShadow handles converting .svelte component files into TypeScript shadow
@@ -107,7 +109,7 @@ func PrepareSvelteShadow(repoRoot, projectDir, outDir string) (SvelteShadow, err
 
 	for _, rel := range svelteFiles {
 		srcPath := filepath.Join(projectDir, filepath.FromSlash(rel))
-		srcBytes, err := os.ReadFile(filepath.Clean(srcPath)) //nolint:gosec // reading repo component files for shadow generation
+		srcBytes, err := security.ReadRegularFile(filepath.Clean(srcPath), security.MaxSourceBytes)
 		if err != nil {
 			continue
 		}

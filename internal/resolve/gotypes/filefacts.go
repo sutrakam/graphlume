@@ -96,7 +96,7 @@ func (r *Result) CallSites() []CallSiteFact {
 	for i := range r.Files {
 		f := &r.Files[i]
 		for _, c := range f.Callees {
-			out = append(out, CallSiteFact{Path: f.Path, Line: c.Line, Name: c.Name, Known: c.Known, DstFQN: c.Dst})
+			out = append(out, CallSiteFact{Path: f.Path, Line: c.Line, Name: c.Name, Col: c.Col, CallLine: c.CallLine, CallCol: c.CallCol, Known: c.Known, DstFQN: c.Dst, External: c.External})
 		}
 	}
 	return out
@@ -104,9 +104,14 @@ func (r *Result) CallSites() []CallSiteFact {
 
 // CallSiteFact is one Callee with its file.
 type CallSiteFact struct {
-	Path   string
-	Line   int
-	Name   string
-	Known  bool
-	DstFQN string
+	Path string
+	Line int
+	Col  int
+	// CallLine and CallCol: where the call expression starts (Callee.CallLine).
+	CallLine, CallCol int
+	Name              string
+	Known             bool
+	DstFQN            string
+	// External: the callee is outside the repository (see Callee.External).
+	External bool
 }

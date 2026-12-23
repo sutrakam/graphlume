@@ -120,3 +120,40 @@ func (c *CandidateCache) ImportGraph(ctx context.Context, language string) (map[
 	c.importGraphs[language] = out
 	return out, nil
 }
+
+// MarkedImports returns, for the files of a language that have any, the import
+// paths of their rows carrying alias, keyed by the file's whole path. It is how a C include of a source file
+// (`#include "lib.c"`, alias "source") is found on a file an include chain
+// reaches. Read once per language and alias and kept.
+func (c *CandidateCache) MarkedImports(ctx context.Context, language, alias string) (map[string][]string, error) {
+	k := language + "\x00" + alias
+	if got, ok := c.markedImports[k]; ok {
+		return got, nil
+	}
+	rows, err := c.reg.db.QueryContext(ctx,
+		`SELECT f.path, i.path
+		   FROM files f JOIN file_imports i
+		     ON i.file_id = f.id AND i.index_run_id = f.index_run_id
+		  WHERE f.index_run_id = ? AND f.language = ? AND i.alias = ?
+		  ORDER BY f.path, i.start_line, i.path`, c.runID, language, alias)
+	if err != nil {
+		return nil, fmt.Errorf("registry: load marked imports: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string][]string{}
+	for rows.Next() {
+		var file, target string
+		if err := rows.Scan(&file, &target); err != nil {
+			return nil, err
+		}
+		out[file] = append(out[file], target)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if c.markedImports == nil {
+		c.markedImports = map[string]map[string][]string{}
+	}
+	c.markedImports[k] = out
+	return out, nil
+}

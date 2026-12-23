@@ -198,6 +198,11 @@ func repoIndex(t *testing.T) (*registry.Registry, int64, map[string]int64) {
 	if err := reg.CommitRun(ctx, run.ID); err != nil {
 		t.Fatal(err)
 	}
+	// The pipeline writes every symbol under its stable key; without one no
+	// SCIP key can be recorded for it (registry.RecordSCIPKeys).
+	if _, err := reg.BackfillStableKeys(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
 	return reg, run.ID, ids
 }
 

@@ -20,6 +20,10 @@ type modFile struct {
 type modReplace struct {
 	Old, OldVersion string
 	New, NewVersion string
+	// Dir is the directory of the go.mod or go.work that declared the
+	// replace, which a relative New is relative to. Empty means the module's
+	// own directory.
+	Dir string
 }
 
 // parseGoMod reads the directives that matter from go.mod text. Unknown

@@ -9,6 +9,7 @@ import (
 )
 
 func TestBasisValuesAreStable(t *testing.T) {
+	parallelTest(t)
 	cases := map[Basis]string{
 		BasisMeasured:  "measured",
 		BasisInferred:  "inferred",
@@ -24,6 +25,7 @@ func TestBasisValuesAreStable(t *testing.T) {
 // The label must survive serialisation — a basis that is dropped at the wire is
 // the same as no basis at all.
 func TestBasisSurvivesJSON(t *testing.T) {
+	parallelTest(t)
 	resp := Response{Summary: "x", Basis: BasisEstimated}
 	out, err := json.Marshal(resp)
 	if err != nil {
@@ -37,6 +39,7 @@ func TestBasisSurvivesJSON(t *testing.T) {
 // Token counts come from a bytes/4 heuristic that internal/context/pack.go:92
 // documents as running low. They may never be labelled measured.
 func TestTokenCountsAreNeverLabelledMeasured(t *testing.T) {
+	parallelTest(t)
 	if BasisTokenCount == BasisMeasured {
 		t.Fatal("token counts use a bytes/4 estimate; labelling them measured is a false claim")
 	}
@@ -46,6 +49,7 @@ func TestTokenCountsAreNeverLabelledMeasured(t *testing.T) {
 // removed in favour of a real tokenizer, this test fails and forces someone to
 // decide what the new basis is, rather than leaving a stale "estimated" behind.
 func TestTokenBasisMatchesTheEstimatorInUse(t *testing.T) {
+	parallelTest(t)
 	src, err := os.ReadFile(filepath.Join("..", "context", "pack.go"))
 	if err != nil {
 		t.Fatalf("read pack.go: %v", err)

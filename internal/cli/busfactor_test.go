@@ -12,6 +12,7 @@ func collapse(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // whoFixture has four commits, all under svc/: Sam one, Robin two, Ash one.
 func TestBusFactorMeasuresFromGitHistory(t *testing.T) {
+	parallelTest(t)
 	root := whoFixture(t)
 	out, err := run(t, root, "bus-factor", "--min-commits", "2")
 	if err != nil {
@@ -51,6 +52,7 @@ func TestBusFactorMeasuresFromGitHistory(t *testing.T) {
 // The terminal prints names to the person who owns the history, and still
 // never an address: this report is pasted into tickets and chat.
 func TestBusFactorNeverPrintsAnAddress(t *testing.T) {
+	parallelTest(t)
 	root := whoFixture(t) // every author has an example.com address
 	for _, args := range [][]string{
 		{"bus-factor", "--min-commits", "1"},
@@ -74,6 +76,7 @@ func TestBusFactorNeverPrintsAnAddress(t *testing.T) {
 // Four commits is under the default minimum. The answer must say the directory
 // was not measured, and must not read as "nothing is at risk".
 func TestBusFactorSaysWhenThereIsTooLittleHistoryToMeasure(t *testing.T) {
+	parallelTest(t)
 	root := whoFixture(t)
 	out, err := run(t, root, "bus-factor")
 	if err != nil {
@@ -88,6 +91,7 @@ func TestBusFactorSaysWhenThereIsTooLittleHistoryToMeasure(t *testing.T) {
 }
 
 func TestBusFactorWithoutARepositoryExplainsItself(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t) // indexed, but not a git repository
 	out, err := run(t, root, "bus-factor")
 	if err != nil {
@@ -106,6 +110,7 @@ func TestBusFactorWithoutARepositoryExplainsItself(t *testing.T) {
 }
 
 func TestBusFactorJSONIsTheReport(t *testing.T) {
+	parallelTest(t)
 	root := whoFixture(t)
 	raw, err := run(t, root, "--json", "bus-factor", "--min-commits", "2", "--files")
 	if err != nil {
@@ -147,6 +152,7 @@ func TestBusFactorJSONIsTheReport(t *testing.T) {
 }
 
 func TestBusFactorRejectsNegativeBounds(t *testing.T) {
+	parallelTest(t)
 	root := whoFixture(t)
 	if out, err := run(t, root, "bus-factor", "--limit", "-1"); err == nil {
 		t.Errorf("a negative limit must be rejected:\n%s", out)

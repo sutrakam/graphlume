@@ -1,6 +1,7 @@
 package infra
 
 import (
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -42,9 +43,17 @@ var podSpecPath = map[string][]string{
 // could not be read: that is a finding, not a non-event.
 func parseGenericYAML(path string, src []byte) (File, bool) {
 	docs, problems := documents(src)
+	w := newWalk()
+	// A CloudFormation template is plain YAML too, and is told apart by its
+	// own keys before Kubernetes is considered.
+	if len(docs) > 0 && isCloudFormationDoc(w, docs[0]) {
+		return parseCloudFormation(path, docs[0], problems), true
+	}
+	if len(docs) == 0 && len(problems) > 0 && looksCloudFormation(src) {
+		return File{Path: path, Format: FormatCloudFormation, Problems: problems}, true
+	}
 	f := File{Path: path, Format: FormatKubernetes, Problems: problems}
 
-	w := newWalk()
 	any := false
 	for _, doc := range docs {
 		if isKubernetesDoc(w, doc) {
@@ -122,12 +131,15 @@ func readKubernetes(f *File, w *walk, docs []*yaml.Node) {
 			continue
 		}
 		before := len(f.Units)
+		labels := podLabels(w, doc, spec)
 		for _, listKey := range []string{"initContainers", "containers"} {
 			for _, c := range w.items(w.field(pod, listKey)) {
 				if len(f.Units) >= maxUnits {
 					break
 				}
-				f.Units = append(f.Units, containerUnit(w, kind, name, listKey, c))
+				cu := containerUnit(w, kind, name, listKey, c)
+				cu.Labels = labels
+				f.Units = append(f.Units, cu)
 			}
 		}
 		if len(f.Units) == before {
@@ -336,6 +348,7 @@ func k8sCommand(w *walk, c *yaml.Node) string {
 // reaches this workload on, which is a different set from the container's own.
 func serviceUnit(w *walk, kind, name string, line int, doc *yaml.Node) Unit {
 	u := Unit{Name: name, Type: kind, Line: line}
+	u.Selector = labelPairs(w, w.path(doc, "spec", "selector"))
 	for _, p := range w.items(w.path(doc, "spec", "ports")) {
 		if len(u.Ports) >= 128 {
 			break
@@ -391,4 +404,31 @@ func configKeySet(w *walk, kind, name string, line int, doc *yaml.Node) KeySet {
 		}
 	}
 	return ks
+}
+
+// podLabels reads the labels of a workload's pod template: the labels a
+// Service selector is matched against. spec is the pod-spec path, whose parent
+// holds the template metadata.
+func podLabels(w *walk, doc *yaml.Node, spec []string) []string {
+	if len(spec) == 0 {
+		return nil
+	}
+	meta := append(append([]string{}, spec[:len(spec)-1]...), "metadata", "labels")
+	if len(spec) == 1 { // a bare Pod carries its labels on its own metadata
+		meta = []string{"metadata", "labels"}
+	}
+	return labelPairs(w, w.path(doc, meta...))
+}
+
+// labelPairs renders a label mapping as sorted `key=value` strings.
+func labelPairs(w *walk, n *yaml.Node) []string {
+	var out []string
+	for _, e := range w.entries(n) {
+		if len(out) >= 64 {
+			break
+		}
+		out = append(out, safe(e.key)+"="+w.str(e.val))
+	}
+	sort.Strings(out)
+	return out
 }

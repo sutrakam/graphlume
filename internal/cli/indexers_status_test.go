@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sutrakam/graphlume/internal/indexer"
 )
 
 // TestIndexersListShowsBlockedSteps pins a defect in which a safety gate was
@@ -52,5 +54,41 @@ func TestIndexersListShowsBlockedSteps(t *testing.T) {
 	if strings.Contains(out, "ready") && !strings.Contains(out, "found on PATH") {
 		t.Errorf("bare \"ready\" for a java step: a blocked step is being reported "+
 			"as usable, which is the defect this test exists for:\n%s", out)
+	}
+}
+
+// A full edition's own copy is not one found on PATH.
+func TestStepStatusNamesTheFullEdition(t *testing.T) {
+	parallelTest(t)
+	s := indexer.Step{Project: indexer.Project{Language: indexer.LangPython},
+		Installed: indexer.Installed{Preexisting: true, Shipped: true}}
+	if got := stepStatus(indexer.Plan{}, s); got != "ready (full edition)" {
+		t.Fatalf("shipped: %q", got)
+	}
+	s.Installed.Shipped = false
+	if got := stepStatus(indexer.Plan{}, s); got != "ready (found on PATH)" {
+		t.Fatalf("PATH: %q", got)
+	}
+}
+
+// A copy GraphLume installed itself, in its own toolchains folder, is found
+// by LookPath too, but it is not one the user put on PATH.
+func TestStepStatusNamesGraphLumesOwnInstall(t *testing.T) {
+	tc := t.TempDir()
+	t.Setenv(indexer.ToolchainDirEnv, tc)
+	s := indexer.Step{Project: indexer.Project{Language: indexer.LangPython},
+		Installed: indexer.Installed{Preexisting: true,
+			Path: filepath.Join(tc, "scip-python@0.6.6", "bin", "scip-python")}}
+	if got := stepStatus(indexer.Plan{}, s); got != "ready (installed by GraphLume)" {
+		t.Fatalf("own install: %q", got)
+	}
+	s.Advisory = "x"
+	if got := stepStatus(indexer.Plan{}, s); got != "ready (installed by GraphLume), degraded" {
+		t.Fatalf("own install, advisory: %q", got)
+	}
+	s.Advisory = ""
+	s.Installed.Path = filepath.Join(t.TempDir(), "scip-python")
+	if got := stepStatus(indexer.Plan{}, s); got != "ready (found on PATH)" {
+		t.Fatalf("PATH copy: %q", got)
 	}
 }

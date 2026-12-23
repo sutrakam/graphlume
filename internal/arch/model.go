@@ -40,6 +40,8 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+
+	"github.com/sutrakam/graphlume/internal/globmatch"
 )
 
 // Component is a named part of the system, defined by path patterns.
@@ -489,68 +491,22 @@ func matchSegs(pattern string, segs []string) bool {
 	return matchSplit(pats, segs)
 }
 
-// matchSplit is the matcher proper: a dynamic program over (pattern segment,
-// path segment) pairs.
+// matchSplit is the matcher proper: the shared linear matcher
+// (internal/globmatch), a dynamic program over (pattern segment, path segment)
+// pairs.
 //
 // A DP rather than the obvious recursion, and this is the load-bearing choice.
 // Recursive `**` handling backtracks, and a pattern like `**/a/**/a/**/a` over a
 // long path costs exponential time — from an untrusted config file, that is a
-// hang, not a slow answer. The table below is O(len(pats) x len(segs)), never
+// hang, not a slow answer. The table is O(len(pats) x len(segs)), never
 // revisits a cell, and both dimensions are capped, so the worst case any
-// .graphlume.yml can buy is a fixed few thousand boolean writes.
-//
-// next[j] means "pats[i+1:] matches segs[j:]"; cur[j] is the same for pats[i:].
-// Both live in fixed-size arrays so a match allocates nothing on the hot path.
+// .graphlume.yml can buy is a fixed few thousand boolean writes. Paths are
+// capped at maxPathSegments, so the table's rows stay on the stack.
 func matchSplit(pats, segs []string) bool {
-	n, m := len(pats), len(segs)
-
-	// Fast path: with no `**` the arity is fixed, so a length mismatch is a
-	// decision and there is nothing to search. This covers most real patterns
-	// and skips the table entirely.
-	if !hasDoubleStar(pats) {
-		if n != m {
-			return false
-		}
-		for i, seg := range segs {
-			if !matchSegment(pats[i], seg) {
-				return false
-			}
-		}
-		return true
-	}
-
-	var nextBuf, curBuf [maxPathSegments + 1]bool
-	next, cur := nextBuf[:m+1], curBuf[:m+1]
-	next[m] = true // an exhausted pattern matches an exhausted path
-
-	for i := n - 1; i >= 0; i-- {
-		if pats[i] == "**" {
-			// Either `**` stops here, or it swallows segs[j] and carries on.
-			cur[m] = next[m]
-			for j := m - 1; j >= 0; j-- {
-				cur[j] = next[j] || cur[j+1]
-			}
-		} else {
-			// A concrete segment must consume exactly one path segment, so
-			// there is no cell where the path has run out.
-			cur[m] = false
-			for j := m - 1; j >= 0; j-- {
-				cur[j] = next[j+1] && matchSegment(pats[i], segs[j])
-			}
-		}
-		cur, next = next, cur
-	}
-	return next[0]
+	return globmatch.Match(pats, segs, isDoubleStar, matchSegment)
 }
 
-func hasDoubleStar(pats []string) bool {
-	for _, p := range pats {
-		if p == "**" {
-			return true
-		}
-	}
-	return false
-}
+func isDoubleStar(p string) bool { return p == globmatch.DoubleStar }
 
 // matchSegment matches one pattern segment against one path segment.
 //
@@ -695,3 +651,32 @@ func (r *Resolver) ComponentOf(path string) string {
 // Model returns the underlying model, for callers that hold only a Resolver and
 // need to evaluate a rule.
 func (r *Resolver) Model() *Model { return &r.model }
+
+// MatchPath reports whether the repository path p matches pattern, in the
+// glob dialect components use (see matchSegs): `**` as a whole segment spans
+// zero or more segments, `*` and `?` stay inside one. It is the one glob
+// matcher for repository paths in rules read from .graphlume.yml, so a
+// policy and the architecture model can never disagree on what a pattern
+// covers.
+func MatchPath(pattern, p string) bool {
+	var buf [maxPathSegments]string
+	segs, ok := splitPath(p, buf[:0])
+	return ok && matchSegs(pattern, segs)
+}
+
+// PatternProblem returns why pattern could never match a path, or "".
+func PatternProblem(pattern string) string {
+	switch {
+	case strings.TrimSpace(pattern) == "":
+		return "is empty"
+	case len(pattern) > maxPatternBytes:
+		return fmt.Sprintf("is %d bytes, over the %d-byte limit, and would never match", len(pattern), maxPatternBytes)
+	}
+	if _, ok := splitPattern(pattern, make([]string, 0, maxPatternSegments)); !ok {
+		return fmt.Sprintf("has more than %d path segments and would never match", maxPatternSegments)
+	}
+	if strings.ContainsAny(pattern, "[]{}\\") {
+		return "uses [ ], { } or \\, which this glob dialect does not have (only *, ? and **), so it would never match"
+	}
+	return ""
+}

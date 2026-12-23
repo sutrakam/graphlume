@@ -217,8 +217,14 @@ var workspaceMigrations = map[int]func(ctx context.Context, tx *sql.Tx) error{
 // InitWorkspaceDB opens or creates the workspace federation database, applies
 // its schema and migrates an older one. A database written by a newer build is
 // refused with *ErrWorkspaceSchemaNewer before anything is changed.
+//
+// One connection, as hooks.db has: its one user, `graphlume workspace sync`,
+// syncs members one after another, each in one transaction that reads and
+// writes only through that transaction, and reads outside it one query at a
+// time. The separate writer, the eight-connection reader pool, its pragma
+// sampling and the WAL guard were all cost and no use here.
 func InitWorkspaceDB(ctx context.Context, path string) (*DB, error) {
-	db, err := Open(ctx, Options{Path: path})
+	db, err := Open(ctx, Options{Path: path, SingleConn: true})
 	if err != nil {
 		return nil, fmt.Errorf("open workspace db %s: %w", path, err)
 	}
@@ -230,7 +236,7 @@ func InitWorkspaceDB(ctx context.Context, path string) (*DB, error) {
 }
 
 func migrateWorkspace(ctx context.Context, db *DB) error {
-	tx, err := db.BeginTx(ctx, nil)
+	tx, err := db.BeginWrite(ctx)
 	if err != nil {
 		return err
 	}

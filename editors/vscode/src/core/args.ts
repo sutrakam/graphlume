@@ -15,6 +15,8 @@ import type { Confidence } from './confidence';
 export const TOOLS = [
   'symbol',
   'callers',
+  'callees',
+  'explore',
   'impact',
   'tests',
   'implementations',
@@ -23,11 +25,13 @@ export const TOOLS = [
 
 export type ToolName = (typeof TOOLS)[number];
 
-/** The four questions a user can ask about the symbol under the cursor. */
-export type QuestionKind = 'callers' | 'impact' | 'tests' | 'implementations';
+/** The questions a user can ask about the symbol under the cursor. */
+export type QuestionKind = 'callers' | 'callees' | 'explore' | 'impact' | 'tests' | 'implementations';
 
 export const QUESTION_TOOL: Readonly<Record<QuestionKind, ToolName>> = {
   callers: 'callers',
+  callees: 'callees',
+  explore: 'explore',
   impact: 'impact',
   tests: 'tests',
   implementations: 'implementations',
@@ -35,6 +39,8 @@ export const QUESTION_TOOL: Readonly<Record<QuestionKind, ToolName>> = {
 
 export const QUESTION_TITLE: Readonly<Record<QuestionKind, string>> = {
   callers: 'Callers of',
+  callees: 'Callees of',
+  explore: 'Explore symbol',
   impact: 'What could break if you change',
   tests: 'Tests that reach',
   implementations: 'Implementations of',
@@ -85,6 +91,8 @@ export interface QuestionTarget {
 /** The argument that carries the symbol name, which differs by tool. */
 const NAME_ARGUMENT: Readonly<Record<QuestionKind, 'name' | 'symbol'>> = {
   callers: 'name',
+  callees: 'name',
+  explore: 'name',
   implementations: 'name',
   impact: 'symbol',
   tests: 'symbol',

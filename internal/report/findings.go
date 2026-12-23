@@ -47,9 +47,9 @@ func FromViolations(vs []architecture.Violation) []Finding {
 	return out
 }
 
-// FromDataViolations converts sensitive-data reachability violations. The
-// location is the first hop that has one: the endpoint itself is often a route
-// string rather than a file position.
+// FromDataViolations converts sensitive-data reachability violations, at the
+// path's confidence. The location is the first hop that has one: the endpoint
+// itself is often a route string rather than a file position.
 func FromDataViolations(vs []architecture.DataViolation) []Finding {
 	out := make([]Finding, 0, len(vs))
 	for _, v := range vs {
@@ -58,6 +58,9 @@ func FromDataViolations(vs []architecture.DataViolation) []Finding {
 			RuleDescription: "Sensitive-data rule " + ruleOrUnnamed(v.RuleID),
 			Severity:        v.Severity,
 			Message:         v.String(),
+			// A path is only as believed as its weakest hop; carrying that
+			// lets the SARIF level be capped as for an edge.
+			Confidence: v.Path.Confidence,
 		}
 		for _, s := range v.Path.Steps {
 			if s.FilePath != "" {

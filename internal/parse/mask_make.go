@@ -69,7 +69,7 @@ func makeEmptySubstitution(src []byte, i int) (colon, eq int, ok bool) {
 			} else if !makeNameByte(c) {
 				return 0, 0, false // a function call, or text: not NAME:...
 			}
-		case depth == 1 && c == '=' && src[k+1] != closer:
+		case depth == 1 && c == '=' && k+1 < len(src) && src[k+1] != closer:
 			return 0, 0, false // a replacement after the pattern
 		}
 	}

@@ -10,8 +10,9 @@
 #
 #   graphlume-mac.zip                        -> graphlume_<tag>_darwin_universal.mcpb
 #   graphlume_<tag>_windows_amd64.zip        -> graphlume_<tag>_windows_amd64.mcpb
-#   graphlume_<tag>_linux_amd64.tar.gz       -> graphlume_<tag>_linux_amd64.mcpb
-#   graphlume_<tag>_linux_arm64.tar.gz       -> graphlume_<tag>_linux_arm64.mcpb
+#   graphlume_<tag>_windows_arm64.zip        -> graphlume_<tag>_windows_arm64.mcpb
+#   graphlume_<tag>_linux_amd64.tar.xz       -> graphlume_<tag>_linux_amd64.mcpb
+#   graphlume_<tag>_linux_arm64.tar.xz       -> graphlume_<tag>_linux_arm64.mcpb
 #
 # It also writes MCPB_SHA256SUMS beside them, in `sha256sum` format.
 #
@@ -82,7 +83,7 @@ build() {
   mkdir -p "$stage/unpacked" "$stage/bundle/server"
   case "$archive" in
     *.zip) unzip -q "$archive" -d "$stage/unpacked" ;;
-    *)     tar -xzf "$archive" -C "$stage/unpacked" ;;
+    *)     tar -xJf "$archive" -C "$stage/unpacked" ;;
   esac
   [ -f "$stage/unpacked/$binary" ] || { echo "error: $1 holds no $binary" >&2; exit 1; }
 
@@ -104,8 +105,9 @@ build() {
 
 build "graphlume-mac.zip"                    darwin graphlume     darwin_universal
 build "graphlume_${tag}_windows_amd64.zip"   win32  graphlume.exe windows_amd64
-build "graphlume_${tag}_linux_amd64.tar.gz"  linux  graphlume     linux_amd64
-build "graphlume_${tag}_linux_arm64.tar.gz"  linux  graphlume     linux_arm64
+build "graphlume_${tag}_windows_arm64.zip"   win32  graphlume.exe windows_arm64
+build "graphlume_${tag}_linux_amd64.tar.xz"  linux  graphlume     linux_amd64
+build "graphlume_${tag}_linux_arm64.tar.xz"  linux  graphlume     linux_arm64
 
 (cd "$out" && sha256 graphlume_"${tag}"_*.mcpb > MCPB_SHA256SUMS)
 cat "$out/MCPB_SHA256SUMS"

@@ -76,7 +76,14 @@ type entry struct {
 // Merged pairs come last and are not deduplicated: this package builds
 // inventories, and a duplicate key is dropped by the callers that care (see
 // keySet) rather than by pretending YAML's override rules were applied here.
-func (w *walk) entries(n *yaml.Node) []entry {
+func (w *walk) entries(n *yaml.Node) []entry { return w.entriesAt(n, 0) }
+
+// maxMergeDepth bounds how far merge keys are followed. A merge that names its
+// own mapping (`a: &x {<<: *x}`) is a cycle, and an honest file nests a few
+// levels at most.
+const maxMergeDepth = 8
+
+func (w *walk) entriesAt(n *yaml.Node, depth int) []entry {
 	n = w.deref(n)
 	if n == nil || n.Kind != yaml.MappingNode {
 		return nil
@@ -93,7 +100,9 @@ func (w *walk) entries(n *yaml.Node) []entry {
 		}
 		if k.Value == "<<" {
 			for _, m := range w.mergeSources(v) {
-				merged = append(merged, w.entries(m)...)
+				if depth < maxMergeDepth {
+					merged = append(merged, w.entriesAt(m, depth+1)...)
+				}
 			}
 			continue
 		}
@@ -177,6 +186,18 @@ func text(n *yaml.Node) string {
 		return ""
 	}
 	return n.Value
+}
+
+// tag returns a node's application tag — CloudFormation's `!Ref`, `!GetAtt`,
+// `!Sub` — or "" for a node with none. yaml.v3 keeps such a tag on the node it
+// decorates, scalar or sequence, and resolves nothing about it, so no decoder
+// change is needed to read one. YAML's own tags (`!!str`, `!!map`, which the
+// decoder fills in for plain nodes) are not application tags.
+func tag(n *yaml.Node) string {
+	if n == nil || !strings.HasPrefix(n.Tag, "!") || strings.HasPrefix(n.Tag, "!!") {
+		return ""
+	}
+	return n.Tag
 }
 
 // str is text plus this package's redaction and bounds, for anything that will

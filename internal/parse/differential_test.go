@@ -37,9 +37,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sutrakam/graphlume/internal/grammarset"
 	"github.com/sutrakam/graphlume/pkg/model"
-
-	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 // The thresholds, and why the gates are asymmetric.
@@ -69,6 +68,17 @@ import (
 // the failure mode CONTRIBUTING.md warns about; fix the query, or record and
 // justify a normalisation.
 const cgoRecallThreshold = 0.95
+
+// importRecallThreshold and callRecallThreshold hold the C runtime's imports
+// and call references to the pure-Go path's, one way, as cgoRecallThreshold
+// does for symbols: the share of what the shipping path reads that the
+// fallback reads too. Imports are held as high as symbols; calls are allowed a
+// little more grammar drift. A miss below either gate is a query defect in
+// cgoReferenceQueries: fix the query, never lower the gate.
+const (
+	importRecallThreshold = 0.95
+	callRecallThreshold   = 0.90
+)
 
 // similarityFloor is a tripwire on the two-way Jaccard index, not a coverage
 // gate.
@@ -345,6 +355,79 @@ func TestDifferentialGateDetectsRegression(t *testing.T) {
 	}
 }
 
+// TestDifferentialQueryDrift pins three places the cgo backend's queries had
+// drifted from queries.go, each exactly rather than through the corpus
+// thresholds, which a handful of symbols does not move: a function-local Go
+// const or var is no definition, a decorated Python function is one symbol
+// and not two, and a TypeScript const bound to an arrow function or function
+// expression is a function. Both backends must agree on every case.
+func TestDifferentialQueryDrift(t *testing.T) {
+	p := newBackendPair(t)
+	cases := []struct {
+		lang, src string
+		want      map[string]int // name -> how many symbols carry it
+	}{
+		{"go", "package p\n\nconst Top = 1\n\nvar Global = 2\n\nvar (\n\tGrouped = 3\n)\n\nfunc F() int {\n\tconst local = 4\n\tvar inner = 5\n\treturn local + inner\n}\n",
+			map[string]int{"Top": 1, "Global": 1, "Grouped": 1, "F": 1, "local": 0, "inner": 0}},
+		{"python", "@app.route(\"/x\")\ndef handler():\n    pass\n\n\n@decorator\nclass C:\n    @property\n    def name(self):\n        return 1\n",
+			map[string]int{"handler": 1, "C": 1, "name": 1}},
+		{"typescript", "export const Button = () => null;\nconst helper = function () { return 1; };\nvar legacy = function () {};\nconst LIMIT = 3;\n",
+			map[string]int{"Button": 1, "helper": 1, "legacy": 1}},
+	}
+	for _, tc := range cases {
+		for _, b := range []Backend{p.pure, p.cgo} {
+			syms, err := b.Symbols(context.Background(), tc.lang, []byte(tc.src))
+			if err != nil {
+				t.Fatalf("%s/%s: %v", tc.lang, b.Name(), err)
+			}
+			got := map[string]int{}
+			for _, s := range syms {
+				got[s.Name]++
+			}
+			for name, n := range tc.want {
+				if got[name] != n {
+					t.Errorf("%s/%s: %d symbols named %q, want %d (all: %v)", tc.lang, b.Name(), got[name], name, n, syms)
+				}
+			}
+		}
+	}
+}
+
+// TestDifferentialReferenceAndImportRecall holds the C runtime's call
+// references and imports to the pure-Go path's, in the same asymmetric
+// direction as cgoRecall: what flipping to the C runtime would lose.
+func TestDifferentialReferenceAndImportRecall(t *testing.T) {
+	p := newBackendPair(t)
+	for lang, rep := range compareFacts(t, p, buildCorpus(t, p.cgo)) {
+		t.Run(lang, func(t *testing.T) {
+			rep.log(t)
+			if rep.pureImports == 0 || rep.pureCalls == 0 {
+				t.Fatalf("%s: the pure-Go path found %d imports and %d calls in the corpus, which proves nothing", lang, rep.pureImports, rep.pureCalls)
+			}
+			if r := rep.importRecall(); r < importRecallThreshold {
+				t.Errorf("%s: import recall %.3f below %.2f", lang, r, importRecallThreshold)
+			}
+			if r := rep.callRecall(); r < callRecallThreshold {
+				t.Errorf("%s: call recall %.3f below %.2f", lang, r, callRecallThreshold)
+			}
+		})
+	}
+}
+
+// A backend that drops two references and imports in three must fail the
+// gates: a gate only ever seen passing proves nothing.
+func TestDifferentialFactsGateDetectsRegression(t *testing.T) {
+	p := newBackendPair(t)
+	lossy := backendPair{pure: p.pure, cgo: &lossyBackend{Backend: p.cgo, keepEveryNth: 3}}
+	failed := false
+	for _, rep := range compareFacts(t, lossy, buildCorpus(t, p.cgo)) {
+		failed = failed || rep.importRecall() < importRecallThreshold || rep.callRecall() < callRecallThreshold
+	}
+	if !failed {
+		t.Fatal("a backend losing two thirds of references and imports passed the gates")
+	}
+}
+
 // lossyBackend wraps a real backend and discards symbols, standing in for a
 // grammar regression.
 type lossyBackend struct {
@@ -363,6 +446,26 @@ func (l *lossyBackend) Symbols(ctx context.Context, lang string, src []byte) ([]
 	for i, s := range syms {
 		if i%l.keepEveryNth == 0 {
 			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+// Facts keeps every keepEveryNth reference and import, and every symbol.
+func (l *lossyBackend) Facts(ctx context.Context, lang string, src []byte) (*Facts, error) {
+	f, err := l.Backend.Facts(ctx, lang, src)
+	if err != nil || f == nil {
+		return f, err
+	}
+	out := &Facts{Symbols: f.Symbols}
+	for i, r := range f.References {
+		if i%l.keepEveryNth == 0 {
+			out.References = append(out.References, r)
+		}
+	}
+	for i, imp := range f.Imports {
+		if i%l.keepEveryNth == 0 {
+			out.Imports = append(out.Imports, imp)
 		}
 	}
 	return out, nil
@@ -395,7 +498,7 @@ func buildCorpus(t *testing.T, cgo Backend) []corpusFile {
 			if err != nil || info.IsDir() {
 				return err
 			}
-			entry := grammars.DetectLanguage(path)
+			entry := grammarset.DetectLanguage(path)
 			if entry == nil || !cgo.Supports(entry.Name) {
 				return nil
 			}
@@ -907,6 +1010,145 @@ func normaliseSet(lang string, syms []TaggedSymbol, dropped map[string]int) map[
 			}
 		}
 		out[symKey{Name: s.Name, Line: s.Range.Start.Line}] = s.Kind
+	}
+	return out
+}
+
+// ---------------------------------------------------------------------------
+// references and imports
+// ---------------------------------------------------------------------------
+
+// factsReport compares one language's imports, as (file, path), and call
+// references, as (file, name, start line), between the two runtimes.
+type factsReport struct {
+	lang         string
+	pureImports  int
+	pureCalls    int
+	matchImports int
+	matchCalls   int
+
+	// onlyPureImports and onlyPureCalls are "file\tkey" entries the C runtime
+	// missed: what flipping to it would lose.
+	onlyPureImports []string
+	onlyPureCalls   []string
+	errs            []string
+}
+
+func (r *factsReport) importRecall() float64 {
+	if r.pureImports == 0 {
+		return 0
+	}
+	return float64(r.matchImports) / float64(r.pureImports)
+}
+
+func (r *factsReport) callRecall() float64 {
+	if r.pureCalls == 0 {
+		return 0
+	}
+	return float64(r.matchCalls) / float64(r.pureCalls)
+}
+
+func (r *factsReport) log(t *testing.T) {
+	t.Helper()
+	t.Logf("── %s references and imports ──────────────────", r.lang)
+	t.Logf("imports purego     %d, cgo recall %.3f  GATE >= %.2f", r.pureImports, r.importRecall(), importRecallThreshold)
+	t.Logf("calls purego       %d, cgo recall %.3f  GATE >= %.2f", r.pureCalls, r.callRecall(), callRecallThreshold)
+	for _, e := range r.errs {
+		t.Logf("backend error      %s", e)
+	}
+	logFactKeys(t, "IMPORTS SEEN ONLY BY purego (cgo misses these)", r.onlyPureImports)
+	logFactKeys(t, "CALLS SEEN ONLY BY purego (cgo misses these)", r.onlyPureCalls)
+}
+
+// logFactKeys prints "file\tkey" entries grouped by file, as logDisagreements
+// does, so a gap in one construct shows as a cluster.
+func logFactKeys(t *testing.T, header string, keys []string) {
+	t.Helper()
+	if len(keys) == 0 {
+		return
+	}
+	t.Logf("%s: %d", header, len(keys))
+	byFile := map[string][]string{}
+	var files []string
+	for _, k := range keys {
+		file, key, _ := strings.Cut(k, "\t")
+		if _, ok := byFile[file]; !ok {
+			files = append(files, file)
+		}
+		byFile[file] = append(byFile[file], key)
+	}
+	sort.Strings(files)
+	for _, f := range files {
+		items := byFile[f]
+		sort.Strings(items)
+		t.Logf("    %-40s %s", f, strings.Join(items, " "))
+	}
+}
+
+func importKeys(f *Facts) map[string]bool {
+	out := map[string]bool{}
+	if f == nil {
+		return out
+	}
+	for _, i := range f.Imports {
+		out[i.Path] = true
+	}
+	return out
+}
+
+func callKeys(f *Facts) map[string]bool {
+	out := map[string]bool{}
+	if f == nil {
+		return out
+	}
+	for _, r := range f.References {
+		if isCallTag(r.Kind) {
+			out[fmt.Sprintf("%s@L%d", r.Name, r.Range.Start.Line)] = true
+		}
+	}
+	return out
+}
+
+// compareFacts reads every corpus file with both runtimes' Facts and reports,
+// per language, the pure-Go imports and calls the C runtime also read.
+func compareFacts(t *testing.T, p backendPair, files []corpusFile) map[string]*factsReport {
+	t.Helper()
+	ctx := context.Background()
+	out := map[string]*factsReport{}
+	for _, f := range files {
+		rep := out[f.lang]
+		if rep == nil {
+			rep = &factsReport{lang: f.lang}
+			out[f.lang] = rep
+		}
+		pf, err := p.pure.Facts(ctx, f.lang, f.src)
+		if err != nil {
+			rep.errs = append(rep.errs, fmt.Sprintf("purego %s: %v", f.label, err))
+			continue
+		}
+		cf, err := p.cgo.Facts(ctx, f.lang, f.src)
+		if err != nil {
+			rep.errs = append(rep.errs, fmt.Sprintf("cgo %s: %v", f.label, err))
+			continue
+		}
+		pi, ci := importKeys(pf), importKeys(cf)
+		for k := range pi {
+			rep.pureImports++
+			if ci[k] {
+				rep.matchImports++
+			} else {
+				rep.onlyPureImports = append(rep.onlyPureImports, f.label+"\t"+k)
+			}
+		}
+		pc, cc := callKeys(pf), callKeys(cf)
+		for k := range pc {
+			rep.pureCalls++
+			if cc[k] {
+				rep.matchCalls++
+			} else {
+				rep.onlyPureCalls = append(rep.onlyPureCalls, f.label+"\t"+k)
+			}
+		}
 	}
 	return out
 }

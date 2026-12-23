@@ -127,6 +127,7 @@ func callsForEveryTool(target, path string) map[string]map[string]any {
 		"impact":          {"symbol": target},
 		"changes":         {"base": "HEAD"},
 		"patch":           {"path": path, "content": "package p\nfunc F() {}\n"},
+		"preview_edit":    {"path": path, "content": "package p\nfunc F() {}\n"},
 		"owners":          {"symbol": target},
 		"coverage":        {},
 		"rename":          {"name": target, "new_name": target + "Renamed"},
@@ -136,14 +137,24 @@ func callsForEveryTool(target, path string) map[string]map[string]any {
 		"config":          {"key": "DATABASE_URL"},
 		"outline":         {"path": path},
 		"diff":            {"diff": "--- a/x.go\n+++ b/x.go\n@@ -1 +1 @@\n-old\n+new\n"},
+		"compress_diff":   {"diff": "--- a/x.go\n+++ b/x.go\n@@ -1 +1 @@\n-old\n+new\n"},
 		"blindspots":      {},
 		"deadcode":        {"min_certainty": "possible"},
+		"deprecated":      {},
 		"hotspots":        {},
 		"busfactor":       {},
 		"communities":     {},
 		"structure":       {},
 		"graph":           {"query": "SELECT count(*) FROM symbols"},
 		"stats":           {},
+		"prompt":          {"task": "fix " + target},
+		"handoff":         {},
+		"taint":           {},
+		"skeleton":        {"path": path},
+		"precheck":        {"file_path": path, "proposed_content": "package p\nfunc F() {}\n"},
+		"scope":           {"task": "fix " + target},
+		"stacktrace":      {"trace": "goroutine 1 [running]:\nmain." + target + "()\n\t/app/" + path + ":1 +0x1\n"},
+		"dependency":      {"package": "example.com/" + target, "symbol": target},
 	}
 }
 
@@ -169,6 +180,7 @@ func containsAny(text string, words []string) (string, bool) {
 // the audit found broken: an answer that says it is not reliable may not also
 // tell the agent to act on it, and it must say so on its first line.
 func TestNoAnswerSaysBothDoNotUseAndActOnThese(t *testing.T) {
+	parallelTest(t)
 	fixtures := []struct {
 		name         string
 		build        func(*indexBuilder)
@@ -225,6 +237,7 @@ func TestNoAnswerSaysBothDoNotUseAndActOnThese(t *testing.T) {
 // that are individually high, on an index that bound a minority of what it
 // could.
 func TestLowCoverageNeverGradesStrong(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, lowCoverageJava)
 	for _, tool := range []string{"callers", "references", "impact"} {
 		arg := "name"
@@ -247,6 +260,7 @@ func TestLowCoverageNeverGradesStrong(t *testing.T) {
 // TestWellCoveredAnswerStaysStrong: the ceiling must not cost a sound answer
 // its verdict, or every answer becomes a warning and none is read.
 func TestWellCoveredAnswerStaysStrong(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, wellCoveredGo)
 	text, _ := answer(t, fs.sess, "callers", map[string]any{"name": "serve"})
 	if !strings.Contains(text, "verdict: strong") {
@@ -282,6 +296,7 @@ func topLevelCallers(b *indexBuilder) {
 }
 
 func TestRiskIsUnknownWhenCallersWereNeverBound(t *testing.T) {
+	parallelTest(t)
 	cases := []struct {
 		name   string
 		build  func(*indexBuilder)
@@ -338,6 +353,7 @@ func TestRiskIsUnknownWhenCallersWereNeverBound(t *testing.T) {
 // evidence. A symbol whose every reference was bound and listed is determined,
 // and reporting it unknown would make the word mean nothing.
 func TestRiskStaysLowWhenEveryReferenceIsAccountedFor(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, wellCoveredGo)
 	text, _ := answer(t, fs.sess, "impact", map[string]any{"symbol": "start"})
 	if strings.Contains(text, "Risk unknown") {
@@ -401,6 +417,7 @@ func withArgs(base map[string]any, more map[string]any) map[string]any {
 // symbol, asked for a name four definitions share, returns the four to choose
 // from. None answers for one of them, and none reports a malfunction.
 func TestAnAmbiguousNameIsAnAnswerNotAnInternalError(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, overloads)
 	for _, st := range symbolTools {
 		t.Run(st.tool, func(t *testing.T) {
@@ -419,12 +436,15 @@ func TestAnAmbiguousNameIsAnAnswerNotAnInternalError(t *testing.T) {
 			if !strings.Contains(text, "outcome: "+outcomeAmbiguous) {
 				t.Errorf("no outcome line:\n%s", text)
 			}
-			// Each candidate once, told apart, with the arguments that select it.
+			// Each candidate once, told apart, at the path and line that
+			// select it: the file named once for its rows, and the arguments
+			// spelled out once, in the note's example, under this tool's own
+			// parameter names.
 			for _, want := range []string{
-				fmt.Sprintf("select with %s=src/Gson.java %s=10", st.pathParam, st.lineParam),
-				fmt.Sprintf("select with %s=src/Gson.java %s=20", st.pathParam, st.lineParam),
-				fmt.Sprintf("select with %s=src/Gson.java %s=30", st.pathParam, st.lineParam),
-				fmt.Sprintf("select with %s=src/Adapter.java %s=10", st.pathParam, st.lineParam),
+				"\nsrc/Gson.java:\n", "  :10  (", "  :20  (", "  :30  (",
+				"- candidate fromJson  src/Adapter.java:10  (",
+				fmt.Sprintf("%s=src/Adapter.java %s=10", st.pathParam, st.lineParam),
+				fmt.Sprintf("Pass the %s and %s of one row below", st.pathParam, st.lineParam),
 				"in class Gson", "in class Adapter", "3 parameter(s)", "1 parameter(s)",
 			} {
 				if !strings.Contains(text, want) {
@@ -433,6 +453,9 @@ func TestAnAmbiguousNameIsAnAnswerNotAnInternalError(t *testing.T) {
 			}
 			if n := rowCount(text); n != 4 {
 				t.Errorf("%d candidate rows, want 4", n)
+			}
+			if strings.Contains(text, "select with") {
+				t.Errorf("a row repeats its own path and line as arguments:\n%s", text)
 			}
 			if _, urged := containsAny(text, goAheadWords); urged {
 				t.Errorf("a list of candidates was graded as if it were the answer:\n%s", text)
@@ -445,6 +468,7 @@ func TestAnAmbiguousNameIsAnAnswerNotAnInternalError(t *testing.T) {
 // prints select exactly the definition they name, on every tool, including
 // one overload among three that share a qualified name.
 func TestPathAndLineSelectAnyCandidate(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, overloads)
 	for _, st := range symbolTools {
 		for _, line := range []int{10, 20, 30} {
@@ -486,6 +510,7 @@ func TestPathAndLineSelectAnyCandidate(t *testing.T) {
 // caller to "re-ask with a fully-qualified name" would be wrong, because the re-ask silently
 // answers for the first overload.
 func TestAQualifiedNameSharedByOverloadsIsStillAmbiguous(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, overloads)
 	text, res := answer(t, fs.sess, "impact", map[string]any{"symbol": "src/Gson.java:fromJson"})
 	if res.IsError {
@@ -517,6 +542,7 @@ func manyNamesakes(b *indexBuilder) {
 }
 
 func TestThePathHintIsHonouredHoweverManyDefinitionsShareTheName(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, manyNamesakes)
 
 	// The seventh by path, which the first-five lookup never saw.
@@ -565,6 +591,7 @@ func typeAndMethods(b *indexBuilder) {
 }
 
 func TestFindImplementationsPrefersTheType(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, typeAndMethods)
 	text, _ := answer(t, fs.sess, "implementations", map[string]any{"name": "Render"})
 	first := firstLine(text)
@@ -592,6 +619,7 @@ func TestFindImplementationsPrefersTheType(t *testing.T) {
 // TestAGoInterfaceSaysItsImplementationsAreNotListed: "0 implementing it" for
 // a Go interface is almost never true, and was the first line.
 func TestAGoInterfaceSaysItsImplementationsAreNotListed(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, typeAndMethods)
 	text, _ := answer(t, fs.sess, "implementations", map[string]any{"name": "Render"})
 	if !strings.HasPrefix(firstLine(text), leadIncomplete+" — Go types can satisfy this interface without declaring it") {
@@ -619,6 +647,7 @@ func interfaceDispatchFixture(b *indexBuilder) {
 }
 
 func TestFindCallersInterfaceDispatchNotes(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, interfaceDispatchFixture)
 	// Query callers for the concrete implementation
 	text, _ := answer(t, fs.sess, "callers", map[string]any{"name": "Save", "path": "repo/impl.go"})
@@ -648,6 +677,7 @@ func typeLevelDispatchFixture(b *indexBuilder) {
 }
 
 func TestFindCallersTypeLevelDispatchPastTheFirstCandidates(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, typeLevelDispatchFixture)
 	text, _ := answer(t, fs.sess, "callers", map[string]any{"name": "Save", "path": "repo/UserRepoImpl.java"})
 	if !strings.Contains(text, "UserRepo.Save (repo/UserRepo.java:5) has 1 recorded caller(s)") {
@@ -678,20 +708,21 @@ func manyCallers(b *indexBuilder) {
 }
 
 func TestListToolsSayHowManyRowsExistAndHowToReadOn(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, manyCallers)
 
 	text, _ := answer(t, fs.sess, "callers", map[string]any{"name": "cn"})
-	if n := rowCount(text); n != 50 {
-		t.Errorf("default page carries %d rows, want 50", n)
+	if n := rowCount(text); n != siteListDefaultRows {
+		t.Errorf("default page carries %d rows, want %d", n, siteListDefaultRows)
 	}
 	first := firstLine(text)
-	if !strings.HasPrefix(first, leadIncomplete+" — rows 1-50 of 180 are shown. ") ||
+	if !strings.HasPrefix(first, leadIncomplete+" — rows 1-25 of 180 are shown. ") ||
 		!strings.Contains(first, "180 caller(s) of cn (ui/cn.go:5)") {
 		t.Errorf("first line does not give the total and say rows were cut: %q", first)
 	}
 	for _, want := range []string{
-		"showing rows 1-50 of 180 caller(s), so 130 are not shown here",
-		"Pass offset=50 to read on", "limit accepts up to 200",
+		"showing rows 1-25 of 180 caller(s), so 155 are not shown here",
+		"Pass offset=25 to read on", "limit accepts up to 200",
 		"verdict: incomplete",
 	} {
 		if !strings.Contains(text, want) {
@@ -753,6 +784,7 @@ func TestListToolsSayHowManyRowsExistAndHowToReadOn(t *testing.T) {
 }
 
 func TestFindImplementationsTakesALimit(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, manyCallers)
 	text, res := answer(t, fs.sess, "implementations", map[string]any{"name": "ZodType", "limit": 100})
 	if res.IsError {
@@ -790,6 +822,7 @@ func exportFixture(b *indexBuilder) {
 // starts with a lower-case letter, the index records it unexported, and the
 // report said its blast radius was bounded by the repository.
 func TestExportStatusIsNotStatedWhereTheIndexCannotKnowIt(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, exportFixture)
 
 	java, _ := answer(t, fs.sess, "impact", map[string]any{"symbol": "parse"})
@@ -810,6 +843,7 @@ func TestExportStatusIsNotStatedWhereTheIndexCannotKnowIt(t *testing.T) {
 // ---------------------------------------------------------------- item 8
 
 func TestCoverageIsReportedForTheSymbolsOwnLanguage(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, kotlinWithoutReferences)
 
 	text, _ := answer(t, fs.sess, "callers", map[string]any{"name": "emit"})
@@ -849,6 +883,7 @@ func TestCoverageIsReportedForTheSymbolsOwnLanguage(t *testing.T) {
 // TestResolveIsAdvisedOnlyWhenSomethingIsPending: the one case where the
 // command changes the answer.
 func TestResolveIsAdvisedOnlyWhenSomethingIsPending(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, func(b *indexBuilder) {
 		b.file("a/A.java", "java", 60, typ("A", model.KindClass, 1, 60), method("run", 5, 15, 0))
 		for i := 0; i < 8; i++ {
@@ -864,6 +899,7 @@ func TestResolveIsAdvisedOnlyWhenSomethingIsPending(t *testing.T) {
 // TestALanguageWithNoInheritanceSaysSo: implementations on a language
 // whose calls resolve and whose types have no recorded relationship.
 func TestALanguageWithNoInheritanceSaysSo(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, func(b *indexBuilder) {
 		b.file("lib/base.rb", "ruby", 60, typ("Base", model.KindClass, 1, 20), fn("run", 30, 40), fn("go", 45, 55))
 		b.call(symKey("lib/base.rb", "go", 45), symKey("lib/base.rb", "run", 30), "run", "", "lib/base.rb", 47, model.ConfidenceHigh)
@@ -899,6 +935,7 @@ func aliasedCalls(b *indexBuilder) {
 // of them could be this package. A call is bound through its qualifier,
 // and one package is imported under different names in different files.
 func TestAnImportAliasIsNotAConflict(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, aliasedCalls)
 	text, _ := answer(t, fs.sess, "callers", map[string]any{"name": "New"})
 
@@ -930,6 +967,7 @@ func valueCalls(b *indexBuilder) {
 }
 
 func TestAGoFunctionCalledOnAValueIsUnverified(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, valueCalls)
 	text, _ := answer(t, fs.sess, "callers", map[string]any{"name": "New"})
 
@@ -969,6 +1007,7 @@ func TestAGoFunctionCalledOnAValueIsUnverified(t *testing.T) {
 // variable at every correct call site. Reading that as a conflict would mark
 // every method in every object-oriented language unverified.
 func TestMethodReceiversAreNotAConflict(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, func(b *indexBuilder) {
 		b.file("r.go", "go", 80, method("Read", 10, 20, 1), fn("a", 30, 40), fn("b", 50, 60))
 		target := symKey("r.go", "Read", 10)
@@ -989,6 +1028,7 @@ func TestMethodReceiversAreNotAConflict(t *testing.T) {
 // source does not state is bound on the member name alone, and the answer must
 // not describe it as bound through its qualifier.
 func TestCallsOnAValueAreSaidToRestOnTheName(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, func(b *indexBuilder) {
 		b.file("r.go", "go", 80, method("Read", 10, 20, 1), fn("a", 30, 40), fn("b", 50, 60))
 		target := symKey("r.go", "Read", 10)
@@ -1014,6 +1054,7 @@ func TestCallsOnAValueAreSaidToRestOnTheName(t *testing.T) {
 // line must not say just "0 caller(s)", which reads as "nothing
 // uses this type" for a class that is constructed in two places.
 func TestAClassOnlyEverConstructedIsNotReportedAsUnused(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, func(b *indexBuilder) {
 		b.file("lib/widget.py", "python", 30, typ("Widget", model.KindClass, 1, 10))
 		b.file("lib/factory.py", "python", 30, fn("make", 3, 6), fn("make_big", 8, 12))
@@ -1049,6 +1090,7 @@ func TestAClassOnlyEverConstructedIsNotReportedAsUnused(t *testing.T) {
 // TestADisambiguationListStaysInsideTheSizeLimit: a name with hundreds of
 // definitions must still produce an answer the host shows inline.
 func TestADisambiguationListStaysInsideTheSizeLimit(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, func(b *indexBuilder) {
 		for i := 0; i < 300; i++ {
 			path := fmt.Sprintf("generated/some/long/package/path/number%03d/implementation_file.go", i)
@@ -1084,6 +1126,7 @@ func TestADisambiguationListStaysInsideTheSizeLimit(t *testing.T) {
 // TestSelectionReadsEveryDefinitionOfACommonName covers the store-side path
 // filter: more definitions than selection reads in one go.
 func TestSelectionReadsEveryDefinitionOfACommonName(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, func(b *indexBuilder) {
 		for i := 0; i < maxSelectRows+20; i++ {
 			b.file(fmt.Sprintf("m/p%04d/f.go", i), "go", 20, fn("get", 5, 10))
@@ -1106,6 +1149,7 @@ func TestSelectionReadsEveryDefinitionOfACommonName(t *testing.T) {
 // cannot read C. The answer says what the index holds, concludes nothing about
 // callers, and does not say the language is unsupported.
 func TestAFewDefinitionsWithNoReferencesDoNotIndictTheLanguage(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, func(b *indexBuilder) {
 		b.file("jni/glue.c", "c", 40, fn("attach", 5, 10), fn("detach", 15, 20))
 		b.wellBound("go", ".go")
@@ -1129,6 +1173,7 @@ func TestAFewDefinitionsWithNoReferencesDoNotIndictTheLanguage(t *testing.T) {
 // definition is unjudged, and "0 definition(s) have no caller" was the first
 // line.
 func TestDeadCodeSaysWhenNothingCouldBeJudged(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, func(b *indexBuilder) {
 		var syms []symDef
 		for i := 0; i < 30; i++ {
@@ -1147,6 +1192,7 @@ func TestDeadCodeSaysWhenNothingCouldBeJudged(t *testing.T) {
 // three overloads in one file is progress, and the answer says what was
 // applied and what is still needed.
 func TestSelectorsThatLeaveSeveralSaySo(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, overloads)
 	text, _ := answer(t, fs.sess, "impact", map[string]any{"symbol": "fromJson", "path": "src/Gson.java"})
 	first := firstLine(text)
@@ -1161,6 +1207,7 @@ func TestSelectorsThatLeaveSeveralSaySo(t *testing.T) {
 // TestTheFirstLineGivesItsReasonOnce: when the lead already says nothing can
 // be concluded and why, the sentence after it does not say it again.
 func TestTheFirstLineGivesItsReasonOnce(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, kotlinWithoutReferences)
 	for _, tool := range []string{"impact", "tests", "plan"} {
 		text, _ := answer(t, fs.sess, tool, map[string]any{"symbol": "emit"})
@@ -1171,5 +1218,35 @@ func TestTheFirstLineGivesItsReasonOnce(t *testing.T) {
 		if !strings.Contains(strings.ToUpper(first), "UNKNOWN") {
 			t.Errorf("%s: first line = %q", tool, first)
 		}
+	}
+}
+
+// TestToolsCountMode: count_only answers how many rows exist and carries none,
+// so a page can put a count on a tab without paying for the rows.
+func TestToolsCountMode(t *testing.T) {
+	parallelTest(t)
+	fs := serverFor(t, manyCallers)
+	text, res := answer(t, fs.sess, "callers", map[string]any{"name": "cn", "count_only": true})
+	if res.IsError {
+		t.Fatalf("count_only was rejected:\n%s", text)
+	}
+	if n := rowCount(text); n != 0 {
+		t.Errorf("count_only carried %d rows, want none:\n%s", n, text)
+	}
+	if !strings.Contains(firstLine(text), "180 caller(s) of cn") {
+		t.Errorf("first line does not give the count: %q", firstLine(text))
+	}
+	for _, bad := range []string{"truncated:", "so 130 are not shown", "Pass offset="} {
+		if strings.Contains(text, bad) {
+			t.Errorf("a counted answer talks about cut rows (%q):\n%s", bad, text)
+		}
+	}
+	if strings.HasPrefix(firstLine(text), leadIncomplete) {
+		t.Errorf("a counted answer is marked incomplete: %q", firstLine(text))
+	}
+	// The same call without the flag still pages.
+	full, _ := answer(t, fs.sess, "callers", map[string]any{"name": "cn"})
+	if n := rowCount(full); n != siteListDefaultRows {
+		t.Errorf("default page carries %d rows, want %d", n, siteListDefaultRows)
 	}
 }

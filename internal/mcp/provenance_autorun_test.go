@@ -13,6 +13,7 @@ import (
 // matches the build says nothing about a hook whose update never landed.
 // And the resolve time is when the last pass finished, not when it began.
 func TestProvenanceCarriesTheLastAutoIndexAndTheResolveTime(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	s := &Server{deps: Deps{MetaDir: dir}, runMeta: map[int64]runMeta{}}
 	started, finished := int64(1_790_000_000), int64(1_790_000_090)

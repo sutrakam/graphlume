@@ -5,8 +5,10 @@ import (
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/capability/architecture"
+	"github.com/sutrakam/graphlume/internal/capability/hotspots"
 	"github.com/sutrakam/graphlume/internal/capability/impact"
 	"github.com/sutrakam/graphlume/internal/capability/missed"
+	"github.com/sutrakam/graphlume/internal/compat"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
@@ -31,33 +33,46 @@ const prFooter = "\n---\n<sub>Reported by [GraphLume](https://github.com/sutraka
 // PRInput holds whichever reports CI produced. A nil report renders as
 // "not run", never as zero findings.
 type PRInput struct {
-	Impact *impact.DiffReport
-	Missed *missed.Report
-	Arch   *architecture.Report
+	Impact *impact.DiffReport   `json:"impact"`
+	Missed *missed.Report       `json:"blindspots"`
+	Arch   *architecture.Report `json:"arch"`
 	// Policy is the outcome of the policy: block; nil when the repository has
 	// none, in which case the comment has no policy row at all rather than a
 	// row claiming a pass.
-	Policy  *PolicyResult
-	MaxRows int
+	Policy *PolicyResult `json:"policy"`
+	// Verify is `graphlume --json verify` over the same change, and Hotspots
+	// `graphlume --json hotspots`; either nil renders as not run.
+	Verify   *VerifyInput     `json:"verify"`
+	Hotspots *hotspots.Report `json:"hotspots"`
+	// Verdict is the overall BLOCK, REVIEW or APPROVE; nil renders nothing.
+	Verdict *Verdict `json:"verdict"`
+	// Compat is `graphlume --json compat`; nil renders as not run.
+	Compat *compat.Report `json:"compat"`
+	// Overlap is `graphlume --json overlap`: other open pull requests that
+	// change the same symbols or their direct callers and callees. nil, or
+	// no overlap, renders nothing.
+	Overlap *OverlapReport `json:"overlap"`
+	// MaxRows bounds the comment's tables; it is not part of the report.
+	MaxRows int `json:"-"`
 }
 
 // PolicyResult is the policy outcome in the shape the comment needs. It is
 // declared here, rather than importing the evaluator, so this package stays
 // pure transformation over plain data.
 type PolicyResult struct {
-	Evaluated  []string
-	Violations []PolicyViolation
-	Notes      []string
+	Evaluated  []string          `json:"evaluated"`
+	Violations []PolicyViolation `json:"violations"`
+	Notes      []string          `json:"notes"`
 }
 
 // PolicyViolation is one broken policy rule.
 type PolicyViolation struct {
-	RuleID     string
-	Severity   string // "error" or "warning"
-	Message    string
-	Path       string
-	Line       int
-	Confidence string
+	RuleID     string `json:"rule_id"`
+	Severity   string `json:"severity"` // "error" or "warning"
+	Message    string `json:"message"`
+	Path       string `json:"path"`
+	Line       int    `json:"line"`
+	Confidence string `json:"confidence"`
 }
 
 // RenderPR returns the Markdown body of the pull-request comment.
@@ -68,6 +83,9 @@ func RenderPR(in PRInput) string {
 	}
 	var b strings.Builder
 	b.WriteString(PRMarker + "\n## GraphLume change-safety report\n\n")
+	if in.Verdict != nil {
+		b.WriteString(in.Verdict.Markdown())
+	}
 	if in.Impact != nil && !in.Impact.RevisionMatchesRange {
 		fmt.Fprintf(&b, "> **Stale index.** The index was built at %s, which is neither end of %s..%s. "+
 			"The results below describe that revision.\n\n",
@@ -75,26 +93,51 @@ func RenderPR(in PRInput) string {
 	}
 	b.WriteString("| Check | Result |\n|---|---|\n")
 	fmt.Fprintf(&b, "| Blast radius | %s |\n", impactSummary(in.Impact))
+	fmt.Fprintf(&b, "| Change checks | %s |\n", verifySummary(in.Verify))
 	fmt.Fprintf(&b, "| Architecture | %s |\n", archSummary(in.Arch))
 	fmt.Fprintf(&b, "| Blindspots | %s |\n", missedSummary(in.Missed))
 	if in.Policy != nil {
 		fmt.Fprintf(&b, "| Policy | %s |\n", policySummary(in.Policy))
 	}
+	if in.Compat != nil {
+		fmt.Fprintf(&b, "| Compatibility | %s |\n", compatSummary(in.Compat))
+	}
 	writeConfidence(&b, in.Impact)
 	writeImpact(&b, in.Impact, rows)
+	writeVerify(&b, in.Verify, in.Hotspots, in.Impact, rows)
 	writeArch(&b, in.Arch, rows)
 	writeMissed(&b, in.Missed, rows)
 	writePolicy(&b, in.Policy, rows)
+	writeCompat(&b, in.Compat, rows)
+	writeOverlap(&b, in.Overlap, rows)
 	b.WriteString(prFooter)
 	out := b.String()
 	if len(out) > MaxPRCommentChars {
-		cut := out[:MaxPRCommentChars]
+		out = truncatePR(out)
+	}
+	return out
+}
+
+// truncatePR cuts the body at the last line break that fits, and closes a
+// code block the cut left open so the note after it is not read as code.
+func truncatePR(out string) string {
+	cut := out[:MaxPRCommentChars]
+	if i := strings.LastIndex(cut, "\n"); i >= 0 {
+		cut = cut[:i]
+	}
+	if fence := openFence(cut); fence != "" {
+		limit := MaxPRCommentChars - len(fence) - 1
+		if len(cut) > limit {
+			cut = cut[:limit]
+		}
 		if i := strings.LastIndex(cut, "\n"); i >= 0 {
 			cut = cut[:i]
 		}
-		out = cut + prTruncatedNote
+		if openFence(cut) == fence {
+			cut += "\n" + fence
+		}
 	}
-	return out
+	return cut + prTruncatedNote
 }
 
 func impactSummary(r *impact.DiffReport) string {
@@ -105,7 +148,12 @@ func impactSummary(r *impact.DiffReport) string {
 	// bound, and for this change they could not be. See impact.Risk.Undetermined.
 	s := fmt.Sprintf("**%s** risk (%d/100): %d symbols reached from %d changed symbols",
 		inline(r.Risk.Level), r.Risk.Score, r.TotalReached(), r.SeedsFound)
-	if r.Risk.Level == impact.LevelUnknown {
+	switch {
+	case r.Risk.Level == impact.LevelNone:
+		s = "**none** risk: the range changes no file"
+	case r.Risk.Level == impact.LevelUnknown && r.SeedsFound == 0:
+		s = fmt.Sprintf("**unknown** risk (%s): %d changed files", inline(r.Risk.Undetermined), len(r.ChangedFiles))
+	case r.Risk.Level == impact.LevelUnknown:
 		s = fmt.Sprintf("**unknown** risk (the callers of a changed symbol could not be determined): "+
 			"%d symbols reached from %d changed symbols", r.TotalReached(), r.SeedsFound)
 	}

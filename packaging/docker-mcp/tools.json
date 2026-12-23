@@ -1,0 +1,369 @@
+[
+  {
+    "name": "callers",
+    "description": "Find the functions and methods that call a symbol — the callers, not merely the files mentioning it. Use before changing a signature or behaviour. Every result carries a confidence tier: 'exact' is compiler-proven; 'high', 'medium' and 'low' are inferred and may be wrong. Pass min_confidence='high' for only the bindings GraphLume can defend. CRITICAL: an EMPTY result is ambiguous and unresolved calls are reported separately, so absence of callers here is NOT evidence the symbol is dead. Confirm with search before deleting anything.",
+    "arguments": [
+      {
+        "name": "count_only",
+        "type": "boolean",
+        "desc": "Return the row count only. Cheap: size a list before reading it."
+      },
+      {
+        "name": "cursor",
+        "type": "string",
+        "desc": "next_cursor from the previous answer, in place of offset."
+      },
+      {
+        "name": "exclude_tests",
+        "type": "boolean",
+        "desc": "Leave out sites in test files; the first line and verdict then describe the rest."
+      },
+      {
+        "name": "fields",
+        "type": "array",
+        "desc": "Item fields to return, e.g. symbol, path, line, why, excerpt."
+      },
+      {
+        "name": "limit",
+        "type": "integer",
+        "desc": "Most rows to return. Default 25, maximum 200."
+      },
+      {
+        "name": "line",
+        "type": "integer",
+        "desc": "Line the definition starts on, to choose among overloads."
+      },
+      {
+        "name": "min_confidence",
+        "type": "string",
+        "desc": "Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius."
+      },
+      {
+        "name": "name",
+        "type": "string",
+        "desc": "Symbol name whose relationships you want."
+      },
+      {
+        "name": "offset",
+        "type": "integer",
+        "desc": "Rows to skip; the answer names the next offset."
+      },
+      {
+        "name": "path",
+        "type": "string",
+        "desc": "File or directory of the definition, to choose between namesakes."
+      },
+      {
+        "name": "within",
+        "type": "string",
+        "desc": "Only sites in this file or directory (e.g. 'src/'); the first line and verdict then describe those alone."
+      }
+    ]
+  },
+  {
+    "name": "context",
+    "description": "Call this BEFORE EDITING, before exploring the repository by hand (overview orients; this plans a change). Give it the task in plain English and it returns the minimum set of files, symbols, tests and database tables the change touches, found by walking the call graph rather than by keyword matching. Every item states why it is there, and notable near-misses are listed with why they were excluded. Prefer it over grepping, and over search and symbol unless you are looking up one known symbol. For a vague or plain-English task, pass 3-8 identifier names the code likely uses in expand. Items give file and line range, with no source unless view is bodies; relationships below medium confidence are left out unless min_confidence asks for them.",
+    "arguments": [
+      {
+        "name": "count_only",
+        "type": "boolean",
+        "desc": "Return the row count only. Cheap: size a list before reading it."
+      },
+      {
+        "name": "cursor",
+        "type": "string",
+        "desc": "next_cursor from the previous answer, in place of offset."
+      },
+      {
+        "name": "expand",
+        "type": "array",
+        "desc": "Up to 12 identifier names the code may use, e.g. ['capturePayment','settle']; weighted below the query's words."
+      },
+      {
+        "name": "fields",
+        "type": "array",
+        "desc": "Item fields to return, e.g. symbol, path, line, why, excerpt."
+      },
+      {
+        "name": "fresh",
+        "type": "boolean",
+        "desc": "Send source in full, even lines already sent this session (e.g. after compaction)."
+      },
+      {
+        "name": "hub_degree_limit",
+        "type": "integer",
+        "desc": "Do not expand THROUGH a symbol with more than this many edges. Default 0 (off). Set it (start at 50) when a result is enormous because the walk crossed a logger, util or base class; pruned symbols are still listed and counted, their neighbours not explored."
+      },
+      {
+        "name": "limit",
+        "type": "integer",
+        "desc": "Alias of max_files."
+      },
+      {
+        "name": "max_files",
+        "type": "integer",
+        "desc": "Most items to return (default 20); max_tokens wins over it. Raise it only if the default answer is too narrow."
+      },
+      {
+        "name": "max_tokens",
+        "type": "integer",
+        "desc": "Token budget (characters / 4) to assemble the pack for, 1000 to 64000. Default 2000. A larger budget carries more source and items. The whole answer fits it; next_cursor reads on."
+      },
+      {
+        "name": "min_confidence",
+        "type": "string",
+        "desc": "Lowest confidence to return: exact, high, medium (default) or low. Pass low to see low ones, or high for proven and strong ones only."
+      },
+      {
+        "name": "offset",
+        "type": "integer",
+        "desc": "Rows to skip; the answer names the next offset."
+      },
+      {
+        "name": "seeds",
+        "type": "array",
+        "desc": "Up to 10 symbols to start the walk from, whatever the task says: ids, names or qualified names such as 'billing.Process'. A name with several definitions is refused with its candidates: re-send the id or a qualified name."
+      },
+      {
+        "name": "task",
+        "type": "string",
+        "desc": "The change you are about to make, in plain English, e.g. 'Add idempotency to payment callback processing'. Sentences work better than keywords: it is parsed for intent, not matched literally. Omit it for up to 8 suggested questions."
+      },
+      {
+        "name": "view",
+        "type": "string",
+        "desc": "'signatures' (or 'outline') adds pruned signatures and docstrings; 'bodies' adds full item source."
+      },
+      {
+        "name": "within",
+        "type": "string",
+        "desc": "Only items under this directory or file, e.g. 'src/'."
+      }
+    ]
+  },
+  {
+    "name": "definition",
+    "description": "Get a symbol's definition with a bounded source excerpt and its immediate relationships. Call this after symbol instead of reading the whole file. The excerpt may be truncated; the response says so when it is, so check that rather than assuming you have the full body.",
+    "arguments": [
+      {
+        "name": "fresh",
+        "type": "boolean",
+        "desc": "Send source in full, even lines already sent this session (e.g. after compaction)."
+      },
+      {
+        "name": "line",
+        "type": "integer",
+        "desc": "Line the definition starts on, to choose among overloads."
+      },
+      {
+        "name": "min_confidence",
+        "type": "string",
+        "desc": "Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius."
+      },
+      {
+        "name": "name",
+        "type": "string",
+        "desc": "Symbol name, e.g. 'updateStatus'."
+      },
+      {
+        "name": "path",
+        "type": "string",
+        "desc": "File or directory of the definition, to choose between namesakes."
+      }
+    ]
+  },
+  {
+    "name": "explore",
+    "description": "Deep-dive on a symbol in one call: its definition with a bounded verbatim source excerpt, upstream callers (each with a confidence tier: 'exact' is compiler-proven; 'high', 'medium', 'low' are inferred), downstream callees, blast-radius impact reach and linked HTTP routes. An empty callers result is ambiguous and does not prove absence of callers; confirm with search.",
+    "arguments": [
+      {
+        "name": "fields",
+        "type": "array",
+        "desc": "Item fields to return, e.g. symbol, path, line, why, excerpt."
+      },
+      {
+        "name": "fresh",
+        "type": "boolean",
+        "desc": "Send source in full, even lines already sent this session (e.g. after compaction)."
+      },
+      {
+        "name": "limit",
+        "type": "integer",
+        "desc": "Maximum callers/callees to return (default 10)."
+      },
+      {
+        "name": "line",
+        "type": "integer",
+        "desc": "1-based line number for precise symbol selection."
+      },
+      {
+        "name": "min_confidence",
+        "type": "string",
+        "desc": "Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius."
+      },
+      {
+        "name": "name",
+        "type": "string",
+        "desc": "Symbol name to explore."
+      },
+      {
+        "name": "path",
+        "type": "string",
+        "desc": "File path to disambiguate symbol."
+      }
+    ]
+  },
+  {
+    "name": "overview",
+    "description": "Call this to ORIENT in a repository you do not know yet; to start a task, call context instead. Reports what the project is, how much of it is indexed, its languages, and how much of the code GraphLume could resolve. The resolution figure is the important one: it says whether relationship answers for this repo are trustworthy or mostly inferred. Do not guess at coverage — this tool states it.",
+    "arguments": []
+  },
+  {
+    "name": "references",
+    "description": "Find where a symbol is used. Every result carries a confidence tier: 'exact' is compiler-proven; 'high', 'medium' and 'low' are inferred and may be wrong. Pass min_confidence='high' when a wrong result costs more than a missing one. CRITICAL: an EMPTY result is ambiguous — nothing may reference this symbol, or GraphLume could not resolve the references that exist. Never conclude a symbol is unused from an empty result; confirm with search.",
+    "arguments": [
+      {
+        "name": "count_only",
+        "type": "boolean",
+        "desc": "Return the row count only. Cheap: size a list before reading it."
+      },
+      {
+        "name": "cursor",
+        "type": "string",
+        "desc": "next_cursor from the previous answer, in place of offset."
+      },
+      {
+        "name": "exclude_tests",
+        "type": "boolean",
+        "desc": "Leave out sites in test files; the first line and verdict then describe the rest."
+      },
+      {
+        "name": "fields",
+        "type": "array",
+        "desc": "Item fields to return, e.g. symbol, path, line, why, excerpt."
+      },
+      {
+        "name": "limit",
+        "type": "integer",
+        "desc": "Most rows to return. Default 25, maximum 200."
+      },
+      {
+        "name": "line",
+        "type": "integer",
+        "desc": "Line the definition starts on, to choose among overloads."
+      },
+      {
+        "name": "min_confidence",
+        "type": "string",
+        "desc": "Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius."
+      },
+      {
+        "name": "name",
+        "type": "string",
+        "desc": "Symbol name whose relationships you want."
+      },
+      {
+        "name": "offset",
+        "type": "integer",
+        "desc": "Rows to skip; the answer names the next offset."
+      },
+      {
+        "name": "path",
+        "type": "string",
+        "desc": "File or directory of the definition, to choose between namesakes."
+      },
+      {
+        "name": "within",
+        "type": "string",
+        "desc": "Only sites in this file or directory (e.g. 'src/'); the first line and verdict then describe those alone."
+      }
+    ]
+  },
+  {
+    "name": "search",
+    "description": "Full-text search across indexed source. Prefer it over your own grep: it returns the paths of the matching files, best match first, at a fraction of the context. Use it when you know roughly what you are looking for but not where it lives, and to confirm any relationship result that came back empty, incomplete or low-confidence. For a vague or plain-English query, pass 3-8 identifier names the code likely uses in expand.",
+    "arguments": [
+      {
+        "name": "expand",
+        "type": "array",
+        "desc": "Up to 12 identifier names the code may use, e.g. ['capturePayment','settle']; weighted below the query's words."
+      },
+      {
+        "name": "fields",
+        "type": "array",
+        "desc": "Item fields to return, e.g. symbol, path, line, why, excerpt."
+      },
+      {
+        "name": "lang",
+        "type": "string",
+        "desc": "Only files in this language, e.g. 'go' or 'python'."
+      },
+      {
+        "name": "limit",
+        "type": "integer",
+        "desc": "Most files to return. Default 20, maximum 200."
+      },
+      {
+        "name": "mode",
+        "type": "string",
+        "desc": "lexical (full text), semantic (symbols by meaning, tests included) or hybrid (both, fused). Default hybrid if semantic search is enabled, else lexical."
+      },
+      {
+        "name": "offset",
+        "type": "integer",
+        "desc": "Files to skip. The answer says when more match."
+      },
+      {
+        "name": "query",
+        "type": "string",
+        "desc": "Search terms. Matches identifiers and code text; camelCase names match by their parts ('callback' finds handleCallback). Punctuation separates words: 'errors.New' finds the two side by side."
+      },
+      {
+        "name": "within",
+        "type": "string",
+        "desc": "Only files under this directory or file, e.g. 'src/'."
+      }
+    ]
+  },
+  {
+    "name": "symbol",
+    "description": "Locate a symbol's definition by name. Faster and more precise than search when you know the identifier. Every definition of the name is listed with its file and line; when there are several, pass one row's `path` and `line` to the other tools to choose it. If this returns nothing, the symbol may still exist under another name or in an unindexed file — fall back to search rather than concluding it is absent.",
+    "arguments": [
+      {
+        "name": "fields",
+        "type": "array",
+        "desc": "Item fields to return, e.g. symbol, path, line, why, excerpt."
+      },
+      {
+        "name": "kind",
+        "type": "string",
+        "desc": "Only this kind: class, interface, function, method, field, constant, type_alias."
+      },
+      {
+        "name": "match",
+        "type": "string",
+        "desc": "exact (default: the whole name, not a substring), prefix or fuzzy (prefix, substring and near-miss spellings, best first)."
+      },
+      {
+        "name": "min_confidence",
+        "type": "string",
+        "desc": "Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius."
+      },
+      {
+        "name": "name",
+        "type": "string",
+        "desc": "Symbol name, e.g. 'TransactionService'. Omit it and pass within and/or kind to list the definitions there, paged."
+      },
+      {
+        "name": "offset",
+        "type": "integer",
+        "desc": "Rows to skip; the answer names the next offset."
+      },
+      {
+        "name": "within",
+        "type": "string",
+        "desc": "Only definitions in this file or directory, e.g. 'src/'."
+      }
+    ]
+  }
+]

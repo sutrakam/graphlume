@@ -168,3 +168,90 @@ func TestOnlyMemberRuleDoesNotSayOnlyForAnOverloadedName(t *testing.T) {
 		t.Fatalf("get(a, b) bound as %+v (%s), want declaration 3", got, why)
 	}
 }
+
+// TestCallableFirstNeverClaimsHighForATiedOverload: module-level functions of
+// one name in one file, in a language whose declarations of one name are
+// different functions, are a choice unless the argument count makes it. The
+// rules that bind through callableFirst (a module's own definitions, its
+// exports, a namespace file, a single-name import) record it as bindMember
+// does: low, and overloaded in the reason.
+func TestCallableFirstNeverClaimsHighForATiedOverload(t *testing.T) {
+	specs := New(nil, Options{}).specs
+	group := func(counts ...model.Arity) []registry.SymbolIndexEntry {
+		var out []registry.SymbolIndexEntry
+		for i, n := range counts {
+			out = append(out, withParams(def(int64(1+i), "function", "a/util.kt", "emit", 10), n))
+		}
+		return out
+	}
+	kotlin := call{spec: specs.For("kotlin"), ref: argsRef(1, "emit", model.ReceiverBare, "", 5, 1)}
+	got, ok := callableFirst(kotlin, group(model.KnownArity(1), model.KnownArity(1)), ruleImportedByName)
+	if !ok || got.confidence != model.ConfidenceLow || !strings.Contains(got.reason, ", overloaded:") {
+		t.Errorf("tied overloads: %+v, %v; want low and overloaded", got, ok)
+	}
+	got, ok = callableFirst(kotlin, group(model.KnownArity(2), model.KnownArity(1)), ruleImportedByName)
+	if !ok || got.confidence != model.ConfidenceHigh || got.entry.ID != 2 {
+		t.Errorf("the count picks one: %+v, %v; want id 2 at high", got, ok)
+	}
+	// TypeScript's overload signatures are declarations of one function.
+	ts := call{spec: specs.For("typescript"), ref: argsRef(1, "emit", model.ReceiverBare, "", 5, -1)}
+	got, ok = callableFirst(ts, group(model.ArityUnknown, model.ArityUnknown), "defined in the module")
+	if !ok || got.confidence != model.ConfidenceHigh || got.entry.ID != 1 {
+		t.Errorf("one function's declarations: %+v, %v; want the first at high", got, ok)
+	}
+}
+
+// TestProducerOverloadsDisagreeAcrossFilesOfOneType: a C++ or C# type may
+// declare overloads in several files of one directory (a header and its
+// source, partial classes), as oneDeclaration groups them. When the producing
+// call took one of them by choice and another returns a different type, the
+// variable's type is open, wherever in the directory the other is declared.
+func TestProducerOverloadsDisagreeAcrossFilesOfOneType(t *testing.T) {
+	taken := def(1, "method", "a/repo.h", "Repo.find", 10)
+	taken.ReturnType = "Customer"
+	other := def(2, "method", "a/repo_extra.cc", "Repo.find", 11)
+	other.ReturnType = "Order"
+	c := call{typesNamed: func(string) []registry.SymbolIndexEntry { return []registry.SymbolIndexEntry{taken, other} }}
+	o := overloadChoice{first: taken, declared: 2, allowed: 2, differ: true}
+	producer := candidate{taken, model.ConfidenceLow, overloadedReason(ruleEnclosingType, "Repo", o)}
+	if !c.producerOverloadsDisagree(producer) {
+		t.Error("overloads declared in two files of one directory were not seen to disagree")
+	}
+	far := other
+	far.FilePath = "b/repo_extra.cc"
+	c.typesNamed = func(string) []registry.SymbolIndexEntry { return []registry.SymbolIndexEntry{taken, far} }
+	if c.producerOverloadsDisagree(producer) {
+		t.Error("a declaration in another directory was taken for an overload")
+	}
+}
+
+// A declaration with defaults or a variable tail states the counts it allows:
+// `Write(level, template)`, `Write(level, template, params object[] args)` and
+// `Write(level, ex, template)` with one call of each shape. The range rules
+// out what it cannot take, and a count both an exact declaration and a range
+// allow reaches the exact one, as Java, Kotlin and C# overload resolution do.
+func TestChooseOverloadReadsDefaultsAndVariableTails(t *testing.T) {
+	two := withParams(registry.SymbolIndexEntry{ID: 1, Name: "Write"}, model.KnownArity(2))
+	tail := withParams(registry.SymbolIndexEntry{ID: 2, Name: "Write"}, model.RangeArity(2, model.ArityUnbounded))
+	three := withParams(registry.SymbolIndexEntry{ID: 3, Name: "Write"}, model.KnownArity(3))
+	dflt := withParams(registry.SymbolIndexEntry{ID: 4, Name: "Dflt"}, model.RangeArity(1, 2))
+	group := []registry.SymbolIndexEntry{two, tail, three}
+
+	// Taken, but as a choice: the arguments' types could still mean the
+	// params one, so it is medium, not the high of a count that leaves one.
+	if o := chooseOverload(registry.Reference{ArgCount: model.KnownArity(2)}, group); o.chosen || !o.preferred || o.first.ID != 1 || o.tier() != model.ConfidenceMedium {
+		t.Errorf("2 arguments: %+v, want Write(level, template) preferred over the params one, at medium", o)
+	}
+	if o := chooseOverload(registry.Reference{ArgCount: model.KnownArity(4)}, group); !o.chosen || o.first.ID != 2 {
+		t.Errorf("4 arguments: %+v, want the params overload chosen, the only one taking 4", o)
+	}
+	if o := chooseOverload(registry.Reference{ArgCount: model.KnownArity(3)}, group); !o.preferred || o.first.ID != 3 {
+		t.Errorf("3 arguments: %+v, want the exact three-parameter overload preferred", o)
+	}
+	if o := chooseOverload(registry.Reference{ArgCount: model.KnownArity(3)}, []registry.SymbolIndexEntry{dflt, two}); o.allowed != 0 {
+		t.Errorf("3 arguments over {1-2, 2}: %+v, want none allowed", o)
+	}
+	if got := narrowByArity(registry.Reference{ArgCount: model.KnownArity(1)}, []registry.SymbolIndexEntry{dflt, two}); len(got) != 1 || got[0].ID != 4 {
+		t.Errorf("1 argument over {1-2, 2}: kept %v, want the defaulted one", got)
+	}
+}

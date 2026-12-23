@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -78,6 +80,7 @@ func ask(t *testing.T, inv *devmcp.Invoker, tool, args string) (devmcp.CallResul
 // The agent's loop: ask, edit, ask again. The second answer comes from the
 // edited code and says which file it re-indexed to get there.
 func TestTheNextAnswerAfterAnEditIncludesIt(t *testing.T) {
+	parallelTest(t)
 	root, inv := editSession(t, true)
 
 	_, p := ask(t, inv, "symbol", `{"name":"Beta"}`)
@@ -110,6 +113,7 @@ func TestTheNextAnswerAfterAnEditIncludesIt(t *testing.T) {
 // Nothing changed, nothing written: re-stamping the run on every check would
 // make every cache in the server reload for no change at all.
 func TestAnUnchangedTreeIsNotRewritten(t *testing.T) {
+	parallelTest(t)
 	root, inv := editSession(t, true)
 	finished := func() int64 {
 		t.Helper()
@@ -140,6 +144,7 @@ func TestAnUnchangedTreeIsNotRewritten(t *testing.T) {
 // A git hook's pass holding the index is not waited out: the answer is given
 // as the index stands and says another update was running.
 func TestABusyIndexIsReportedNotWaitedFor(t *testing.T) {
+	parallelTest(t)
 	root, inv := editSession(t, true)
 	lock, err := fs.TryLock(filepath.Join(root, IndexDir, "reindex.lock"))
 	if err != nil {
@@ -157,16 +162,81 @@ func TestABusyIndexIsReportedNotWaitedFor(t *testing.T) {
 }
 
 // The portal promises never to cause a write, and goes through the same
-// server: without CheckEdits there is no check and the caveat says edits are
-// invisible.
+// server: without CheckEdits there is no check, and the answer says which
+// saved files the index does not reflect.
 func TestWithoutCheckEditsNothingIsChecked(t *testing.T) {
+	parallelTest(t)
 	root, inv := editSession(t, false)
 	writeFiles(t, root, map[string]string{"b.go": "package edit\n\nfunc Beta() int { return 2 }\n"})
 	res, p := ask(t, inv, "symbol", `{"name":"Beta"}`)
 	if len(p.Items) != 0 || p.Provenance.EditsCheckedAt != "" {
 		t.Fatalf("an edit was picked up with checking off:\n%s", res.Text)
 	}
-	if !strings.Contains(p.Provenance.Caveat, "invisible to the index") {
-		t.Errorf("the caveat does not say edits are not reflected: %q", p.Provenance.Caveat)
+	if !strings.Contains(p.Provenance.Caveat, "1 file on disk differs from the index") || !strings.Contains(p.Provenance.Caveat, "b.go") ||
+		!strings.Contains(res.Text, "freshness: stale") {
+		t.Errorf("the answer does not say the saved edit is not reflected: %q\n%s", p.Provenance.Caveat, res.Text)
+	}
+}
+
+func TestACheckWritesTheRefreshStamp(t *testing.T) {
+	parallelTest(t)
+	root, inv := editSession(t, true)
+	ask(t, inv, "symbol", `{"name":"Alpha"}`)
+	if _, err := readRefreshStamp(filepath.Join(root, IndexDir)); err != nil {
+		t.Fatalf("no refresh stamp after a check: %v", err)
+	}
+}
+
+func TestEditCheckDefersDuringRebase(t *testing.T) {
+	parallelTest(t)
+	root, inv := editSession(t, true)
+	if err := os.MkdirAll(filepath.Join(root, ".git", "rebase-merge"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, root, map[string]string{
+		"conflict.go": "package edit\n\n<<<<<<< HEAD\nfunc ConflictBeta() int { return 1 }\n=======\nfunc ConflictBeta() int { return 2 }\n>>>>>>> branch\n",
+	})
+	_, p := ask(t, inv, "symbol", `{"name":"ConflictBeta"}`)
+	if len(p.Items) != 0 {
+		t.Fatalf("conflict-marker symbol was indexed during rebase: %+v", p.Items)
+	}
+	if !strings.Contains(p.Provenance.Caveat, "index held: rebase in progress") {
+		t.Errorf("caveat = %q, want 'index held: rebase in progress'", p.Provenance.Caveat)
+	}
+}
+
+// A stash or `reset --hard` moves HEAD or the index without any file the
+// agent saved: the next call must check at once, not wait out the interval.
+func TestResetHardDetectedOnNextCall(t *testing.T) {
+	parallelTest(t)
+	r, root := newTestRefresher(t)
+	gitIn := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	gitIn("init", "-q")
+	writeFiles(t, root, map[string]string{"a.txt": "one\n"})
+	gitIn("add", "a.txt")
+	gitIn("commit", "-q", "-m", "one")
+	writeFiles(t, root, map[string]string{"a.txt": "two\n"})
+	gitIn("commit", "-q", "-a", "-m", "two")
+
+	checks := 0
+	// The hook ends the check before it stamps r.last, as a real one would.
+	r.openHook = func() error { checks++; r.last = time.Now(); return errStopAfterOpen }
+	ctx := context.Background()
+	r.Refresh(ctx)
+	r.Refresh(ctx)
+	if checks != 1 {
+		t.Fatalf("an unchanged repository was checked %d times in a row, want 1 (throttled)", checks)
+	}
+	gitIn("reset", "-q", "--hard", "HEAD~1")
+	r.Refresh(ctx)
+	if checks != 2 {
+		t.Fatalf("checks = %d after reset --hard, want 2: the move was not noticed", checks)
 	}
 }

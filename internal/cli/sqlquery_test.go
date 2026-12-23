@@ -7,6 +7,7 @@ import (
 )
 
 func TestQueryRunsASelectAgainstTheCommittedRun(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	out, err := run(t, root, "query",
 		"SELECT name FROM symbols WHERE index_run_id = :run AND name IN ('Settle','Refund','Save') ORDER BY name")
@@ -21,6 +22,7 @@ func TestQueryRunsASelectAgainstTheCommittedRun(t *testing.T) {
 }
 
 func TestQueryJSONAndLimit(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	raw, err := run(t, root, "--json", "query", "SELECT name FROM symbols ORDER BY name", "--limit", "2")
 	if err != nil {
@@ -40,6 +42,7 @@ func TestQueryJSONAndLimit(t *testing.T) {
 }
 
 func TestQuerySchemaListsTheTables(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	out, err := run(t, root, "query", "--schema")
 	if err != nil {
@@ -54,6 +57,7 @@ func TestQuerySchemaListsTheTables(t *testing.T) {
 
 // The index must come out of every query exactly as it went in.
 func TestQueryRefusesAnythingButOneSelect(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	for _, bad := range []string{
 		"DELETE FROM symbols",
@@ -83,6 +87,7 @@ func TestQueryRefusesAnythingButOneSelect(t *testing.T) {
 }
 
 func TestCheckSelect(t *testing.T) {
+	parallelTest(t)
 	for in, ok := range map[string]bool{
 		"SELECT 1":                             true,
 		"  select name from symbols ; ":        true, // one trailing semicolon is fine
@@ -100,6 +105,7 @@ func TestCheckSelect(t *testing.T) {
 }
 
 func TestQueryRejectsBadFlags(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	if _, err := run(t, root, "query", "SELECT 1", "--limit", "0"); err == nil {
 		t.Error("--limit 0 must be rejected")

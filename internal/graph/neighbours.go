@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/sutrakam/graphlume/internal/store"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
@@ -156,17 +157,16 @@ func neighbourQuery(dir edgeDir, nKinds, nConfs int) string {
 	} else {
 		b.WriteString("src_id")
 	}
-	b.WriteString(", kind, confidence, evidence_file, evidence_line, evidence_col, source," +
-		" COALESCE(detail,'') FROM edges INDEXED BY ")
+	b.WriteString(", " + store.EdgeKindName("") + ", confidence, " + store.EdgeEvidenceFile("") +
+		", evidence_line, evidence_col, " + store.EdgeSourceName("") +
+		", COALESCE(detail,'') FROM edges INDEXED BY ")
 	if dir == dirOut {
 		b.WriteString("idx_edges_src WHERE index_run_id = ? AND src_id = ?")
 	} else {
 		b.WriteString("idx_edges_dst WHERE index_run_id = ? AND dst_id = ?")
 	}
 	if nKinds > 0 {
-		b.WriteString(" AND kind IN (")
-		writePlaceholders(&b, nKinds)
-		b.WriteString(")")
+		b.WriteString(" AND " + store.EdgeKindIDIn("", nKinds))
 	}
 	if nConfs > 0 {
 		b.WriteString(" AND confidence IN (")

@@ -466,3 +466,107 @@ func TestSymbolsByNameIsDeterministicAcrossInsertionOrder(t *testing.T) {
 		t.Errorf("winner is %q, want the path-first declaration", forward)
 	}
 }
+
+func TestDockerfileDirIsADirectoryStrictlyInsideTheContext(t *testing.T) {
+	cases := []struct{ ctx, df, want string }{
+		{"backend", "user/Dockerfile", "backend/user"},
+		{"backend", `user\Dockerfile`, "backend/user"},
+		{"backend", "user/sub/Dockerfile.prod", "backend/user/sub"},
+		{"", "svc/Dockerfile", "svc"},
+		{"backend", "Dockerfile", ""},
+		{"backend", "", ""},
+		{"backend", "../other/Dockerfile", ""},
+		{"backend", "/abs/Dockerfile", ""},
+		{"backend", "https://example.com/svc/Dockerfile", ""},
+		{"", "https://example.com/svc/Dockerfile", ""},
+		{"", "Dockerfile", ""},
+		{"", "../Dockerfile", ""},
+		{"", "../other/Dockerfile", ""},
+		{"", "svc/../../other/Dockerfile", ""},
+		{"backend", "user/../../other/Dockerfile", ""},
+	}
+	for _, c := range cases {
+		if got := dockerfileDir(c.ctx, c.df); got != c.want {
+			t.Errorf("dockerfileDir(%q, %q) = %q, want %q", c.ctx, c.df, got, c.want)
+		}
+	}
+}
+
+// C-17: seven services of a real repository share `build: backend/python` and differ only by
+// `dockerfile: <svc>/Dockerfile`; 2,756 endpoints were refused as ambiguous.
+func TestServicesSharingAContextAreSeparatedByTheirDockerfile(t *testing.T) {
+	ctx := context.Background()
+	r, _ := newTestRegistry(t)
+	run, err := r.BeginRun(ctx, "auto", "rev")
+	if err != nil {
+		t.Fatalf("begin run: %v", err)
+	}
+	stageManifest(t, r, run.ID, "deploy/docker-compose.yml", []InfraUnit{
+		{Name: "user", Type: "service", Format: "compose", BuildContext: "../backend", Dockerfile: "user/Dockerfile", Line: 2},
+		{Name: "task", Type: "service", Format: "compose", BuildContext: "../backend", Dockerfile: "task/Dockerfile", Line: 8},
+	}, nil)
+
+	got, err := r.UnitsForPath(ctx, run.ID, "backend/user/app/routes.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Name != "user" || got[0].Ambiguous {
+		t.Fatalf("want the user service alone, got %+v", got)
+	}
+	shared, err := r.UnitsForPath(ctx, run.ID, "backend/shared/health.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(shared) != 2 || !shared[0].Ambiguous {
+		t.Fatalf("shared code ships in both and must stay ambiguous, got %+v", shared)
+	}
+
+	addEndpoint(t, r, run.ID, "backend/user/app/routes.py", "GET /users")
+	addEndpoint(t, r, run.ID, "backend/task/app/routes.py", "GET /tasks")
+	addEndpoint(t, r, run.ID, "backend/shared/health.py", "GET /health")
+	st, err := r.BindInfraUnits(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("bind: %v", err)
+	}
+	if st.Bound != 2 || st.Ambiguous != 1 || st.Edges != 2 {
+		t.Fatalf("want 2 bound, 1 ambiguous, 2 edges: %+v", st)
+	}
+}
+
+// A unit whose Dockerfile is at the context root (or that names none) most
+// likely copies the whole context, a sibling's Dockerfile directory included.
+// It says nothing about which part of the context it is, so it cannot be
+// ruled out: the file stays ambiguous rather than binding to the sibling alone.
+func TestARootDockerfileUnitIsNotRuledOutByASiblingsDockerfileDirectory(t *testing.T) {
+	for _, rootDF := range []string{"", "Dockerfile"} {
+		t.Run("dockerfile="+rootDF, func(t *testing.T) {
+			ctx := context.Background()
+			r, _ := newTestRegistry(t)
+			run, err := r.BeginRun(ctx, "auto", "rev")
+			if err != nil {
+				t.Fatalf("begin run: %v", err)
+			}
+			stageManifest(t, r, run.ID, "docker-compose.yml", []InfraUnit{
+				{Name: "api", Type: "service", Format: "compose", BuildContext: "backend", Dockerfile: rootDF, Line: 2},
+				{Name: "worker", Type: "service", Format: "compose", BuildContext: "backend", Dockerfile: "worker/Dockerfile", Line: 8},
+			}, nil)
+
+			got, err := r.UnitsForPath(ctx, run.ID, "backend/worker/tasks.py")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 2 || !got[0].Ambiguous {
+				t.Fatalf("api's root Dockerfile may copy worker/ too; want both, ambiguous, got %+v", got)
+			}
+
+			addEndpoint(t, r, run.ID, "backend/worker/tasks.py", "GET /tasks")
+			st, err := r.BindInfraUnits(ctx, run.ID)
+			if err != nil {
+				t.Fatalf("bind: %v", err)
+			}
+			if st.Bound != 0 || st.Ambiguous != 1 || st.Edges != 0 {
+				t.Fatalf("want the endpoint refused as ambiguous: %+v", st)
+			}
+		})
+	}
+}

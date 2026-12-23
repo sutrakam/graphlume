@@ -157,9 +157,11 @@ type Site struct {
 	Package string
 	// Local is true for a document-scoped symbol (a variable, a parameter).
 	Local bool
-	// Col is the 0-based column the occurrence starts at, in the document's
-	// position encoding, and Len how many units it spans (0 when it spans
-	// lines). With Line they place the occurrence against a parsed reference.
+	// Col is the 0-based column the occurrence starts at, in bytes when the
+	// document's text was available (Options.Text), else in the document's
+	// position encoding, and Len how many of those units it spans (0 when it
+	// spans lines). With Line they place the occurrence against a parsed
+	// reference.
 	Col, Len int
 	// Declared is true for a local symbol this same document defines (a
 	// variable, a parameter, a function written inside another function), as
@@ -197,6 +199,16 @@ func (f *FileFacts) LocalIDs() map[string]int64 {
 // caller is the only layer that knows whether the missing target should have
 // existed.
 func (f *FileFacts) Edges(lookup func(fqn string) (int64, bool)) ([]model.Edge, []Relation, error) {
+	edges, _, unresolved, err := f.RelationEdges(lookup)
+	return edges, unresolved, err
+}
+
+// RelationEdges is Edges, also returning the relation each edge was built
+// from: from[i] made edges[i]. Edge stamps every edge exact, which is only
+// true when both endpoints were joined to the index directly; a caller that
+// matched some definitions less directly (by name alone) needs to know which
+// edges rest on those, to store them as less than proof.
+func (f *FileFacts) RelationEdges(lookup func(fqn string) (int64, bool)) (edges []model.Edge, from []Relation, unresolved []Relation, err error) {
 	local := f.LocalIDs()
 	resolve := func(fqn string) (int64, bool) {
 		if id, ok := local[fqn]; ok {
@@ -208,8 +220,8 @@ func (f *FileFacts) Edges(lookup func(fqn string) (int64, bool)) ([]model.Edge, 
 		return lookup(fqn)
 	}
 
-	edges := make([]model.Edge, 0, len(f.Relations))
-	var unresolved []Relation
+	edges = make([]model.Edge, 0, len(f.Relations))
+	from = make([]Relation, 0, len(f.Relations))
 	for _, r := range f.Relations {
 		src, ok := resolve(r.SrcFQN)
 		if !ok {
@@ -225,9 +237,10 @@ func (f *FileFacts) Edges(lookup func(fqn string) (int64, bool)) ([]model.Edge, 
 		}
 		e, err := r.Edge(src, dst)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		edges = append(edges, e)
+		from = append(from, r)
 	}
-	return edges, unresolved, nil
+	return edges, from, unresolved, nil
 }

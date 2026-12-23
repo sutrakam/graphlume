@@ -125,7 +125,7 @@ func runSystemContracts(cmd *cobra.Command) error {
 	if !rep.Complete() {
 		// The same verdict, and the same code, as `system`: the report is on
 		// stdout and names the missing members itself.
-		return &ExitCodeError{Code: systemExitIncomplete, Silent: true,
+		return &ExitCodeError{Code: systemExitIncomplete, Legacy: 2, Silent: true,
 			Err: fmt.Errorf("system contracts: %d member(s) could not be read; every count is a floor",
 				len(rep.UnavailableMembers))}
 	}

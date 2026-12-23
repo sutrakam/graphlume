@@ -1,0 +1,20 @@
+package cli
+
+import (
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/store"
+)
+
+// configureStorageProcess applies the user config's process-wide storage
+// settings. Execute calls it before any command runs, because OFD locking
+// cannot be switched after the first database lock, and hook and statusline
+// skip the root's PersistentPreRunE.
+func configureStorageProcess() store.ProcessSettings {
+	s := config.LoadStorageSettings()
+	registry.SetBatchMaxAge(s.BatchMaxAgeDuration())
+	return store.ConfigureProcess(store.ProcessOptions{
+		OFDLocking: s.OFDLocking,
+		Fdatasync:  s.Fdatasync,
+	})
+}

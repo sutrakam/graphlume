@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -123,6 +124,10 @@ type CallBindStats struct {
 	// UnboundPaths is a bounded, sorted sample of targets that did not bind, so
 	// the number above can be acted on.
 	UnboundPaths []string
+	// Gateway counts gateway route-table entries (see analyze/api/gateway.go)
+	// and GatewayBound those that matched at least one route of the service
+	// they name; GatewayRoutes is how many routes they reached in all.
+	Gateway, GatewayBound, GatewayRoutes int64
 }
 
 // BindClientCalls resolves staged calls into CONSUMES edges.
@@ -131,6 +136,16 @@ type CallBindStats struct {
 // writes only the edges that are missing, so it is safe to call from both a
 // full index and an incremental update — exactly as BindTableAccesses is.
 func (r *Registry) BindClientCalls(ctx context.Context, runID int64) (CallBindStats, error) {
+	return r.bindClientCalls(ctx, runID, nil, false)
+}
+
+// BindClientCallsIn binds the client calls of the given files only, for an
+// incremental pass in which no endpoint was declared, changed or removed.
+func (r *Registry) BindClientCallsIn(ctx context.Context, runID int64, fileIDs []int64) (CallBindStats, error) {
+	return r.bindClientCalls(ctx, runID, fileIDs, true)
+}
+
+func (r *Registry) bindClientCalls(ctx context.Context, runID int64, fileIDs []int64, scoped bool) (CallBindStats, error) {
 	var st CallBindStats
 
 	routes, err := r.endpointRoutes(ctx, runID)
@@ -146,12 +161,18 @@ func (r *Registry) BindClientCalls(ctx context.Context, runID int64) (CallBindSt
 	// order — an ambiguity is refused rather than resolved by whoever came
 	// first — but the edge batch and the unbound sample do, and determinism is
 	// load-bearing here (see digest.go).
-	rows, err := r.db.QueryContext(ctx, `
+	q := `
 		SELECT id, file_id, method, path, COALESCE(src_symbol_id, 0),
-		       start_line, dynamic, confidence
+		       start_line, dynamic, confidence, client
 		  FROM client_calls
-		 WHERE index_run_id = ?
-		 ORDER BY file_id, start_line, path, id`, runID)
+		 WHERE index_run_id = ?`
+	args := []any{runID}
+	if scoped {
+		q += ` AND file_id IN (SELECT value FROM json_each(?))`
+		args = append(args, jsonIDs(fileIDs))
+	}
+	rows, err := r.db.QueryContext(ctx, q+`
+		 ORDER BY file_id, start_line, path, id`, args...)
 	if err != nil {
 		return st, fmt.Errorf("registry: read client calls: %w", err)
 	}
@@ -168,12 +189,50 @@ func (r *Registry) BindClientCalls(ctx context.Context, runID int64) (CallBindSt
 			id, fileID, srcID int64
 			method, path      string
 			line, dynamic     int
-			conf              string
+			conf, client      string
 		)
-		if err := rows.Scan(&id, &fileID, &method, &path, &srcID, &line, &dynamic, &conf); err != nil {
+		if err := rows.Scan(&id, &fileID, &method, &path, &srcID, &line, &dynamic, &conf, &client); err != nil {
 			return st, err
 		}
 		st.Total++
+
+		if svc, ok := strings.CutPrefix(client, gatewayClientPrefix); ok {
+			// A gateway route-table entry: every route under the prefix that
+			// the named service declares. None is a gap, recorded as unbound.
+			st.Gateway++
+			ids := matchGateway(routes, path, svc)
+			if len(ids) == 0 {
+				st.Unbound++
+				if len(unbound) < maxUnboundSamples {
+					unbound["gateway "+path+" -> "+svc] = struct{}{}
+				}
+				bindings = append(bindings, accessBinding{id: id, boundTo: 0})
+				continue
+			}
+			st.Bound++
+			st.GatewayBound++
+			st.GatewayRoutes += int64(len(ids))
+			bindings = append(bindings, accessBinding{id: id, boundTo: ids[0]})
+			if srcID == 0 {
+				continue
+			}
+			for _, eid := range ids {
+				edges = append(edges, model.Edge{
+					SrcID: srcID, DstID: eid, Kind: model.EdgeConsumes,
+					// The table states the prefix and the service; that a
+					// given request takes this entry is the gateway's run-time
+					// match, so the edge is inferred, not proven.
+					Confidence: model.ConfidenceMedium,
+					Evidence: model.Evidence{
+						FilePath: filePaths[fileID],
+						Range:    model.Range{Start: model.Position{Line: line}},
+						Source:   model.SourceSourceCode,
+						Detail:   "gateway: prefix " + path + " forwarded to " + svc,
+					},
+				})
+			}
+			continue
+		}
 		if dynamic == 1 {
 			st.Dynamic++
 		}
@@ -202,17 +261,19 @@ func (r *Registry) BindClientCalls(ctx context.Context, runID int64) (CallBindSt
 			continue
 		}
 
-		edges = append(edges, model.Edge{
-			SrcID: srcID, DstID: m.endpointID,
-			Kind:       model.EdgeConsumes,
-			Confidence: m.confidence,
-			Evidence: model.Evidence{
-				FilePath: filePaths[fileID],
-				Range:    model.Range{Start: model.Position{Line: line}},
-				Source:   model.SourceSourceCode,
-				Detail:   m.detail,
-			},
-		})
+		for _, eid := range append([]int64{m.endpointID}, m.copies...) {
+			edges = append(edges, model.Edge{
+				SrcID: srcID, DstID: eid,
+				Kind:       model.EdgeConsumes,
+				Confidence: m.confidence,
+				Evidence: model.Evidence{
+					FilePath: filePaths[fileID],
+					Range:    model.Range{Start: model.Position{Line: line}},
+					Source:   model.SourceSourceCode,
+					Detail:   m.detail,
+				},
+			})
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return st, err
@@ -255,8 +316,37 @@ func callLabel(method, path string, dynamic bool) string {
 // routeCandidate is one endpoint node, pre-canonicalised for matching.
 type routeCandidate struct {
 	id     int64
+	file   string   // the declaring file's path, for a gateway's service filter
 	method string   // lowercased, "" means ANY
 	segs   []string // canonical path segments, "*" for a parameter
+	hash   string   // the declaring file's content hash
+	fileID int64
+	// svc is the body hash of the service declaration a .proto rpc sits
+	// in, "" for any other endpoint.
+	svc     string
+	svcName string // the service of a gRPC endpoint, as declared
+}
+
+// protoCopies reports whether candidates that all match one call are the same
+// rpc declared in copies of one proto file, and returns their ids. Copies of
+// one contract are one answer, not several. same is true when the files are
+// byte-identical; otherwise every copy declares a service whose text is
+// identical (the files differ elsewhere, a go_package option, a comment), which
+// is weaker evidence, since the package could differ.
+func protoCopies(cands []routeCandidate) (ids []int64, same, ok bool) {
+	same, svc := true, true
+	for _, c := range cands {
+		if c.method != "rpc" || !strings.HasSuffix(c.file, ".proto") {
+			return nil, false, false
+		}
+		same = same && c.hash != "" && c.hash == cands[0].hash
+		svc = svc && c.svc != "" && c.svc == cands[0].svc
+		ids = append(ids, c.id)
+	}
+	if !same && !svc {
+		return nil, false, false
+	}
+	return ids, same, true
 }
 
 // endpointRoutes loads the run's endpoint nodes in a stable order.
@@ -266,10 +356,10 @@ type routeCandidate struct {
 // api.Route.Signature produced when the node was written.
 func (r *Registry) endpointRoutes(ctx context.Context, runID int64) ([]routeCandidate, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT s.id, s.name
+		SELECT s.id, s.name, f.path, COALESCE(f.content_hash, ''), s.file_id
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
-		 WHERE s.index_run_id = ? AND s.kind = ?
+		 WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package')
 		 ORDER BY f.path, s.start_line, s.name, s.id`,
 		runID, string(model.KindEndpoint))
 	if err != nil {
@@ -280,18 +370,85 @@ func (r *Registry) endpointRoutes(ctx context.Context, runID int64) ([]routeCand
 	var out []routeCandidate
 	for rows.Next() {
 		var id int64
-		var name string
-		if err := rows.Scan(&id, &name); err != nil {
+		var name, file, hash string
+		var fileID int64
+		if err := rows.Scan(&id, &name, &file, &hash, &fileID); err != nil {
 			return nil, err
+		}
+		if strings.HasPrefix(name, "PAGE ") {
+			// A client-side page route is shown by the app, not requested
+			// from a server: no client call is a request to it.
+			continue
 		}
 		method, path := splitSignature(name)
 		out = append(out, routeCandidate{
 			id:     id,
+			file:   file,
 			method: canonMethod(method),
 			segs:   canonSegments(path),
+			hash:   hash,
+			fileID: fileID,
 		})
+		if svc, ok := grpcService(name); ok {
+			out[len(out)-1].svcName = svc
+		}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, r.protoServiceHashes(ctx, runID, out)
+}
+
+// protoServiceHashes fills each .proto rpc candidate's svc with the body hash
+// of the service declaration it belongs to, so copies of one service in files
+// that differ elsewhere can be told apart from different services.
+func (r *Registry) protoServiceHashes(ctx context.Context, runID int64, routes []routeCandidate) error {
+	type key struct {
+		file int64
+		svc  string
+	}
+	want := map[key][]int{}
+	names := map[string]bool{}
+	for i, rt := range routes {
+		if rt.method != "rpc" || !strings.HasSuffix(rt.file, ".proto") || rt.svcName == "" {
+			continue
+		}
+		k := key{rt.fileID, rt.svcName}
+		want[k] = append(want[k], i)
+		names[rt.svcName] = true
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	list := make([]any, 0, len(names)+2)
+	list = append(list, runID, string(model.KindInterface))
+	marks := make([]string, 0, len(names))
+	for n := range names {
+		list = append(list, n)
+		marks = append(marks, "?")
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT file_id, name, COALESCE(CAST(body_hash AS TEXT), '')
+		  FROM symbols
+		 WHERE index_run_id = ? AND kind = ? AND name IN (`+strings.Join(marks, ",")+`)`, list...)
+	if err != nil {
+		return fmt.Errorf("registry: read proto services: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var fileID int64
+		var name, hash string
+		if err := rows.Scan(&fileID, &name, &hash); err != nil {
+			return err
+		}
+		if hash == "0" {
+			continue // not computed
+		}
+		for _, i := range want[key{fileID, name}] {
+			routes[i].svc = hash
+		}
+	}
+	return rows.Err()
 }
 
 // splitSignature separates "GET /api/orders/{id}" into verb and path.
@@ -401,6 +558,9 @@ type callMatch struct {
 	bound      bool
 	ambiguous  bool
 	endpointID int64
+	// copies are further endpoints the call consumes alongside endpointID:
+	// the same rpc declared in identical copies of one proto file.
+	copies     []int64
 	confidence model.Confidence
 	detail     string
 }
@@ -472,6 +632,21 @@ func matchCall(
 		}
 	}
 	if len(exact) > 1 {
+		if ids, same, ok := protoCopies(exact); ok {
+			// One rpc of one contract, vendored into several services'
+			// directories: the call consumes that contract wherever it is
+			// declared, so it binds to every copy rather than to none.
+			m := callMatch{
+				bound: true, endpointID: ids[0], copies: ids[1:],
+				confidence: conf,
+				detail:     "literal path match; the same rpc is declared in " + strconv.Itoa(len(ids)) + " identical proto files",
+			}
+			if !same {
+				m.confidence = demote(conf)
+				m.detail = "literal path match; the rpc's service is declared identically in " + strconv.Itoa(len(ids)) + " proto files"
+			}
+			return m
+		}
 		return callMatch{ambiguous: true}
 	}
 	if len(wild) == 1 {
@@ -576,39 +751,9 @@ func matchByPrefix(routes []routeCandidate, method, rawPath string, segs []strin
 }
 
 // markCallBindings records each call's outcome.
-//
-// Mirrors markBindings for table accesses rather than sharing it: the two write
-// different tables, and parameterising the table name into the UPDATE would put
-// a SQL identifier in a variable for the sake of six saved lines.
 func (r *Registry) markCallBindings(ctx context.Context, bindings []accessBinding) error {
-	if len(bindings) == 0 {
-		return nil
-	}
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("registry: mark call bindings: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	stmt, err := tx.PrepareContext(ctx,
-		`UPDATE client_calls SET bound_symbol_id = ?, binding = ? WHERE id = ?`)
-	if err != nil {
-		return fmt.Errorf("registry: mark call bindings: prepare: %w", err)
-	}
-	defer func() { _ = stmt.Close() }()
-
-	for _, b := range bindings {
-		var target any
-		status := "unbound"
-		if b.boundTo > 0 {
-			target = b.boundTo
-			status = "bound"
-		}
-		if _, err := stmt.ExecContext(ctx, target, status, b.id); err != nil {
-			return fmt.Errorf("registry: mark call binding %d: %w", b.id, err)
-		}
-	}
-	return tx.Commit()
+	return r.writeBindings(ctx, "call bindings",
+		`UPDATE client_calls SET bound_symbol_id = ?, binding = ? WHERE id = ?`, bindings)
 }
 
 // ClientCallUsage is one staged call and what it resolved to, for reporting.
@@ -679,18 +824,29 @@ func (r *Registry) ReplaceFileCalls(ctx context.Context, runID, fileID int64, ca
 	if len(calls) == 0 {
 		return nil
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: replace file calls: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := replaceFileCallsTx(ctx, tx, runID, fileID, calls); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
+// replaceFileCallsTx is ReplaceFileCalls on a caller's transaction.
+func replaceFileCallsTx(ctx context.Context, tx *sql.Tx, runID, fileID int64, calls []ClientCall) error {
+	if len(calls) == 0 {
+		return nil
+	}
+	st := newTxStmts(tx)
 	for _, c := range calls {
 		var src any
 		if c.SrcID > 0 {
 			src = c.SrcID
 		}
-		if _, err := tx.ExecContext(ctx, `
+		if _, err := st.exec(ctx, `
 			INSERT INTO client_calls
 				(index_run_id, file_id, method, path, client, src_symbol_id, start_line, dynamic, confidence, binding)
 			VALUES (?,?,?,?,?,?,?,?,?, 'pending')`,
@@ -700,5 +856,40 @@ func (r *Registry) ReplaceFileCalls(ctx context.Context, runID, fileID int64, ca
 			return fmt.Errorf("registry: re-add client call %q: %w", c.Path, err)
 		}
 	}
-	return tx.Commit()
+	return nil
+}
+
+// gatewayClientPrefix marks a staged call that is a gateway route-table entry;
+// the rest of the client column is the service it forwards to.
+const gatewayClientPrefix = "gateway:"
+
+// GatewayClient is the client column for a gateway entry forwarding to service.
+func GatewayClient(service string) string { return gatewayClientPrefix + service }
+
+// matchGateway returns the routes a gateway entry reaches: those whose path
+// starts with prefix (whole segments; a route parameter matches any segment)
+// and whose declaring file lies under a directory named service.
+func matchGateway(routes []routeCandidate, prefix, service string) []int64 {
+	want := canonSegments(prefix)
+	if len(want) == 0 || service == "" {
+		return nil
+	}
+	dir := "/" + strings.ToLower(service) + "/"
+	var out []int64
+	for _, r := range routes {
+		if !strings.Contains("/"+strings.ToLower(r.file), dir) || len(r.segs) < len(want) {
+			continue
+		}
+		ok := true
+		for i, w := range want {
+			if r.segs[i] != w && r.segs[i] != "*" {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			out = append(out, r.id)
+		}
+	}
+	return out
 }

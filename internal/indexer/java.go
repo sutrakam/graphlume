@@ -17,8 +17,19 @@ package indexer
 //     hit the javadoc plugin, then checkstyle.
 //
 // The first is not fixable from here. The second and third are.
-func javaArgs(p Project, indexPath string) []string {
-	args := []string{"index", "--output", indexPath}
+func javaArgs(p Project, indexPath, targetroot string) []string {
+	return javaArgsWith(p, indexPath, targetroot, false)
+}
+
+// javaArgsWith is javaArgs with, when offline, the Gradle build told to
+// resolve nothing from the network (`--offline` after `--`; scip-java v0.14.1
+// passes everything after `--` to gradle). A Maven build is made offline by
+// the MAVEN_ARGS environment variable instead (see dockerJavaCommand).
+func javaArgsWith(p Project, indexPath, targetroot string, offline bool) []string {
+	// --targetroot keeps SemanticDB out of the repository's target/ and
+	// build/ (scip-java's default is <build dir>/scip-targetroot). Both
+	// scip-java flags come before `--`.
+	args := []string{"index", "--output", indexPath, "--targetroot", targetroot}
 
 	if tool := javaBuildTool(p); tool != "" {
 		// Chosen from the marker FILES, never from their contents: a build
@@ -26,7 +37,11 @@ func javaArgs(p Project, indexPath string) []string {
 		args = append(args, "--build-tool="+tool)
 	}
 
-	if extra := javaBuildArgs(p); len(extra) > 0 {
+	extra := javaBuildArgs(p)
+	if offline && javaBuildTool(p) == "gradle" {
+		extra = append(append([]string(nil), extra...), "--offline")
+	}
+	if len(extra) > 0 {
 		// Everything after `--` goes to the build tool rather than to
 		// scip-java.
 		args = append(args, "--")
@@ -53,10 +68,13 @@ func javaBuildTool(p Project) string {
 		return "maven"
 	case gradle:
 		return "gradle"
+	case isBazelProject(p):
+		return "bazel"
+	case isSbtProject(p):
+		return "sbt"
 	default:
-		// scip-java also understands Bazel and sbt, which GraphLume does not
-		// detect. Saying nothing lets scip-java decide for itself rather than
-		// being told something wrong.
+		// Saying nothing lets scip-java decide for itself rather than being
+		// told something wrong.
 		return ""
 	}
 }
@@ -96,13 +114,47 @@ func javaBuildArgs(p Project) []string {
 			"-Denforcer.skip=true",
 			"-Danimal.sniffer.skip=true",
 			"-Djacoco.skip=true",
+			// Gives the forked compiler one JVM option, so Maven hands the
+			// javac scip-java substitutes a -J argument. That substitute is a
+			// bash script under `set -u`, and with no -J argument it expands
+			// an empty array, which bash 3.2 -- macOS's /bin/bash -- rejects
+			// as unbound: the script exits before javac runs and Maven
+			// reports a bare "Compilation failure" (pay-core, Spring Boot
+			// 3.4 on JDK 25). An initial heap only: no ceiling is set, so the
+			// compiler keeps whatever memory it would have had.
+			"-Dmaven.compiler.meminitial=64m",
 			// Properties only past this point, never a flag: scip-java adds
 			// its own --batch-mode, and a second one broke its parsing.
 		}
 	case "gradle":
-		// Same shape: the task comes first, then the exclusions.
-		return []string{"build", "-x", "test", "-x", "javadoc", "-x", "checkstyleMain"}
+		// Only compilation, asked for directly: `classes` compiles the main
+		// sources in every project that has them and runs nothing else. The
+		// earlier `build -x test -x javadoc -x checkstyleMain` failed outright
+		// on any project without a checkstyle plugin ("Task 'checkstyleMain'
+		// not found", spring-petclinic-kotlin), since Gradle refuses to
+		// exclude a task that does not exist.
+		return []string{"classes"}
 	default:
 		return nil
 	}
+}
+
+// KotlinCovered says whether scip-java's run on this project compiles Kotlin.
+// It does through Gradle only. Checked against the latest scip-java release
+// (v0.14.2, docs/getting-started.md): the build tool table lists Kotlin as
+// supported for Gradle and not supported for Maven, and names the
+// kotlin-maven-plugin as unsupported. A repository with both build files is
+// driven by Maven (javaBuildTool). A
+// Kotlin file in such a project keeps its tree-sitter grade; it is not
+// counted as compiler-covered.
+func KotlinCovered(p Project) bool { return javaBuildTool(p) == "gradle" }
+
+// JavaLanguageFamily is the file languages scip-java reads for this project:
+// Java and Scala always, Kotlin only where KotlinCovered.
+func JavaLanguageFamily(p Project) map[string]bool {
+	fam := map[string]bool{"java": true, "scala": true}
+	if KotlinCovered(p) {
+		fam["kotlin"] = true
+	}
+	return fam
 }

@@ -76,8 +76,8 @@ func TestDockerCredentialHelperResolvesLikeTheCLI(t *testing.T) {
 func dockerPinFor(t *testing.T) Pin {
 	t.Helper()
 	pin, ok := PinFor(LangJava)
-	if !ok || pin.Channel != ChannelDocker || pin.ImageDigest == "" {
-		t.Fatalf("the Java pin is expected to be a digest-pinned image: %+v", pin)
+	if !ok || pin.Image == "" || pin.ImageDigest == "" {
+		t.Fatalf("the Java pin is expected to carry a digest-pinned image: %+v", pin)
 	}
 	return pin
 }

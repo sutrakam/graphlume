@@ -8,7 +8,7 @@
 # same data `go version -m` prints), so it describes what shipped rather than
 # what go.mod allows.
 #
-#   graphlume_<version>_<os>_<arch>.tar.gz|zip  ->  graphlume_<version>_<os>_<arch>.cdx.json
+#   graphlume_<version>_<os>_<arch>.tar.xz|zip  ->  graphlume_<version>_<os>_<arch>.cdx.json
 #
 # The generator is cyclonedx-gomod, built from source at a pinned version by
 # the Go toolchain. No account, token or hosted service is involved.
@@ -58,7 +58,7 @@ if [ -z "$gomod" ]; then
 fi
 
 count=0
-for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64; do
+for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
   os="${target%/*}"
   arch="${target#*/}"
   name="graphlume_${version}_${os}_${arch}"
@@ -70,9 +70,9 @@ for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64; d
     [ -f "$archive" ] || { echo "error: missing release archive: $archive" >&2; exit 1; }
     unzip -q "$archive" "$binary" -d "$work/$name"
   else
-    archive="$dist/$name.tar.gz"
+    archive="$dist/$name.tar.xz"
     [ -f "$archive" ] || { echo "error: missing release archive: $archive" >&2; exit 1; }
-    tar -xzf "$archive" -C "$work/$name" "$binary"
+    tar -xJf "$archive" -C "$work/$name" "$binary"
   fi
   # `go version -m`, which the generator runs, refuses a file that is not
   # executable; unzip does not always restore the bit.

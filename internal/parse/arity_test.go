@@ -371,7 +371,7 @@ function run(calc: Calculator) {
 	}
 }
 
-// TestJavaVariadicArityIsUnknown verifies that varargs methods are reported as unknown.
+// TestJavaVariadicArityIsUnknown verifies that varargs methods carry no exact count, only a range.
 func TestJavaVariadicArityIsUnknown(t *testing.T) {
 	const src = `package com.example;
 
@@ -386,7 +386,11 @@ class Varargs {
 			t.Fatalf("%s: symbol not found", name)
 		}
 		if got.Known() {
-			t.Errorf("%s: arity reported as %d, want unknown", name, got.Count())
+			t.Errorf("%s: arity reported as %d, want no exact count", name, got.Count())
+		}
+		// A variable tail is "this many or more": the fixed parameters before it.
+		if min, max, ok := got.Range(); !ok || max != model.ArityUnbounded || min != map[string]int{"varOnly": 0, "mixed": 1}[name] {
+			t.Errorf("%s: range %d..%d (%v), want the fixed parameters and no upper end", name, min, max, ok)
 		}
 	}
 }

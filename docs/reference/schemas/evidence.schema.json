@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "changed": {
+      "items": {
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "fqn": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "symbol": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "fqn",
+          "line",
+          "symbol"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "command": {
+      "type": "string"
+    },
+    "confidence_floor": {
+      "type": "string"
+    },
+    "edge_count": {
+      "type": "integer"
+    },
+    "edges": {
+      "items": {
+        "properties": {
+          "confidence": {
+            "type": "string"
+          },
+          "from": {
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "fqn": {
+                "type": "string"
+              },
+              "line": {
+                "type": "integer"
+              },
+              "symbol": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "file",
+              "fqn",
+              "line",
+              "symbol"
+            ],
+            "type": "object"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "provenance": {
+            "properties": {
+              "detail": {
+                "type": "string"
+              },
+              "prior_confidence": {
+                "type": "string"
+              },
+              "prior_source": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "source"
+            ],
+            "type": "object"
+          },
+          "site": {
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "line": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "file",
+              "line"
+            ],
+            "type": "object"
+          },
+          "to": {
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "fqn": {
+                "type": "string"
+              },
+              "line": {
+                "type": "integer"
+              },
+              "symbol": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "file",
+              "fqn",
+              "line",
+              "symbol"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "confidence",
+          "from",
+          "kind",
+          "provenance",
+          "site",
+          "to"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "index": {
+      "properties": {
+        "commit": {
+          "type": "string"
+        },
+        "proof_source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "commit"
+      ],
+      "type": "object"
+    },
+    "range": {
+      "properties": {
+        "base": {
+          "type": "string"
+        },
+        "head": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "base",
+        "head"
+      ],
+      "type": "object"
+    },
+    "schema": {
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "description": "The version of this document's shape. It changes only when a field is removed or its meaning changes.",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "changed",
+    "command",
+    "confidence_floor",
+    "edge_count",
+    "edges",
+    "index",
+    "schema"
+  ],
+  "title": "evidence",
+  "type": "object"
+}

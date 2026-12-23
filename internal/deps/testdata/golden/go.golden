@@ -1,0 +1,83 @@
+package go example.com/payments v1.4.0 (module example.com/payments, 1 files skipped)
+  function Backoff [high] backoff_unix.go:6
+    sig: func Backoff(n int) int
+    doc: Backoff is how long to wait before retry n.
+  class Charge [high] charge.go:6
+    sig: type Charge struct
+    doc: Charge is one payment.
+  class ChargeOption [high] client.go:62
+    sig: type ChargeOption func(*chargeOptions)
+    doc: ChargeOption changes how Charge behaves.
+  class Client [high] client.go:31
+    sig: type Client struct
+    doc: Client calls the payments API.
+  class Currency [high] client.go:23
+    sig: type Currency string
+    doc: Currency is an ISO 4217 code in lower case.
+  variable DefaultClient [high] client.go:26
+    sig: var DefaultClient
+    doc: DefaultClient is used by the package-level helpers.
+  constant DefaultTimeout [high] client.go:11
+    sig: const DefaultTimeout = 30 * time.Second
+    doc: DefaultTimeout bounds one API call.
+  constant EUR [high] client.go:18
+    sig: EUR Currency = "eur"
+    doc: EUR is the euro.
+  function List [high] client.go:76
+    sig: func List[T any](ctx context.Context, c *Client, path string) (*Page[T], error)
+    doc: List pages through a collection.
+  function NewClient [high] client.go:38
+    sig: func NewClient(key string, hc *http.Client) *Client
+    doc: NewClient makes a client with an API key. A nil http client uses
+  class Page [high] client.go:70
+    sig: type Page[T any] struct
+    doc: Page is one page of a list call.
+  interface Refunder [high] charge.go:18
+    sig: type Refunder interface
+    doc: Refunder is anything that can refund a charge.
+  constant USD [high] client.go:16
+    sig: USD Currency = "usd"
+    doc: USD is the US dollar.
+  function WithoutCapture [high] client.go:67
+    sig: func WithoutCapture() ChargeOption
+    doc: WithoutCapture authorises the charge and leaves it to Capture.
+  field Charge.Amount [high] charge.go:8
+    sig: Amount   int64
+    doc: 
+  method Charge.Capture [high] charge.go:13
+    sig: func (ch *Charge) Capture(ctx context.Context, amount int64) (*Charge, error)
+    doc: Capture captures an authorised charge, for at most its amount.
+  field Charge.Currency [high] charge.go:9
+    sig: Currency Currency
+    doc: 
+  field Charge.ID [high] charge.go:7
+    sig: ID       string
+    doc: 
+  method Client.Charge [high] client.go:43
+    sig: func (c *Client) Charge(ctx context.Context, amount int64, currency Currency, opts ...ChargeOption) (*Charge, error)
+    doc: Charge creates a charge and captures it unless opts says otherwise.
+  method Client.Ping [high] client.go:59
+    sig: func (c *Client) Ping(ctx context.Context) error
+    doc: Ping checks that the API answers.
+  field Page.Items [high] client.go:71
+    sig: Items []T
+    doc: 
+  field Page.Next [high] client.go:72
+    sig: Next  string
+    doc: 
+  method Refunder.Refund [high] charge.go:20
+    sig: Refund(ctx context.Context, ch *Charge, amount int64) error
+    doc: Refund returns amount to the customer.
+package go example.com/payments/refund v1.4.0 (module example.com/payments, 0 files skipped)
+  constant Duplicate [high] refund/refund.go:11
+    sig: Duplicate Reason = iota + 1
+    doc: 
+  constant Fraudulent [high] refund/refund.go:12
+    sig: Fraudulent
+    doc: 
+  function New [high] refund/refund.go:16
+    sig: func New(ctx context.Context, chargeID string, amount int64, reason Reason) error
+    doc: New refunds amount of the charge with id chargeID.
+  class Reason [high] refund/refund.go:7
+    sig: type Reason int
+    doc: Reason says why money went back.

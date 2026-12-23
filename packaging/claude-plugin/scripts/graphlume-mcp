@@ -1,0 +1,22 @@
+#!/bin/sh
+# Starts the GraphLume MCP server for the Claude Code plugin.
+#
+# The plugin ships no binary: this script runs the graphlume you installed,
+# with the arguments .mcp.json passes (--project <dir> serve). It looks on
+# PATH first, then in the places the installers put it, because an app
+# started from the desktop may not see your shell's PATH. It downloads
+# nothing; if graphlume is missing it says how to install it and exits.
+for candidate in graphlume "$HOME/.local/bin/graphlume" "$HOME/go/bin/graphlume" \
+  /opt/homebrew/bin/graphlume /usr/local/bin/graphlume /usr/bin/graphlume; do
+  case "$candidate" in
+    */*) [ -x "$candidate" ] && exec "$candidate" "$@" ;;
+    *) command -v "$candidate" >/dev/null 2>&1 && exec "$candidate" "$@" ;;
+  esac
+done
+cat >&2 <<'MSG'
+graphlume is not installed, or not where this plugin looks for it.
+Install it, then restart Claude Code:
+  curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh | sh
+Other installers (Homebrew, Windows): https://github.com/sutrakam/graphlume#quickstart
+MSG
+exit 127

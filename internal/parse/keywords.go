@@ -23,7 +23,8 @@ import "strings"
 // JavaScript, TypeScript, Ruby and the languages not listed have no set; the
 // guard is a no-op for them.
 var keywordNames = map[string]map[string]bool{
-	"c": keywordSet("if else for while do switch case return goto break continue default sizeof"),
+	"c":    keywordSet("if else for while do switch case return goto break continue default sizeof"),
+	"objc": keywordSet("if else for while do switch case return goto break continue default sizeof"),
 	"cpp": keywordSet("if else for while do switch case return goto break continue default sizeof " +
 		"try catch throw new delete namespace template typename"),
 	"c_sharp": keywordSet("if else for foreach while do switch case return goto break continue default " +
@@ -53,4 +54,42 @@ func keywordSet(words string) map[string]bool {
 // cannot be the name of a definition there.
 func isKeywordName(language, name string) bool {
 	return keywordNames[language][name]
+}
+
+// bodyControlWords are the words that open a branch, loop, exit or error path. A
+// line that starts with one of them is where a body decides something, which is
+// what a reader condensing the body must keep.
+var bodyControlWords = keywordSet("if else elif for while do switch case default select match when loop " +
+	"return throw raise try catch except finally defer panic break continue")
+
+// IsControlFlowLine reports whether a source line is a branch, loop, return,
+// error-check or exit line. Languages with a reserved-word set only count the
+// words they reserve; every other language counts the common set. A Go error
+// check written as a bare comparison (`err != nil` inside a condition) is
+// already an `if` line, so the leading word is all that is tested.
+func IsControlFlowLine(language, line string) bool {
+	t := strings.TrimSpace(line)
+	t = strings.TrimSpace(strings.TrimLeft(t, "}"))
+	if t == "" {
+		return false
+	}
+	end := 0
+	for end < len(t) && (t[end] == '_' || t[end] >= 'a' && t[end] <= 'z' || t[end] >= 'A' && t[end] <= 'Z') {
+		end++
+	}
+	word := t[:end]
+	if !bodyControlWords[word] {
+		return false
+	}
+	if end < len(t) {
+		switch t[end] {
+		case ' ', '\t', '(', ':', '{', ';':
+		default:
+			return false
+		}
+	}
+	if set := keywordNames[language]; set != nil {
+		return set[word]
+	}
+	return true
 }

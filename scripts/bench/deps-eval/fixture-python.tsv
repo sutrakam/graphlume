@@ -1,0 +1,14 @@
+# Questions about the fixture Python distribution
+# internal/deps/testdata/golden/python/acmepay (acme-pay 3.1.0), checked
+# against its source and stubs.
+# ecosystem	package	symbol	expected signature (a substring), or ABSENT
+pypi	acmepay	Client.charge	def charge(self, amount: int, currency: str = ..., *, capture: bool = ...) -> Charge
+pypi	acmepay	Client.refund	def refund(self, charge_id: str, amount: Optional[int] = ...) -> Charge
+pypi	acmepay	Client.__init__	def __init__(self, api_key: str, timeout: int = ...) -> None
+pypi	acmepay	configure	def configure(api_key: str, *, timeout: int = DEFAULT_TIMEOUT) -> None
+pypi	acmepay.client	Charge	class Charge
+pypi	acmepay	DEFAULT_TIMEOUT	DEFAULT_TIMEOUT = 30
+pypi	acmepay	Client.capture	ABSENT
+pypi	acmepay	Client._sign	ABSENT
+pypi	acmepay	helper	ABSENT
+pypi	acmepay	Client.list_charges	ABSENT

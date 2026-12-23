@@ -66,10 +66,10 @@ func newMemberOpenError(projectID, dbPath string, err error) *MemberOpenError {
 
 // PoolConfig configures the bounded LRU store cache.
 //
-// There is deliberately no byte budget: the pool cannot measure what a SQLite
-// handle costs (the page cache and mmap are per connection and grow with use),
-// so a budget built on a guessed constant would be a number that looks like a
-// guarantee and is not one. The slot count is the real bound.
+// This store pool has no byte budget: it cannot measure what a SQLite handle
+// costs (the page cache and mmap are per connection and grow with use), so the
+// slot count is its bound. Runtimes that serve many repositories at once use
+// [Pool], whose budget sums per-runtime estimates scaled by index size.
 type PoolConfig struct {
 	MaxOpenStores  int           // default: 6 read-only SQLite handles
 	IdleEvictAfter time.Duration // default: 15m
@@ -664,4 +664,368 @@ func (p *HotStorePool) Close() error {
 	err := p.closeEntries(victims)
 	p.janitorWG.Wait()
 	return err
+}
+
+// Runtime is one repository's opened resources as a [Pool] holds them: what
+// its [RuntimeBuilder] made (an API handler, an open index) and an estimate of
+// the memory that costs.
+type Runtime struct {
+	// Repo is the key the runtime was acquired under; the pool sets it.
+	Repo string
+	// Value is what the builder made. The pool does not look inside it.
+	Value any
+	// Bytes is the builder's estimate of the memory the runtime holds. The
+	// pool's budget is a sum of these estimates, so it bounds what can be
+	// estimated (an index's size on disk, see [EstimateIndexBytes]) and not
+	// a measured resident set.
+	Bytes int64
+	// Close frees the runtime. May be nil.
+	Close func()
+	// Stale reports that what the runtime was built over has been replaced
+	// (a new index generation swapped in, see store.SwapStaging). May be nil.
+	// The pool asks on each acquire; a stale runtime is taken out of the pool
+	// so later acquires build the new generation, while callers that hold
+	// the old one finish on it and it closes at their last release.
+	Stale func() bool
+}
+
+// RuntimeBuilder makes one repository's runtime on its first acquire.
+type RuntimeBuilder func(ctx context.Context, repo string) (*Runtime, error)
+
+// RuntimePoolConfig bounds a [Pool].
+type RuntimePoolConfig struct {
+	// MaxBytes is the budget for the summed runtime estimates. It is a soft
+	// cap: a runtime in use is never closed, so calls in flight can exceed it
+	// until they release. Default 1 GiB.
+	MaxBytes int64
+	// MaxCallsPerRepo is how many acquires of one repository may be held at
+	// once; further callers wait for a release or their context. Default 4.
+	MaxCallsPerRepo int
+}
+
+// DefaultRuntimePoolConfig returns the defaults [NewPool] fills in.
+func DefaultRuntimePoolConfig() RuntimePoolConfig {
+	return RuntimePoolConfig{MaxBytes: 1 << 30, MaxCallsPerRepo: 4}
+}
+
+// maxIndexResidentBytes is the most of an index a runtime keeps resident,
+// whatever its size on disk: the store's memory map (mmap_size, 256 MiB) and
+// page cache (cache_size, 64000 KiB), as internal/store opens it.
+const maxIndexResidentBytes = 256<<20 + 64000<<10
+
+// EstimateIndexBytes estimates what a runtime over the index at dbPath holds
+// in memory: the database and its write-ahead log as they stand on disk,
+// capped at what the store keeps resident (maxIndexResidentBytes). A read
+// path touches at most that much, so the estimate scales with the repository
+// instead of counting every repository alike, and one large index does not
+// count as more memory than it can hold. A missing file counts as 0.
+func EstimateIndexBytes(dbPath string) int64 {
+	var n int64
+	for _, p := range []string{dbPath, dbPath + "-wal"} {
+		if fi, err := os.Stat(p); err == nil { //nolint:gosec // a registered member's own index path
+			n += fi.Size()
+		}
+	}
+	return min(n, maxIndexResidentBytes)
+}
+
+type runtimeEntry struct {
+	rt   *Runtime
+	refs int
+	elem *list.Element
+}
+
+type runtimeFlight struct {
+	done chan struct{}
+	err  error
+}
+
+// Pool keeps per-repository runtimes open for reuse across many
+// repositories: built on first acquire (concurrent first acquires share one
+// build), closed least recently used first once the summed estimates pass
+// MaxBytes, and never closed while in use. Each repository admits at most
+// MaxCallsPerRepo concurrent acquires, so one busy repository cannot take
+// every worker of a server that serves many.
+type Pool struct {
+	cfg   RuntimePoolConfig
+	build RuntimeBuilder
+
+	mu      sync.Mutex
+	closed  bool
+	entries map[string]*runtimeEntry
+	lru     *list.List // front: most recently used
+	flights map[string]*runtimeFlight
+	bytes   int64
+	calls   map[string]int
+	// callFreed is closed and replaced whenever a call slot frees, so a
+	// waiter retries without polling.
+	callFreed chan struct{}
+}
+
+// NewPool returns an empty pool whose runtimes come from build.
+func NewPool(cfg RuntimePoolConfig, build RuntimeBuilder) *Pool {
+	def := DefaultRuntimePoolConfig()
+	if cfg.MaxBytes <= 0 {
+		cfg.MaxBytes = def.MaxBytes
+	}
+	if cfg.MaxCallsPerRepo <= 0 {
+		cfg.MaxCallsPerRepo = def.MaxCallsPerRepo
+	}
+	return &Pool{
+		cfg: cfg, build: build,
+		entries: map[string]*runtimeEntry{}, lru: list.New(),
+		flights: map[string]*runtimeFlight{}, calls: map[string]int{},
+		callFreed: make(chan struct{}),
+	}
+}
+
+// Acquire returns repo's runtime, building it on first use, and the release
+// the caller must call when done (calling it again does nothing). It waits
+// while repo already has MaxCallsPerRepo acquires held, until one is
+// released or ctx ends. A caller must not acquire the same repository again
+// while holding MaxCallsPerRepo of it, or it waits on itself.
+func (p *Pool) Acquire(ctx context.Context, repo string) (*Runtime, func(), error) {
+	if err := p.takeCall(ctx, repo); err != nil {
+		return nil, nil, err
+	}
+	e, err := p.entry(ctx, repo)
+	if err != nil {
+		p.mu.Lock()
+		p.freeCallLocked(repo)
+		p.mu.Unlock()
+		return nil, nil, err
+	}
+	var once sync.Once
+	return e.rt, func() { once.Do(func() { p.release(repo, e, true) }) }, nil
+}
+
+// Hold returns repo's runtime like [Pool.Acquire], building it on first use,
+// but takes no call slot: the runtime stays open until the returned release
+// (calling it again does nothing), and repo's calls are not limited by it.
+// It suits a long-lived holder that is not itself a call, such as a
+// session's open stream, which would otherwise use up repo's slots.
+func (p *Pool) Hold(ctx context.Context, repo string) (*Runtime, func(), error) {
+	e, err := p.entry(ctx, repo)
+	if err != nil {
+		return nil, nil, err
+	}
+	var once sync.Once
+	return e.rt, func() { once.Do(func() { p.release(repo, e, false) }) }, nil
+}
+
+// takeCall reserves one of repo's call slots, waiting for a free one.
+func (p *Pool) takeCall(ctx context.Context, repo string) error {
+	for {
+		p.mu.Lock()
+		if p.closed {
+			p.mu.Unlock()
+			return ErrPoolClosed
+		}
+		if p.calls[repo] < p.cfg.MaxCallsPerRepo {
+			p.calls[repo]++
+			p.mu.Unlock()
+			return nil
+		}
+		freed := p.callFreed
+		p.mu.Unlock()
+		select {
+		case <-freed:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func (p *Pool) freeCallLocked(repo string) {
+	if p.calls[repo] <= 1 {
+		delete(p.calls, repo)
+	} else {
+		p.calls[repo]--
+	}
+	close(p.callFreed)
+	p.callFreed = make(chan struct{})
+}
+
+// entry returns repo's cached runtime with a reference taken, building it
+// (once, shared by concurrent callers) when absent.
+func (p *Pool) entry(ctx context.Context, repo string) (*runtimeEntry, error) {
+	for {
+		p.mu.Lock()
+		if p.closed {
+			p.mu.Unlock()
+			return nil, ErrPoolClosed
+		}
+		if e, ok := p.entries[repo]; ok {
+			e.refs++
+			p.lru.MoveToFront(e.elem)
+			p.mu.Unlock()
+			// Asked outside the lock: it may read the disk.
+			if e.rt.Stale == nil || !e.rt.Stale() {
+				return e, nil
+			}
+			p.retire(repo, e)
+			continue
+		}
+		if f, ok := p.flights[repo]; ok {
+			p.mu.Unlock()
+			select {
+			case <-f.done:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			if f.err != nil {
+				return nil, f.err
+			}
+			continue
+		}
+		f := &runtimeFlight{done: make(chan struct{})}
+		p.flights[repo] = f
+		p.mu.Unlock()
+
+		rt, err := p.build(ctx, repo)
+		if err == nil && rt == nil {
+			err = fmt.Errorf("runtime builder returned nothing for %s", repo)
+		}
+
+		p.mu.Lock()
+		delete(p.flights, repo)
+		f.err = err
+		close(f.done)
+		if err != nil {
+			p.mu.Unlock()
+			return nil, err
+		}
+		rt.Repo = repo
+		if rt.Bytes < 0 {
+			rt.Bytes = 0
+		}
+		if p.closed {
+			p.mu.Unlock()
+			closeRuntimes([]*Runtime{rt})
+			return nil, ErrPoolClosed
+		}
+		e := &runtimeEntry{rt: rt, refs: 1}
+		e.elem = p.lru.PushFront(e)
+		p.entries[repo] = e
+		p.bytes += rt.Bytes
+		victims := p.evictLocked()
+		p.mu.Unlock()
+		closeRuntimes(victims)
+		return e, nil
+	}
+}
+
+// retire takes a stale runtime out of the pool and drops the reference
+// entry took on it; it closes now if nobody else holds it, otherwise at its
+// last release (release closes a runtime no longer in entries at zero refs).
+func (p *Pool) retire(repo string, e *runtimeEntry) {
+	p.mu.Lock()
+	if p.entries[repo] == e {
+		delete(p.entries, repo)
+		p.lru.Remove(e.elem)
+		p.bytes -= e.rt.Bytes
+	}
+	if e.refs > 0 {
+		e.refs--
+	}
+	var victims []*Runtime
+	if e.refs == 0 {
+		victims = []*Runtime{e.rt}
+	}
+	p.mu.Unlock()
+	closeRuntimes(victims)
+}
+
+// evictLocked removes unused runtimes, least recently used first, until the
+// estimates fit MaxBytes or only runtimes in use remain.
+//
+// The most recently used runtime is never a victim: one larger than MaxBytes
+// alone stays open while it is the one in use, rather than being rebuilt on
+// every call, and goes once another repository is used.
+func (p *Pool) evictLocked() []*Runtime {
+	var victims []*Runtime
+	for el := p.lru.Back(); el != nil && el != p.lru.Front() && p.bytes > p.cfg.MaxBytes; {
+		prev := el.Prev()
+		if e := el.Value.(*runtimeEntry); e.refs == 0 {
+			p.lru.Remove(el)
+			delete(p.entries, e.rt.Repo)
+			p.bytes -= e.rt.Bytes
+			victims = append(victims, e.rt)
+		}
+		el = prev
+	}
+	return victims
+}
+
+func (p *Pool) release(repo string, e *runtimeEntry, call bool) {
+	p.mu.Lock()
+	if e.refs > 0 {
+		e.refs--
+	}
+	if call {
+		p.freeCallLocked(repo)
+	}
+	var victims []*Runtime
+	if p.entries[repo] == e {
+		victims = p.evictLocked()
+	} else if e.refs == 0 {
+		// The pool closed, or a new generation replaced this runtime, while
+		// it was in use.
+		victims = []*Runtime{e.rt}
+	}
+	p.mu.Unlock()
+	closeRuntimes(victims)
+}
+
+func closeRuntimes(rts []*Runtime) {
+	for _, rt := range rts {
+		if rt.Close != nil {
+			rt.Close()
+		}
+	}
+}
+
+// Bytes returns the summed estimates of the runtimes the pool holds open.
+func (p *Pool) Bytes() int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.bytes
+}
+
+// Len returns how many runtimes the pool holds open.
+func (p *Pool) Len() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.entries)
+}
+
+// Calls returns how many acquires of repo are held now.
+func (p *Pool) Calls(repo string) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.calls[repo]
+}
+
+// Close closes every runtime not in use now; one in use is closed at its
+// last release. Acquires after Close fail with ErrPoolClosed.
+func (p *Pool) Close() {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return
+	}
+	p.closed = true
+	var victims []*Runtime
+	for repo, e := range p.entries {
+		delete(p.entries, repo)
+		p.lru.Remove(e.elem)
+		p.bytes -= e.rt.Bytes
+		if e.refs == 0 {
+			victims = append(victims, e.rt)
+		}
+	}
+	close(p.callFreed)
+	p.callFreed = make(chan struct{})
+	p.mu.Unlock()
+	closeRuntimes(victims)
 }

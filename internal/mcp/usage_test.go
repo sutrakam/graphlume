@@ -57,6 +57,7 @@ func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 // actually incurred, so every number is checked against what the client itself
 // received.
 func TestSessionStatsCountWhatTheSessionReceived(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	ctx := context.Background()
 
@@ -133,6 +134,7 @@ func TestSessionStatsCountWhatTheSessionReceived(t *testing.T) {
 // A client chooses the tool name it sends. Counting under whatever it sent
 // would let one client grow the server's memory without limit.
 func TestUnregisteredToolNamesShareOneCounter(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	ctx := context.Background()
 
@@ -155,6 +157,7 @@ func TestUnregisteredToolNamesShareOneCounter(t *testing.T) {
 // The tool name is the one field of an audit event a client writes in full,
 // so it is bounded like the arguments are.
 func TestAuditLogBoundsTheToolName(t *testing.T) {
+	parallelTest(t)
 	var log bytes.Buffer
 	fs := newFullServer(t, seedChain, withAudit(NewAuditLog(&log)))
 	_, _ = fs.sess.CallTool(context.Background(), &sdk.CallToolParams{
@@ -174,6 +177,7 @@ func TestAuditLogBoundsTheToolName(t *testing.T) {
 // not to quote a saving. This is the test that keeps the report from growing
 // one.
 func TestSessionStatsNeverClaimASaving(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	callTool(t, fs.sess, "callers", map[string]any{"name": "leaf"})
 	callTool(t, fs.sess, "search", map[string]any{"query": "leaf"})
@@ -243,6 +247,7 @@ func jsonKeys(t *testing.T, raw []byte) []string {
 // The fixed cost must be the number `graphlume tool list` prints, on every
 // profile that can report it, or two screens disagree about one fact.
 func TestToolDefinitionCostMatchesToolList(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	ctx := context.Background()
 
@@ -276,6 +281,7 @@ func TestToolDefinitionCostMatchesToolList(t *testing.T) {
 
 // A tool about cost must not raise the cost of sessions that never ask.
 func TestSessionStatsToolIsFullProfileOnly(t *testing.T) {
+	parallelTest(t)
 	minimal, standard := ProfileTools()
 	for _, name := range append(minimal, standard...) {
 		if name == "stats" {
@@ -295,7 +301,7 @@ func TestSessionStatsToolIsFullProfileOnly(t *testing.T) {
 	callTool(t, fs.sess, "callers", map[string]any{"name": "leaf"})
 	total := int64(0)
 	for ss := range fs.srv.SDK().Sessions() {
-		usage, _ := fs.srv.usage.peek(ss)
+		usage, _ := fs.srv.usage.peek(usageKey{ss: ss})
 		total += usage.snapshot().Calls
 	}
 	if total != 1 {
@@ -325,6 +331,7 @@ func citedPaths(t *testing.T, res *sdk.CallToolResult, into map[string]bool) {
 var chainFileSizes = map[string]int64{"svc/flow.go": 4000, "svc/store.go": 800}
 
 func TestCitedFilesAreCountedOncePerSessionAtTheirIndexedSize(t *testing.T) {
+	parallelTest(t)
 	var log bytes.Buffer
 	fs := newFullServer(t, seedChain, withAudit(NewAuditLog(&log)))
 
@@ -402,6 +409,7 @@ func TestCitedFilesAreCountedOncePerSessionAtTheirIndexedSize(t *testing.T) {
 }
 
 func TestCitedFileCountStopsAtItsBoundAndSaysSo(t *testing.T) {
+	parallelTest(t)
 	u := newSessionUsage()
 	sizes := make(map[string]int64, maxCitedFilesPerSession+50)
 	for i := 0; i < maxCitedFilesPerSession+50; i++ {
@@ -426,6 +434,7 @@ func TestCitedFileCountStopsAtItsBoundAndSaysSo(t *testing.T) {
 
 // Each session is its own account, and a front end's account says whose it is.
 func TestSessionStatsAreKeptPerSession(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	ctx := context.Background()
 
@@ -468,7 +477,7 @@ func TestSessionStatsAreKeptPerSession(t *testing.T) {
 	// Closing a front end releases its counters.
 	server := rest.server
 	_ = rest.Close()
-	if usage, _ := fs.srv.usage.peek(server); usage != nil {
+	if usage, _ := fs.srv.usage.peek(usageKey{ss: server}); usage != nil {
 		t.Error("a closed front end's counters were kept")
 	}
 }
@@ -476,6 +485,7 @@ func TestSessionStatsAreKeptPerSession(t *testing.T) {
 // A shell call is a session of one, so its report must not look like a broken
 // counter: it says why it is empty and where the history is.
 func TestSessionStatsFromTheShellExplainTheEmptySession(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	ctx := context.Background()
 	inv, err := fs.srv.NewInvoker(ctx, "cli")
@@ -506,6 +516,7 @@ func TestSessionStatsFromTheShellExplainTheEmptySession(t *testing.T) {
 
 // The counters do not come from the index, so they answer without one.
 func TestSessionStatsAnswerWithoutAnIndex(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	db, err := store.OpenMemory(ctx)
 	if err != nil {
@@ -544,6 +555,7 @@ func TestSessionStatsAnswerWithoutAnIndex(t *testing.T) {
 // With a clock that advances a fixed step per reading, each call measures one
 // step, so the durations can be asserted exactly.
 func TestSessionStatsReportTimeSpent(t *testing.T) {
+	parallelTest(t)
 	var log bytes.Buffer
 	fs := newFullServer(t, seedChain, withAudit(NewAuditLog(&log)))
 
@@ -581,22 +593,23 @@ func TestSessionStatsReportTimeSpent(t *testing.T) {
 
 // A server holds many sessions for a long time. It keeps the active ones.
 func TestUsageBookKeepsTheMostRecentlyActiveSessions(t *testing.T) {
+	parallelTest(t)
 	book := newUsageBook()
 
 	first := &sdk.ServerSession{}
-	book.forSession(first).record(callMeasure{tool: "callers", outcome: outcomeOK})
+	book.forKey(usageKey{ss: first}).record(callMeasure{tool: "callers", outcome: outcomeOK})
 
 	const extra = 10
 	for i := 0; i < maxSessions+extra; i++ {
-		book.forSession(&sdk.ServerSession{})
+		book.forKey(usageKey{ss: &sdk.ServerSession{}})
 		// The first session keeps working throughout, so it is never idle.
-		book.forSession(first)
+		book.forKey(usageKey{ss: first})
 	}
 
 	if got := len(book.byID); got != maxSessions {
 		t.Errorf("the book holds %d sessions, over the bound of %d", got, maxSessions)
 	}
-	usage, dropped := book.peek(first)
+	usage, dropped := book.peek(usageKey{ss: first})
 	if usage == nil || usage.snapshot().Calls != 1 {
 		t.Error("the session that stayed active lost its counters to idle ones")
 	}
@@ -605,15 +618,16 @@ func TestUsageBookKeepsTheMostRecentlyActiveSessions(t *testing.T) {
 	}
 
 	book.forget(first)
-	if usage, _ := book.peek(first); usage != nil {
+	if usage, _ := book.peek(usageKey{ss: first}); usage != nil {
 		t.Error("forget left the session's counters in place")
 	}
 }
 
 func TestDroppedSessionsAreDisclosed(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	for i := 0; i < maxSessions+1; i++ {
-		fs.srv.usage.forSession(&sdk.ServerSession{})
+		fs.srv.usage.forKey(usageKey{ss: &sdk.ServerSession{}})
 	}
 	st, text := sessionStatsOf(t, fs.sess)
 	if st.DroppedSessions == 0 {
@@ -627,6 +641,7 @@ func TestDroppedSessionsAreDisclosed(t *testing.T) {
 // Many calls finishing at once in one session must all be counted, with the
 // report read while they do. Run under -race.
 func TestConcurrentCallsAreAllCounted(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	ctx := context.Background()
 
@@ -663,6 +678,7 @@ func TestConcurrentCallsAreAllCounted(t *testing.T) {
 }
 
 func TestEstimateTokensRoundsUp(t *testing.T) {
+	parallelTest(t)
 	for size, want := range map[int64]int64{-5: 0, 0: 0, 1: 1, 4: 1, 5: 2, 8: 2, 4001: 1001} {
 		if got := EstimateTokens(size); got != want {
 			t.Errorf("EstimateTokens(%d) = %d, want %d", size, got, want)
@@ -673,6 +689,7 @@ func TestEstimateTokensRoundsUp(t *testing.T) {
 // The report is rendered into every answer's byte budget, so it has to stay
 // small however long the session runs.
 func TestSessionStatsAnswerStaysSmall(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	ctx := context.Background()
 	for _, name := range fs.srv.Tools() {
@@ -691,6 +708,7 @@ func TestSessionStatsAnswerStaysSmall(t *testing.T) {
 // is an agent that did not believe "nothing found". The session counts both,
 // per tool, and an answer with rows clears the trail.
 func TestSessionStatsCountWhatAgentsDoAfterAnEmptyAnswer(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	sess := fs.sess
 	call := func(name string, args map[string]any) {

@@ -1,0 +1,16 @@
+{
+  "name": "sutrakam",
+  "owner": {
+    "name": "Sutrakam",
+    "url": "https://github.com/sutrakam"
+  },
+  "plugins": [
+    {
+      "name": "graphlume",
+      "source": "./packaging/claude-plugin",
+      "description": "Compiler-proven code intelligence in Claude Code: the GraphLume MCP server, five skills (explore, impact, refactor, debug, pr-review) and a read-only explorer subagent.",
+      "category": "development",
+      "homepage": "https://github.com/sutrakam/graphlume"
+    }
+  ]
+}

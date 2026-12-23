@@ -12,10 +12,13 @@
 #                                             InstallerSha256, ReleaseDate,
 #                                             ReleaseNotesUrl
 #   packaging/mcpb/manifest.json              version
+#   packaging/claude-plugin/.claude-plugin/plugin.json  version
 #   packaging/homebrew/graphlume.rb          the whole formula, rendered by
 #                                             render-homebrew-formula.sh
-#   server.json                               version, image tag, bundle URLs
+#   server.json                               version, image tag, npm and PyPI package versions, bundle URLs
 #                                             and fileSha256
+#   editors/vscode/package.json               version (and package-lock.json)
+#   CITATION.cff                              version, date-released
 #
 # Usage:
 #   scripts/release/update-manifests.sh <version> [checksum-file ...]
@@ -26,7 +29,9 @@
 #                    GitHub release for <version>.
 #
 # Environment:
-#   RELEASE_DATE     the winget ReleaseDate, YYYY-MM-DD (default: today, UTC)
+#   RELEASE_DATE     the winget ReleaseDate and CITATION.cff date-released,
+#                    YYYY-MM-DD (default: today, UTC). Give the date of the
+#                    CHANGELOG's release heading: PublicFacts holds the two equal.
 #   REPO_ROOT        the tree to edit (default: this repository)
 #
 # The Windows archive must be in the checksums; the script stops if it is not.
@@ -124,16 +129,39 @@ set_yaml() {
   cat "$tmp/out" > "$file"
 }
 
+
+# set_arch_yaml <file> <arch> <key> <value>: replaces the value of <key> in
+# the installer block whose Architecture is <arch>. A winget manifest lists one
+# block per architecture, so set_yaml would write every block. Fails unless
+# exactly one such key is found.
+set_arch_yaml() {
+  local file="$1" arch="$2" key="$3" value="$4"
+  awk -v arch="$arch" -v key="$key" -v val="$value" '
+    /^[ -]*Architecture: / { cur = $NF }
+    $0 ~ ("^[ -]*" key ": ") && cur == arch { sub(/: .*/, ": " val); hits++ }
+    { print }
+    END { if (hits != 1) { print "error: " hits " " key " lines for " arch " in the manifest" > "/dev/stderr"; exit 1 } }' "$file" > "$tmp/out" || exit 1
+  cat "$tmp/out" > "$file"
+}
+
 win_zip="graphlume_${tag}_windows_amd64.zip"
 win_hash="$(hash_of "$win_zip")"
 is_sha256 "$win_hash" || { echo "error: ${win_zip} is absent from the checksums" >&2; exit 1; }
 win_url="${base}/${win_zip}"
 
+# The Windows arm64 archive is the same kind of asset: Scoop and winget name
+# it under the "arm64" architecture.
+win_arm_zip="graphlume_${tag}_windows_arm64.zip"
+win_arm_hash="$(hash_of "$win_arm_zip")"
+is_sha256 "$win_arm_hash" || { echo "error: ${win_arm_zip} is absent from the checksums" >&2; exit 1; }
+win_arm_url="${base}/${win_arm_zip}"
+
 # --- Scoop -------------------------------------------------------------------
 scoop="$root/packaging/scoop/graphlume.json"
 rewrite "$scoop" \
-  '.version = $v | .architecture."64bit".url = $u | .architecture."64bit".hash = $h' \
-  --arg v "$ver" --arg u "$win_url" --arg h "$win_hash"
+  '.version = $v | .architecture."64bit".url = $u | .architecture."64bit".hash = $h
+   | .architecture.arm64.url = $au | .architecture.arm64.hash = $ah' \
+  --arg v "$ver" --arg u "$win_url" --arg h "$win_hash" --arg au "$win_arm_url" --arg ah "$win_arm_hash"
 echo "updated ${scoop#"$root"/}"
 
 # --- winget ------------------------------------------------------------------
@@ -142,8 +170,10 @@ id="Sutrakam.GraphLume"
 for f in "$winget/$id.yaml" "$winget/$id.installer.yaml" "$winget/$id.locale.en-US.yaml"; do
   set_yaml "$f" PackageVersion "$ver"
 done
-set_yaml "$winget/$id.installer.yaml" InstallerUrl "$win_url"
-set_yaml "$winget/$id.installer.yaml" InstallerSha256 "$(printf '%s' "$win_hash" | tr '[:lower:]' '[:upper:]')"
+set_arch_yaml "$winget/$id.installer.yaml" x64 InstallerUrl "$win_url"
+set_arch_yaml "$winget/$id.installer.yaml" x64 InstallerSha256 "$(printf '%s' "$win_hash" | tr '[:lower:]' '[:upper:]')"
+set_arch_yaml "$winget/$id.installer.yaml" arm64 InstallerUrl "$win_arm_url"
+set_arch_yaml "$winget/$id.installer.yaml" arm64 InstallerSha256 "$(printf '%s' "$win_arm_hash" | tr '[:lower:]' '[:upper:]')"
 set_yaml "$winget/$id.installer.yaml" ReleaseDate "$date"
 set_yaml "$winget/$id.locale.en-US.yaml" ReleaseNotesUrl "https://github.com/${REPO}/releases/tag/${tag}"
 echo "updated ${winget#"$root"/}/$id.*.yaml"
@@ -160,6 +190,26 @@ mcpb="$root/packaging/mcpb/manifest.json"
 rewrite "$mcpb" '.version = $v' --arg v "$ver"
 echo "updated ${mcpb#"$root"/}"
 
+# --- Claude Code plugin --------------------------------------------------------
+plugin="$root/packaging/claude-plugin/.claude-plugin/plugin.json"
+rewrite "$plugin" '.version = $v' --arg v "$ver"
+echo "updated ${plugin#"$root"/}"
+
+# --- VS Code extension ---------------------------------------------------------
+# The vscode release job stamps the packaged copy with `npm version`; this keeps
+# the committed manifest and its lock file at the same version.
+vscode="$root/editors/vscode"
+rewrite "$vscode/package.json" '.version = $v' --arg v "$ver"
+rewrite "$vscode/package-lock.json" '.version = $v | .packages[""].version = $v' --arg v "$ver"
+echo "updated ${vscode#"$root"/}/package.json and package-lock.json"
+
+# --- Citation ------------------------------------------------------------------
+# CITATION.cff names the release and its date (TestPublicFactsCitationMatchesTheChangelog).
+citation="$root/CITATION.cff"
+set_yaml "$citation" version "\"$ver\""
+set_yaml "$citation" date-released "\"$date\""
+echo "updated ${citation#"$root"/}"
+
 # --- MCP registry entry ------------------------------------------------------
 # Each bundle entry is found by the platform suffix of its file name, so the
 # version inside the URL can change underneath it.
@@ -173,6 +223,8 @@ rewrite "$server" \
          (.identifier | capture("_(?<suffix>[a-z0-9]+_[a-z0-9]+)\\.mcpb$").suffix) as $s
          | .identifier = $base + "/graphlume_" + $tag + "_" + $s + ".mcpb"
          | .fileSha256 = $zero
+       elif .registryType == "npm" or .registryType == "pypi" then
+         .version = $v
        else . end)' \
   --arg v "$ver" --arg tag "$tag" --arg base "$base" --arg zero "$ZERO_HASH"
 

@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/sutrakam/graphlume/internal/config"
 )
@@ -67,6 +68,9 @@ type Permissions struct {
 	ListAllProjects bool
 	// Role is the name of the role the permissions came from, for messages.
 	Role string
+	// Paths, when not empty, narrows every answer to the files these globs
+	// match (see pathscope.go).
+	Paths []string
 }
 
 // ScopedAs is [Server.Scoped] with permissions.
@@ -77,17 +81,28 @@ func (s *Server) ScopedAs(profile config.MCPProfile, tools []string, perms Permi
 	deps := s.deps
 	deps.Config.MCPProfile = profile
 	deps.AllowTools = append([]string(nil), tools...)
+	// A scope is what a token holder gets, not the local Claude Code whose
+	// hook the base server answers. It gets hook_pre_tool only by naming it.
+	if !slices.Contains(tools, hookToolName) {
+		deps.HookPreTool = nil
+	}
 	if !perms.AllowEdits && deps.Config.AllowEdits {
 		deps.Config.AllowEdits = false
 		deps.EditRole = perms.Role
 	}
 	deps.ListAllProjects = deps.ListAllProjects || perms.ListAllProjects
+	if len(perms.Paths) > 0 {
+		deps.PathScope = append([]string(nil), perms.Paths...)
+	}
 
 	scoped, err := newServer(deps, s)
 	if err != nil {
 		return nil, err
 	}
 	for _, name := range tools {
+		if len(deps.PathScope) > 0 && wholeRepositoryTool(name) {
+			return nil, fmt.Errorf("mcp: tool %q answers about the whole repository and is not served to a token narrowed to paths", name)
+		}
 		if !scoped.hasTool(name) {
 			return nil, fmt.Errorf("mcp: no tool named %q on the %q profile", name, profile)
 		}

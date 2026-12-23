@@ -54,7 +54,7 @@ func seedConstructions(t *testing.T) *Registry {
 			`INSERT INTO symbol_references(index_run_id, file_id, name, kind, start_line, resolution)
 			   VALUES(1,1,'%s','reference.call.new',%d,'resolved')`, name, line))
 		stmts = append(stmts, fmt.Sprintf(
-			`INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, source)
+			`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, source)
 			   VALUES(1,1,3,'REFERENCES','exact','src/use.cpp',%d,'compiler')`, line))
 	}
 	for _, e := range []struct {
@@ -67,7 +67,7 @@ func seedConstructions(t *testing.T) *Registry {
 		{5, 13, "INSTANTIATES"},
 	} {
 		stmts = append(stmts, fmt.Sprintf(
-			`INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, source)
+			`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, source)
 			   VALUES(1,1,%d,'%s','high','src/use.cpp',%d,'source_code')`, e.dst, e.kind, e.line))
 	}
 	for _, s := range stmts {

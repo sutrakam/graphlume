@@ -30,6 +30,16 @@ type fakeIndexers struct {
 	tsFails string
 	// leaveTsconfig makes scip-typescript write the tsconfig.json it inferred.
 	leaveTsconfig bool
+	// svelteMirror makes scip-typescript also report src/C.svelte.ts when it
+	// exists as the indexer runs: one definition of x on line 1, columns 4
+	// to 5, where `let x = 1;` puts it, and the file's module symbol with the
+	// documentation scip-typescript writes for it, which names the file.
+	svelteMirror bool
+	// svelte2tsx answers for node running GraphLume's svelte2tsx driver.
+	svelte2tsx func(ctx context.Context, c indexer.Command) (indexer.Result, error)
+	// pyIndex makes scip-python write an index of b.py: one definition of
+	// greet on line 0, characters 4 to 9.
+	pyIndex bool
 }
 
 func bin(name string) string { return filepath.Join(os.TempDir(), "graphlume-fake-bin", name) }
@@ -41,11 +51,17 @@ func (f *fakeIndexers) LookPath(file string) (string, error) {
 	return bin(file), nil
 }
 
-func (f *fakeIndexers) Run(_ context.Context, c indexer.Command) (indexer.Result, error) {
+func (f *fakeIndexers) Run(ctx context.Context, c indexer.Command) (indexer.Result, error) {
 	f.mu.Lock()
 	f.ran = append(f.ran, filepath.Base(c.Path)+" "+strings.Join(c.Args, " "))
 	f.mu.Unlock()
+	if f.svelte2tsx != nil && filepath.Base(c.Path) == "node" && len(c.Args) == 3 && filepath.Base(c.Args[0]) == "svelte2tsx.cjs" {
+		return f.svelte2tsx(ctx, c)
+	}
 	res := indexer.Result{Argv: c.Argv(), Dir: c.Dir, Stdout: []byte(filepath.Base(c.Path) + " 1.2.3\n")}
+	if f.pyIndex && filepath.Base(c.Path) == "scip-python" && len(c.Args) > 0 && c.Args[0] == "index" {
+		return res, writePyIndex(c)
+	}
 	if filepath.Base(c.Path) != "scip-typescript" || len(c.Args) == 0 || c.Args[0] != "index" {
 		return res, nil
 	}
@@ -83,11 +99,60 @@ func (f *fakeIndexers) Run(_ context.Context, c indexer.Command) (indexer.Result
 			}()},
 		}},
 	}
+	if f.svelteMirror {
+		if _, err := os.Stat(filepath.Join(c.Dir, "src", "C.svelte.ts")); err == nil {
+			o := &scippb.Occurrence{Symbol: "scip-typescript npm proj 1.0.0 src/`C.svelte.ts`/x.", SymbolRoles: int32(scippb.SymbolRole_Definition)}
+			o.SetSourceRange(scippb.Range{Start: scippb.Position{Line: 1, Character: 4}, End: scippb.Position{Line: 1, Character: 5}})
+			idx.Documents = append(idx.Documents, &scippb.Document{
+				RelativePath: "src/C.svelte.ts", Language: "typescript",
+				PositionEncoding: scippb.PositionEncoding_UTF16CodeUnitOffsetFromLineStart,
+				Occurrences:      []*scippb.Occurrence{o},
+				Symbols: []*scippb.SymbolInformation{{
+					Symbol:        "scip-typescript npm proj 1.0.0 src/`C.svelte.ts`/",
+					Documentation: []string{"```ts\nmodule \"C.svelte.ts\"\n```"},
+				}},
+			})
+		}
+	}
 	raw, err := proto.Marshal(idx)
 	if err != nil {
 		return res, err
 	}
 	return res, os.WriteFile(out, raw, 0o600)
+}
+
+// writePyIndex writes, to c's --output, a scip-python index of b.py that
+// defines greet.
+func writePyIndex(c indexer.Command) error {
+	out := ""
+	for i, a := range c.Args {
+		if a == "--output" && i+1 < len(c.Args) {
+			out = c.Args[i+1]
+		}
+	}
+	const greet = "scip-python python proj 1.0.0 `b`/greet()."
+	o := &scippb.Occurrence{Symbol: greet, SymbolRoles: int32(scippb.SymbolRole_Definition)}
+	o.SetSourceRange(scippb.Range{Start: scippb.Position{Line: 0, Character: 4}, End: scippb.Position{Line: 0, Character: 9}})
+	o.SetEnclosingSourceRange(scippb.Range{Start: scippb.Position{Line: 0, Character: 0}, End: scippb.Position{Line: 1, Character: 0}})
+	idx := &scippb.Index{
+		Metadata: &scippb.Metadata{
+			ProjectRoot: "file://" + c.Dir,
+			ToolInfo:    &scippb.ToolInfo{Name: "scip-python", Version: "1.2.3"},
+		},
+		Documents: []*scippb.Document{{
+			RelativePath: "b.py", Language: "python",
+			PositionEncoding: scippb.PositionEncoding_UTF16CodeUnitOffsetFromLineStart,
+			Symbols: []*scippb.SymbolInformation{
+				{Symbol: greet, Kind: scippb.SymbolInformation_Function, DisplayName: "greet"},
+			},
+			Occurrences: []*scippb.Occurrence{o},
+		}},
+	}
+	raw, err := proto.Marshal(idx)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(out, raw, 0o600)
 }
 
 func (f *fakeIndexers) indexRuns(tool string) int {
@@ -107,6 +172,8 @@ func (f *fakeIndexers) indexRuns(tool string) int {
 func repoWith(t *testing.T, files map[string]string) (string, *registry.Registry, int64, *store.DB) {
 	t.Helper()
 	root := t.TempDir()
+	// These tests keep their fixtures where the cache used to be.
+	t.Setenv(SCIPCacheEnv, filepath.Join(root, ".graphlume", "scip"))
 	for p, content := range files {
 		full := filepath.Join(root, filepath.FromSlash(p))
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
@@ -196,8 +263,8 @@ func TestCompilerIndexersRunReuseAndRerun(t *testing.T) {
 	if got := fake.indexRuns("scip-typescript"); got != 1 {
 		t.Errorf("scip-typescript indexed %d times after two resolves with nothing changed, want 1", got)
 	}
-	if second.Proof.Files != 1 {
-		t.Errorf("a reused index must still be imported: proof %+v", second.Proof)
+	if !second.Steps[0].Current || second.Imported() != 0 {
+		t.Errorf("a reused index whose proof is current is not imported again: %+v", second.Steps[0])
 	}
 
 	// A source file changes: its content hash in the index run moves.
@@ -388,7 +455,10 @@ func TestCompilerPassRunsOneAtATime(t *testing.T) {
 	fake := &fakeIndexers{present: map[string]bool{"node": true, "scip-typescript": true}, leaveTsconfig: true}
 	opts := CompilerIndexOptions{Root: root, Config: autoConfig(), Runner: fake}
 
-	dir := filepath.Join(root, filepath.FromSlash(CompilerIndexDir))
+	dir, err := CompilerCacheDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -435,6 +505,71 @@ func TestNoSourceFilesIsDecidedFromTheIndex(t *testing.T) {
 	for _, c := range cases {
 		if got := noSourceFiles(c.p, files); got != c.want {
 			t.Errorf("%s: noSourceFiles = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestNodeModeSeparatesNodeMajors(t *testing.T) {
+	if nodeMode("native", indexer.LangTypeScript, "v20.1.0") == nodeMode("native", indexer.LangTypeScript, "v22.1.0") {
+		t.Fatal("an index from Node 20 would stand for one from Node 22")
+	}
+	if nodeMode("native", indexer.LangTypeScript, "v22.1.0") != nodeMode("native", indexer.LangTypeScript, "v22.9.9") {
+		t.Fatal("a Node patch release invalidated the cache")
+	}
+	if nodeMode("docker", indexer.LangTypeScript, "v22.1.0") != "docker" || nodeMode("native", indexer.LangGo, "v22.1.0") != "native" {
+		t.Fatal("node recorded where it does not run the indexer")
+	}
+}
+
+func TestSidecarRecordsNodeVersion(t *testing.T) {
+	dir := t.TempDir()
+	p := indexer.Project{Language: indexer.LangTypeScript, Dir: "."}
+	if err := os.WriteFile(indexPath(dir, p), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCacheKey(dir, p, "k", nil, "0.3.14", "fp", sidecarExtra{NodeVersion: "v24.22.3"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(sidecarPath(dir, p))
+	if !strings.Contains(string(raw), `"node_version":"v24.22.3"`) {
+		t.Fatalf("sidecar = %s", raw)
+	}
+}
+
+func TestJavaFamilyDependsOnTheBuildTool(t *testing.T) {
+	root, _, _, _ := repoWith(t, map[string]string{"pom.xml": "<project/>"})
+	files := func(kotlinHash string) []model.File {
+		return []model.File{
+			{Path: "A.java", Language: "java", ContentHash: "j1"},
+			{Path: "B.kt", Language: "kotlin", ContentHash: kotlinHash},
+		}
+	}
+	project := func(marker string) indexer.Project {
+		return indexer.Project{Language: indexer.LangJava, Dir: ".", Markers: []string{marker}}
+	}
+	for _, tc := range []struct {
+		marker       string
+		kotlinInKey  bool
+		kotlinProved bool
+	}{{"pom.xml", false, false}, {"build.gradle", true, true}} {
+		p := project(tc.marker)
+		step := indexer.Step{Project: p, Indexer: indexer.SCIPJava}
+		before := cacheKey(root, step, "1.0", "native", files("k1"))
+		after := cacheKey(root, step, "1.0", "native", files("k2"))
+		if (before != after) != tc.kotlinInKey {
+			t.Errorf("%s: kotlin edit moves the key = %v, want %v", tc.marker, before != after, tc.kotlinInKey)
+		}
+		if _, has := projectFileHashes(p, files("k1"))["B.kt"]; has != tc.kotlinInKey {
+			t.Errorf("%s: kotlin in file hashes = %v", tc.marker, has)
+		}
+		cs := CompilerIndexStep{family: projectFamily(p)}
+		paths := projectPaths(files("k1"), cs.family, ".")
+		if got := len(paths) == 2; got != tc.kotlinProved {
+			t.Errorf("%s: kotlin kept as compiler-covered = %v, paths %v", tc.marker, got, paths)
+		}
+		langs := strings.Join(familyLanguages(cs.family), ",")
+		if strings.Contains(langs, "kotlin") != tc.kotlinProved {
+			t.Errorf("%s: proof digest languages %q", tc.marker, langs)
 		}
 	}
 }

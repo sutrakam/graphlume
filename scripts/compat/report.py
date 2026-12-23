@@ -95,6 +95,8 @@ def parse(rawdir, meta):
     if not os.path.isdir(raw):
         return None
     r = dict(meta)
+    r["mode"] = read(os.path.join(raw, "mode.txt")).strip() or "no-terminal"
+    r["answers"] = [l for l in read(os.path.join(raw, "answers.txt")).splitlines() if l.strip()]
     if os.path.exists(os.path.join(raw, "clone.failed")):
         r.update(cloned=False, indexed_ok=False, note="the clone failed; see the harness log")
         return r
@@ -183,6 +185,16 @@ def unclean(results):
     return out
 
 
+MODES = {
+    "no-terminal": "with no terminal (nothing is asked; only what the flags accept is installed)",
+    "tty-yes": "at a pseudo-terminal answering y to every question, toolchains and repository builds included",
+}
+
+
+def ran_as(modes):
+    return " and ".join(MODES.get(m, m) for m in modes) or MODES["no-terminal"]
+
+
 def main():
     args = sys.argv[1:]
     if not args:
@@ -201,18 +213,25 @@ def main():
         if r:
             results.append(r)
     os.makedirs(outdir, exist_ok=True)
-    doc = dict(record_date=date, graphlume=read(os.path.join(rawdir, "..", "version.txt")).strip(), results=results)
+    version = read(os.path.join(rawdir, "..", "version.txt")).strip()
+    if version.startswith("graphlume version "):
+        version = version[len("graphlume version "):]
+    elif version.startswith("graphlume "):
+        version = version[len("graphlume "):]
+    flags = read(os.path.join(rawdir, "..", "init_flags.txt")).strip()
+    modes = sorted(set(r["mode"] for r in results))
+    doc = dict(record_date=date, graphlume=version, init_flags=flags, modes=modes, results=results)
     with open(os.path.join(outdir, "results.json"), "w") as f:
         json.dump(doc, f, indent=2)
         f.write("\n")
-    lines = ["| Repository | Stack | Files | Indexed | Compilers | Exact | Time | Peak RSS |",
-             "|---|---|---:|---|---|---:|---:|---:|"]
+    lines = ["| Repository | Stack | Mode | Files | Indexed | Compilers | Exact | Time | Peak RSS |",
+             "|---|---|---|---:|---|---|---:|---:|---:|"]
     for r in results:
         if not r.get("cloned"):
-            lines.append("| %s | %s | - | clone failed | - | - | - | - |" % (r["id"], r["stack"]))
+            lines.append("| %s | %s | %s | - | clone failed | - | - | - | - |" % (r["id"], r["stack"], r["mode"]))
             continue
-        lines.append("| %s | %s | %s | %s | %s | %s | %ss | %s |" % (
-            r["id"], r["stack"], r["tracked_files"],
+        lines.append("| %s | %s | %s | %s | %s | %s | %s | %ss | %s |" % (
+            r["id"], r["stack"], r["mode"], r["tracked_files"],
             "yes" if r["indexed_ok"] else "NO (exit %s)" % r["exit_code"],
             cell_compilers(r),
             ("%s%%" % r["exact_percent"]) if r.get("exact_percent") is not None else "-",
@@ -220,9 +239,10 @@ def main():
             ("%d MB" % r["peak_rss_mb"]) if r.get("peak_rss_mb") else "-"))
     readme = ["# Compatibility record", "",
               "GraphLume run cold, the way a new user would, on %d public repositories pinned to a tag or commit. "
-              "Each run is `graphlume init --index --indexers` in a fresh shallow clone, with a throwaway home directory "
-              "and a PATH that holds the language toolchains but none of the compiler indexers, so every indexer is "
-              "downloaded by GraphLume itself. No agent registration, no hand fixes." % len(results),
+              "Each run is `graphlume init --index --indexers%s` %s (the Mode column), in a fresh shallow clone, with a "
+              "throwaway home directory and a PATH that holds the language toolchains but none of the compiler indexers, "
+              "so every indexer is downloaded by GraphLume itself. No agent registration, no hand fixes." % (
+                  len(results), (" " + flags) if flags else "", ran_as(modes)),
               "",
               "Reproduce with `scripts/compat/run.sh` then `python3 -I scripts/compat/report.py <raw dir>`. "
               "The corpus, with the reason each repository is in it, is `scripts/compat/corpus.tsv`; the "

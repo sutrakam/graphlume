@@ -44,6 +44,13 @@ const (
 	macroFQNMarker = "!"
 )
 
+// # A call with explicit type arguments is a call
+//
+// `assert_all::<FindIter<DFA>>()`, `iter.collect::<Vec<_>>()` and
+// `Parser::parse::<u8>(s)` have a `generic_function` where a plain call has an
+// identifier, so the three call patterns did not see them and the name was
+// never a reference.
+//
 // # Macro invocations are not calls
 //
 // `format!(..)`, `vec![..]`, `print_error!(..)` and `std::println!(..)` are
@@ -68,20 +75,27 @@ func init() {
 (call_expression (identifier) @name) @reference.call
 (call_expression (field_expression (field_identifier) @name)) @reference.call
 (call_expression (scoped_identifier (identifier) @name)) @reference.call
+(call_expression (generic_function (identifier) @name)) @reference.call
+(call_expression (generic_function (field_expression (field_identifier) @name))) @reference.call
+(call_expression (generic_function (scoped_identifier (identifier) @name))) @reference.call
+((struct_expression name: (type_identifier) @name) @reference.call
+  (#not-eq? @name "Self"))
+(struct_expression name: (scoped_type_identifier name: (type_identifier) @name)) @reference.call
 (macro_invocation macro: (identifier) @name) @reference.call.macro
 (macro_invocation macro: (scoped_identifier name: (identifier) @name)) @reference.call.macro
 `, true)
-	definitionRefiners["rust"] = mutableStatics
+	definitionRefiners["rust"] = chainRefiners(mutableStatics, memberMethods("rust"))
 }
 
 // mutableStatics makes `static mut` a variable.
 func mutableStatics(root *ts.Node, lang *ts.Language, _ string, _ []byte, tags []ts.Tag) map[uint32]definitionFix {
 	var fixes map[uint32]definitionFix
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if !strings.HasPrefix(tag.Kind, "definition") {
 			continue
 		}
-		name := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		name := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		if name == nil {
 			continue
 		}
@@ -89,8 +103,8 @@ func mutableStatics(root *ts.Node, lang *ts.Language, _ string, _ []byte, tags [
 		if item == nil || item.Type(lang) != "static_item" {
 			continue
 		}
-		for i := 0; i < item.ChildCount(); i++ {
-			if c := item.Child(i); c != nil && c.Type(lang) == "mutable_specifier" {
+		for _, kid := range item.Children() {
+			if c := kid; c != nil && c.Type(lang) == "mutable_specifier" {
 				if fixes == nil {
 					fixes = map[uint32]definitionFix{}
 				}
@@ -99,4 +113,61 @@ func mutableStatics(root *ts.Node, lang *ts.Language, _ string, _ []byte, tags [
 		}
 	}
 	return fixes
+}
+
+// appendRustNestedMacroTags extracts `macro_rules! name` definitions nested
+// inside an outer `macro_definition`'s `token_tree` (for example anyhow's
+// `__ensure` wrapper that emits `macro_rules! ensure`).
+func appendRustNestedMacroTags(root *ts.Node, lang *ts.Language, src []byte, tags []ts.Tag) []ts.Tag {
+	if root == nil {
+		return tags
+	}
+	seen := make(map[uint32]bool, 8)
+	for _, t := range tags {
+		if strings.HasPrefix(t.Kind, "definition") {
+			seen[t.NameRange.StartByte] = true
+		}
+	}
+	stack := []*ts.Node{root}
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if n == nil {
+			continue
+		}
+		if n.Type(lang) == "token_tree" {
+			cc := n.ChildCount()
+			for i := 0; i+2 < cc; i++ {
+				kw := n.Child(i)
+				bang := n.Child(i + 1)
+				name := n.Child(i + 2)
+				if kw == nil || bang == nil || name == nil {
+					continue
+				}
+				if kw.Type(lang) == "identifier" && kw.Text(src) == "macro_rules" &&
+					bang.Type(lang) == "!" && name.Type(lang) == "identifier" {
+					nm := name.Text(src)
+					if nm != "" && !strings.HasPrefix(nm, "$") && !seen[name.StartByte()] {
+						seen[name.StartByte()] = true
+						tags = append(tags, ts.Tag{
+							Kind:      "definition.function.macro",
+							Name:      nm,
+							NameRange: name.Range(),
+							Range: ts.Range{
+								StartByte:  kw.StartByte(),
+								EndByte:    name.EndByte(),
+								StartPoint: kw.StartPoint(),
+								EndPoint:   name.EndPoint(),
+							},
+						})
+					}
+				}
+			}
+		}
+		kids := n.Children()
+		for i := len(kids) - 1; i >= 0; i-- {
+			stack = append(stack, kids[i])
+		}
+	}
+	return tags
 }

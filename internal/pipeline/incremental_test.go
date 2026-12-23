@@ -4,7 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
+	"time"
 
 	"github.com/sutrakam/graphlume/internal/acquire/fs"
 	"github.com/sutrakam/graphlume/internal/config"
@@ -35,6 +37,19 @@ func newHarness(t testing.TB, files map[string]string) *harness {
 // newHarnessWithConfig is newHarness over a configuration the caller adjusts,
 // for the settings a repository can make: the size limit, the exclusions.
 func newHarnessWithConfig(t testing.TB, files map[string]string, adjust func(*config.Config)) *harness {
+	t.Helper()
+	return newHarnessWithOptions(t, files, adjust, Options{})
+}
+
+// newHarnessWithOptions is newHarnessWithConfig with the full build's runner
+// options: its parsers, its parse cache.
+func newHarnessWithOptions(t testing.TB, files map[string]string, adjust func(*config.Config), opts Options) *harness {
+	t.Helper()
+	return newHarnessWithWalker(t, files, adjust, opts)
+}
+
+// newHarnessWithWalker is newHarnessWithOptions with options for the walker.
+func newHarnessWithWalker(t testing.TB, files map[string]string, adjust func(*config.Config), opts Options, walkOpts ...fs.Option) *harness {
 	t.Helper()
 	ctx := context.Background()
 	cfg := config.Defaults()
@@ -68,13 +83,13 @@ func newHarnessWithConfig(t testing.TB, files map[string]string, adjust func(*co
 	if err != nil {
 		t.Fatal(err)
 	}
-	walker, err := fs.NewWalker(root, cfg)
+	walker, err := fs.NewWalker(root, cfg, walkOpts...)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	sink := NewRegistrySink(w)
-	if _, err := NewRunner(walker, Options{}).Run(ctx, sink); err != nil {
+	if _, err := NewRunner(walker, opts).Run(ctx, sink); err != nil {
 		t.Fatal(err)
 	}
 	if err := sink.Flush(ctx); err != nil {
@@ -418,71 +433,89 @@ func TestDiffIgnoresMtimeOnlyChanges(t *testing.T) {
 	}
 }
 
-// TestADifferentBuildMakesEveryFileDirty pins a correctness rule.
-//
-// Suppose a fix to the SQL extractor makes it recognise a query the previous build
-// rejected. Re-indexing with the fixed binary would change nothing: the source file's
-// content hash is identical, so the incremental differ would mark it unchanged and
-// the stale analysis would survive. The missing edge would stay missing and the check
-// that depends on it would keep answering confidently and wrongly.
-//
-// Content hashing compares the INPUT. What changed was the FUNCTION. So a run
-// written by a different build invalidates everything, and an unstamped run
-// counts as different because it cannot be shown to match.
-func TestADifferentBuildMakesEveryFileDirty(t *testing.T) {
+// TestABuildChangeReparsesOnlyStaleExtractors pins the rule that replaced
+// "a different build makes every file dirty": a content hash proves the source
+// is unchanged, and the recorded extractor version proves this build reads it
+// the same way. A file missing either is re-parsed.
+func TestABuildChangeReparsesOnlyStaleExtractors(t *testing.T) {
 	ctx := context.Background()
-
 	cases := []struct {
 		name             string
 		indexedBy, using string
-		wantAllDirty     bool
+		stale            string // a file whose recorded extractor version is made stale
+		wantDirty        []string
 	}{
-		{"same build reuses unchanged files", "1.4.2", "1.4.2", false},
-		{"newer build re-parses everything", "1.4.2", "1.5.0", true},
-		{"older build re-parses everything", "1.5.0", "1.4.2", true},
-		{"unstamped run cannot be shown to match", "", "1.4.2", true},
-		{"unknown running build cannot be shown to match", "1.4.2", "", true},
+		{"same build reuses unchanged files", "1.4.2", "1.4.2", "", nil},
+		{"new build, same extractors, reuses files", "1.4.2", "1.5.0", "", nil},
+		{"unstamped run, same extractors, reuses files", "", "1.4.2", "", nil},
+		{"a stale extractor re-parses its file only", "1.4.2", "1.5.0", "a.go", []string{"a.go"}},
 	}
-
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t, map[string]string{
 				"a.go": "package p\n\ntype A struct{}\n",
 				"b.go": "package p\n\ntype B struct{}\n",
 			})
-			// Nothing in the tree changes. The ONLY difference is the build.
-
-			changes, err := diffAgainst(ctx, h.reg, h.runID, h.walker, tc.indexedBy, tc.using, 0)
-			if err != nil {
-				t.Fatalf("diffAgainst: %v", err)
-			}
-			if len(changes) == 0 {
-				t.Fatal("no files discovered; the fixture is wrong, not the code")
-			}
-
-			var same, dirty int
-			for _, c := range changes {
-				switch c.Kind {
-				case ChangeSame:
-					same++
-				case ChangeModified:
-					dirty++
-				case ChangeAdded, ChangeDeleted:
-					t.Fatalf("%s was reported %s; the tree did not change, only the build did",
-						c.Path, c.Kind)
+			if tc.stale != "" {
+				if _, err := h.db.ExecContext(ctx, `UPDATE files SET extractor_version = '0.0' WHERE path = ?`, tc.stale); err != nil {
+					t.Fatal(err)
 				}
 			}
-
-			if tc.wantAllDirty && same > 0 {
-				t.Errorf("%d file(s) were reused across a build change; a content hash "+
-					"proves the source is unchanged, not that this build extracts the same facts",
-					same)
+			changes, err := diffAgainst(ctx, h.reg, h.runID, h.walker, tc.indexedBy, tc.using, 0)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if !tc.wantAllDirty && dirty > 0 {
-				t.Errorf("%d file(s) re-parsed on the same build; that is a full re-index "+
-					"every run, which defeats incremental indexing", dirty)
+			var dirty []string
+			for _, c := range changes {
+				switch c.Kind {
+				case ChangeModified:
+					dirty = append(dirty, c.Path)
+				case ChangeAdded, ChangeDeleted:
+					t.Fatalf("%s reported %s; only the build changed", c.Path, c.Kind)
+				}
+			}
+			if !reflect.DeepEqual(dirty, tc.wantDirty) {
+				t.Errorf("dirty = %v, want %v", dirty, tc.wantDirty)
 			}
 		})
+	}
+}
+
+// TestABuildChangeQueuesReResolution: what a new resolver would bind
+// differently is not visible in any file's hash, so a build change queues
+// every file for re-resolution and stamps the build in the same commit.
+func TestABuildChangeQueuesReResolution(t *testing.T) {
+	ctx := context.Background()
+	files := map[string]string{
+		"a.go": "package p\n\nfunc A() { B() }\n",
+		"b.go": "package p\n\nfunc B() {}\n",
+	}
+	h := newHarness(t, files)
+	if _, err := Resolve(ctx, h.reg, h.runID, ResolveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Refresh(ctx, h.reg, h.runID, h.walker, RefreshOptions{RunningAs: "next-build", Batch: 1, ResolveCap: 1, Budget: time.Nanosecond}); err != nil {
+		t.Fatal(err)
+	}
+	run, err := h.reg.Run(ctx, h.runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.ProducerVersion != "next-build" {
+		t.Errorf("producer = %q, want next-build", run.ProducerVersion)
+	}
+	if _, err := Refresh(ctx, h.reg, h.runID, h.walker, RefreshOptions{RunningAs: "next-build", Batch: 1, ResolveCap: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if q, _, _ := h.reg.ResolveQueue(ctx, h.runID); len(q) != 0 {
+		t.Errorf("queue %v after the pass finished", q)
+	}
+	full := newHarness(t, files)
+	if _, err := Resolve(ctx, full.reg, full.runID, ResolveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if a, b := h.edgeCount(), full.edgeCount(); a != b {
+		t.Errorf("edges after a build change = %d, fresh index = %d", a, b)
 	}
 }
 
@@ -546,5 +579,92 @@ func TestIncrementalResolveRestoresEdges(t *testing.T) {
 	}
 	if pendingCount != 0 {
 		t.Fatalf("expected 0 pending references after incremental resolve, got %d", pendingCount)
+	}
+}
+
+// The full walk records a symlink as skipped and never reads through it. The
+// incremental path must not either: one escaping the root would put host data
+// in the index, and a FIFO would block the pass forever.
+func TestIncrementalNeverReadsThroughASymlink(t *testing.T) {
+	h := newHarness(t, map[string]string{"pkg/a.go": "package pkg\n"})
+	outside := filepath.Join(t.TempDir(), "secret.go")
+	if err := os.WriteFile(outside, []byte("package leak\n\nfunc LeakedSecretFn() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(h.root, "pkg", "leak.go")); err != nil {
+		t.Fatal(err)
+	}
+	h.sync()
+	if _, leaked := h.symbolNames()["LeakedSecretFn"]; leaked {
+		t.Fatal("incremental re-index read a file outside the root through a symlink")
+	}
+	if !h.filePaths()["pkg/leak.go"] {
+		t.Error("the link is not recorded as a skipped file, as the full walk records it")
+	}
+}
+
+// A file the diff saw as regular can be replaced before it is re-read, by a
+// link to a file outside the root or by a directory link above it. The re-read
+// judges the entry it opens, not the one the walk saw.
+func TestIncrementalNeverReadsAnEntrySwappedForALinkAfterTheDiff(t *testing.T) {
+	outsideDir := t.TempDir()
+	outside := filepath.Join(outsideDir, "a.go")
+	if err := os.WriteFile(outside, []byte("package leak\n\nfunc LeakedSecretFn() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name string
+		swap func(h *harness)
+	}{
+		{"file", func(h *harness) {
+			h.remove("pkg/a.go")
+			if err := os.Symlink(outside, filepath.Join(h.root, "pkg", "a.go")); err != nil {
+				h.t.Fatal(err)
+			}
+		}},
+		{"parent directory", func(h *harness) {
+			if err := os.RemoveAll(filepath.Join(h.root, "pkg")); err != nil {
+				h.t.Fatal(err)
+			}
+			if err := os.Symlink(outsideDir, filepath.Join(h.root, "pkg")); err != nil {
+				h.t.Fatal(err)
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, map[string]string{"pkg/a.go": "package pkg\n"})
+			h.write("pkg/a.go", "package pkg\n\nfunc Edited() {}\n")
+			ctx := context.Background()
+			changes, err := Diff(ctx, h.reg, h.runID, h.walker, harnessBuild)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.swap(h)
+			if _, err := Incremental(ctx, h.reg, h.runID, h.walker, changes, IncrementalOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if _, leaked := h.symbolNames()["LeakedSecretFn"]; leaked {
+				t.Fatal("incremental re-index read a file outside the root through a link swapped in after the diff")
+			}
+		})
+	}
+}
+
+// Whether a change can move a route mount is decided from the file's bytes. A
+// link is recorded without them, so it cannot declare a mount, and reading
+// through it would read outside the root (or block, on a FIFO).
+func TestRouteMountTouchedNeverReadsThroughASymlink(t *testing.T) {
+	h := newHarness(t, map[string]string{"app.py": "x = 1\n"})
+	outside := filepath.Join(t.TempDir(), "routes.py")
+	if err := os.WriteFile(outside, []byte("app.include_router(secret_router)\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(h.root, "leak.py")); err != nil {
+		t.Fatal(err)
+	}
+	changes := []FileChange{{Path: "leak.py", Kind: ChangeAdded, SkipReason: fs.SkipSymlinkEscape}}
+	if routeMountTouched(context.Background(), h.reg, h.runID, h.root, changes) {
+		t.Error("a link was read as declaring a route mount")
 	}
 }

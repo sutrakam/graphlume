@@ -75,6 +75,12 @@ type Statement struct {
 	// definitions and INSERT column lists. Empty elsewhere — inferring the
 	// columns a SELECT * touches would be a guess.
 	Columns []string
+	// Defs are the column definitions and changes a DDL statement or an ORM
+	// declaration states, with their types where it gives them: a CREATE
+	// TABLE's columns, an ALTER TABLE's ADD, DROP, ALTER and RENAME COLUMN.
+	// Read them through ColumnDefs, which also covers an extractor that
+	// fills Columns alone.
+	Defs []ColumnDef
 	// Existing is true for a DDL statement that works on a table it does not
 	// create: ALTER, DROP and CREATE INDEX. Such a statement USES the table, so
 	// the file it sits in is not where the table is declared. Only a CREATE
@@ -158,6 +164,13 @@ func Normalise(sql string) string {
 		case c == '/' && i+1 < len(sql) && sql[i+1] == '*':
 			st.inBlock = true
 			i++
+		case c == '#' && i+1 < len(sql) && sql[i+1] == ' ' && (i == 0 || sql[i-1] == ' ' || sql[i-1] == '\t' || sql[i-1] == '\n'):
+			// MySQL's `# comment`, to the end of the line. Only with a space
+			// on both sides: `#>` and `#-` are Postgres operators and `#tmp`
+			// a SQL Server temporary table. Postgres's own `a # b` (bitwise
+			// XOR) loses the rest of its line, which can cost a table and
+			// cannot invent one.
+			st.inLine = true
 		case c == '\'':
 			st.inSingle = true
 			b.WriteByte(c)
@@ -223,7 +236,11 @@ func LooksLikeSQL(s string) bool {
 	case strings.HasPrefix(up, "UPDATE "):
 		return strings.Contains(up, " SET ") && strings.Contains(up, "=")
 	case strings.HasPrefix(up, "DELETE "):
-		return strings.Contains(up, " FROM ") && (hasClause(up) || hasParam(t))
+		// `DELETE FROM t` with no WHERE is the highest-risk write there is,
+		// and was invisible: only a clause or a parameter admitted a DELETE.
+		// The same discriminator as a bare SELECT admits it: one identifier
+		// after FROM and nothing else.
+		return strings.Contains(up, " FROM ") && (hasClause(up) || hasParam(t) || deletesAllFromATable(up))
 	case strings.HasPrefix(up, "CREATE TABLE"):
 		return strings.Contains(up, "(")
 	case strings.HasPrefix(up, "CREATE INDEX"), strings.HasPrefix(up, "CREATE UNIQUE INDEX"):
@@ -312,7 +329,19 @@ func selectsFromATable(up string) bool {
 	if len(proj) != 1 {
 		return false
 	}
-	return isIdentifierish(rest[0]) && isIdentifierish(proj[0])
+	// A one-letter column is a column: `SELECT a FROM t` is not English, so
+	// the article "A" is not a reason to reject the projection (it still is
+	// after FROM).
+	return isIdentifierish(rest[0]) && (proj[0] == "A" || isIdentifierish(proj[0]))
+}
+
+// deletesAllFromATable admits `DELETE FROM t` (any case, optionally ending
+// in ';'): exactly one identifier after FROM, as selectsFromATable requires.
+// "delete from the list" fails on the article, "delete items from cart" on
+// the shape.
+func deletesAllFromATable(up string) bool {
+	fields := strings.Fields(strings.TrimSuffix(strings.TrimSpace(up), ";"))
+	return len(fields) == 3 && fields[0] == "DELETE" && fields[1] == "FROM" && isIdentifierish(fields[2])
 }
 
 // isIdentifierish reports whether a token could name a table or a column.
@@ -472,15 +501,29 @@ func Parse(sql string) (Statement, bool) {
 		// An index's own name is not a table. `CREATE INDEX idx_x ON t (...)`
 		// names the table after ON only — scanning after INDEX too captured
 		// `idx_x` and put a table in the graph that no database has.
-		if hasKeyword(toks, "INDEX") {
+		//
+		// Only the statement's own object word says it is about an index: an
+		// INDEX inside a CREATE TABLE's body (MySQL's inline `INDEX idx (c)`)
+		// or after an ALTER TABLE's ADD names an index OF the table, and
+		// reading it as an index statement lost the table and its columns.
+		object := ddlObject(toks)
+		index := object == "INDEX"
+		if index {
 			st.Tables = tablesAfter(toks, "ON")
 		} else {
 			st.Tables = tablesAfter(toks, "TABLE")
 		}
-		if verb == "CREATE" && hasKeyword(toks, "TABLE") {
-			st.Columns = createTableColumns(norm)
+		table := object == "TABLE"
+		switch {
+		case verb == "CREATE" && table:
+			st.Defs = createTableDefs(toks)
+			for _, d := range st.Defs {
+				st.Columns = append(st.Columns, d.Name)
+			}
+		case verb == "ALTER" && table:
+			st.Defs = alterTableDefs(toks)
 		}
-		st.Existing = verb != "CREATE" || hasKeyword(toks, "INDEX")
+		st.Existing = verb != "CREATE" || index
 	default:
 		st.Access = AccessUnknown
 	}
@@ -548,9 +591,18 @@ func tokenise(norm string) []string {
 		switch c {
 		case '\'':
 			// Skip string literals whole: their contents are data, and a word
-			// inside one is never a table name.
+			// inside one is never a table name. In a Postgres escape string
+			// (E'...') a backslash escapes the quote after it.
+			escapes := cur.String() == "E" || cur.String() == "e"
+			if escapes {
+				cur.Reset()
+			}
 			flush()
 			for i++; i < len(norm); i++ {
+				if escapes && norm[i] == '\\' {
+					i++
+					continue
+				}
 				if norm[i] == '\'' {
 					if i+1 < len(norm) && norm[i+1] == '\'' {
 						i++
@@ -559,6 +611,14 @@ func tokenise(norm string) []string {
 					break
 				}
 			}
+		case '$':
+			// A dollar-quoted string, $$...$$ or $tag$...$tag$ (Postgres): data
+			// like any other string. `$1` is a parameter and stays a token.
+			if end := dollarQuoteEnd(norm, i); end > 0 && cur.Len() == 0 {
+				i = end
+				break
+			}
+			cur.WriteByte(c)
 		case '"', '`', '[':
 			// A quoted identifier. The closing delimiter mirrors the opening
 			// one, except for brackets, which are the SQL Server spelling.
@@ -610,28 +670,244 @@ func tokenise(norm string) []string {
 	return out
 }
 
+// dollarQuoteEnd returns the index of the last byte of the dollar-quoted
+// string that opens at s[i], or 0 when none does: s[i:] must begin with `$$`
+// or `$tag$`, the tag a plain identifier, and the same delimiter must close
+// it.
+func dollarQuoteEnd(s string, i int) int {
+	j := i + 1
+	for j < len(s) && (s[j] == '_' || s[j] >= 'a' && s[j] <= 'z' || s[j] >= 'A' && s[j] <= 'Z' || j > i+1 && s[j] >= '0' && s[j] <= '9') {
+		j++
+	}
+	if j >= len(s) || s[j] != '$' {
+		return 0
+	}
+	delim := s[i : j+1]
+	k := strings.Index(s[j+1:], delim)
+	if k < 0 {
+		return 0
+	}
+	return j + 1 + k + len(delim) - 1
+}
+
 // tablesAfter collects the identifier following each of the given keywords.
+//
+// A keyword is followed by a table only where it opens a table reference, and
+// the name after it is a table only when the database holds one of that name.
+// What is left out, each a name that was reported as a table and is not one:
+//
+//   - FROM inside a function that takes it as an argument separator:
+//     EXTRACT(YEAR FROM created_at), SUBSTRING(s FROM 2), TRIM(BOTH ' ' FROM
+//     s), OVERLAY(s PLACING 'x' FROM 3). The name is a column or a value.
+//   - `IS [NOT] DISTINCT FROM x`: a comparison with x.
+//   - a function in the place of a table (`FROM generate_series(1, 10)`,
+//     `JOIN LATERAL jsonb_each(o.data)`): rows it computes, no table.
+//   - a common table expression's name where the statement reads it
+//     (`WITH recent AS (...) SELECT * FROM recent`): the statement defines it.
+//   - DUAL, the one-row dummy Oracle and MySQL select constants from.
 func tablesAfter(toks []string, keywords ...string) []string {
 	want := make(map[string]bool, len(keywords))
 	for _, k := range keywords {
 		want[k] = true
 	}
+	if want["JOIN"] {
+		// MySQL's spelling of a join whose order the optimiser must keep.
+		want["STRAIGHT_JOIN"] = true
+	}
+	ctes := commonTableExpressions(toks)
+	// opener[d] is the word written before the parenthesis that opened
+	// nesting depth d+1: a function's name, or a keyword.
+	var opener []string
 	var out []string
 	for i := 0; i < len(toks)-1; i++ {
-		if !want[strings.ToUpper(toks[i])] {
+		switch toks[i] {
+		case "(":
+			prev := ""
+			if i > 0 {
+				prev = upperASCII(toks[i-1])
+			}
+			opener = append(opener, prev)
+			continue
+		case ")":
+			if len(opener) > 0 {
+				opener = opener[:len(opener)-1]
+			}
 			continue
 		}
-		name := nextIdentifier(toks, i+1)
-		if name != "" {
-			out = append(out, name)
+		up := upperASCII(toks[i])
+		if !want[up] {
+			continue
 		}
+		fromLike := up == "FROM" || up == "JOIN" || up == "STRAIGHT_JOIN" || up == "USING"
+		if up == "FROM" {
+			if len(opener) > 0 && fromArgumentFunctions[opener[len(opener)-1]] {
+				continue
+			}
+			if i > 0 && upperASCII(toks[i-1]) == "DISTINCT" {
+				continue
+			}
+		}
+		name, at := nextIdentifier(toks, i+1)
+		if name == "" {
+			continue
+		}
+		if fromLike {
+			if isFunctionCall(toks, at) || ctes.names(toks[at], at) || isDummyTable(toks[at]) {
+				continue
+			}
+		}
+		out = append(out, name)
 	}
 	return out
 }
 
+// fromArgumentFunctions are the functions whose argument list uses FROM as a
+// separator, in standard SQL and every dialect that follows it.
+var fromArgumentFunctions = map[string]bool{
+	"EXTRACT": true, "SUBSTRING": true, "SUBSTR": true, "TRIM": true,
+	"OVERLAY": true, "POSITION": true, "DATE_PART": true,
+}
+
+// tableHints are the words SQL Server allows in parentheses straight after a
+// table, in the old spelling with no WITH: `FROM orders (NOLOCK)`. They are
+// what tells that parenthesis from a function's argument list.
+var tableHints = map[string]bool{
+	"NOLOCK": true, "READUNCOMMITTED": true, "READCOMMITTED": true, "READPAST": true,
+	"UPDLOCK": true, "HOLDLOCK": true, "ROWLOCK": true, "TABLOCK": true, "TABLOCKX": true,
+	"XLOCK": true, "PAGLOCK": true, "SERIALIZABLE": true, "REPEATABLEREAD": true, "NOWAIT": true,
+}
+
+// isFunctionCall reports whether the name at toks[at] is called: an argument
+// list follows it. A table name is followed by an alias, a clause or nothing.
+func isFunctionCall(toks []string, at int) bool {
+	if at+1 >= len(toks) || toks[at+1] != "(" {
+		return false
+	}
+	if at+3 < len(toks) && tableHints[upperASCII(toks[at+2])] && (toks[at+3] == ")" || toks[at+3] == ",") {
+		return false
+	}
+	return true
+}
+
+// isDummyTable reports whether a name is DUAL written bare: the table Oracle
+// and MySQL give a SELECT that reads none. A schema's own table of that name
+// is written qualified or quoted, and is kept.
+func isDummyTable(tok string) bool { return upperASCII(tok) == "DUAL" }
+
+// cteSet is the common table expressions a statement's leading WITH defines.
+type cteSet struct {
+	recursive bool
+	list      []cte
+}
+
+// cte is one common table expression: its name, lowercased and without
+// quotes, and the tokens of its body, from the opening parenthesis to the
+// closing one.
+type cte struct {
+	name       string
+	start, end int
+}
+
+// names reports whether the table reference tok, at token index at, is one of
+// the statement's own common table expressions. A qualified name is a real
+// table (`shop.recent` is not the expression `recent`). Inside its own body a
+// name still means the table, unless the WITH is RECURSIVE:
+// `WITH users AS (SELECT * FROM users WHERE active)` reads the table users.
+func (c cteSet) names(tok string, at int) bool {
+	if len(c.list) == 0 {
+		return false
+	}
+	parts, ok := nameParts(tok)
+	if !ok || len(parts) != 1 {
+		return false
+	}
+	name := strings.ToLower(parts[0].text)
+	for _, e := range c.list {
+		if e.name != name {
+			continue
+		}
+		if !c.recursive && at > e.start && at < e.end {
+			return false
+		}
+		return true
+	}
+	return false
+}
+
+// commonTableExpressions reads the definitions of a statement's leading WITH:
+// `WITH [RECURSIVE] name [(columns)] AS [[NOT] MATERIALIZED] (body) [, ...]`.
+// It stops at the first thing that is not a definition, which is the
+// statement the expressions belong to.
+func commonTableExpressions(toks []string) cteSet {
+	var set cteSet
+	if len(toks) == 0 || upperASCII(toks[0]) != "WITH" {
+		return set
+	}
+	i := 1
+	if i < len(toks) && upperASCII(toks[i]) == "RECURSIVE" {
+		set.recursive = true
+		i++
+	}
+	closing := func(open int) int {
+		depth := 0
+		for j := open; j < len(toks); j++ {
+			switch toks[j] {
+			case "(":
+				depth++
+			case ")":
+				depth--
+				if depth == 0 {
+					return j
+				}
+			}
+		}
+		return -1
+	}
+	for i < len(toks) {
+		parts, ok := nameParts(toks[i])
+		if !ok || len(parts) != 1 {
+			return set
+		}
+		name := strings.ToLower(parts[0].text)
+		i++
+		if i < len(toks) && toks[i] == "(" {
+			// The column list.
+			end := closing(i)
+			if end < 0 {
+				return set
+			}
+			i = end + 1
+		}
+		if i >= len(toks) || upperASCII(toks[i]) != "AS" {
+			return set
+		}
+		i++
+		for i < len(toks) && (upperASCII(toks[i]) == "NOT" || upperASCII(toks[i]) == "MATERIALIZED") {
+			i++
+		}
+		if i >= len(toks) || toks[i] != "(" {
+			return set
+		}
+		end := closing(i)
+		if end < 0 {
+			// An unclosed body: a fragment. The name is still the
+			// statement's own, to the end of what was written.
+			end = len(toks)
+		}
+		set.list = append(set.list, cte{name: name, start: i, end: end})
+		i = end + 1
+		if i >= len(toks) || toks[i] != "," {
+			return set
+		}
+		i++
+	}
+	return set
+}
+
 // nextIdentifier returns the first token at or after i that can be a table
-// name, skipping the noise words that sit between a keyword and its target.
-func nextIdentifier(toks []string, i int) string {
+// name, skipping the noise words that sit between a keyword and its target,
+// and where that token is.
+func nextIdentifier(toks []string, i int) (string, int) {
 	for ; i < len(toks); i++ {
 		t := toks[i]
 		up := strings.ToUpper(t)
@@ -641,14 +917,14 @@ func nextIdentifier(toks []string, i int) string {
 		if t == "(" || t == ")" || t == "," {
 			// A subquery, not a table. Its own FROM is picked up separately by
 			// the same scan, so nothing is lost by declining here.
-			return ""
+			return "", i
 		}
 		if !isIdentifier(t) {
-			return ""
+			return "", i
 		}
-		return unqualifiedIdent(t)
+		return unqualifiedIdent(t), i
 	}
-	return ""
+	return "", i
 }
 
 // skipBeforeTable are words that may sit between a keyword and the table it
@@ -872,15 +1148,6 @@ func leadingName(s string) string {
 	return ""
 }
 
-func hasKeyword(toks []string, kw string) bool {
-	for _, t := range toks {
-		if strings.EqualFold(t, kw) {
-			return true
-		}
-	}
-	return false
-}
-
 // verbAfterCTE finds the statement verb following a WITH clause's definitions.
 func verbAfterCTE(toks []string) (string, int) {
 	depth := 0
@@ -902,57 +1169,26 @@ func verbAfterCTE(toks []string) (string, int) {
 	return "", 0
 }
 
-// createTableColumns reads the column names from a CREATE TABLE definition.
-//
-// Only the first identifier of each top-level comma-separated item, and only
-// when it is not a constraint keyword — `PRIMARY KEY (id)` is not a column
-// named "primary".
-func createTableColumns(norm string) []string {
-	open := strings.Index(norm, "(")
-	if open < 0 {
-		return nil
-	}
-	body := norm[open+1:]
-	if close := matchingParen(body); close >= 0 {
-		body = body[:close]
-	}
+// ddlModifiers are the words a DDL statement may carry between its verb and
+// the kind of object it works on: CREATE OR REPLACE, CREATE TEMPORARY TABLE,
+// CREATE UNIQUE INDEX.
+var ddlModifiers = map[string]bool{
+	"OR": true, "REPLACE": true, "TEMP": true, "TEMPORARY": true, "UNLOGGED": true,
+	"GLOBAL": true, "LOCAL": true, "UNIQUE": true, "CLUSTERED": true,
+	"NONCLUSTERED": true, "FULLTEXT": true, "SPATIAL": true, "VIRTUAL": true,
+}
 
-	var cols []string
-	depth := 0
-	item := strings.Builder{}
-	flush := func() {
-		name := leadingName(item.String())
-		item.Reset()
-		if name == "" {
-			return
-		}
-		if constraintKeywords[strings.ToUpper(name)] || !isIdentifier(name) {
-			return
-		}
-		if c := unqualifiedIdent(name); c != "" {
-			cols = append(cols, c)
+// ddlObject returns the kind of object a CREATE, ALTER or DROP works on,
+// uppercased ("TABLE", "INDEX", "VIEW"), or "" when the statement is too
+// short to say.
+func ddlObject(toks []string) string {
+	for _, t := range toks[1:] {
+		up := upperASCII(t)
+		if !ddlModifiers[up] {
+			return up
 		}
 	}
-	for i := 0; i < len(body); i++ {
-		switch body[i] {
-		case '(':
-			depth++
-			item.WriteByte(body[i])
-		case ')':
-			depth--
-			item.WriteByte(body[i])
-		case ',':
-			if depth == 0 {
-				flush()
-				continue
-			}
-			item.WriteByte(body[i])
-		default:
-			item.WriteByte(body[i])
-		}
-	}
-	flush()
-	return cols
+	return ""
 }
 
 var constraintKeywords = map[string]bool{

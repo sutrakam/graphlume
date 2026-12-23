@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -13,6 +14,7 @@ import (
 // A description is a prompt. These assert the properties that make it one,
 // not its exact wording.
 func TestEveryToolDescriptionIsSubstantial(t *testing.T) {
+	parallelTest(t)
 	for name, desc := range toolDescriptions() {
 		if len(desc) < 120 {
 			t.Errorf("%s: description is %d chars; too short to steer a model", name, len(desc))
@@ -23,6 +25,7 @@ func TestEveryToolDescriptionIsSubstantial(t *testing.T) {
 // The tools that return confidence must say what to do about it, not merely
 // that it exists.
 func TestConfidenceToolsExplainTheTiers(t *testing.T) {
+	parallelTest(t)
 	for _, name := range []string{"references", "callers", "rename"} {
 		desc, ok := toolDescriptions()[name]
 		if !ok {
@@ -38,6 +41,7 @@ func TestConfidenceToolsExplainTheTiers(t *testing.T) {
 // The empty-result ambiguity is the single most dangerous thing this server can
 // return. Every relationship tool must name it.
 func TestRelationshipToolsWarnAboutEmptyResults(t *testing.T) {
+	parallelTest(t)
 	for _, name := range []string{"references", "callers"} {
 		desc := toolDescriptions()[name]
 		lower := strings.ToLower(desc)
@@ -48,11 +52,13 @@ func TestRelationshipToolsWarnAboutEmptyResults(t *testing.T) {
 	}
 }
 
-func TestOverviewToolIsMarkedAsTheStartingPoint(t *testing.T) {
+// TestOverviewToolIsMarkedForOrientation: overview is not the first call of a
+// task (context is); it orients an agent in a repository it does not know.
+func TestOverviewToolIsMarkedForOrientation(t *testing.T) {
+	parallelTest(t)
 	desc := toolDescriptions()["overview"]
-	if !strings.Contains(strings.ToLower(desc), "first") &&
-		!strings.Contains(strings.ToLower(desc), "start here") {
-		t.Errorf("overview must tell the agent to call it first, got %q", desc)
+	if !strings.Contains(desc, "ORIENT") {
+		t.Errorf("overview must say it is for orientation, got %q", desc)
 	}
 }
 
@@ -101,11 +107,36 @@ func newDescriptionsTestServer(t *testing.T) *Server {
 // A tool registered without an entry in the table would ship with an empty
 // description, which is worse than a bad one: the model gets no steer at all.
 func TestEveryRegisteredToolHasADescription(t *testing.T) {
+	parallelTest(t)
 	s := newDescriptionsTestServer(t)
 	descs := toolDescriptions()
 	for _, name := range s.Tools() {
 		if descs[name] == "" {
 			t.Errorf("tool %q is registered with no description entry", name)
 		}
+	}
+}
+
+// TestCallFirstWordingConsistent: tool descriptions and the server
+// instructions give one rule. Start a task with context; overview is for
+// orientation. No tool claims to be first.
+func TestCallFirstWordingConsistent(t *testing.T) {
+	parallelTest(t)
+	first := regexp.MustCompile(`(?i)call this first`)
+	for name, desc := range toolDescriptions() {
+		if first.MatchString(desc) {
+			t.Errorf("%s claims to be first: %.80q", name, desc)
+		}
+	}
+	descs := toolDescriptions()
+	if !strings.HasPrefix(descs["context"], "Call this BEFORE EDITING") {
+		t.Errorf("context must say when it comes: %.80q", descs["context"])
+	}
+	if o := descs["overview"]; !strings.Contains(o, "ORIENT") || !strings.Contains(o, "context") {
+		t.Errorf("overview must say it orients and name context for starting a task: %.120q", o)
+	}
+	ins := instructionsFor(nil)
+	if !strings.Contains(strings.ToLower(ins), "start a task with context") || !strings.Contains(ins, "overview only to orient") {
+		t.Errorf("instructions do not give the same rule: %q", ins)
 	}
 }

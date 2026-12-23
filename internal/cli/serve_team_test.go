@@ -35,6 +35,7 @@ type teamFixture struct {
 	tokens map[string]string // by name: wide, narrow, twin, single, expired
 	audit  string            // audit log path
 	clock  *atomic.Int64     // unix seconds the token set believes it is
+	team   *teamAccess
 }
 
 func (f *teamFixture) bearer(name string) map[string]string {
@@ -70,6 +71,15 @@ func teamTestServer(t *testing.T, allowedHosts ...string) *teamFixture {
 	add("twin", "minimal", "") // the same scope as narrow, a different token
 	add("single", "standard", "", "callers")
 	add("expired", "full", "2001-01-01")
+	// Two tokens with a small bucket each, for the rate-limit tests.
+	for _, name := range []string{"capped", "bystander"} {
+		f.tokens[name] = mustToken(t)
+		b, err := json.Marshal(tokenLine{Name: name, SHA256: hashToken(f.tokens[name]), Profile: "minimal", Rate: "1/s", Burst: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, string(b))
+	}
 	add("brief", "full", time.Unix(f.clock.Load(), 0).Add(time.Hour).UTC().Format(time.RFC3339))
 
 	tokens, _, err := loadTokensFile(writeTokensFile(t, 0o600, lines...))
@@ -93,6 +103,8 @@ func teamTestServer(t *testing.T, allowedHosts ...string) *teamFixture {
 		t.Fatalf("build team access: %v", err)
 	}
 	t.Cleanup(closeTeam)
+	f.team = team
+	team.limiter.SetClock(func() time.Time { return time.Unix(f.clock.Load(), 0) })
 
 	h := newHTTPHandler(base.SDK(), nil, httpServeOptions{Team: team, AllowedHosts: allowedHosts},
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -160,6 +172,7 @@ func sortedCopy(names []string) []string {
 
 // Each token sees its own scope, the same one on both protocols.
 func TestTeamTokensSeeTheirOwnScopeOnBothProtocols(t *testing.T) {
+	parallelTest(t)
 	f := teamTestServer(t)
 
 	want := map[string][]string{
@@ -202,6 +215,7 @@ func TestTeamTokensSeeTheirOwnScopeOnBothProtocols(t *testing.T) {
 // real tool the token may not use and with a name that was never a tool. The
 // two must be answered identically, or the difference is the tool list.
 func TestTeamScopeCannotBeEscaped(t *testing.T) {
+	parallelTest(t)
 	f := teamTestServer(t)
 	const outOfScope, invented = "hotspots", "list_unicorns"
 
@@ -284,6 +298,7 @@ func TestTeamScopeCannotBeEscaped(t *testing.T) {
 
 // A token is read from the Authorization header and nowhere else.
 func TestTeamAcceptsATokenOnlyAsABearerHeader(t *testing.T) {
+	parallelTest(t)
 	f := teamTestServer(t)
 	tok := f.tokens["wide"]
 	q := url.QueryEscape(tok)
@@ -345,6 +360,7 @@ func TestTeamIgnoresTheSingleTokenFromTheEnvironment(t *testing.T) {
 // An expired token and a token that never existed get one answer, byte for
 // byte. A different answer for "expired" confirms a stolen token was real.
 func TestTeamExpiredAndUnknownTokensGetTheSameAnswer(t *testing.T) {
+	parallelTest(t)
 	f := teamTestServer(t)
 
 	answer := func(target, method string, headers map[string]string) string {
@@ -398,6 +414,7 @@ func TestTeamExpiredAndUnknownTokensGetTheSameAnswer(t *testing.T) {
 // Expiry is checked on every request, so a session opened in time does not
 // outlive its token.
 func TestTeamTokenStopsWorkingWhenItExpiresMidSession(t *testing.T) {
+	parallelTest(t)
 	f := teamTestServer(t)
 	cs, err := connect(t, f.url+mcpPath, f.bearer("brief"))
 	if err != nil {
@@ -451,6 +468,7 @@ func mcpPost(t *testing.T, f *teamFixture, token, session, body string) (int, st
 // that learned a wide token's session id (from a proxy log, a shared terminal)
 // would inherit the wide scope by quoting it.
 func TestTeamSessionCannotBeContinuedByAnotherToken(t *testing.T) {
+	parallelTest(t)
 	f := teamTestServer(t)
 	const initialize = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`
 	const list = `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`
@@ -494,6 +512,7 @@ func TestTeamSessionCannotBeContinuedByAnotherToken(t *testing.T) {
 
 // The checks that came before tokens still come before tokens.
 func TestTeamKeepsTheHostAndOriginChecks(t *testing.T) {
+	parallelTest(t)
 	f := teamTestServer(t, "code.example.internal")
 	target := f.url + restapi.BasePath + "/tools"
 	auth := "Bearer " + f.tokens["wide"]
@@ -538,6 +557,7 @@ func TestTeamKeepsTheHostAndOriginChecks(t *testing.T) {
 // The audit log says which token asked, on both protocols, and holds nothing
 // that could be used as a credential.
 func TestTeamAuditLogNamesTheTokenAndNeverHoldsIt(t *testing.T) {
+	parallelTest(t)
 	f := teamTestServer(t)
 
 	if status, body := restDo(t, http.MethodPost, f.url+restapi.BasePath+"/tools/callers", `{"name":"Save"}`, f.bearer("single")); status != http.StatusOK {
@@ -560,9 +580,18 @@ func TestTeamAuditLogNamesTheTokenAndNeverHoldsIt(t *testing.T) {
 	}
 	_ = cs.Close()
 
-	raw, err := os.ReadFile(f.audit)
-	if err != nil {
-		t.Fatal(err)
+	// The audit lines are written by a batching goroutine, so they land a
+	// moment after the call returns.
+	var raw []byte
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		var err error
+		if raw, err = os.ReadFile(f.audit); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(raw), "\n") >= 4 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	type event struct {
 		Transport string `json:"transport"`
@@ -664,6 +693,7 @@ func TestServeRefusesToStartOnABadTokensFile(t *testing.T) {
 // A shared server follows the existing rule for listening beyond loopback and
 // says what that rule protects: tokens cross the network in clear text.
 func TestServeTeamFollowsTheLoopbackRule(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	tok := mustToken(t)
 	path := writeTokensFile(t, 0o600, entryLine(t, "ci", tok, "minimal", ""))
@@ -707,7 +737,7 @@ func TestServeTeamStartupNamesTokensButShowsNoSecret(t *testing.T) {
 		t.Fatalf("serve: %v\n%s", err, out)
 	}
 	for _, want := range []string{
-		"MCP over HTTP: http://127.0.0.1:", "REST API:", "2 named token(s)", "read once at start",
+		"MCP over HTTP: http://127.0.0.1:", "REST API:", "2 named token(s)", "again on 'graphlume reload'",
 		"ci: role viewer, profile minimal, only callers, no expiry",
 		"reviewer: role viewer, profile full, expires 2100-01-01T00:00:00Z",
 		mcpTokenEnv + " is set and ignored",
@@ -732,6 +762,7 @@ func TestServeTeamStartupNamesTokensButShowsNoSecret(t *testing.T) {
 
 // Without --tokens-file nothing here applies: one token, header or path.
 func TestSingleTokenServerIsUnchangedWithoutATokensFile(t *testing.T) {
+	parallelTest(t)
 	ts := restTestServer(t)
 	if status, _ := restDo(t, http.MethodGet, ts.URL+restapi.BasePath+"/tools", "", bearer); status != http.StatusOK {
 		t.Errorf("bearer token: %d", status)
@@ -744,5 +775,106 @@ func TestSingleTokenServerIsUnchangedWithoutATokensFile(t *testing.T) {
 	if status, _ := restDo(t, http.MethodGet, ts.URL+restapi.BasePath+"/tools", "",
 		map[string]string{"Authorization": "Bearer " + mustToken(t)}); status != http.StatusUnauthorized {
 		t.Errorf("a team-style token was accepted by a single-token server: %d", status)
+	}
+}
+
+// rateReply is what the rate-limit tests read from a response; its body is
+// closed before rateGet returns.
+type rateReply struct {
+	StatusCode int
+	Header     http.Header
+}
+
+func rateGet(t *testing.T, f *teamFixture, headers map[string]string) rateReply {
+	t.Helper()
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, f.url+restapi.BasePath+"/tools", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	return rateReply{StatusCode: resp.StatusCode, Header: resp.Header}
+}
+
+func TestRateLimit429RetryAfter(t *testing.T) {
+	parallelTest(t)
+	f := teamTestServer(t)
+	for i := 0; i < 2; i++ {
+		if r := rateGet(t, f, f.bearer("capped")); r.StatusCode != http.StatusOK {
+			t.Fatalf("request %d inside the burst = %d", i, r.StatusCode)
+		}
+	}
+	r := rateGet(t, f, f.bearer("capped"))
+	if r.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("request over the burst = %d, want 429", r.StatusCode)
+	}
+	if got := r.Header.Get("Retry-After"); got != "1" {
+		t.Fatalf("Retry-After = %q, want 1", got)
+	}
+	f.clock.Add(1) // one second refills one token at 1/s
+	if r := rateGet(t, f, f.bearer("capped")); r.StatusCode != http.StatusOK {
+		t.Fatalf("after the wait = %d, want 200", r.StatusCode)
+	}
+	// A token with no rate is not limited.
+	for i := 0; i < 60; i++ {
+		if r := rateGet(t, f, f.bearer("wide")); r.StatusCode != http.StatusOK {
+			t.Fatalf("unlimited token refused at request %d: %d", i, r.StatusCode)
+		}
+	}
+}
+
+func TestOneTokenCannotStarveAnother(t *testing.T) {
+	parallelTest(t)
+	f := teamTestServer(t)
+	for i := 0; i < 10; i++ {
+		rateGet(t, f, f.bearer("capped"))
+	}
+	if r := rateGet(t, f, f.bearer("capped")); r.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("the looping token = %d, want 429", r.StatusCode)
+	}
+	for i := 0; i < 2; i++ {
+		if r := rateGet(t, f, f.bearer("bystander")); r.StatusCode != http.StatusOK {
+			t.Fatalf("another token's request %d = %d, want 200", i, r.StatusCode)
+		}
+	}
+}
+
+func TestRateLimitByClientAddressWithoutToken(t *testing.T) {
+	parallelTest(t)
+	f := teamTestServer(t)
+	var last int
+	for i := 0; i < anonymousLimit.Burst+1; i++ {
+		last = rateGet(t, f, nil).StatusCode
+	}
+	if last != http.StatusTooManyRequests {
+		t.Fatalf("request %d without a token = %d, want 429", anonymousLimit.Burst+1, last)
+	}
+	// A valid token from the same address is not charged to the address.
+	if r := rateGet(t, f, f.bearer("bystander")); r.StatusCode != http.StatusOK {
+		t.Fatalf("valid token from a limited address = %d", r.StatusCode)
+	}
+}
+
+func TestTokenLineRateIsChecked(t *testing.T) {
+	parallelTest(t)
+	h := hashToken("x")
+	for _, bad := range []tokenLine{
+		{Name: "a", SHA256: h, Profile: "minimal", Rate: "fast"},
+		{Name: "a", SHA256: h, Profile: "minimal", Burst: 5},
+		{Name: "a", SHA256: h, Profile: "minimal", Rate: "10/s", Burst: -1},
+	} {
+		if _, err := checkTokenLine(bad); err == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+	e, err := checkTokenLine(tokenLine{Name: "a", SHA256: h, Profile: "minimal", Rate: "10/s"})
+	if err != nil || e.Limit.PerSecond != 10 || e.Limit.Burst != 40 {
+		t.Fatalf("default burst: %+v, %v", e.Limit, err)
 	}
 }

@@ -23,7 +23,8 @@ with its `v`, for example `v1.0.2`.
 
 | File | What it is |
 |---|---|
-| `graphlume_<tag>_<os>_<arch>.tar.gz`, `graphlume_<tag>_windows_amd64.zip`, `graphlume-mac.zip`, `graphlume.exe` | The archives and binaries |
+| `graphlume_<tag>_<os>_<arch>.tar.xz` (`.tar.gz` up to v1.0.0), `graphlume_<tag>_windows_<arch>.zip`, `graphlume-mac.zip`, `graphlume.exe` | The archives and binaries |
+| `graphlume-toolchains_<tag>_<platform>.tar.gz` | The offline toolchain pack for each platform, which `install.sh --full` installs |
 | `SHA256SUMS` | The SHA-256 of each file above |
 | `SHA256SUMS.sigstore.json` | A Sigstore bundle: the signature over `SHA256SUMS`, the signing certificate and the transparency-log proof |
 | `graphlume_<tag>_<os>_<arch>.cdx.json` | A CycloneDX SBOM of the binary inside the matching archive |
@@ -51,8 +52,8 @@ and the certificate expires minutes later. What you verify is that identity.
 Set the tag once and download what you want to check:
 
 ```bash
-TAG=v1.0.2
-ARCHIVE="graphlume_${TAG}_linux_amd64.tar.gz"
+TAG=v1.1.0
+ARCHIVE="graphlume_${TAG}_linux_amd64.tar.xz"   # .tar.gz for v1.0.0
 
 gh release download "$TAG" --repo sutrakam/graphlume \
   --pattern "$ARCHIVE" --pattern SHA256SUMS --pattern SHA256SUMS.sigstore.json
@@ -114,9 +115,15 @@ who could replace the archive could replace `SHA256SUMS` beside it.
 ```bash
 gh attestation verify "$ARCHIVE" \
   --repo sutrakam/graphlume \
-  --signer-workflow sutrakam/graphlume/.github/workflows/release.yml \
+  --signer-workflow sutrakam/graphlume/.github/workflows/build-release.yml \
   --source-ref "refs/tags/${TAG}"
 ```
+
+The archives are built and attested by `build-release.yml`, a reusable workflow
+the Release workflow calls, so that file is the signer. Releases made before
+it was split out of `release.yml` were attested by `release.yml`: for those,
+use `--signer-workflow sutrakam/graphlume/.github/workflows/release.yml`. The
+installers and `scripts/release/verify-published.sh` try both.
 
 This checks a signed [SLSA provenance](https://slsa.dev/spec/v1.0/provenance)
 statement that GitHub recorded when the archive was built. It ties the exact
@@ -133,7 +140,7 @@ from.
 Each archive has a software bill of materials in
 [CycloneDX](https://cyclonedx.org/) 1.6 JSON, named after it:
 `graphlume_<tag>_linux_amd64.cdx.json` for
-`graphlume_<tag>_linux_amd64.tar.gz`. There is one per platform because the
+`graphlume_<tag>_linux_amd64.tar.xz`. There is one per platform because the
 dependency set differs: the Windows binary links modules the Linux one does
 not.
 
@@ -206,7 +213,8 @@ from, so it depends on how the release was made.
 
 | How the run started | `--certificate-identity` ends with | `--source-ref` |
 |---|---|---|
-| The Release workflow, run by hand from a `v*` tag (every release) | `release.yml@refs/tags/<tag>` | `refs/tags/<tag>` |
+| The Release workflow, run by hand from a `v*` tag (every release): `SHA256SUMS`, SBOMs, bundles, the image | `release.yml@refs/tags/<tag>` | `refs/tags/<tag>` |
+| The same run, the release archives (`--signer-workflow`, the reusable build it calls) | `build-release.yml@refs/tags/<tag>` | `refs/tags/<tag>` |
 
 The issuer is `https://token.actions.githubusercontent.com` and
 the identity starts with

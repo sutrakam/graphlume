@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,12 +10,12 @@ import (
 	"time"
 
 	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/enrich"
 	"github.com/sutrakam/graphlume/internal/indexer"
 	"github.com/sutrakam/graphlume/internal/lsp"
+	"github.com/sutrakam/graphlume/internal/phasetrace"
 	"github.com/sutrakam/graphlume/internal/pipeline"
 	"github.com/sutrakam/graphlume/internal/registry"
-	"github.com/sutrakam/graphlume/internal/resolve/scip"
-	"github.com/sutrakam/graphlume/internal/resolve/scipimport"
 	"github.com/sutrakam/graphlume/pkg/model"
 
 	"github.com/spf13/cobra"
@@ -38,6 +37,9 @@ func newResolveCmd(g *Global) *cobra.Command {
 	var allowBuild bool
 	var reResolve bool
 	var resolveTimeout time.Duration
+	var foreground bool
+	var workers int
+	var memLimit string
 
 	cmd := &cobra.Command{
 		Use:   "resolve",
@@ -60,14 +62,27 @@ For the other languages (accuracy auto or exact), resolve runs the compiler
 indexer already installed for each project, as 'graphlume indexers list'
 shows it: scip-typescript, scip-python, scip-clang (C and C++, needs a
 compile_commands.json), rust-analyzer (a single Cargo package) and scip-java
-where the plan allows it. Java without Docker, C/C++ and Rust execute code the
+where the plan allows it. Java (in a container too), C/C++ and Rust execute code the
 repository chooses, so they run only with --allow-repo-build, which only your
 command line sets. When a language with many files has no
 indexer installed, resolve says so and prints the command; it never installs. It installs nothing and runs nothing the plan marks blocked. Each index is
 written under .graphlume/scip/ and imported; one whose inputs have not changed
 since it was written is imported again without being re-run. --accuracy fast
-skips all of it.`,
+skips all of it.
+
+Pass --lsp to also query installed language servers (clangd, gopls, pyright,
+typescript-language-server, rust-analyzer, jdtls, csharp-ls, ruby-lsp,
+phpactor) for remaining ambiguous call sites (requires --allow-repo-build for
+servers that evaluate project build files).`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := validateMemoryFlags(workers, memLimit); err != nil {
+				return err
+			}
+			limiter, err := newIndexMemoryLimit(memLimit, g.Log())
+			if err != nil {
+				return err
+			}
+			defer limiter.Restore()
 			ctx := cmd.Context()
 			cfg := g.Config()
 			start := time.Now()
@@ -76,9 +91,10 @@ skips all of it.`,
 
 			dbPath := g.DBPath()
 			if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("no index at %s — run 'graphlume init' first", dbPath)
+				return errNoIndex(dbPath)
 			}
-			unlock, err := lockIndex(ctx, dbPath)
+			announceEnrichment(g, cmd.OutOrStdout())
+			unlock, err := lockIndexFair(ctx, dbPath, cfg.Freshness.Fair())
 			if err != nil {
 				return err
 			}
@@ -119,12 +135,16 @@ skips all of it.`,
 				return err
 			}
 
+			// What --re-resolve cleared, for the JSON answer.
+			var refsReset, edgesDropped int
 			if reResolve {
-				refsReset, edgesDropped, err := reg.ResetHeuristicResolutions(ctx, run.ID)
+				stopReset := busy(cmd.OutOrStdout(), g, "Clearing heuristic resolutions")
+				refsReset, edgesDropped, err = reg.ResetHeuristicResolutions(ctx, run.ID)
+				stopReset()
 				if err != nil {
 					return fmt.Errorf("reset heuristic resolutions: %w", err)
 				}
-				if !g.Quiet {
+				if !g.Quiet && !g.JSON {
 					fmt.Fprintf(cmd.OutOrStdout(), "Reset %d heuristic reference(s), dropped %d heuristic edge(s) for re-resolution\n", refsReset, edgesDropped)
 				}
 			}
@@ -140,9 +160,11 @@ skips all of it.`,
 			if !g.Quiet && !g.JSON {
 				bar = newProgressBar(cmd.OutOrStdout(), "Binding cross-file references", false)
 			}
+			endBind := phasetrace.Begin("resolve", "bind references")
 			stats, err := pipeline.Resolve(ctx, reg, run.ID, pipeline.ResolveOptions{
 				MinConfidence: min,
 				BatchSize:     resolveBatchSize,
+				RepoRoot:      cfg.RepoRoot,
 				OnProgress: func(done int64) {
 					if bar != nil {
 						bar.Update(done, run.FilesIndexed)
@@ -151,18 +173,24 @@ skips all of it.`,
 				OnInfraUnits:   func(s pipeline.InfraBindSummary) { infra = s },
 				OnEventsMerged: func(n int) { eventsMerged = n },
 			})
+			endBind()
+			if err != nil {
+				if bar != nil {
+					bar.Stop()
+				}
+				if ctx.Err() != nil {
+					return &stoppedError{msg: "resolve stopped: " + ctx.Err().Error(),
+						detail: "References bound so far are kept; graphlume resolve finishes the rest."}
+				}
+				return err
+			}
 			if bar != nil {
 				bar.Finish("Bound references across codebase files")
 			}
-			if err != nil {
-				return err
-			}
-			rs, err := reg.ResolutionStats(ctx, run.ID)
-			if err != nil {
-				return err
-			}
+			stopLink := busy(cmd.OutOrStdout(), g, "Linking database queries and configuration keys")
 			external, err := reg.ExternalReferences(ctx, run.ID)
 			if err != nil {
+				stopLink()
 				return err
 			}
 
@@ -174,9 +202,14 @@ skips all of it.`,
 			// the part nobody remembered to run.
 			access, err := reg.BindTableAccesses(ctx, run.ID)
 			if err != nil {
+				stopLink()
 				return err
 			}
 			cfgUse, err := reg.BindConfigUsages(ctx, run.ID)
+			if err == nil {
+				_, err = pipeline.BindDeclared(ctx, reg, run.ID, cfg.RepoRoot)
+			}
+			stopLink()
 			if err != nil {
 				return err
 			}
@@ -184,13 +217,13 @@ skips all of it.`,
 				ui.Success("Linked %d database queries and %d configuration keys", access.Bound, cfgUse.Bound)
 			}
 
-			// SCIP auto-discovery: an index.scip in the project root or .graphlume/
-			// upgrades heuristic edges to 'exact'. The outcome is always reported,
-			// including failure, because a skipped upgrade is otherwise
-			// indistinguishable from "no SCIP index was present".
+			// An index.scip in the project root or .graphlume/ is reported and
+			// never imported: it came with the repository, and exact is for
+			// what a compiler run of ours proved. Saying so matters, because
+			// a silent skip reads as "no SCIP index was present".
 			scipOut := scipAutoOutcome{}
 			if !noSCIP {
-				scipOut = autoImportSCIP(ctx, g, reg, run.ID, cfg.RepoRoot)
+				scipOut = findRepoSCIP(g, cfg.RepoRoot)
 			}
 
 			// The compiler pass for Go, built in: the standard library's own
@@ -203,15 +236,35 @@ skips all of it.`,
 			var lspOut lsp.BridgeOutcome
 			var goOut pipeline.GoTypesOutcome
 			var ciOut pipeline.CompilerIndexOutcome
+			// background: the compiler indexers are left to `graphlume
+			// enrich`, started once this command has written its result.
+			background := false
 			if mode != config.AccuracyFast {
 				if withLSP {
+					stopLSP := busy(cmd.OutOrStdout(), g, "Querying language servers")
+					defer stopLSP()
 					lspOut = lsp.RunLSPBridge(ctx, reg, run.ID, lsp.BridgeOptions{
 						Root:           cfg.RepoRoot,
 						Logger:         g.Log(),
 						AllowRepoBuild: allowBuild,
+						Restrictions:   cfg.Restrictions,
+						PassEnv:        cfg.IndexerPassEnv,
 					})
 				}
-				goOut = pipeline.CheckGoTypes(ctx, reg, run.ID, pipeline.GoTypesOptions{Root: cfg.RepoRoot})
+				stopGo := func() {}
+				if !g.Quiet && !g.JSON && hasGoFiles(ctx, reg, run.ID) {
+					stopGo = whileRunning(ui, "Type-checking Go packages")
+				}
+				endGo := phasetrace.Begin("resolve", "go/types")
+				goOut = pipeline.CheckGoTypes(ctx, reg, run.ID, pipeline.GoTypesOptions{Root: cfg.RepoRoot, Workers: workers, GOOS: cfg.GoGOOS, Tags: cfg.GoBuildTags})
+				endGo()
+				stopGo()
+				if ctx.Err() != nil {
+					// Stopped mid-check: its figures describe a pass that
+					// did not finish, so they are not reported as one.
+					return &stoppedError{msg: "resolve stopped: " + ctx.Err().Error(),
+						detail: "References bound so far are kept; graphlume resolve finishes the rest."}
+				}
 				if !g.Quiet && !g.JSON && goOut.Ran {
 					ui.Success("go/types: %d package(s) checked (%d exact edges confirmed/added)", goOut.Check.Packages, goOut.Import.Edges.Upgraded+goOut.Import.Edges.Inserted)
 				}
@@ -220,32 +273,72 @@ skips all of it.`,
 				// nothing it reads has changed, and import what it left.
 				ciCfg := cfg
 				ciCfg.Accuracy = mode
-				ciOut = pipeline.RunCompilerIndexers(ctx, reg, run.ID, pipeline.CompilerIndexOptions{
-					Root: cfg.RepoRoot, Config: ciCfg, Logger: g.Log(), AllowRepoBuild: allowBuild,
-					Timeout: resolveTimeout,
-					OnStepStart: func(step indexer.Step, current, total int) {
-						if !g.Quiet && !g.JSON {
-							ui.Info("[%d/%d] Running %s on %s...", current, total, step.Indexer, step.Project.Dir)
-						}
-					},
-					OnStepDone: func(step indexer.Step, current, total int, d time.Duration, cached bool, err error) {
-						if g.Quiet || g.JSON {
-							return
-						}
-						if cached {
-							ui.Success("[%d/%d] %s on %s (reused cached SCIP index)", current, total, step.Indexer, step.Project.Dir)
-						} else if err != nil {
-							ui.Warn("[%d/%d] %s on %s: %s", current, total, step.Indexer, step.Project.Dir, err.Error())
-						} else {
-							ui.Success("[%d/%d] %s on %s finished in %s", current, total, step.Indexer, step.Project.Dir, d.Round(10*time.Millisecond))
-						}
-					},
-				})
+				background = !g.noExternalCompilers && backgroundEnrichment(g, foreground)
+				var progress *compilerProgress
+				if !g.Quiet && !g.JSON {
+					progress = newCompilerProgress(ui)
+				}
+				if !background && !g.noExternalCompilers {
+					traced := newTraceSteps()
+					ciStarted := time.Now()
+					ranFailed := map[string]bool{}
+					ciOut = pipeline.RunCompilerIndexers(ctx, reg, run.ID, pipeline.CompilerIndexOptions{
+						Root: cfg.RepoRoot, Config: ciCfg, Logger: g.Log(), AllowRepoBuild: allowBuild,
+						Timeout: resolveTimeout,
+						OnStepStart: func(step indexer.Step, _, total int) {
+							traced.started(step)
+							if progress != nil {
+								progress.started(step, total)
+							}
+						},
+						OnStepDone: func(step indexer.Step, _, total int, d time.Duration, cached bool, err error) {
+							traced.finished(step)
+							if err != nil && !cached {
+								ranFailed[step.Project.Dir+"\x00"+string(step.Indexer)] = true
+							}
+							switch {
+							case progress == nil:
+							case cached:
+								progress.reused(step)
+							default:
+								progress.finished(step, total, d, err)
+							}
+						},
+						OnPhase: func(what string) {
+							traced.nextPhase(what)
+							if progress != nil {
+								progress.phaseStarted(what)
+							}
+						},
+					})
+					traced.close()
+					if progress != nil {
+						progress.stop()
+					}
+					if ctx.Err() == nil {
+						recordForegroundCompilers(g, run.ID, ciStarted, ciOut, ranFailed)
+					}
+					if err := ctx.Err(); err != nil {
+						// Ctrl-C: the stopped runs are not failures, and
+						// counting what is left would only fail next.
+						return &stoppedError{msg: "resolve stopped: " + err.Error(),
+							detail: "References bound so far are kept; graphlume resolve finishes the rest."}
+					}
+				}
 			}
 
+			// Counting and summing over every edge: on a repository with
+			// millions of references this takes a while, and is the last
+			// thing before the report.
+			stopFinishing := func() {}
+			if !g.Quiet && !g.JSON {
+				stopFinishing = whileRunning(ui, "Counting edges and saving the graph's figures")
+			}
+			endCount := phasetrace.Begin("resolve", "count edges")
+			stopFinishing = func(stop func()) func() { return func() { endCount(); stop() } }(stopFinishing)
 			ciMode := cfg
 			ciMode.Accuracy = mode
-			sugg := suggestedIndexers(ctx, reg, run.ID, ciMode)
+			sugg := withoutUnindexable(suggestedIndexers(ctx, reg, run.ID, ciMode), ciOut.Steps)
 
 			// Counted from the table, after every pass above has written to
 			// it, so the edge figures describe the graph a query will now
@@ -253,26 +346,53 @@ skips all of it.`,
 			// per-tier reference counts.
 			edgeTiers, edgeTotal, err := reg.ReferenceEdgeTiers(ctx, run.ID)
 			if err != nil {
+				stopFinishing()
 				return err
+			}
+			// The figure above counts call, construction, reference and type
+			// edges. Every other kind (writes, reads, imports, routes) is in
+			// the index too, and status counts it, so the difference is said.
+			var edgesInIndex int64
+			if counts, cerr := reg.Counts(ctx, run.ID); cerr == nil {
+				edgesInIndex = counts.Edges
 			}
 
 			// Every pass above has written; store the figures every relationship
 			// answer opens with, so a question does not recompute them.
 			if err := reg.RefreshRunStats(ctx, run.ID); err != nil {
+				stopFinishing()
+				return err
+			}
+			// Resolution changed how references split by resolution and
+			// how many edges each symbol has; the planner should know.
+			_ = reg.Analyze(ctx)
+			// The reference figures too are read after every pass: go/types
+			// and the compiler imports add and bind references, and reading
+			// them before those passes made the first resolve of an index
+			// report one reference fewer than every later resolve of it.
+			rs, err := reg.ResolutionStats(ctx, run.ID)
+			if err != nil {
+				stopFinishing()
 				return err
 			}
 			// And the file rollups the Map reads, summed from the same edges.
 			rollupStart := time.Now()
 			if err := reg.RefreshFileRollup(ctx, run.ID); err != nil {
+				stopFinishing()
 				return err
 			}
 			g.Log().Debug("file rollup summed", "duration_ms", time.Since(rollupStart).Milliseconds())
+			// Resolve can fold and add symbols (event topics, mounted
+			// routes), so the vectors are brought up to date under the same
+			// lock. Off unless the user consented; never fails the resolve.
+			g.semanticRuntime().embed(ctx, reg, run.ID)
 			// Rewriting references and edges frees pages; give them back
 			// when there are enough to be worth it.
 			reclaimed := g.compactPolicy().after(ctx, reg)
+			stopFinishing()
 
 			if g.JSON {
-				return emitJSON(cmd.OutOrStdout(), map[string]any{
+				doc := map[string]any{
 					"project": cfg.ProjectName, "index_run": run.ID,
 					"references": rs.Total, "resolved": rs.Resolved,
 					"ambiguous": rs.Ambiguous, "unresolved": rs.Unresolved,
@@ -287,6 +407,11 @@ skips all of it.`,
 					// infer.Stats.
 					"cap_exceeded": stats.CapExceeded,
 					"cap_dropped":  stats.CapDropped,
+					// Names with more definitions than are read for one name,
+					// and the references whose first answer, made from the
+					// cut list, was taken back (infer.Stats.CapTruncated).
+					"cap_truncated_names": stats.TruncatedNames,
+					"cap_truncated":       stats.CapTruncated,
 					// binding_rate is the published coverage number, and the
 					// only rate emitted here (capability.CoverageFloor says
 					// why). ResolutionStats.Rate is deliberately absent: two
@@ -305,7 +430,7 @@ skips all of it.`,
 					"edges_by_confidence": edgeTiers,
 					"table_accesses": map[string]any{
 						"total": access.Total, "bound": access.Bound,
-						"unbound": access.Unbound, "edges": access.Edges,
+						"unbound": access.Unbound, "edges": access.Edges, "orm_models": access.Models, "orm_models_bound": access.ModelsBound,
 						"unbound_tables": access.UnboundTables,
 					},
 					"config_usages": map[string]any{
@@ -324,175 +449,172 @@ skips all of it.`,
 					"suggested_indexers": sugg,
 					"reclaimed_bytes":    reclaimed,
 					"duration_ms":        time.Since(start).Milliseconds(),
-				})
+				}
+				if reResolve {
+					doc["heuristic_references_reset"] = refsReset
+					doc["heuristic_edges_dropped"] = edgesDropped
+				}
+				return emitJSON(cmd.OutOrStdout(), doc)
 			}
 			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "Resolved %s (revision %d)\n", cfg.ProjectName, run.ID)
-			fmt.Fprintf(out, "  References:  %d\n", rs.Total)
-			// The percentage is over BINDABLE references, not over all of
-			// them, so this command publishes the same number the MCP tools
-			// and the portal do — see capability.CoverageFloor. Ambiguous and
-			// Unresolved are printed immediately below, which is the condition
-			// ResolutionStats.Bindable places on that denominator.
-			fmt.Fprintf(out, "  Resolved:    %d (%.1f%% of the %d that name something this index defines)\n",
-				rs.Resolved, rs.BindingRate()*100, rs.Bindable())
-			// The tiers of the REFERENCES this pass bound. They were printed
-			// under "Edges", where they summed to the resolved references and
-			// not to the edge count beside them: 2,564 / 367 / 1 under
-			// "Edges: 2342" on sinatra. A reference's tier is known only to the
-			// pass that binds it, so a later pass with nothing new to bind
-			// prints none.
-			var boundNow int64
-			for _, n := range stats.ByConfidence {
-				boundNow += n
-			}
-			if boundNow > 0 {
-				label := "by confidence:"
-				if boundNow != rs.Resolved {
-					label = fmt.Sprintf("%d bound in this pass, by confidence:", boundNow)
+			ui = NewUI(out)
+			if ui.color {
+				resolveSummary{
+					Project: cfg.ProjectName, RunID: run.ID, Duration: time.Since(start),
+					Refs: rs, Pass: stats, External: external,
+					EdgeTotal: edgeTotal, EdgeTiers: edgeTiers,
+					Access: access, Config: cfgUse, Infra: infra,
+					Mode: mode, SCIP: scipOut, LSP: lspOut, GoTypes: goOut,
+					Compilers: ciOut, ShowCompilers: !background,
+					Suggestions: sugg, Quiet: g.Quiet,
+				}.render(out, ui)
+			} else {
+				fmt.Fprintf(out, "Resolved %s (revision %d)\n", cfg.ProjectName, run.ID)
+				fmt.Fprintf(out, "  References:  %d\n", rs.Total)
+				fmt.Fprintf(out, "  Resolved:    %d (%.1f%% of the %d that name something this index defines)\n",
+					rs.Resolved, rs.BindingRate()*100, rs.Bindable())
+				var boundNow int64
+				for _, n := range stats.ByConfidence {
+					boundNow += n
 				}
-				fmt.Fprintf(out, "    %s\n", label)
-				for _, c := range []model.Confidence{model.ConfidenceHigh, model.ConfidenceMedium, model.ConfidenceLow} {
-					if n := stats.ByConfidence[c]; n > 0 {
-						fmt.Fprintf(out, "      %-8s %d\n", string(c)+":", n)
+				if boundNow > 0 {
+					label := "by confidence:"
+					if boundNow != rs.Resolved {
+						label = fmt.Sprintf("%d bound in this pass, by confidence:", boundNow)
+					}
+					fmt.Fprintf(out, "    %s\n", label)
+					for _, c := range []model.Confidence{model.ConfidenceHigh, model.ConfidenceMedium, model.ConfidenceLow} {
+						if n := stats.ByConfidence[c]; n > 0 {
+							fmt.Fprintf(out, "      %-8s %d\n", string(c)+":", n)
+						}
 					}
 				}
-			}
-			fmt.Fprintf(out, "  Ambiguous:   %d\n", rs.Ambiguous)
-			// A8 — name the part of `Ambiguous` that is a cap drop. Without
-			// this a name with 200 definitions and a name with two are the
-			// same number, and only the second is a disambiguation problem.
-			if stats.CapDropped > 0 {
-				fmt.Fprintf(out, "    %d had more candidates than the cap allows and were left unbound", stats.CapDropped)
-				// Only some paths can rescue an over-cap name by its
-				// receiver; where none did, saying "rescued 0" was noise.
-				if rescued := stats.CapExceeded - stats.CapDropped; rescued > 0 {
-					fmt.Fprintf(out, " (%d more exceeded it and the receiver narrowed them to a binding)", rescued)
-				}
-				fmt.Fprintln(out)
-			}
-			// What "unresolved" is, and only that. The resolver records it when
-			// no definition with that name is in the index. That covers calls
-			// into libraries, and it equally covers calls to code in this
-			// repository that the index holds no definition for: a language
-			// whose definitions are not extracted, a macro, a file that failed
-			// to parse. On redis at least 6,806 of the references labelled
-			// "calls outside this repository" were calls to its own functions.
-			fmt.Fprintf(out, "  Unresolved:  %d  (no definition of that name is indexed: code outside this\n", rs.Unresolved)
-			fmt.Fprintf(out, "               repository, or code in it that the index did not extract)\n")
-			// The part the resolver can SHOW leaves the repository: a call
-			// qualified by the standard library, a declared dependency, or a
-			// type imported from one.
-			if external > 0 {
-				fmt.Fprintf(out, "    %d shown to leave this repository (a standard-library or dependency call)\n", external)
-			}
-			if eventsMerged > 0 {
-				// `index` counts an event topic once per file that declares
-				// it; resolution folds them into one node, so the symbol
-				// count here is lower than the one `index` printed.
-				fmt.Fprintf(out, "  Events:      %d duplicate event-topic symbol(s) merged into one node per topic (symbol count is now %d lower than `index` printed)\n",
-					eventsMerged, eventsMerged)
-			}
-			if stats.Instantiations > 0 {
-				fmt.Fprintf(out, "  Constructs:  %d of the resolved calls create a type (INSTANTIATES, not CALLS)\n", stats.Instantiations)
-			}
-			// Edge rows, from the table: CALLS, INSTANTIATES, REFERENCES,
-			// EXTENDS and IMPLEMENTS, the kinds this pass writes. Fewer than
-			// the resolved references because references between the same two
-			// definitions share one.
-			fmt.Fprintf(out, "  Edges:       %d", edgeTotal)
-			switch {
-			case edgeTotal > 0 && stats.Edges == edgeTotal:
-				fmt.Fprintf(out, "  (one per caller and definition; references between the same pair share one)\n")
-			case edgeTotal > 0 && stats.Edges > 0:
-				fmt.Fprintf(out, "  (this pass wrote %d; the rest were already there)\n", stats.Edges)
-			case edgeTotal > 0:
-				fmt.Fprintf(out, "  (this pass found nothing new to bind)\n")
-			default:
-				fmt.Fprintln(out)
-			}
-			for _, c := range []model.Confidence{
-				model.ConfidenceExact, model.ConfidenceHigh, model.ConfidenceMedium, model.ConfidenceLow,
-			} {
-				if n := edgeTiers[c]; n > 0 {
-					fmt.Fprintf(out, "    %-8s %d\n", string(c)+":", n)
-				}
-			}
-			if access.Total > 0 {
-				fmt.Fprintf(out, "  Data access: %d statement(s), %d bound to a declared table, %d edges\n",
-					access.Total, access.Bound, access.Edges)
-				if access.Unbound > 0 {
-					// Not a failure. A query against a table this repository
-					// does not declare is a service reading somebody else's
-					// database, which is worth naming rather than hiding.
-					fmt.Fprintf(out, "    %d access(es) name tables no migration here declares", access.Unbound)
-					if len(access.UnboundTables) > 0 {
-						shown := access.UnboundTables
-						if len(shown) > 6 {
-							shown = shown[:6]
-						}
-						fmt.Fprintf(out, " (e.g. %s)", strings.Join(shown, ", "))
+				fmt.Fprintf(out, "  Ambiguous:   %d\n", rs.Ambiguous)
+				if stats.CapDropped > 0 {
+					fmt.Fprintf(out, "    %d had more candidates than the cap allows and were left unbound", stats.CapDropped)
+					if rescued := stats.CapExceeded - stats.CapDropped; rescued > 0 {
+						fmt.Fprintf(out, " (%d more exceeded it and the receiver narrowed them to a binding)", rescued)
 					}
 					fmt.Fprintln(out)
 				}
-			}
-			if cfgUse.Total > 0 {
-				fmt.Fprintf(out, "  Config:      %d read(s), %d bound to a declared key, %d edges\n",
-					cfgUse.Total, cfgUse.Bound, cfgUse.Edges)
-				if cfgUse.Unbound > 0 {
-					// The finding that catches a deployment failing at start-up:
-					// code reads a setting no committed file provides.
-					fmt.Fprintf(out, "    %d read(s) name keys no configuration file here declares "+
-						"— see 'graphlume config'\n", cfgUse.Unbound)
+				if note := truncationNote(stats); note != "" {
+					fmt.Fprintf(out, "    %s\n", note)
+				}
+				fmt.Fprintf(out, "  Unresolved:  %d  (no definition of that name is indexed: code outside this\n", rs.Unresolved)
+				fmt.Fprintf(out, "               repository, or code in it that the index did not extract)\n")
+				if external > 0 {
+					fmt.Fprintf(out, "    %d shown to leave this repository (a standard-library or dependency call)\n", external)
+				}
+				if eventsMerged > 0 {
+					fmt.Fprintf(out, "  Events:      %d duplicate event-topic symbol(s) merged into one node per topic (symbol count is now %d lower than `index` printed)\n",
+						eventsMerged, eventsMerged)
+				}
+				if stats.Instantiations > 0 {
+					fmt.Fprintf(out, "  Constructs:  %d of the resolved calls create a type (INSTANTIATES, not CALLS)\n", stats.Instantiations)
+				}
+				fmt.Fprintf(out, "  Edges:       %d", edgeTotal)
+				switch {
+				case edgeTotal > 0 && stats.Edges == edgeTotal:
+					fmt.Fprintf(out, "  (one per caller and definition; references between the same pair share one)\n")
+				case edgeTotal > 0 && stats.Edges > 0:
+					fmt.Fprintf(out, "  (this pass wrote %d; the rest were already there)\n", stats.Edges)
+				case edgeTotal > 0:
+					fmt.Fprintf(out, "  (this pass found nothing new to bind)\n")
+				default:
+					fmt.Fprintln(out)
+				}
+				for _, c := range []model.Confidence{
+					model.ConfidenceExact, model.ConfidenceHigh, model.ConfidenceMedium, model.ConfidenceLow,
+				} {
+					if n := edgeTiers[c]; n > 0 {
+						fmt.Fprintf(out, "    %-8s %d\n", string(c)+":", n)
+					}
+				}
+				if other := edgesInIndex - edgeTotal; other > 0 {
+					fmt.Fprintf(out, "    and %d edge(s) of other kinds (writes, reads, imports, routes and the like): %d in the index in all\n",
+						other, edgesInIndex)
+				}
+				if access.Total > 0 {
+					fmt.Fprintf(out, "  Data access: %d statement(s), %d bound to a declared table, %d edges\n",
+						access.Total, access.Bound, access.Edges)
+					if access.Models > 0 {
+						fmt.Fprintf(out, "    %d through an ORM model declared in another file, %d resolved to that model's table\n",
+							access.Models, access.ModelsBound)
+					}
+					if access.Unbound > 0 {
+						fmt.Fprintf(out, "    %d access(es) name tables no migration here declares", access.Unbound)
+						if len(access.UnboundTables) > 0 {
+							shown := access.UnboundTables
+							if len(shown) > 6 {
+								shown = shown[:6]
+							}
+							fmt.Fprintf(out, " (e.g. %s)", strings.Join(shown, ", "))
+						}
+						fmt.Fprintln(out)
+					}
+				}
+				if cfgUse.Total > 0 {
+					fmt.Fprintf(out, "  Config:      %d read(s), %d bound to a declared key, %d edges\n",
+						cfgUse.Total, cfgUse.Bound, cfgUse.Edges)
+					if cfgUse.Unbound > 0 {
+						fmt.Fprintf(out, "    %d read(s) name keys no configuration file here declares "+
+							"— see 'graphlume config'\n", cfgUse.Unbound)
+					}
+				}
+				if infra.Units > 0 {
+					fmt.Fprintf(out, "  Deployment:  %d unit(s), %d naming a build context, %d edges\n",
+						infra.Units, infra.WithContext, infra.Edges)
+					if unplaced := infra.WithContext - infra.Bound; unplaced > 0 {
+						fmt.Fprintf(out, "    %d unit(s) name a build context that matched no endpoint\n", unplaced)
+					}
+					if infra.Ambiguous > 0 {
+						fmt.Fprintf(out, "    %d endpoint(s) matched more than one unit and were left unbound "+
+							"— see 'graphlume infra'\n", infra.Ambiguous)
+					}
 				}
 			}
-			if infra.Units > 0 {
-				fmt.Fprintf(out, "  Deployment:  %d unit(s), %d naming a build context, %d edges\n",
-					infra.Units, infra.WithContext, infra.Edges)
-				// Two different silences. A unit that names no build context
-				// says what runs without saying which directory it came from —
-				// a Kubernetes container or a Terraform resource, and a
-				// coverage fact rather than a failure. An endpoint that matched
-				// several units is a real ambiguity the join REFUSED to guess
-				// at. Reporting them as one number would hide the second.
-				if unplaced := infra.WithContext - infra.Bound; unplaced > 0 {
-					fmt.Fprintf(out, "    %d unit(s) name a build context that matched no endpoint\n", unplaced)
+			if !ui.color {
+				scipOut.render(out)
+				renderLSPBridge(out, lspOut)
+				renderGoTypes(out, mode, goOut)
+				if !background {
+					renderCompilerIndexers(out, mode, ciOut)
 				}
-				if infra.Ambiguous > 0 {
-					fmt.Fprintf(out, "    %d endpoint(s) matched more than one unit and were left unbound "+
-						"— see 'graphlume infra'\n", infra.Ambiguous)
-				}
+				renderSuggestedIndexers(out, g.Quiet, sugg)
+				fmt.Fprintf(out, "  Duration:    %s\n", roundForPeople(time.Since(start)))
+				writeReclaimed(out, "  ", reclaimed)
 			}
-			scipOut.render(out)
-			renderLSPBridge(out, lspOut)
-			renderGoTypes(out, mode, goOut)
-			renderCompilerIndexers(out, mode, ciOut)
-			renderSuggestedIndexers(out, g.Quiet, sugg)
-			fmt.Fprintf(out, "  Duration:    %dms\n", time.Since(start).Milliseconds())
-			writeReclaimed(out, "  ", reclaimed)
+			if background {
+				startBackgroundEnrichment(g, ui, out, allowBuild)
+			}
 			return nil
 		},
 	}
+	addMemoryFlags(cmd, &workers, &memLimit)
+	cmd.Flags().Lookup("workers").Usage = "Go packages type-checked at once (default: GRAPHLUME_GOTYPES_WORKERS, else the CPUs; the memory budget may hold it lower)"
 	cmd.Flags().StringVar(&minConfidence, "min-confidence", "", "drop bindings weaker than: high|medium|low")
 	cmd.Flags().StringVar(&accuracy, "accuracy", "",
 		"override the accuracy mode for this run: fast|auto|exact (fast skips the Go type check)")
 	cmd.Flags().BoolVar(&allowBuild, "allow-repo-build", false,
-		"let the compiler pass run indexers that execute code the repository chooses: Java without Docker (Maven, Gradle), C/C++ (the compilers named in compile_commands.json) and Rust (cargo build scripts and macros)")
-	cmd.Flags().BoolVar(&noSCIP, "no-scip", false, "do not import an index.scip found in the project root or .graphlume/")
+		"let the compiler pass run indexers that execute code the repository chooses: Java (Maven, Gradle, natively or in a container), C/C++ (the compilers named in compile_commands.json) and Rust (cargo build scripts and macros)")
+	cmd.Flags().BoolVar(&noSCIP, "no-scip", false, "skip the check for an index.scip in the project root or .graphlume/ (one found there is reported, never imported)")
+	cmd.Flags().BoolVar(&foreground, "foreground", false, "run the compiler indexers before returning, even at a terminal (they otherwise finish in the background; see graphlume enrich)")
 	cmd.Flags().BoolVar(&withLSP, "lsp", false, "run configured language servers (LSP) to resolve ambiguous references")
 	cmd.Flags().BoolVar(&reResolve, "re-resolve", false, "reset non-compiler bindings and re-resolve all references")
 	cmd.Flags().DurationVar(&resolveTimeout, "timeout", 0, "bound on indexer subprocess runtime (default 10m; e.g. 15m)")
 	return cmd
 }
 
-// scipAutoOutcome records what SCIP auto-discovery did, so resolve can say so
-// in both its text and JSON output instead of only in the log.
+// scipUnverified is the reason resolve gives for not importing an index it
+// found inside the repository.
+const scipUnverified = "unverified"
+
+// scipAutoOutcome records what resolve found when it looked for an index.scip
+// in the repository, so both its text and JSON output can say so. Such an
+// index is never imported: Reason says why.
 type scipAutoOutcome struct {
-	Path     string
-	Tool     string
-	Upgraded int
-	Promoted int
-	Err      error
+	Path   string
+	Reason string
 }
 
 func (o scipAutoOutcome) found() bool { return o.Path != "" }
@@ -501,58 +623,47 @@ func (o scipAutoOutcome) json() map[string]any {
 	if !o.found() {
 		return map[string]any{"found": false}
 	}
-	m := map[string]any{"found": true, "path": o.Path}
-	if o.Err != nil {
-		m["error"] = o.Err.Error()
-		return m
+	return map[string]any{
+		"found":    true,
+		"path":     o.Path,
+		"imported": false,
+		"reason":   o.Reason,
+		"detail": "an index.scip inside the repository is not imported by resolve: nothing shows that a compiler " +
+			"produced it from the source on disk. No edge was changed. 'graphlume scip import <file>' imports it on your say-so",
 	}
-	m["tool"], m["edges_upgraded"], m["calls_promoted"] = o.Tool, o.Upgraded, o.Promoted
-	return m
 }
 
 func (o scipAutoOutcome) render(out io.Writer) {
-	switch {
-	case !o.found():
+	if !o.found() {
 		return
-	case o.Err != nil:
-		fmt.Fprintf(out, "  SCIP:        %s found but NOT imported: %v\n", o.Path, o.Err)
-		fmt.Fprintf(out, "    edges were not upgraded to exact; fix the index or run 'graphlume scip import %s'\n", o.Path)
-	default:
-		fmt.Fprintf(out, "  SCIP:        imported %s (%s): %d edge(s) upgraded to exact, %d call(s) promoted\n",
-			o.Path, o.Tool, o.Upgraded, o.Promoted)
 	}
+	fmt.Fprintf(out, "  SCIP:        %s found but NOT imported: %s\n", o.Path, o.Reason)
+	fmt.Fprintf(out, "    it came with the repository, so nothing shows a compiler produced it from this source; no edge was changed.\n")
+	fmt.Fprintf(out, "    If you built it yourself and trust it: graphlume scip import %s\n", o.Path)
 }
 
-// autoImportSCIP imports the first non-empty index.scip it finds under
-// repoRoot. A failed import is returned in the outcome, never swallowed, and
-// does not fail resolve: the heuristic graph it just built is still valid.
-func autoImportSCIP(ctx context.Context, g *Global, reg *registry.Registry, runID int64, repoRoot string) scipAutoOutcome {
+// findRepoSCIP reports the first non-empty index.scip under repoRoot and
+// imports nothing from it.
+//
+// A file in the repository is supplied by whoever wrote the repository. It
+// says nothing about which tool wrote it or which source it describes, and a
+// record placed beside it could be supplied the same way, so no check made on
+// the repository's own contents can turn it into compiler proof. The indexes
+// resolve does import are the ones its own indexer runs leave in the user
+// cache directory (pipeline.RunCompilerIndexers), keyed by the source they
+// read and checked against a recorded SHA-256. Importing a file the user
+// names is 'graphlume scip import'.
+func findRepoSCIP(g *Global, repoRoot string) scipAutoOutcome {
 	for _, candidate := range []string{
 		filepath.Join(repoRoot, "index.scip"),
-		filepath.Join(repoRoot, ".graphlume", "index.scip"),
+		filepath.Join(repoRoot, IndexDir, "index.scip"),
 	} {
-		fi, err := os.Stat(candidate)
+		fi, err := os.Lstat(candidate)
 		if err != nil || fi.IsDir() || fi.Size() == 0 {
 			continue
 		}
-		g.Log().Info("auto-discovered SCIP index; importing compiler ground truth", "path", candidate)
-		imp := scipimport.NewImporter(reg, runID, scip.Options{
-			RepoRoot: repoRoot,
-			MaxBytes: scip.DefaultMaxBytes,
-		})
-		res, err := imp.Import(ctx, candidate)
-		if err != nil {
-			g.Log().Warn("scip auto-import failed", "path", candidate, "error", err)
-			return scipAutoOutcome{Path: candidate, Err: fmt.Errorf("import %s: %w", candidate, err)}
-		}
-		g.Log().Info("scip auto-import complete",
-			"tool", res.Ingest.Tool.String(),
-			"edges_upgraded", res.Edges.Upgraded,
-			"calls_promoted", res.Promote.Promoted)
-		return scipAutoOutcome{
-			Path: candidate, Tool: res.Ingest.Tool.String(),
-			Upgraded: res.Edges.Upgraded, Promoted: res.Promote.Promoted,
-		}
+		g.Log().Warn("SCIP index found in the repository was not imported", "path", candidate, "reason", scipUnverified)
+		return scipAutoOutcome{Path: candidate, Reason: scipUnverified}
 	}
 	return scipAutoOutcome{}
 }
@@ -601,5 +712,47 @@ func lspBridgeJSON(outcome lsp.BridgeOutcome) any {
 		"total_upgraded": outcome.TotalUpgraded(),
 		"total_inserted": outcome.TotalInserted(),
 		"note":           outcome.Note,
+	}
+}
+
+// recordForegroundCompilers writes how this resolve's compiler indexers ended
+// where background enrichment writes it, so `status` and `enrich status` can
+// name a run that failed instead of advising to install an indexer that is
+// installed. It leaves the record alone while a background enrichment is
+// running, and replaces an older one, so a later success clears a failure.
+func recordForegroundCompilers(g *Global, runID int64, started time.Time, out pipeline.CompilerIndexOutcome, ranFailed map[string]bool) {
+	if len(out.Steps) == 0 {
+		return
+	}
+	dir := filepath.Dir(g.DBPath())
+	if cur, ok := enrich.Load(dir); ok && cur.Running() {
+		return
+	}
+	now := time.Now().Unix()
+	s := enrich.State{
+		PID: os.Getpid(), Executable: "resolve", BinaryVersion: Version,
+		Started: started.Unix(), Heartbeat: now, Finished: now, BaseRun: runID,
+		Phase: enrich.PhaseDone,
+		// resolve has just printed how each run ended.
+		Announced: true,
+	}
+	for _, cs := range out.Steps {
+		st := enrich.Step{Project: cs.Dir, Indexer: cs.Indexer, Started: started.Unix(), Finished: now}
+		switch {
+		case cs.Reused:
+			st.Status = "reused"
+		case cs.Ran:
+			st.Status = "done"
+		case cs.Skipped != "" && ranFailed[cs.Dir+"\x00"+cs.Indexer]:
+			st.Status, st.Code, st.Detail, st.Diagnostic = "failed", pipeline.StepCode(cs.Skipped), cs.Skipped, cs.Diagnostic
+		case cs.Skipped != "":
+			st.Status, st.Code, st.Detail = "skipped", pipeline.StepCode(cs.Skipped), cs.Skipped
+		default:
+			continue
+		}
+		s.Steps = append(s.Steps, st)
+	}
+	if err := enrich.Save(dir, s); err != nil {
+		g.Log().Debug("could not record the compiler runs", "error", err)
 	}
 }

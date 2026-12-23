@@ -93,6 +93,7 @@ func contractFinding(t *testing.T, rep *multirepo.ContractReport, line int) mult
 // databases, a client in one and its server in the other, and each way the two
 // have come apart named with a file and line on both sides.
 func TestSystemContractsFindDriftAcrossTwoIndexes(t *testing.T) {
+	parallelTest(t)
 	web, api := driftedWebIndex(t), apiIndex(t)
 	here := isolate(t)
 
@@ -131,7 +132,7 @@ func TestSystemContractsFindDriftAcrossTwoIndexes(t *testing.T) {
 	// The coverage statement comes from the extractors themselves.
 	flatOut := strings.Join(strings.Fields(out), " ")
 	for _, want := range []string{
-		"Outbound calls: fetch, axios, go-net-http.", "Routes: spring,", "base URL",
+		"Outbound calls: fetch, axios, go-net-http,", "grpc, graphql, websocket, mcp. Routes: spring,", "configuration file such as Kong or nginx", "base URL",
 		"1 further call in test files was set aside",
 	} {
 		if !strings.Contains(flatOut, want) {
@@ -191,6 +192,7 @@ func TestSystemContractsFindDriftAcrossTwoIndexes(t *testing.T) {
 // itself is tested with, where every call into the other member is answered.
 // The only finding is the call that leaves the system, and it says so.
 func TestSystemContractsDoNotReportCallsThatLineUp(t *testing.T) {
+	parallelTest(t)
 	web, api := webIndex(t), apiIndex(t)
 	here := isolate(t)
 	rep := contractsJSON(t, here, "--member", "web="+web, "--member", "api="+api)
@@ -218,6 +220,7 @@ func TestSystemContractsDoNotReportCallsThatLineUp(t *testing.T) {
 // member unread, "no route matches" may be false, and a CI job must not be
 // able to read the report as a clean one.
 func TestSystemContractsAbsentMemberWeakensFindingsAndChangesTheExitCode(t *testing.T) {
+	parallelTest(t)
 	web, api := driftedWebIndex(t), apiIndex(t)
 	here := isolate(t)
 	missing := filepath.Join(t.TempDir(), "billing", IndexDir, IndexFile)
@@ -259,6 +262,7 @@ func TestSystemContractsAbsentMemberWeakensFindingsAndChangesTheExitCode(t *test
 // which is exactly the case where "this route does not exist" may be about a
 // route list that has since changed.
 func TestSystemContractsAStaleMemberIsSaidAndWeakensFindings(t *testing.T) {
+	parallelTest(t)
 	web, api := driftedWebIndex(t), apiIndex(t)
 	here := isolate(t)
 
@@ -290,31 +294,36 @@ func TestSystemContractsAStaleMemberIsSaidAndWeakensFindings(t *testing.T) {
 	}
 }
 
-// TestSystemContractsSayWhenAMembersCallsAreNotExtracted: a Java member makes
+// TestSystemContractsSayWhenAMembersCallsAreNotExtracted: a Swift member makes
 // calls nothing here reads. The report must say that, rather than show a
 // member with zero calls and leave the reader to conclude it makes none.
+//
+// The member was Java until Java client calls became extracted
+// (RestTemplate, WebClient, Feign: clientCallLanguage); Swift is a service
+// language whose calls still are not, which is what this test needs.
 func TestSystemContractsSayWhenAMembersCallsAreNotExtracted(t *testing.T) {
+	parallelTest(t)
 	api := apiIndex(t)
-	javaSvc := seedMember(t, []string{
+	swiftSvc := seedMember(t, []string{
 		`INSERT INTO index_runs(id, status, committed, started_unix, finished_unix,
 		                        git_revision, accuracy_mode, producer_version,
 		                        index_state, files_discovered, files_indexed)
 		   VALUES(1,'ready',1,1000,2000,'77aa77aa77','auto','test-build','complete',2,2)`,
 		`INSERT INTO files(id, index_run_id, path, language, content_hash)
-		   VALUES(10,1,'src/main/java/Billing.java','java','h1')`,
+		   VALUES(10,1,'Sources/Billing.swift','swift','h1')`,
 		`INSERT INTO files(id, index_run_id, path, language, content_hash)
 		   VALUES(11,1,'src/main/resources/application.yml','yaml','h2')`,
 	})
 	here := isolate(t)
 
-	out, err := runSystemCLI(t, here, "contracts", "--member", "billing="+javaSvc, "--member", "api="+api)
+	out, err := runSystemCLI(t, here, "contracts", "--member", "billing="+swiftSvc, "--member", "api="+api)
 	if err != nil {
 		t.Fatalf("system contracts: %v\n%s", err, out)
 	}
 	flatOut := strings.Join(strings.Fields(out), " ")
 	for _, want := range []string{
 		"CALLS NOT READ IN",
-		"outbound calls are not extracted from java (1 file)",
+		"outbound calls are not extracted from swift (1 file)",
 		"No language in this member has client-call extraction at all",
 		"Calls made from billing are partly or wholly unread",
 	} {
@@ -331,6 +340,7 @@ func TestSystemContractsSayWhenAMembersCallsAreNotExtracted(t *testing.T) {
 // flags and the refusals are one piece of code; if the subcommand read them
 // differently the two reports would describe two different systems.
 func TestSystemContractsTakeTheMembersExactlyAsSystemDoes(t *testing.T) {
+	parallelTest(t)
 	web, api := driftedWebIndex(t), apiIndex(t)
 	here := isolate(t)
 
@@ -381,6 +391,7 @@ func TestSystemContractsTakeTheMembersExactlyAsSystemDoes(t *testing.T) {
 
 // TestSystemContractsLimitCapsEachSectionAndSaysSo.
 func TestSystemContractsLimitCapsEachSectionAndSaysSo(t *testing.T) {
+	parallelTest(t)
 	stmts := []string{
 		`INSERT INTO index_runs(id, status, committed, started_unix, finished_unix,
 		                        git_revision, accuracy_mode, producer_version,
@@ -416,6 +427,7 @@ func TestSystemContractsLimitCapsEachSectionAndSaysSo(t *testing.T) {
 // TestSystemContractsIsDocumented: a subcommand nobody can find in the
 // reference is a subcommand nobody runs.
 func TestSystemContractsIsDocumented(t *testing.T) {
+	parallelTest(t)
 	for _, doc := range []string{"CLI.md"} {
 		raw, err := os.ReadFile(filepath.Join("..", "..", "docs", doc))
 		if err != nil {

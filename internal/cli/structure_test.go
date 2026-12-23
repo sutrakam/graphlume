@@ -39,6 +39,7 @@ func runWithStdin(t *testing.T, projectRoot, stdin string, args ...string) (stri
 // ---------------------------------------------------------------- tool
 
 func TestToolListNamesEveryToolWithItsProfileAndCost(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 
 	out, err := run(t, root, "tool", "list")
@@ -84,6 +85,7 @@ func TestToolListNamesEveryToolWithItsProfileAndCost(t *testing.T) {
 }
 
 func TestToolListRejectsAnUnknownProfile(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	if _, err := run(t, root, "tool", "list", "--profile", "everything"); err == nil {
 		t.Error("an unknown profile must be rejected")
@@ -91,6 +93,7 @@ func TestToolListRejectsAnUnknownProfile(t *testing.T) {
 }
 
 func TestToolDescribeShowsArgumentsRequiredFirst(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	out, err := run(t, root, "tool", "describe", "trace")
 	if err != nil {
@@ -105,6 +108,7 @@ func TestToolDescribeShowsArgumentsRequiredFirst(t *testing.T) {
 
 // The feature in one assertion: the shell gets the answer an MCP client gets.
 func TestToolCallPrintsWhatAnMCPClientReceives(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 
 	out, err := run(t, root, "tool", "call", "callers", "name=Save")
@@ -126,12 +130,19 @@ func TestToolCallPrintsWhatAnMCPClientReceives(t *testing.T) {
 	}
 }
 
-var ageLine = regexp.MustCompile(`(?m)^.*\bago\b.*$`)
+var (
+	ageLine   = regexp.MustCompile(`(?m)^.*\bago\b.*$`)
+	clockTime = regexp.MustCompile(`\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ`)
+)
 
-// stripAge drops lines stating the index's age, which tick between two runs.
-func stripAge(s string) string { return ageLine.ReplaceAllString(s, "") }
+// stripAge drops lines stating the index's age, and the times answers say
+// the files on disk were compared at, which tick between two runs.
+func stripAge(s string) string {
+	return clockTime.ReplaceAllString(ageLine.ReplaceAllString(s, ""), "TIME")
+}
 
 func TestToolCallJSONCarriesTextAndStructuredResult(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	raw, err := run(t, root, "--json", "tool", "call", "callers", "name=Save")
 	if err != nil {
@@ -163,6 +174,7 @@ func TestToolCallJSONCarriesTextAndStructuredResult(t *testing.T) {
 // A tool reporting failure must fail the command, so a script can branch on it,
 // and must not print a second "error:" under the tool's own explanation.
 func TestToolCallExitsNonZeroWhenTheToolReportsFailure(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	out, err := run(t, root, "tool", "call", "callers", "name=")
 	if err == nil {
@@ -187,6 +199,7 @@ func asExitCode(err error, target **ExitCodeError) bool {
 
 // "Nothing found" is an answer. It must not fail the command.
 func TestToolCallNothingFoundIsNotAFailure(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	out, err := run(t, root, "tool", "call", "symbol", "name=NoSuchSymbolAnywhere")
 	if err != nil {
@@ -195,6 +208,7 @@ func TestToolCallNothingFoundIsNotAFailure(t *testing.T) {
 }
 
 func TestToolCallUnknownToolSuggestsTheRightOne(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	_, err := run(t, root, "tool", "call", "caller", "name=Save")
 	if err == nil || !strings.Contains(err.Error(), "callers") {
@@ -208,6 +222,7 @@ func TestToolCallUnknownToolSuggestsTheRightOne(t *testing.T) {
 }
 
 func TestToolCallReadsArgumentsFromFilesAndStdin(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	diff := "diff --git a/x.go b/x.go\n--- a/x.go\n+++ b/x.go\n@@ -1 +1 @@\n-old\n+new\n"
 
@@ -234,6 +249,7 @@ func TestToolCallReadsArgumentsFromFilesAndStdin(t *testing.T) {
 }
 
 func TestParseToolArgTypes(t *testing.T) {
+	parallelTest(t)
 	for _, tc := range []struct {
 		in   string
 		key  string
@@ -274,6 +290,7 @@ func jsonEqual(a, b any) bool {
 }
 
 func TestToolCallWritesTheAuditLog(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	logPath := filepath.Join(t.TempDir(), "audit", "calls.jsonl")
 
@@ -318,6 +335,7 @@ func TestAuditLogEnvironmentVariableIsHonoured(t *testing.T) {
 // ---------------------------------------------------------------- dead-code
 
 func TestDeadCodeListsOnlyLikelyByDefault(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"app/app.go": `package app
@@ -331,12 +349,21 @@ func orphan() int {
 	return 1
 }
 
-// passedByValue is never called, but it is handed to register below.
+// passedByValue is never called, but it is handed to register below, which
+// keeps it for a caller outside this file: no call in the index reaches it.
 func passedByValue() {}
 
-func setup() { register(passedByValue) }
+// calledThrough is handed to invoke, which calls it through its parameter:
+// the index records that call (a medium CALLS edge), so it has a caller.
+func calledThrough() {}
 
-func register(f func()) { f() }
+func setup() { register(passedByValue); invoke(calledThrough) }
+
+var hooks []func()
+
+func register(f func()) { hooks = append(hooks, f) }
+
+func invoke(f func()) { f() }
 `,
 		"app/main.go": `package app
 
@@ -370,6 +397,9 @@ func init() { setup() }
 	if !strings.HasPrefix(row, "possible") || !strings.Contains(row, "name appears elsewhere") {
 		t.Errorf("--all should list it as possible, with the reason:\n%s", all)
 	}
+	if r := rowFor(all, "calledThrough"); r != "" {
+		t.Errorf("a function called through a parameter has a recorded caller and must not be listed: %q", r)
+	}
 }
 
 // testOnlyProject is a real indexed project with one definition of each kind
@@ -390,12 +420,15 @@ func legacyParse(s string) int {
 	return len(s)
 }
 
-// registered is called by its test, and handed to register as a value.
+// registered is called by its test, and handed to register as a value,
+// which keeps it for a caller outside this file.
 func registered() {}
 
 func setup() { register(registered) }
 
-func register(f func()) { f() }
+var hooks []func()
+
+func register(f func()) { hooks = append(hooks, f) }
 
 // orphan is called by nothing at all.
 func orphan() int { return 1 }
@@ -490,6 +523,7 @@ func TestDeadCodeListsTestOnlyCodeSeparatelyAndOnlyWhenAsked(t *testing.T) {
 }
 
 func TestDeadCodeJSONCarriesTheTestOnlySectionOnlyWhenAsked(t *testing.T) {
+	parallelTest(t)
 	root := testOnlyProject(t)
 
 	type report struct {
@@ -563,6 +597,7 @@ func rowFor(out, name string) string {
 }
 
 func TestDeadCodeJSONIsTheReport(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	raw, err := run(t, root, "--json", "dead-code", "--all")
 	if err != nil {
@@ -590,6 +625,7 @@ func TestDeadCodeJSONIsTheReport(t *testing.T) {
 // ---------------------------------------------------------------- hotspots
 
 func TestHotspotsRanksFromGitHistory(t *testing.T) {
+	parallelTest(t)
 	root := whoFixture(t)
 	out, err := run(t, root, "hotspots")
 	if err != nil {
@@ -613,6 +649,7 @@ func TestHotspotsRanksFromGitHistory(t *testing.T) {
 }
 
 func TestHotspotsWithoutARepositoryExplainsItself(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t) // indexed, but not a git repository
 	out, err := run(t, root, "hotspots")
 	if err != nil {
@@ -632,6 +669,7 @@ func TestHotspotsWithoutARepositoryExplainsItself(t *testing.T) {
 // A reviewer's question arrives as a range of commits, not as a symbol. The
 // tool must turn the range into the symbols it touched and what they reach.
 func TestAnalyzeChangeReadsACommitRange(t *testing.T) {
+	parallelTest(t)
 	root := whoFixture(t) // four commits; the last touches svc/unrelated.go only
 	out, err := run(t, root, "tool", "call", "changes", "base=HEAD~1")
 	if err != nil {
@@ -659,6 +697,7 @@ func TestAnalyzeChangeReadsACommitRange(t *testing.T) {
 }
 
 func TestAnalyzeChangeExplainsWhatItCannotDo(t *testing.T) {
+	parallelTest(t)
 	// No repository: an answer saying so, not a failure.
 	plain := queryFixture(t)
 	out, err := run(t, plain, "tool", "call", "changes", "base=main")
@@ -688,6 +727,7 @@ func TestAnalyzeChangeExplainsWhatItCannotDo(t *testing.T) {
 // An agent choosing a reviewer needs a name. It must never be handed an
 // address: the answer goes into a model's context.
 func TestFindOwnersNamesPeopleAndNeverTheirAddresses(t *testing.T) {
+	parallelTest(t)
 	root := whoFixture(t) // Sam, Robin and Ash, each with an example.com address
 	raw, err := run(t, root, "--json", "tool", "call", "owners", "symbol=Save")
 	if err != nil {
@@ -713,6 +753,7 @@ func TestFindOwnersNamesPeopleAndNeverTheirAddresses(t *testing.T) {
 // ---------------------------------------------------------------- path, implementations, tests
 
 func TestPathShowsEachHopWithEvidence(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	out, err := run(t, root, "path", "Settle", "Save")
 	if err != nil {
@@ -741,6 +782,7 @@ func TestPathShowsEachHopWithEvidence(t *testing.T) {
 }
 
 func TestImplementationsPrintsBothDirections(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	out, err := run(t, root, "implementations", "Repo")
 	if err != nil {
@@ -757,6 +799,7 @@ func TestImplementationsPrintsBothDirections(t *testing.T) {
 }
 
 func TestTestsCommandReportsNoTestsAsAFinding(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	out, err := run(t, root, "tests", "Save")
 	if err != nil {
@@ -773,6 +816,7 @@ func TestTestsCommandReportsNoTestsAsAFinding(t *testing.T) {
 // ---------------------------------------------------------------- help layout and naming
 
 func TestEveryCommandHasAGroup(t *testing.T) {
+	parallelTest(t)
 	root := NewRoot()
 	placed, ungrouped := commandGroupOf(), ungroupedCommands()
 
@@ -806,6 +850,7 @@ func TestEveryCommandHasAGroup(t *testing.T) {
 var commandNamePattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
 
 func TestCommandNamesFollowTheConvention(t *testing.T) {
+	parallelTest(t)
 	var walk func(c *cobra.Command, path string)
 	walk = func(c *cobra.Command, path string) {
 		for _, sub := range c.Commands() {
@@ -839,7 +884,7 @@ func TestCommandNamesFollowTheConvention(t *testing.T) {
 	walk(NewRoot(), "")
 }
 
-var flagUsageName = regexp.MustCompile(`(?m)^\s+(?:-\w, )?--([^\s=]+)`)
+var flagUsageName = regexp.MustCompile(`(?m)^\s+(?:-\w, )?--([^\s=\[]+)`)
 
 // localFlagNames reads a command's flag names from its usage text, which keeps
 // this test off a direct dependency on the flag library.
@@ -878,6 +923,7 @@ func indexProject(t *testing.T, root string) {
 // Every agent tool should be reachable by a person too. This is the table that
 // documents the mapping, and the test that keeps it complete.
 func TestEveryAgentToolHasACommand(t *testing.T) {
+	parallelTest(t)
 	commandFor := map[string]string{
 		"context":         "context",
 		"overview":        "status",
@@ -925,6 +971,31 @@ func TestEveryAgentToolHasACommand(t *testing.T) {
 		"tour":     "tour",
 		"lessons":  "lesson",
 		"events":   "events",
+		"upkeep":   "upkeep",
+		"rundiff":  "diff",
+		"prompt":   "prompt",
+		"handoff":  "handoff",
+		// taint has no command of its own; `graphlume policy` does not
+		// reach it. It is reached as `graphlume tool call taint`.
+		"taint": "tool",
+		// skeleton has no command of its own: `graphlume outline` lists
+		// definitions from the index and never calls the pruner. It is
+		// reached as `graphlume tool call skeleton`.
+		"skeleton": "tool",
+		// precheck has no command of its own: `graphlume verify` checks a
+		// change against its contract, which is a different question. It is
+		// reached as `graphlume tool call precheck`.
+		"precheck":   "tool",
+		"scope":      "scope",
+		"stacktrace": "trace-lookup",
+		"dependency": "deps",
+		// compress_diff is the new name of the diff tool above.
+		"compress_diff": "minimize-diff",
+		"deprecated":    "deprecated",
+		// preview_edit has no command of its own: it is the single-file
+		// form of patch, analysing content that is not on disk. It is
+		// reached as `graphlume tool call preview_edit`.
+		"preview_edit": "tool",
 	}
 	root := NewRoot()
 	commands := map[string]bool{}

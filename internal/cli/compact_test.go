@@ -25,6 +25,7 @@ func writeGoProject(t *testing.T, root string) {
 // An index this build creates reclaims its own free space, status says so,
 // and index and resolve carry the reclaimed bytes as a JSON field.
 func TestIndexReportsAutomaticCompaction(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeGoProject(t, root)
 	if out, err := run(t, root, "init"); err != nil {
@@ -75,6 +76,7 @@ func TestIndexReportsAutomaticCompaction(t *testing.T) {
 }
 
 func TestAutoCompactOptOut(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeGoProject(t, root)
 	if err := os.WriteFile(filepath.Join(root, ".graphlume.yml"),
@@ -103,6 +105,7 @@ func TestAutoCompactOptOut(t *testing.T) {
 // A database made without auto_vacuum keeps working, and the write that
 // follows says nothing about space.
 func TestCompactPolicyOnDatabaseWithoutAutoVacuum(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "plain.db")
 	raw, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)")
@@ -143,6 +146,7 @@ func TestCompactPolicyOnDatabaseWithoutAutoVacuum(t *testing.T) {
 // An index artifact is a VACUUM INTO copy; it must keep the mode, so a
 // pulled index reclaims its own space too.
 func TestVacuumIntoKeepsIncrementalAutoVacuum(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	dir := t.TempDir()
 	src, err := openPlaceholder(ctx, filepath.Join(dir, "src.db"))

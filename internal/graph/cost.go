@@ -12,20 +12,9 @@ package graph
 // one ordering decision, that two low-confidence hops are worse evidence than
 // three proven ones, which the tests pin.
 //
-// KNOWN LIMITATION, NOT YET FIXED: cost only reorders results AFTER a
-// traversal finishes; it does not steer the traversal itself. Traverse's BFS
-// still expands the frontier unweighted, one hop-depth at a time, and only
-// sorts the survivors by accumulated cost once the walk stops — see
-// Node.cost and Result.finish in traverse.go. Under an ordinary MaxNodes cap
-// this is enough, because every candidate is discovered before the cap is
-// applied and cost merely picks the winners. But when the cap is hit DURING
-// expansion, it is hit in BFS discovery order, not cost order: a
-// low-confidence node two hops away is discovered, and counted against
-// MaxNodes, before a high-confidence node three hops away is ever visited.
-// The shallow guess can fill the last slot and the deeper proof is never
-// reached at all — sorting the kept set afterward cannot recover a node BFS
-// never found. That is precisely the failure this file exists to prevent; it
-// prevents it only when nothing was truncated.
+// Traverse searches cheapest route first (search.go), so the MaxNodes cap
+// keeps the cheapest nodes and a chain of proofs is never dropped behind a
+// shorter chain of guesses.
 
 import "github.com/sutrakam/graphlume/pkg/model"
 

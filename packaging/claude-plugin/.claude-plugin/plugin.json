@@ -1,0 +1,13 @@
+{
+  "name": "graphlume",
+  "description": "Compiler-proven code intelligence in Claude Code: the GraphLume MCP server, five skills (explore, impact, refactor, debug, pr-review) and a read-only explorer subagent.",
+  "version": "1.1.0",
+  "author": {
+    "name": "Sutrakam",
+    "url": "https://github.com/sutrakam"
+  },
+  "homepage": "https://github.com/sutrakam/graphlume",
+  "repository": "https://github.com/sutrakam/graphlume",
+  "license": "Apache-2.0",
+  "keywords": ["code-intelligence", "scip", "mcp", "claude-code", "impact-analysis", "call-graph"]
+}

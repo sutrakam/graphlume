@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "graphlume": {
+      "command": "sh",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/graphlume-mcp", "--project", "${CLAUDE_PROJECT_DIR}", "serve"]
+    }
+  }
+}

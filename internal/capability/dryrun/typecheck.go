@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sutrakam/graphlume/internal/resolve/gotypes"
@@ -16,6 +17,10 @@ import (
 // tool call, not resolve: an answer in a minute is worth more than a complete
 // one in five.
 const typeCheckTimeout = 60 * time.Second
+
+// patchSession is the type-check session every patch of this process
+// shares; see gotypes.Session.
+var patchSession = sync.OnceValue(gotypes.NewSession)
 
 // GoBreakage is one compile error a patch introduces.
 type GoBreakage struct {
@@ -45,11 +50,26 @@ func TypeCheckPatch(ctx context.Context, root string, scope []string, overlay ma
 	for p, c := range overlay {
 		ov[p] = []byte(c)
 	}
-	before, err := gotypes.Check(ctx, gotypes.Options{Root: root, Files: scope, CollectErrors: true, Timeout: typeCheckTimeout})
-	if err != nil {
-		return nil, fmt.Errorf("type check before the patch: %w", err)
+	// The two checks are independent, so they run side by side, and share
+	// one session with every earlier patch of this process: the dependency
+	// packages they load (net/http and its closure for a web package) are
+	// type-checked once, not twice a call (E2E D6).
+	sess := patchSession()
+	type result struct {
+		res *gotypes.Result
+		err error
 	}
-	after, err := gotypes.Check(ctx, gotypes.Options{Root: root, Files: scope, CollectErrors: true, Timeout: typeCheckTimeout, Overlay: ov})
+	beforeC := make(chan result, 1)
+	go func() {
+		r, err := gotypes.Check(ctx, gotypes.Options{Root: root, Files: scope, CollectErrors: true, Timeout: typeCheckTimeout, Session: sess})
+		beforeC <- result{r, err}
+	}()
+	after, err := gotypes.Check(ctx, gotypes.Options{Root: root, Files: scope, CollectErrors: true, Timeout: typeCheckTimeout, Overlay: ov, Session: sess})
+	b := <-beforeC
+	if b.err != nil {
+		return nil, fmt.Errorf("type check before the patch: %w", b.err)
+	}
+	before := b.res
 	if err != nil {
 		return nil, fmt.Errorf("type check with the patch: %w", err)
 	}

@@ -1,0 +1,105 @@
+{
+  "sections": [
+    {
+      "language": "java",
+      "header": "Exception in thread \"main\" java.lang.IllegalStateException: order 42 could not be placed",
+      "frames": [
+        {
+          "language": "java",
+          "function": "com.shop.orders.OrderService.place",
+          "class": "com.shop.orders.OrderService",
+          "file": "OrderService.java",
+          "line": 31,
+          "input_line": 2
+        },
+        {
+          "language": "java",
+          "function": "com.shop.orders.OrderService.lambda$placeAll$0",
+          "class": "com.shop.orders.OrderService",
+          "file": "OrderService.java",
+          "line": 44,
+          "input_line": 3
+        },
+        {
+          "language": "java",
+          "function": "java.util.ArrayList.forEach",
+          "class": "java.util.ArrayList",
+          "file": "ArrayList.java",
+          "line": 1596,
+          "input_line": 4
+        },
+        {
+          "language": "java",
+          "function": "com.shop.Main.main",
+          "class": "com.shop.Main",
+          "file": "Main.java",
+          "line": 12,
+          "input_line": 5
+        }
+      ]
+    },
+    {
+      "language": "java",
+      "header": "Suppressed: java.io.IOException: close failed",
+      "frames": [
+        {
+          "language": "java",
+          "function": "com.shop.db.Pool.close",
+          "class": "com.shop.db.Pool",
+          "file": "Pool.kt",
+          "line": 40,
+          "input_line": 7
+        }
+      ],
+      "omitted": 4,
+      "suppressed": true
+    },
+    {
+      "language": "java",
+      "header": "Caused by: java.sql.SQLException: pool exhausted",
+      "frames": [
+        {
+          "language": "java",
+          "function": "com.shop.db.Pool.acquire",
+          "class": "com.shop.db.Pool",
+          "file": "Pool.kt",
+          "line": 22,
+          "input_line": 10
+        },
+        {
+          "language": "java",
+          "function": "com.shop.db.PoolKt.withConnection",
+          "class": "com.shop.db.PoolKt",
+          "file": "Pool.kt",
+          "line": 61,
+          "input_line": 11
+        },
+        {
+          "language": "java",
+          "function": "com.shop.orders.OrderService.place",
+          "class": "com.shop.orders.OrderService",
+          "file": "OrderService.java",
+          "line": 29,
+          "input_line": 12
+        },
+        {
+          "language": "java",
+          "function": "sun.reflect.NativeMethodAccessorImpl.invoke0",
+          "class": "sun.reflect.NativeMethodAccessorImpl",
+          "input_line": 13
+        },
+        {
+          "language": "java",
+          "function": "org.springframework.aop.Proxy.invoke",
+          "class": "org.springframework.aop.Proxy",
+          "file": "Proxy.java",
+          "line": 52,
+          "input_line": 14
+        }
+      ],
+      "omitted": 3,
+      "caused_by": true
+    }
+  ],
+  "root": 2
+}

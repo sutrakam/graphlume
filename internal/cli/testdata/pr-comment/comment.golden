@@ -1,0 +1,101 @@
+<!-- graphlume:pr-report -->
+## GraphLume change-safety report
+
+| Check | Result |
+|---|---|
+| Blast radius | **medium** risk (42/100): 2 symbols reached from 2 changed symbols; 50% exact, 50% high, 0% medium |
+| Change checks | **fail**: 3 fact(s), 6 lead(s), 1 unknown(s) |
+| Architecture | not run |
+| Blindspots | not run |
+
+### How much of the blast radius is proven
+
+| Confidence | Symbols | Share |
+|---|---|---|
+| exact (compiler-proven) | 1 | 50% |
+| high | 1 | 50% |
+| medium | 0 | 0% |
+
+_Shares are of the 2 symbols reached through recorded references, rounded to whole percent._
+
+### Blast radius
+
+| Symbol | File | Depth | Confidence |
+|---|---|---|---|
+| Place | service.go | 1 | exact |
+| Checkout | web/cart.go | 2 | high |
+
+### Change checks
+
+_`graphlume verify` over 3 changed file(s). A FACT rests on a compiler-proven (exact) relationship or on the path itself; a LEAD on an inferred one, which may be wrong._
+
+#### Broken callers
+
+_By the confidence of the call: exact (compiler-proven) 1, high 1, medium 1._
+
+| Standing | Confidence | Caller | File | Evidence |
+|---|---|---|---|---|
+| FACT | exact | Place | service.go | service.go:3 calls Save \(exact confidence\); Save at store.go:3: parameter count changed from 1 to 2 |
+| LEAD | high | Checkout | web/cart.go | web/cart.go:88 calls Save \(high confidence\); Save at store.go:3: parameter count changed from 1 to 2 |
+| LEAD | medium | Retry | jobs/retry.go | jobs/retry.go:17 calls Save \(medium confidence\); see &#64;​maintainers &lt;img src=x&gt; \[docs\]\(https:&#47;&#47;example.invalid\) |
+
+#### New database writes
+
+| Writer | File | Confidence | Evidence |
+|---|---|---|---|
+| Save | store.go | high | store.go:7 writes payments; the version before this change did not |
+
+#### New configuration keys
+
+| Key | File | Evidence |
+|---|---|---|
+| SAVE\_MODE | store.go | store.go:6 names key SAVE\_MODE; the version before this change did not \(the value is never read\) |
+
+#### Untested changed symbols
+
+| Symbol | File | File commits | Evidence |
+|---|---|---|---|
+| Refund | store.go | 14 | the index finds no test covering Refund \(store.go\) other than ones this change edited, and no edited test names it or a caller of it |
+
+_File commits: commits touching the file in the last 200 read, shown when the file is among the 3 hotspots listed; empty otherwise._
+
+#### Policy violations and credential files
+
+| Standing | Kind | Location | Finding |
+|---|---|---|---|
+| FACT | secret\_path | .env | .env is a credential file, and this change touches it. |
+| FACT | policy\_violation | store.go | store.go breaks forbid\_edge store-no-http: store calls net/http. |
+
+#### Other findings
+
+- **LEAD** unreached\_test: TestLoad in store\_test.go was edited, and it reaches none of the 2 definition\(s\) this change edited.
+
+#### Changed hotspots
+
+| File | Commits | Size (bytes) | Symbols | Inbound relationships |
+|---|---|---|---|---|
+| service.go | 14 | 2048 | 3 | 5 |
+| store.go | 14 | 5321 | 9 | 22 |
+
+_Changed files among the 3 hotspots of the last 200 commit(s) read._
+
+#### Tests to run
+
+```sh
+# 1 test(s), found by graph, confidence exact
+go test -race . -run '^(TestPlace)$'
+# 1 test(s), found by naming_convention, confidence medium
+(cd web && go test -race ./cart -run '^(TestCheckout)$')
+```
+
+_1 test(s) found have no command written for them; `graphlume verify` names them and why._
+
+_Tests this change added or edited are not listed; run them by name._
+
+#### Not checked
+
+- callers of a changed signature reached across edges weaker than the "medium" floor (2)
+- 1 changed definition\(s\) existed before this change but are not in the index \(or no index was supplied\), so the tests that reach them are unresolved, not absent.
+
+---
+<sub>Reported by [GraphLume](https://github.com/sutrakam/graphlume) — Deterministic code intelligence for engineers & agents. Local-first, offline, and verifiable.</sub>

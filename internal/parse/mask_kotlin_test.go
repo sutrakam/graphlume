@@ -58,3 +58,36 @@ func TestKotlinMaskLeavesStringsCommentsAndSameLineComments(t *testing.T) {
 		t.Errorf("a postfix statement: %+v", spans)
 	}
 }
+
+func TestKotlinConstructorOnTheLineAfterTheClassName(t *testing.T) {
+	for _, head := range []string{
+		"actual open class ByteString\ninternal actual constructor(",
+		"expect class Sink\n/**\n * Shares a buffer.\n */\ninternal constructor(",
+		"class Sink<T>\ninternal @Inject constructor(",
+	} {
+		src := "package p\n\n" + head + "\n  val data: ByteArray,\n) {\n  fun utf8(): String = \"\"\n\n  fun hex(): String = \"\"\n}\n\nfun after() {}\n"
+		res := parse(t, "a.kt", src)
+		if res.Status != StatusOK {
+			t.Errorf("%q: status %v with %d error nodes", head, res.Status, res.ErrorNodes)
+			continue
+		}
+		lines := map[string]int{}
+		for _, s := range res.Symbols {
+			lines[s.Name] = s.Range.Start.Line
+		}
+		n := 3 + countNewlines(head)
+		if lines["hex"] != n+5 || lines["after"] != n+8 {
+			t.Errorf("%q: hex at %d, after at %d; want %d and %d", head, lines["hex"], lines["after"], n+5, n+8)
+		}
+	}
+}
+
+func countNewlines(s string) int {
+	n := 0
+	for _, c := range s {
+		if c == '\n' {
+			n++
+		}
+	}
+	return n
+}

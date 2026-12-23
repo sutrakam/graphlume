@@ -28,9 +28,38 @@ This product depends on, but does not redistribute source from, the following:
   github.com/spf13/cobra                Apache-2.0
   github.com/go-git/go-git              Apache-2.0
   github.com/fsnotify/fsnotify          BSD-3-Clause
+  github.com/klauspost/compress         BSD-3-Clause
   go.opentelemetry.io/otel              Apache-2.0
+
+github.com/odvcencio/gotreesitter (MIT) carries the parse tables of tree-sitter
+grammars, each from its own repository under its own licence. Release binaries
+contain 202 of them, all under permissive licences (MIT, Apache-2.0, ISC,
+CC0-1.0, WTFPL, Unlicense); THIRD_PARTY.md lists each grammar with its licence,
+and gotreesitter's THIRD_PARTY_NOTICES holds their copyright notices and
+licence texts. Four grammars gotreesitter carries are not included in any
+release binary, because their repositories are under a copyleft licence:
+caddy, disassembly and jq (GPL-3.0) and nim (MPL-2.0).
+
+The cgo builds include a modified copy of github.com/mattn/go-pointer v0.0.1
+(internal/thirdparty/gopointer), Copyright (c) 2019 Yasuhiro Matsumoto,
+distributed under the MIT License; its full text is in
+internal/thirdparty/gopointer/LICENSE and in each cgo release archive's
+licence inventory (THIRD_PARTY.md).
 
 Compiler-backed indexers (scip-java, scip-typescript, scip-python, scip-go,
 scip-clang) are optionally downloaded at runtime at the user's explicit
 direction. They are not bundled with or redistributed by this project. Their
 respective licenses apply.
+
+The optional semantic search model (blink-code-16m-int8) is downloaded only at
+the user's explicit direction and is not part of the binary. It is a GraphLume
+conversion of the blink-code-16M model weights. The upstream repository's model
+card metadata declares the MIT license; the repository has no LICENSE file and
+names no copyright holder for the weights, so none is stated here. The model
+card credits the Minish team, Stephan Tulkens and Thomas van Dongen.
+
+  https://huggingface.co/minishlab/blink-code-16M
+  minishlab/blink-code-16M  commit 2ffade466e57c827b49480cdb20aa69569467f6d  MIT
+
+The full MIT license text travels with the downloaded file (<asset>.LICENSE).
+See THIRD_PARTY.md for the asset digest.

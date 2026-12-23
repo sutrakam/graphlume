@@ -55,7 +55,8 @@ func newInfraCmd(g *Global) *cobra.Command {
 		Use:   "infra",
 		Short: "Report the services, ports and configuration a deployment declares",
 		Long: `Reads the files that say how this code is DEPLOYED: Dockerfiles, Compose
-files, Kubernetes manifests, Helm charts and Terraform.
+files, Kubernetes manifests, Helm charts, Terraform, CloudFormation templates,
+GitHub workflows and GitLab CI pipelines.
 
 Source code cannot answer "which service does this code run in". No line of it
 says so. That fact lives in a compose file's build context, in a Deployment's
@@ -80,6 +81,10 @@ exist.
 Terraform is read as block headers — resource, data, module, provider, variable
 — and never as attribute values. That is a coverage limit and it is also why a
 password sitting in a .tf file has no path into this output.
+
+CloudFormation is read the same way: resources by logical ID and type, and the
+Ref, GetAtt, Sub and DependsOn links between them. Property values are never
+read into the output; a reference survives only when it names another resource.
 
 INDEXED. These facts are stored by 'graphlume index': a service is a node in the
 same graph as the code, a configuration key name is the same node the code that
@@ -126,7 +131,7 @@ reading.`,
 	cmd.Flags().BoolVar(&showKeys, "keys", false,
 		"list every configuration key name each unit sets (names only; values are never read)")
 	cmd.Flags().StringVar(&format, "format", "",
-		"restrict the report to one format: dockerfile, compose, kubernetes, helm, terraform")
+		"restrict the report to one format: dockerfile, compose, kubernetes, helm, terraform, cloudformation, workflow, gitlab-ci")
 	cmd.Flags().BoolVar(&fromDisk, "disk", false,
 		"scan manifests from disk instead of reading the index (works without 'graphlume index')")
 	cmd.Flags().StringVar(&forPath, "for", "",
@@ -243,8 +248,9 @@ func renderInfra(cmd *cobra.Command, g *Global, files []infra.File, scanned int,
 				"working tree directly, run 'graphlume infra --disk'.")
 		}
 		fmt.Fprintln(out, "\nRead: Dockerfile, docker-compose.yml, Kubernetes manifests, "+
-			"Chart.yaml and values.yaml, and .tf files. CloudFormation, systemd units and "+
-			"CI definitions are not read — that is a coverage limit, not a finding about "+
+			"Chart.yaml and values.yaml, .tf files, CloudFormation templates, GitHub "+
+			"workflows and .gitlab-ci.yml. systemd units, other CI systems and Pulumi or "+
+			"CDK programs are not read — that is a coverage limit, not a finding about "+
 			"your deployment.")
 		return nil
 	}

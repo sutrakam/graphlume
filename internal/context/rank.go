@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sutrakam/graphlume/internal/search"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
@@ -53,6 +54,9 @@ type Weights struct {
 	Centrality      float64
 	ModuleAffinity  float64
 	Recency         float64
+	// Hotness weighs how hot a symbol ran in an imported profile. A modifier:
+	// below every admitting signal, and zero when no profile was imported.
+	Hotness float64
 
 	// ConfidenceShare is the fraction of the GraphProximity contribution that
 	// is scaled by the path's minimum confidence. At 0.6, a path built entirely
@@ -94,6 +98,25 @@ type Weights struct {
 	// get right — so its bytes are the least likely in the pack to repay their
 	// cost. Half, not less, because the words could equally be in the code.
 	WorthTextOnly float64
+
+	// SampleData scales the score of a unit under a fixture or test-data tree
+	// (fixtures/, testdata/, __fixtures__/), unless the task names that tree.
+	// Such code is input to tests, not the code a task changes: on a
+	// repository that carries sample programs in many languages, a sample's
+	// one-word class ("Config", "Print", "Circle" for "radius") matched a task
+	// word as well as the real code and took the first page from it. Scaled
+	// rather than excluded, because a task about a fixture still finds it.
+	SampleData float64
+
+	// Semantic weighs semantic similarity (0..1, from the hit's rank). It
+	// only ever ranks a candidate some other signal corroborates; see admit.
+	Semantic float64
+
+	// AgentExpansion weighs the caller's expand terms (0..1: the share of
+	// them a unit's file matched, scaled by its place in the expansion
+	// list). It is search.ExpansionShare (0.6) of Lexical: a guessed name
+	// counts for less than a word of the task.
+	AgentExpansion float64
 }
 
 // Thresholds are the cut-offs that decide what is even considered.
@@ -137,7 +160,30 @@ type Thresholds struct {
 	// seeds that were carrying real evidence. 6 sits inside the plateau rather
 	// than on its edge, which is the reason to prefer it over 3. Raising it
 	// toward 12 is known to be wrong.
-	LexicalSeeds  int
+	LexicalSeeds int
+
+	// SemanticSeeds is how many corroborated semantic hits may root the
+	// graph walk, on top of MaxSeeds. A semantic hit corroborated by one task
+	// term in its own text or its file's is a seed as a two-term lexical
+	// match is: the semantic signal counts as ONE term, never two.
+	// SemanticLimit is how many hits are read per task.
+	SemanticSeeds int
+	SemanticLimit int
+
+	// ExpansionSeeds is how many files admitted only with the caller's
+	// expand terms may root the graph walk, on top of MaxSeeds: the same
+	// bound as SemanticSeeds, the other signal that finds leads rather than
+	// relationships. 0 turns expansion seeding off; the terms still rank and
+	// admit.
+	ExpansionSeeds int
+
+	// SemanticSoloRank lets the best semantic hits seed with NO corroborating
+	// task term: a hit ranked at or above it counts as the two signals a seed
+	// needs. 0 (the default) keeps the two-signal rule, under which similarity
+	// alone never admits anything. It exists so the recall eval (plan §8) can
+	// measure that rule; see internal/semantic/eval.
+	SemanticSoloRank int
+
 	MaxGraphNodes int
 	MaxQueryTerms int
 	LexicalLimit  int
@@ -251,11 +297,15 @@ func DefaultTuning() Tuning {
 			Centrality:      0.4,
 			ModuleAffinity:  0.5,
 			Recency:         0.3,
+			Hotness:         0.25,
 			ConfidenceShare: 0.6,
 			MemberBonus:     0.15,
 			MaxMemberBonus:  0.45,
 			WorthGenerated:  0.2,
 			WorthTextOnly:   0.5,
+			SampleData:      0.5,
+			Semantic:        0.9,
+			AgentExpansion:  0.54,
 		},
 		Thresholds: Thresholds{
 			SeedName:          0.35,
@@ -264,6 +314,9 @@ func DefaultTuning() Tuning {
 			AbsoluteFloor:     0.30,
 			MaxSeeds:          24,
 			LexicalSeeds:      6,
+			SemanticSeeds:     4,
+			ExpansionSeeds:    4,
+			SemanticLimit:     50,
 			MaxGraphNodes:     2000,
 			MaxQueryTerms:     8,
 			LexicalLimit:      50,
@@ -289,6 +342,12 @@ const (
 	admitTest
 	admitGraph
 	admitNamed
+	// admitSemantic: semantic similarity plus one task term in the unit's own
+	// text or its file's. Last so no existing value moves.
+	admitSemantic
+	// admitExpansion: text evidence that admits only when the caller's expand
+	// terms are counted (TextAdmits).
+	admitExpansion
 )
 
 func (a admission) String() string {
@@ -303,6 +362,10 @@ func (a admission) String() string {
 		return "persistence touched by included code"
 	case admitLexical:
 		return "text match"
+	case admitSemantic:
+		return "semantic match corroborated by the text"
+	case admitExpansion:
+		return "found by the caller's expand terms"
 	default:
 		return "not admitted"
 	}
@@ -330,6 +393,10 @@ type candidate struct {
 	// Signals, each normalised to [0,1] before weighting.
 	nameScore float64
 	nameTerms []string
+
+	// sampleData marks a unit under a fixture or test-data tree the task does
+	// not name (Weights.SampleData).
+	sampleData bool
 	// nameFromText is true when the seed behind nameScore was chosen for its
 	// text, not its name (see seed.fromText).
 	nameFromText bool
@@ -338,6 +405,20 @@ type candidate struct {
 	depth        int
 	lexical      float64
 	lexTerms     []string
+	// semantic is the best semantic similarity of the unit's members, from
+	// their hit rank (1 for the top hit); semanticMember names that member and
+	// semanticRank its rank. semanticSeed marks a unit a semantic hit rooted
+	// the walk from.
+	semantic       float64
+	semanticMember string
+	semanticRank   int
+	semanticSeed   bool
+	// expansion is the expand-term signal of the unit's file, expTerms the
+	// expand terms it matched. expansionSeed marks a unit an expansion-led
+	// file rooted the walk from.
+	expansion     float64
+	expTerms      []string
+	expansionSeed bool
 	// withheldShort is the per-item form of withheld; the allocation note
 	// states the rule once (see allocationNote). sigOnly marks an item whose
 	// one-line signature was shown in place of its source.
@@ -352,6 +433,7 @@ type candidate struct {
 	affinity   float64
 	centrality float64
 	recency    float64
+	hot        float64
 	members    int
 
 	score float64
@@ -386,41 +468,16 @@ func (c *candidate) bodyWorth(w Weights) float64 {
 	if looksGenerated(c.path) {
 		worth *= w.WorthGenerated
 	}
-	if c.via == admitLexical {
+	if c.via == admitLexical || c.via == admitSemantic || c.via == admitExpansion {
 		worth *= w.WorthTextOnly
 	}
 	return worth
 }
 
-// generatedMarkers are path fragments that mean "a tool wrote this".
-//
-// Path-only, lowercased, and deliberately conservative: a false positive costs
-// an agent the source of a file it might have wanted, so the list holds only
-// conventions that are near-universal in the ecosystems they come from. It is a
-// classification, not a coefficient — the number it selects lives in Weights.
-//
-// Discovery-time excludes (config.Defaults) already keep most of vendor/ and
-// node_modules/ out of the index entirely; the entries here are the ones that
-// survive indexing because they sit inside the source tree.
-var generatedMarkers = []string{
-	"/generated/", "/gen/", "/.gen/", "/vendor/", "/node_modules/",
-	".pb.go", "_pb2.py", "_pb.go", ".pb.cc", ".pb.h",
-	"_generated.", ".generated.", ".g.dart", ".g.cs", ".designer.cs",
-	".min.js", ".min.css",
-}
-
-// looksGenerated reports whether a path names machine-written source. The path
-// is matched with a leading slash so a directory marker matches at the root as
-// well as in the middle, and so "regenerated/" is not mistaken for "generated/".
-func looksGenerated(p string) bool {
-	lower := "/" + strings.ToLower(p)
-	for _, m := range generatedMarkers {
-		if strings.Contains(lower, m) {
-			return true
-		}
-	}
-	return false
-}
+// looksGenerated reports whether a path names machine-written source
+// (search.GeneratedPath): one list for the pack's worth and every fusion
+// site's penalty.
+func looksGenerated(p string) bool { return search.GeneratedPath(p) }
 
 // score folds every signal into one number, and is the only multiplication of a
 // signal by a weight in this package.
@@ -445,7 +502,9 @@ func (c *candidate) computeScore(w Weights) {
 
 	base := w.SymbolNameMatch*c.nameScore +
 		w.GraphProximity*c.proximity*confidenceMix +
-		w.Lexical*c.lexical
+		w.Lexical*c.lexical +
+		w.Semantic*c.semantic +
+		w.AgentExpansion*c.expansion
 	if c.testFor != "" {
 		base += w.TestRelation
 	}
@@ -460,7 +519,40 @@ func (c *candidate) computeScore(w Weights) {
 		c.score = 0
 		return
 	}
-	c.score = base + w.Centrality*c.centrality + w.ModuleAffinity*c.affinity + w.Recency*c.recency
+	c.score = base + w.Centrality*c.centrality + w.ModuleAffinity*c.affinity + w.Recency*c.recency + w.Hotness*c.hot
+	if c.sampleData && w.SampleData > 0 {
+		c.score *= w.SampleData
+	}
+}
+
+// sampleDataSegments are the directory names that hold input to tests rather
+// than the code under test.
+var sampleDataSegments = []string{"fixtures", "fixture", "testdata", "__fixtures__", "__snapshots__"}
+
+// sampleDataPath reports whether a path sits under a fixture or test-data
+// tree that no task term names. A term naming the tree ("fixture") or any
+// directory between it and the file (a task about "langs" samples) keeps the
+// path at full weight.
+func sampleDataPath(p string, in Intent) bool {
+	segs := strings.Split(strings.ToLower(p), "/")
+	dirs := segs[:len(segs)-1]
+	sample := false
+	for _, d := range dirs {
+		if contains(sampleDataSegments, d) {
+			sample = true
+		}
+	}
+	if !sample {
+		return false
+	}
+	for _, d := range dirs {
+		for _, t := range in.Terms {
+			if matchesTerm(d, t) > 0 {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // admit decides whether a candidate belongs in the pack at all.
@@ -485,6 +577,17 @@ func admit(c *candidate, th Thresholds) admission {
 		return admitData
 	case len(c.lexTerms) >= th.MinLexicalTerms:
 		return admitLexical
+	case c.semantic > 0 && len(c.lexTerms)+1 >= th.MinLexicalTerms:
+		// Semantic similarity is ONE corroborating signal: with one task
+		// term it meets the bar two terms meet, and alone it never does.
+		return admitSemantic
+	case c.semanticSeed && c.semanticRank > 0 && c.semanticRank <= th.SemanticSoloRank:
+		// Only under the eval knob SemanticSoloRank (0 by default).
+		return admitSemantic
+	case len(c.expTerms) > 0 && TextAdmits(len(c.lexTerms), len(c.expTerms), c.semantic > 0, th.MinLexicalTerms):
+		// The caller's guesses, each half a task term, made up what the
+		// task's own words lacked.
+		return admitExpansion
 	}
 	return admitNone
 }
@@ -500,6 +603,11 @@ func rejectionReason(c *candidate, th Thresholds) string {
 			b.WriteString(" required without a structural connection)")
 		}
 		b.WriteString(", but ")
+	}
+	if len(c.expTerms) > 0 {
+		b.WriteString("matches the expand " + termNoun(len(c.expTerms)) + " " + quoteList(c.expTerms) +
+			" (each counts as half a task term, and a file only expand terms match needs " +
+			strconv.Itoa(th.MinLexicalTerms) + "), but ")
 	}
 	b.WriteString("no dependency path connects it to anything the task names, ")
 	b.WriteString("it covers no included code, and it shares no table with the flow")

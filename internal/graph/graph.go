@@ -25,14 +25,16 @@
 //
 // The performance requirement is not decoration: a 10,920-file tree yields
 // ~94k symbols and hundreds of thousands of edges, and this package sits in
-// front of an interactive agent. The traversal is therefore level-synchronous —
+// front of an interactive agent. The traversal therefore reads level by level —
 // each BFS frontier becomes a single indexed `src_id IN (...)` query (chunked
 // to stay inside SQLite's variable limit), so a depth-3 walk costs 3 round
-// trips, not one per node discovered. A node-at-a-time DFS over the same data
-// is the obvious implementation and is two orders of magnitude slower.
+// trips, not one per node discovered. (A walk the node cap cuts short reads
+// per cost batch instead, so it never reads rows it will not use; see reader
+// in search.go.) A node-at-a-time DFS over the same data is the obvious
+// implementation and is two orders of magnitude slower.
 //
 // Memory is bounded by the result, not the graph: nothing here materialises the
-// edge table, and rows are consumed through a callback as they are scanned.
+// edge table, and only the edges of the nodes a walk reads are kept.
 //
 // # Measured performance
 //
@@ -65,7 +67,7 @@
 // Query.HubPercentile derives that limit from the run's own distribution
 // instead, in one grouped and ranked pass over the edge table. That pass costs
 // ~476ms on 500k edges — alone more than this package's whole latency budget —
-// so it is memoised per (run, filters) on the Graph and a warm percentile walk
+// so it is memoised per (run, mutation sequence, filters) on the Graph and a warm percentile walk
 // costs the same 36.1ms as an explicit limit. A caller that constructs a fresh
 // Graph per request pays the 476ms every time and should pass an explicit
 // HubDegreeLimit.
@@ -76,12 +78,12 @@ package graph
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
 
 	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/snapshot"
 	"github.com/sutrakam/graphlume/internal/store"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
@@ -96,10 +98,16 @@ type Graph struct {
 	// index swap rather than quietly serving a run that has been retired.
 	runID int64
 
-	// afterLevel runs after each expanded BFS level. It exists so a test can
-	// cancel a context mid-traversal deterministically instead of racing a
-	// timer against a query, in the same spirit as registry's injectable clock.
+	// afterLevel runs after each expanded batch of equal-cost routes in
+	// Traverse (each BFS level in Paths), with the depth it discovered into.
+	// It exists so a test can cancel a context mid-traversal deterministically
+	// instead of racing a timer against a query, in the same spirit as
+	// registry's injectable clock.
 	afterLevel func(depth int)
+
+	// pathsCap overrides pathsNodeCap when positive. A test seam: the real
+	// cap needs a graph of 100,000 symbols to reach.
+	pathsCap int
 
 	// hubMu guards hubLimits. A Graph still performs no writes to the database
 	// and is still safe for concurrent use; this is process-local memoisation,
@@ -110,22 +118,31 @@ type Graph struct {
 	// set. Measured reason: reducing a 500k-edge table to a ranked degree
 	// distribution costs ~460ms, which alone exceeds this package's whole
 	// latency budget and would make Query.HubPercentile unusable on the second
-	// call as much as the first. A committed run's edges never change, so the
-	// answer is a constant of (run, filters) and paying for it once is correct
-	// rather than merely convenient. Keyed by run id, so a Graph that follows
-	// the committed run across an index swap recomputes rather than serving a
-	// retired run's distribution.
+	// call as much as the first. A run's edges change only through passes that
+	// move its mutation_seq, so the answer is a constant of (run, sequence,
+	// filters) and paying for it once is correct rather than merely
+	// convenient. Keyed by run id and mutation_seq, so a Graph that follows the
+	// committed run across an index swap, or across a pass that rewrote the
+	// run's edges in place, recomputes rather than serving a distribution the
+	// run no longer has.
 	hubLimits map[hubLimitKey]int
 
 	// useCSR routes Traverse through an in-memory CSRGraph snapshot of the run.
 	// Off by default: loading costs one pass over the edge table, which only
 	// pays back for a long-lived process (MCP server, portal) that traverses
-	// repeatedly. csrMu guards csr, which holds a single run's snapshot; a
-	// committed run's edges never change, so it is keyed by run id and dropped
-	// when the committed run moves on.
+	// repeatedly. csrs holds the snapshot's generations: one per (run,
+	// mutation_seq). A committed run is written in place, so when its
+	// mutation_seq moves the next generation is patched from the current one
+	// with the files the pass changed, and loaded whole when those are not
+	// known or the run itself changed. Readers keep the current generation
+	// until the next is swapped in.
 	useCSR bool
-	csrMu  sync.Mutex
-	csr    *CSRGraph
+	csrs   *snapshot.Store[*CSRGraph]
+
+	// csrBuildHook, when set, runs as a CSR generation starts being patched.
+	// A test seam: it holds a build at a gate to show readers are not held
+	// up by it.
+	csrBuildHook func()
 }
 
 // Option configures a Graph at construction.
@@ -149,6 +166,7 @@ func New(db *store.DB, opts ...Option) *Graph {
 	for _, opt := range opts {
 		opt(g)
 	}
+	g.csrs = snapshot.New[*CSRGraph](csrSource{g})
 	return g
 }
 
@@ -168,20 +186,75 @@ func (g *Graph) Warm(ctx context.Context) error {
 	return err
 }
 
-// csrFor returns the CSR snapshot for runID, loading it if the cached one
-// belongs to a different run.
+// csrFor returns the CSR snapshot a traversal of runID answers from: the
+// generation at the run's current mutation sequence, or, while the update
+// pass builds that one (Advance), the published generation before it.
+//
+// Inside a call's snapshot (store.InSnapshot) only the generation at the
+// snapshot's own sequence answers: one built before or after it would mix
+// two states of the index in one answer with the call's SQL reads. csrFor
+// then returns nil and the caller traverses through SQL, which reads the
+// snapshot.
 func (g *Graph) csrFor(ctx context.Context, runID int64) (*CSRGraph, error) {
-	g.csrMu.Lock()
-	defer g.csrMu.Unlock()
-	if g.csr != nil && g.csr.runID == runID {
-		return g.csr, nil
+	// A committed run is written in place (resolve, incremental index,
+	// compiler enrichment), and every pass that changes its edges moves
+	// mutation_seq: a generation is for one (run, sequence) pair. The
+	// sequence is read before the edges, so a generation never claims a
+	// later one than it holds.
+	seq, err := g.mutationSeq(ctx, runID)
+	if err != nil {
+		return nil, fmt.Errorf("csr: %w", err)
 	}
-	c, err := g.LoadCSR(ctx, runID)
+	gen, err := g.csrs.At(ctx, runID, seq)
 	if err != nil {
 		return nil, err
 	}
-	g.csr = c
-	return c, nil
+	if store.InSnapshot(ctx) && (gen.Run != runID || gen.Seq != seq) {
+		return nil, nil
+	}
+	return gen.Value, nil
+}
+
+// Advance builds the CSR generation of the committed run at its current
+// mutation sequence, patched from the published one with the files the
+// run's change log names, and swaps it in. The update pass calls it after
+// it wrote the run, so the build is on its path: traversals meanwhile answer
+// from the published generation. A Graph without a CSR snapshot, or that
+// has not loaded one yet, has nothing to advance.
+func (g *Graph) Advance(ctx context.Context) error {
+	if !g.useCSR || g.runID != 0 || g.afterLevel != nil || g.csrs.Current() == nil {
+		return nil
+	}
+	runID, err := g.run(ctx)
+	if err != nil {
+		return err
+	}
+	seq, err := g.mutationSeq(ctx, runID)
+	if err != nil {
+		return fmt.Errorf("csr: %w", err)
+	}
+	_, err = g.csrs.Advance(ctx, runID, seq)
+	return err
+}
+
+// CSRGeneration reports the run and mutation sequence of the CSR generation
+// traversals answer from; ok is false before one is loaded.
+func (g *Graph) CSRGeneration() (run, seq int64, ok bool) {
+	gen := g.csrs.Current()
+	if gen == nil {
+		return 0, 0, false
+	}
+	return gen.Run, gen.Seq, true
+}
+
+// mutationSeq reads runID's mutation sequence, which every pass that writes
+// the run's edges in place moves (registry.MarkMutated).
+func (g *Graph) mutationSeq(ctx context.Context, runID int64) (int64, error) {
+	var seq int64
+	if err := g.db.QueryRowContext(ctx, `SELECT mutation_seq FROM index_runs WHERE id = ?`, runID).Scan(&seq); err != nil {
+		return 0, fmt.Errorf("read mutation sequence of run %d: %w", runID, err)
+	}
+	return seq, nil
 }
 
 // NewForRun pins a Graph to a specific run, committed or not. Intended for
@@ -276,11 +349,6 @@ type hop struct {
 	conf model.Confidence
 }
 
-// errNodeCap unwinds the row-scanning callback when a caller's node budget is
-// exhausted. It never escapes this package; it is a control signal, not a
-// failure, and callers learn about the cap through Result.Truncated instead.
-var errNodeCap = errors.New("graph: node cap reached")
-
 // forEachHop expands an entire frontier with one query per chunk per direction.
 //
 // This function is the reason the package meets its latency budget. The naive
@@ -370,18 +438,13 @@ func scanHops(rows *sql.Rows, visit func(hop) error) error {
 }
 
 var (
-	edgeKinds = map[string]model.EdgeKind{
-		string(model.EdgeContains): model.EdgeContains, string(model.EdgeImports): model.EdgeImports,
-		string(model.EdgeReferences): model.EdgeReferences, string(model.EdgeCalls): model.EdgeCalls,
-		string(model.EdgeInstantiates): model.EdgeInstantiates,
-		string(model.EdgeExtends):      model.EdgeExtends, string(model.EdgeImplements): model.EdgeImplements,
-		string(model.EdgeDependsOn): model.EdgeDependsOn, string(model.EdgeExposes): model.EdgeExposes,
-		string(model.EdgeReads): model.EdgeReads, string(model.EdgeWrites): model.EdgeWrites,
-		string(model.EdgePublishes): model.EdgePublishes, string(model.EdgeConsumes): model.EdgeConsumes,
-		string(model.EdgeTestedBy): model.EdgeTestedBy, string(model.EdgeConfigures): model.EdgeConfigures,
-		string(model.EdgeTracesTo): model.EdgeTracesTo, string(model.EdgeViolates): model.EdgeViolates,
-		string(model.EdgeOwnedBy): model.EdgeOwnedBy, string(model.EdgeChangedBy): model.EdgeChangedBy,
-	}
+	edgeKinds = func() map[string]model.EdgeKind {
+		m := make(map[string]model.EdgeKind, len(model.EdgeKinds))
+		for _, k := range model.EdgeKinds {
+			m[string(k)] = k
+		}
+		return m
+	}()
 	confidences = map[string]model.Confidence{
 		string(model.ConfidenceExact):  model.ConfidenceExact,
 		string(model.ConfidenceHigh):   model.ConfidenceHigh,
@@ -416,10 +479,14 @@ func internConfidence(b []byte) model.Confidence {
 // dominate the query cost. Determinism is restored on the result set, which is
 // bounded, in Traverse.
 //
-// INDEXED BY is not paranoia, it is a measured fix. GraphLume never runs ANALYZE,
-// so SQLite has no sqlite_stat1 and has to guess selectivity. Given the choice
-// between idx_edges_src (the frontier lookup) and idx_edges_conf, it guesses
-// idx_edges_conf and turns each level into a scan of every edge of that
+// INDEXED BY is not paranoia, it is a measured fix. Statistics are not
+// guaranteed: CommitRun runs ANALYZE (registry.go), but an index mid-build, one
+// from an older build, or a pooled connection that loaded its schema before the
+// statistics existed plans without sqlite_stat1, and SQLite then has to guess
+// selectivity. Given the choice
+// between idx_edges_src (the frontier lookup) and a scan of the run's edges
+// (idx_edges_conf, before 0012), it guessed the scan and turned each level
+// into a scan of every edge of that
 // confidence — on a 500k-edge fixture that made adding MinConfidence roughly
 // 400x SLOWER than omitting it. Naming the index removes the guess. If a future
 // migration renames these indexes this query fails loudly, which is the right
@@ -431,18 +498,16 @@ func hopQuery(dir edgeDir, nIDs, nKinds, nConfs int) string {
 	var b strings.Builder
 	b.Grow(180 + 2*(nIDs+nKinds+nConfs))
 	if dir == dirOut {
-		b.WriteString("SELECT src_id, dst_id, kind, confidence FROM edges INDEXED BY idx_edges_src" +
+		b.WriteString("SELECT src_id, dst_id, " + store.EdgeKindName("") + ", confidence FROM edges INDEXED BY idx_edges_src" +
 			" WHERE index_run_id = ? AND src_id IN (")
 	} else {
-		b.WriteString("SELECT dst_id, src_id, kind, confidence FROM edges INDEXED BY idx_edges_dst" +
+		b.WriteString("SELECT dst_id, src_id, " + store.EdgeKindName("") + ", confidence FROM edges INDEXED BY idx_edges_dst" +
 			" WHERE index_run_id = ? AND dst_id IN (")
 	}
 	writePlaceholders(&b, nIDs)
 	b.WriteString(")")
 	if nKinds > 0 {
-		b.WriteString(" AND kind IN (")
-		writePlaceholders(&b, nKinds)
-		b.WriteString(")")
+		b.WriteString(" AND " + store.EdgeKindIDIn("", nKinds))
 	}
 	if nConfs > 0 {
 		b.WriteString(" AND confidence IN (")

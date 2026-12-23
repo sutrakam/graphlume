@@ -85,16 +85,23 @@ func TestModuleImportBrings(t *testing.T) {
 	}
 }
 
-// Only Groovy reads an import as bringing a package's types in whole, or as
-// renaming a class; Java, Kotlin and Scala have always done neither, and
+// Only Groovy reads an import as renaming a class, and only Groovy and Kotlin
+// read one as bringing a package's types in whole (`import a.b.*`, whose row
+// is the package path); Java and Scala have always done neither, and
 // callNamed, typeNamed and AppendNames ask for these before changing anything.
+// Kotlin's wildcard import is how a file reaches the types of another package
+// it uses (clikt: `import com.github.ajalt.clikt.core.*`), and without it a
+// stated type found that way was "the only type of that name".
 func TestImportReadingsAreGroovyOnly(t *testing.T) {
 	specs := NewSpecs()
 	for _, lang := range []string{"java", "kotlin", "scala", "python", "typescript", "go", "ruby", "lua"} {
 		traits := specs.For(lang).Calls
-		if traits.ImportAliases || traits.WildcardImports {
+		if traits.ImportAliases || (traits.WildcardImports && lang != "kotlin") {
 			t.Errorf("%s reads wildcard or aliased class imports: %+v", lang, traits)
 		}
+	}
+	if !specs.For("kotlin").Calls.WildcardImports {
+		t.Errorf("kotlin does not read wildcard imports")
 	}
 	if g := specs.For("groovy").Calls; !g.ImportAliases || !g.WildcardImports {
 		t.Errorf("groovy does not read wildcard and aliased class imports: %+v", g)

@@ -28,6 +28,7 @@ package analyze
 import (
 	"github.com/sutrakam/graphlume/internal/capability"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/analyze/api"
@@ -36,6 +37,9 @@ import (
 	"github.com/sutrakam/graphlume/internal/analyze/deps"
 	"github.com/sutrakam/graphlume/internal/analyze/doclink"
 	"github.com/sutrakam/graphlume/internal/analyze/events"
+	"github.com/sutrakam/graphlume/internal/analyze/generated"
+	"github.com/sutrakam/graphlume/internal/analyze/openapi"
+	"github.com/sutrakam/graphlume/internal/arch/adr"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
@@ -63,6 +67,16 @@ type Result struct {
 
 	// DocMentions are backticked symbol identifiers extracted from README/docs/ADR files.
 	DocMentions []doclink.DocMention
+
+	// Columns are the file's statements about table columns: what a
+	// snapshot, an ORM entity or a CREATE TABLE declares, and what a
+	// migration adds, alters, drops or renames, each with the confidence its
+	// source earns. A column a statement leaves in place is also in Symbols.
+	Columns []ColumnFact
+
+	// Generated is the file's generated-code header: the marker, the tool
+	// and the sources it names. The zero value for a hand-written file.
+	Generated generated.Header
 }
 
 // ConfigRead is one place in code that reads a configuration key.
@@ -84,10 +98,15 @@ type Exposure struct {
 	// framework's syntax did not reveal one, which is reported rather than
 	// guessed at.
 	HandlerName string
-	Line        int
-	Confidence  model.Confidence
-	Detail      string
-	Middlewares []string
+	// HandlerRecv is the type the handler is a method of, when the route said
+	// so plainly; HandlerSelector marks a handler written as `value.Method`
+	// whose type the file does not show (see api.Route).
+	HandlerRecv     string
+	HandlerSelector bool
+	Line            int
+	Confidence      model.Confidence
+	Detail          string
+	Middlewares     []string
 }
 
 // Access is one statement's use of one table.
@@ -165,12 +184,12 @@ func EndpointSignature(fqn, path string) (string, bool) {
 // attribution. They are not modified.
 func File(path string, src []byte, symbols []model.Symbol) Result {
 	var res Result
+	res.Generated = generated.Parse(src)
 
 	if doclink.IsDocFile(path) {
 		res.DocMentions = doclink.ExtractMentions(path, src)
 	}
-
-	enclosing := newEnclosureIndex(path, symbols)
+	res.Symbols = append(res.Symbols, specAndDecisionNodes(path, src, len(res.Symbols))...)
 
 	// Test code registers routes and reads configuration for its own fixtures.
 	// Neither is served or deployed, so a route or setting that exists only in a
@@ -183,9 +202,47 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 	// later router's route is qualified by its router. The same route declared
 	// twice on one router is one endpoint, collapsed by FQN below.
 	routerOf := map[string]string{}
+	// A handler written as a function literal gets a function symbol of its
+	// own, once per literal: two routes may share one literal.
+	inline := map[[2]int]string{}
+	var inlineSymbols []model.Symbol
 	for _, route := range api.Extract(path, src) {
 		if testCode {
 			break
+		}
+		if route.Handler == "" && route.InlineStart > 0 && route.InlineEnd >= route.InlineStart {
+			span := [2]int{route.InlineStart, route.InlineEnd}
+			name, seen := inline[span]
+			if !seen {
+				name = api.InlineHandlerName(route.InlineStart)
+				for _, other := range inline {
+					if other == name {
+						name = api.InlineHandlerName(route.InlineStart) + " to " + strconv.Itoa(route.InlineEnd)
+					}
+				}
+				inline[span] = name
+				sym := model.Symbol{
+					ID:   placeholderID(len(res.Symbols)),
+					Kind: model.KindFunction,
+					Name: name,
+					FQN:  model.DefaultFQN(path, name),
+					// With its columns the symbol is a written definition: the
+					// compiler import narrows a call in the literal to it, as
+					// the resolver does, so the two name one caller
+					// (registry.NestedIn). A call in the route call around the
+					// literal stays with the function that makes it.
+					Range: model.Range{
+						Start: model.Position{Line: route.InlineStart, Col: route.InlineStartCol},
+						End:   model.Position{Line: route.InlineEnd, Col: route.InlineEndCol},
+					},
+					Confidence: route.Confidence,
+					Source:     model.SourceSourceCode,
+					Doc:        "A route handler written as a function literal in the route call; it has no name in the source.",
+				}
+				res.Symbols = append(res.Symbols, sym)
+				inlineSymbols = append(inlineSymbols, sym)
+			}
+			route.Handler = name
 		}
 		sig := route.Signature()
 		fqn := endpointFQN(path, sig)
@@ -216,18 +273,45 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 			// The handler's name, kept so a pass that sees the whole run can
 			// bind it when the handler lives in another file. Same-file
 			// bindings are written at parse time and do not need it.
-			Signature: route.Handler,
+			Signature: handlerSignature(route),
 			Doc:       doc,
 		})
 		res.Exposures = append(res.Exposures, Exposure{
-			EndpointFQN: fqn,
-			HandlerName: route.Handler,
-			Line:        route.Line,
-			Confidence:  route.Confidence,
-			Detail:      string(route.Framework) + " route",
-			Middlewares: route.Middlewares,
+			EndpointFQN:     fqn,
+			HandlerName:     route.Handler,
+			HandlerRecv:     route.HandlerRecv,
+			HandlerSelector: route.HandlerSelector,
+			Line:            route.Line,
+			Confidence:      route.Confidence,
+			Detail:          string(route.Framework) + " route",
+			Middlewares:     route.Middlewares,
 		})
 	}
+
+	// A GraphQL schema's fields, in SDL: each is a field of its type, joined
+	// to the resolver of the same Type.field once the run is read (see
+	// api.SchemaFields).
+	if !testCode {
+		for _, f := range api.SchemaFields(path, src) {
+			at := model.Position{Line: f.Line}
+			res.Symbols = append(res.Symbols, model.Symbol{
+				ID:         placeholderID(len(res.Symbols)),
+				Kind:       model.KindField,
+				Name:       f.Field,
+				FQN:        model.DefaultFQN(path, f.Type+"."+f.Field),
+				Range:      model.Range{Start: at, End: at},
+				Signature:  f.Returns,
+				Exported:   true,
+				Confidence: model.ConfidenceHigh,
+				Source:     model.SourceSourceCode,
+				Doc:        api.SchemaFieldDoc,
+			})
+		}
+	}
+
+	// Built after the routes are read: a statement inside an inline handler
+	// is attributed to that handler, the narrowest definition holding it.
+	enclosing := newEnclosureIndex(path, append(append([]model.Symbol(nil), symbols...), inlineSymbols...))
 
 	for _, stmt := range statementsIn(path, src) {
 		for _, table := range stmt.Tables {
@@ -240,27 +324,55 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 				// declarations.
 				res.Symbols = append(res.Symbols, tableSymbol(table, stmt, len(res.Symbols)))
 			}
+			src := enclosing.at(stmt.Line)
+			if src == "" && stmt.Owner != "" && !strings.EqualFold(stmt.Owner, table) {
+				src = tableFQN(stmt.Owner)
+			}
 			res.Accesses = append(res.Accesses, Access{
 				Table:        table,
 				Mode:         stmt.Access,
 				Verb:         stmt.Verb,
-				SrcSymbolFQN: enclosing.at(stmt.Line),
+				SrcSymbolFQN: src,
 				Line:         stmt.Line,
 				Certain:      stmt.Certain,
 			})
 		}
-		for _, col := range stmt.Columns {
-			if stmt.Access != db.AccessDDL || len(stmt.Tables) == 0 {
-				continue
+		// A column a statement leaves in place is a node, at the confidence
+		// its source earns; one it alters, drops or renames away is a fact
+		// about that column and no declaration of it.
+		for _, f := range columnFacts(stmt, statementOrigin(path, stmt.Framework)) {
+			res.Columns = append(res.Columns, f)
+			if f.Op.States() {
+				res.Symbols = append(res.Symbols, columnSymbol(f, len(res.Symbols)))
 			}
-			res.Symbols = append(res.Symbols, columnSymbol(stmt.Tables[0], col, stmt, len(res.Symbols)))
 		}
 	}
 
+	// SQL kept in a module-level constant (`_FIND_SQL = text("SELECT ...")`)
+	// runs where the constant is used, not where it is written. The statement
+	// above is attributed to the constant; every function in this file that
+	// names it is credited with the same access, so a route reaches the table
+	// through the function that executes the query.
+	res.Accesses = append(res.Accesses, constantUses(path, src, symbols, res.Accesses, enclosing)...)
+
 	// Configuration keys a file DECLARES become nodes; reads become staged
-	// usages. A file is one or the other — a .env declares and does not read,
-	// and source reads and does not declare — so these never both fire.
-	for _, key := range cfg.Declarations(path, src) {
+	// usages. A .env declares and source reads; the one overlap is a
+	// placeholder inside a configuration value (`${other.key}`), a read of
+	// another key from the file that declares this one.
+	// A Python settings module declares in code: its upper-case constants are
+	// what `settings.NAME` and Flask's `app.config["NAME"]` read.
+	//
+	// A translation or locale file is neither: it is one node, and no key or
+	// placeholder in it is configuration (see config/locale.go).
+	locale := cfg.IsLocaleFile(path)
+	var decls []cfg.Key
+	if locale {
+		res.Symbols = append(res.Symbols, localeSymbol(path, src, len(res.Symbols)))
+	} else {
+		decls = cfg.Declarations(path, src)
+		decls = append(decls, cfg.CodeDeclarations(path, src)...)
+	}
+	for _, key := range decls {
 		res.Symbols = append(res.Symbols, model.Symbol{
 			ID:   placeholderID(len(res.Symbols)),
 			Kind: model.KindConfiguration,
@@ -276,12 +388,18 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 		})
 	}
 	for _, use := range cfg.Usages(path, src) {
-		if testCode {
+		if testCode || locale {
 			break
+		}
+		mechanism := use.Mechanism
+		if use.Derived {
+			// The key was not written out at the read; the binder rates the
+			// edge below one whose key is a literal (registry.ConfigReadConfidence).
+			mechanism += " derived"
 		}
 		res.ConfigReads = append(res.ConfigReads, ConfigRead{
 			Key:          use.Name,
-			Mechanism:    use.Mechanism,
+			Mechanism:    mechanism,
 			SrcSymbolFQN: enclosing.at(use.Line),
 			Line:         use.Line,
 		})
@@ -293,6 +411,11 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 	// be a cache with nothing to gain.
 	if m, ok := deps.Parse(path, src); ok {
 		for _, d := range m.Dependencies {
+			if d.Local {
+				// Read from a directory on disk, usually the repository's own
+				// module: not code from outside.
+				continue
+			}
 			res.Symbols = append(res.Symbols, model.Symbol{
 				ID:   placeholderID(len(res.Symbols)),
 				Kind: model.KindDependency,
@@ -333,9 +456,30 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 		})
 	}
 
+	topLevel := false
 	for _, b := range events.Extract(path, src) {
 		if b.SrcSymbolFQN == "" {
 			b.SrcSymbolFQN = enclosing.at(b.Line)
+		}
+		if b.Function == "" && b.SrcSymbolFQN == "" {
+			// Published or subscribed at the top level of the file (a
+			// module-level KafkaConsumer, an mqtt.js script): the file's
+			// own code is the producer or consumer, so the topic is not left
+			// with none. The synthetic caller resolve creates for top-level
+			// calls is the same symbol.
+			b.SrcSymbolFQN = fileCallerFQN(path)
+			if !topLevel {
+				topLevel = true
+				res.Symbols = append(res.Symbols, model.Symbol{
+					ID:         placeholderID(len(res.Symbols)),
+					Kind:       model.KindFile,
+					Name:       fileCallerName(path),
+					FQN:        fileCallerFQN(path),
+					Range:      model.Range{Start: model.Position{Line: 1}, End: model.Position{Line: 1}},
+					Confidence: model.ConfidenceHigh,
+					Source:     model.SourceSourceCode,
+				})
+			}
 		}
 		res.EventBindings = append(res.EventBindings, b)
 		res.Symbols = append(res.Symbols, model.Symbol{
@@ -364,6 +508,40 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 func ConfigFQN(name string) string     { return "config:" + name }
 func DependencyFQN(name string) string { return "dep:" + name }
 
+// LocaleFQN names a translation or locale file's node. One per file.
+func LocaleFQN(path string) string { return "locale:" + path }
+
+// localeSymbol is the one node a translation or locale file becomes, in
+// place of a configuration key per entry: named by its path below the locale
+// directory, spanning the file, its signature the language tag and how many
+// keys it holds. The keys themselves are counted, never kept.
+func localeSymbol(path string, src []byte, ordinal int) model.Symbol {
+	name, tag, _ := cfg.LocaleOf(path)
+	sig := "locale file"
+	if tag != "" {
+		sig += " (" + tag + ")"
+	}
+	if n := cfg.LocaleKeys(path, src); n > 0 {
+		sig += ": " + strconv.Itoa(n) + " keys"
+	}
+	lines := strings.Count(strings.TrimRight(string(src), "\n"), "\n") + 1
+	return model.Symbol{
+		ID:   placeholderID(ordinal),
+		Kind: model.KindLocale,
+		Name: name,
+		FQN:  LocaleFQN(path),
+		Range: model.Range{
+			Start: model.Position{Line: 1},
+			End:   model.Position{Line: lines},
+		},
+		Signature:  sig,
+		Doc:        "Its keys are not symbols; search finds each key by its words.",
+		Exported:   true,
+		Confidence: model.ConfidenceHigh,
+		Source:     model.SourceSourceCode,
+	}
+}
+
 // EventFQN produces a namespaced FQN for an event bus topic.
 func EventFQN(broker events.Broker, topic string) string {
 	return "event:" + string(broker) + ":" + strings.ToLower(topic)
@@ -390,18 +568,25 @@ func tableSymbol(name string, stmt located, ordinal int) model.Symbol {
 	}
 }
 
-func columnSymbol(table, col string, stmt located, ordinal int) model.Symbol {
+// ColumnFQN is how a column node is named: its table's FQN, a dot, the
+// column, so every declaration of users.email is one name.
+func ColumnFQN(table, column string) string {
+	return tableFQN(table) + "." + strings.ToLower(column)
+}
+
+func columnSymbol(f ColumnFact, ordinal int) model.Symbol {
 	return model.Symbol{
 		ID:   placeholderID(ordinal),
 		Kind: model.KindColumn,
-		Name: strings.ToLower(col),
-		FQN:  tableFQN(table) + "." + strings.ToLower(col),
+		Name: strings.ToLower(f.Column),
+		FQN:  ColumnFQN(f.Table, f.Column),
 		Range: model.Range{
-			Start: model.Position{Line: stmt.Line},
-			End:   model.Position{Line: stmt.Line},
+			Start: model.Position{Line: f.Line},
+			End:   model.Position{Line: f.Line},
 		},
+		Signature:  f.Type,
 		Exported:   true,
-		Confidence: model.ConfidenceHigh,
+		Confidence: f.Confidence,
 		Source:     model.SourceSourceCode,
 	}
 }
@@ -415,6 +600,12 @@ func placeholderID(ordinal int) int64 { return -int64(ordinal) - 1000 }
 type located struct {
 	db.Statement
 	Line int
+	// Framework is the ORM that declared it ("gorm", "prisma"), or "" for SQL.
+	Framework string
+	// Owner is the table whose definition this statement is part of, when the
+	// file holds no code symbol to attribute it to: a dbt model's reads belong
+	// to the model, which is itself a table node of the same file.
+	Owner string
 }
 
 // enclosureIndex answers "which definition contains this line".
@@ -461,6 +652,13 @@ func newEnclosureIndex(path string, symbols []model.Symbol) *enclosureIndex {
 	})
 	return idx
 }
+
+// fileCallerName and fileCallerFQN spell the synthetic caller of a file's top
+// level exactly as registry.FileCallerName and registry.FileCallerFQN do
+// (analyze cannot import the registry). Both packages pin the spelling in a
+// test (TestFileCallerSpelling), so they cannot drift apart.
+func fileCallerName(path string) string { return "(top level of " + path + ")" }
+func fileCallerFQN(path string) string  { return path + ":" + fileCallerName(path) }
 
 func (e *enclosureIndex) at(line int) string {
 	best := ""
@@ -514,5 +712,137 @@ func dedupeSymbols(in []model.Symbol) []model.Symbol {
 // Analysis here needs TEXT, not a syntax tree. So the pipeline asks this before
 // giving up, and reads the file when the answer is yes.
 func Wants(path string) bool {
-	return cfg.IsConfigFile(path) || deps.IsManifest(path) || isRDescription(path) || doclink.IsDocFile(path)
+	return cfg.IsConfigFile(path) || cfg.IsLocaleFile(path) || deps.IsManifest(path) || isRDescription(path) || doclink.IsDocFile(path) ||
+		openapi.IsSpecFile(path) || adr.IsADRPath(path) || db.IsMyBatisMapperPath(path) ||
+		api.IsPlayRoutesFile(path) || dbtSeedName(path) != ""
+}
+
+// AttributeCalls names the definition containing each outbound call from the
+// file's parsed symbols — the same innermost-span rule SQL statements use —
+// so a call in a Python function, a Java method or a C# lambda is attributed
+// without each client scan having to understand the language's scopes.
+func AttributeCalls(path string, calls []api.Call, symbols []model.Symbol) []api.Call {
+	if len(calls) == 0 {
+		return calls
+	}
+	enclosing := newEnclosureIndex(path, symbols)
+	for i := range calls {
+		calls[i].CallerFQN = enclosing.at(calls[i].Line)
+	}
+	return calls
+}
+
+// constantUses credits each function that names a module-level SQL constant
+// with that constant's table accesses.
+func constantUses(path string, src []byte, symbols []model.Symbol, accesses []Access, enclosing *enclosureIndex) []Access {
+	type decl struct {
+		name       string
+		start, end int
+	}
+	kind := map[string]model.EntityKind{}
+	consts := map[string]decl{}
+	for _, s := range symbols {
+		fqn := s.FQN
+		if fqn == "" {
+			fqn = model.DefaultFQN(path, s.Name)
+		}
+		kind[fqn] = s.Kind
+		if s.Kind == model.KindConstant || s.Kind == model.KindVariable {
+			consts[fqn] = decl{name: s.Name, start: s.Range.Start.Line, end: s.Range.End.Line}
+		}
+	}
+	byConst := map[string][]Access{}
+	for _, a := range accesses {
+		if _, ok := consts[a.SrcSymbolFQN]; ok {
+			byConst[a.SrcSymbolFQN] = append(byConst[a.SrcSymbolFQN], a)
+		}
+	}
+	if len(byConst) == 0 {
+		return nil
+	}
+	// A function is credited once per table and kind of access, from the
+	// first line that names one of the constants, and on that line from the
+	// constant declared first. Lines in source order and constants in
+	// declaration order, never in map order: two constants writing one table
+	// in one function (an INSERT and an UPDATE) were credited in whichever
+	// order the map gave, and the edge cited the one or the other from run to
+	// run.
+	cfqns := make([]string, 0, len(byConst))
+	for cfqn := range byConst {
+		if len(consts[cfqn].name) >= 3 { // shorter is not told from an ordinary word
+			cfqns = append(cfqns, cfqn)
+		}
+	}
+	sort.Slice(cfqns, func(i, j int) bool {
+		if a, b := consts[cfqns[i]], consts[cfqns[j]]; a.start != b.start {
+			return a.start < b.start
+		}
+		return cfqns[i] < cfqns[j]
+	})
+	lines := strings.Split(string(src), "\n")
+	var out []Access
+	seen := map[string]bool{}
+	for i, line := range lines {
+		ln := i + 1
+		for _, cfqn := range cfqns {
+			d := consts[cfqn]
+			if ln >= d.start && ln <= max(d.end, d.start) {
+				continue
+			}
+			if !containsWord(line, d.name) {
+				continue
+			}
+			user := enclosing.at(ln)
+			if user == "" || user == cfqn {
+				continue
+			}
+			if k := kind[user]; k == model.KindConstant || k == model.KindVariable {
+				continue
+			}
+			for _, a := range byConst[cfqn] {
+				key := user + "|" + a.Table + "|" + string(a.Mode)
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				b := a
+				b.SrcSymbolFQN = user
+				b.Line = ln
+				b.Verb = a.Verb + " via " + d.name
+				out = append(out, b)
+			}
+		}
+	}
+	return out
+}
+
+// containsWord reports whether w occurs in s as a whole identifier.
+func containsWord(s, w string) bool {
+	for from := 0; ; {
+		i := strings.Index(s[from:], w)
+		if i < 0 {
+			return false
+		}
+		i += from
+		before := i == 0 || !isIdentByte(s[i-1])
+		after := i+len(w) >= len(s) || !isIdentByte(s[i+len(w)])
+		if before && after {
+			return true
+		}
+		from = i + len(w)
+	}
+}
+
+func isIdentByte(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// handlerSignature is what an endpoint records of its handler for the pass
+// that binds it across files: `Type.Method` when the route names the type,
+// else the bare name.
+func handlerSignature(route api.Route) string {
+	if route.HandlerRecv != "" && route.Handler != "" {
+		return route.HandlerRecv + "." + route.Handler
+	}
+	return route.Handler
 }

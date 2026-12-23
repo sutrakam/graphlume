@@ -1322,3 +1322,20 @@ func TestAnalyzeDiffPopulatesCoChangedCompanionFiles(t *testing.T) {
 		t.Errorf("top co-changed score mismatch: got %f, want 1.0", rep.CoChangedFiles[0].Score)
 	}
 }
+
+// TestCoChangeIgnoresHugeCommits: a formatter commit touching thousands of
+// files made every one of them a companion of whatever changed.
+func TestCoChangeIgnoresHugeCommits(t *testing.T) {
+	sweep := git.Commit{Paths: []string{"a.go"}}
+	for i := 0; i < 5000; i++ {
+		sweep.Paths = append(sweep.Paths, fmt.Sprintf("pkg/f%d.go", i))
+	}
+	real := []git.Commit{
+		{Paths: []string{"a.go", "b.go"}},
+		{Paths: []string{"a.go", "b.go"}},
+	}
+	got := computeCoChangedFiles(append([]git.Commit{sweep, sweep}, real...), []string{"a.go"})
+	if len(got) != 1 || got[0].FilePath != "b.go" {
+		t.Fatalf("companions = %v, want only b.go", got)
+	}
+}

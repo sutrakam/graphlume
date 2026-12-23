@@ -1,6 +1,10 @@
 package db
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/sutrakam/graphlume/pkg/model"
+)
 
 // SQLAlchemy (and Flask-SQLAlchemy).
 //
@@ -43,6 +47,9 @@ var pyWrite = map[string]bool{
 	"bulk_update_mappings": true,
 }
 
+// pyJoins name an entity a statement reads besides its first argument.
+var pyJoins = map[string]bool{"select_from": true, "join": true, "outerjoin": true, "join_from": true}
+
 // pyConstructors are the SQLAlchemy Core statement constructors, which name
 // their target table as their first argument.
 var pyConstructors = map[string]Access{
@@ -54,6 +61,9 @@ var pyConstructors = map[string]Access{
 
 // pySessionFactories are the calls that produce a Session, used to recognise a
 // session handle by what made it rather than by what it is called.
+// pySessionTypes are the annotations that say a parameter is a Session.
+var pySessionTypes = map[string]bool{"Session": true, "AsyncSession": true, "scoped_session": true}
+
 var pySessionFactories = map[string]bool{
 	"Session": true, "sessionmaker": true, "scoped_session": true,
 	"create_session": true, "async_sessionmaker": true, "AsyncSession": true,
@@ -61,12 +71,13 @@ var pySessionFactories = map[string]bool{
 
 func sqlAlchemyStatements(src string) []ORMStatement {
 	toks := lexIndented(src)
-	if !usesSQLAlchemy(toks) {
+	if !usesSQLAlchemy(toks) && !usesSQLAlchemyReexport(toks) {
 		return nil
 	}
 	match := matchIndex(toks)
 
 	ents := pyEntities(toks, match)
+	ents.imported = pyImports(toks)
 	vars := pyVarTypes(toks)
 	handles := pySessionHandles(toks)
 
@@ -97,6 +108,40 @@ func sqlAlchemyStatements(src string) []ORMStatement {
 	return out
 }
 
+// usesSQLAlchemyReexport reports a file that reaches SQLAlchemy through
+// names another module of the application re-exports, which is the usual
+// Flask layout: `from app.database import db, Model, Column` in a models
+// file, and `Tags.query.all()` on an imported model class in a view. The
+// evidence is an import, as it is for usesSQLAlchemy: a class that merely
+// has a `__tablename__` attribute, or a `query` method, is not enough. A
+// SQLModel file has its own reader.
+func usesSQLAlchemyReexport(toks []token) bool {
+	imports := pyImports(toks)
+	if len(imports) == 0 {
+		return false
+	}
+	for i := 0; i+1 < len(toks); i++ {
+		if toks[i].kind == tokIdent && (toks[i].text == "import" || toks[i].text == "from") &&
+			toks[i+1].text == "sqlmodel" {
+			return false
+		}
+	}
+	for _, handle := range []string{"db", "Model", "Base"} {
+		if _, ok := imports[handle]; ok {
+			return true
+		}
+	}
+	for i := 2; i < len(toks); i++ {
+		if toks[i].kind == tokIdent && toks[i].text == "query" && isPunct(toks[i-1], ".") &&
+			toks[i-2].kind == tokIdent && isTypeName(toks[i-2].text) {
+			if _, ok := imports[toks[i-2].text]; ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func usesSQLAlchemy(toks []token) bool {
 	for i := 0; i+1 < len(toks); i++ {
 		if toks[i].kind != tokIdent {
@@ -119,11 +164,89 @@ type pyEntityIndex struct {
 	table   map[string]mapping
 	line    map[string]int
 	columns map[string][]string
+	// imported maps a name this file imports (`from app.models import User`)
+	// to where it comes from. A model declared in another file is staged as
+	// a reference to that module and class, and the whole-run binding pass
+	// resolves it to the table its own file declares (see EntityRef).
+	imported map[string]pyImport
 }
 
+type pyImport struct{ module, name string }
+
 func (e pyEntityIndex) lookup(name string) (mapping, bool) {
-	m, ok := e.table[name]
-	return m, ok
+	if m, ok := e.table[name]; ok {
+		return m, true
+	}
+	// Declared elsewhere: only a capitalised name this file imports, which is
+	// how a model class reaches the file that queries it. Anything else (a
+	// local variable, a function) is not a model and names no table.
+	if imp, ok := e.imported[name]; ok && isTypeName(imp.name) {
+		return mapping{table: EntityRef(imp.module, imp.name), certain: true}, true
+	}
+	return mapping{}, false
+}
+
+// EntityRef and ParseEntityRef are model.EntityRef and model.ParseEntityRef:
+// the format lives in the domain so the registry can read it without depending
+// on this package.
+func EntityRef(module, class string) string { return model.EntityRef(module, class) }
+
+// ParseEntityRef splits an EntityRef; ok is false for an ordinary table name.
+func ParseEntityRef(s string) (module, class string, ok bool) { return model.ParseEntityRef(s) }
+
+// pyImports reads `from a.b import C, D as E` (parenthesised or not, relative
+// or absolute) into local name -> (module, original name).
+func pyImports(toks []token) map[string]pyImport {
+	out := map[string]pyImport{}
+	for i := 0; i < len(toks); i++ {
+		if toks[i].kind != tokIdent || toks[i].text != "from" || (i > 0 && toks[i-1].line == toks[i].line) {
+			continue
+		}
+		j := i + 1
+		var mod strings.Builder
+		for ; j < len(toks); j++ {
+			t := toks[j]
+			if t.kind == tokIdent && t.text == "import" {
+				break
+			}
+			if (t.kind == tokIdent) || isPunct(t, ".") {
+				mod.WriteString(t.text)
+				continue
+			}
+			break
+		}
+		if j >= len(toks) || toks[j].text != "import" || mod.Len() == 0 {
+			continue
+		}
+		j++
+		paren := j < len(toks) && isPunct(toks[j], "(")
+		if paren {
+			j++
+		}
+		line := toks[i].line
+		for ; j < len(toks); j++ {
+			t := toks[j]
+			if paren && isPunct(t, ")") {
+				break
+			}
+			if !paren && t.line != line {
+				break
+			}
+			if t.kind != tokIdent {
+				continue
+			}
+			local := t.text
+			if j+2 < len(toks) && toks[j+1].kind == tokIdent && toks[j+1].text == "as" && toks[j+2].kind == tokIdent {
+				local = toks[j+2].text
+				j += 2
+			}
+			out[local] = pyImport{module: mod.String(), name: t.text}
+		}
+		// j is the first token past this import; the loop's i++ must land on
+		// it, or a `from` that starts the very next line is skipped.
+		i = j - 1
+	}
+	return out
 }
 
 // pyEntities reads declarative classes and Core Table() constructions.
@@ -147,6 +270,19 @@ func pyEntities(toks []token, match []int) pyEntityIndex {
 
 	for i := 0; i+1 < len(toks); i++ {
 		t := toks[i]
+
+		// Flask-SQLAlchemy Core: `tag_assoc = db.Table("tag_assoc", …)`.
+		if t.kind == tokIdent && i+5 < len(toks) && isPunct(toks[i+1], "=") &&
+			toks[i+2].kind == tokIdent && isPunct(toks[i+3], ".") &&
+			toks[i+4].kind == tokIdent && toks[i+4].text == "Table" &&
+			isPunct(toks[i+5], "(") && match[i+5] > 0 {
+			args := toks[i+6 : match[i+5]]
+			if name, ok := firstString(args); ok && isIdentifier(name) {
+				record(t.text, mapping{table: unqualify(name), certain: true}, t.line,
+					pyColumnArgs(toks, match, i+6, match[i+5]))
+			}
+			continue
+		}
 
 		// Core: `orders = Table("orders", metadata, Column("id", Integer))`.
 		if t.kind == tokIdent && i+3 < len(toks) && isPunct(toks[i+1], "=") &&
@@ -299,8 +435,13 @@ func pyColumnArgs(toks []token, match []int, from, to int) []string {
 // and is not guessed at. The annotated form `order: Order = ...` is read too,
 // because an annotation is a statement of type rather than an inference from
 // one.
-func pyVarTypes(toks []token) map[string]string {
-	out := make(map[string]string)
+//
+// Every binding is kept with its line, and a use reads the nearest one before
+// it: `row` is bound to a different model in each of a dozen functions in one
+// file, and a single file-wide answer put `db.add(row)` against the wrong
+// table.
+func pyVarTypes(toks []token) pyVars {
+	out := pyVars{}
 	for i := 0; i+2 < len(toks); i++ {
 		if toks[i].kind != tokIdent || isTypeName(toks[i].text) {
 			continue
@@ -308,12 +449,43 @@ func pyVarTypes(toks []token) map[string]string {
 		switch {
 		case isPunct(toks[i+1], "=") && toks[i+2].kind == tokIdent &&
 			isTypeName(toks[i+2].text) && i+3 < len(toks) && isPunct(toks[i+3], "("):
-			out[toks[i].text] = toks[i+2].text
+			out[toks[i].text] = append(out[toks[i].text], varAt{line: toks[i].line, ty: toks[i+2].text})
 		case isPunct(toks[i+1], ":") && toks[i+2].kind == tokIdent && isTypeName(toks[i+2].text):
-			out[toks[i].text] = toks[i+2].text
+			out[toks[i].text] = append(out[toks[i].text], varAt{line: toks[i].line, ty: toks[i+2].text})
 		}
 	}
 	return out
+}
+
+type varAt struct {
+	line int
+	ty   string
+}
+
+// pyVars maps a variable to its typed bindings in source order.
+type pyVars map[string][]varAt
+
+// at is the type of name's nearest binding at or before line, or, when it is
+// bound only below (a Go struct field, a Java field declared after the method
+// that uses it), its first binding.
+func (v pyVars) at(name string, line int) (string, bool) {
+	list := v[name]
+	if len(list) == 0 {
+		return "", false
+	}
+	ty := list[0].ty
+	for _, b := range list {
+		if b.line > line {
+			break
+		}
+		ty = b.ty
+	}
+	return ty, true
+}
+
+// add records a typed binding.
+func (v pyVars) add(name string, line int, ty string) {
+	v[name] = append(v[name], varAt{line: line, ty: ty})
 }
 
 // pySessionHandles collects identifiers bound to a Session.
@@ -325,25 +497,71 @@ func pyVarTypes(toks []token) map[string]string {
 func pySessionHandles(toks []token) map[string]bool {
 	out := map[string]bool{"session": true, "Session": true, "db_session": true}
 	for i := 0; i+2 < len(toks); i++ {
-		if toks[i].kind != tokIdent || !isPunct(toks[i+1], "=") || toks[i+2].kind != tokIdent {
+		if toks[i].kind != tokIdent {
 			continue
 		}
-		if pySessionFactories[toks[i+2].text] {
+		// `db = sessionmaker(...)`.
+		if isPunct(toks[i+1], "=") && toks[i+2].kind == tokIdent && pySessionFactories[toks[i+2].text] {
 			out[toks[i].text] = true
+			continue
+		}
+		// `db: AsyncSession` and `db: Optional[Session]`: the annotation states
+		// what the parameter is, which is the commonest spelling in FastAPI
+		// (`db: AsyncSession = Depends(get_db)`).
+		if isPunct(toks[i+1], ":") {
+			for k := i + 2; k < len(toks) && k <= i+6; k++ {
+				if toks[k].kind == tokIdent && pySessionTypes[toks[k].text] {
+					out[toks[i].text] = true
+					break
+				}
+				if toks[k].kind != tokIdent && !isPunct(toks[k], "[") && !isPunct(toks[k], ".") {
+					break
+				}
+			}
+			continue
+		}
+		// `async with SessionLocal() as s:` / `with self.session_factory() as s:`.
+		if toks[i].text == "as" && i > 0 && isPunct(toks[i-1], ")") && toks[i+1].kind == tokIdent {
+			depth := 0
+			for k := i - 1; k >= 0 && k >= i-40; k-- {
+				if isPunct(toks[k], ")") {
+					depth++
+				} else if isPunct(toks[k], "(") {
+					depth--
+					if depth == 0 {
+						if k > 0 && toks[k-1].kind == tokIdent && strings.Contains(strings.ToLower(toks[k-1].text), "session") {
+							out[toks[i+1].text] = true
+						}
+						break
+					}
+				}
+			}
 		}
 	}
 	return out
 }
 
 // pyChainAccess classifies one chain.
-func pyChainAccess(c chain, ents pyEntityIndex, vars map[string]string, handles map[string]bool) (ORMStatement, bool) {
+func pyChainAccess(c chain, ents pyEntityIndex, vars pyVars, handles map[string]bool) (ORMStatement, bool) {
 	// A Core constructor: `select(Order)`, `insert(orders)`. Recognised on its
 	// own, because it is a statement in its own right and is usually handed to
 	// `session.execute(...)` where the outer chain names no entity.
 	if len(c.segs) >= 1 && c.segs[0].called {
 		if access, ok := pyConstructors[c.segs[0].name]; ok {
-			if m, ok := pyEntityFrom(c.segs[0].args, ents, vars); ok {
+			if m, ok := pyEntityFrom(c.segs[0].args, ents, vars, c.line); ok {
 				return mustEmit("sqlalchemy", "sqlalchemy."+c.segs[0].name, pyTerminalOverride(c, access), c.line, m)
+			}
+		}
+	}
+
+	// The entity a statement reads can be named after the constructor:
+	// select(func.count()).select_from(Order), select(Order.id).join(Item).
+	if len(c.segs) >= 1 && c.segs[0].called && pyConstructors[c.segs[0].name] != "" {
+		for _, sg := range c.segs[1:] {
+			if sg.called && pyJoins[sg.name] {
+				if m, ok := pyEntityFrom(sg.args, ents, vars, c.line); ok {
+					return mustEmit("sqlalchemy", "sqlalchemy."+sg.name, pyTerminalOverride(c, pyConstructors[c.segs[0].name]), c.line, m)
+				}
 			}
 		}
 	}
@@ -382,7 +600,7 @@ func pyChainAccess(c chain, ents pyEntityIndex, vars map[string]string, handles 
 		default:
 			continue
 		}
-		if m, ok := pyEntityFrom(s.args, ents, vars); ok {
+		if m, ok := pyEntityFrom(s.args, ents, vars, c.line); ok {
 			return mustEmit("sqlalchemy", "sqlalchemy."+s.name, pyTerminalOverride(c, access), c.line, m)
 		}
 	}
@@ -405,7 +623,7 @@ func pyTerminalOverride(c chain, base Access) Access {
 }
 
 // pyEntityFrom resolves an argument list to a declared table.
-func pyEntityFrom(args []token, ents pyEntityIndex, vars map[string]string) (mapping, bool) {
+func pyEntityFrom(args []token, ents pyEntityIndex, vars pyVars, line int) (mapping, bool) {
 	for _, t := range args {
 		if t.kind != tokIdent {
 			continue
@@ -413,7 +631,7 @@ func pyEntityFrom(args []token, ents pyEntityIndex, vars map[string]string) (map
 		if m, ok := ents.lookup(t.text); ok {
 			return m, true
 		}
-		if ty, ok := vars[t.text]; ok {
+		if ty, ok := vars.at(t.text, line); ok {
 			if m, ok := ents.lookup(ty); ok {
 				return m, true
 			}

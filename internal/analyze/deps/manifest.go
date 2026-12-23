@@ -73,6 +73,11 @@ type Dependency struct {
 	// Go's `// indirect` marker. Reporting one as unused would be noise: no
 	// line of this repository is supposed to import it.
 	Indirect bool
+	// Local marks a Go requirement that a replace directive points at a
+	// directory on disk (`replace m => ../..`): its source is read from that
+	// directory, typically elsewhere in the same repository, so it is not code
+	// from outside.
+	Local bool
 }
 
 // Manifest is one dependency file.
@@ -158,7 +163,8 @@ var (
 )
 
 func parseGoMod(src string) (module string, deps []Dependency) {
-	inBlock := false
+	inBlock, inReplace := false, false
+	local := map[string]bool{}
 	for i, line := range strings.Split(src, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "//") {
@@ -172,8 +178,17 @@ func parseGoMod(src string) (module string, deps []Dependency) {
 		case strings.HasPrefix(trimmed, "require ("):
 			inBlock = true
 			continue
+		case strings.HasPrefix(trimmed, "replace ("):
+			inReplace = true
+			continue
 		case trimmed == ")":
-			inBlock = false
+			inBlock, inReplace = false, false
+			continue
+		case strings.HasPrefix(trimmed, "replace "):
+			goLocalReplace(strings.TrimPrefix(trimmed, "replace "), local)
+			continue
+		case inReplace:
+			goLocalReplace(trimmed, local)
 			continue
 		case strings.HasPrefix(trimmed, "require "):
 			trimmed = strings.TrimPrefix(trimmed, "require ")
@@ -193,7 +208,32 @@ func parseGoMod(src string) (module string, deps []Dependency) {
 			Indirect: strings.Contains(trimmed, "// indirect"),
 		})
 	}
+	// A replace may come before or after the require it applies to.
+	for i := range deps {
+		deps[i].Local = local[deps[i].Name]
+	}
 	return module, deps
+}
+
+// goLocalReplace records the module of one replace directive
+// (`old [version] => new [version]`) when its replacement is a directory: a
+// path that is absolute or starts with ./ or ../, as the go command reads it.
+func goLocalReplace(spec string, local map[string]bool) {
+	if i := strings.Index(spec, "//"); i >= 0 {
+		spec = spec[:i]
+	}
+	from, to, ok := strings.Cut(spec, "=>")
+	if !ok {
+		return
+	}
+	old, repl := strings.Fields(from), strings.Fields(to)
+	if len(old) == 0 || len(repl) == 0 {
+		return
+	}
+	r := repl[0]
+	if strings.HasPrefix(r, "./") || strings.HasPrefix(r, "../") || strings.HasPrefix(r, "/") || r == "." || r == ".." {
+		local[old[0]] = true
+	}
 }
 
 // ---------------------------------------------------------------- npm

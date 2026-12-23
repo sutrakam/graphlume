@@ -3,8 +3,12 @@ package capability
 import (
 	"path"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
+	"github.com/sutrakam/graphlume/internal/engine"
 	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Test classification lives in the shared package rather than in
@@ -75,20 +79,67 @@ func IsTestPath(p string) bool {
 	if strings.HasPrefix(base, "test_") {
 		return true
 	}
-	// "Test" as a prefix only counts when what follows starts a new word, so
-	// TestRunner.java matches but Tester.java does not.
-	if rest, ok := strings.CutPrefix(base, "Test"); ok && startsWord(rest) {
-		return true
+	segs := strings.Split(path.Dir(p), "/")
+	for _, seg := range segs {
+		if isTestDirSegment(seg) {
+			return true
+		}
 	}
-	for _, seg := range strings.Split(path.Dir(p), "/") {
-		for _, want := range testDirSegments {
-			if strings.EqualFold(seg, want) {
-				return true
-			}
+	// "Test" as a prefix only counts when what follows starts a new word, so
+	// TestRunner.java matches but Tester.java does not. Even then it is not
+	// enough on its own: TestHelperFactory.java, TestConnection.java and
+	// TestDataBuilder.cs are ordinary production class names, so the prefix
+	// form counts only inside a test source tree that the plain directory rule
+	// above does not already name — a Gradle source set such as
+	// src/androidTest or src/integrationTest, or a .NET or Xcode test project
+	// (Acme.Core.Tests, AcmeTests) — and never under src/main.
+	if rest, ok := strings.CutPrefix(base, "Test"); ok && startsWord(rest) {
+		return inTestSourceTree(segs)
+	}
+	return false
+}
+
+func isTestDirSegment(seg string) bool {
+	for _, want := range testDirSegments {
+		if strings.EqualFold(seg, want) {
+			return true
 		}
 	}
 	return false
 }
+
+// inTestSourceTree reports whether directory segments place a file in a test
+// project or test source set whose name the testDirSegments list cannot hold:
+// one that ends in "Test" or "Tests" as a separate word (androidTest,
+// integrationTest, Acme.Core.Tests, AcmeTests). A path under src/main is
+// production code whatever follows.
+func inTestSourceTree(segs []string) bool {
+	for i, seg := range segs {
+		if seg == "main" && i > 0 && segs[i-1] == "src" {
+			return false
+		}
+	}
+	for _, seg := range segs {
+		stem, ok := strings.CutSuffix(seg, "Tests")
+		if !ok {
+			stem, ok = strings.CutSuffix(seg, "Test")
+		}
+		if !ok || stem == "" {
+			continue
+		}
+		// The capitalised "Test" must begin a new word after a lowercase
+		// letter, digit or separator: AcmeTests, androidTest and
+		// Acme.Core.Tests qualify; Contest and Latest never reach here, as
+		// the suffix match is case-sensitive.
+		if c := stem[len(stem)-1]; c == '.' || c == '-' || c == '_' || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+			return true
+		}
+	}
+	return false
+}
+
+// goTestPrefixes are the function-name prefixes `go test` runs.
+var goTestPrefixes = []string{"Test", "Benchmark", "Fuzz", "Example"}
 
 func startsWord(s string) bool {
 	if s == "" {
@@ -98,17 +149,26 @@ func startsWord(s string) bool {
 	return c >= 'A' && c <= 'Z'
 }
 
+// goTestRest reports whether what follows Test, Benchmark, Fuzz or Example
+// makes a function name one `go test` runs: the rest is empty or does not
+// start with a lower-case letter. Test_parse and Test1 are tests; Testing
+// and Testify are not.
+func goTestRest(rest string) bool {
+	if rest == "" {
+		return true
+	}
+	r, _ := utf8.DecodeRuneInString(rest)
+	return !unicode.IsLower(r)
+}
+
 // IsTestName reports whether a symbol name follows a test-function convention.
 func IsTestName(name string) bool {
+	for _, p := range goTestPrefixes {
+		if rest, ok := strings.CutPrefix(name, p); ok && rest != "" && goTestRest(rest) {
+			return true
+		}
+	}
 	switch {
-	case strings.HasPrefix(name, "Test") && startsWord(strings.TrimPrefix(name, "Test")):
-		return true
-	case strings.HasPrefix(name, "Benchmark") && startsWord(strings.TrimPrefix(name, "Benchmark")):
-		return true
-	case strings.HasPrefix(name, "Fuzz") && startsWord(strings.TrimPrefix(name, "Fuzz")):
-		return true
-	case strings.HasPrefix(name, "Example") && startsWord(strings.TrimPrefix(name, "Example")):
-		return true
 	case strings.HasPrefix(name, "test_"), strings.HasPrefix(name, "should_"):
 		return true
 	case strings.HasSuffix(name, "Test"), strings.HasSuffix(name, "Tests"),
@@ -119,16 +179,27 @@ func IsTestName(name string) bool {
 	}
 }
 
-// IsTestSymbol reports whether a symbol is test code, by any available signal.
+// IsTestSymbol reports whether a symbol is test code.
 //
 // The entity kind is checked first because a parser that emitted
-// model.KindTest actually decided this; path and name are fallbacks for the
-// generic extraction path, which emits plain functions.
+// model.KindTest actually decided this. Without it, the path and the name
+// are the evidence, and the path is required in both switch positions: a
+// production function named LoadTest is not a test, and a Go TestConnection
+// in conn.go is never run (go test runs only a _test.go file's TestXxx). With
+// engine.edge_correctness on, the name is required as well, because a helper
+// in a test file is not a test either. Off, a test path is enough (the v1.0
+// rule, less its name-only half, which classified production code as tests).
 func IsTestSymbol(kind, name, filePath string) bool {
 	if kind == "test" {
 		return true
 	}
-	return IsTestPath(filePath) || IsTestName(name)
+	if !IsTestPath(filePath) {
+		return false
+	}
+	if engine.EdgeCorrectness() {
+		return IsTestName(name)
+	}
+	return true
 }
 
 // ClassifyTestKind infers unit / integration / e2e from path and name.
@@ -321,18 +392,33 @@ func dedupeStrings(in []string) []string {
 // runs, as opposed to a helper that lives in a test file.
 //
 // Only Go is told apart, because only Go fixes it by convention: the runner
-// runs a top-level TestXxx, BenchmarkXxx, FuzzXxx or ExampleXxx of a _test.go
-// file and nothing else, so syntheticRepo or seedChain in a _test.go file is a
-// helper. Elsewhere a test is often named freely (a JUnit method annotated
+// runs a top-level TestXxx, BenchmarkXxx, FuzzXxx or ExampleXxx function of a
+// _test.go file and nothing else, so syntheticRepo or seedChain in a _test.go
+// file is a helper, and so is a struct named TestServer. Elsewhere a test is often named freely (a JUnit method annotated
 // @Test, an `it(...)` block), so every test-code symbol counts as runnable
 // rather than dropping real tests on a guess.
 func IsRunnableTest(kind, name, filePath string) bool {
 	if kind == "test" {
 		return true
 	}
+	// A runner runs code: a field, constant or variable of a test class (a
+	// `service` under test, a fixture value) is never a test, though it
+	// lives in a test file.
+	switch model.EntityKind(kind) {
+	case model.KindField, model.KindConstant, model.KindVariable, model.KindTypeAlias,
+		model.KindInterface, model.KindColumn, model.KindTable, model.KindEvent,
+		model.KindConfiguration, model.KindDependency, model.KindEndpoint:
+		return false
+	}
 	if strings.HasSuffix(filePath, "_test.go") {
-		for _, p := range []string{"Test", "Benchmark", "Fuzz", "Example"} {
-			if strings.HasPrefix(name, p) && startsWord(strings.TrimPrefix(name, p)) {
+		// go test runs functions. A type declared in a test file is not one,
+		// whatever it is called: `type TestServer struct` is a fixture. A
+		// method keeps its place for suites that run TestXxx methods.
+		if k := model.EntityKind(kind); k != model.KindFunction && k != model.KindMethod {
+			return false
+		}
+		for _, p := range goTestPrefixes {
+			if rest, ok := strings.CutPrefix(name, p); ok && goTestRest(rest) {
 				return true
 			}
 		}

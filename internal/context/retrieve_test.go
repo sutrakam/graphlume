@@ -1,6 +1,7 @@
 package context
 
 import (
+	"context"
 	"testing"
 
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -32,12 +33,31 @@ func TestLexicalSeedPicksTheSymbolTheTaskNames(t *testing.T) {
 	th := DefaultTuning().Thresholds
 	hits := map[int64]*lexicalHit{fileID: {fileID: fileID, terms: []string{"redact", "secret"}, weight: 2}}
 
-	got := addLexicalSeeds(c, in, nil, hits, nil, th)
+	got := addLexicalSeeds(context.Background(), c, in, nil, hits, nil, th)
 	if len(got) != 1 {
 		t.Fatalf("expected exactly one seed from one matching file, got %d", len(got))
 	}
 	if got[0].symbolID != 12 {
 		t.Errorf("seeded symbol %d (%q); the task names RedactSecrets, and seeding %q sends the walk out of the right file in the wrong direction",
 			got[0].symbolID, c.symbols[got[0].symbolID].Name, c.symbols[got[0].symbolID].Name)
+	}
+}
+
+// TestQueryFormsReachInflections: the full-text tables index code words and no
+// longer stem, so the search itself must ask for a term's inflected forms. A
+// task that says "payment" has to find a comment that says "payments", or the
+// lexical gate never sees the one-term decoy it exists to keep out.
+func TestQueryFormsReachInflections(t *testing.T) {
+	got := queryForms(Term{Text: "payment"})
+	for _, want := range []string{`"payment"`, `"payments"`} {
+		if !contains(got, want) {
+			t.Errorf("queryForms(payment) = %v, missing %s", got, want)
+		}
+	}
+	got = queryForms(Term{Text: "processing", Stem: "process"})
+	for _, want := range []string{`"processing"`, `"process"`, `"processes"`, `"processed"`} {
+		if !contains(got, want) {
+			t.Errorf("queryForms(processing) = %v, missing %s", got, want)
+		}
 	}
 }

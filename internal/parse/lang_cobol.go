@@ -14,7 +14,9 @@ import "strings"
 //     elementary 77). Subordinate items (05, 10, ...), 88-level condition
 //     names, FD file names and SELECT names are not definitions.
 //
-// PERFORM, CALL, MOVE and the other statements are not definitions.
+// PERFORM names a paragraph or section and CALL "NAME" a program: each is a
+// call reference (a CALL's quotes are cut from the name). MOVE and the other
+// statements are neither definitions nor calls.
 func init() {
 	registerDefinitions("cobol", cobolDefinitions, true)
 	registerNameFix("cobol", cobolName)
@@ -26,10 +28,12 @@ func cobolName(name string) string {
 	if f := strings.Fields(name); len(f) > 0 {
 		name = f[0]
 	}
-	return strings.TrimSuffix(name, ".")
+	return strings.Trim(strings.TrimSuffix(name, "."), `"'`)
 }
 
 const cobolDefinitions = `
+(perform_procedure (label (qualified_word . (WORD) @name))) @reference.call
+(call_statement . (string) @name) @reference.call
 (program_definition (identification_division (program_name) @name)) @definition.module
 (paragraph_header) @name @definition.function
 (section_header) @name @definition.function

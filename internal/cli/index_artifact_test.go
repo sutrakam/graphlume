@@ -4,9 +4,13 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +18,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sutrakam/graphlume/internal/codehost"
+	"github.com/sutrakam/graphlume/internal/download"
+	"github.com/sutrakam/graphlume/internal/proofsource"
 	"github.com/sutrakam/graphlume/internal/store"
 )
 
@@ -133,6 +140,12 @@ func installFakeGH(t *testing.T) *fakeGH {
 	script := `#!/bin/sh
 echo "$*" >> "$FAKE_GH_DIR/calls.log"
 if [ "$1" = "auth" ]; then exit "${FAKE_GH_AUTH:-0}"; fi
+if [ "$1" = "--version" ]; then echo "gh version ${FAKE_GH_VERSION:-2.97.0} (2026-07-31)"; exit 0; fi
+if [ "$1" = "attestation" ]; then
+  echo "$*" >> "$FAKE_GH_DIR/attest.log"
+  if [ "${FAKE_GH_ATTEST:-none}" = ok ]; then echo '[]'; exit 0; fi
+  echo "${FAKE_GH_ATTEST_ERR:-Error: no attestations found for subject}" >&2; exit 1
+fi
 if [ "$1" = "api" ]; then
   case "$2" in
     */zip)
@@ -141,6 +154,13 @@ if [ "$1" = "api" ]; then
     *name=*)
       n=${2#*name=}; n=${n%%&*}
       if [ -f "$FAKE_GH_DIR/list-$n.json" ]; then cat "$FAKE_GH_DIR/list-$n.json"; else echo '{"total_count":0,"artifacts":[]}'; fi
+      exit 0 ;;
+    */actions/runs/*)
+      id=${2##*/}
+      if [ -f "$FAKE_GH_DIR/run-$id.json" ]; then cat "$FAKE_GH_DIR/run-$id.json"; exit 0; fi
+      echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+    repos/*)
+      if [ -f "$FAKE_GH_DIR/repo.json" ]; then cat "$FAKE_GH_DIR/repo.json"; else echo '{"id":42,"default_branch":"main"}'; fi
       exit 0 ;;
   esac
 fi
@@ -154,13 +174,54 @@ echo "unexpected: $*" >&2; exit 1
 	return &fakeGH{dir: dir}
 }
 
-// serve publishes zipData as the artifact of commit sha with the given id.
+// serve publishes zipData as the artifact of commit sha with the given id,
+// uploaded by a successful push run of the default branch.
 func (f *fakeGH) serve(t *testing.T, sha string, id int, zipData []byte, expired bool) {
 	t.Helper()
-	name := indexArtifactPrefix + sha
-	list := fmt.Sprintf(`{"total_count":1,"artifacts":[{"id":%d,"name":%q,"expired":%v,"created_at":"2026-01-01T00:00:00Z","workflow_run":{"head_sha":%q}}]}`,
-		id, name, expired, sha)
-	must(t, os.WriteFile(filepath.Join(f.dir, "list-"+name+".json"), []byte(list), 0o600))
+	f.serveWith(t, sha, id, zipData, expired, nil, nil)
+}
+
+// serveWith is serve with a chance to edit the listing entry and the run.
+// The run's id is 1000+id.
+func (f *fakeGH) serveWith(t *testing.T, sha string, id int, zipData []byte, expired bool,
+	editArtifact func(map[string]any), editRun func(map[string]any)) {
+	t.Helper()
+	f.servePrefixed(t, indexArtifactPrefix, sha, id, zipData, expired, editArtifact, editRun)
+}
+
+// serveSCIP publishes zipData as the compiler-index artifact of commit sha.
+func (f *fakeGH) serveSCIP(t *testing.T, sha string, id int, zipData []byte) {
+	t.Helper()
+	f.servePrefixed(t, scipArtifactPrefix, sha, id, zipData, false, nil, nil)
+}
+
+func (f *fakeGH) servePrefixed(t *testing.T, prefix, sha string, id int, zipData []byte, expired bool,
+	editArtifact func(map[string]any), editRun func(map[string]any)) {
+	t.Helper()
+	name := prefix + sha
+	sum := sha256.Sum256(zipData)
+	runID := 1000 + id
+	wr := map[string]any{"id": runID, "repository_id": 42, "head_repository_id": 42, "head_branch": "main", "head_sha": sha}
+	art := map[string]any{
+		"id": id, "name": name, "expired": expired, "created_at": "2026-01-01T00:00:00Z",
+		"digest": "sha256:" + hex.EncodeToString(sum[:]), "workflow_run": wr,
+	}
+	if editArtifact != nil {
+		editArtifact(art)
+	}
+	run := map[string]any{
+		"id": runID, "event": "push", "status": "completed", "conclusion": "success",
+		"path": ".github/workflows/graphlume.yml", "head_branch": "main", "head_sha": sha,
+	}
+	if editRun != nil {
+		editRun(run)
+	}
+	list, err := json.Marshal(map[string]any{"total_count": 1, "artifacts": []any{art}})
+	must(t, err)
+	runJSON, err := json.Marshal(run)
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(f.dir, "list-"+name+".json"), list, 0o600))
+	must(t, os.WriteFile(filepath.Join(f.dir, fmt.Sprintf("run-%d.json", runID)), runJSON, 0o600))
 	must(t, os.WriteFile(filepath.Join(f.dir, fmt.Sprintf("zip-%d.zip", id)), zipData, 0o600))
 }
 
@@ -199,6 +260,7 @@ func readManifest(t *testing.T, dir string) indexManifest {
 }
 
 func TestIndexExportWritesManifestAndSnapshot(t *testing.T) {
+	parallelTest(t)
 	skipWithoutGitOrSh(t)
 	root := indexedRepo(t)
 	dir := exportTo(t, root)
@@ -249,6 +311,7 @@ func TestIndexExportWritesManifestAndSnapshot(t *testing.T) {
 }
 
 func TestIndexExportRefusesDirtyTreeUnlessAllowed(t *testing.T) {
+	parallelTest(t)
 	skipWithoutGitOrSh(t)
 	root := indexedRepo(t)
 	writeFiles(t, root, map[string]string{"shop.go": artifactFixtureSrc + "\nfunc Extra() {}\n"})
@@ -264,6 +327,7 @@ func TestIndexExportRefusesDirtyTreeUnlessAllowed(t *testing.T) {
 }
 
 func TestIndexExportRefusesAnIndexBuiltAtAnotherCommit(t *testing.T) {
+	parallelTest(t)
 	skipWithoutGitOrSh(t)
 	root := indexedRepo(t)
 	writeFiles(t, root, map[string]string{"more.go": "package shop\n"})
@@ -276,6 +340,7 @@ func TestIndexExportRefusesAnIndexBuiltAtAnotherCommit(t *testing.T) {
 }
 
 func TestIndexExportSnapshotIsConsistentWhileWriterRuns(t *testing.T) {
+	parallelTest(t)
 	skipWithoutGitOrSh(t)
 	root := indexedRepo(t)
 	// Hold a write transaction open on the live index: the snapshot must
@@ -304,6 +369,7 @@ func TestIndexExportSnapshotIsConsistentWhileWriterRuns(t *testing.T) {
 }
 
 func TestIndexPullInstallsAndAnswersFromADifferentCheckoutPath(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	sha := headOf(t, root)
@@ -392,6 +458,7 @@ func assertNoPathStored(t *testing.T, dbPath, needle string) {
 }
 
 func TestIndexPullRefusesWhatDoesNotMatchTheManifest(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	sha := headOf(t, root)
@@ -461,6 +528,7 @@ func hashFileOrFail(t *testing.T, p string) (string, int64, error) {
 }
 
 func TestIndexPullRefusesSchemaMismatchWithATypedError(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	sha := headOf(t, root)
@@ -508,6 +576,7 @@ func TestIndexPullRefusesSchemaMismatchWithATypedError(t *testing.T) {
 }
 
 func TestIndexPullRefusesPlantedTriggersAndBrokenGraphs(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	sha := headOf(t, root)
@@ -528,7 +597,7 @@ func TestIndexPullRefusesPlantedTriggersAndBrokenGraphs(t *testing.T) {
 		{"dangling edge", func(db *store.DB) {
 			_, err := db.Exec(`PRAGMA foreign_keys = OFF`)
 			must(t, err)
-			_, err = db.Exec(`DELETE FROM symbols WHERE id = (SELECT dst_id FROM edges LIMIT 1)`)
+			_, err = db.Exec(`DELETE FROM symbols WHERE id = (SELECT dst_id FROM edges_v LIMIT 1)`)
 			must(t, err)
 		}, "graph invariants"},
 	}
@@ -560,6 +629,7 @@ func TestIndexPullRefusesPlantedTriggersAndBrokenGraphs(t *testing.T) {
 }
 
 func TestIndexPullRefusesHostileZips(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	sha := headOf(t, root)
@@ -638,6 +708,7 @@ func TestIndexPullRefusesHostileZips(t *testing.T) {
 }
 
 func TestIndexPullKeepsAnExistingIndex(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	sha := headOf(t, root)
@@ -672,13 +743,14 @@ func TestIndexPullKeepsAnExistingIndex(t *testing.T) {
 		t.Error("a failed pull changed the existing index")
 	}
 
-	// A good forced pull replaces it and removes the backup.
+	// A good forced pull replaces it and keeps the backup until the next
+	// successful index.
 	gh.serve(t, sha, 7, zipOfExport(t, dir), false)
 	if out, err := run(t, other, "index", "pull", "--repo", "acme/shop", "--force"); err != nil {
 		t.Fatalf("forced pull: %v\n%s", err, out)
 	}
-	if fileExists(dbPath + ".bak") {
-		t.Error("the backup must go once the new index is in place")
+	if !fileExists(dbPath + ".bak") {
+		t.Error("the backup must stay until the next successful index")
 	}
 	if out, err := run(t, other, "callers", "Save"); err != nil || !strings.Contains(out, "Create") {
 		t.Fatalf("callers after forced pull: %v\n%s", err, out)
@@ -686,6 +758,7 @@ func TestIndexPullKeepsAnExistingIndex(t *testing.T) {
 }
 
 func TestIndexPullFallsBackToAnOlderCommit(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	oldSHA := headOf(t, root)
@@ -739,6 +812,7 @@ func TestIndexPullFallsBackToAnOlderCommit(t *testing.T) {
 }
 
 func TestIndexPullGHProblemsAreExplained(t *testing.T) {
+	skipUnlessSlow(t)
 	root := indexedRepo(t)
 	other := cloneOf(t, root)
 
@@ -779,13 +853,14 @@ func TestIndexPullGHProblemsAreExplained(t *testing.T) {
 		list := fmt.Sprintf(`{"artifacts":[{"id":7,"name":%q,"expired":false,"workflow_run":{"head_sha":"%s"}}]}`, name, strings.Repeat("a", 40))
 		must(t, os.WriteFile(filepath.Join(gh.dir, "list-"+name+".json"), []byte(list), 0o600))
 		_, err := run(t, other, "index", "pull", "--repo", "acme/shop", "--lookback", "0")
-		if err == nil || !strings.Contains(err.Error(), "no index artifact") {
-			t.Fatalf("an artifact whose run is for another commit must be ignored: %v", err)
+		if err == nil || !strings.Contains(err.Error(), "refusing") || !strings.Contains(err.Error(), "not "+shortSHA(sha)) {
+			t.Fatalf("an artifact whose run is for another commit must be refused, naming why: %v", err)
 		}
 	})
 }
 
 func TestOriginRepoParsesRemoteForms(t *testing.T) {
+	parallelTest(t)
 	for url, want := range map[string]string{
 		"https://github.com/acme/shop.git":          "acme/shop@github.com",
 		"https://github.com/acme/shop":              "acme/shop@github.com",
@@ -801,5 +876,263 @@ func TestOriginRepoParsesRemoteForms(t *testing.T) {
 		if got := m[2] + "/" + m[3] + "@" + m[1]; got != want {
 			t.Errorf("%s -> %s, want %s", url, got, want)
 		}
+	}
+}
+
+// TestPullFloorRefusesUntrustedRuns: an artifact is installed only when GitHub
+// says it came from a successful push, schedule or manual run of this
+// repository's default branch, and its bytes are the bytes GitHub recorded.
+func TestPullFloorRefusesUntrustedRuns(t *testing.T) {
+	skipUnlessSlow(t)
+	root := indexedRepo(t)
+	other := cloneOf(t, root)
+	sha := headOf(t, root)
+	zipData := zipOfExport(t, exportTo(t, root))
+
+	for _, tc := range []struct {
+		name string
+		art  func(map[string]any)
+		run  func(map[string]any)
+		args []string
+		want string
+	}{
+		{name: "pull request run", run: func(r map[string]any) { r["event"] = "pull_request" }, want: `"pull_request"`},
+		{name: "failed run", run: func(r map[string]any) { r["conclusion"] = "failure" }, want: "did not succeed"},
+		{name: "fork", art: func(a map[string]any) { a["workflow_run"].(map[string]any)["head_repository_id"] = 99 }, want: "fork"},
+		{name: "feature branch", art: func(a map[string]any) { a["workflow_run"].(map[string]any)["head_branch"] = "feature" }, want: "default branch"},
+		{name: "empty sha", art: func(a map[string]any) { a["workflow_run"].(map[string]any)["head_sha"] = "" }, want: "names no commit"},
+		{name: "wrong digest", art: func(a map[string]any) { a["digest"] = "sha256:" + strings.Repeat("0", 64) }, want: "GitHub recorded"},
+		{name: "pinned other workflow", args: []string{"--workflow", ".github/workflows/release.yml"}, want: "not the pinned"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gh := installFakeGH(t)
+			gh.serveWith(t, sha, 7, zipData, false, tc.art, tc.run)
+			args := append([]string{"index", "pull", "--repo", "acme/shop", "--lookback", "0"}, tc.args...)
+			_, err := run(t, other, args...)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want one containing %q", err, tc.want)
+			}
+			if fileExists(projectIndexPath(other)) {
+				t.Fatal("a refused artifact was installed")
+			}
+		})
+	}
+
+	t.Run("accepted run is reported", func(t *testing.T) {
+		gh := installFakeGH(t)
+		gh.serve(t, sha, 7, zipData, false)
+		out, err := run(t, other, "--json", "index", "pull", "--repo", "acme/shop", "--lookback", "0", "--force",
+			"--workflow", ".github/workflows/graphlume.yml")
+		if err != nil {
+			t.Fatalf("pull: %v\n%s", err, out)
+		}
+		var rep pullReport
+		must(t, json.Unmarshal([]byte(out), &rep))
+		if rep.Run == nil || rep.Run.RunID != 1007 || rep.Run.Workflow != ".github/workflows/graphlume.yml" || rep.Run.Event != "push" {
+			t.Fatalf("report run = %+v, want run 1007 of graphlume.yml on push", rep.Run)
+		}
+	})
+}
+
+func TestIndexPullRecordsAnAttestedProofSource(t *testing.T) {
+	skipUnlessSlow(t)
+	gh := installFakeGH(t)
+	t.Setenv("FAKE_GH_ATTEST", "ok")
+	root := indexedRepo(t)
+	sha := headOf(t, root)
+	gh.serve(t, sha, 7, zipOfExport(t, exportTo(t, root)), false)
+	other := cloneOf(t, root)
+	out, err := run(t, other, "index", "pull", "--repo", "acme/shop", "--attestation", "required")
+	if err != nil {
+		t.Fatalf("pull: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Attested") {
+		t.Errorf("output does not say the artifact was attested:\n%s", out)
+	}
+	rec, ok := proofsource.Load(filepath.Join(other, IndexDir))
+	if !ok || !rec.Attested || rec.RunID != 1007 || rec.RunPath != ".github/workflows/graphlume.yml" || rec.Origin != proofsource.OriginIndexPull || rec.Commit != sha {
+		t.Fatalf("proof-source record = %+v, %v", rec, ok)
+	}
+	calls, _ := os.ReadFile(filepath.Join(gh.dir, "attest.log"))
+	if !strings.Contains(string(calls), "--signer-workflow acme/shop/.github/workflows/graphlume.yml") {
+		t.Errorf("attestation verify args: %s", calls)
+	}
+}
+
+func TestIndexPullRequiredAttestationRefusesAnUnattestedArtifact(t *testing.T) {
+	skipUnlessSlow(t)
+	gh := installFakeGH(t)
+	root := indexedRepo(t)
+	sha := headOf(t, root)
+	gh.serve(t, sha, 7, zipOfExport(t, exportTo(t, root)), false)
+	other := cloneOf(t, root)
+	_, err := run(t, other, "index", "pull", "--repo", "acme/shop", "--attestation", "required")
+	if err == nil || !strings.Contains(err.Error(), "attestation") {
+		t.Fatalf("want a refusal naming the attestation, got %v", err)
+	}
+	if fileExists(filepath.Join(other, IndexDir, IndexFile)) {
+		t.Error("a refused pull installed the index")
+	}
+}
+
+func TestIndexPullAutoAttestationContinuesAndSaysWhy(t *testing.T) {
+	skipUnlessSlow(t)
+	gh := installFakeGH(t)
+	root := indexedRepo(t)
+	sha := headOf(t, root)
+	gh.serve(t, sha, 7, zipOfExport(t, exportTo(t, root)), false)
+	other := cloneOf(t, root)
+	out, err := run(t, other, "--json", "index", "pull", "--repo", "acme/shop")
+	if err != nil {
+		t.Fatalf("pull: %v\n%s", err, out)
+	}
+	var rep pullReport
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatalf("decode %q: %v", out, err)
+	}
+	if rep.Attested || !strings.Contains(rep.AttestationNote, "no attestation") || rep.Run == nil || rep.Run.RunID != 1007 {
+		t.Errorf("report = %+v", rep)
+	}
+	if rec, ok := proofsource.Load(filepath.Join(other, IndexDir)); !ok || rec.Attested {
+		t.Errorf("record = %+v, %v", rec, ok)
+	}
+}
+
+func TestIndexPullRequiredAttestationNamesTheGHVersionItNeeds(t *testing.T) {
+	skipUnlessSlow(t)
+	gh := installFakeGH(t)
+	t.Setenv("FAKE_GH_VERSION", "2.60.1")
+	root := indexedRepo(t)
+	gh.serve(t, headOf(t, root), 7, zipOfExport(t, exportTo(t, root)), false)
+	_, err := run(t, cloneOf(t, root), "index", "pull", "--repo", "acme/shop", "--attestation", "required")
+	if err == nil || !strings.Contains(err.Error(), "2.67") {
+		t.Fatalf("want a refusal naming gh 2.67, got %v", err)
+	}
+}
+
+// GRAPHLUME_OFFLINE=1 forbids every download (internal/security), and the
+// pull commands download from GitHub. They refused nothing.
+func TestPullObeysTheDownloadRestriction(t *testing.T) {
+	skipUnlessSlow(t)
+	gh := installFakeGH(t)
+	root := indexedRepo(t)
+	gh.serve(t, headOf(t, root), 7, zipOfExport(t, exportTo(t, root)), false)
+	other := cloneOf(t, root)
+	t.Setenv("GRAPHLUME_OFFLINE", "1")
+	for _, args := range [][]string{{"index", "pull", "--repo", "acme/shop"}, {"scip", "pull", "--repo", "acme/shop"}} {
+		if args[0] == "scip" {
+			for _, c := range []string{"init", "index"} {
+				if out, err := run(t, other, c); err != nil {
+					t.Fatalf("%s: %v\n%s", c, err, out)
+				}
+			}
+		}
+		_, err := run(t, other, args...)
+		if err == nil || !strings.Contains(err.Error(), "GRAPHLUME_OFFLINE") {
+			t.Errorf("%v: want a refusal naming GRAPHLUME_OFFLINE, got %v", args, err)
+		}
+	}
+	if calls, _ := os.ReadFile(filepath.Join(gh.dir, "calls.log")); len(calls) != 0 {
+		t.Errorf("gh was run despite the restriction:\n%s", calls)
+	}
+}
+
+func TestIndexPullFromURL(t *testing.T) {
+	root := indexedRepo(t)
+	zipData := zipOfExport(t, exportTo(t, root))
+	sum := sha256.Sum256(zipData)
+	digest := "sha256:" + hex.EncodeToString(sum[:])
+
+	var gitlabPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/v4/") {
+			gitlabPath = r.URL.EscapedPath() + "?" + r.URL.RawQuery
+		}
+		_, _ = w.Write(zipData)
+	}))
+	defer srv.Close()
+
+	// Every command points the ledger at ~/.graphlume/network.jsonl.
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
+	ledger := download.LedgerPath()
+	t.Cleanup(func() { download.SetLedger("") })
+
+	other := cloneOf(t, root)
+	out, err := run(t, other, "index", "pull", "--from", srv.URL+"/index.zip", "--digest", digest)
+	if err != nil {
+		t.Fatalf("pull --from URL: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Installed") || !strings.Contains(out, "Not attested") {
+		t.Errorf("unexpected output:\n%s", out)
+	}
+	if callers, err := run(t, other, "callers", "Save"); err != nil || !strings.Contains(callers, "Create") {
+		t.Errorf("the pulled index does not answer callers of Save: %v\n%s", err, callers)
+	}
+	if b, _ := os.ReadFile(ledger); !strings.Contains(string(b), "127.0.0.1") {
+		t.Errorf("the network ledger has no line for the download: %q", b)
+	}
+
+	// A wrong digest installs nothing.
+	third := cloneOf(t, root)
+	bad := "sha256:" + strings.Repeat("0", 64)
+	if out, err := run(t, third, "index", "pull", "--from", srv.URL+"/index.zip", "--digest", bad); err == nil {
+		t.Errorf("a wrong digest must be refused:\n%s", out)
+	}
+	if fileExists(filepath.Join(third, IndexDir, IndexFile)) {
+		t.Error("an index was installed despite the digest mismatch")
+	}
+	// No digest, and s3:// itself, are refused with advice.
+	if _, err := run(t, third, "index", "pull", "--from", srv.URL+"/index.zip"); err == nil {
+		t.Error("a source without --digest must be refused")
+	}
+	if _, err := run(t, third, "index", "pull", "--from", "s3://bucket/key.zip", "--digest", digest); err == nil ||
+		!strings.Contains(err.Error(), "presign") {
+		t.Errorf("s3:// must point at a presigned URL: %v", err)
+	}
+
+	// GitLab: the job-artifact endpoint is built from the project, ref and job.
+	old := defaultGitLabURL
+	defaultGitLabURL = srv.URL
+	t.Cleanup(func() { defaultGitLabURL = old })
+	if out, err := run(t, third, "index", "pull", "--from", "gitlab:acme/shop@main", "--digest", digest); err != nil {
+		t.Fatalf("pull --from gitlab: %v\n%s", err, out)
+	}
+	if !strings.Contains(gitlabPath, "projects/acme%2Fshop/jobs/artifacts/main/download?job=graphlume-index") {
+		t.Errorf("gitlab endpoint = %q", gitlabPath)
+	}
+}
+
+// TestIndexPullWithoutGh: a GitLab pull goes through the code-host interface
+// and runs with no gh on PATH, sending the operator's token to the instance.
+func TestIndexPullWithoutGh(t *testing.T) {
+	root := indexedRepo(t)
+	zipData := zipOfExport(t, exportTo(t, root))
+	sum := sha256.Sum256(zipData)
+	digest := "sha256:" + hex.EncodeToString(sum[:])
+
+	var tok string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok = r.Header.Get("PRIVATE-TOKEN")
+		_, _ = w.Write(zipData)
+	}))
+	defer srv.Close()
+	old := defaultGitLabURL
+	defaultGitLabURL = srv.URL
+	t.Cleanup(func() { defaultGitLabURL = old })
+	t.Setenv("HOME", t.TempDir())
+	t.Cleanup(func() { download.SetLedger("") })
+	other := cloneOf(t, root)
+	t.Setenv("PATH", t.TempDir()) // no gh anywhere
+	if _, err := exec.LookPath("gh"); err == nil {
+		t.Fatal("gh is still reachable")
+	}
+	t.Setenv(codehost.GitLabTokenEnv, "glpat-test")
+
+	if out, err := run(t, other, "index", "pull", "--from", "gitlab:acme/shop@main", "--digest", digest); err != nil {
+		t.Fatalf("pull without gh: %v\n%s", err, out)
+	}
+	if tok != "glpat-test" {
+		t.Errorf("token sent to the instance = %q", tok)
 	}
 }

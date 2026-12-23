@@ -33,12 +33,13 @@ func toolReference(t *testing.T) string {
 // and gave impact a default its code does not have. Nothing failed,
 // because nothing compared the two.
 func TestToolReferenceMatchesTheServer(t *testing.T) {
+	parallelTest(t)
 	page := toolReference(t)
 
 	type profile struct {
 		id    config.MCPProfile
 		label string
-		tools map[string]map[string]bool // tool -> argument names
+		tools map[string]map[string]bool // tool -> argument name -> required
 	}
 	profiles := []*profile{
 		{id: config.MCPMinimal, label: "minimal"},
@@ -62,12 +63,16 @@ func TestToolReferenceMatchesTheServer(t *testing.T) {
 			}
 			var schema struct {
 				Properties map[string]json.RawMessage `json:"properties"`
+				Required   []string                   `json:"required"`
 			}
 			if err := json.Unmarshal(raw, &schema); err != nil {
 				t.Fatal(err)
 			}
 			args := map[string]bool{}
 			for name := range schema.Properties {
+				args[name] = false
+			}
+			for _, name := range schema.Required {
 				args[name] = true
 			}
 			p.tools[tool.Name] = args
@@ -120,20 +125,23 @@ func TestToolReferenceMatchesTheServer(t *testing.T) {
 		if end := strings.Index(section, "\n## "); end >= 0 {
 			section = section[:end]
 		}
-		documented := map[string]bool{}
-		for _, m := range regexp.MustCompile("(?m)^\\| `([a-z_]+)` \\| [a-z/]+ \\| (?:yes|no) \\|").FindAllStringSubmatch(section, -1) {
-			documented[m[1]] = true
+		documented := map[string]bool{} // argument -> documented as required
+		for _, m := range regexp.MustCompile("(?m)^\\| `([a-z_]+)` \\| [a-z/]+ \\| (yes|no) \\|").FindAllStringSubmatch(section, -1) {
+			documented[m[1]] = m[2] == "yes"
 		}
-		for arg := range args {
-			if !documented[arg] {
+		for arg, required := range args {
+			req, ok := documented[arg]
+			if !ok {
 				t.Errorf("%s takes %q, which its section does not document", tool, arg)
+			} else if req != required {
+				t.Errorf("the page says %s argument %q is required=%v; the schema says required=%v", tool, arg, req, required)
 			}
 			if !strings.Contains(row[2], "`"+arg+"`") {
 				t.Errorf("%s takes %q, which its row in the tools table does not list", tool, arg)
 			}
 		}
 		for arg := range documented {
-			if !args[arg] {
+			if _, ok := args[arg]; !ok {
 				t.Errorf("the page documents %s argument %q, which the tool does not take", tool, arg)
 			}
 		}
@@ -150,6 +158,7 @@ func TestToolReferenceMatchesTheServer(t *testing.T) {
 // TestExportedTableIsDocumented keeps the page's copy of the one table that
 // says where the index's exported flag can be trusted in step with the table.
 func TestExportedTableIsDocumented(t *testing.T) {
+	parallelTest(t)
 	page := toolReference(t)
 	start := strings.Index(page, "| Language | Why the flag is trusted |")
 	if start < 0 {
@@ -180,5 +189,84 @@ func TestExportedTableIsDocumented(t *testing.T) {
 	}
 	if !capability.ExportedKnown("", "pkg/a.go") {
 		t.Error("a Go file with no recorded language should still be recognised by its extension")
+	}
+}
+
+// TestSkeletonClaimsOnlyMeasuredReductions: the description shipped to agents
+// and the reference page promised "70-90% token reduction". Measured on this
+// repository it ranges from 0% (Markdown and YAML pass through unchanged) to
+// about 80% (a Go file that is mostly bodies). Every answer reports its own
+// measured reduction; the description must not promise a range.
+func TestSkeletonClaimsOnlyMeasuredReductions(t *testing.T) {
+	parallelTest(t)
+	desc := toolDescriptions()["skeleton"]
+	page := toolReference(t)
+	start := strings.Index(page, "### `skeleton`\n")
+	if start < 0 {
+		t.Fatal("docs/reference/mcp-tools.md has no skeleton section")
+	}
+	section := page[start:]
+	if end := strings.Index(section[1:], "\n### "); end >= 0 {
+		section = section[:end+1]
+	}
+	row := regexp.MustCompile("(?m)^\\| `skeleton` \\|.*$").FindString(page)
+	promise := regexp.MustCompile(`\d+\s*[-–]\s*\d+\s*%|achieve`)
+	for where, text := range map[string]string{"tool description": desc, "reference section": section, "reference row": row} {
+		if promise.MatchString(text) {
+			t.Errorf("the skeleton %s promises a reduction it does not measure: %q", where, promise.FindString(text))
+		}
+	}
+	for where, text := range map[string]string{"tool description": desc, "reference section": section} {
+		if !strings.Contains(text, "unchanged") {
+			t.Errorf("the skeleton %s must say formats it cannot prune pass through unchanged", where)
+		}
+	}
+}
+
+// TestReadmeAndGuideStateTheToolCounts: README.md and the user guide said 42
+// tools and "full | 42" after the full profile had grown to 48 (prompt,
+// handoff, taint, skeleton, precheck and scope). Their per-profile rows and
+// the totals they state are held to what the server registers as the CLI
+// serves it (report tools on, no estate).
+func TestReadmeAndGuideStateTheToolCounts(t *testing.T) {
+	parallelTest(t)
+	count := map[string]int{}
+	for _, p := range []config.MCPProfile{config.MCPMinimal, config.MCPStandard, config.MCPFull} {
+		fs := newFullServer(t, seedChain, withProfile(p), withReports(&fakeReports{}))
+		res, err := fs.sess.ListTools(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		count[string(p)] = len(res.Tools)
+	}
+	full := count[string(config.MCPFull)]
+	for _, rel := range []string{"README.md", filepath.Join("docs", "USER_GUIDE.md")} {
+		raw, err := os.ReadFile(filepath.Join("..", "..", rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		page := string(raw)
+		for profile, n := range count {
+			row := regexp.MustCompile("(?m)^\\| `" + profile + "` \\| (\\d+) \\|").FindStringSubmatch(page)
+			if row == nil {
+				t.Errorf("%s has no profile row for %s", rel, profile)
+				continue
+			}
+			if row[1] != fmt.Sprint(n) {
+				t.Errorf("%s says the %s profile has %s tools; the server registers %d", rel, profile, row[1], n)
+			}
+		}
+		for _, m := range regexp.MustCompile(`(\d+) tools in (?:four profiles|all)`).FindAllStringSubmatch(page, -1) {
+			if m[1] != fmt.Sprint(full) {
+				t.Errorf("%s says %q; the full profile registers %d", rel, m[0], full)
+			}
+		}
+		// The README's badge and its evidence table state the count too; the
+		// badge said 49 after the full profile reached 50.
+		for _, m := range regexp.MustCompile(`badge/MCP-(\d+)_tools|\x60full\x60 (\d+),`).FindAllStringSubmatch(page, -1) {
+			if got := m[1] + m[2]; got != fmt.Sprint(full) {
+				t.Errorf("%s says %q; the full profile registers %d", rel, m[0], full)
+			}
+		}
 	}
 }

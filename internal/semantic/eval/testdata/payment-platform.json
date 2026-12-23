@@ -1,0 +1,377 @@
+{
+ "corpus": "payment-platform",
+ "queries": [
+  {
+   "id": "pp-nl-01",
+   "kind": "nl",
+   "query": "where does the upstream provider tell us a charge went through",
+   "expect": [
+    {
+     "path": "src/main/java/com/pay/controller/CallbackController.java",
+     "symbol": "CallbackController.handleCallback"
+    }
+   ]
+  },
+  {
+   "id": "pp-nl-02",
+   "kind": "nl",
+   "query": "the web endpoint that receives payment confirmations",
+   "expect": [
+    {
+     "path": "src/main/java/com/pay/controller/CallbackController.java",
+     "symbol": "CallbackController.handleCallback"
+    }
+   ]
+  },
+  {
+   "id": "pp-nl-03",
+   "kind": "nl",
+   "query": "stop processing the same confirmation twice when it arrives concurrently",
+   "expect": [
+    {
+     "path": "src/main/java/com/pay/controller/CallbackController.java",
+     "symbol": "CallbackController.handleCallback"
+    },
+    {
+     "path": "src/main/java/com/pay/service/TransactionService.java",
+     "symbol": "TransactionService.updateStatus"
+    }
+   ]
+  },
+  {
+   "id": "pp-nl-04",
+   "kind": "nl",
+   "query": "mark a payment as completed or failed",
+   "expect": [
+    {
+     "path": "src/main/java/com/pay/service/TransactionService.java",
+     "symbol": "TransactionService.updateStatus"
+    }
+   ]
+  },
+  {
+   "id": "pp-nl-05",
+   "kind": "nl",
+   "query": "change the state of a purchase and tell the outside world",
+   "expect": [
+    {
+     "path": "src/main/java/com/pay/service/TransactionService.java",
+     "symbol": "TransactionService.updateStatus"
+    }
+   ]
+  },
+  {
+   "id": "pp-nl-06",
+   "kind": "nl",
+   "query": "look up a single purchase by its identifier",
+   "expect": [
+    {
+     "path": "src/main/java/com/pay/service/TransactionService.java",
+     "symbol": "TransactionService.findTransaction"
+    },
+    {
+     "path": "src/main/java/com/pay/repository/TransactionRepository.java",
+     "symbol": "TransactionRepository.findById"
+    }
+   ]
+  },
+  {
+   "id": "pp-nl-07",
+   "kind": "nl",
+   "query": "run the select query that loads one payment row",
+   "expect": [
+    {
+     "path": "src/main/java/com/pay/repository/TransactionRepository.java",
+     "symbol": "TransactionRepository.findById"
+    }
+   ]
+  },
+  {
+   "id": "pp-nl-08",
+   "kind": "nl",
+   "query": "persist a payment and write an audit row",
+   "expect": [
+    {
+     "path": "src/main/java/com/pay/repository/TransactionRepository.java",
+     "symbol": "TransactionRepository.save"
+    }
+   ]
+  },
+  {
+   "id": "pp-nl-09",
+   "kind": "nl",
+   "query": "append to the history of state changes",
+   "expect": [
+    {
+     "path": "src/main/java/com/pay/repository/TransactionRepository.java",
+     "symbol": "TransactionRepository.save"
+    },
+    {
+     "path": "src/main/resources/db/migration/V1__create_transactions.sql",
+     "symbol": "transaction_events"
+    }
+   ]
+  },
+  {
+   "id": "pp-nl-10",
+   "kind": "nl",
+   "query": "alert an external system that a payment changed",
+   "expect": [
+    {
+     "path": "src/main/java/com/pay/notification/NotificationService.java",
+     "symbol": "NotificationService.send"
+    }
+   ]
+  },
+  {
+   "id": "pp-nl-11",
+   "kind": "nl",
+   "query": "push a message to the downstream webhook client",
+   "expect": [
+    {
+     "path": "src/main/java/com/pay/notification/NotificationService.java",
+     "symbol": "NotificationService.send"
+    }
+   ]
+  },
+  {
+   "id": "pp-nl-12",
+   "kind": "nl",
+   "query": "the record holding amount, merchant and state of a payment",
+   "expect": [
+    {
+     "path": "src/main/java/com/pay/model/Transaction.java",
+     "symbol": "Transaction"
+    }
+   ]
+  },
+  {
+   "id": "pp-nl-13",
+   "kind": "nl",
+   "query": "which shop a payment belongs to",
+   "expect": [
+    {
+     "path": "src/main/java/com/pay/model/Transaction.java",
+     "symbol": "Transaction.getMerchantId"
+    }
+   ]
+  },
+  {
+   "id": "pp-nl-14",
+   "kind": "nl",
+   "query": "the database table storing every payment",
+   "expect": [
+    {
+     "path": "src/main/resources/db/migration/V1__create_transactions.sql",
+     "symbol": "transactions"
+    }
+   ]
+  },
+  {
+   "id": "pp-nl-15",
+   "kind": "nl",
+   "query": "the audit table of payment events",
+   "expect": [
+    {
+     "path": "src/main/resources/db/migration/V1__create_transactions.sql",
+     "symbol": "transaction_events"
+    }
+   ]
+  },
+  {
+   "id": "pp-nl-16",
+   "kind": "nl",
+   "query": "summarise how an advertising campaign performed",
+   "expect": [
+    {
+     "path": "unrelated/marketing/MarketingReport.java",
+     "symbol": "MarketingReport.renderCampaignSummary"
+    }
+   ]
+  },
+  {
+   "id": "pp-nl-17",
+   "kind": "nl",
+   "query": "write a report out as comma separated values",
+   "expect": [
+    {
+     "path": "unrelated/marketing/MarketingReport.java",
+     "symbol": "MarketingReport.exportToCsv"
+    }
+   ]
+  },
+  {
+   "id": "pp-nl-18",
+   "kind": "nl",
+   "query": "regression test that the provider's confirmation is accepted",
+   "expect": [
+    {
+     "path": "src/test/java/com/pay/controller/CallbackControllerTest.java",
+     "symbol": "CallbackControllerTest.handlesCallbackSuccessfully"
+    },
+    {
+     "path": "src/test/java/com/pay/controller/CallbackControllerTest.java",
+     "symbol": "CallbackControllerTest.returnsOkOnValidPayload"
+    }
+   ]
+  },
+  {
+   "id": "pp-nl-19",
+   "kind": "nl",
+   "query": "test that changing a payment's state also notifies",
+   "expect": [
+    {
+     "path": "src/test/java/com/pay/service/TransactionServiceTest.java",
+     "symbol": "TransactionServiceTest.updatesStatusAndNotifies"
+    }
+   ]
+  },
+  {
+   "id": "pp-nl-20",
+   "kind": "nl",
+   "query": "the business logic layer for payments",
+   "expect": [
+    {
+     "path": "src/main/java/com/pay/service/TransactionService.java",
+     "symbol": "TransactionService"
+    }
+   ]
+  },
+  {
+   "id": "pp-ident-01",
+   "kind": "ident",
+   "query": "handleCallback idempotency",
+   "expect": [
+    {
+     "path": "src/main/java/com/pay/controller/CallbackController.java",
+     "symbol": "CallbackController.handleCallback"
+    }
+   ]
+  },
+  {
+   "id": "pp-ident-02",
+   "kind": "ident",
+   "query": "TransactionService.updateStatus calls repository.save",
+   "expect": [
+    {
+     "path": "src/main/java/com/pay/service/TransactionService.java",
+     "symbol": "TransactionService.updateStatus"
+    }
+   ]
+  },
+  {
+   "id": "pp-ident-03",
+   "kind": "ident",
+   "query": "findById query on transactions",
+   "expect": [
+    {
+     "path": "src/main/java/com/pay/repository/TransactionRepository.java",
+     "symbol": "TransactionRepository.findById"
+    }
+   ]
+  },
+  {
+   "id": "pp-ident-04",
+   "kind": "ident",
+   "query": "TransactionRepository save inserts into transaction_events",
+   "expect": [
+    {
+     "path": "src/main/java/com/pay/repository/TransactionRepository.java",
+     "symbol": "TransactionRepository.save"
+    }
+   ]
+  },
+  {
+   "id": "pp-ident-05",
+   "kind": "ident",
+   "query": "NotificationService.send to ExternalNotificationClient",
+   "expect": [
+    {
+     "path": "src/main/java/com/pay/notification/NotificationService.java",
+     "symbol": "NotificationService.send"
+    }
+   ]
+  },
+  {
+   "id": "pp-ident-06",
+   "kind": "ident",
+   "query": "Transaction setStatus",
+   "expect": [
+    {
+     "path": "src/main/java/com/pay/model/Transaction.java",
+     "symbol": "Transaction.setStatus"
+    }
+   ]
+  },
+  {
+   "id": "pp-ident-07",
+   "kind": "ident",
+   "query": "findTransaction by transactionId",
+   "expect": [
+    {
+     "path": "src/main/java/com/pay/service/TransactionService.java",
+     "symbol": "TransactionService.findTransaction"
+    }
+   ]
+  },
+  {
+   "id": "pp-ident-08",
+   "kind": "ident",
+   "query": "renderCampaignSummary aggregates campaign_clicks",
+   "expect": [
+    {
+     "path": "unrelated/marketing/MarketingReport.java",
+     "symbol": "MarketingReport.renderCampaignSummary"
+    }
+   ]
+  },
+  {
+   "id": "pp-ident-09",
+   "kind": "ident",
+   "query": "exportToCsv writer",
+   "expect": [
+    {
+     "path": "unrelated/marketing/MarketingReport.java",
+     "symbol": "MarketingReport.exportToCsv"
+    }
+   ]
+  },
+  {
+   "id": "pp-ident-10",
+   "kind": "ident",
+   "query": "CallbackControllerTest returnsOkOnValidPayload",
+   "expect": [
+    {
+     "path": "src/test/java/com/pay/controller/CallbackControllerTest.java",
+     "symbol": "CallbackControllerTest.returnsOkOnValidPayload"
+    }
+   ]
+  },
+  {
+   "id": "pp-ident-11",
+   "kind": "ident",
+   "query": "TransactionServiceTest findsTransactionById",
+   "expect": [
+    {
+     "path": "src/test/java/com/pay/service/TransactionServiceTest.java",
+     "symbol": "TransactionServiceTest.findsTransactionById"
+    }
+   ]
+  },
+  {
+   "id": "pp-ident-12",
+   "kind": "ident",
+   "query": "transaction_events event_type STATUS_CHANGED",
+   "expect": [
+    {
+     "path": "src/main/resources/db/migration/V1__create_transactions.sql",
+     "symbol": "transaction_events"
+    },
+    {
+     "path": "src/main/java/com/pay/repository/TransactionRepository.java",
+     "symbol": "TransactionRepository.save"
+    }
+   ]
+  }
+ ]
+}

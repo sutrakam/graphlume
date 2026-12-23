@@ -66,15 +66,20 @@ CONTRIBUTING.md is explicit about not publishing numbers a run did not produce.
   toolchain, or one runner per target.
 - **202 languages.** The CGO backend has four grammars. Every other language
   still needs the pure-Go path, so this is not a whole-product swap.
-- **References and imports.** The seam covers symbol extraction only. Reference
-  and import extraction still run through `genericParser` and gotreesitter.
+- **Receivers, arity, flags and qualified names.** The seam carries symbols,
+  call references and imports, not these. They are `genericParser` policy, read
+  from the pure-Go tree.
 
-That last point is why the CGO backend is **not** wired into the production
-parsing path today. Routing `genericParser` through it would silently drop
-reference edges for the four covered languages, and a graph quietly missing
-edges is worse than one that never claimed them. The seam, the compile-time
-swap and the evidence are in place; production routing is the next step, and it
-needs the CGO backend to reach parity on references and imports first.
+That last point is why the C runtime is a fallback, not a replacement. In a
+`-tags cgo_parser` build, a go, java, python or typescript file the pure-Go
+runtime failed on or ran out of budget for is read by the C runtime instead
+(`backend_fallback.go`): its definitions are recorded at confidence medium, its
+call references carry an opaque receiver (it did not read one, so none is
+claimed), the file stays partial with the pure-Go runtime's reason, and its note
+says what the C runtime read. A clean parse, or one that is partial only for
+syntax errors, is never replaced; a Jupyter notebook never goes to the C
+runtime; and when the C runtime fails too, the pure-Go result stands with a
+note saying so. The default build has no fallback.
 
 ## The differential test
 
@@ -178,7 +183,12 @@ Read this part before trusting the number.
    the arena problem is an expectation about a different implementation, not a
    measurement.
 
-5. **It does not cover references or imports**, which the seam does not carry.
+5. **It holds references and imports to recall only, and not their detail.**
+   `TestDifferentialReferenceAndImportRecall` gates import recall at ≥ 0.95 and
+   call recall at ≥ 0.90 (what the C runtime finds of what the pure-Go path
+   finds), by name and line. It does not compare receivers or arity, which the
+   seam does not carry; that is why a fallback call reference never claims a
+   receiver.
 
 6. **The corpus is small** — the payment fixture plus a handful of generated
    files. It is designed for construct coverage, not statistical weight.

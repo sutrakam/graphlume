@@ -5,6 +5,24 @@ describes the layers that do it, where the boundaries sit, and why each boundary
 is where it is. Boundaries in this codebase are load-bearing: several of them are
 the only thing standing between a heuristic guess and a claim presented as fact.
 
+## Principles
+
+GraphLume is a local-first, deterministic code intelligence engine: it models
+software as an explicit graph in an embedded, pure-Go SQLite database rather
+than relying on hosted language servers or embeddings. Besides the three
+invariants below, two more hold everywhere:
+
+- **Bounded memory.** Peak memory does not grow with repository size. Passes
+  work on bounded pages, streaming cursors or compact indexes, never on a
+  whole-repository structure in the hot path.
+- **Honest incompleteness.** An empty result distinguishes "proved to have no
+  callers" from "has references the index cannot resolve". Blind spots and
+  omitted edges are reported to agents and users, not hidden.
+
+Commands that edit source (such as `graphlume rename`) follow one protocol:
+dry run, containment check, exact identifier splice, atomic multi-file write,
+verification scan and automatic rollback on any failure.
+
 ## The layers
 
 ```
@@ -495,6 +513,197 @@ FTS5 is verified explicitly at `init` and by `doctor`. `modernc.org/sqlite`
 enables it via a codegen flag but does not document it, and undocumented means
 unpromised.
 
+## The package map
+
+GraphLume follows a strict unidirectional dependency hierarchy adhering to **Clean / Hexagonal Architecture**. Dependencies flow downward from the entry points toward domain models:
+
+```mermaid
+graph TD
+    CLI["cmd/graphlume (CLI Entrypoint)"] --> Cap["internal/capability (Domain Features)"]
+    MCP["internal/mcp (Agent Protocol)"] --> Cap
+    Portal["internal/portal (Local portal)"] --> Rest["internal/restapi (Tool endpoint)"]
+    Rest --> MCP
+    
+    Cap --> Graph["internal/graph (Traversal & CSR)"]
+    Cap --> Pipe["internal/pipeline (Orchestration)"]
+    Cap --> Edit["internal/edit (Atomic Splicing)"]
+    
+    Pipe --> Resolve["internal/resolve (Inference & SCIP)"]
+    Pipe --> Parse["internal/parse (Tree-Sitter AST)"]
+    Pipe --> Reg["internal/registry (Relational Storage)"]
+    Pipe --> Acq["internal/acquire (FS & Git Discovery)"]
+    
+    Resolve --> Reg
+    Graph --> Reg
+    Reg --> Store["internal/store (SQLite Engine)"]
+    
+    Store --> Model["pkg/model (Domain Entities)"]
+    Acq --> Model
+    Parse --> Model
+    Reg --> Model
+    Graph --> Model
+    Cap --> Model
+```
+
+### Packages and what each may import
+
+| Package Path | Responsibility | Permitted Inward Dependencies | Prohibited Dependencies |
+|:---|:---|:---|:---|
+| `pkg/model` | Canonical domain types (`Symbol`, `Edge`, `File`, `Range`, `Confidence`, `Position`). Pure primitives. | None (Root of dependency tree). | Must **never** import any `internal/...` package or third-party database/network drivers. |
+| `internal/store` | Low-level SQLite database management, WAL pragmas, connection pooling, and schema migrations (`migrations/*.sql`). | `pkg/model` | Must not depend on higher-level pipeline or analysis logic. |
+| `internal/registry` | Relational persistence abstraction, atomic run lifecycle, symbol indices, and LRU candidate prefetching. | `internal/store`, `pkg/model` | Must not import `internal/parse`, `internal/resolve`, or `internal/pipeline`. |
+| `internal/acquire` | Working tree discovery (`fs`) and Git metadata extraction (`git`), commit history, and blame. | `pkg/model` | Must not access the database registry. |
+| `internal/parse` | Polyglot Tree-Sitter AST parsing, query compilation, tag extraction, arity extraction, and parser arena pools. | `pkg/model` | Must not access the registry or database. |
+| `internal/resolve` | Multi-pass reference resolution, receiver type narrowing, inherited dispatch, and SCIP compiler import. | `internal/registry`, `pkg/model` | Must not import `internal/pipeline` or CLI logic. |
+| `internal/graph` | Directed graph traversal, hub pruning, cycle detection, and high-performance in-memory Compressed Sparse Row (CSR) indexing. | `internal/store`, `internal/registry`, `pkg/model` | Must not mutate source code or execute pipeline indexing. |
+| `internal/capability` | Business logic for product capabilities: `impact` (blast radius), `rename` (safe refactoring), `testgap` (coverage proof), `planchange` (change blueprint), `missed` (risk detection). | `internal/graph`, `internal/registry`, `internal/edit`, `pkg/model` | Must not import `internal/cli`, `internal/restapi` or `internal/portal`. |
+| `internal/edit` | Surgical source code splicing, exact identifier boundary matching, hash validation, and multi-file rollback transactions. | `pkg/model`, `internal/security` | Must not import graph traversal or MCP servers. |
+| `internal/mcp` | Model Context Protocol server exposing JSON-RPC tools and prompts to autonomous coding agents. | `internal/capability`, `internal/graph`, `internal/registry`, `pkg/model` | Must not expose internal database drivers directly over the wire. |
+| `internal/restapi` | The agent tools as plain HTTP and JSON, and the OpenAPI document generated from them. | `internal/mcp` | Must contain **no** tool handlers; every call is forwarded through `mcp.Invoker`. |
+| `internal/portal` | The local portal: embedded HTML, JS and CSS assets and its loopback, same-origin and CSP guard. Served by `graphlume ui`. | None (standard library only). | Must not read the index and has no data routes; every figure on a page is a call to the tool endpoint under `/api/v1`. |
+| `internal/portal/static` | Draws one portal view as a self-contained HTML or SVG file for `graphlume ui export`: layout, inline CSS and script, and a Content-Security-Policy that allows only those two blocks by hash. | None (standard library only). | Must not read the index or reach the network (`tests/architecture`); it draws what `internal/cli` hands it, and the same input draws the same bytes. |
+| `internal/cli` | Cobra command definitions, flag parsing, human terminal formatting, and structured JSON output. | All `internal/...` packages. | Should contain **zero** business logic; strictly delegates to `internal/capability` or `internal/pipeline`. |
+
+## Code conventions
+
+### File Naming Conventions
+- All Go files must be lowercase with words separated by underscores (`snake_case.go`).
+- **Domain Files**: Named for their domain entity or capability (`candidates.go`, `incremental.go`, `leftovers.go`, `traverse.go`).
+- **Adapter Files**: Named for the specific external interface they adapt (`orm_prisma.go`, `sqlite.go`, `walker.go`).
+- **Test Files**: Always placed adjacent to the code they verify (`candidates_test.go`, `resolve_equivalence_test.go`).
+- **Platform-Specific Files**: Suffix with the target OS (`open_unix.go`, `open_other.go`, `backend_cgo.go`).
+
+### Error Handling & Typing
+- **Never swallow errors**: All errors must be handled, wrapped with meaningful context (`fmt.Errorf("action description: %w", err)`), or explicitly documented why they are ignored.
+- **Sentinel Errors**: Package-level sentinel errors must start with `Err` (`ErrNotFound`, `ErrRunNotFound`, `ErrTargetNotFound`).
+- **Domain Errors vs Presentation**: Packages in `internal/capability` and below must return typed domain errors. Human formatting and exit code mapping belong exclusively in `internal/cli`.
+
+### Interface Segregation (Ports & Adapters)
+- Interfaces must be defined **by the consumer**, not the producer.
+- Interfaces must be minimal (1 to 3 methods). For example:
+  ```go
+  // TextSearcher is declared in internal/capability/rename where it is used.
+  type TextSearcher interface {
+      SearchFiles(ctx context.Context, query string, limit int) ([]registry.FileMatch, error)
+      FilesWithoutText(ctx context.Context, runID int64) ([]model.File, error)
+  }
+  ```
+- Concrete structs (like `*registry.Registry`) implement the interface implicitly without needing a compile-time dependency from `registry` to `rename`.
+
+### Names
+
+Tools, commands, flags and routes follow [naming conventions](reference/naming-conventions.md),
+and tests enforce the parts a machine can check. In short: a tool is
+`<verb>_<noun>` with a verb from a closed list; a command is lower case with
+hyphens and never noun-verb; a tool, command or flag has exactly one name, with
+no aliases.
+
+### One Tool Surface
+
+A capability is implemented once, in `internal/capability`, and reaches every
+front end through the MCP tool that wraps it.
+
+- **Do not write a second handler.** The REST endpoint (`internal/restapi`), the
+  shell front end (`graphlume tool`) and the portal (`internal/portal`) call
+  tools through `mcp.Invoker`. A handler written beside them would bound,
+  validate or caveat its answer differently within a release.
+- **A new tool needs five things**, and a test fails for each one missing: a
+  name that passes `ValidToolName`; a description of at least 120 characters
+  that says when to use it and what an empty result means; a place in a profile
+  list; a row in the tool-to-command table (`TestEveryAgentToolHasACommand`); and
+  a call in `TestEveryToolAnswerStaysBoundedAtScale`.
+- **New tools go on the `full` profile** unless there is a measured reason to
+  spend every `standard` user's context on them.
+
+### Queries At Scale
+
+Three rules, each learned from a defect that passed every unit test:
+
+1. **Name the index when a plan matters.** SQLite without statistics preferred
+   the edges table's UNIQUE autoindex and read every edge in the run once per
+   row. A query whose cost depends on its plan uses `INDEXED BY` and, where join
+   order matters, `CROSS JOIN`, and is pinned by an `EXPLAIN QUERY PLAN` test in
+   the package that owns it.
+2. **Never one query per row of an unbounded set.** Aggregate in SQL, or page.
+   `blindspots` ran a count per exported function until the scale suite
+   measured it.
+3. **A scan keeps the best N, not everything it read.** Memory follows the size
+   of the answer. The scale suite compares live heap before and after.
+
+A change to a query, a traversal or a tool's output is run through
+`go test ./tests/scale/ -v` before review. See [scale testing](operations/scale-testing.md).
+
+### Claims About Absence
+
+A result that says something is NOT there (no callers, unused, untested) is
+graded and explained, never asserted. The pattern, from `internal/capability/deadcode`:
+check every ordinary explanation for the absence, name the ones that could not
+be ruled out, default to showing only the rows where all were, and treat
+"could not look" as "unknown" rather than as "not found".
+
+## Design patterns
+
+### The Functional Options Pattern
+Extensively used across constructors to maintain clean API backwards compatibility without parameter proliferation:
+```go
+type ResolveOptions struct {
+    PageSize        int
+    CandidateBudget int
+    MinConfidence   model.Confidence
+    OnProgress      func(done, total int64)
+    OnFlush         func(edges, outcomes int)
+}
+```
+
+### Compressed Sparse Row (CSR) In-Memory Graph Index
+Graph traversals over millions of edges in SQLite suffer from repeated SQL serialization overhead. GraphLume loads graph snapshots into a compact **Compressed Sparse Row (CSR)** structure:
+
+- Two 32-bit offset arrays (`outOffsets`, `inOffsets`).
+- Two contiguous edge slices (`outEdges`, `inEdges`), where each edge occupies 8 bytes (target node `int32`, kind enum `int8`, confidence enum `int8`).
+- **Two-Pass Streaming Construction**: Pass 1 assigns contiguous node IDs and calculates degree bounds; Pass 2 streams raw SQLite rows directly into pre-sized slices. Zero intermediate heap allocations.
+- Walks callers and callees several hops deep over an in-memory CSR graph, pruning hub nodes.
+
+### Keyset Pagination over Offset Pagination
+In `internal/registry/references.go`, batch processing avoids `LIMIT ... OFFSET ...` because:
+
+1. `OFFSET N` requires scanning and discarding $N$ B-tree entries on every page ($O(N^2)$ aggregate time).
+2. As resolution updates rows (`resolution = 'resolved'`), the logical offset shifts underneath the cursor.
+GraphLume uses **Keyset Pagination** (`WHERE f.path > ? ORDER BY f.path LIMIT ?`), guaranteeing $O(\log N)$ page access that remains strictly stable under concurrent row updates.
+
+### Memory-Bounded LRU Caches with Generational Reset
+`CandidateCache` in `internal/registry/candidates.go` uses an LRU linked list bounded by **candidate rows** rather than symbol names (since a single name like `String` can hold thousands of definitions). To eliminate memory leaks from string interning in long-running sessions, interning tables enforce strict capacity ceilings (`DefaultMaxInternPaths = 5,000`) and execute generational resets when saturated.
+
+### Atomic Multi-File Splicer with Reversible Rollback
+`internal/edit` manages safe automated code transformations:
+```
+1. LOCATE     : Pin exact (line, col) range using AST identifier boundaries.
+2. VERIFY     : Confirm expected old identifier matches source bytes exactly.
+3. DRY-RUN    : Calculate full multi-file diff without disk side effects.
+4. BACKUP     : Snapshot original file hashes and content in memory.
+5. SPLICING   : Apply bottom-up token splicing (so earlier line/col offsets stay valid).
+6. COMMIT     : Write modified files to disk with atomic sync.
+7. ROLLBACK   : On any write failure or post-verification regression, immediately
+                restore previous file states across all modified files in reverse order.
+```
+
+## Isolation properties
+
+1. **Strict Path Containment**: All file operations are validated using `security.ValidatePath(root, relPath)` to prevent directory traversal attacks (`../`). Symlinks that escape the repository root are strictly rejected.
+2. **Credential Redaction**: File reading abstractions automatically skip sensitive credentials, private keys, environment files (`.env*`, `id_rsa`, `*.pem`, `*.key`), and files exceeding size caps (`edit.DefaultMaxFileBytes = 3MB`).
+3. **Pure-Go Sandboxing**: By using pure-Go transpiled SQLite and pure-Go Tree-Sitter parsers (`gotreesitter`), GraphLume eliminates CGO dynamic linking risks, memory corruption vulnerabilities, and platform-specific glibc incompatibilities.
+
+## Verification gates
+
+Every change passes these checks:
+
+1. **Compilation & Architecture Testing**: `go test ./tests/architecture/...` enforces package import boundaries.
+2. **Equivalence & Determinism Gates**: `resolve_equivalence_test.go` asserts that streaming candidate-capped resolution produces byte-for-byte identical output to a full in-memory baseline.
+3. **Race Detection**: `go test -race ./...` on core concurrency paths.
+4. **Zero-Warning Static Analysis**: `golangci-lint` enforces strict style, complexity, and deadcode rules.
+5. **Protocol Parity**: `TestRESTAndMCPReturnTheSameAnswer` asserts that the REST endpoint and an MCP client receive the same text for the same call.
+6. **Scale**: `go test ./tests/scale/` asserts bounded answers, bounded memory and linear time at 5,000 symbols in every CI run, and at 250,000 on demand.
+7. **Contrast**: `TestThemesMeetContrast` holds both portal themes to WCAG AA.
+
 <a id="what-is-not-built-yet"></a>
 
 ## What is built, and what is not
@@ -509,7 +718,7 @@ the command named in it against a copy of this repository.
 | `acquire`, `parse`, `analyze`, `pipeline`, `registry`, `store` | shipped |
 | `resolve/infer` — heuristic reference resolution | shipped (`graphlume resolve`) |
 | `resolve/scip`, `resolve/scipimport` — compiler-backed resolution | shipped (`graphlume scip import`) |
-| `indexer` — detecting, provisioning and running external SCIP indexers | shipped (`graphlume indexers list`, `graphlume indexers install`) |
+| `indexer` — detecting, provisioning and running external SCIP indexers | shipped (`graphlume indexers list`, `graphlume indexers install`, `graphlume enrich`) |
 | `graph` — traversal, neighbours, paths | shipped; consumed by `mcp`, `context` and `capability` |
 | `search` — identifier tokenisation over FTS5 | shipped (`graphlume search`, and the `search` MCP tool) |
 | `context` — the context engine | shipped (`graphlume context`, and `context` over MCP) |
@@ -528,24 +737,16 @@ None of the packages this table names is a placeholder.
 
 ### The limits that remain
 
-**`accuracy.mode` selects indexers, but only under `graphlume indexers`.** `indexer.NewPlan`
-and `indexer.Execute` branch on it in three places: `fast` returns before
-detection and runs nothing (`plan.Note` says so), `auto` runs every step whose
-toolchain is present and reports the rest as skips, and `exact` refuses to start
-if any detected language is blocked — `Plan.Err` names the language and the
-missing tool rather than publishing a run marked exact with guessed edges.
-Pinned by `TestAccuracyModeSelectsWhatRuns` and
-`TestExactModeFailsRatherThanDegrading` in `internal/config`, alongside
-`internal/indexer`'s own tests.
-
-What is still true is that **`graphlume index` does not consult the mode**. It
-reads `cfg.Accuracy`, records the string on the run via `reg.BeginRun`, and never
-calls the orchestrator; the `.scip` files `graphlume indexers install` produces
-are printed for you to feed to `graphlume scip import` yourself. So `accuracy.mode
-= exact` does not make `graphlume index` fail on a repository it cannot prove — it
-only makes `graphlume indexers install` fail. Closing that means `internal/cli`'s
-index path calling `indexer.NewPlan`/`Execute` and importing the results before
-the run commits.
+**`accuracy.mode` is consulted by `resolve` and `enrich`, not by `index`.**
+`fast` skips the compiler pass entirely, `auto` runs every indexer whose
+toolchain is present and reports the rest as skips, and `exact` refuses to
+start if a detected language is blocked, naming the language and the missing
+tool rather than publishing a run marked exact with guessed edges. `resolve`
+starts `graphlume enrich` in the background at a terminal once the graph is
+usable; `enrich status` and `enrich wait` report on it. `graphlume index`
+itself only records the mode on the run. Pinned by
+`TestAccuracyModeSelectsWhatRuns` and `TestExactModeFailsRatherThanDegrading`
+in `internal/config`, alongside `internal/indexer`'s own tests.
 
 **The `minimal` MCP profile exposes 8 tools, which is not the whole capability
 set.** `graphlume serve --list-tools` is the authority on which. Every exposed

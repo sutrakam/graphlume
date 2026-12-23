@@ -11,6 +11,7 @@ import (
 )
 
 func TestGetFileOutlineTool(t *testing.T) {
+	parallelTest(t)
 	// The tool reads only inside the repo root, so the fixture lives there.
 	tmpDir := t.TempDir()
 	sess := newGraphTestServerAt(t, tmpDir, nil)
@@ -56,6 +57,7 @@ func Hello(name string) string {
 }
 
 func TestMinimizeDiffTool(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, nil)
 	ctx := context.Background()
 
@@ -70,13 +72,13 @@ index 1234567..89abcdef 100644
 `
 
 	res, err := sess.CallTool(ctx, &sdk.CallToolParams{
-		Name: "diff",
+		Name: "compress_diff",
 		Arguments: map[string]any{
 			"diff": rawDiff,
 		},
 	})
 	if err != nil {
-		t.Fatalf("call diff: %v", err)
+		t.Fatalf("call compress_diff: %v", err)
 	}
 
 	text := resultText(res)
@@ -96,6 +98,7 @@ index 1234567..89abcdef 100644
 // that point out of it are all refused, and the outside file's content never
 // reaches the response.
 func TestGetFileOutlineRejectsEscapes(t *testing.T) {
+	parallelTest(t)
 	base := t.TempDir()
 	root := filepath.Join(base, "repo")
 	if err := os.MkdirAll(root, 0o755); err != nil {
@@ -146,6 +149,7 @@ func TestGetFileOutlineRejectsEscapes(t *testing.T) {
 // TestGetFileOutlineSuppressesSensitiveFiles pins that credential files are
 // never served, in the same words security.RedactFile uses.
 func TestGetFileOutlineSuppressesSensitiveFiles(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	const secret = "TOPSECRETVALUE"
 	files := map[string]string{
@@ -188,6 +192,7 @@ func TestGetFileOutlineSuppressesSensitiveFiles(t *testing.T) {
 // TestGetFileOutlineRejectsSymlinkedDirectory covers a directory component that
 // is a symlink to outside the root.
 func TestGetFileOutlineRejectsSymlinkedDirectory(t *testing.T) {
+	parallelTest(t)
 	base := t.TempDir()
 	root := filepath.Join(base, "repo")
 	outside := filepath.Join(base, "outside")

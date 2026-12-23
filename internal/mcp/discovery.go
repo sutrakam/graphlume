@@ -21,11 +21,16 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"strings"
 	"unicode"
 
+	"github.com/sutrakam/graphlume/internal/analyze"
 	"github.com/sutrakam/graphlume/internal/analyze/api"
+	cfgscan "github.com/sutrakam/graphlume/internal/analyze/config"
 	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/capability/specdrift"
+	"github.com/sutrakam/graphlume/internal/config"
 	"github.com/sutrakam/graphlume/internal/multirepo"
 	"github.com/sutrakam/graphlume/internal/registry"
 
@@ -35,7 +40,7 @@ import (
 // ---------------------------------------------------------------- endpoints
 
 type apiEndpointArgs struct {
-	Method string `json:"method,omitempty" jsonschema:"Filter to one HTTP method, e.g. GET. Case-insensitive."`
+	Method string `json:"method,omitempty" jsonschema:"Filter to one method, e.g. GET; or to one protocol's routes: RPC (gRPC), QUERY/MUTATION/SUBSCRIPTION (GraphQL), WS (WebSocket), TOOL (MCP), PAGE (client-side page routes). Case-insensitive."`
 	Query  string `json:"query,omitempty" jsonschema:"Keep only endpoints whose method and path, or handler name, contain this text, e.g. '/orders'. Case-insensitive."`
 	Within string `json:"within,omitempty" jsonschema:"Keep only endpoints declared in this file or under this directory, e.g. 'services/billing/'."`
 	pageArg
@@ -58,7 +63,7 @@ func pathWithin(path, within string) bool {
 func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest, args apiEndpointArgs) (*sdk.CallToolResult, *Response, error) {
 	page, err := s.page(args.pageArg, "endpoint(s)")
 	if err != nil {
-		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+		return pageFailure(err)
 	}
 	runID, status, err := s.currentRun(ctx)
 	if err != nil {
@@ -88,6 +93,13 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 	// one route: list it once, so a count never includes a copy.
 	live, folded := dedupeEndpoints(live)
 
+	// Where an OpenAPI spec and the code disagree, judged over every route
+	// before the filters below narrow the listing.
+	drift, err := specdrift.Report(ctx, s.deps.Registry, runID, live)
+	if err != nil {
+		return failFrom(err, "spec drift: %v", err)
+	}
+
 	if method := strings.ToUpper(strings.TrimSpace(args.Method)); method != "" {
 		var filtered []registry.Endpoint
 		for _, e := range live {
@@ -100,10 +112,11 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 	if q, w := strings.ToLower(strings.TrimSpace(args.Query)), args.Within; q != "" || strings.TrimSpace(w) != "" {
 		var filtered []registry.Endpoint
 		for _, e := range live {
-			if !pathWithin(e.FilePath, w) {
+			// In a place when it is declared there or answered from there.
+			if w != "" && !pathWithin(e.FilePath, w) && (e.HandlerPath == "" || !pathWithin(e.HandlerPath, w)) {
 				continue
 			}
-			if q != "" && !strings.Contains(strings.ToLower(e.Signature), q) && !strings.Contains(strings.ToLower(e.Handler), q) {
+			if q != "" && !strings.Contains(strings.ToLower(e.Signature), q) && !strings.Contains(strings.ToLower(e.HandlerOwner), q) {
 				continue
 			}
 			filtered = append(filtered, e)
@@ -111,32 +124,101 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 		live = filtered
 	}
 
+	pages := 0
+	for _, e := range live {
+		if api.IsUIRouteSignature(e.Signature) {
+			pages++
+		}
+	}
+	summary := fmt.Sprintf("%d endpoint(s). Discovery covers %s.", len(live), strings.Join(frameworkNames(), ", "))
+	if pages > 0 {
+		summary = fmt.Sprintf("%d endpoint(s): %d served over HTTP or another protocol, %d client-side page route(s) (kind ui_route, method PAGE: a page the app shows, not a request it answers). Discovery covers %s.",
+			len(live), len(live)-pages, pages, strings.Join(frameworkNames(), ", "))
+	}
 	resp := &Response{
 		IndexRevision: runID,
 		IndexStatus:   status,
-		Summary: fmt.Sprintf("%d endpoint(s). Discovery covers %s.",
-			len(live), strings.Join(frameworkNames(), ", ")),
+		Summary:       summary,
 	}
 
 	unhandled := 0
 	items := make([]Item, 0, len(live))
 	for _, e := range live {
-		why := "handler: " + e.Handler
+		page := api.IsUIRouteSignature(e.Signature)
+		kind, why := "endpoint", "handler: "+e.HandlerOwner
+		if page {
+			kind, why = "ui_route", "shows: "+e.HandlerOwner
+			if strings.HasPrefix(e.HandlerOwner, "(top level of ") {
+				// A page that is a whole file (a SvelteKit +page.svelte) is
+				// named by its file.
+				why = "shows: the file " + e.HandlerPath
+			}
+		}
 		if e.HandlerPath != "" && e.HandlerPath != e.FilePath {
 			why += " (" + e.HandlerPath + ")"
 		}
-		if e.Handler == "" {
-			why = "no handler recorded: the route is real, but the framework's syntax did " +
-				"not name the function"
+		if mw := middlewareNotInGuards(e.Middleware, e.Guards); len(mw) > 0 && page {
+			why += " · wrapped by: " + strings.Join(mw, ", ")
+		} else if len(mw) > 0 {
+			why += " · runs first: " + strings.Join(mw, ", ")
+		}
+		if e.Handler == "" && page {
+			why = "component not bound: " + uiUnboundWhy(e.Written)
+			unhandled++
+		} else if e.Handler == "" {
+			why = unboundWhy(e.Written)
 			unhandled++
 		}
+		if g := guardsText(e.Guards); g != "" {
+			why += " · " + g
+		}
+		if drift.Undocumented[e.SymbolID] {
+			why += " · not in the OpenAPI spec"
+		}
 		items = append(items, Item{
-			Kind: "endpoint",
+			Kind: kind,
 			Name: e.Signature,
 			Path: e.FilePath,
 			Line: e.Line,
 			Why:  why,
+			// How sure the index is that this handler serves the route.
+			Confidence: e.Confidence,
 		})
+		if len(live) <= maxGuardItemRoutes {
+			items = append(items, guardItems(e)...)
+			// A handler written in place has no name to look up, so what it
+			// calls is listed with the route (inlinehandler.go).
+			if isInlineHandler(e) {
+				calls, _, err := s.inlineCalleeItems(ctx, runID, []registry.Endpoint{e}, nil, "", maxInlineCalleeItems)
+				if err != nil {
+					resp.Notes = append(resp.Notes, fmt.Sprintf("inline handler callees unavailable: %v", err))
+				}
+				items = append(items, calls...)
+			}
+		}
+	}
+	specOnly := 0
+	method := strings.ToUpper(strings.TrimSpace(args.Method))
+	q := strings.ToLower(strings.TrimSpace(args.Query))
+	for _, op := range drift.SpecOnly {
+		if method != "" && !strings.HasPrefix(strings.ToUpper(op.Name), method+" ") ||
+			q != "" && !strings.Contains(strings.ToLower(op.Name), q) ||
+			!pathWithin(op.FilePath, args.Within) {
+			continue
+		}
+		specOnly++
+		it := Item{
+			Kind:       "spec_operation",
+			Name:       op.Name,
+			Path:       op.FilePath,
+			Line:       op.StartLine,
+			Confidence: op.Confidence,
+			Why:        "declared in the OpenAPI spec; no route in the code serves it",
+		}
+		if op.Signature != "" {
+			it.Excerpt = "operationId: " + op.Signature
+		}
+		items = append(items, it)
 	}
 	paginate(resp, page, items)
 
@@ -144,13 +226,25 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 		resp.Notes = append(resp.Notes, "No endpoint matches the query and folder given. Call endpoints without them to see every route.")
 	} else if len(live) == 0 {
 		resp.Notes = append(resp.Notes, "No HTTP endpoints found. Route discovery covers "+
-			strings.Join(frameworkNames(), ", ")+". A service defined through OpenAPI, "+
+			strings.Join(frameworkNames(), ", ")+". A service defined through "+
 			"GraphQL, gRPC or gateway configuration will report nothing here — that is a "+
 			"coverage limit, not a finding about the code.")
 	}
 	if unhandled > 0 {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
 			"%d endpoint(s) have no handler recorded.", unhandled))
+	}
+	if drift.Operations > 0 {
+		undocumented := 0
+		for _, e := range live {
+			if drift.Undocumented[e.SymbolID] {
+				undocumented++
+			}
+		}
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"OpenAPI drift: %d operation(s) in the OpenAPI spec have no route in the code (listed as spec_operation); "+
+				"%d listed route(s) are not in the spec. A route matches an operation by method and path, "+
+				"parameters folded ({id}, :id and <id> are one).", specOnly, undocumented))
 	}
 	if folded > 0 {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
@@ -162,6 +256,32 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 				"standing up a server for a test, not this service's API surface.", testFixtures))
 	}
 	return s.reply(ctx, req, resp)
+}
+
+// uiUnboundWhy says why a page route has no component bound.
+func uiUnboundWhy(written string) string {
+	switch {
+	case strings.HasPrefix(written, api.UIChildrenPrefix):
+		return "the route lazily loads the child route table in " + strings.TrimPrefix(written, api.UIChildrenPrefix) + "; its routes are listed with this path as their prefix"
+	case strings.HasPrefix(written, api.UIImportPrefix):
+		return "the route lazily imports " + strings.TrimPrefix(written, api.UIImportPrefix) + ", which the index did not find as one file"
+	case written == "":
+		return "the router's syntax did not name a component"
+	}
+	return "the route names " + written + ", which the index did not follow to one definition"
+}
+
+// unboundWhy says why a route has no handler bound, from what the route's line
+// wrote in the handler's place.
+func unboundWhy(written string) string {
+	switch w := strings.TrimSpace(written); w {
+	case "":
+		return "no handler recorded: the route is real, but the framework's syntax did not name the function"
+	case "func":
+		return "no handler recorded: an inline handler, a function written in place with no name to link to"
+	default:
+		return "no handler recorded: the route hands " + w + " to the framework (a wrapper or a mounted handler) and the index did not follow it to a function"
+	}
 }
 
 // dedupeEndpoints keeps the first of each route listed more than once with
@@ -208,7 +328,7 @@ type dbAccessArgs struct {
 func (s *Server) findDBAccess(ctx context.Context, req *sdk.CallToolRequest, args dbAccessArgs) (*sdk.CallToolResult, *Response, error) {
 	page, err := s.page(args.pageArg, "table(s)")
 	if err != nil {
-		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+		return pageFailure(err)
 	}
 	runID, status, err := s.currentRun(ctx)
 	if err != nil {
@@ -258,7 +378,74 @@ func (s *Server) findDBAccess(ctx context.Context, req *sdk.CallToolRequest, arg
 			Why:  fmt.Sprintf("%d read(s), %d write(s); %s", u.Readers, u.Writers, declared),
 		})
 	}
+	// One table asked for by name: what each schema source says about its
+	// columns, after the table, at the confidence each source earns.
+	// One table asked for by name: the statements that touch it, each with
+	// its site and enclosing symbol, so the answer names the accessor.
+	if table != "" && len(usage) > 0 {
+		sites, err := s.deps.Registry.TableAccessSites(ctx, runID, table, args.Within, maxTableSiteRows+1)
+		if err != nil {
+			return failFrom(err, "table access sites: %v", err)
+		}
+		if len(sites) > maxTableSiteRows {
+			sites = sites[:maxTableSiteRows]
+			resp.Notes = append(resp.Notes, fmt.Sprintf(
+				"Access list cut at %d statements; the counts above are complete.", maxTableSiteRows))
+		}
+		for _, st := range sites {
+			why := strings.ToLower(st.Access)
+			if st.Verb != "" {
+				why += " (" + st.Verb + ")"
+			}
+			why += " of " + st.Table
+			conf := "high"
+			if !st.Certain {
+				conf = "medium"
+				why += "; statement assembled at run time"
+			}
+			items = append(items, Item{
+				Kind: "table_access", Name: st.Symbol, Path: st.FilePath, Line: st.Line,
+				Confidence: conf, Why: why,
+			})
+		}
+	}
+	var columnCaveat bool
+	if table != "" {
+		cols, err := s.deps.Registry.TableColumns(ctx, runID, table)
+		if err != nil {
+			return failFrom(err, "table columns: %v", err)
+		}
+		for _, c := range cols {
+			why := c.Operation + " in " + c.Origin
+			if c.Framework != "" {
+				why += " (" + c.Framework + ")"
+			}
+			if c.DataType != "" {
+				why += "; type " + c.DataType
+			}
+			if c.Caveat != "" {
+				why += "; " + c.Caveat
+				columnCaveat = true
+			}
+			items = append(items, Item{
+				Kind: "column", Name: c.Column, FQN: analyze.ColumnFQN(c.Table, c.Column),
+				Path: c.Path, Line: c.Line, Confidence: c.Confidence, Why: why,
+			})
+		}
+		if len(usage) > 0 {
+			resp.Summary = fmt.Sprintf("1 table, %d column statement(s).", len(cols))
+		}
+	}
 	paginate(resp, page, items)
+
+	if columnCaveat {
+		resp.Notes = append(resp.Notes,
+			"incremental_migrations_not_replayed: each migration is read on its own and never replayed "+
+				"in order, so a column one adds may be renamed or dropped by a later one; those rows are "+
+				"medium (created or added) or low (altered, dropped or renamed away). A schema snapshot "+
+				"(schema.sql, structure.sql), a Prisma model or an ORM entity states the schema as it is, "+
+				"and its columns are high.")
+	}
 
 	if len(usage) == 0 {
 		if query != "" || strings.TrimSpace(args.Within) != "" {
@@ -288,6 +475,7 @@ func (s *Server) findDBAccess(ctx context.Context, req *sdk.CallToolRequest, arg
 				"exact statement executes as written is not something a static read can "+
 				"establish.", uncertain))
 	}
+	resp.captureReads = []string{config.CaptureIO}
 	return s.reply(ctx, req, resp)
 }
 
@@ -299,6 +487,12 @@ type configKeyArgs struct {
 	Status string `json:"status,omitempty" jsonschema:"Listing only: keep keys in one state: undeclared (read, declared nowhere), unread (declared, read by no code) or declared (declared and read)."`
 	pageArg
 }
+
+// maxTableSiteRows bounds the statements one tables answer lists.
+const maxTableSiteRows = 50
+
+// maxConfigReaderRows bounds the reader sites one config answer lists.
+const maxConfigReaderRows = 50
 
 // Config key states in a listing.
 const (
@@ -346,19 +540,41 @@ func (s *Server) getConfigKey(ctx context.Context, req *sdk.CallToolRequest, arg
 
 	resp := &Response{IndexRevision: runID, IndexStatus: status}
 	if found == nil {
-		resp.Summary = fmt.Sprintf("No configuration key named %q.", args.Key)
+		resp.Summary = fmt.Sprintf("Found no configuration key named %q in the index.", args.Key)
 		resp.Notes = append(resp.Notes,
 			"No such key is declared or read anywhere in the index. Declarations are read "+
-				"from .env, YAML, JSON, TOML and .properties files; usage from os.Getenv, "+
-				"@Value, process.env and similar lookups. Kubernetes, Helm, Terraform and CI "+
-				"definitions are not read, so a key set only there will not appear here — "+
-				"that is a coverage limit, not proof the key is unused.")
+				"from .env, YAML, JSON, TOML and .properties files, container environments, "+
+				"Terraform variables and Helm values; reads from environment and config lookups "+
+				"in source, Terraform var./local./module. references and Helm .Values. A key "+
+				"assembled at run time is not visible to a static scan — that is a coverage "+
+				"limit, not proof the key is unused.")
 		return s.reply(ctx, req, resp)
 	}
 
+	readers, err := s.deps.Registry.ConfigReaders(ctx, runID, found.Name, maxConfigReaderRows+1)
+	if err != nil {
+		return failFrom(err, "config readers: %v", err)
+	}
+	// A key only code-declared mechanisms read (Flask config, Django
+	// settings, a flag) is set by the application's own code: no declaration
+	// found means the scan did not see the one setting it, not that the key
+	// is missing from the deployment.
+	inCode := !found.Declared && len(readers) > 0
+	for _, rd := range readers {
+		if !cfgscan.DeclaredInCode(strings.TrimSuffix(rd.Mechanism, " derived")) {
+			inCode = false
+		}
+	}
+
 	where := "not declared anywhere in this repository"
+	if inCode {
+		where = "no declaration of it found; it is set by the application's code, in a form this scan did not read"
+	}
 	if found.Declared {
 		where = fmt.Sprintf("declared at %s:%d", found.FilePath, found.Line)
+		if n := len(found.Declarations); n > 1 {
+			where += fmt.Sprintf(" and %d other place(s)", n-1)
+		}
 	}
 	resp.Summary = fmt.Sprintf("%s: %d reader(s), %s.", found.Name, found.Readers, where)
 	resp.Items = append(resp.Items, Item{
@@ -368,12 +584,46 @@ func (s *Server) getConfigKey(ctx context.Context, req *sdk.CallToolRequest, arg
 		Line: found.Line,
 		Why:  fmt.Sprintf("%d reader(s); %s", found.Readers, where),
 	})
+	// Every other declaration, then every reader with its site: the answer
+	// names who reads the key, not only how many.
+	for _, d := range found.Declarations[min(1, len(found.Declarations)):] {
+		resp.Items = append(resp.Items, Item{
+			Kind: "config_declaration", Name: found.Name, Path: d.FilePath, Line: d.Line,
+			Why: "also declared here",
+		})
+	}
+	if len(readers) > maxConfigReaderRows {
+		readers = readers[:maxConfigReaderRows]
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"Reader list cut at %d sites; the count above is complete.", maxConfigReaderRows))
+	}
+	for _, rd := range readers {
+		why := rd.Mechanism
+		why = strings.TrimSuffix(why, " derived")
+		if rd.Mechanism != why {
+			why += "; key derived (field name, wrapper or module boundary), not a literal at the read"
+		}
+		if !rd.Bound {
+			why += "; bound to no declaration"
+		}
+		resp.Items = append(resp.Items, Item{
+			Kind: "config_reader", Name: rd.Symbol, Path: rd.FilePath, Line: rd.Line,
+			Confidence: string(rd.Confidence), Why: "reads " + rd.Key + " via " + why,
+		})
+	}
 
-	if !found.Declared {
+	switch {
+	case inCode:
+		resp.Notes = append(resp.Notes,
+			"SET IN CODE, DECLARATION NOT SEEN: every read is of a setting the application's own code "+
+				"sets (Flask config, Django settings, a command-line flag). A setting made through "+
+				"from_object, update() or another module is not read by this scan, so this is no "+
+				"evidence the key is missing.")
+	case !found.Declared:
 		resp.Notes = append(resp.Notes,
 			"READ BUT NOT DECLARED: a service that needs this key and finds nothing declaring "+
 				"it fails at start-up.")
-	} else if found.Readers == 0 {
+	case found.Readers == 0:
 		resp.Notes = append(resp.Notes,
 			"Declared and never read by any code this scan recognises — either dead "+
 				"configuration or a lookup this scan cannot see.")
@@ -399,7 +649,7 @@ func (s *Server) listConfigKeys(ctx context.Context, req *sdk.CallToolRequest, a
 	}
 	page, err := s.page(args.pageArg, "configuration key(s)")
 	if err != nil {
-		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+		return pageFailure(err)
 	}
 	runID, status, err := s.currentRun(ctx)
 	if err != nil {
@@ -430,6 +680,9 @@ func (s *Server) listConfigKeys(ctx context.Context, req *sdk.CallToolRequest, a
 			why = fmt.Sprintf("%s: declared in %s:%d, read by no code this scan recognises", st, k.FilePath, k.Line)
 		default:
 			why = fmt.Sprintf("%s: %d read(s); declared in %s:%d", st, k.Readers, k.FilePath, k.Line)
+			if k.ReadPath != "" {
+				why = fmt.Sprintf("%s: %d read(s), first at %s:%d; declared in %s:%d", st, k.Readers, k.ReadPath, k.ReadLine, k.FilePath, k.Line)
+			}
 			if k.ReadBy != "" && k.Readers == 0 {
 				why = fmt.Sprintf("%s: declared in %s:%d, read by %s rather than by code", st, k.FilePath, k.Line, k.ReadBy)
 			}
@@ -454,8 +707,8 @@ func (s *Server) listConfigKeys(ctx context.Context, req *sdk.CallToolRequest, a
 	if len(items) == 0 {
 		resp.Notes = append(resp.Notes,
 			"No configuration key matches. Declarations are read from .env, YAML, JSON, TOML and "+
-				".properties files; usage from os.Getenv, @Value, process.env and similar lookups. "+
-				"Kubernetes, Helm, Terraform and CI definitions are not read.")
+				".properties files, container environments, Terraform variables and Helm values; "+
+				"reads from environment and config lookups in source and from Terraform and Helm references.")
 	}
 	if counts[configUndeclared] > 0 {
 		resp.Notes = append(resp.Notes,
@@ -545,4 +798,197 @@ func safeDisplayName(s string) string {
 		}
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// outboundArgs are the arguments of the front door's 'outbound' action.
+type outboundArgs struct {
+	// Kind keeps calls whose verb or client convention equals it
+	// (case-insensitive): "POST", "grpc", "graphql", "fetch".
+	Kind string
+	// Query keeps calls whose target or calling symbol contains it.
+	Query string
+	// Within keeps calls made from files under this folder.
+	Within string
+	pageArg
+}
+
+// findOutboundCalls lists the HTTP, gRPC and GraphQL calls this repository
+// makes to other services, bound or not. The staged call rows are the source,
+// not the edges, so a call to a service this repository does not own (which
+// has no edge) is still listed: that is the question this answers.
+func (s *Server) findOutboundCalls(ctx context.Context, req *sdk.CallToolRequest, args outboundArgs) (*sdk.CallToolResult, *Response, error) {
+	page, err := s.page(args.pageArg, "outbound call(s)")
+	if err != nil {
+		return pageFailure(err)
+	}
+	runID, status, err := s.currentRun(ctx)
+	if err != nil {
+		return s.noRun(ctx, req, err)
+	}
+	calls, err := s.deps.Registry.ClientCallReport(ctx, runID)
+	if err != nil {
+		return failFrom(err, "outbound call report: %v", err)
+	}
+
+	kind := strings.ToLower(strings.TrimSpace(args.Kind))
+	q := strings.ToLower(strings.TrimSpace(args.Query))
+	testCalls := 0
+	live := make([]registry.ClientCallUsage, 0, len(calls))
+	for _, c := range calls {
+		if capability.IsTestPath(c.FilePath) {
+			testCalls++
+			continue
+		}
+		if kind != "" && strings.ToLower(c.Method) != kind && strings.ToLower(c.Client) != kind {
+			continue
+		}
+		if w := strings.TrimSpace(args.Within); w != "" && !pathWithin(c.FilePath, w) {
+			continue
+		}
+		if q != "" && !strings.Contains(strings.ToLower(c.Path), q) && !strings.Contains(strings.ToLower(c.Caller), q) {
+			continue
+		}
+		live = append(live, c)
+	}
+
+	resp := &Response{
+		IndexRevision: runID,
+		IndexStatus:   status,
+		Summary:       fmt.Sprintf("%d outbound call(s) to other services.", len(live)),
+	}
+	items := make([]Item, 0, len(live))
+	unbound := 0
+	for _, c := range live {
+		name := strings.TrimSpace(c.Method + " " + c.Path)
+		if c.Dynamic {
+			name += " (target built at run time)"
+		}
+		why := "via " + c.Client
+		if c.Caller != "" {
+			why += " from " + c.Caller
+		}
+		if c.Endpoint != "" {
+			why += " · answered by " + c.Endpoint + " in this repository"
+		} else {
+			unbound++
+		}
+		items = append(items, Item{Kind: "outbound_call", Name: name, Path: c.FilePath, Line: c.Line, Why: why})
+	}
+	paginate(resp, page, items)
+
+	if len(live) == 0 {
+		resp.Notes = append(resp.Notes, "No outbound calls found. HTTP, gRPC and GraphQL client calls are "+
+			"recognised by their library's call shape; a client built any other way reports nothing here, "+
+			"which is a coverage limit, not a finding about the code.")
+	} else if unbound > 0 {
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"%d call(s) are not answered by a route in this repository: they leave it for another service. "+
+				"Use the estate's links to see which member answers them.", unbound))
+	}
+	if testCalls > 0 {
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"%d further call(s) are made from test files and excluded.", testCalls))
+	}
+	return s.reply(ctx, req, resp)
+}
+
+// guardsText names what runs before a route's handler as the route guard
+// pass read it, in the order it runs. Each guard's declaration and place are
+// listed as items of their own when a few routes are asked for
+// (guardItems): an item's account is too short to hold them.
+func guardsText(gs []registry.RouteGuard) string {
+	if len(gs) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(gs))
+	// Server-scoped guards belong to one of several programs serving the
+	// route: each server's run as a chain of their own, never after another's.
+	var servers []string
+	byServer := map[string][]string{}
+	for _, g := range gs {
+		if g.Scope == registry.GuardScopeServer {
+			dir := path.Dir(g.FilePath)
+			if _, seen := byServer[dir]; !seen {
+				servers = append(servers, dir)
+			}
+			byServer[dir] = append(byServer[dir], g.Name)
+			continue
+		}
+		parts = append(parts, g.Name)
+	}
+	out := ""
+	if len(parts) > 0 {
+		out = "guards, in order: " + strings.Join(parts, ", ")
+	}
+	if len(servers) > 0 {
+		chains := make([]string, 0, len(servers))
+		for _, dir := range servers {
+			chains = append(chains, strings.Join(byServer[dir], ", ")+" ["+dir+"]")
+		}
+		if out != "" {
+			out += "; "
+		}
+		out += fmt.Sprintf("guards of %d servers that serve it, each running only its own: %s",
+			len(servers), strings.Join(chains, " | "))
+	}
+	return out
+}
+
+// maxGuardItemRoutes is how many routes an endpoints answer may match and
+// still list each route's guards as items.
+const maxGuardItemRoutes = 5
+
+// maxInlineCalleeItems is how many calls of one inline handler a route answer
+// lists.
+const maxInlineCalleeItems = 10
+
+// guardItems lists a route's guards as items: the declaration as written,
+// its scope and where it is.
+func guardItems(e registry.Endpoint) []Item {
+	out := make([]Item, 0, len(e.Guards))
+	nth := map[string]int{}
+	for _, g := range e.Guards {
+		if g.Scope == registry.GuardScopeServer {
+			dir := path.Dir(g.FilePath)
+			nth[dir]++
+			out = append(out, Item{
+				Kind:       "guard",
+				Name:       g.Name,
+				Path:       g.FilePath,
+				Line:       g.Line,
+				Confidence: string(g.Confidence),
+				Why: fmt.Sprintf("runs before %s only on the server in %s (server, #%d in that server's order): %s",
+					e.Signature, dir, nth[dir], g.Written),
+			})
+			continue
+		}
+		out = append(out, Item{
+			Kind:       "guard",
+			Name:       g.Name,
+			Path:       g.FilePath,
+			Line:       g.Line,
+			Confidence: string(g.Confidence),
+			Why:        fmt.Sprintf("runs before %s (%s, #%d in order): %s", e.Signature, g.Scope, g.Ord+1, g.Written),
+		})
+	}
+	return out
+}
+
+// middlewareNotInGuards is the middleware a route's own edges name that its
+// guard rows do not already state.
+func middlewareNotInGuards(mw []string, gs []registry.RouteGuard) []string {
+	if len(gs) == 0 {
+		return mw
+	}
+	named := map[string]bool{}
+	for _, g := range gs {
+		named[g.Name] = true
+	}
+	var out []string
+	for _, m := range mw {
+		if !named[m] {
+			out = append(out, m)
+		}
+	}
+	return out
 }

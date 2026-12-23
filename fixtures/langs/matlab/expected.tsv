@@ -1,0 +1,5 @@
+# MATLAB: functions, the main one and local ones in the same file (function). Not definitions: an output variable,
+# a struct field assignment, an import, a call.
+stats.m	1	function	stats
+stats.m	7	function	average
+stats.m	11	function	spread

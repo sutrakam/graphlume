@@ -26,6 +26,7 @@ func anonymousInsideFunction(b *indexBuilder) {
 }
 
 func TestAFunctionHoldingAnAnonymousClassIsNotListedAsASubtype(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, anonymousInsideFunction)
 	text := mustAnswer(t, fs, "implementations", map[string]any{"name": "Router"})
 	first := firstLine(text)
@@ -54,6 +55,7 @@ func TestAFunctionHoldingAnAnonymousClassIsNotListedAsASubtype(t *testing.T) {
 // anonymousKotlinObject is moshi's JsonAdapter: the named subclasses are all in
 // the list and only an anonymous `object :` expression is missing.
 func TestAnAnonymousObjectIsSaidPreciselyOnTheFirstLine(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, func(b *indexBuilder) {
 		b.fileText("src/JsonAdapter.kt", "kotlin", "abstract class JsonAdapter<T>\n", typ("JsonAdapter", model.KindClass, 1, 1))
 		b.fileText("src/Named.kt", "kotlin", "class Named : JsonAdapter<String>()\n", typ("Named", model.KindClass, 1, 1))

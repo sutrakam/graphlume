@@ -46,6 +46,11 @@ type module struct {
 	contains func(c registry.SymbolIndexEntry) bool
 	beneath  func(c registry.SymbolIndexEntry) bool
 
+	// reexports returns the files, as lower-case paths without extension, a
+	// name reaches through the module's re-exports when the module is a
+	// barrel file (esbarrel.go). Nil where none are followed.
+	reexports func(name string) map[string]bool
+
 	// what describes the import in the reason attached to an edge.
 	what string
 }
@@ -132,7 +137,7 @@ func (r *Resolver) goModule(imports importSet, name string) (module, bool) {
 	}
 	first := strings.SplitN(entry.raw, "/", 2)[0]
 	switch {
-	case r.layout.DeclaresDependency(entry.raw):
+	case r.layout.GoDeclaresDependency(entry.raw, imports.from):
 		m.where = presenceExternal
 	case goStandardRoots[first], !strings.Contains(first, ".") && (tail < 0 || tail == len(segs)):
 		// The standard library: a root the toolchain ships, or a dotless path
@@ -172,6 +177,55 @@ func (r *Resolver) goModule(imports importSet, name string) (module, bool) {
 	return m, true
 }
 
+// goTypeInReach reports whether a Go declaration lies in the calling file's
+// own package or in a package the file imports.
+func (r *Resolver) goTypeInReach(c call, s registry.SymbolIndexEntry) bool {
+	if c.spec.packageOf(s.FilePath) == c.spec.packageOf(c.fr.Path) {
+		return true
+	}
+	for _, e := range c.imports.imports {
+		name := e.alias
+		if name == "" {
+			name = goImportName(e.raw)
+		}
+		if m, ok := r.goModule(importSet{from: c.imports.from, imports: []importEntry{e}}, name); ok && m.where != presenceExternal && m.contains != nil && m.contains(s) {
+			return true
+		}
+	}
+	return false
+}
+
+// goDotImported keeps the candidates that lie in a package the file dot
+// imports (`import . "pkg"`), the one way a bare Go identifier reaches past its
+// own package. A candidate must be exported to be seen that way.
+func (r *Resolver) goDotImported(imports importSet, cands []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
+	var out []registry.SymbolIndexEntry
+	for _, e := range imports.imports {
+		if e.alias != "." {
+			continue
+		}
+		m, ok := r.goModule(importSet{imports: []importEntry{e}}, ".")
+		if !ok || m.where == presenceExternal || m.contains == nil {
+			continue
+		}
+		for _, s := range cands {
+			if s.Exported && m.contains(s) && !containsEntry(out, s) {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+func containsEntry(xs []registry.SymbolIndexEntry, x registry.SymbolIndexEntry) bool {
+	for _, s := range xs {
+		if s.ID == x.ID {
+			return true
+		}
+	}
+	return false
+}
+
 // scriptExtensions are the extensions an ECMAScript import may write or omit.
 var scriptExtensions = []string{".d.ts", ".tsx", ".ts", ".mts", ".cts", ".jsx", ".js", ".mjs", ".cjs", ".vue", ".svelte", ".astro"}
 
@@ -186,8 +240,13 @@ func trimScriptExtension(p string) string {
 }
 
 // pathAliasPrefixes are the specifier prefixes that conventionally map to the
-// repository's own source root through a bundler or tsconfig `paths` entry.
-var pathAliasPrefixes = []string{"@/", "~/", "#/", "src/"}
+// project's own source root through a bundler or tsconfig `paths` entry.
+//
+// SvelteKit's `$lib` is src/lib, the alias its own tooling defines for every
+// app, and components and .ts/.js modules alike write it. It is read for every
+// script file: a specifier that begins with `$` is not a package name npm
+// accepts, so there is no package it could otherwise be.
+var pathAliasPrefixes = []string{"@/", "~/", "#/", "src/", "$lib/"}
 
 // scriptModule traces an ECMAScript import specifier to a module.
 //
@@ -217,21 +276,44 @@ func (r *Resolver) scriptModule(fromPath, specifier string) module {
 		m.beneath = func(c registry.SymbolIndexEntry) bool {
 			return strings.HasPrefix(lowerNoExt(c.FilePath), dir+"/")
 		}
+		m.reexports = r.barrelReexports(trimScriptExtension(path.Clean(path.Join(path.Dir(fromPath), specifier))))
+		return m
+	}
+
+	// An alias the importing file's own tsconfig or workspace defines names the
+	// file its target says, before any spelling is guessed from.
+	if targets := r.layout.ScriptAliasTargets(fromPath, specifier); len(targets) > 0 {
+		m.where = presenceInRepo
+		m.contains = func(c registry.SymbolIndexEntry) bool {
+			p := lowerNoExt(c.FilePath)
+			for _, t := range targets {
+				if p == t || p == t+"/index" {
+					return true
+				}
+			}
+			return false
+		}
+		m.beneath = func(c registry.SymbolIndexEntry) bool {
+			p := lowerNoExt(c.FilePath)
+			for _, t := range targets {
+				base := strings.TrimSuffix(t, "/index")
+				if strings.HasPrefix(p, base+"/") {
+					return true
+				}
+			}
+			return false
+		}
+		// The target is a file like any relative one, and its `export *`
+		// rows say which file beneath it a name comes from.
+		m.reexports = r.aliasReexports(targets)
 		return m
 	}
 
 	rest := ""
-	prefixes := pathAliasPrefixes
-	if strings.HasSuffix(fromPath, ".svelte") {
-		// SvelteKit's `$lib` is src/lib, the alias its own tooling defines for
-		// every project, and a component's script is where it is written. It is
-		// read for a .svelte file alone: a `.ts` module of a SvelteKit app uses
-		// it too, but that file is TypeScript's to resolve and its behaviour is
-		// left as it was.
-		prefixes = append(append([]string{}, pathAliasPrefixes...), "$lib/")
-	}
-	for _, prefix := range prefixes {
+	aliased := false
+	for _, prefix := range pathAliasPrefixes {
 		if strings.HasPrefix(specifier, prefix) {
+			aliased = true
 			rest = strings.TrimPrefix(specifier, prefix)
 			if prefix == "src/" {
 				rest = specifier
@@ -266,9 +348,29 @@ func (r *Resolver) scriptModule(fromPath, specifier string) module {
 		}
 	}
 	suffix := "/" + strings.ToLower(trimScriptExtension(rest))
+	// An alias is defined by the importing file's project (its tsconfig, its
+	// bundler, SvelteKit's config), and names a file of that project. In a
+	// monorepo of several apps, a file of another app that ends the same way
+	// is not the one meant.
+	under := ""
+	if aliased {
+		if proj := r.layout.ProjectOf(fromPath); proj != "" {
+			under = proj + "/"
+		}
+	}
 	m.contains = func(c registry.SymbolIndexEntry) bool {
 		p := "/" + lowerNoExt(c.FilePath)
+		if under != "" && !strings.HasPrefix(p[1:], under) {
+			return false
+		}
 		return strings.HasSuffix(p, suffix) || strings.HasSuffix(p, suffix+"/index")
+	}
+	m.beneath = func(c registry.SymbolIndexEntry) bool {
+		p := "/" + lowerNoExt(c.FilePath)
+		if under != "" && !strings.HasPrefix(p[1:], under) {
+			return false
+		}
+		return strings.Contains(p, suffix+"/")
 	}
 	return m
 }
@@ -319,8 +421,67 @@ func (r *Resolver) moduleOf(spec LanguageSpec, fromPath, specifier string) modul
 		// Both name one file by its repository path without the extension, which
 		// the parser has rewritten from the path written relative to the importer.
 		return r.dartModule(specifier)
+	case "python":
+		return r.pythonModule(spec, fromPath, specifier)
 	}
 	return r.scriptModule(fromPath, specifier)
+}
+
+// pythonModule traces a Python import's dotted module name to a module.
+//
+// Read as an ECMAScript specifier, `pkg.mod` is one bare package called
+// "pkg.mod" that no directory is named, so an absolute import was external
+// or nothing, and `.mod` was the file `.mod` beside the importer. A dotted
+// name is a path: `pkg.mod` is pkg/mod.py or pkg/mod/__init__.py beneath a
+// source root the code does not state, and `..pkg.mod` is the same anchored
+// at the importing file's package, one level up per dot past the first. That
+// is exactly what importSet.locate decides for the static rules, so it is
+// asked here too rather than restated.
+//
+// A name whose first segment no indexed directory or file carries (`os`,
+// `numpy`) is the standard library or an installed package: external, where
+// the layout is known.
+func (r *Resolver) pythonModule(spec LanguageSpec, fromPath, specifier string) module {
+	m := module{what: "the imported module " + specifier}
+	e := importEntry{
+		segments: importSegments(spec, strings.Trim(specifier, "./")),
+		relative: leadingDots(specifier),
+		raw:      specifier,
+	}
+	if e.relative == 0 {
+		if len(e.segments) == 0 {
+			return m
+		}
+		if first := e.segments[0]; r.layout.Known() && !r.layout.HasDirNamed(first) && !r.layout.HasStem(first) {
+			m.where = presenceExternal
+			return m
+		}
+	}
+	s := importSet{spec: spec, layout: r.layout, base: pathSegments(path.Dir(fromPath))}
+	at := func(c registry.SymbolIndexEntry) (isModule, isBeneath bool) {
+		// A Go or TypeScript file can share the dotted path's segments; only a
+		// Python file is a Python module.
+		if languageOfPath(c.FilePath) != "python" {
+			return false, false
+		}
+		return s.locate(e, nil, fileSegments(spec, c.FilePath))
+	}
+	m.where = presenceInRepo
+	m.contains = func(c registry.SymbolIndexEntry) bool {
+		isModule, _ := at(c)
+		return isModule
+	}
+	// A package's __init__.py re-exports what its submodules define. Only for
+	// a relative import, as scriptModule does: anchored, the package is one
+	// directory, where an absolute name's tail can sit under any number of
+	// directories and the first definition beneath them would be a guess.
+	if e.relative > 0 {
+		m.beneath = func(c registry.SymbolIndexEntry) bool {
+			_, isBeneath := at(c)
+			return isBeneath
+		}
+	}
+	return m
 }
 
 // luaModule traces a `require` name to a module.
@@ -370,6 +531,12 @@ func (r *Resolver) classImport(imports importSet, name string) (module, bool) {
 		}
 		pkg := e.segments[:len(e.segments)-1]
 		m := module{what: "the import " + e.raw}
+		if targets := r.psr4Files(imports, e.raw); len(targets) > 0 {
+			// Composer's namespace map names the file; no spelling is guessed.
+			m.where = presenceInRepo
+			m.contains = func(c registry.SymbolIndexEntry) bool { return psr4Has(targets, c.FilePath) }
+			return m, true
+		}
 		switch {
 		case r.layout.HasDirEnding(pkg):
 			m.where = presenceInRepo
@@ -464,4 +631,26 @@ func (r *Resolver) dartModule(rooted string) module {
 		return p == want || strings.HasSuffix(p, "/"+want)
 	}
 	return m
+}
+
+// psr4Files returns the files, lowercased without the extension, that a PHP
+// import names through the repository's Composer namespace maps, or nil for any
+// other language or an import no map covers.
+func (r *Resolver) psr4Files(imports importSet, raw string) []string {
+	if imports.spec.Name != "php" {
+		return nil
+	}
+	return r.layout.PSR4Targets(imports.from, raw)
+}
+
+// psr4Has reports whether a file is one of the PSR-4 targets.
+func psr4Has(targets []string, file string) bool {
+	p := strings.ToLower(file)
+	p = strings.TrimSuffix(p, path.Ext(p))
+	for _, t := range targets {
+		if p == t {
+			return true
+		}
+	}
+	return false
 }

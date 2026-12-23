@@ -49,5 +49,7 @@ func init() {
 (method_declaration type: (type_identifier) @name @reference.type)
 (method_declaration type: (generic_type . (type_identifier) @name) @reference.type)
 (type_arguments (type_identifier) @name @reference.type)
+(annotation_type_element_declaration name: (identifier) @name) @definition.method
+(constant_declaration declarator: (variable_declarator name: (identifier) @name)) @definition.field
 `, false)
 }

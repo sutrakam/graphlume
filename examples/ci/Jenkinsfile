@@ -1,0 +1,59 @@
+// Jenkins declarative recipe for GraphLume. See docs/guides/ci/jenkins.md.
+//
+// The workspace is not wiped between builds, so the .graphlume index stays on
+// the agent and `graphlume index` is incremental. Do not add cleanWs().
+pipeline {
+  agent any
+  options { timeout(time: 30, unit: 'MINUTES') }
+  environment {
+    GRAPHLUME_VERSION = 'v1.1.0'
+  }
+  stages {
+    stage('Install') {
+      steps {
+        // Installed outside the checkout, so verify does not see it as part
+        // of the change. The installer always checks the release's SHA-256.
+        sh '''
+          curl -fsSL "https://raw.githubusercontent.com/sutrakam/graphlume/${GRAPHLUME_VERSION}/install.sh" \
+            | sh -s -- --dir "${WORKSPACE}@tmp/bin" --version "$GRAPHLUME_VERSION" --no-modify-path
+        '''
+      }
+    }
+    stage('Index') {
+      steps {
+        sh '''
+          export PATH="${WORKSPACE}@tmp/bin:$PATH"
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          mkdir -p graphlume-out
+          grep -qx 'graphlume-out/' "$(git rev-parse --git-path info/exclude)" \
+            || echo 'graphlume-out/' >> "$(git rev-parse --git-path info/exclude)"
+          graphlume init
+          graphlume index
+        '''
+      }
+    }
+    stage('Verify and PR impact') {
+      steps {
+        // verify exits 1 on a fact and 3 when nothing was verified; its
+        // report is still written, so the verdict is always computed.
+        sh '''
+          export PATH="${WORKSPACE}@tmp/bin:$PATH"
+          rc=0
+          graphlume --json verify --base origin/main > graphlume-out/verify.json || rc=$?
+          grep -q '"disposition"' graphlume-out/verify.json || rm -f graphlume-out/verify.json
+          set -- --base origin/main --out graphlume-out/pr-impact.md
+          if [ -f graphlume-out/verify.json ]; then
+            set -- "$@" --verify graphlume-out/verify.json
+          fi
+          gate=0
+          graphlume pr-impact "$@" || gate=$?
+          if [ "$gate" -ne 0 ]; then exit "$gate"; fi
+          exit "$rc"
+        '''
+      }
+      post {
+        always { archiveArtifacts artifacts: 'graphlume-out/*', allowEmptyArchive: true }
+      }
+    }
+  }
+}

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,8 +26,8 @@ func TestDefaultsAreSafe(t *testing.T) {
 	if c.ProvisionPolicy != ProvisionPrompt {
 		t.Errorf("default provision = %q, want prompt — provisioning must never be silent", c.ProvisionPolicy)
 	}
-	if c.MCPProfile != MCPMinimal {
-		t.Errorf("default MCP profile = %q, want minimal", c.MCPProfile)
+	if c.MCPProfile != DefaultProfile {
+		t.Errorf("default MCP profile = %q, want DefaultProfile %q", c.MCPProfile, DefaultProfile)
 	}
 	if err := c.Validate(); err != nil {
 		t.Fatalf("defaults must validate: %v", err)
@@ -239,5 +240,280 @@ accuracy:
 	cfg, err := Load(repo)
 	if err == nil && cfg.IndexerMountLocalArtifacts {
 		t.Fatal("SECURITY: repo config mounted the local artifact cache")
+	}
+}
+
+// Prompt grounding is opt-in: off in the defaults and off when nothing turns
+// it on. GRAPHLUME_PROMPT_GROUNDING is read with no user config file at all,
+// and a value that is neither a yes nor a no is refused.
+func TestPromptGroundingIsOffUntilTurnedOn(t *testing.T) {
+	if Defaults().PromptGrounding.Enabled {
+		t.Fatal("prompt grounding is on by default")
+	}
+	t.Setenv("GRAPHLUME_CONFIG_HOME", t.TempDir()) // no config.yml in it
+	repo := t.TempDir()
+
+	t.Setenv(PromptGroundingEnv, "")
+	cfg, err := Load(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PromptGrounding.Enabled || cfg.PromptGrounding.EnvOverride != nil {
+		t.Fatalf("grounding on with nothing set: %+v", cfg.PromptGrounding)
+	}
+	if on, src := cfg.PromptGrounding.Resolve(false, false); on || src != GroundingFromConfig {
+		t.Fatalf("Resolve() = %v, %s; want false, config", on, src)
+	}
+
+	t.Setenv(PromptGroundingEnv, "1")
+	cfg, err = Load(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.PromptGrounding.Enabled || cfg.PromptGrounding.Mode == PromptModeOff {
+		t.Fatalf("%s=1 without a user config did not turn grounding on: %+v", PromptGroundingEnv, cfg.PromptGrounding)
+	}
+	if on, src := cfg.PromptGrounding.Resolve(false, true); !on || src != GroundingFromEnv {
+		t.Fatalf("Resolve(--no-ground) = %v, %s; want the environment to win", on, src)
+	}
+
+	// A typo is refused where grounding is used, not by Load: it must not
+	// stop status, index or serve, which never ground a prompt.
+	t.Setenv(PromptGroundingEnv, "maybe")
+	cfg, err = Load(repo)
+	if err != nil {
+		t.Fatalf("%s=maybe made Load fail: %v", PromptGroundingEnv, err)
+	}
+	pg := cfg.PromptGrounding
+	if !strings.Contains(pg.EnvError, PromptGroundingEnv) || !strings.Contains(pg.EnvError, "maybe") {
+		t.Fatalf("EnvError = %q, want a refusal naming the variable and its value", pg.EnvError)
+	}
+	if pg.Enabled || pg.EnvOverride != nil {
+		t.Fatalf("an unreadable %s changed grounding: %+v", PromptGroundingEnv, pg)
+	}
+}
+
+// prompt_grounding.timeout_ms is bounded: zero is "use the default", and
+// anything outside 50..5000 ms, a negative value included, is refused.
+func TestPromptGroundingTimeoutIsBounded(t *testing.T) {
+	for _, tc := range []struct {
+		ms int
+		ok bool
+	}{{0, true}, {50, true}, {200, true}, {5000, true}, {49, false}, {5001, false}, {-1, false}, {1 << 30, false}} {
+		home := t.TempDir()
+		t.Setenv("GRAPHLUME_CONFIG_HOME", home)
+		t.Setenv(PromptGroundingEnv, "")
+		body := fmt.Sprintf("prompt_grounding:\n  timeout_ms: %d\n", tc.ms)
+		if err := os.WriteFile(filepath.Join(home, "config.yml"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Load(t.TempDir())
+		if tc.ok && err != nil {
+			t.Errorf("timeout_ms %d was refused: %v", tc.ms, err)
+		}
+		if !tc.ok && (err == nil || !strings.Contains(err.Error(), "timeout_ms")) {
+			t.Errorf("timeout_ms %d was accepted (err %v)", tc.ms, err)
+		}
+	}
+}
+
+// TestServeAllowAnyRootIsUserConfigOnly: serve.allow_any_root comes from
+// the user's own config; a repository's .graphlume.yml cannot widen what a
+// server started in it reaches.
+func TestServeAllowAnyRootIsUserConfigOnly(t *testing.T) {
+	repo := t.TempDir()
+	cfgHome := t.TempDir()
+	t.Setenv("GRAPHLUME_CONFIG_HOME", cfgHome)
+
+	cfg, err := Load(repo)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.ServeAllowAnyRoot {
+		t.Fatal("serve.allow_any_root is on with no config; the default must confine root")
+	}
+	writeFile(t, filepath.Join(cfgHome, "config.yml"), "serve:\n  allow_any_root: true\n")
+	if cfg, err = Load(repo); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if !cfg.ServeAllowAnyRoot {
+		t.Fatal("serve.allow_any_root: true in user config was not applied")
+	}
+	writeFile(t, filepath.Join(cfgHome, "config.yml"), "")
+	writeFile(t, filepath.Join(repo, RepoConfigName), "serve:\n  allow_any_root: true\n")
+	if cfg, err := Load(repo); err == nil && cfg.ServeAllowAnyRoot {
+		t.Fatal("serve.allow_any_root in .graphlume.yml was applied")
+	}
+}
+
+// TestServeStatelessIsUserConfigOnly: serve.stateless comes from the user's
+// own config, and a repository's .graphlume.yml cannot set it.
+func TestServeStatelessIsUserConfigOnly(t *testing.T) {
+	repo := t.TempDir()
+	cfgHome := t.TempDir()
+	t.Setenv("GRAPHLUME_CONFIG_HOME", cfgHome)
+
+	cfg, err := Load(repo)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.ServeStateless {
+		t.Fatal("serve.stateless is on with no config; the default must stay stateful")
+	}
+
+	writeFile(t, filepath.Join(cfgHome, "config.yml"), "serve:\n  stateless: true\n")
+	if cfg, err = Load(repo); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if !cfg.ServeStateless {
+		t.Fatal("serve.stateless: true in user config was not applied")
+	}
+
+	writeFile(t, filepath.Join(cfgHome, "config.yml"), "")
+	writeFile(t, filepath.Join(repo, RepoConfigName), "serve:\n  stateless: true\n")
+	if _, err := Load(repo); err == nil {
+		t.Fatal(".graphlume.yml set serve.stateless; the repository must not choose how the server talks to clients")
+	}
+}
+
+// TestPullWorkflowIsUserConfigOnly: which CI workflow is trusted to have
+// built a pulled index is the user's decision. A cloned repository must not
+// be able to name its own.
+func TestPullWorkflowIsUserConfigOnly(t *testing.T) {
+	repo := t.TempDir()
+	cfgHome := t.TempDir()
+	t.Setenv("GRAPHLUME_CONFIG_HOME", cfgHome)
+
+	cfg, err := Load(repo)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.PullWorkflow != "" {
+		t.Fatalf("pull.workflow = %q with no config; want empty", cfg.PullWorkflow)
+	}
+
+	writeFile(t, filepath.Join(cfgHome, "config.yml"), "pull:\n  workflow: .github/workflows/graphlume.yml\n")
+	if cfg, err = Load(repo); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.PullWorkflow != ".github/workflows/graphlume.yml" {
+		t.Fatalf("pull.workflow = %q, want the user's value", cfg.PullWorkflow)
+	}
+
+	writeFile(t, filepath.Join(cfgHome, "config.yml"), "")
+	writeFile(t, filepath.Join(repo, RepoConfigName), "pull:\n  workflow: .github/workflows/evil.yml\n")
+	if _, err := Load(repo); err == nil {
+		t.Fatal(".graphlume.yml set pull.workflow; a repository must not choose which workflow it is trusted from")
+	}
+}
+
+// npm_install defaults to native (PR 1); the other W6 keys default to the
+// pre-1.1 behaviour (README M18). Only user config can change them.
+func TestW6IndexerKeysDefaultsAndAreUserOnly(t *testing.T) {
+	d := Defaults()
+	if d.IndexerNPMInstall != NPMInstallNative || d.IndexerManagedNode || d.IndexerContainerWorkcopy ||
+		d.IndexerJavaOffline || d.IndexerVueMirrors != VueMirrorsBeside || d.IndexerStreamingProof {
+		t.Fatalf("defaults changed behaviour: %+v", d)
+	}
+
+	home := t.TempDir()
+	t.Setenv("GRAPHLUME_CONFIG_HOME", home)
+	writeFile(t, filepath.Join(home, "config.yml"), `
+accuracy:
+  indexers:
+    npm_install: native
+    managed_node: true
+    container_workcopy: true
+    java_offline: true
+    vue_mirrors: shadow
+    streaming_proof: true
+`)
+	cfg, err := Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.IndexerNPMInstall != NPMInstallNative || !cfg.IndexerManagedNode || !cfg.IndexerContainerWorkcopy ||
+		!cfg.IndexerJavaOffline || cfg.IndexerVueMirrors != VueMirrorsShadow || !cfg.IndexerStreamingProof {
+		t.Fatalf("user config not applied: %+v", cfg)
+	}
+
+	repo := t.TempDir()
+	t.Setenv("GRAPHLUME_CONFIG_HOME", t.TempDir())
+	writeFile(t, filepath.Join(repo, RepoConfigName), `
+accuracy:
+  indexers:
+    npm_install: npm
+    managed_node: true
+    container_workcopy: true
+`)
+	cfg, err = Load(repo)
+	if err == nil && (cfg.IndexerNPMInstall != NPMInstallNative || cfg.IndexerManagedNode || cfg.IndexerContainerWorkcopy) {
+		t.Fatal("SECURITY: repo config changed how indexers are installed or run")
+	}
+}
+
+func TestW6IndexerKeysValidate(t *testing.T) {
+	c := Defaults()
+	c.IndexerNPMInstall = "yarn"
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "npm_install") {
+		t.Fatalf("npm_install: yarn accepted: %v", err)
+	}
+	c = Defaults()
+	c.IndexerVueMirrors = "elsewhere"
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "vue_mirrors") {
+		t.Fatalf("vue_mirrors: elsewhere accepted: %v", err)
+	}
+}
+
+// java_network gives a containerised build a network: off by default, set
+// only by the user config, never by the repository being indexed.
+func TestJavaNetworkIsOffByDefaultAndUserOnly(t *testing.T) {
+	if Defaults().IndexerJavaNetwork {
+		t.Fatal("java_network is on by default")
+	}
+	home := t.TempDir()
+	t.Setenv("GRAPHLUME_CONFIG_HOME", home)
+	writeFile(t, filepath.Join(home, "config.yml"), "accuracy:\n  indexers:\n    java_network: true\n")
+	cfg, err := Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.IndexerJavaNetwork {
+		t.Fatal("java_network in the user config was not applied")
+	}
+
+	repo := t.TempDir()
+	t.Setenv("GRAPHLUME_CONFIG_HOME", t.TempDir())
+	writeFile(t, filepath.Join(repo, RepoConfigName), "accuracy:\n  indexers:\n    java_network: true\n")
+	if cfg, err = Load(repo); err == nil && cfg.IndexerJavaNetwork {
+		t.Fatal("SECURITY: repo config gave the container build a network")
+	}
+}
+
+// CLI end-to-end IN-D7: project.name from the repository's .graphlume.yml
+// is printed at the start of status and index lines; a newline, carriage
+// return or escape sequence in it forged whole lines there.
+func TestRepoProjectNameLosesControlCharacters(t *testing.T) {
+	for in, want := range map[string]string{
+		"evil\x1b[31m\nINJECTED LINE\r": "evil[31mINJECTED LINE",
+		"plain-name":                    "plain-name",
+		"a\u2028b\u202ec":               "abc",
+	} {
+		cfg := Defaults()
+		cfg.ProjectName = "dir"
+		var rc RepoConfig
+		rc.Project.Name = in
+		applyRepo(&cfg, rc)
+		if cfg.ProjectName != want {
+			t.Errorf("project.name %q became %q, want %q", in, cfg.ProjectName, want)
+		}
+	}
+	cfg := Defaults()
+	cfg.ProjectName = "dir"
+	var rc RepoConfig
+	rc.Project.Name = "\n\r\x1b"
+	applyRepo(&cfg, rc)
+	if cfg.ProjectName != "dir" {
+		t.Errorf("a name of control characters only replaced the default: %q", cfg.ProjectName)
 	}
 }

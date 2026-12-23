@@ -186,6 +186,26 @@ import notify "github.com/pay/notification"
 	}
 }
 
+// TestGoDotImportKeepsItsDot: `import . "pkg"` puts the package's exported
+// names in the file's scope, and the resolver can only honour that if the row
+// says so.
+func TestGoDotImportKeepsItsDot(t *testing.T) {
+	res := parse(t, "x.go", `package p
+
+import (
+	. "github.com/pay/matchers"
+	_ "github.com/pay/driver"
+)
+`)
+	got := map[string]string{}
+	for _, i := range res.Imports {
+		got[i.Path] = i.Alias
+	}
+	if a, ok := got["github.com/pay/matchers"]; !ok || a != "." {
+		t.Errorf("dot import = %q (present %v), want alias \".\"", a, ok)
+	}
+}
+
 // TestImportsAreDeduplicated guards the overlapping Go patterns: the aliased
 // and unaliased import_spec rules both match an aliased import.
 func TestImportsAreDeduplicated(t *testing.T) {
@@ -420,26 +440,29 @@ class Cart {}
 	}
 }
 
-// A quoted include names a header of the repository; a framework header and an
-// `@import` module are not repository code and are not recorded. The path is
+// A quoted include names a header of the repository. A framework header is
+// recorded by the header's name alone (where the framework keeps it is the
+// build's choice); a system header with no framework and an `@import` module
+// are not recorded. The path is
 // kept as written and also joined to the importing file's directory, because a
 // quoted include is looked for there first.
 func TestObjCImports(t *testing.T) {
 	res := parseAs(t, "objc", "Shop/Cart.m", `#import <Foundation/Foundation.h>
 #import "Models/Item.h"
 #include "util.h"
+#include <stdio.h>
 @import UIKit;
 
 @implementation Cart
 @end
 `)
-	for _, want := range []string{"Models/Item", "Shop/Models/Item", "util", "Shop/util"} {
+	for _, want := range []string{"Models/Item", "Shop/Models/Item", "util", "Shop/util", "Foundation"} {
 		if !hasImport(res, want) {
 			t.Errorf("missing import %q; got %v", want, importPaths(res))
 		}
 	}
 	for _, p := range importPaths(res) {
-		if strings.Contains(p, "Foundation") || strings.Contains(p, "UIKit") || strings.HasSuffix(p, ".h") {
+		if strings.Contains(p, "/Foundation") || strings.Contains(p, "<") || strings.Contains(p, "stdio") || strings.Contains(p, "UIKit") || strings.HasSuffix(p, ".h") {
 			t.Errorf("unexpected import %q", p)
 		}
 	}
@@ -1245,13 +1268,44 @@ total = 0
 		"Shop.Fmt alias:Fmt",
 		"Shop.Loop import",
 		"Shop.Pkg import:go",
+		"Shop.Cart export;show:total",
 	})
+}
+
+// Haskell re-exports: the export list of the module header. `module X` passes on
+// what the module imports from X, and the functions it lists are passed on
+// whichever module they come from, written as one row of the module's own name.
+// A header with no list exports only the module's own definitions: no row.
+func TestHaskellExports(t *testing.T) {
+	res := parse(t, "src/Shop.hs", `module Shop
+  ( -- * The cart
+    module Shop.Cart
+  , module Shop.Tax
+    {- | helpers -}
+  , -- | A slug.
+    slug
+  , Shape(area)
+  , Config(..)
+  , (<+>)
+  ) where
+
+import Shop.Cart
+import Shop.Tax
+import Shop.Util (slug)
+`)
+	wantRows(t, res, []string{
+		"Shop.Cart import", "Shop.Tax import", "Shop.Util import:slug",
+		"Shop.Cart export", "Shop.Tax export", "Shop export;show:slug,area",
+	})
+	res = parse(t, "src/Plain.hs", "module Plain where\n\nimport Shop.Cart\n")
+	wantRows(t, res, []string{"Shop.Cart import"})
 }
 
 // Haskell calls: the function of an application, a qualified name wherever it is
 // written, a function beside an operator that applies or composes, and one in
-// backquotes. A name passed as an argument is not a call, and neither is a
-// constructor.
+// backquotes. A name passed as an argument is not a call. A constructor applied
+// as the right-hand side of an equation is (it constructs its type, where one has
+// its name), and one in a pattern is not.
 func TestHaskellCallShapes(t *testing.T) {
 	refs, _ := shapeOf(t, "src/Shop/Cart.hs", `module Shop.Cart where
 
@@ -1260,6 +1314,7 @@ g = map (Shop.Util.pad 3) . filter keep $ run 1
 h = fmap parse <$> load
 k a b = a `+"`plus`"+` b
 m = Just total
+n (Box v) = v
 `)
 	for name, want := range map[string]struct{ kind, recv string }{
 		"add":    {model.ReceiverName, "Money"},
@@ -1267,15 +1322,16 @@ m = Just total
 		"pad":    {model.ReceiverPath, "Shop.Util"},
 		"filter": {model.ReceiverBare, ""},
 		"plus":   {model.ReceiverBare, ""},
+		"Just":   {model.ReceiverBare, ""},
 	} {
 		got, ok := refs[name]
 		if !ok || got.ReceiverKind != want.kind || got.Receiver != want.recv {
 			t.Errorf("%s = %+v, want %s %q", name, got, want.kind, want.recv)
 		}
 	}
-	for _, name := range []string{"keep", "total", "Just"} {
+	for _, name := range []string{"keep", "total", "Box"} {
 		if _, ok := refs[name]; ok {
-			t.Errorf("%q is passed or constructed, not called, and was recorded as a call", name)
+			t.Errorf("%q is passed or matched, not called, and was recorded as a call", name)
 		}
 	}
 }
@@ -1906,70 +1962,6 @@ func TestIncludeImports(t *testing.T) {
 	}
 }
 
-// Nim: a module is a file, written by its path. A relative path is the repository path of
-// the file it names, a module of the standard library or a package is no file here, a
-// list in brackets is several modules, `as` names a qualifier, `except` hides names, and
-// `from m import f` lists the names it brings.
-func TestNimImports(t *testing.T) {
-	res := parse(t, "src/app/cart.nim", `import std/[strutils, os], tables
-import money, ./util as u, ../lib/fmt
-import shop/[tax, base]
-import a except f, g
-from shop/cart import add, total
-from shop/stack import nil
-from shop/other import f as g
-include extras
-export money
-`)
-	wantRows(t, res, []string{
-		"tables import", "money import", "src/app/util alias:u;import", "src/lib/fmt import",
-		"shop/tax import", "shop/base import", "a hiding:f,g", "shop/cart import:add,total",
-		"extras include", "money export",
-	})
-
-	// A name without the export marker is the module's own.
-	res = parse(t, "m.nim", "proc shown*(a: int): int = a\nproc own(a: int): int = a\ntype\n  Pub* = object\n  Priv = object\nlet hidden = 1\nvar open* = 2\n")
-	private := map[string]bool{}
-	for _, s := range res.Symbols {
-		private[s.Name] = s.Private
-	}
-	for name, want := range map[string]bool{"shown": false, "own": true, "Pub": false, "Priv": true, "hidden": true, "open": false} {
-		if got, ok := private[name]; !ok || got != want {
-			t.Errorf("%s: private = %v (present %v), want %v", name, got, ok, want)
-		}
-	}
-}
-
-// Nim calls: `f(x)`, `x.f()` and `f x` are one node, and the text before the name is the
-// receiver; a constructor call and a generic call are calls of the name.
-func TestNimCallShapes(t *testing.T) {
-	refs, _ := shapeOf(t, "src/cart.nim", `import money, ./util as u
-
-proc total*(c: Cart): int =
-  let m = Money(cents: 1)
-  echo helper(3)
-  c.items.add(4)
-  c.fmt()
-  u.slug "x"
-  printAll c
-  var s = newSeq[int](3)
-`)
-	for name, want := range map[string]struct{ kind, recv string }{
-		"Money":    {model.ReceiverBare, ""},
-		"helper":   {model.ReceiverBare, ""},
-		"add":      {model.ReceiverPath, "c.items"},
-		"fmt":      {model.ReceiverValue, "c"},
-		"slug":     {model.ReceiverName, "u"},
-		"printAll": {model.ReceiverBare, ""},
-		"newSeq":   {model.ReceiverBare, ""},
-	} {
-		got, ok := refs[name]
-		if !ok || got.ReceiverKind != want.kind || got.Receiver != want.recv {
-			t.Errorf("%s = %+v, want %s %q", name, got, want.kind, want.recv)
-		}
-	}
-}
-
 // D: a module by its dotted name, written with slashes, and what the statement does with
 // it. The standard library and the runtime are no file here.
 func TestDImports(t *testing.T) {
@@ -2376,5 +2368,55 @@ export 'f.dart';
 		if got, ok := importAlias(res, path); !ok || got != want {
 			t.Errorf("%s: alias = %q (found %v), want %q; rows %v", path, got, ok, want, importPaths(res))
 		}
+	}
+}
+
+// nvm's tests source the script under test as `\. ../../nvm.sh`: `.` with the
+// alias lookup escaped. It was recorded as a call of a command named `\.`, and
+// the test was linked to nothing it sources.
+func TestBashEscapedDotSourcesAFile(t *testing.T) {
+	res := parse(t, "test/fast/Unit tests/nvm_ls_current.sh", "#!/bin/sh\n\\. ../../../nvm.sh\n\\. ../../common.sh\nnvm_ls_current\n")
+	for _, want := range []string{"nvm", "test/common"} {
+		if !hasImport(res, want) {
+			t.Errorf("missing import %q; got %v", want, importPaths(res))
+		}
+	}
+	for _, r := range res.References {
+		if r.Name == `\.` {
+			t.Errorf("`\\.` recorded as a call: %+v", r)
+		}
+	}
+}
+
+// A local taken from a required module's table at the top of the file is a
+// member row of that module: luarocks' specs write `local P = test_env.P` and
+// then call `P(...)`. A local inside a function and a field of a table that
+// no require bound are not rows (the require inside the function is a row of
+// its own, as TestLuaImports has it, and its field is not).
+func TestLuaLocalTakenFromARequiredModuleIsAMemberRow(t *testing.T) {
+	res := parse(t, "spec/unit/dir_spec.lua", `local test_env = require("spec.util.test_env")
+local P = test_env.P
+local run = test_env.run_luarocks
+local insert = table.insert
+local cfg = config.cfg
+
+local function f()
+  local V = test_env.V
+  local u = require("x.y")
+  local w = u.w
+end
+`)
+	want := map[string]bool{"spec.util.test_env test_env": true, "spec.util.test_env .P": true, "spec.util.test_env .run=run_luarocks": true, "x.y u": true}
+	got := map[string]bool{}
+	for _, imp := range res.Imports {
+		got[imp.Path+" "+imp.Alias] = true
+	}
+	for k := range want {
+		if !got[k] {
+			t.Errorf("missing row %q; got %v", k, got)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("rows = %v, want exactly %v", got, want)
 	}
 }

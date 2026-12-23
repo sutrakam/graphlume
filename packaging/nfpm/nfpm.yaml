@@ -1,0 +1,39 @@
+# nfpm configuration for the .deb and .rpm packages. The placeholders are
+# replaced by scripts/release/build-linux-packages.sh: GRAPHLUME_ARCH (amd64
+# or arm64), GRAPHLUME_VERSION (without the leading v) and GRAPHLUME_DIR (the
+# extracted release archive). The packages hold the release binary, byte for byte.
+name: graphlume
+arch: ${GRAPHLUME_ARCH}
+platform: linux
+version: ${GRAPHLUME_VERSION}
+release: 1
+section: devel
+priority: optional
+maintainer: Sutrakam <sutrakam@users.noreply.github.com>
+vendor: Sutrakam
+homepage: https://github.com/sutrakam/graphlume
+license: Apache-2.0
+description: |-
+  Compiler-proven code intelligence for AI coding agents: callers, blast radius and tests over MCP, each with file:line evidence and a confidence level. Local, one Go binary.
+suggests:
+  - git
+contents:
+  - src: ${GRAPHLUME_DIR}/graphlume
+    dst: /usr/bin/graphlume
+    file_info:
+      mode: 0755
+  - src: graphlume
+    dst: /usr/bin/gl
+    type: symlink
+  - src: ${GRAPHLUME_DIR}/man/*.1
+    dst: /usr/share/man/man1/
+  - src: ${GRAPHLUME_DIR}/LICENSE
+    dst: /usr/share/doc/graphlume/LICENSE
+  - src: ${GRAPHLUME_DIR}/NOTICE
+    dst: /usr/share/doc/graphlume/NOTICE
+  - src: ${GRAPHLUME_DIR}/completions/graphlume.bash
+    dst: /usr/share/bash-completion/completions/graphlume
+  - src: ${GRAPHLUME_DIR}/completions/_graphlume
+    dst: /usr/share/zsh/vendor-completions/_graphlume
+  - src: ${GRAPHLUME_DIR}/completions/graphlume.fish
+    dst: /usr/share/fish/vendor_completions.d/graphlume.fish

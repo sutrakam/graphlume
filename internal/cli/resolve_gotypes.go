@@ -27,7 +27,7 @@ func goTypesJSON(mode config.AccuracyMode, o pipeline.GoTypesOutcome) map[string
 		"goroot": c.Goroot, "modules": c.Modules, "packages": c.Packages,
 		"packages_complete": c.Complete, "packages_with_errors": c.WithErrors,
 		"packages_with_stubbed_imports": c.WithStubs, "packages_skipped_parse": c.SkippedParse,
-		"files_checked": c.FilesChecked, "files_excluded_by_build_constraints": c.FilesRejected,
+		"files_checked": c.FilesChecked, "unchecked_for_host_config": len(o.Unchecked), "files_excluded_by_build_constraints": c.FilesRejected,
 		"missing_imports": c.MissingCount, "first_missing_imports": firstStrings(c.MissingImports, 8),
 		"calls_proven": c.Calls, "constructions_proven": c.Constructs,
 		"edges_raised_to_exact": o.Import.Edges.Upgraded, "edges_new": o.Import.Edges.Inserted,
@@ -89,10 +89,10 @@ func renderGoTypes(out io.Writer, mode config.AccuracyMode, o pipeline.GoTypesOu
 		fmt.Fprintf(out, "    NOT IMPORTED: %v\n", o.Err)
 		return
 	}
-	fmt.Fprintf(out, "    proven:    %d call(s) and %d construction(s); %d edge(s) raised from heuristic to exact, %d new\n",
+	fmt.Fprintf(out, "    proven:    %d call site(s) and %d construction(s), one edge per caller and callee; %d edge(s) raised from heuristic to exact, %d new\n",
 		c.Calls, c.Constructs, o.Import.Edges.Upgraded, o.Import.Edges.Inserted)
 	if n := o.Import.Contradicted; n > 0 {
-		fmt.Fprintf(out, "    withdrawn: %d heuristic call edge(s) the compiler proves false (it resolved the same call to something else)\n", n)
+		fmt.Fprintf(out, "    withdrawn: %d heuristic call edge(s) the compiler proves false (the call goes to something else)\n", n)
 	}
 	if r := o.Import.Retracted; r.Deleted+r.Restored > 0 {
 		fmt.Fprintf(out, "    retracted: %d edge(s) an earlier pass proved and this one does not (%d deleted, %d restored to heuristic)\n",

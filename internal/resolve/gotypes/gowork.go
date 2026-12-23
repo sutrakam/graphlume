@@ -1,10 +1,11 @@
 package gotypes
 
 import (
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // A repository with a go.work builds as one workspace: the version of every
@@ -21,7 +22,7 @@ import (
 // loadWorkspace reads root/go.work and returns, for the modules it names, the
 // merged requirements and replacements. nil means there is no workspace.
 func loadWorkspace(root string) *workspace {
-	data, err := os.ReadFile(filepath.Join(root, "go.work")) //nolint:gosec // the repository's own go.work
+	data, err := security.ReadRegularFile(filepath.Join(root, "go.work"), security.MaxManifestBytes)
 	if err != nil {
 		return nil
 	}
@@ -64,11 +65,14 @@ func loadWorkspace(root string) *workspace {
 			work.directive("replace", f[1:])
 		}
 	}
-	w.replace = append(w.replace, work.Replace...)
+	for _, r := range work.Replace {
+		r.Dir = root
+		w.replace = append(w.replace, r)
+	}
 	for _, u := range uses {
 		dir := filepath.Clean(filepath.Join(root, filepath.FromSlash(u)))
 		w.dirs[dir] = true
-		mdata, err := os.ReadFile(filepath.Join(dir, "go.mod")) //nolint:gosec // a module the repository's go.work names
+		mdata, err := security.ReadRegularFile(filepath.Join(dir, "go.mod"), security.MaxManifestBytes)
 		if err != nil {
 			continue
 		}
@@ -78,7 +82,10 @@ func loadWorkspace(root string) *workspace {
 				w.require[p] = v
 			}
 		}
-		w.replace = append(w.replace, mf.Replace...)
+		for _, r := range mf.Replace {
+			r.Dir = dir
+			w.replace = append(w.replace, r)
+		}
 	}
 	return w
 }

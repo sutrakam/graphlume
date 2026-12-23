@@ -5,9 +5,27 @@ import (
 	"log/slog"
 	"runtime/debug"
 	"testing"
+
+	"github.com/sutrakam/graphlume/internal/pipeline"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
+// parseBounded reports whether one parse is bounded by a memory limit now.
+func parseBounded() bool { return pipeline.ParseMemoryAllowance() > 0 }
+
+// The Go heap's share of an explicit limit is the limit less SQLite's, and at
+// least half the limit.
+func TestGoHeapLimit(t *testing.T) {
+	if got := goHeapLimit(1 << 30); got != 1<<30-store.SQLiteReserveBytes {
+		t.Errorf("goHeapLimit(1GiB) = %d", got)
+	}
+	if got := goHeapLimit(128 << 20); got != 64<<20 {
+		t.Errorf("goHeapLimit(128MiB) = %d, want half", got)
+	}
+}
+
 func TestParseMemoryLimit(t *testing.T) {
+	parallelTest(t)
 	for in, want := range map[string]int64{
 		"off": 0, "0": 0, "none": 0, "1048576": 1 << 20, "512MiB": 512 << 20, "1GiB": 1 << 30,
 		"500MB": 500_000_000, "64 KiB": 64 << 10, "2gb": 2_000_000_000,
@@ -61,18 +79,29 @@ func TestIndexMemoryLimitPrecedence(t *testing.T) {
 
 	t.Setenv(memoryLimitEnv, "2GiB")
 	m, _ = newIndexMemoryLimit("", log)
-	if current() != 2<<30 {
+	if current() != 2<<30-store.SQLiteReserveBytes {
 		t.Errorf("env: limit %d", current())
 	}
 	m.Restore()
 
-	// An explicit limit applies at once and to a run of any size.
+	// An explicit limit applies at once and to a run of any size. It is a
+	// limit of the process: the Go heap gets it less SQLite's share, one
+	// parse is held within that, and the workers are sized for the whole.
 	m, _ = newIndexMemoryLimit("1GiB", log)
 	m.Discovered(14000, 117<<20)
-	if current() != 1<<30 {
-		t.Errorf("flag over env: limit %d", current())
+	if current() != 1<<30-store.SQLiteReserveBytes {
+		t.Errorf("flag over env: limit %d, want %d", current(), 1<<30-store.SQLiteReserveBytes)
+	}
+	if m.SizingLimit() != 1<<30 {
+		t.Errorf("workers sized for %d, want the whole limit", m.SizingLimit())
+	}
+	if !parseBounded() {
+		t.Error("an explicit limit does not bound one parse")
 	}
 	m.Restore()
+	if parseBounded() {
+		t.Error("the parse bound outlived the run")
+	}
 
 	m, _ = newIndexMemoryLimit("off", log)
 	m.Discovered(10, 1<<20)
@@ -81,13 +110,26 @@ func TestIndexMemoryLimitPrecedence(t *testing.T) {
 	}
 	m.Restore()
 
-	t.Setenv("GOMEMLIMIT", "3GiB")
-	m, _ = newIndexMemoryLimit("1GiB", log)
-	m.Discovered(10, 1<<20)
-	if current() != original {
-		t.Errorf("GOMEMLIMIT set: the run replaced the limit with %d", current())
+	t.Setenv(memoryLimitEnv, "")
+	m, _ = newIndexMemoryLimit("", log)
+	m.Discovered(500, 17<<20)
+	if parseBounded() {
+		t.Error("the default limit bounds one parse; it is sized for speed, not a bound")
 	}
 	m.Restore()
+
+	t.Setenv("GOMEMLIMIT", "3GiB")
+	debug.SetMemoryLimit(3 << 30) // as the runtime does at start
+	m, _ = newIndexMemoryLimit("1GiB", log)
+	m.Discovered(10, 1<<20)
+	if current() != 3<<30 {
+		t.Errorf("GOMEMLIMIT set: the run replaced the limit with %d", current())
+	}
+	if !parseBounded() {
+		t.Error("GOMEMLIMIT does not bound one parse")
+	}
+	m.Restore()
+	debug.SetMemoryLimit(original)
 
 	t.Setenv("GOMEMLIMIT", "")
 	if _, err := newIndexMemoryLimit("bogus", log); err == nil {

@@ -1,12 +1,16 @@
 {
     "version": "1.0.0",
-    "description": "Deterministic code intelligence and change safety for AI coding agents: a local code graph served over MCP, a CLI and REST.",
+    "description": "Compiler-proven code intelligence for AI coding agents: callers, blast radius and tests over MCP, each with file:line evidence and a confidence level. Local, one Go binary.",
     "homepage": "https://github.com/sutrakam/graphlume",
     "license": "Apache-2.0",
     "architecture": {
         "64bit": {
             "url": "https://github.com/sutrakam/graphlume/releases/download/v1.0.0/graphlume_v1.0.0_windows_amd64.zip",
             "hash": "41fbfb8e4e958c7971931591d1fdfc483d37502d11c2e7294afc4f10076ec052"
+        },
+        "arm64": {
+            "url": "https://github.com/sutrakam/graphlume/releases/download/v1.0.0/graphlume_v1.0.0_windows_arm64.zip",
+            "hash": ""
         }
     },
     "bin": "graphlume.exe",
@@ -17,6 +21,9 @@
         "architecture": {
             "64bit": {
                 "url": "https://github.com/sutrakam/graphlume/releases/download/v$version/graphlume_v$version_windows_amd64.zip"
+            },
+            "arm64": {
+                "url": "https://github.com/sutrakam/graphlume/releases/download/v$version/graphlume_v$version_windows_arm64.zip"
             }
         },
         "hash": {

@@ -1,0 +1,13 @@
+-- 0045_reference_type_args: the generic arguments written with the type a
+-- reference names (gap GX11).
+--
+-- For a supertype reference (`implements Repo<Order>`) the arguments of the
+-- implemented type; for a call on a variable whose type the source states
+-- (`Repo<User> users; users.save()`) the arguments of that type. Canonical,
+-- comma-joined ("Order,int"). Interface dispatch is expanded at query time and
+-- drops an implementation a call site's arguments positively rule out.
+--
+-- '' means unknown: every row written before this migration, every language
+-- whose arguments are not read, and every reference written without any. An
+-- unknown argument never narrows a dispatch.
+ALTER TABLE symbol_references ADD COLUMN type_args TEXT NOT NULL DEFAULT '';

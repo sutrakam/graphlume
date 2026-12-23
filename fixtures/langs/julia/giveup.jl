@@ -1,8 +1,8 @@
 # The ternary below, with an indexed parenthesised backslash expression as its
-# else branch, makes the grammar give up on the whole file: the root is an ERROR
-# and the items before the break are its children. What follows the break is read
-# as the rows of a matrix: the short form `shift` is lost; the long forms, the
-# struct and the const are still found.
+# else branch, made the grammar give up on the whole file before gotreesitter
+# v0.59: the root was an ERROR, what followed the break was read as the rows of
+# a matrix, and the short form `shift` was lost. The v0.59 runtime reads the
+# file cleanly, and every definition in it is found.
 
 row_scale(x::Int) = 2x
 column_scale(x::Int, y::Int) = x * y

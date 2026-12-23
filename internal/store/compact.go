@@ -133,13 +133,15 @@ type CompactResult struct {
 // an in-memory database.
 //
 // The caller must hold the index's write lock, as every writer does: Compact
-// writes. Readers are never blocked: each chunk is a short transaction under
-// WAL, and the checkpoint does not wait for a reader (see checkpointWAL).
+// writes. Readers are never blocked: each chunk is a short write on the writer
+// connection under WAL, and the checkpoint waits at most
+// checkpointTruncateWait for a reader (see checkpointWAL).
 func Compact(ctx context.Context, db *DB) (CompactResult, error) {
-	return compact(ctx, db, CompactMinFreeBytes, CompactMinFreeFraction)
+	return compact(ctx, db, CompactMinFreeBytes, CompactMinFreeFraction, compactBudget)
 }
 
-func compact(ctx context.Context, db *DB, minBytes int64, minFraction float64) (CompactResult, error) {
+// budget bounds the time spent freeing pages (compactBudget outside tests).
+func compact(ctx context.Context, db *DB, minBytes int64, minFraction float64, budget time.Duration) (CompactResult, error) {
 	var res CompactResult
 	if db == nil || db.path == "" {
 		return res, nil
@@ -152,17 +154,18 @@ func compact(ctx context.Context, db *DB, minBytes int64, minFraction float64) (
 		return res, nil
 	}
 
-	deadline := time.Now().Add(compactBudget)
+	w := db.Writer()
+	deadline := time.Now().Add(budget)
 	remaining := before.FreePages
 	for remaining > 0 && time.Now().Before(deadline) {
 		if err := ctx.Err(); err != nil {
 			break
 		}
-		if _, err := db.ExecContext(ctx, fmt.Sprintf("PRAGMA incremental_vacuum(%d)", compactChunkPages)); err != nil {
+		if _, err := w.ExecContext(ctx, fmt.Sprintf("PRAGMA incremental_vacuum(%d)", compactChunkPages)); err != nil {
 			return res, fmt.Errorf("reclaim free pages: %w", err)
 		}
 		var n int64
-		if err := db.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&n); err != nil {
+		if err := w.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&n); err != nil {
 			return res, fmt.Errorf("reclaim free pages: %w", err)
 		}
 		if n >= remaining {
@@ -183,36 +186,70 @@ func compact(ctx context.Context, db *DB, minBytes int64, minFraction float64) (
 // checkpointWAL copies the write-ahead log into the main file and empties it.
 //
 // TRUNCATE also cuts the -wal file to zero bytes, but it needs every reader to
-// be past the log's end. With the connection's busy timeout in force a
-// reader (the MCP server, the portal) would hold the writer for up to that
-// timeout, so it runs with the timeout at zero: when a reader is in the way it
-// reports busy at once, and a PASSIVE checkpoint copies what it can instead.
+// be past the log's end. It runs on the writer connection, so it waits for an
+// open write transaction to finish rather than running beside it. With the
+// busy timeout in force a reader (the MCP server, the portal) would hold the
+// writer for up to that timeout, so it lowers the writer connection's timeout
+// to checkpointTruncateWait for itself alone: a reader that finishes within
+// it (most reads are a few milliseconds) lets the log be cut, and one still in
+// the way after it gets the PASSIVE checkpoint, which copies what it can.
+// With no wait at all, any read in flight at that instant (and an MCP server
+// or the portal is reading most of the time) turned the TRUNCATE away.
 // The log is then reused from the start by later writes rather than growing.
 func checkpointWAL(ctx context.Context, db *DB) (string, error) {
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = conn.Close() }()
-	if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout = 0"); err != nil {
-		return "", err
-	}
-	defer func() {
-		_, _ = conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d", db.busyMillis))
-	}()
+	defer db.guard.exclusive()()
+	var mode string
+	err := db.outsidePass(ctx, func() error {
+		conn, err := db.Writer().Conn(ctx)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = conn.Close() }()
+		if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d", checkpointTruncateWait.Milliseconds())); err != nil {
+			return err
+		}
+		// The writer connection is never recycled, so the timeout goes back even
+		// when ctx is cancelled mid-checkpoint.
+		defer func() {
+			_, _ = conn.ExecContext(context.WithoutCancel(ctx), fmt.Sprintf("PRAGMA busy_timeout = %d", db.busyMillis))
+		}()
+		if checkpointStarted != nil {
+			checkpointStarted()
+		}
 
-	var busy, logPages, done int
-	err = conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logPages, &done)
-	if err == nil && busy == 0 {
-		return "truncate", nil
-	}
-	if err != nil && !isBusy(err) {
-		return "", fmt.Errorf("checkpoint: %w", err)
-	}
-	if err := conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)").Scan(&busy, &logPages, &done); err != nil {
-		return "", fmt.Errorf("checkpoint: %w", err)
-	}
-	return "passive", nil
+		var busy, logPages, done int
+		err = conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logPages, &done)
+		if err == nil && busy == 0 {
+			mode = "truncate"
+			return nil
+		}
+		if err != nil && !isBusy(err) {
+			return fmt.Errorf("checkpoint: %w", err)
+		}
+		if err := conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)").Scan(&busy, &logPages, &done); err != nil {
+			return fmt.Errorf("checkpoint: %w", err)
+		}
+		mode = "passive"
+		return nil
+	})
+	return mode, err
+}
+
+// checkpointTruncateWait is how long a TRUNCATE checkpoint waits for readers
+// to leave the log before it gives way to a PASSIVE one. Short: it holds the
+// writer connection while it waits, and a writer in another process that
+// meets the lock waits as long.
+const checkpointTruncateWait = 200 * time.Millisecond
+
+// checkpointStarted, when set by a test, runs once the writer connection's busy
+// timeout is lowered, so a test can cancel the context mid-checkpoint.
+var checkpointStarted func()
+
+// CheckpointWAL checkpoints the WAL into the database and truncates it when
+// no reader is in the way, falling back to a passive checkpoint. It returns
+// the mode that ran.
+func CheckpointWAL(ctx context.Context, db *DB) (string, error) {
+	return checkpointWAL(ctx, db)
 }
 
 func isBusy(err error) bool {

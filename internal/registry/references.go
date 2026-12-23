@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -48,13 +49,31 @@ type Reference struct {
 	// Block is true for a call that passes a block. See migration
 	// migration 0001.
 	Block bool
+
+	// ReceiverGeneric is true for a call whose receiver was written with type
+	// arguments (C# `Policy<int>.Handle()`). See parse.Reference.
+	ReceiverGeneric bool
+
+	// Header says the call is written in a definition's header, which runs in
+	// the scope the definition is written in. See model.HeaderPart.
+	Header model.HeaderPart
+
+	// TypeArgs is the canonical generic argument list written with the type
+	// this reference names; "" is unknown. See parse.Reference.TypeArgs and
+	// migration 0045. A Swift call's holds its argument labels instead
+	// (model.SwiftCallLabels).
+	TypeArgs string
 }
 
 func (r Reference) flags() int {
+	f := 0
 	if r.Block {
-		return model.ReferenceFlagBlock
+		f |= model.ReferenceFlagBlock
 	}
-	return 0
+	if r.ReceiverGeneric {
+		f |= model.ReferenceFlagReceiverGeneric
+	}
+	return f | r.Header.Flags()
 }
 
 // Import is a dependency declared by a file.
@@ -85,9 +104,9 @@ func (w *Writer) AddReference(ctx context.Context, fileID int64, r Reference) er
 	if err := w.ensureTx(ctx); err != nil {
 		return err
 	}
-	if _, err := w.st.ref.ExecContext(ctx,
+	if _, err := w.exec(ctx, w.st.ref,
 		w.runID, fileID, r.Name, r.Kind, r.Receiver, r.ReceiverKind, r.Line, r.Col, int(r.ArgCount),
-		r.ValueLine, r.ValueCol, boolToInt(r.Reassigns), r.flags(),
+		r.ValueLine, r.ValueCol, boolToInt(r.Reassigns), r.flags(), r.TypeArgs,
 	); err != nil {
 		return w.fail(fmt.Errorf("registry: add reference %q: %w", r.Name, err))
 	}
@@ -117,26 +136,43 @@ func (r *Registry) ReplaceFileReferences(
 	if len(refs) == 0 && len(imports) == 0 {
 		return nil
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: replace file references: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := replaceFileReferencesTx(ctx, tx, runID, fileID, refs, imports); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
+// replaceFileReferencesTx is ReplaceFileReferences on a caller's transaction.
+func replaceFileReferencesTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	runID, fileID int64,
+	refs []Reference,
+	imports []Import,
+) error {
+	if len(refs) == 0 && len(imports) == 0 {
+		return nil
+	}
+	st := newTxStmts(tx)
 	for _, ref := range refs {
-		if _, err := tx.ExecContext(ctx, `
+		if _, err := st.exec(ctx, `
 			INSERT INTO symbol_references
 				(index_run_id, file_id, name, kind, receiver, receiver_kind, start_line, start_col, arg_count,
-				 value_line, value_col, reassigns, flags, resolution)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'pending')`,
+				 value_line, value_col, reassigns, flags, type_args, resolution)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'pending')`,
 			runID, fileID, ref.Name, ref.Kind, ref.Receiver, ref.ReceiverKind, ref.Line, ref.Col, int(ref.ArgCount),
-			ref.ValueLine, ref.ValueCol, boolToInt(ref.Reassigns), ref.flags(),
+			ref.ValueLine, ref.ValueCol, boolToInt(ref.Reassigns), ref.flags(), ref.TypeArgs,
 		); err != nil {
 			return fmt.Errorf("registry: re-add reference %q: %w", ref.Name, err)
 		}
 	}
 	for _, imp := range imports {
-		if _, err := tx.ExecContext(ctx, `
+		if _, err := st.exec(ctx, `
 			INSERT OR IGNORE INTO file_imports (index_run_id, file_id, path, alias, start_line)
 			VALUES (?,?,?,?,?)`,
 			runID, fileID, imp.Path, imp.Alias, imp.Line,
@@ -144,7 +180,7 @@ func (r *Registry) ReplaceFileReferences(
 			return fmt.Errorf("registry: re-add import %q: %w", imp.Path, err)
 		}
 	}
-	return tx.Commit()
+	return addSegmentsTx(ctx, st, runID, refs, imports)
 }
 
 // AddImport stages one import.
@@ -157,7 +193,7 @@ func (w *Writer) AddImport(ctx context.Context, fileID int64, imp Import) error 
 	}
 	// A file may legitimately repeat an import across overlapping tag patterns;
 	// the unique constraint makes that harmless rather than fatal.
-	if _, err := w.st.imp.ExecContext(ctx,
+	if _, err := w.exec(ctx, w.st.imp,
 		w.runID, fileID, imp.Path, imp.Alias, imp.Line,
 	); err != nil {
 		return w.fail(fmt.Errorf("registry: add import %q: %w", imp.Path, err))
@@ -185,6 +221,11 @@ type FileRefs struct {
 	// every definition (see FileCallerKind), or 0 when it has none. A reference
 	// no symbol of Symbols encloses is attributed to it.
 	FileCaller int64
+
+	// ExternalSites are the {line, col} of call identifiers the compiler proved
+	// leave the repository. A reference at one of them is not bound by the
+	// heuristic resolver. Nil when the compiler has judged none.
+	ExternalSites map[[2]int]struct{}
 }
 
 // EachFileWithRefs streams files that have unresolved references.
@@ -211,7 +252,7 @@ func (r *Registry) EachFilePageWithRefs(ctx context.Context, runID int64, fn fun
 	// indexes written before that fix still contain it, and they are the ones
 	// that most need it — the damage is invisible until someone notices an
 	// edge that should exist and does not.
-	if _, err := r.db.ExecContext(ctx, `
+	if _, err := r.db.ExecWrite(ctx, `
 		UPDATE symbol_references INDEXED BY idx_refs_bound_sites
 		   SET resolution = 'pending'
 		 WHERE index_run_id = ?
@@ -282,6 +323,72 @@ func (r *Registry) EachFilePageWithRefs(ctx context.Context, runID int64, fn fun
 	}
 }
 
+// EachFilePageWithRefsAmong is EachFilePageWithRefs over the given files
+// only. It is how an incremental step re-resolves the files it took and no
+// others: the pending references of a file a step left for later stay
+// pending, so the step's cost is bounded by the files it took. It does not
+// run EachFilePageWithRefs's repair of orphaned references; the full pass
+// does.
+func (r *Registry) EachFilePageWithRefsAmong(ctx context.Context, runID int64, ids []int64, fn func([]FileRefs) error) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	sorted := append([]int64(nil), ids...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+	uniq := sorted[:0]
+	for i, id := range sorted {
+		if i == 0 || id != sorted[i-1] {
+			uniq = append(uniq, id)
+		}
+	}
+	for start := 0; start < len(uniq); start += filePageSize {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		chunk := uniq[start:min(start+filePageSize, len(uniq))]
+		args := make([]any, 0, len(chunk)+1)
+		args = append(args, runID)
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		rows, err := r.db.QueryContext(ctx, `
+			SELECT f.id, f.path, f.language
+			  FROM files f
+			 WHERE f.index_run_id = ?
+			   AND f.id IN (`+placeholders(len(chunk))+`)
+			   AND EXISTS (SELECT 1 FROM symbol_references sr
+			                WHERE sr.file_id = f.id AND sr.resolution = 'pending')
+			 ORDER BY f.path`, args...)
+		if err != nil {
+			return fmt.Errorf("registry: list files with references: %w", err)
+		}
+		files := make([]fileRow, 0, len(chunk))
+		for rows.Next() {
+			var fr fileRow
+			if err := rows.Scan(&fr.id, &fr.path, &fr.language); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			files = append(files, fr)
+		}
+		_ = rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(files) == 0 {
+			continue
+		}
+		page, err := r.loadFilePage(ctx, files)
+		if err != nil {
+			return err
+		}
+		if err := fn(page); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // fileRow is one row of the paged file list.
 type fileRow struct {
 	id             int64
@@ -307,6 +414,9 @@ func (r *Registry) loadFilePage(ctx context.Context, files []fileRow) ([]FileRef
 			return nil, err
 		}
 		if fr.Refs, err = r.refsForFile(ctx, f.id); err != nil {
+			return nil, err
+		}
+		if fr.ExternalSites, err = r.externalSitesForFile(ctx, f.id); err != nil {
 			return nil, err
 		}
 		syms, err := r.FileSymbols(ctx, f.id)
@@ -361,13 +471,21 @@ func (r *Registry) importsForFile(ctx context.Context, fileID int64) ([]Import, 
 	return out, rows.Err()
 }
 
+// refsForFile returns a file's pending references in the order they are bound.
+//
+// Two calls that begin at the same position are a chain: `Builder::new().build()`
+// has `new` and `build` both at the start of the expression, and a call on the
+// result of another (value_line set) must be bound after the call it was made
+// on, which is what its type is read from. The tags are stored outermost first,
+// so among calls at one position the later-stored is the inner one: those that
+// carry no producer first, then each producer's consumer, innermost first.
 func (r *Registry) refsForFile(ctx context.Context, fileID int64) ([]Reference, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, name, kind, receiver, receiver_kind, start_line, start_col, arg_count,
-		       value_line, value_col, reassigns, flags
+		       value_line, value_col, reassigns, flags, type_args
 		  FROM symbol_references
 		 WHERE file_id = ? AND resolution = 'pending'
-		 ORDER BY start_line, start_col, name`, fileID)
+		 ORDER BY start_line, start_col, CASE WHEN value_line <> 0 THEN 1 ELSE 0 END, id DESC`, fileID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: references for file %d: %w", fileID, err)
 	}
@@ -378,10 +496,12 @@ func (r *Registry) refsForFile(ctx context.Context, fileID int64) ([]Reference, 
 		ref := Reference{FileID: fileID}
 		var argCount, reassigns, flags int
 		if err := rows.Scan(&ref.ID, &ref.Name, &ref.Kind, &ref.Receiver, &ref.ReceiverKind,
-			&ref.Line, &ref.Col, &argCount, &ref.ValueLine, &ref.ValueCol, &reassigns, &flags); err != nil {
+			&ref.Line, &ref.Col, &argCount, &ref.ValueLine, &ref.ValueCol, &reassigns, &flags, &ref.TypeArgs); err != nil {
 			return nil, err
 		}
 		ref.Block = flags&model.ReferenceFlagBlock != 0
+		ref.ReceiverGeneric = flags&model.ReferenceFlagReceiverGeneric != 0
+		ref.Header = model.HeaderPartOfFlags(flags)
 		ref.ArgCount = model.Arity(argCount)
 		ref.Reassigns = reassigns == 1
 		out = append(out, ref)
@@ -433,6 +553,84 @@ type SymbolIndexEntry struct {
 	// RefImpl is true for a Rust method of an impl for a reference type. See
 	// model.Symbol.RefImpl.
 	RefImpl bool
+
+	// Fixture is true for a Python `@pytest.fixture` function. See
+	// model.Symbol.Fixture.
+	Fixture bool
+
+	// Callable is true for a Go field a call may be made through. See
+	// model.Symbol.Callable.
+	Callable bool
+
+	// Alias is true for a JavaScript or TypeScript name destructured from an
+	// object the repository does not define. See model.Symbol.Alias.
+	Alias bool
+
+	// AddsMethod is true for a Julia method added to another module's
+	// function. See model.Symbol.AddsMethod.
+	AddsMethod bool
+
+	// Line and Col are where the definition starts. With FilePath they order
+	// a name's candidates (CandidateBefore), so that the order does not
+	// depend on ids. Filled by the CandidateCache; zero where a caller built
+	// the entry without them.
+	Line, Col int
+
+	// Generic is true where the declaration carries type parameters of its own
+	// (`class Options<TResult>`): the part of its signature before any `:` holds
+	// the name followed by `<`, so a base list (`Options : Options<object>`) does not count.
+	// It tells a generic type from a non-generic one of the same name.
+	Generic bool
+
+	// Extends is the type a Kotlin extension function is declared on, read
+	// from its signature (KotlinExtension): ProcessedArgument for `fun
+	// ProcessedArgument<T, T>.pair()`. "" for anything that is not one.
+	// ReturnsReceiver is true where the extension's receiver is a type
+	// parameter it also returns (`fun <T : X> T.withEnv(): T`): a call of it
+	// has the type of what it was called on.
+	Extends         string
+	ReturnsReceiver bool
+
+	// Static is true for a C# method declared static, and Extension for one
+	// of those whose first parameter is marked `this`. Read from the
+	// signature (CSharpStatic); false for every other language.
+	Static, Extension bool
+
+	// ThisType is the plain name of the type a C# extension method extends
+	// (Action for `this Action action`), or "". See CSharpStatic.
+	ThisType string
+
+	// ThisClosed is true for a C# extension method declared on a generic type
+	// for particular type arguments (`this List<Foo> items`). See
+	// CSharpThisClosed.
+	ThisClosed bool
+
+	// KotlinExpect and KotlinActual are true for a Kotlin Multiplatform
+	// declaration marked `expect` or `actual`, read from its signature
+	// (KotlinPlatformDecl).
+	KotlinExpect, KotlinActual bool
+
+	// SwiftExtension is true for a Swift `extension T` record: it adds members
+	// to T, which is declared elsewhere (or by the platform), and is not itself
+	// a type a call can construct.
+	SwiftExtension bool
+
+	// SwiftExtensionInit is true for a Swift extension that declares an
+	// initialiser, which a call written as the type's name may reach.
+	SwiftExtensionInit bool
+
+	// SwiftLabels is the argument labels a Swift function declares
+	// (`(_:method?:)`, model.SwiftParamLabels), or "" where they are not known
+	// or it has no parameters. Reference.TypeArgs holds a call's.
+	SwiftLabels string
+
+	// SwiftHolds says of each parameter of a Swift function whether it can
+	// hold a function (model.SwiftParamsHold), or "" where that is not known.
+	SwiftHolds string
+
+	// SwiftSelector is the selector `@objc(add:count:)` gives a Swift function
+	// for Objective-C (model.SwiftSelectorOfSignature), or "" for none.
+	SwiftSelector string
 }
 
 // setFlags reads the symbols.flags bit set into the entry.
@@ -440,6 +638,10 @@ func (e *SymbolIndexEntry) setFlags(flags int) {
 	e.Private, e.Trait = flags&model.SymbolFlagPrivate != 0, flags&model.SymbolFlagTrait != 0
 	e.Singleton, e.Conditional = flags&model.SymbolFlagSingleton != 0, flags&model.SymbolFlagConditional != 0
 	e.RefImpl = flags&model.SymbolFlagRefImpl != 0
+	e.Fixture = flags&model.SymbolFlagFixture != 0
+	e.Callable = flags&model.SymbolFlagCallable != 0
+	e.Alias = flags&model.SymbolFlagAlias != 0
+	e.AddsMethod = flags&model.SymbolFlagAddsMethod != 0
 }
 
 // LoadSymbolIndex returns every symbol in a run, keyed by name.
@@ -457,18 +659,49 @@ func (e *SymbolIndexEntry) setFlags(flags int) {
 // one map lookup per row and is the difference between the index holding the
 // distinct strings and holding one per symbol.
 func (r *Registry) LoadSymbolIndex(ctx context.Context, runID int64) (map[string][]SymbolIndexEntry, error) {
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT s.id, s.name, s.fqn, s.kind, s.file_id, f.path, s.exported, s.param_count,
-		       f.language, s.return_type, s.flags
-		  FROM symbols s
-		  JOIN files f ON f.id = s.file_id
+	rows, err := r.db.QueryContext(ctx, symbolIndexSelect+`
 		 WHERE s.index_run_id = ?`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: load symbol index: %w", err)
 	}
-	defer rows.Close()
-
 	index := make(map[string][]SymbolIndexEntry, 4096)
+	if err := scanSymbolIndex(rows, index); err != nil {
+		return nil, err
+	}
+	return index, nil
+}
+
+// LoadSymbolIndexFiles is LoadSymbolIndex for the symbols of some files: the
+// same entries, keyed the same way. A reader that holds the run's index and
+// knows which files changed (ChangedFilesSince) reads these rows and keeps
+// the rest, in place of reading every symbol of the run again.
+func (r *Registry) LoadSymbolIndexFiles(ctx context.Context, runID int64, fileIDs []int64) (map[string][]SymbolIndexEntry, error) {
+	index := make(map[string][]SymbolIndexEntry, 64)
+	for start := 0; start < len(fileIDs); start += idChunk {
+		chunk := fileIDs[start:min(start+idChunk, len(fileIDs))]
+		rows, err := r.db.QueryContext(ctx, symbolIndexSelect+`
+			 WHERE s.index_run_id = ? AND s.file_id IN (`+placeholders(len(chunk))+`)`, runArgs(runID, chunk)...)
+		if err != nil {
+			return nil, fmt.Errorf("registry: load symbol index of files: %w", err)
+		}
+		if err := scanSymbolIndex(rows, index); err != nil {
+			return nil, err
+		}
+	}
+	return index, nil
+}
+
+// symbolIndexSelect reads the columns of a SymbolIndexEntry.
+const symbolIndexSelect = `
+		SELECT s.id, s.name, s.fqn, s.kind, s.file_id, f.path, s.exported, s.param_count,
+		       f.language, s.return_type, s.flags, COALESCE(instr(CASE WHEN instr(s.signature, ':') > 0 THEN substr(s.signature, 1, instr(s.signature, ':') - 1) ELSE s.signature END, s.name || '<') > 0, 0)
+		  FROM symbols s
+		  JOIN files f ON f.id = s.file_id`
+
+// scanSymbolIndex adds the rows of a symbolIndexSelect query to index and
+// closes rows.
+func scanSymbolIndex(rows *sql.Rows, index map[string][]SymbolIndexEntry) error {
+	defer rows.Close()
 	paths := make(map[string]string, 4096)
 	kinds := make(map[string]string, 32)
 	intern := func(pool map[string]string, s string) string {
@@ -482,8 +715,8 @@ func (r *Registry) LoadSymbolIndex(ctx context.Context, runID int64) (map[string
 		var e SymbolIndexEntry
 		var exported, paramCount, flags int
 		if err := rows.Scan(&e.ID, &e.Name, &e.FQN, &e.Kind, &e.FileID, &e.FilePath,
-			&exported, &paramCount, &e.Language, &e.ReturnType, &flags); err != nil {
-			return nil, err
+			&exported, &paramCount, &e.Language, &e.ReturnType, &flags, &e.Generic); err != nil {
+			return err
 		}
 		e.Exported = exported == 1
 		e.setFlags(flags)
@@ -501,7 +734,7 @@ func (r *Registry) LoadSymbolIndex(ctx context.Context, runID int64) (map[string
 		}
 		index[e.Name] = []SymbolIndexEntry{e}
 	}
-	return index, rows.Err()
+	return rows.Err()
 }
 
 // markChunk is how many outcomes go into one UPDATE statement.
@@ -539,7 +772,7 @@ func (r *Registry) MarkResolutions(ctx context.Context, results []RefOutcome) er
 	copy(ordered, results)
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].RefID < ordered[j].RefID })
 
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: mark resolutions: begin: %w", err)
 	}
@@ -640,19 +873,19 @@ type RefOutcome struct {
 // overstates how much of a codebase it understands is worse than one that
 // admits its limits.
 type ResolutionStats struct {
-	Total      int64
-	Resolved   int64
-	Ambiguous  int64
-	Unresolved int64
-	Ignored    int64
-	Pending    int64
+	Total      int64 `json:"total"`
+	Resolved   int64 `json:"resolved"`
+	Ambiguous  int64 `json:"ambiguous"`
+	Unresolved int64 `json:"unresolved"`
+	Ignored    int64 `json:"ignored"`
+	Pending    int64 `json:"pending"`
 
 	// ByCompiler is how many of Resolved were settled by an imported compiler
 	// index rather than by the heuristic resolver. Reported separately because
 	// the two are different claims to anyone deciding whether to trust an empty
 	// `callers` result: one is a typechecker's answer, the other is name
 	// matching plus an import heuristic.
-	ByCompiler int64
+	ByCompiler int64 `json:"by_compiler"`
 }
 
 // There is deliberately no all-references rate here. Resolved over Total reads
@@ -699,11 +932,21 @@ func (r *Registry) ResolutionStats(ctx context.Context, runID int64) (Resolution
 	} else if ok {
 		return s, nil
 	}
+	// Changed since: the per-file shares, with the files the change touched
+	// counted again, rather than every reference of the run.
+	if s, ok, err := r.sharesResolutionStats(ctx, runID); err != nil {
+		return ResolutionStats{}, err
+	} else if ok {
+		return s, nil
+	}
 	return r.computeResolutionStats(ctx, runID)
 }
 
 // computeResolutionStats is ResolutionStats read from the reference table.
 func (r *Registry) computeResolutionStats(ctx context.Context, runID int64) (ResolutionStats, error) {
+	if fullFigureScanHook != nil {
+		fullFigureScanHook()
+	}
 	var s ResolutionStats
 	if err := r.db.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM symbol_references
@@ -801,7 +1044,7 @@ const maxNameResolutions = 50
 //
 // Reads across the whole run rather than one file because the caller asking
 // "why is there no edge?" knows the name it wants and not the file it is
-// written in. idx_refs_run_name covers exactly (index_run_id, name), so the
+// written in. idx_refs_name_binding starts with (index_run_id, name), so the
 // scan is over the matching rows only.
 //
 // Ordered by file then position: stable across repeated calls, which the
@@ -858,16 +1101,53 @@ func (r *Registry) UnresolvedReferences(
 	// after reading a few files. Joined the other way round, SQLite read every
 	// unbound reference of the run and sorted them all to keep the first few:
 	// 1.4 million rows and 1.5 s on a 26,000-file repository, for 50.
+	return r.unresolvedReferences(ctx, runID, nil, limit)
+}
+
+// UnresolvedReferencesIn is UnresolvedReferences over the files at paths
+// only, the limit applying to those files. A caller that serves one language
+// at a time asks this: the run-wide list in path order, cut at the limit and
+// then filtered, spends the whole limit on whichever language's paths sort
+// first and leaves the others nothing.
+func (r *Registry) UnresolvedReferencesIn(
+	ctx context.Context,
+	runID int64,
+	paths []string,
+	limit int,
+) ([]ReferenceResolution, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 100
+	}
+	return r.unresolvedReferences(ctx, runID, paths, limit)
+}
+
+// unresolvedReferences is the shared query; nil paths means every file.
+func (r *Registry) unresolvedReferences(ctx context.Context, runID int64, paths []string, limit int) ([]ReferenceResolution, error) {
+	scope, args := "", []any{runID, runID}
+	if paths != nil {
+		list, err := json.Marshal(paths)
+		if err != nil {
+			return nil, fmt.Errorf("registry: unresolved references: encode paths: %w", err)
+		}
+		scope = `
+		   AND f.path IN (SELECT value FROM json_each(?))`
+		args = append(args, string(list))
+	}
+	args = append(args, limit)
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT sr.id, sr.name, sr.kind, sr.receiver, f.path,
 		       sr.start_line, sr.start_col, sr.resolution,
 		       COALESCE(sr.resolved_symbol_id, 0)
 		  FROM files f
 		 CROSS JOIN symbol_references sr ON sr.file_id = f.id
-		 WHERE f.index_run_id = ? AND sr.index_run_id = ?
+		 WHERE f.index_run_id = ? AND sr.index_run_id = ?`+scope+`
 		   AND sr.resolution IN ('unresolved', 'ambiguous')
+		   AND sr.kind <> 'documents'
 		 ORDER BY f.path, sr.start_line, sr.start_col, sr.id
-		 LIMIT ?`, runID, runID, limit)
+		 LIMIT ?`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("registry: unresolved references for run %d: %w", runID, err)
 	}
@@ -980,6 +1260,9 @@ type ParsedCallSite struct {
 	// `svc` AND a bare call named `svc` at the same column, and only the
 	// receiver column says which of the two is the callee.
 	Receiver string
+	// Header says the call is written in a definition's header, which runs
+	// in the scope the definition is written in (model.HeaderPart).
+	Header model.HeaderPart
 }
 
 // ParsedCallSites returns every distinct position in a run where the parser
@@ -1005,11 +1288,12 @@ type ParsedCallSite struct {
 // either extreme.
 func (r *Registry) ParsedCallSites(ctx context.Context, runID int64) ([]ParsedCallSite, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT DISTINCT f.path, sr.start_line, sr.start_col, sr.name, sr.receiver
+		SELECT DISTINCT f.path, sr.start_line, sr.start_col, sr.name, sr.receiver, sr.flags & ?
 		  FROM symbol_references sr
 		  JOIN files f ON f.id = sr.file_id
 		 WHERE sr.index_run_id = ? AND sr.kind LIKE '%call%' AND sr.start_line > 0
-		 ORDER BY f.path, sr.start_line, sr.start_col, sr.name, sr.receiver`, runID)
+		 ORDER BY f.path, sr.start_line, sr.start_col, sr.name, sr.receiver, 6`,
+		model.ReferenceFlagDecorator|model.ReferenceFlagSignature, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: parsed call sites for run %d: %w", runID, err)
 	}
@@ -1018,9 +1302,11 @@ func (r *Registry) ParsedCallSites(ctx context.Context, runID int64) ([]ParsedCa
 	var out []ParsedCallSite
 	for rows.Next() {
 		var cs ParsedCallSite
-		if err := rows.Scan(&cs.Path, &cs.Line, &cs.Col, &cs.Name, &cs.Receiver); err != nil {
+		var header int
+		if err := rows.Scan(&cs.Path, &cs.Line, &cs.Col, &cs.Name, &cs.Receiver, &header); err != nil {
 			return nil, fmt.Errorf("registry: parsed call sites for run %d: scan: %w", runID, err)
 		}
+		cs.Header = model.HeaderPartOfFlags(header)
 		out = append(out, cs)
 	}
 	return out, rows.Err()
@@ -1047,6 +1333,10 @@ type CompilerResolutionStats struct {
 	// Confirmed is the references the resolver had bound to this definition and
 	// the compiler confirmed at this position, giving them compiler provenance.
 	Confirmed int64
+	// Overturned is the heuristic edges written from a reference the
+	// compiler moved, still pointing at the definition the resolver had
+	// chosen: removed with the move (see overturnedEdgesSQL).
+	Overturned int64
 }
 
 // compilerSite is one reference as the settlement pass sees it.
@@ -1072,7 +1362,9 @@ type compilerGroup struct {
 
 // compilerDecision is one reference the compiler settled.
 type compilerDecision struct {
-	rid, dst  int64
+	rid, dst int64
+	// old is what the resolver had bound the reference to, for a moved one.
+	old       int64
 	from      string
 	moved     bool
 	confirmed bool
@@ -1130,7 +1422,7 @@ func (g *compilerGroup) decide() []compilerDecision {
 			case s.resolution != "resolved":
 				out = append(out, compilerDecision{rid: s.id, dst: d, from: s.resolution})
 			case s.bound != d:
-				out = append(out, compilerDecision{rid: s.id, dst: d, from: s.resolution, moved: true})
+				out = append(out, compilerDecision{rid: s.id, dst: d, old: s.bound, from: s.resolution, moved: true})
 			default:
 				out = append(out, compilerDecision{rid: s.id, dst: d, from: s.resolution, confirmed: true})
 			}
@@ -1210,9 +1502,67 @@ func (g *compilerGroup) decide() []compilerDecision {
 // DETERMINISM. Groups are read in (file, line, name, reference, column) order
 // and each is decided from its own rows alone.
 func (r *Registry) MarkCompilerResolutions(ctx context.Context, runID int64) (CompilerResolutionStats, error) {
-	var st CompilerResolutionStats
+	return r.markCompilerResolutions(ctx, runID, nil, false)
+}
 
-	tx, err := r.db.BeginTx(ctx, nil)
+// MarkCompilerResolutionsIn is MarkCompilerResolutions for the groups of the
+// given files only: the references in them and the compiler edges evidenced
+// in them.
+//
+// It decides exactly what MarkCompilerResolutions would, given that the run
+// has not changed outside these files since a settlement of the whole run. A
+// group is decided from its own rows alone, and deciding a group again when
+// none of its rows changed decides nothing new: every reference a decision
+// names is then a compiler resolution, which the rule passes over, and the
+// rest are references the rule declined and still declines. So the groups
+// outside the files would add nothing, and the counts are the same. An import
+// that shares a scipimport.MarkScope names the files it wrote edges in.
+func (r *Registry) MarkCompilerResolutionsIn(ctx context.Context, runID int64, files []string) (CompilerResolutionStats, error) {
+	return r.markCompilerResolutions(ctx, runID, files, true)
+}
+
+// compilerSitesSQL and compilerSitesInSQL read the settlement's groups, of the
+// whole run or of the files in temp.compiler_scope. Driven from edges, the
+// small side: ~94k compiler edges against ~514k references on a real
+// repository (accuracy.go's 160 s query is the lesson).
+const (
+	compilerSitesSQL = `
+		SELECT r.file_id, r.start_line, r.name, r.id, r.start_col, r.resolution,
+		       r.resolution_source, COALESCE(r.resolved_symbol_id, 0), e.evidence_col, e.dst_id
+		  FROM edges e
+		  JOIN files  ef ON ef.id = e.evidence_file_id
+		  JOIN symbols s ON s.id = e.dst_id
+		  JOIN symbol_references r
+		         ON r.file_id = ef.id
+		        AND r.start_line = e.evidence_line
+		        AND r.name = s.name
+		        AND r.index_run_id = e.index_run_id
+		 WHERE e.index_run_id = ? AND e.source_id = 1 AND e.evidence_line > 0
+		 ORDER BY r.file_id, r.start_line, r.name, r.id, e.evidence_col`
+	compilerSitesInSQL = `
+		SELECT r.file_id, r.start_line, r.name, r.id, r.start_col, r.resolution,
+		       r.resolution_source, COALESCE(r.resolved_symbol_id, 0), e.evidence_col, e.dst_id
+		  FROM temp.compiler_scope cs
+		  JOIN files  ef ON ef.index_run_id = ?1 AND ef.path = cs.path
+		  JOIN edges e
+		         ON e.index_run_id = ?1 AND e.evidence_file_id = ef.id
+		        AND e.source_id = 1 AND e.evidence_line > 0
+		  JOIN symbols s ON s.id = e.dst_id
+		  JOIN symbol_references r
+		         ON r.file_id = ef.id
+		        AND r.start_line = e.evidence_line
+		        AND r.name = s.name
+		        AND r.index_run_id = e.index_run_id
+		 ORDER BY r.file_id, r.start_line, r.name, r.id, e.evidence_col`
+)
+
+func (r *Registry) markCompilerResolutions(ctx context.Context, runID int64, files []string, scoped bool) (CompilerResolutionStats, error) {
+	var st CompilerResolutionStats
+	if scoped && len(files) == 0 {
+		return st, nil
+	}
+
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return st, fmt.Errorf("registry: mark compiler resolutions: begin: %w", err)
 	}
@@ -1222,25 +1572,33 @@ func (r *Registry) MarkCompilerResolutions(ctx context.Context, runID int64) (Co
 		return st, fmt.Errorf("registry: mark compiler resolutions: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
-		CREATE TEMP TABLE compiler_bound (rid INTEGER PRIMARY KEY, dst INTEGER NOT NULL) WITHOUT ROWID`); err != nil {
+		CREATE TEMP TABLE compiler_bound (rid INTEGER PRIMARY KEY, dst INTEGER NOT NULL, old INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID`); err != nil {
 		return st, fmt.Errorf("registry: mark compiler resolutions: %w", err)
 	}
 
-	// Driven from edges, the small side: ~94k compiler edges against ~514k
-	// references on a real repository (accuracy.go's 160 s query is the lesson).
-	rows, err := tx.QueryContext(ctx, `
-		SELECT r.file_id, r.start_line, r.name, r.id, r.start_col, r.resolution,
-		       r.resolution_source, COALESCE(r.resolved_symbol_id, 0), e.evidence_col, e.dst_id
-		  FROM edges e
-		  JOIN symbols s ON s.id = e.dst_id
-		  JOIN files  ef ON ef.path = e.evidence_file AND ef.index_run_id = e.index_run_id
-		  JOIN symbol_references r
-		         ON r.file_id = ef.id
-		        AND r.start_line = e.evidence_line
-		        AND r.name = s.name
-		        AND r.index_run_id = e.index_run_id
-		 WHERE e.index_run_id = ? AND e.source = 'compiler' AND e.evidence_line > 0
-		 ORDER BY r.file_id, r.start_line, r.name, r.id, e.evidence_col`, runID)
+	query := compilerSitesSQL
+	if scoped {
+		query = compilerSitesInSQL
+		for _, q := range []string{`DROP TABLE IF EXISTS temp.compiler_scope`,
+			`CREATE TEMP TABLE compiler_scope (path TEXT PRIMARY KEY) WITHOUT ROWID`} {
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return st, fmt.Errorf("registry: mark compiler resolutions: scope: %w", err)
+			}
+		}
+		ins, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO temp.compiler_scope (path) VALUES (?)`)
+		if err != nil {
+			return st, fmt.Errorf("registry: mark compiler resolutions: scope: %w", err)
+		}
+		for _, f := range files {
+			if _, err := ins.ExecContext(ctx, f); err != nil {
+				_ = ins.Close()
+				return st, fmt.Errorf("registry: mark compiler resolutions: scope: %w", err)
+			}
+		}
+		_ = ins.Close()
+	}
+
+	rows, err := tx.QueryContext(ctx, query, runID)
 	if err != nil {
 		return st, fmt.Errorf("registry: mark compiler resolutions: read: %w", err)
 	}
@@ -1287,18 +1645,22 @@ func (r *Registry) MarkCompilerResolutions(ctx context.Context, runID int64) (Co
 	flush()
 
 	if len(decided) == 0 {
-		if _, err := tx.ExecContext(ctx, `DROP TABLE IF EXISTS temp.compiler_bound`); err != nil {
-			return st, fmt.Errorf("registry: mark compiler resolutions: %w", err)
+		if err := dropCompilerTemps(ctx, tx); err != nil {
+			return st, err
 		}
 		return st, tx.Commit()
 	}
 
-	ins, err := tx.PrepareContext(ctx, `INSERT OR REPLACE INTO temp.compiler_bound (rid, dst) VALUES (?, ?)`)
+	ins, err := tx.PrepareContext(ctx, `INSERT OR REPLACE INTO temp.compiler_bound (rid, dst, old) VALUES (?, ?, ?)`)
 	if err != nil {
 		return st, fmt.Errorf("registry: mark compiler resolutions: %w", err)
 	}
 	for _, d := range decided {
-		if _, err := ins.ExecContext(ctx, d.rid, d.dst); err != nil {
+		old := int64(0)
+		if d.moved {
+			old = d.old
+		}
+		if _, err := ins.ExecContext(ctx, d.rid, d.dst, old); err != nil {
 			_ = ins.Close()
 			return st, fmt.Errorf("registry: mark compiler resolutions: bind: %w", err)
 		}
@@ -1320,6 +1682,18 @@ func (r *Registry) MarkCompilerResolutions(ctx context.Context, runID int64) (Co
 	}
 	_ = ins.Close()
 
+	// The edge the resolver wrote from a reference the compiler moves is a
+	// claim the compiler has just proven false: removed in the same step, so a
+	// full build, which binds heuristically and then settles, keeps what an
+	// incremental one does, where the settled reference is never bound
+	// heuristically again. Before the UPDATE, while each moved reference
+	// still names the definition the edge points at.
+	n, err := withdrawOverturned(ctx, tx, r.now())
+	if err != nil {
+		return st, err
+	}
+	st.Overturned = n
+
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE symbol_references
 		   SET prior_resolution   = CASE WHEN prior_resolution = '' THEN resolution
@@ -1331,11 +1705,70 @@ func (r *Registry) MarkCompilerResolutions(ctx context.Context, runID int64) (Co
 		return st, fmt.Errorf("registry: mark compiler resolutions: update: %w", err)
 	}
 
-	if _, err := tx.ExecContext(ctx, `DROP TABLE IF EXISTS temp.compiler_bound`); err != nil {
-		return st, fmt.Errorf("registry: mark compiler resolutions: %w", err)
+	if err := dropCompilerTemps(ctx, tx); err != nil {
+		return st, err
 	}
 	if err := tx.Commit(); err != nil {
 		return st, fmt.Errorf("registry: mark compiler resolutions: commit: %w", err)
 	}
 	return st, nil
+}
+
+// overturnedEdgesSQL selects the heuristic edges written from a reference the
+// compiler moves: evidenced at the reference's own file, line and column, of
+// any kind (a write of a field is a WRITES edge, the compiler's proof of the
+// same site a REFERENCES one), pointing at the definition the resolver had
+// bound it to. An edge another reference of that line and name also stands
+// for is kept: only the moved one is disproved. Measured on gitleaks:
+// `tool.Driver.Rules = ...` at report/sarif.go:50 kept a medium WRITES edge
+// to config.Config.Rules beside the compiler's edge to report's Rules, after
+// a full build only.
+const overturnedEdgesSQL = `
+	SELECT e.id
+	  FROM temp.compiler_bound b
+	 CROSS JOIN symbol_references r ON r.id = b.rid
+	 CROSS JOIN edges e INDEXED BY idx_edges_evidence
+	         ON e.evidence_file_id = r.file_id AND e.evidence_line = r.start_line
+	 WHERE b.old <> 0 AND b.old <> b.dst
+	   AND e.index_run_id = r.index_run_id AND e.source_id <> 1
+	   AND e.evidence_col = r.start_col AND e.dst_id = b.old
+	   AND NOT EXISTS (
+	       SELECT 1 FROM symbol_references o
+	        WHERE o.index_run_id = r.index_run_id AND o.file_id = r.file_id
+	          AND o.start_line = r.start_line AND o.start_col = r.start_col
+	          AND o.id <> r.id AND o.resolved_symbol_id = b.old
+	          AND o.id NOT IN (SELECT rid FROM temp.compiler_bound))`
+
+// withdrawOverturned records and deletes the edges overturnedEdgesSQL selects.
+func withdrawOverturned(ctx context.Context, tx *sql.Tx, now int64) (int64, error) {
+	for _, q := range []string{`DROP TABLE IF EXISTS temp.compiler_overturned`,
+		`CREATE TEMP TABLE compiler_overturned (id INTEGER PRIMARY KEY)`,
+		`INSERT OR IGNORE INTO temp.compiler_overturned (id) ` + overturnedEdgesSQL} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return 0, fmt.Errorf("registry: mark compiler resolutions: overturned edges: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, recordWithdrawal+`e.id IN (SELECT id FROM temp.compiler_overturned)`,
+		withdrawnCompilerContradicted, now); err != nil {
+		return 0, fmt.Errorf("registry: mark compiler resolutions: record overturned edges: %w", err)
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM edges WHERE id IN (SELECT id FROM temp.compiler_overturned)`)
+	if err != nil {
+		return 0, fmt.Errorf("registry: mark compiler resolutions: delete overturned edges: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	if _, err := tx.ExecContext(ctx, `DROP TABLE IF EXISTS temp.compiler_overturned`); err != nil {
+		return 0, fmt.Errorf("registry: mark compiler resolutions: %w", err)
+	}
+	return n, nil
+}
+
+// dropCompilerTemps removes the settlement's temp tables before it commits.
+func dropCompilerTemps(ctx context.Context, tx *sql.Tx) error {
+	for _, q := range []string{`DROP TABLE IF EXISTS temp.compiler_bound`, `DROP TABLE IF EXISTS temp.compiler_scope`} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return fmt.Errorf("registry: mark compiler resolutions: %w", err)
+		}
+	}
+	return nil
 }

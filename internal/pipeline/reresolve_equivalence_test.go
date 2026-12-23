@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // The incremental equivalence harness.
@@ -103,6 +105,41 @@ var equivalenceCases = []struct {
 		ops: []equivOp{
 			writeOp("b.py", "def helper():\n    pass\ndef later():\n    pass\n"),
 			writeOp("Later.java", "class Later {\n    void go() {}\n}\n"),
+		},
+	},
+	{
+		// The call names neither the typealias nor the file that changed.
+		name: "a Swift typealias becomes a function type",
+		tree: map[string]string{
+			"Alias.swift": "typealias Handler = String\n",
+			"Store.swift": "final class Store {\n    func put(_ h: Handler) { }\n    func put(all: () -> Void) { }\n}\n",
+			"Use.swift":   "func use(s: Store) {\n    s.put { }\n}\n",
+		},
+		ops: []equivOp{writeOp("Alias.swift", "typealias Handler = () -> Void\n")},
+	},
+	{
+		// The call is written as the type's name, and the change names `init`.
+		name: "a Swift initialiser is added in an extension",
+		tree: map[string]string{
+			"Sources/Core/Foo.swift": "final class Foo {\n    init(x: Int) { }\n}\n",
+			"Sources/Core/Ext.swift": "extension Foo {\n    func run() { }\n}\n",
+			"Sources/App/Use.swift":  "import Core\nfunc a() { _ = Foo(y: 1) }\nfunc b() { _ = Foo(z: 1) }\nfunc c() { _ = Foo(x: 1) }\n",
+		},
+		ops: []equivOp{
+			writeOp("Sources/Core/Ext.swift", "extension Foo {\n    func run() { }\n    convenience init(z: Int) { self.init(x: z) }\n}\n"),
+		},
+	},
+	{
+		// The call no longer singles out the extension's initialiser, which
+		// stays where it was: the edge to it is the reference's second one.
+		name: "a second Swift initialiser with the same labels is added",
+		tree: map[string]string{
+			"Sources/Core/Foo.swift": "final class Foo {\n    init(x: Int) { }\n}\n",
+			"Sources/Core/Ext.swift": "extension Foo {\n    convenience init(z: Int) { self.init(x: z) }\n}\n",
+			"Sources/App/Use.swift":  "import Core\nfunc b() { _ = Foo(z: 1) }\n",
+		},
+		ops: []equivOp{
+			writeOp("Sources/Core/Foo.swift", "final class Foo {\n    init(x: Int) { }\n    init(z: String) { }\n}\n"),
 		},
 	},
 	{
@@ -210,6 +247,56 @@ var equivalenceCases = []struct {
 			writeOp("f9.py", "def ambig_func(): pass\n"),
 		},
 	},
+	{
+		// Re-indexing ReadA.scala numbers its definitions after ReadB's; the
+		// object a qualified call binds into is still the first by path.
+		name: "edit the first of two files declaring one Scala object",
+		tree: scalaObjectsTree,
+		ops: []equivOp{
+			writeOp("src/ReadA.scala", scalaObjectsTree["src/ReadA.scala"]+"// edited\n"),
+		},
+	},
+	{
+		// The topic's node is the first file's; re-indexing that file must not
+		// take the other file's publish edge with it.
+		name: "edit the file that holds a topic's node",
+		tree: eventTopicTree,
+		ops: []equivOp{
+			writeOp("services/a/pub.go", eventTopicTree["services/a/pub.go"]+"// edited\n"),
+		},
+	},
+	{
+		name: "delete the file that holds a topic's node",
+		tree: eventTopicTree,
+		ops:  []equivOp{removeOp("services/a/pub.go")},
+	},
+	{
+		// a.go holds orders.created; b.go publishes it and holds
+		// payments.done, which c.go consumes. Reading b.go again takes the
+		// payments.done node, so c.go is read again too.
+		name: "edit a file whose re-read takes another topic's node",
+		tree: map[string]string{
+			"services/a/pub.go": eventTopicTree["services/a/pub.go"],
+			"services/b/pub.go": "package b\n\nfunc PublishB() error {\n\tmsg := &sarama.ProducerMessage{\n\t\tTopic: \"orders.created\",\n\t}\n\t_ = msg\n\treturn nil\n}\n\n" +
+				"func PublishDone() error {\n\tmsg := &sarama.ProducerMessage{\n\t\tTopic: \"payments.done\",\n\t}\n\t_ = msg\n\treturn nil\n}\n",
+			"services/c/sub.go": "package c\n\nfunc HandleDone() {\n\tconsumer.subscribe(&kafka.Consumer{\n\t\tTopic: \"payments.done\",\n\t})\n}\n",
+		},
+		ops: []equivOp{
+			writeOp("services/a/pub.go", eventTopicTree["services/a/pub.go"]+"// edited\n"),
+		},
+	},
+}
+
+var scalaObjectsTree = map[string]string{
+	"src/ReadA.scala": "object read {\n  def bytes(p: String): Int = 1\n}\n",
+	"src/ReadB.scala": "object read {\n  def bytes(p: String): Int = 2\n}\n",
+	"src/Main.scala":  "object Main {\n  def go(): Int = read.bytes(\"x\")\n}\n",
+}
+
+var eventTopicTree = map[string]string{
+	"services/a/pub.go": "package a\n\nfunc PublishA() error {\n\tmsg := &sarama.ProducerMessage{\n\t\tTopic: \"orders.created\",\n\t}\n\t_ = msg\n\treturn nil\n}\n",
+	"services/b/pub.go": "package b\n\nfunc PublishB() error {\n\tmsg := &sarama.ProducerMessage{\n\t\tTopic: \"orders.created\",\n\t}\n\t_ = msg\n\treturn nil\n}\n",
+	"services/c/sub.go": "package c\n\nfunc HandleOrders() {\n\tconsumer.subscribe(&kafka.Consumer{\n\t\tTopic: \"orders.created\",\n\t})\n}\n",
 }
 
 // applyOps changes a tree map the way ops change a directory.
@@ -259,7 +346,7 @@ func (h *harness) edgeSet() []string {
 	h.t.Helper()
 	rows, err := h.db.QueryContext(context.Background(), `
 		SELECT e.kind, e.confidence, s.fqn || '@' || sf.path, d.fqn || '@' || df.path
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN symbols s ON s.id = e.src_id JOIN files sf ON sf.id = s.file_id
 		  JOIN symbols d ON d.id = e.dst_id JOIN files df ON df.id = d.file_id
 		 WHERE e.index_run_id = ?`, h.runID)
@@ -376,6 +463,27 @@ func TestReResolveRepairsEveryOutcome(t *testing.T) {
 	}
 }
 
+// TestResetLeavesNoResolverEdge: a reference may write a second edge, to a
+// symbol other than the one it resolved to (a Swift construction's
+// initialiser, the @implementation of an Objective-C method). A reset takes
+// both: one left behind would outlive the reason it was written for.
+func TestResetLeavesNoResolverEdge(t *testing.T) {
+	for name, tree := range map[string]map[string]string{"swift": swiftFixture(), "objc": objcFixture()} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, tree)
+			before := h.edgeSet()
+			h.resolveAll()
+			if len(h.edgeSet()) == len(before) {
+				t.Fatal("resolving wrote no edge; there is nothing to reset")
+			}
+			if _, _, err := h.reg.ResetHeuristicResolutions(context.Background(), h.runID); err != nil {
+				t.Fatal(err)
+			}
+			diffEdges(t, "reset", h.edgeSet(), before)
+		})
+	}
+}
+
 // TestIncrementalReResolvesOnlyWhatChanged: a body-only edit re-resolves the
 // edited file and the files bound into it, not the repository.
 func TestIncrementalReResolvesOnlyWhatChanged(t *testing.T) {
@@ -392,5 +500,48 @@ func TestIncrementalReResolvesOnlyWhatChanged(t *testing.T) {
 	stats := h.syncResolving()
 	if stats.ReResolved != 2 {
 		t.Errorf("re-resolved %d files after a body edit to b.go, want 2 (b.go and its caller a.go)", stats.ReResolved)
+	}
+}
+
+func TestLayoutTokensIgnoresExistingAncestorDirs(t *testing.T) {
+	oldPaths := []string{"backend/python/app/existing.py"}
+	now := []registry.FileRef{
+		{Path: "backend/python/app/existing.py"},
+		{Path: "backend/python/app/newsub/added.py"},
+	}
+	got := layoutTokens(oldPaths, now, true)
+	for _, want := range []string{"newsub", "added"} {
+		if _, ok := got[want]; !ok {
+			t.Errorf("layoutTokens missing %q in %v", want, got)
+		}
+	}
+	for _, unwanted := range []string{"backend", "python", "app"} {
+		if _, ok := got[unwanted]; ok {
+			t.Errorf("layoutTokens leaked existing ancestor %q in %v", unwanted, got)
+		}
+	}
+}
+
+func TestIncrementalBindsNewTableAccesses(t *testing.T) {
+	tree := map[string]string{
+		"schema.sql": "CREATE TABLE users (id INT PRIMARY KEY);\n",
+		"repo.go":    "package p\n\nfunc List() string { return \"SELECT id FROM users\" }\n",
+	}
+	h := newHarness(t, tree)
+	h.resolveAll()
+	if _, err := h.reg.BindTableAccesses(context.Background(), h.runID); err != nil {
+		t.Fatal(err)
+	}
+
+	h.write("orders.sql", "CREATE TABLE orders (id INT PRIMARY KEY);\n")
+	h.write("orders.go", "package p\n\nfunc Orders() string { return \"SELECT id FROM orders\" }\n")
+	h.syncResolving()
+
+	var edges int
+	if err := h.db.QueryRowContext(context.Background(), `SELECT count(*) FROM edges_v WHERE index_run_id = ? AND kind IN ('READS','WRITES')`, h.runID).Scan(&edges); err != nil {
+		t.Fatal(err)
+	}
+	if edges < 2 {
+		t.Errorf("expected >=2 table access edges directly from Incremental, got %d", edges)
 	}
 }

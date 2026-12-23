@@ -41,6 +41,7 @@ type Suggestion struct {
 // this binary reads it, so nothing is ever missing.
 var indexerLanguage = map[string]Language{
 	"typescript": LangTypeScript, "tsx": LangTypeScript, "javascript": LangTypeScript, "jsx": LangTypeScript,
+	"vue": LangTypeScript, "svelte": LangTypeScript,
 	"python": LangPython,
 	"java":   LangJava, "kotlin": LangJava, "scala": LangJava,
 	"c": LangCPP, "cpp": LangCPP,
@@ -70,11 +71,9 @@ func Suggest(ctx context.Context, r Runner, cfg config.Config, langs []LanguageF
 		}
 	}
 	allowed := languageFilter(cfg.IndexerLanguages)
-	runner := cfg.IndexerRunner
-	if runner == "" {
-		runner = RunnerNative
-	}
-	prov := &Provisioner{Runner: r, Policy: cfg.ProvisionPolicy, RunnerKind: runner}
+	containers := containerLanguages(cfg.IndexerContainers)
+	prov := &Provisioner{Runner: r, Policy: cfg.ProvisionPolicy, RunnerKind: runnerFor(cfg.IndexerRunner, nil, ""), Containers: containers,
+		Restrictions: cfg.Restrictions}
 
 	var out []Suggestion
 	for il, n := range files {
@@ -85,6 +84,7 @@ func Suggest(ctx context.Context, r Runner, cfg config.Config, langs []LanguageF
 		if !ok {
 			continue
 		}
+		runner := runnerFor(cfg.IndexerRunner, containers, il)
 		if suggestInstalled(ctx, prov, r, pin, runner) {
 			continue
 		}
@@ -92,6 +92,8 @@ func Suggest(ctx context.Context, r Runner, cfg config.Config, langs []LanguageF
 		switch {
 		case pin.Channel == ChannelUser:
 			s.Command = pin.InstallHint
+		case il == LangRust && hasRustup(r):
+			s.Command = "rustup component add rust-analyzer"
 		case pin.Channel == ChannelDocker && runner != RunnerDocker:
 			// Installed only as a container image; natively it is the user's.
 			s.Command = "set accuracy.indexers.runner to docker in your user config, then run " +
@@ -120,7 +122,7 @@ func addsFor(l Language) string {
 	case LangPython:
 		return what + " for Python"
 	case LangJava:
-		return what + " for Java, Kotlin and Scala"
+		return what + " for Java and Scala, and for Kotlin under a Gradle build (a Maven build leaves Kotlin without compiler proof)"
 	case LangCPP:
 		return what + " for C and C++ (needs a compile_commands.json, and --allow-repo-build to run, since it executes the compilers that file names)"
 	case LangRust:
@@ -143,5 +145,10 @@ func suggestInstalled(ctx context.Context, prov *Provisioner, r Runner, pin Pin,
 		return ok
 	}
 	_, err := r.LookPath(pin.Binary)
+	return err == nil
+}
+
+func hasRustup(r Runner) bool {
+	_, err := r.LookPath("rustup")
 	return err == nil
 }

@@ -30,3 +30,5 @@ script.pl	5	variable	B
 script.pl	7	function	main
 script.pl	13	function	process
 script.pl	18	function	with_attr
+uses.pl	4	function	total
+uses.pl	8	function	report

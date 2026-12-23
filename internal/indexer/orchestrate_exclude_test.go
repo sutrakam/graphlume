@@ -43,3 +43,24 @@ func TestPlanSkipsProjectsTheIndexExcludes(t *testing.T) {
 		t.Errorf("the plan lost web, which is not excluded: %v", dirs)
 	}
 }
+
+// TestPlanCountsNoSourcesInExcludedFolders: languages found only in an excluded
+// folder still produced "no project" notices about code the index ignores.
+func TestPlanCountsNoSourcesInExcludedFolders(t *testing.T) {
+	root := writeRepo(t, map[string]string{
+		"main.go":       "package main\n",
+		"go.mod":        "module x\n\ngo 1.21\n",
+		"tools/py/a.py": "x = 1\n",
+		"tools/py/b.py": "y = 2\n",
+	})
+	cfg := config.Defaults()
+	cfg.RepoRoot = root
+	cfg.Exclude = append(cfg.Exclude, "tools/**")
+	plan, err := NewPlanWith(context.Background(), root, cfg, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := plan.Sources[LangPython]; n != 0 {
+		t.Errorf("the plan counts %d Python file(s) in an excluded folder", n)
+	}
+}

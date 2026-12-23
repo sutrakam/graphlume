@@ -62,3 +62,26 @@ func TestResolveRevisionOnNonRepository(t *testing.T) {
 		t.Fatal("a non-repository resolved a revision")
 	}
 }
+
+// TestChangedSinceSameTreeIsEmpty: two revisions that share a tree, the same
+// commit named twice or an empty commit over its parent, differ in nothing,
+// and the answer is an empty list, not an error.
+func TestChangedSinceSameTreeIsEmpty(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.write("a.go", "package a\n")
+	f.write("sub/b.go", "package sub\n")
+	first := f.commit("first")
+	second := f.commit("empty, same tree")
+
+	repo := f.open()
+	for _, rg := range [][2]string{{"HEAD", "HEAD"}, {first.String(), second.String()}, {fixtureBranch, "HEAD"}} {
+		got, err := repo.ChangedSince(context.Background(), rg[0], rg[1])
+		if err != nil {
+			t.Fatalf("ChangedSince(%s, %s): %v", rg[0], rg[1], err)
+		}
+		if got == nil || len(got) != 0 {
+			t.Errorf("ChangedSince(%s, %s) = %#v, want an empty, non-nil list", rg[0], rg[1], got)
+		}
+	}
+}

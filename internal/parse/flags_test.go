@@ -53,6 +53,36 @@ end
 	}
 }
 
+// An Objective-C class method (`+`) is flagged singleton, declared or defined;
+// an instance method (`-`) of the same name is not.
+func TestObjCRecordsClassMethods(t *testing.T) {
+	res := parseAs(t, "objc", "Adapter.m", `@interface Adapter : NSObject
++ (NSDictionary *)JSONFromModel:(id)model;
+- (NSDictionary *)JSONFromModel:(id)model;
+@end
+
+@implementation Adapter
++ (NSDictionary *)JSONFromModel:(id)model {
+	return nil;
+}
+- (NSDictionary *)JSONFromModel:(id)model {
+	return nil;
+}
+@end
+`)
+	got := flagsOf(res)
+	for k, want := range map[string]string{
+		"JSONFromModel::2":  "s",
+		"JSONFromModel::3":  "",
+		"JSONFromModel::7":  "s",
+		"JSONFromModel::10": "",
+	} {
+		if g, ok := got[k]; !ok || g != want {
+			t.Errorf("%s: flags %q (present %v), want %q; all %v", k, g, ok, want, got)
+		}
+	}
+}
+
 func TestCRecordsDefinitionsUnderAPreprocessorConditional(t *testing.T) {
 	res := parse(t, "compat.c", `#ifndef COMPAT_H
 #define COMPAT_H

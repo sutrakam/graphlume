@@ -14,25 +14,34 @@ package parse
 //     line comments (`/**` becomes `///`, each ` *` becomes `//`), same length,
 //     newlines kept.
 //
-// Neither rewrite touches a definition: a statement's value is unused and a
+//   - a primary constructor on the line after its class's name whose
+//     modifiers are not only a visibility (`class ByteString` and then
+//     `internal actual constructor(` on the next line), or with a comment
+//     between the two. The grammar gives up on the class body and its members
+//     are lost. `internal constructor(` alone on the next line is read, so the
+//     mask blanks the comments, annotations and other modifiers between the
+//     name and `constructor` (spaces, newlines kept).
+//
+// No rewrite touches a definition: a statement's value is unused and a
 // comment defines nothing. See the Kotlin rows of docs/accuracy.md.
 
 import (
 	"bytes"
-	"regexp"
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"sort"
 )
 
 // kotlinAbstractAfterComment finds a block comment that ends its line and is
 // followed by a line starting `abstract`. The comment is matched on its own, so
 // the match cannot reach across code.
-var kotlinAbstractAfterComment = regexp.MustCompile(`(/\*(?:[^*]|\*+[^*/])*\*+/)[ \t]*\r?\n[ \t\r\n]*abstract\b`)
+var kotlinAbstractAfterComment = relazy.New(`(/\*(?:[^*]|\*+[^*/])*\*+/)[ \t]*\r?\n[ \t\r\n]*abstract\b`)
 
 // findKotlinMasks returns the spans, in source order.
 func findKotlinMasks(src []byte) []maskSpan {
 	var out []maskSpan
 	out = append(out, findKotlinPostfixStatements(src)...)
 	out = append(out, findKotlinCommentBeforeAbstract(src)...)
+	out = append(out, findKotlinConstructorOnNextLine(src)...)
 	sort.Slice(out, func(i, j int) bool { return out[i].start < out[j].start })
 	return out
 }
@@ -160,4 +169,145 @@ func kotlinLineCommentSpan(line []byte, at int, first bool) (maskSpan, bool) {
 	}
 	// The blank before the star and the star become the slashes: ` * x` is `// x`.
 	return maskSpan{start: at + indent - 1, repl: []byte("//")}, true
+}
+
+// kotlinClassName finds a class declaration's name.
+var kotlinClassName = relazy.New(`\bclass[ \t]+[A-Za-z_][A-Za-z0-9_]*`)
+
+// findKotlinConstructorOnNextLine returns the spans that blank what stands
+// between a class's name and a primary constructor on a later line.
+func findKotlinConstructorOnNextLine(src []byte) []maskSpan {
+	if !bytes.Contains(src, []byte("constructor")) {
+		return nil
+	}
+	var out []maskSpan
+	for _, m := range kotlinClassName.FindAllIndex(src, -1) {
+		i := m[1]
+		if i < len(src) && src[i] == '<' {
+			depth := 0
+			for ; i < len(src); i++ {
+				if src[i] == '<' {
+					depth++
+				} else if src[i] == '>' {
+					depth--
+					if depth == 0 {
+						i++
+						break
+					}
+				} else if src[i] == '{' || src[i] == '(' && depth == 0 {
+					break
+				}
+			}
+		}
+		out = append(out, kotlinConstructorGap(src, i)...)
+	}
+	return out
+}
+
+// kotlinConstructorGap reads the gap from i to a `constructor(` and returns
+// the blanking spans, or nil where the gap does not end in one, has no
+// newline, or holds nothing but blanks and visibility modifiers.
+func kotlinConstructorGap(src []byte, i int) []maskSpan {
+	var blank []maskSpan
+	newline := false
+	isWord := func(b byte) bool {
+		return b == '_' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
+	}
+	blankRange := func(a, b int) {
+		r := make([]byte, b-a)
+		for k := range r {
+			if src[a+k] == '\n' || src[a+k] == '\r' {
+				r[k] = src[a+k]
+			} else {
+				r[k] = ' '
+			}
+		}
+		blank = append(blank, maskSpan{start: a, repl: r})
+	}
+	for i < len(src) {
+		c := src[i]
+		switch {
+		case c == '\n':
+			newline = true
+			i++
+		case c == ' ' || c == '\t' || c == '\r':
+			i++
+		case c == '/' && i+1 < len(src) && src[i+1] == '*':
+			end := bytes.Index(src[i+2:], []byte("*/"))
+			if end < 0 {
+				return nil
+			}
+			blankRange(i, i+2+end+2)
+			i += 2 + end + 2
+		case c == '/' && i+1 < len(src) && src[i+1] == '/':
+			j := i
+			for j < len(src) && src[j] != '\n' {
+				j++
+			}
+			blankRange(i, j)
+			i = j
+		case c == '@':
+			j := i + 1
+			for j < len(src) && (isWord(src[j]) || src[j] == '.' || src[j] == ':') {
+				j++
+			}
+			if j < len(src) && src[j] == '(' {
+				end := matchParenBytes(src, j)
+				if end < 0 {
+					return nil
+				}
+				j = end + 1
+			}
+			blankRange(i, j)
+			i = j
+		case isWord(c):
+			j := i
+			for j < len(src) && isWord(src[j]) {
+				j++
+			}
+			switch string(src[i:j]) {
+			case "constructor":
+				k := j
+				for k < len(src) && (src[k] == ' ' || src[k] == '\t') {
+					k++
+				}
+				if k >= len(src) || src[k] != '(' || !newline || len(blank) == 0 {
+					return nil
+				}
+				return blank
+			case "public", "private", "internal", "protected":
+			case "actual", "expect":
+				blankRange(i, j)
+			default:
+				return nil
+			}
+			i = j
+		default:
+			return nil
+		}
+	}
+	return nil
+}
+
+// matchParenBytes returns the index of the `)` closing the `(` at src[i], or
+// -1. Strings inside are not read; an annotation's arguments rarely hold one
+// with a parenthesis.
+func matchParenBytes(src []byte, i int) int {
+	depth := 0
+	for ; i < len(src); i++ {
+		switch src[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		case '\n':
+			if depth > 4 {
+				return -1
+			}
+		}
+	}
+	return -1
 }

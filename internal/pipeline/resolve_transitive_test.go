@@ -354,3 +354,57 @@ float from_math(float x) { return x; }
 	}
 	scoreEdges(t, got, wants, forbid, nil)
 }
+
+// A C library's public header declares what files of other stems beside it
+// define (`src/lib.h`, implemented by `src/value.c`, which includes it). A test
+// in another directory includes the header by the include path and calls those
+// functions: each binds to the one non-static definition among the header's
+// implementation files, at medium. A file beside the header that does not
+// include it, a static function, and a file elsewhere that only uses the header
+// are not the header's.
+func TestCHeaderImplementedBesideIt(t *testing.T) {
+	got := langEdges(t, map[string]string{
+		"src/lib.h": `int lib_make(void);
+int lib_free(int v);
+int lib_hidden(int v);
+`,
+		"src/value.c": `#include "lib.h"
+
+int lib_make(void) { return 1; }
+static int lib_hidden(int v) { return v; }
+`,
+		"src/load.c": `#include "lib.h"
+
+int lib_free(int v) { return v; }
+`,
+		"src/other.c": `int lib_stray(int v) { return v; }
+`,
+		"examples/helper.c": `#include <lib.h>
+
+int lib_helper(int v) { return v; }
+`,
+		"test/t.c": `#include <lib.h>
+
+int run(void) {
+  int v = lib_make();
+  lib_hidden(v);
+  lib_stray(v);
+  lib_helper(v);
+  return lib_free(v);
+}
+`,
+	})
+	med := model.ConfidenceMedium
+	wants := []want{
+		{"test/t.c:run", "src/value.c:lib_make", med},
+		{"test/t.c:run", "src/load.c:lib_free", med},
+	}
+	forbid := []want{
+		{Src: "test/t.c", Dst: "src/value.c:lib_hidden"},
+	}
+	scoreEdges(t, got, wants, forbid, nil)
+	capped(t, got, []want{
+		{"test/t.c:run", "src/other.c:lib_stray", model.ConfidenceLow},
+		{"test/t.c:run", "examples/helper.c:lib_helper", model.ConfidenceLow},
+	})
+}

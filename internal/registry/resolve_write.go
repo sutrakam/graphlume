@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/sutrakam/graphlume/internal/store"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
@@ -47,12 +48,27 @@ type EnclosingSymbol struct {
 
 // FileSymbols returns a file's symbols ordered by position, for enclosure
 // lookups during resolution.
+//
+// The order is total, and the same for any two indexes of one file. A caller
+// keeps the LAST symbol that holds a line, so between two that start and end
+// on the same lines the order decides which one a call is attributed to. A
+// symbol with no columns comes after those that have them: it is one an
+// analyser made to stand for the line (an endpoint for an rpc, a deployment
+// unit for a provider block), and it is the source of what the line refers
+// to, as it already was against a definition that runs on past the line.
+// Among those with columns the one that starts further right (the inner of
+// two on one line) comes later, then kind and qualified name, which a
+// re-index does not change. The id is last and only separates rows that are
+// otherwise the same row. Lines alone left the tie to the sorter, whose
+// answer changed with how many rows the file had and the order they were
+// written in, so an index from scratch and a refresh of the same tree named
+// different callers.
 func (r *Registry) FileSymbols(ctx context.Context, fileID int64) ([]EnclosingSymbol, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, name, start_line, end_line, fqn, kind, start_col, end_col, flags
 		  FROM symbols
 		 WHERE file_id = ?
-		 ORDER BY start_line, end_line DESC`, fileID)
+		 ORDER BY start_line, end_line DESC, end_col = 0, start_col, end_col DESC, kind, fqn, id`, fileID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: file symbols %d: %w", fileID, err)
 	}
@@ -103,12 +119,38 @@ func (r *Registry) AddResolvedEdges(ctx context.Context, runID int64, edges []mo
 		}
 	}
 
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("registry: add edges: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	inserted, err := addResolvedEdgesTx(ctx, tx, runID, edges)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return inserted, nil
+}
+
+// addResolvedEdgesTx is AddResolvedEdges on a caller's transaction.
+func addResolvedEdgesTx(ctx context.Context, tx *sql.Tx, runID int64, edges []model.Edge) (int, error) {
+	if len(edges) == 0 {
+		return 0, nil
+	}
+	for i := range edges {
+		e := edges[i]
+		e.IndexRunID = runID
+		if err := e.Validate(); err != nil {
+			return 0, fmt.Errorf("registry: refusing invalid edge: %w", err)
+		}
+	}
+
+	if err := ensureEdgeNames(ctx, tx, edges); err != nil {
+		return 0, err
+	}
 	var inserted int
 	args := make([]any, 0, edgeChunk*edgeCols)
 	insert := func(stmt *sql.Stmt, batch []model.Edge) error {
@@ -163,9 +205,6 @@ func (r *Registry) AddResolvedEdges(ctx context.Context, runID int64, edges []mo
 			return 0, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
 	return inserted, nil
 }
 
@@ -181,15 +220,54 @@ const (
 func insertEdgesSQL(n int) string {
 	var b strings.Builder
 	b.Grow(160 + n*24)
-	b.WriteString(`INSERT OR IGNORE INTO edges
-			(index_run_id, src_id, dst_id, kind, confidence,
-			 evidence_file, evidence_line, evidence_col, source, detail)
-		VALUES `)
+	// The rows come in the order of the old text columns and are turned into
+	// ids here (migration 0031); WHERE true keeps ON CONFLICT from parsing as
+	// a join constraint.
+	b.WriteString(`WITH v (r, s, d, k, c, f, l, col, src, det) AS (VALUES `)
 	for i := 0; i < n; i++ {
 		if i > 0 {
 			b.WriteByte(',')
 		}
 		b.WriteString("(?,?,?,?,?,?,?,?,?,?)")
 	}
+	b.WriteString(`)
+		INSERT OR IGNORE INTO edges
+			(index_run_id, src_id, dst_id, kind_id, confidence,
+			 evidence_file_id, evidence_path, evidence_line, evidence_col, source_id, detail)
+		SELECT r, s, d, ` + store.KindID("k") + `, c, ` + store.EvidenceFileID("r", "f") + `, ` +
+		store.EvidencePath("r", "f") + `, l, col, ` + store.SourceID("src") + `, det
+		  FROM v WHERE true`)
+	// A compiler row already at this key was kept across an edit
+	// (WithKeptGoCompilerEdges) with its prior claim cleared: record the
+	// resolver's claim there, exactly as UpgradeEdges records it when a
+	// compiler upgrades a heuristic row. Any other conflict is ignored, as
+	// before.
+	b.WriteString(` ON CONFLICT (index_run_id, src_id, dst_id, kind_id, ifnull(evidence_file_id, 0), ifnull(evidence_path, ''), evidence_line)
+		DO UPDATE SET prior_confidence = excluded.confidence,
+		              prior_source = (SELECT name FROM edge_sources WHERE id = excluded.source_id)
+		 WHERE edges.source_id = 1 AND edges.prior_confidence = '' AND excluded.source_id <> 1`)
 	return b.String()
+}
+
+// ensureEdgeNames adds the kinds and sources of edges that edge_kinds and
+// edge_sources do not hold yet (migration 0031), so the ids an insert looks up
+// exist.
+func ensureEdgeNames(ctx context.Context, tx *sql.Tx, edges []model.Edge) error {
+	seen := map[string]struct{}{}
+	for i := range edges {
+		for _, n := range [2]string{"k" + string(edges[i].Kind), "s" + string(edges[i].Evidence.Source)} {
+			if _, ok := seen[n]; ok {
+				continue
+			}
+			seen[n] = struct{}{}
+			q := store.EnsureEdgeKindSQL
+			if n[0] == 's' {
+				q = store.EnsureEdgeSourceSQL
+			}
+			if _, err := tx.ExecContext(ctx, q, n[1:]); err != nil {
+				return fmt.Errorf("registry: record edge name %q: %w", n[1:], err)
+			}
+		}
+	}
+	return nil
 }

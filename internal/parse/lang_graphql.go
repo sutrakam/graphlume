@@ -1,5 +1,15 @@
 package parse
 
+import (
+	"path"
+	"strings"
+
+	ts "github.com/odvcencio/gotreesitter"
+
+	"github.com/sutrakam/graphlume/internal/relazy"
+	"github.com/sutrakam/graphlume/pkg/model"
+)
+
 // GraphQL. What the index holds, see fixtures/langs/graphql/expected.tsv:
 //
 //   - object types, input types, enums and unions are a class;
@@ -19,8 +29,57 @@ package parse
 // description the name is captured instead, which puts the symbol on the line
 // of the keyword and name but spans only the name: the grammar has no node for
 // the declaration without its description.
+//
+// Cross-file types. A schema is one namespace across its files, and the
+// language has no import statement; the loaders that split a schema over files
+// state the link in a comment (`#import "./user.graphql"`), which is what
+// graphqlImports reads. A type named by a field, an argument, an input field,
+// a union member, an `implements` clause or an operation variable, or by a
+// fragment's type condition, is a use of that type (`reference.type`), bound
+// to the declaration of the files the comments reach, or of the file itself.
 func init() {
 	registerDefinitions("graphql", graphqlDefinitions, true)
+	registerImportFix("graphql", graphqlImport)
+}
+
+// graphqlImportComment matches `# import "./a.graphql"` and the form that
+// names what it takes, `# import User, Post from "./a.graphql"`.
+var graphqlImportComment = relazy.New(`^\s*#\s*import\b[^"']*["']([^"']+)["']`)
+
+// graphqlImports reads the file imports the comments of a schema state.
+func (p *genericParser) graphqlImports(tree *ts.Tree, src []byte) (out []Import) {
+	if tree == nil {
+		return nil
+	}
+	for i, line := range strings.Split(string(src), "\n") {
+		m := graphqlImportComment.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		at := model.Position{Line: i + 1, Col: 0}
+		out = append(out, Import{Path: m[1], Range: model.Range{
+			Start: at, End: model.Position{Line: i + 1, Col: len(line)},
+		}})
+	}
+	return out
+}
+
+// graphqlImport rewrites an import path, relative to the importing file, to the
+// repository path of the file it names, without the extension.
+func graphqlImport(filePath string, imp Import) []Import {
+	p := imp.Path
+	if strings.HasPrefix(p, "./") || strings.HasPrefix(p, "../") {
+		p = path.Join(path.Dir(filePath), p)
+	}
+	for _, ext := range []string{".graphql", ".graphqls", ".gql"} {
+		p = strings.TrimSuffix(p, ext)
+	}
+	p = path.Clean(p)
+	if p == "" || p == "." || strings.HasPrefix(p, "..") {
+		return nil
+	}
+	imp.Path = p
+	return []Import{imp}
 }
 
 const graphqlDefinitions = `
@@ -40,4 +99,5 @@ const graphqlDefinitions = `
 (directive_definition (description) . (name) @name @definition.function)
 (operation_definition (operation_type) . (name) @name) @definition.function
 (fragment_definition (fragment_name (name) @name)) @definition.function
+(named_type (name) @name) @reference.type
 `

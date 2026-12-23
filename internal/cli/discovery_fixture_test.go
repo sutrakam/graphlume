@@ -29,8 +29,9 @@ func fixtureIndex(t *testing.T) string {
 	if _, err := os.Stat(script); err != nil {
 		t.Skipf("fixture script not found: %v", err)
 	}
-	t.Setenv("GRAPHLUME_CONFIG_HOME", t.TempDir())
-	root := filepath.Join(t.TempDir(), "ws")
+	// isolate gives a sequential test its own config home; a parallel one
+	// shares TestMain's throwaway home and reads no user config.
+	root := filepath.Join(isolate(t), "ws")
 	if resolved, err := filepath.EvalSymlinks(filepath.Dir(root)); err == nil {
 		root = filepath.Join(resolved, "ws")
 	}
@@ -105,6 +106,7 @@ func fixtureRegistry(t *testing.T, root string) (*registry.Registry, int64) {
 type noCounts struct{ tourSource }
 
 func TestDiscoveryToolsOnTheDemoWorkspace(t *testing.T) {
+	skipUnlessSlow(t)
 	root := fixtureIndex(t)
 	ctx := stdctx.Background()
 
@@ -203,22 +205,34 @@ func TestDiscoveryToolsOnTheDemoWorkspace(t *testing.T) {
 		if len(und.Items) == 0 {
 			t.Fatal("the fixture reads a key it declares nowhere")
 		}
-		// The single-key lookup is unchanged.
+		// The single-key lookup is the key, then each site that reads it.
 		_, one := callFixtureTool(t, root, "config", "key="+und.Items[0].Name)
-		if len(one.Items) != 1 || !strings.Contains(one.Summary, "not declared anywhere") || one.Page != nil {
-			t.Errorf("key lookup: %+v", one)
+		if len(one.Items) < 2 || one.Items[0].Kind != "config_key" || one.Items[0].Name != und.Items[0].Name ||
+			!strings.Contains(one.Summary, "not declared anywhere") || one.Page != nil {
+			t.Fatalf("key lookup: %+v", one)
+		}
+		for _, it := range one.Items[1:] {
+			if it.Kind != "config_reader" || !strings.Contains(it.Why, "bound to no declaration") {
+				t.Errorf("key lookup reader: %+v", it)
+			}
 		}
 	})
 
 	t.Run("events answers what the command prints", func(t *testing.T) {
 		a, _ := callFixtureTool(t, root, "events")
-		var got struct {
-			Total  int               `json:"total"`
-			Topics []json.RawMessage `json:"topics"`
+		// The topics sit in the report's evidence, like every report tool's.
+		var env struct {
+			Report struct {
+				Evidence struct {
+					Total  int               `json:"total"`
+					Topics []json.RawMessage `json:"topics"`
+				} `json:"evidence"`
+			} `json:"report"`
 		}
-		if err := json.Unmarshal(a.Result, &got); err != nil {
+		if err := json.Unmarshal(a.Result, &env); err != nil {
 			t.Fatal(err)
 		}
+		got := env.Report.Evidence
 		raw, err := run(t, root, "--json", "events")
 		if err != nil {
 			t.Fatal(err)
@@ -293,7 +307,7 @@ func TestDiscoveryToolsOnTheDemoWorkspace(t *testing.T) {
 		if len(want) == 0 || !reflect.DeepEqual(got, want) {
 			t.Errorf("undeclared reads\n got %+v\nwant %+v", got, want)
 		}
-		if one, _ := reg.UndeclaredConfigReads(ctx, runID, 1); len(one) != 1 || one[0] != want[0] {
+		if one, _ := reg.UndeclaredConfigReads(ctx, runID, 1); len(one) != 1 || !reflect.DeepEqual(one[0], want[0]) {
 			t.Errorf("limit 1: %+v", one)
 		}
 
@@ -321,7 +335,7 @@ func TestDiscoveryToolsOnTheDemoWorkspace(t *testing.T) {
 		}
 		for _, limit := range []int{1, 5, 50, 100000} {
 			oldRefs := ids(`SELECT sr.id FROM symbol_references sr JOIN files f ON f.id = sr.file_id
-				 WHERE sr.index_run_id = ? AND sr.resolution IN ('unresolved', 'ambiguous')
+				 WHERE sr.index_run_id = ? AND sr.resolution IN ('unresolved', 'ambiguous') AND sr.kind <> 'documents'
 				 ORDER BY f.path, sr.start_line, sr.start_col, sr.id LIMIT ?`, runID, limit)
 			refs, err := reg.UnresolvedReferences(ctx, runID, limit)
 			if err != nil {
@@ -357,6 +371,7 @@ func TestDiscoveryToolsOnTheDemoWorkspace(t *testing.T) {
 // a method (indexed as PaymentService.Capture) with four same-named
 // definitions; tests and owners must find it by its plain name and a path.
 func TestPathChoosesAMethodByItsFile(t *testing.T) {
+	parallelTest(t)
 	root := fixtureIndex(t)
 	out, err := run(t, root, "tests", "Capture", "--path", "payments/service.go")
 	if err != nil {

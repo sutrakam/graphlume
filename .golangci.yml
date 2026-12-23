@@ -17,8 +17,14 @@ linters:
     - nilerr
     - unconvert
     - copyloopvar
+    - dupl            # copies of one helper drift apart and get fixed in one place only
 
   settings:
+    dupl:
+      # 150 tokens is about 30 lines of copied code: low enough to catch a
+      # duplicated helper, high enough that one table-driven test case or a
+      # short constructor does not trip it.
+      threshold: 150
     gosec:
       excludes:
         # Subprocess execution is a core feature (SCIP indexer orchestration).
@@ -65,6 +71,21 @@ linters:
       - path: internal/cli/hooks\.go
         linters: [gosec]
         text: "G30[1246]|G703"
+      # The PHP and Rust resolution tests are each language's ground truth: a
+      # table of every edge the resolver may produce at `high` for a small shop
+      # written in that language. The two shops have the same classes on
+      # purpose, so the tables look alike; folding them together would make
+      # one language's expectations hostage to the other's.
+      - path: internal/pipeline/resolve_(php|rust)_test\.go
+        linters: [dupl]
+        text: "duplicate of `internal/pipeline/resolve_(php|rust)_test\\.go"
+      # cppDocument and rustDocument are hand-written SCIP documents for the
+      # same Circle/size/area/total program in C++ and Rust. They differ in
+      # every symbol string and position, which is what each test checks; the
+      # shape is the SCIP schema's, not copied logic.
+      - path: internal/pipeline/compilerindex_cpprust_test\.go
+        linters: [dupl]
+        text: "duplicate of `internal/pipeline/compilerindex_cpprust_test\\.go"
 
 formatters:
   enable:

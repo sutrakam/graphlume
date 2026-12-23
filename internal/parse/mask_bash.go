@@ -14,11 +14,11 @@ package parse
 
 import (
 	"bytes"
-	"regexp"
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"sort"
 )
 
-var bashForWithoutIn = regexp.MustCompile(`(?m)^[ \t]*(for[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]+do)\b`)
+var bashForWithoutIn = relazy.New(`(?m)^[ \t]*(for[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]+do)\b`)
 
 // findBashForWithoutIn returns one span for each such loop head.
 func findBashForWithoutIn(src []byte) []maskSpan {
@@ -43,7 +43,7 @@ func findBashForWithoutIn(src []byte) []maskSpan {
 // `${1:?mint_jwt: ROLE is required (ADMIN|CENTRAL|FE)}` stops the script with
 // that message when the argument is missing. The grammar reads the message as
 // shell words, so the `(`, `|` and `)` in it are a subshell and a pipe, and the
-// function around the line (pulse's jwt.sh: 6 error nodes) is lost.
+// function around the line (6 error nodes in one real script) is lost.
 //
 // The mask overwrites those characters, and `;`, `&`, `<` and `>`, with `_`
 // inside such a message only (a space would leave one before the closing brace,
@@ -109,9 +109,33 @@ func bashCommentBefore(src []byte, at int) bool {
 	return bytes.IndexByte(src[lineStart:at], '#') >= 0
 }
 
+// Bash: a case pattern with a glob in front of a quoted space.
+//
+// nvm.sh writes `--only=*' '*)` to match an option followed by more words. The
+// grammar reads a word, a `*` and then a single-quoted string holding a space as
+// the start of something else, and the error runs to the end of the file: nvm.sh
+// lost `nvm` itself and fourteen other functions after the first such pattern.
+// The same pattern with double quotes, `--only=*" "*)`, parses, and in a pattern
+// the two quotings match the same text when the quoted part holds no `$`,
+// backslash or backquote. The mask swaps the two quote characters. Same length,
+// newlines kept; a pattern is not a definition. A pattern is one at the start
+// of a line or after the `|` of another (`'--lts '* | --lts=*' '*)`).
+var bashCaseGlobQuote = relazy.New(`(?m)(?:^[ \t]*\(?|\|[ \t]*)[^\s()'"|;#]*[*?]('[^'"\\$\x60\n]*[ \t][^'"\\$\x60\n]*')[^\s()'";]*[|)]`)
+
+// findBashCaseGlobQuotes returns two one-byte spans, the two quotes, for each
+// such pattern.
+func findBashCaseGlobQuotes(src []byte) []maskSpan {
+	var out []maskSpan
+	for _, m := range bashCaseGlobQuote.FindAllSubmatchIndex(src, -1) {
+		out = append(out, maskSpan{start: m[2], repl: []byte{'"'}}, maskSpan{start: m[3] - 1, repl: []byte{'"'}})
+	}
+	return out
+}
+
 // findBashMasks is every shell mask, in source order.
 func findBashMasks(src []byte) []maskSpan {
 	out := append(findBashForWithoutIn(src), findBashParamMessages(src)...)
+	out = append(out, findBashCaseGlobQuotes(src)...)
 	sort.Slice(out, func(i, j int) bool { return out[i].start < out[j].start })
 	return out
 }

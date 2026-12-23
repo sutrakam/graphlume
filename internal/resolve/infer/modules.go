@@ -157,9 +157,15 @@ func (r *Resolver) callModularBare(c call, dirs moduleDirectiveSet, home string)
 		}
 		local = append(local, s)
 	}
-	if len(local) > 0 {
+	ownMethodsMiss := lang == "julia" && len(local) > 0 && !anyAllowsCount(c.ref, local)
+	if len(local) > 0 && !ownMethodsMiss {
 		return pickModular(c, local, "defined in the same module", model.ConfidenceHigh)
 	}
+	// Julia: the methods of a function are spread over the module's file and
+	// the files it includes, all one function. When none of the file's own
+	// methods takes the call's positional count, the one that does is looked
+	// for in the included files. Further out (a `using`d module's function of
+	// the name) is not: a module's own definition shadows it.
 
 	if lang == "fortran" {
 		// An internal procedure (after the `contains` of another) is visible in its
@@ -198,6 +204,9 @@ func (r *Resolver) callModularBare(c call, dirs moduleDirectiveSet, home string)
 		if len(included) > 0 {
 			return pickModular(c, included, "defined in a file this one includes", model.ConfidenceHigh)
 		}
+		if ownMethodsMiss {
+			return unresolvedCall
+		}
 	}
 
 	if lang == "perl" && c.spec.isCoreFunction(c.ref.Name) {
@@ -228,6 +237,28 @@ func (r *Resolver) callModularBare(c call, dirs moduleDirectiveSet, home string)
 
 	if c.spec.isCoreFunction(c.ref.Name) {
 		return externalCall
+	}
+
+	if lang == "haskell" {
+		// A module an import names passes on, by its export list, functions it
+		// does not define (`module Shop (module Shop.Cart, slug) where`).
+		// Two routes to one definition are one answer.
+		var passed []registry.SymbolIndexEntry
+		seen := map[int64]bool{}
+		for _, d := range dirs.imports {
+			if !d.brings(ref) {
+				continue
+			}
+			for _, s := range r.haskellReexported(c, d.module, 0, map[string]bool{}) {
+				if !seen[s.ID] {
+					seen[s.ID] = true
+					passed = append(passed, s)
+				}
+			}
+		}
+		if len(passed) > 0 {
+			return pickModular(c, passed, "re-exported by the module it imports", model.ConfidenceHigh)
+		}
 	}
 
 	if lang == "fortran" {
@@ -291,11 +322,25 @@ func (r *Resolver) moduleExists(lang, module string) bool {
 	case "perl":
 		segs := strings.Split(module, "::")
 		return r.layout.HasStem(segs[len(segs)-1])
-	case "nim", "d":
-		// A module is a file, written by its path (parse.nimImport, parse.dImport).
+	case "d":
+		// A module is a file, written by its path (parse.dImport).
 		return r.layout.HasStem(path.Base(module))
 	}
 	return true
+}
+
+// anyAllowsCount reports whether some candidate can take the call's argument
+// count; true when the count is not known.
+func anyAllowsCount(ref registry.Reference, among []registry.SymbolIndexEntry) bool {
+	if !ref.ArgCount.Known() {
+		return true
+	}
+	for _, s := range among {
+		if s.ParamCount.Allows(ref.ArgCount.Count()) {
+			return true
+		}
+	}
+	return false
 }
 
 // pickModular chooses among the functions of one module that share a name. An
@@ -309,7 +354,7 @@ func pickModular(c call, among []registry.SymbolIndexEntry, reason string, confi
 		if c.spec.Name == "clojure" && !clojureLoads(c.fr.Path, s.FilePath) {
 			continue
 		}
-		if c.ref.ArgCount.Known() && s.ParamCount.Known() && c.ref.ArgCount.Count() != s.ParamCount.Count() {
+		if c.ref.ArgCount.Known() && !s.ParamCount.Allows(c.ref.ArgCount.Count()) {
 			continue
 		}
 		fits = append(fits, s)
@@ -346,6 +391,58 @@ func pickModular(c call, among []registry.SymbolIndexEntry, reason string, confi
 		return bound(candidate{s, confidence, reason + "; argument count selects the arity"})
 	}
 	return bound(candidate{fits[0], model.ConfidenceLow, reason + " (several definitions of the name)"})
+}
+
+// haskellReexported is the definitions of the called name that a Haskell module
+// passes on through its export list: from a module the list names whole (`module
+// C.D`, which passes on what the module imports from C.D), or, for a function the
+// list names itself, from the modules the module imports. A module that passes on
+// a module that passes on is followed, to maxExportDepth. A module with no export
+// list passes on nothing but its own definitions, which the caller has already
+// looked for.
+func (r *Resolver) haskellReexported(c call, module string, depth int, visited map[string]bool) []registry.SymbolIndexEntry {
+	exports, imports := r.reachGraphs["haskell"], r.importGraphs["haskell"]
+	if exports == nil || depth >= maxExportDepth || visited[module] {
+		return nil
+	}
+	visited[module] = true
+	d, ok := exports.lookup(strings.ReplaceAll(module, ".", "/"))
+	if !ok {
+		return nil
+	}
+	definedIn := func(m string) []registry.SymbolIndexEntry {
+		var out []registry.SymbolIndexEntry
+		for _, s := range c.cands {
+			if moduleDefines("haskell", s, m) && moduleLevel("haskell", s) {
+				out = append(out, s)
+			}
+		}
+		if len(out) == 0 {
+			out = r.haskellReexported(c, m, depth+1, visited)
+		}
+		return out
+	}
+	var out []registry.SymbolIndexEntry
+	for i, exp := range d.Exports {
+		filter := ""
+		if i < len(d.ExportFilters) {
+			filter = d.ExportFilters[i]
+		}
+		if exp != module {
+			out = append(out, definedIn(exp)...)
+			continue
+		}
+		if !parseFilter(filter).allows(c.ref.Name) || imports == nil {
+			continue
+		}
+		from, _ := imports.lookup(strings.ReplaceAll(module, ".", "/"))
+		for _, imp := range from.Exports {
+			if imp != module {
+				out = append(out, definedIn(imp)...)
+			}
+		}
+	}
+	return out
 }
 
 // moduleLevel reports whether a candidate is a definition a module's callers

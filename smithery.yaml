@@ -3,16 +3,14 @@
 
 startCommand:
   type: stdio
-
-configSchema:
-  type: object
-  properties:
-    projectPath:
-      type: string
-      description: "Path to the repository to index and serve (default: current directory)."
-
-commandFunction: |-
-  (config) => ({
-    command: 'graphlume',
-    args: config.projectPath ? ['--project', config.projectPath, 'serve'] : ['serve']
-  })
+  configSchema:
+    type: object
+    properties:
+      projectPath:
+        type: string
+        description: "Path to the repository to index and serve (default: current directory)."
+  commandFunction: |-
+    (config) => ({
+      command: 'graphlume',
+      args: config.projectPath ? ['--project', config.projectPath, 'serve'] : ['serve']
+    })

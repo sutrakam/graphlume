@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
+	"os"
 	"sort"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/sutrakam/graphlume/internal/engine"
 	"github.com/sutrakam/graphlume/internal/store"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
@@ -98,7 +100,7 @@ func buildBenchGraph(tb testing.TB) *Graph {
 
 	line := 0
 	bulk(tb, db, `
-		INSERT INTO edges (index_run_id, src_id, dst_id, kind, confidence,
+		INSERT INTO edges_v (index_run_id, src_id, dst_id, kind, confidence,
 		                   evidence_file, evidence_line, evidence_col, source)
 		VALUES (?,?,?,?,?,'bench.go',?,0,'source_code')`,
 		func(emit func(...any)) {
@@ -133,7 +135,7 @@ func buildBenchGraph(tb testing.TB) *Graph {
 	createEdgeIndexes(tb, db)
 
 	var edges int64
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM edges`).Scan(&edges); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM edges_v`).Scan(&edges); err != nil {
 		tb.Fatalf("count edges: %v", err)
 	}
 	tb.Logf("bench fixture: %d symbols, %d edges, built in %s", benchSymbols, edges, time.Since(start).Round(time.Millisecond))
@@ -142,7 +144,7 @@ func buildBenchGraph(tb testing.TB) *Graph {
 
 func dropEdgeIndexes(tb testing.TB, db *store.DB) {
 	tb.Helper()
-	for _, name := range []string{"idx_edges_src", "idx_edges_dst", "idx_edges_conf"} {
+	for _, name := range []string{"idx_edges_src", "idx_edges_dst"} {
 		if _, err := db.ExecContext(context.Background(), "DROP INDEX "+name); err != nil {
 			tb.Fatalf("drop %s: %v", name, err)
 		}
@@ -152,9 +154,8 @@ func dropEdgeIndexes(tb testing.TB, db *store.DB) {
 func createEdgeIndexes(tb testing.TB, db *store.DB) {
 	tb.Helper()
 	stmts := []string{
-		`CREATE INDEX idx_edges_src  ON edges (index_run_id, src_id, kind)`,
-		`CREATE INDEX idx_edges_dst  ON edges (index_run_id, dst_id, kind)`,
-		`CREATE INDEX idx_edges_conf ON edges (index_run_id, confidence)`,
+		`CREATE INDEX idx_edges_src ON edges (src_id, kind_id, index_run_id)`,
+		`CREATE INDEX idx_edges_dst ON edges (dst_id, kind_id, index_run_id)`,
 	}
 	for _, s := range stmts {
 		if _, err := db.ExecContext(context.Background(), s); err != nil {
@@ -211,6 +212,9 @@ func benchRoots(n int) []int64 {
 // mean. The 500ms target is a tail requirement — an interactive agent notices
 // the slow call, not the average one — and go test's mean cannot express it.
 func runTraversal(b *testing.B, g *Graph, q Query) {
+	if os.Getenv("GRAPHLUME_BENCH_EDGE") == "1" {
+		defer engine.SwapEdgeCorrectness(true)()
+	}
 	ctx := context.Background()
 
 	// Warm the page cache so the first iteration does not dominate p95.
@@ -417,6 +421,28 @@ func BenchmarkHubPercentileResolveCold(b *testing.B) {
 		}
 		if _, err := g.hubLimit(ctx, runID, q, []edgeDir{dirIn}); err != nil {
 			b.Fatalf("hubLimit: %v", err)
+		}
+	}
+}
+
+// BenchmarkLoadCSR is the full adjacency load a server pays at start and
+// after every in-place mutation: one scan of the fixture's 500,000 edges.
+func BenchmarkLoadCSR(b *testing.B) {
+	g := benchmarkGraph(b)
+	ctx := context.Background()
+	var runID int64
+	if err := g.db.QueryRowContext(ctx, `SELECT id FROM index_runs WHERE committed = 1`).Scan(&runID); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		c, err := g.LoadCSR(ctx, runID)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if c.EdgeCount() == 0 {
+			b.Fatal("no edges loaded")
 		}
 	}
 }

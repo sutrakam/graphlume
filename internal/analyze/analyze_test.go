@@ -286,3 +286,30 @@ def build_queue_router(prefix=""):
 		t.Errorf("GET /queue endpoints = %d, want one per factory", n)
 	}
 }
+
+// A requirement a replace directive points at a directory on disk is not a
+// dependency node: its source is read from that directory, and an example
+// module requiring its repository's own module that way would otherwise make
+// every import of that module look like a call out of the repository.
+func TestFileSkipsLocallyReplacedGoRequirement(t *testing.T) {
+	res := File("_examples/fn/go.mod", []byte(`module example.com/fn
+
+go 1.22
+
+replace example.com/app/v2 => ../..
+
+require (
+	example.com/app/v2 v2.0.0
+	example.com/plain v1.0.0
+)
+`), nil)
+	var got []string
+	for _, s := range res.Symbols {
+		if s.Kind == model.KindDependency {
+			got = append(got, s.Name)
+		}
+	}
+	if len(got) != 1 || got[0] != "example.com/plain" {
+		t.Errorf("dependency symbols = %v, want [example.com/plain]", got)
+	}
+}

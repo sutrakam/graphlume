@@ -71,6 +71,12 @@ type Known struct {
 	// skipped the file, in which case SkipReason says why.
 	ContentHash string
 	SkipReason  string
+
+	// Language and DetectedBy are the language the earlier pass recorded and
+	// how it was found. A header placed by the files beside it can change
+	// language with its content unchanged; see Walker.directoryMayDecide.
+	Language   string
+	DetectedBy string
 }
 
 // Trust is the evidence a walk needs to leave unchanged files unread. The zero

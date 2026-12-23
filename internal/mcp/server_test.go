@@ -45,6 +45,9 @@ func newTestServer(t *testing.T, seed func(context.Context, *registry.Registry, 
 
 	cfg := config.Defaults()
 	cfg.ProjectName = "testproj"
+	// The tests built on this read the structured envelope beside the text;
+	// the default profile sends text alone (textonly_test.go covers that).
+	cfg.MCPStructuredContent = true
 
 	srv, err := New(Deps{Registry: reg, Config: cfg})
 	if err != nil {
@@ -141,6 +144,7 @@ func resultText(res *sdk.CallToolResult) string {
 // receive — not a Go value never marshalled — so a regression in JSON tags
 // would also be caught here.
 func TestReplyAlwaysSetsProvenance(t *testing.T) {
+	parallelTest(t)
 	sess := newTestServer(t, seedPaymentGraph)
 	res := callTool(t, sess, "callers", map[string]any{"name": "updateStatus"})
 
@@ -159,6 +163,7 @@ func TestReplyAlwaysSetsProvenance(t *testing.T) {
 }
 
 func TestMinimalProfileToolCount(t *testing.T) {
+	parallelTest(t)
 	sess := newTestServer(t, nil)
 	res, err := sess.ListTools(context.Background(), nil)
 	if err != nil {
@@ -183,6 +188,7 @@ func TestMinimalProfileToolCount(t *testing.T) {
 }
 
 func TestProjectOverviewReportsCoverage(t *testing.T) {
+	parallelTest(t)
 	sess := newTestServer(t, seedPaymentGraph)
 	text := resultText(callTool(t, sess, "overview", map[string]any{}))
 
@@ -200,6 +206,7 @@ func TestProjectOverviewReportsCoverage(t *testing.T) {
 }
 
 func TestFindCallersReturnsCallerNotFile(t *testing.T) {
+	parallelTest(t)
 	sess := newTestServer(t, seedPaymentGraph)
 	text := resultText(callTool(t, sess, "callers", map[string]any{"name": "updateStatus"}))
 
@@ -221,6 +228,7 @@ func TestFindCallersReturnsCallerNotFile(t *testing.T) {
 // part of any repository, so an empty result is a LOWER BOUND, and the response
 // must say so.
 func TestEmptyCallersIsNotPresentedAsProof(t *testing.T) {
+	parallelTest(t)
 	sess := newTestServer(t, func(ctx context.Context, reg *registry.Registry, runID int64) {
 		seedPaymentGraph(ctx, reg, runID)
 		// A reference nothing could bind, so coverage is genuinely partial.
@@ -245,6 +253,7 @@ func TestEmptyCallersIsNotPresentedAsProof(t *testing.T) {
 }
 
 func TestUnknownSymbolFailsUsefully(t *testing.T) {
+	parallelTest(t)
 	sess := newTestServer(t, seedPaymentGraph)
 	res := callTool(t, sess, "symbol", map[string]any{"name": "DoesNotExist"})
 	text := resultText(res)
@@ -253,7 +262,90 @@ func TestUnknownSymbolFailsUsefully(t *testing.T) {
 	}
 }
 
+func TestSymbolUnknownKindListsValid(t *testing.T) {
+	parallelTest(t)
+	sess := newTestServer(t, seedPaymentGraph)
+	res := callTool(t, sess, "symbol", map[string]any{"name": "PaymentService", "kind": "klass"})
+	text := resultText(res)
+	if !res.IsError {
+		t.Fatalf("an unknown kind was accepted:\n%s", text)
+	}
+	for _, want := range []string{"klass", "class", "function", "type_alias"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("refusal does not mention %q:\n%s", want, text)
+		}
+	}
+}
+
+// TestGraphSQLIgnoresStagingRun: while a run is being written its rows sit in
+// the same tables as the committed run's. The views the graph tool names
+// show the committed run only.
+func TestGraphSQLIgnoresStagingRun(t *testing.T) {
+	parallelTest(t)
+	ctx := context.Background()
+	db, err := store.OpenMemory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	reg := registry.New(db)
+	run, err := reg.BeginRun(ctx, "fast", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedPaymentGraph(ctx, reg, run.ID)
+	if err := reg.CommitRun(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	staging, err := reg.BeginRun(ctx, "fast", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedPaymentGraph(ctx, reg, staging.ID)
+
+	cfg := config.Defaults()
+	cfg.MCPProfile = config.MCPFull
+	srv, err := New(Deps{Registry: reg, Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientT, serverT := sdk.NewInMemoryTransports()
+	go func() { _ = srv.Run(ctx, serverT) }()
+	client := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, nil)
+	sess, err := client.Connect(ctx, clientT, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sess.Close() })
+
+	count := func(table string) string {
+		res := callTool(t, sess, "graph", map[string]any{"query": "SELECT count(*) AS n FROM " + table})
+		if res.IsError {
+			t.Fatalf("%s: %s", table, resultText(res))
+		}
+		return resultText(res)
+	}
+	if !strings.Contains(count("symbols"), "| 4 |") {
+		t.Fatalf("the staging run's symbols are not in the symbols table:\n%s", count("symbols"))
+	}
+	for _, tbl := range []string{"symbols_v", "files_v"} {
+		if got := count(tbl); !strings.Contains(got, "| 2 |") {
+			t.Errorf("%s shows more than the committed run:\n%s", tbl, got)
+		}
+	}
+	if got := count("committed_edges_v"); !strings.Contains(got, "| 1 |") {
+		t.Errorf("committed_edges_v shows more than the committed run:\n%s", got)
+	}
+	d := toolDescriptions()["graph"]
+	for _, want := range []string{"symbols_v", "files_v", "committed_edges_v", "fqn", "start_line"} {
+		if !strings.Contains(d, want) {
+			t.Errorf("graph description does not mention %q", want)
+		}
+	}
+}
+
 func TestEmptyArgumentsRejected(t *testing.T) {
+	parallelTest(t)
 	sess := newTestServer(t, seedPaymentGraph)
 	for _, tool := range []string{"search", "symbol", "callers"} {
 		res := callTool(t, sess, tool, map[string]any{"name": "", "query": ""})
@@ -275,6 +367,7 @@ func TestEmptyArgumentsRejected(t *testing.T) {
 // user fixes with one command. "Not a protocol error" was necessary and is
 // still asserted; it was not sufficient.
 func TestNoIndexIsGuidanceNotAFailure(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	db, err := store.OpenMemory(ctx)
 	if err != nil {
@@ -323,6 +416,7 @@ func TestNoIndexIsGuidanceNotAFailure(t *testing.T) {
 // guarantee has to be verified on that path independently: a fix that only
 // covers overview leaves this one broken.
 func TestFindCallersNoIndexIsGuidanceNotAFailure(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	db, err := store.OpenMemory(ctx)
 	if err != nil {
@@ -371,6 +465,7 @@ func TestFindCallersNoIndexIsGuidanceNotAFailure(t *testing.T) {
 // fix by asking a better question, or by telling the user to run a command.
 // None of them may set isError.
 func TestRecoverableConditionsAreNotFailures(t *testing.T) {
+	parallelTest(t)
 	sess := newTestServer(t, seedPaymentGraph)
 
 	cases := []struct {
@@ -409,6 +504,7 @@ func TestRecoverableConditionsAreNotFailures(t *testing.T) {
 // TestEmptyIndexIsGuidanceNotFailure: a committed but empty index is a state of
 // the world, not a malfunction. The overview must say so and name the fix.
 func TestEmptyIndexIsGuidanceNotFailure(t *testing.T) {
+	parallelTest(t)
 	sess := newTestServer(t, nil) // committed run, nothing in it
 	res := callTool(t, sess, "overview", map[string]any{})
 	if res.IsError {
@@ -429,6 +525,7 @@ func TestEmptyIndexIsGuidanceNotFailure(t *testing.T) {
 // silent-wrong-answer failure mode the whole package exists to prevent. A
 // closed database stands in for any broken store.
 func TestGenuineMalfunctionStillSetsIsError(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	db, err := store.OpenMemory(ctx)
 	if err != nil {
@@ -479,6 +576,7 @@ func TestGenuineMalfunctionStillSetsIsError(t *testing.T) {
 // mistake, not a state of the repository. It must be flagged, so the agent
 // corrects the call rather than believing the repository is empty.
 func TestMalformedCallStillSetsIsError(t *testing.T) {
+	parallelTest(t)
 	sess := newTestServer(t, seedPaymentGraph)
 	for _, tool := range []string{"search", "symbol", "definition", "callers", "references"} {
 		res := callTool(t, sess, tool, map[string]any{"name": "  ", "query": "  "})
@@ -548,6 +646,7 @@ func seedReferences(ctx context.Context, reg *registry.Registry, runID int64, re
 // — naming the language and the actual rate — and it must say it BEFORE the
 // results, because notes are read in order.
 func TestLowCoverageRelationshipAnswerCarriesTheCaveat(t *testing.T) {
+	parallelTest(t)
 	sess := newTestServer(t, seedLowCoverage)
 	res := callTool(t, sess, "callers", map[string]any{"name": "updateStatus"})
 	text := resultText(res)
@@ -585,6 +684,7 @@ func TestLowCoverageRelationshipAnswerCarriesTheCaveat(t *testing.T) {
 // A caveat printed on every call is a caveat that is read on none, and it costs
 // tokens on every single response. Above the floor the server says nothing.
 func TestGoodCoverageIsSilent(t *testing.T) {
+	parallelTest(t)
 	sess := newTestServer(t, seedHighCoverage)
 	text := resultText(callTool(t, sess, "callers", map[string]any{"name": "updateStatus"}))
 	if strings.Contains(text, "COVERAGE TOO LOW") || strings.Contains(text, "COVERAGE UNKNOWN") {
@@ -596,6 +696,7 @@ func TestGoodCoverageIsSilent(t *testing.T) {
 // pending has NOT been measured at 0%. "Never looked" and "looked and found
 // nothing" are different claims, and only one of them is fixed by resolving.
 func TestUnresolvedIndexSaysCoverageIsUnknown(t *testing.T) {
+	parallelTest(t)
 	sess := newTestServer(t, func(ctx context.Context, reg *registry.Registry, runID int64) {
 		seedPaymentGraph(ctx, reg, runID)
 		seedReferences(ctx, reg, runID, 0, 0, 0)
@@ -617,6 +718,7 @@ func TestUnresolvedIndexSaysCoverageIsUnknown(t *testing.T) {
 
 // TestCoverageGateClassification is the table behind the prose above.
 func TestCoverageGateClassification(t *testing.T) {
+	parallelTest(t)
 	cases := []struct {
 		name         string
 		stats        registry.ResolutionStats
@@ -670,6 +772,7 @@ func TestCoverageGateClassification(t *testing.T) {
 // against literals: the assertion is that the two agree, which no amount of
 // rewording either one can quietly break.
 func TestCaveatAndVerdictReachTheModelAsText(t *testing.T) {
+	parallelTest(t)
 	sess := newTestServer(t, seedPaymentGraph)
 	res := callTool(t, sess, "callers", map[string]any{"name": "updateStatus"})
 
@@ -713,6 +816,7 @@ func TestCaveatAndVerdictReachTheModelAsText(t *testing.T) {
 // site, the promise is testable — and this test is what keeps a tool added
 // tomorrow from silently opting out.
 func TestEveryConfidenceCarryingToolGetsAVerdict(t *testing.T) {
+	parallelTest(t)
 	sess := newTestServer(t, seedPaymentGraph)
 
 	for _, tc := range []struct {
@@ -754,6 +858,7 @@ func TestEveryConfidenceCarryingToolGetsAVerdict(t *testing.T) {
 // 7 to review" and then listed nothing, leaving the agent a count it could not
 // act on.
 func TestRenamePlanListsItsSitesInText(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedPaymentGraph)
 	res := callTool(t, sess, "rename", map[string]any{"name": "updateStatus", "new_name": "setStatus"})
 
@@ -836,6 +941,7 @@ func seedFilteredNonCallRefs(ctx context.Context, reg *registry.Registry, runID 
 // reports "1". That is a true statement about a filtered set stated with the
 // grammar of a total, and the note has to say which it is.
 func TestFilteredNonCallCountNamesItsFloor(t *testing.T) {
+	parallelTest(t)
 	sess := newTestServer(t, seedFilteredNonCallRefs)
 
 	filtered := resultText(callTool(t, sess, "callers",
@@ -868,6 +974,7 @@ func TestFilteredNonCallCountNamesItsFloor(t *testing.T) {
 // overwhelmingly library calls, so it reads as a defect rate while mostly
 // describing a dependency surface. The floor moves with the denominator.
 func TestCoverageVerdictsAgreeAcrossTools(t *testing.T) {
+	parallelTest(t)
 	// The shape of this repository's own index: a minority of ALL references
 	// bound, a large majority of the BINDABLE ones.
 	cases := []registry.ResolutionStats{

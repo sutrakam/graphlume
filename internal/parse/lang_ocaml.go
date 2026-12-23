@@ -1,7 +1,7 @@
 package parse
 
 import (
-	"regexp"
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"strings"
 
 	ts "github.com/odvcencio/gotreesitter"
@@ -68,11 +68,12 @@ const ocamlCalls = `
 // file's name, and the resolver reads it from there.
 func ocamlOwners(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
 	var fixes map[uint32]definitionFix
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if !strings.HasPrefix(tag.Kind, "definition.") {
 			continue
 		}
-		n := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		n := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		isModule := kindFromTag(tag.Kind) == model.KindPackage
 		var chain []string
 		for p := n; p != nil; p = p.Parent() {
@@ -129,8 +130,8 @@ func ocamlImport(_ string, imp Import) []Import {
 }
 
 var (
-	ocamlOpenStmt  = regexp.MustCompile(`^(?:open|include)!?\s+([A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*)\s*$`)
-	ocamlAliasStmt = regexp.MustCompile(`^module\s+([A-Z][A-Za-z0-9_']*)\s*=\s*([A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*)\s*$`)
+	ocamlOpenStmt  = relazy.New(`^(?:open|include)!?\s+([A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*)\s*$`)
+	ocamlAliasStmt = relazy.New(`^module\s+([A-Z][A-Za-z0-9_']*)\s*=\s*([A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*)\s*$`)
 )
 
 // ocamlItems are the patterns for one declaration. Each is one pattern, not an
@@ -235,4 +236,4 @@ func ocamlDefinitions() string {
 	return strings.Join(out, "\n")
 }
 
-var ocamlKindCapture = regexp.MustCompile(`@definition\.[a-z_]+`)
+var ocamlKindCapture = relazy.New(`@definition\.[a-z_]+`)

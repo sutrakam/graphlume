@@ -142,18 +142,21 @@ func TestNoPackageLevelMutableStateInTheEngines(t *testing.T) {
 // commands use the same door, so the door is enforced here rather than left to
 // review. init is exempt: it creates the database and migrates it explicitly.
 func TestCLIOpensTheIndexThroughOneDoor(t *testing.T) {
-	out, err := exec.Command("grep", "-rn", "store.Open(", "../../internal/cli/").Output()
+	// internal/store's Open only: sharedstore.Open (and any other package's
+	// Open whose name ends in "store") opens no index and is not this door.
+	out, err := exec.Command("grep", "-rnE", `(^|[^A-Za-z0-9_])store\.Open\(`, "../../internal/cli/").Output()
 	if err != nil && len(out) == 0 {
 		t.Fatalf("grep failed: %v", err)
 	}
 
 	// file -> why a raw open is correct there.
 	exempt := map[string]string{
-		"opendb.go":   "defines the sanctioned doors",
-		"commands.go": "init creates the database and migrates it explicitly",
-		"init.go":     "init creates the database and migrates it explicitly",
-		"setup.go":    "setup creates the database and migrates it explicitly",
-		"bundle.go":   "probes a throwaway in-memory database for the SQLite version and FTS5; never opens the index",
+		"opendb.go":        "defines the sanctioned doors",
+		"commands.go":      "init creates the database and migrates it explicitly",
+		"init.go":          "init creates the database and migrates it explicitly",
+		"setup.go":         "setup creates the database and migrates it explicitly",
+		"doctor_engine.go": "opens its own throwaway copies of the index to run each engine on; the source index goes through openReadOnlySingle",
+		"bundle.go":        "probes a throwaway in-memory database for the SQLite version and FTS5; never opens the index",
 	}
 
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
@@ -170,5 +173,144 @@ func TestCLIOpensTheIndexThroughOneDoor(t *testing.T) {
 		}
 		t.Errorf("single-door rule: %s calls store.Open directly — use openWritable or "+
 			"openReadOnly (internal/cli/opendb.go) so the schema version is asserted", line)
+	}
+}
+
+// TestSemanticModelCannotDialOrGrade enforces two invariants of the opt-in
+// semantic search plan: loading and running the embedding model makes no
+// network request (the download, when consented to, lives elsewhere), and a
+// semantic hit is a discovery mode, never a confidence tier — so the package
+// that produces vectors must not reach the network or the confidence model.
+func TestSemanticModelCannotDialOrGrade(t *testing.T) {
+	out, err := exec.Command("go", "list", "-deps", "github.com/sutrakam/graphlume/internal/semantic").Output()
+	if err != nil {
+		t.Fatalf("go list -deps: %v", err)
+	}
+	for _, dep := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		switch {
+		case dep == "net" || strings.HasPrefix(dep, "net/"):
+			t.Errorf("semantic invariant: internal/semantic depends on %q — the model must never touch the network", dep)
+		case dep == "github.com/sutrakam/graphlume/pkg/model":
+			t.Errorf("semantic invariant: internal/semantic depends on pkg/model — a semantic hit is a discovery mode, not a confidence")
+		case dep == "github.com/sutrakam/graphlume/internal/mcp":
+			t.Errorf("semantic invariant: internal/semantic depends on internal/mcp")
+		}
+	}
+}
+
+// TestNoMCPPathCanEnableSemantic enforces the plan's second invariant: no
+// agent can trigger a model download. The MCP server must not reach the
+// package that downloads the model (or the download path at all), and must
+// not write the user's consent.
+func TestNoMCPPathCanEnableSemantic(t *testing.T) {
+	out, err := exec.Command("go", "list", "-deps", "github.com/sutrakam/graphlume/internal/mcp").Output()
+	if err != nil {
+		t.Fatalf("go list -deps: %v", err)
+	}
+	for _, dep := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		switch dep {
+		case "github.com/sutrakam/graphlume/internal/semantic/fetch",
+			"github.com/sutrakam/graphlume/internal/download":
+			t.Errorf("semantic invariant: internal/mcp depends on %q — no MCP tool may enable semantic search or download a model", dep)
+		}
+	}
+	grep, err := exec.Command("grep", "-rln", "--include=*.go", "-e", "RecordSemanticConsent", "-e", "ClearSemanticConsent", "../../internal/mcp/").Output()
+	if err == nil {
+		for _, f := range strings.Split(strings.TrimSpace(string(grep)), "\n") {
+			if f != "" && !strings.HasSuffix(f, "_test.go") {
+				t.Errorf("semantic invariant: %s changes the semantic consent — only the CLI may", f)
+			}
+		}
+	}
+}
+
+// TestStackTraceParserReadsTextOnly keeps the stack-trace parser a parser: it
+// turns pasted text into frames and knows nothing of the index, the disk or
+// the network. Which frames belong to the repository is the resolver's
+// question (internal/capability/tracelookup), and keeping the two apart is
+// what lets the parsers be fuzzed on bytes alone.
+func TestStackTraceParserReadsTextOnly(t *testing.T) {
+	for _, imp := range imports(t, "github.com/sutrakam/graphlume/internal/stacktrace") {
+		switch {
+		case strings.HasPrefix(imp, "github.com/sutrakam/graphlume/"):
+			t.Errorf("layering rule: internal/stacktrace imports %q — the parser must not depend on the index or any other layer", imp)
+		case imp == "os" || imp == "net" || strings.HasPrefix(imp, "net/") || strings.HasPrefix(imp, "database/"):
+			t.Errorf("layering rule: internal/stacktrace imports %q — the parser reads the text it is given and nothing else", imp)
+		}
+	}
+}
+
+// TestGeneratedHeaderReaderReadsTextOnly keeps the generated-file header
+// reader a parser of the bytes it is handed: which indexed file a header's
+// source names is the redirect's question (internal/capability/redirect),
+// asked of the index at lookup time, never of the disk.
+func TestGeneratedHeaderReaderReadsTextOnly(t *testing.T) {
+	for _, imp := range imports(t, "github.com/sutrakam/graphlume/internal/analyze/generated") {
+		switch {
+		case strings.HasPrefix(imp, "github.com/sutrakam/graphlume/"):
+			t.Errorf("layering rule: internal/analyze/generated imports %q — the header reader must not depend on any other layer", imp)
+		case imp == "os" || imp == "net" || strings.HasPrefix(imp, "net/") || strings.HasPrefix(imp, "database/"):
+			t.Errorf("layering rule: internal/analyze/generated imports %q — it reads the bytes it is given and nothing else", imp)
+		}
+	}
+}
+
+// TestWorkspaceManifestsAreReadNeverRun enforces the --workspace promise:
+// go.work, pnpm-workspace.yaml, pom.xml and BUILD files are read as text,
+// never handed to go, pnpm, mvn or bazel, and never fetched. The package
+// that reads them must not reach a process, the network or another layer.
+func TestWorkspaceManifestsAreReadNeverRun(t *testing.T) {
+	out, err := exec.Command("go", "list", "-deps", "github.com/sutrakam/graphlume/internal/acquire/monorepo").Output()
+	if err != nil {
+		t.Fatalf("go list -deps: %v", err)
+	}
+	for _, dep := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		switch {
+		case dep == "os/exec" || dep == "syscall/exec":
+			t.Errorf("workspace rule: internal/acquire/monorepo depends on %q — a manifest is read, never run", dep)
+		case dep == "net" || strings.HasPrefix(dep, "net/"):
+			t.Errorf("workspace rule: internal/acquire/monorepo depends on %q — nothing a manifest names is fetched", dep)
+		// internal/globmatch is the one "**" matcher every package must use
+		// (internal/archtest: TestArchNoRecursiveDoubleStar); it is pure text
+		// matching, and the checks above still cover what it imports.
+		case strings.HasPrefix(dep, "github.com/sutrakam/graphlume/") &&
+			dep != "github.com/sutrakam/graphlume/internal/acquire/monorepo" &&
+			dep != "github.com/sutrakam/graphlume/internal/globmatch":
+			t.Errorf("workspace rule: internal/acquire/monorepo depends on %q — it reads manifests and nothing else", dep)
+		}
+	}
+}
+
+// TestDepsIndexCannotDownload enforces the deps.db invariant (roadmap §5b):
+// a dependency's source is read from where its ecosystem already put it and
+// is never fetched. The package that fills deps.db must therefore not reach
+// an HTTP or TLS client, nor the packages that download indexers and models,
+// and no download decision exists in it for the policy lock to have to gate.
+// (It may reach "net" itself: the SQLite driver and the path checks import
+// it for address types, which open no connection.)
+func TestDepsIndexCannotDownload(t *testing.T) {
+	out, err := exec.Command("go", "list", "-deps", "github.com/sutrakam/graphlume/internal/deps").Output()
+	if err != nil {
+		t.Fatalf("go list -deps: %v", err)
+	}
+	for _, dep := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		switch {
+		case dep == "net/http" || strings.HasPrefix(dep, "net/http/") || dep == "crypto/tls":
+			t.Errorf("deps invariant: internal/deps depends on %q; deps.db is filled from local sources only", dep)
+		case dep == "github.com/sutrakam/graphlume/internal/download",
+			dep == "github.com/sutrakam/graphlume/internal/semantic/fetch":
+			t.Errorf("deps invariant: internal/deps depends on %q, which downloads", dep)
+		}
+	}
+}
+
+// The status line runs every few seconds inside another program's interface:
+// the package behind it must not reach a file, process, network or database.
+func TestCacheObservationIsPure(t *testing.T) {
+	allowed := map[string]bool{"encoding/json": true, "fmt": true, "io": true, "math": true, "strings": true, "time": true}
+	for _, imp := range imports(t, "github.com/sutrakam/graphlume/internal/cacheobs") {
+		if !allowed[imp] {
+			t.Errorf("internal/cacheobs imports %q", imp)
+		}
 	}
 }

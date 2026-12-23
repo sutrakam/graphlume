@@ -290,6 +290,17 @@ func TestExpressMountShapes(t *testing.T) {
 			"app.js":          "const { usersRouter } = require('./routes/users');\nconst app = express();\napp.use('/users', usersRouter);\n",
 			"routes/users.js": "const express = require('express');\nconst usersRouter = express.Router();\nusersRouter.get('/:id', getUser);\nmodule.exports = { usersRouter };\n",
 		}, "GET /users/:id"},
+		{"routers chained on a router made in place, exported as the default", map[string]string{
+			"src/main.ts":                            "import express from 'express';\nimport routes from './app/routes/routes';\nconst app = express();\napp.use(cors());\napp.use(routes);\n",
+			"src/app/routes/routes.ts":               "import { Router } from 'express';\nimport tagsController from './tag/tag.controller';\nimport authController from './auth/auth.controller';\nconst api = Router()\n  .use(tagsController)\n  .use(authController);\n\nexport default Router().use('/api', api);\n",
+			"src/app/routes/tag/tag.controller.ts":   "import { Router } from 'express';\nconst router = Router();\nrouter.get('/tags', getTags);\nexport default router;\n",
+			"src/app/routes/auth/auth.controller.ts": "import { Router } from 'express';\nconst router = Router();\nrouter.get('/user', me);\nexport default router;\n",
+		}, "GET /api/tags"},
+		{"koa-router: use(router) and routes() mounts", map[string]string{
+			"src/lib/app.js":            "const Koa = require('koa');\nconst app = new Koa();\nconst routes = require('../routes');\napp.use(routes.routes());\napp.use(routes.allowedMethods());\nmodule.exports = app;\n",
+			"src/routes/index.js":       "const Router = require('koa-router');\nconst router = new Router();\nconst api = new Router();\nconst tags = require('./tags-router');\napi.use(tags);\nrouter.use('/api', api.routes());\nmodule.exports = router;\n",
+			"src/routes/tags-router.js": "const Router = require('koa-router');\nconst ctrl = require('../controllers').tags;\nconst router = new Router();\nrouter.get('/tags', ctrl.get);\nmodule.exports = router.routes();\n",
+		}, "GET /api/tags"},
 		{"served under two prefixes: left as declared", map[string]string{
 			"app.js":          "const users = require('./routes/users');\nconst app = express();\napp.use('/v1', users);\napp.use('/v2', users);\n",
 			"routes/users.js": expressUsersJS,
@@ -351,5 +362,64 @@ func TestExpressMountNamesAreRecomputed(t *testing.T) {
 	}
 	if st, err = MountExpressRouters(ctx, reg, runID); err != nil || st.Renamed != 1 {
 		t.Fatalf("restore pass renamed %d, err %v; want 1", st.Renamed, err)
+	}
+}
+
+// A Django project: the root urlconf includes an app's urlconf by dotted
+// module, which itself includes another; the router of a DRF viewset lives in
+// the innermost one.
+func TestDjangoIncludeComposed(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"shop/urls.py": `from django.urls import path, include
+
+urlpatterns = [
+    path("api/", include("catalog.urls")),
+]
+`,
+		"catalog/views.py": `from rest_framework import viewsets
+
+
+class BookViewSet(viewsets.ReadOnlyModelViewSet):
+    pass
+`,
+		"catalog/urls.py": `from django.urls import path, include
+from rest_framework.routers import DefaultRouter
+from catalog.views import BookViewSet
+
+router = DefaultRouter()
+router.register("books", BookViewSet)
+
+urlpatterns = [
+    path("featured/", views.featured),
+    path("v2/", include("catalog.v2.urls")),
+    path("", include(router.urls)),
+]
+`,
+		"catalog/v2/urls.py": `from django.urls import path
+urlpatterns = [
+    path("search/", views.search),
+]
+`,
+	})
+	reg, runID, _ := indexTree(t, root, filepath.Join(t.TempDir(), "index.db"))
+	endpoints, err := reg.EndpointReport(ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, e := range endpoints {
+		got[e.Signature] = true
+	}
+	for _, w := range []string{
+		"ANY /api/featured/",
+		"ANY /api/v2/search/",
+		"GET /api/books/",
+		"GET /api/books/{pk}/",
+	} {
+		if !got[w] {
+			t.Errorf("missing %q; got %v", w, got)
+		}
 	}
 }

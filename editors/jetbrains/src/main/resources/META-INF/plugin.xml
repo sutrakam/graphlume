@@ -1,0 +1,16 @@
+<idea-plugin>
+  <id>dev.graphlume.mcp</id>
+  <name>GraphLume</name>
+  <vendor>Sutrakam</vendor>
+  <description>Registers the GraphLume MCP server with Junie through graphlume setup.</description>
+  <depends>com.intellij.modules.platform</depends>
+  <extensions defaultExtensionNs="com.intellij">
+    <notificationGroup id="GraphLume" displayType="BALLOON"/>
+  </extensions>
+  <actions>
+    <action id="dev.graphlume.Setup" class="dev.graphlume.SetupAction" text="Register GraphLume MCP Server"
+            description="Run graphlume setup for Junie">
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
+  </actions>
+</idea-plugin>

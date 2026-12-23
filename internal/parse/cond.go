@@ -135,6 +135,36 @@ type condGroup struct {
 	live bool
 }
 
+// utf8BOM is the byte order mark an editor may write at the start of a file.
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
+
+// bomLen is the length of the byte order mark src starts with, or 0. A
+// directive on the first line of a file that has one is still at the start
+// of its line.
+func bomLen(src []byte) int {
+	if bytes.HasPrefix(src, utf8BOM) {
+		return len(utf8BOM)
+	}
+	return 0
+}
+
+// lineCommentEnd returns the index of the newline that ends the line comment
+// starting at i, or len(src). With continued (C and C++), a backslash before
+// "\n" or "\r\n" carries the comment onto the next line.
+func lineCommentEnd(src []byte, i int, continued bool) int {
+	n := len(src)
+	for i < n && src[i] != '\n' {
+		if continued && src[i] == '\\' && i+1 < n {
+			i++
+			if src[i] == '\r' && i+1 < n && src[i+1] == '\n' {
+				i++
+			}
+		}
+		i++
+	}
+	return i
+}
+
 // scanCondDirectives returns every conditional directive of src in order,
 // with the brace depth where each stands. Comments, strings and character
 // literals are skipped; every other preprocessor line is consumed whole, so a
@@ -155,7 +185,7 @@ func scanCondDirectives(src []byte, csharp bool) []condDirective {
 			pending = -1
 		}
 	}
-	for i := 0; i < n; {
+	for i := bomLen(src); i < n; {
 		c := src[i]
 		switch {
 		case c == '\n':
@@ -164,12 +194,7 @@ func scanCondDirectives(src []byte, csharp bool) []condDirective {
 		case c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v':
 			i++
 		case c == '/' && i+1 < n && src[i+1] == '/':
-			for i < n && src[i] != '\n' {
-				if !csharp && src[i] == '\\' && i+1 < n {
-					i++
-				}
-				i++
-			}
+			i = lineCommentEnd(src, i, !csharp)
 		case c == '/' && i+1 < n && src[i+1] == '*':
 			i = skipBlockComment(src, i)
 		case c == '#' && lineStart:
@@ -244,12 +269,7 @@ func directiveEnd(src []byte, i int, csharp bool) int {
 			continue
 		case src[i] == '/' && i+1 < n && src[i+1] == '/':
 			// A line comment ends at the newline, honouring a continuation in C.
-			for i < n && src[i] != '\n' {
-				if !csharp && src[i] == '\\' && i+1 < n {
-					i++
-				}
-				i++
-			}
+			i = lineCommentEnd(src, i, !csharp)
 			continue
 		}
 		i++
@@ -585,6 +605,14 @@ type condPlan struct {
 
 func (p *condPlan) empty() bool { return p == nil || !p.anySelected() }
 
+// selectAll masks every group.
+func (p *condPlan) selectAll(src []byte) {
+	for i := range p.selected {
+		p.selected[i] = true
+	}
+	p.computeBlanked(src)
+}
+
 func (p *condPlan) anySelected() bool {
 	for _, s := range p.selected {
 		if s {
@@ -786,6 +814,32 @@ func (p *condPlan) apply(src []byte) []byte {
 }
 
 // inBlanked reports whether byte offset pos lies in a blanked branch.
+// followingErrors lists, for every masked group that an error span touches,
+// the line after the group's `#endif`. A declaration the group cut apart
+// ends there: `: a(x),` `#ifdef` `b(0),` `#endif` `c(y) {}` leaves `c(y)
+// {}` read as a function of its own, outside any error node, where
+// gotreesitter v0.59's recovery puts the error inside the group instead of
+// around the whole constructor. The guard treats a definition the plain
+// parse read on that line as one read next to an error.
+func (p *condPlan) followingErrors(src []byte, errs []condSpan) []condSpan {
+	if p == nil {
+		return nil
+	}
+	var out []condSpan
+	for i, g := range p.groups {
+		if !p.selected[i] || g.end <= 0 {
+			continue
+		}
+		for _, e := range errs {
+			if e.start < g.end && e.end > g.start {
+				out = append(out, condSpan{g.end, endOfNextLine(src, g.end-1)})
+				break
+			}
+		}
+	}
+	return out
+}
+
 func (p *condPlan) inBlanked(pos int) bool {
 	if p == nil {
 		return false
@@ -796,4 +850,56 @@ func (p *condPlan) inBlanked(pos int) bool {
 		}
 	}
 	return false
+}
+
+// selectCSModifierGroups adds to the plan every C# group that holds nothing
+// but declaration modifiers:
+//
+//	#if !CSX_MAYBE_INTERNAL
+//	    public
+//	#endif
+//	    abstract class Maybe<T>
+//
+// The pure-Go runtime can read a file written that way without the
+// declarations, with an error node at the end of the file or with none at
+// all: CSharpx's Maybe.cs and RailwaySharp's ErrorHandling.cs (vendored by
+// commandline, and copied into other projects) came out as their namespace
+// alone, so none of their types or methods was a definition. A single-branch
+// group is masked by blanking its two directive lines, which keeps every byte
+// of its body: nothing the plain parse read is lost, and the guard in
+// cmacro.go still decides between the two readings.
+func (p *condPlan) selectCSModifierGroups(src []byte) {
+	for i := range p.groups {
+		g := &p.groups[i]
+		if len(g.branches) != 1 || g.keep != 0 {
+			continue
+		}
+		b := g.branches[0]
+		if b.bodyEnd <= b.bodyStart || b.bodyEnd > len(src) {
+			continue
+		}
+		words := strings.Fields(string(src[b.bodyStart:b.bodyEnd]))
+		if len(words) == 0 {
+			continue
+		}
+		only := true
+		for _, w := range words {
+			if !csModifiers[w] {
+				only = false
+				break
+			}
+		}
+		if only {
+			p.selected[i] = true
+		}
+	}
+	p.computeBlanked(src)
+}
+
+// csModifiers are the C# declaration modifiers a group may hold alone.
+var csModifiers = map[string]bool{
+	"public": true, "internal": true, "private": true, "protected": true,
+	"static": true, "sealed": true, "abstract": true, "partial": true,
+	"readonly": true, "virtual": true, "override": true, "new": true,
+	"unsafe": true, "extern": true,
 }

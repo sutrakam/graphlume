@@ -3,6 +3,8 @@ package registry
 import (
 	"context"
 	"fmt"
+
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // LinkExplicitImplementations records the method-level IMPLEMENTS edge a C#
@@ -22,13 +24,13 @@ import (
 // The edge is as strong as the type-level edge it rests on, never `exact`
 // (nothing here is compiler output). It returns the number of edges added.
 func (r *Registry) LinkExplicitImplementations(ctx context.Context, runID int64) (int, error) {
-	res, err := r.db.ExecContext(ctx, `
+	res, err := r.db.ExecWrite(ctx, `
 		INSERT OR IGNORE INTO edges
-		       (index_run_id, src_id, dst_id, kind, confidence,
-		        evidence_file, evidence_line, evidence_col, source, detail)
-		SELECT m.index_run_id, m.id, im.id, 'IMPLEMENTS',
+		       (index_run_id, src_id, dst_id, kind_id, confidence,
+		        evidence_file_id, evidence_line, evidence_col, source_id, detail)
+		SELECT m.index_run_id, m.id, im.id, `+store.KindID("'IMPLEMENTS'")+`,
 		       CASE WHEN te.confidence = 'exact' THEN 'high' ELSE te.confidence END,
-		       f.path, m.start_line, m.start_col, 'source_code',
+		       f.id, m.start_line, m.start_col, `+store.SourceID("'source_code'")+`,
 		       'explicit interface implementation'
 		  FROM files f
 		 CROSS JOIN symbols m ON m.file_id = f.id
@@ -36,7 +38,7 @@ func (r *Registry) LinkExplicitImplementations(ctx context.Context, runID int64)
 		       AND o.fqn = substr(m.fqn, 1, length(m.fqn) - length(substr(m.name, instr(m.name, '.') + 1)) - 1)
 		 CROSS JOIN edges te ON te.src_id = o.id
 		       AND te.index_run_id = m.index_run_id
-		       AND te.kind IN ('IMPLEMENTS', 'EXTENDS')
+		       AND te.kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('IMPLEMENTS', 'EXTENDS'))
 		 CROSS JOIN symbols t ON t.id = te.dst_id
 		       AND t.kind = 'interface'
 		       AND t.name = substr(m.name, 1, instr(m.name, '.') - 1)

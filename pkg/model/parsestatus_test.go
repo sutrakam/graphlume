@@ -58,12 +58,16 @@ func TestFormatParseErrorRoundTrips(t *testing.T) {
 		ParseReasonGrammarUnavailable: ParseStatusSkipped,
 		ParseReasonNoGrammar:          ParseStatusSkipped,
 		ParseReasonTooLarge:           ParseStatusSkipped,
+		ParseReasonOversized:          ParseStatusSkipped,
 		ParseReasonEmpty:              ParseStatusSkipped,
 		ParseReasonBinary:             ParseStatusSkipped,
 		ParseReasonSymlink:            ParseStatusSkipped,
 		ParseReasonSymlinkEscape:      ParseStatusSkipped,
 		ParseReasonIrregular:          ParseStatusSkipped,
 		ParseReasonUnreadable:         ParseStatusSkipped,
+		ParseReasonDataDump:           ParseStatusSkipped,
+		ParseReasonLFSPointer:         ParseStatusSkipped,
+		ParseReasonControlChar:        ParseStatusSkipped,
 	}
 	if len(statusOf) != len(knownParseReasons) {
 		t.Fatalf("this test covers %d reasons, the package knows %d: add the new one here", len(statusOf), len(knownParseReasons))

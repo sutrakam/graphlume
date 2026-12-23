@@ -39,7 +39,8 @@
 package api
 
 import (
-	"regexp"
+	"github.com/sutrakam/graphlume/internal/relazy"
+	"strconv"
 	"strings"
 
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -62,6 +63,35 @@ const (
 	FrameworkCSharpMinimal Framework = "csharp-minimal"
 	FrameworkRustActix     Framework = "rust-actix"
 	FrameworkRustAxum      Framework = "rust-axum"
+	FrameworkASPNetMVC     Framework = "aspnet-mvc"
+	FrameworkRails         Framework = "rails"
+	FrameworkLaravel       Framework = "laravel"
+	FrameworkSymfony       Framework = "symfony"
+	FrameworkPhoenix       Framework = "phoenix"
+	FrameworkSvelteKit     Framework = "sveltekit"
+	FrameworkNuxt          Framework = "nuxt"
+	FrameworkRemix         Framework = "remix"
+	FrameworkTRPC          Framework = "trpc"
+	FrameworkRustRocket    Framework = "rust-rocket"
+	FrameworkJAXRS         Framework = "jax-rs"
+	FrameworkMicronaut     Framework = "micronaut"
+	FrameworkKtor          Framework = "ktor"
+	FrameworkFastify       Framework = "fastify"
+	FrameworkNodeHTTP      Framework = "node-http"
+	FrameworkHono          Framework = "hono"
+	FrameworkExpo          Framework = "expo"
+	FrameworkSinatra       Framework = "sinatra"
+	FrameworkPlay          Framework = "play"
+	FrameworkKoa           Framework = "koa"
+	FrameworkVapor         Framework = "vapor"
+	FrameworkHapi          Framework = "hapi"
+	FrameworkGrape         Framework = "grape"
+
+	// Client-side routers: their routes are pages (UIRouteMethod), not HTTP.
+	FrameworkVueRouter       Framework = "vue-router"
+	FrameworkAngularRouter   Framework = "angular-router"
+	FrameworkReactRouter     Framework = "react-router"
+	FrameworkReactNavigation Framework = "react-navigation"
 )
 
 // Route is one discovered HTTP endpoint.
@@ -78,6 +108,16 @@ type Route struct {
 	// Handler is the function or method name the route dispatches to, where
 	// the framework's syntax makes it recoverable.
 	Handler string
+	// HandlerRecv is the type the handler is a method of, where the route
+	// writes it as `value.Method` and the value's type is plain in the file
+	// (`capture := &CaptureHandler{...}`, `Health{}.Serve`, a method's own
+	// receiver). Several types commonly share a method name (every HTTP
+	// handler has Serve), so the name alone cannot say which one is meant.
+	HandlerRecv string
+	// HandlerSelector marks a handler written as `value.Method` whose value's
+	// type is not plain in the file: the bare name then proves nothing about
+	// which type's method it is.
+	HandlerSelector bool
 	// Middlewares is the ordered list of middleware handler names associated
 	// with this route.
 	Middlewares []string
@@ -99,6 +139,23 @@ type Route struct {
 	// only when the code runs: a loop over a table that is not a literal, a
 	// function argument. The path is reported as written.
 	Runtime bool
+	// InlineStart and InlineEnd are the 1-based lines of a handler written as
+	// a function literal in the route call itself (an arrow function, a
+	// lambda, a closure, a trailing block). Such a handler has no name; the
+	// analysis gives it a symbol of its own spanning these lines, so what the
+	// literal calls and reads is attributed to the route's handler and not to
+	// the enclosing function. Zero when the handler is named.
+	InlineStart, InlineEnd int
+	// InlineStartCol and InlineEndCol are the literal's 0-based byte columns
+	// on those lines, the end one past its last byte, so its symbol holds the
+	// literal and not the route call around it. Both zero when not known.
+	InlineStartCol, InlineEndCol int
+}
+
+// InlineHandlerName is the name of the symbol that stands for a handler
+// written as a function literal starting on a line.
+func InlineHandlerName(line int) string {
+	return "(inline handler line " + strconv.Itoa(line) + ")"
 }
 
 // Signature renders a route the way a person writes it in a ticket.
@@ -118,8 +175,72 @@ func SupportedFrameworks() []Framework {
 	return []Framework{
 		FrameworkSpring, FrameworkGoHTTP, FrameworkGoChi,
 		FrameworkFastAPI, FrameworkFlask, FrameworkDjango, FrameworkExpress,
-		FrameworkNest, FrameworkNext,
-		FrameworkCSharpMinimal, FrameworkRustActix, FrameworkRustAxum,
+		FrameworkNest, FrameworkNext, FrameworkSvelteKit, FrameworkNuxt, FrameworkRemix, FrameworkTRPC,
+		FrameworkCSharpMinimal, FrameworkRustActix, FrameworkRustRocket, FrameworkRustAxum,
+		FrameworkASPNetMVC, FrameworkRails, FrameworkLaravel, FrameworkSymfony, FrameworkPhoenix,
+		FrameworkJAXRS, FrameworkMicronaut, FrameworkKtor, FrameworkFastify,
+		FrameworkNodeHTTP, FrameworkHono, FrameworkExpo,
+		FrameworkSinatra, FrameworkPlay, FrameworkKoa, FrameworkVapor, FrameworkHapi, FrameworkGrape,
+		FrameworkGRPC, FrameworkGraphQL, FrameworkWebSocket, FrameworkMCP,
+		FrameworkVueRouter, FrameworkAngularRouter, FrameworkReactRouter, FrameworkReactNavigation,
+	}
+}
+
+// FrameworkLanguages names, for every framework SupportedFrameworks lists,
+// the grammars (as `graphlume languages` names them) whose files Extract
+// reads for it. It is the route column of docs/reference/languages.md.
+// Kotlin files are read by the JVM extractors; every JS-family file (.js,
+// .ts, .tsx, .vue, .svelte, .astro) by the JS ones.
+func FrameworkLanguages() map[Framework][]string {
+	js := []string{"javascript", "tsx", "typescript"}
+	jvm := []string{"java", "kotlin"}
+	return map[Framework][]string{
+		FrameworkSpring:    jvm,
+		FrameworkJAXRS:     jvm,
+		FrameworkMicronaut: jvm,
+		FrameworkKtor:      {"kotlin"},
+		FrameworkGoHTTP:    {"go"},
+		FrameworkGoChi:     {"go"},
+		FrameworkFastAPI:   {"python"},
+		FrameworkFlask:     {"python"},
+		FrameworkDjango:    {"python"},
+		FrameworkExpress:   js,
+		FrameworkNest:      js,
+		FrameworkNext:      js,
+		FrameworkRemix:     js,
+		FrameworkTRPC:      js,
+		FrameworkFastify:   js,
+		FrameworkNodeHTTP:  js,
+		FrameworkHono:      js,
+		FrameworkExpo:      js,
+		FrameworkSinatra:   {"ruby"},
+		// Play's conf/routes has no grammar of its own; it is listed under the
+		// languages of the controllers it points at.
+		FrameworkPlay:          {"java", "scala"},
+		FrameworkKoa:           js,
+		FrameworkVapor:         {"swift"},
+		FrameworkHapi:          js,
+		FrameworkGrape:         {"ruby"},
+		FrameworkSvelteKit:     {"javascript", "svelte", "typescript"},
+		FrameworkNuxt:          {"javascript", "typescript"},
+		FrameworkCSharpMinimal: {"c_sharp"},
+		FrameworkASPNetMVC:     {"c_sharp"},
+		FrameworkRustActix:     {"rust"},
+		FrameworkRustRocket:    {"rust"},
+		FrameworkRustAxum:      {"rust"},
+		FrameworkRails:         {"ruby"},
+		FrameworkLaravel:       {"php"},
+		FrameworkSymfony:       {"php"},
+		FrameworkPhoenix:       {"elixir"},
+		FrameworkGRPC:          {"proto"},
+		FrameworkGraphQL:       js,
+		FrameworkWebSocket:     {"java", "javascript", "kotlin", "python", "tsx", "typescript"},
+		FrameworkMCP:           {"go", "javascript", "python", "tsx", "typescript"},
+		// A router's table sits in a script; a .vue file's <script> block counts.
+		FrameworkVueRouter:       {"javascript", "typescript", "vue"},
+		FrameworkAngularRouter:   {"typescript"},
+		FrameworkReactRouter:     js,
+		FrameworkReactNavigation: js,
 	}
 }
 
@@ -140,30 +261,88 @@ var httpMethods = map[string]bool{
 // framework's own spelling — an annotation, a router method call — not a bare
 // string that looks like a path.
 func Extract(path string, src []byte) []Route {
+	// Play's routes file has no extension, so no language of its own.
+	if IsPlayRoutesFile(path) {
+		return withPath(extractPlay(path, strings.Split(string(src), "\n")))
+	}
+	// Swift has no other route extractor here, and no languageOf entry.
+	if strings.HasSuffix(path, ".swift") {
+		return withPath(extractVapor(strings.Split(string(src), "\n")))
+	}
 	lang := languageOf(path)
 	if lang == "" {
 		return nil
 	}
 	lines := strings.Split(string(src), "\n")
 
+	// Protocols that ride on any of the languages below: GraphQL resolvers,
+	// WebSocket endpoints and MCP tools are routes as well.
+	extra := extractGraphQLResolvers(lang, lines)
+	extra = append(extra, extractWebSocketRoutes(lang, lines)...)
+	extra = append(extra, extractMCPTools(lang, lines)...)
+
 	switch lang {
 	case "java":
-		return withPath(extractSpring(lines))
+		routes := append(extractSpring(lines), extractJAXRS(lines)...)
+		routes = append(routes, extractMicronaut(lines)...)
+		if strings.HasSuffix(path, ".kt") || strings.HasSuffix(path, ".kts") {
+			// Kotlin rides the JVM annotation extractors and adds the Ktor
+			// routing DSL, which only Kotlin spells.
+			routes = append(routes, extractKtor(lines)...)
+		}
+		return withPath(append(routes, extra...))
 	case "go":
-		return withPath(extractGo(lines))
+		return withPath(append(extractGo(lines), extra...))
 	case "python":
 		routes := extractPython(lines)
 		if isDjangoURLConf(path) {
 			routes = append(routes, extractDjango(lines)...)
+			routes = append(routes, extractDRF(lines)...)
 		}
-		return withPath(routes)
+		return withPath(append(routes, extra...))
 	case "csharp":
-		return withPath(extractCSharpMinimal(lines))
+		return withPath(append(extractCSharpMinimal(lines), extractAspNetMVC(lines)...))
 	case "rust":
 		return withPath(extractRust(lines))
+	case "proto":
+		return withPath(extractProto(lines))
+	case "ruby":
+		if isRailsRoutesFile(path) {
+			return withPath(extractRails(lines))
+		}
+		return withPath(append(extractSinatra(lines), extractGrape(lines)...))
+	case "php":
+		var routes []Route
+		if isLaravelRoutesFile(path) {
+			routes = extractLaravel(path, lines)
+		}
+		return withPath(append(routes, extractSymfony(lines)...))
+	case "elixir":
+		if isPhoenixRouterFile(path) {
+			return withPath(extractPhoenix(lines))
+		}
 	case "js":
-		routes := append(extractExpress(lines), extractNest(lines)...)
-		return withPath(append(routes, extractNext(path, lines)...))
+		var routes []Route
+		if hono := extractHono(lines); hono != nil {
+			// A Hono app shares Express's call shapes; its routes are labelled
+			// Hono, not reported twice.
+			routes = append(hono, extractNest(lines)...)
+		} else if koa := extractKoa(lines); koa != nil {
+			// Koa routers share Express's call shapes too; labelled Koa and
+			// prefixed by the router, not reported twice.
+			routes = append(koa, extractNest(lines)...)
+		} else {
+			routes = append(extractExpress(lines), extractNest(lines)...)
+		}
+		routes = append(routes, extractFastify(lines)...)
+		routes = append(routes, extractHapi(lines)...)
+		routes = append(routes, extractNodeHTTP(lines)...)
+		routes = append(routes, extractExpo(path, lines)...)
+		routes = append(routes, extra...)
+		routes = append(routes, extractNext(path, lines)...)
+		routes = append(routes, extractFSConv(path, lines)...)
+		routes = append(routes, extractUIRoutes(path, string(src))...)
+		return withPath(append(routes, extractTRPC(lines)...))
 	}
 	return nil
 }
@@ -173,12 +352,12 @@ func Extract(path string, src []byte) []Route {
 var (
 	// nextVerbFunc and nextVerbConst read the App Router's exports: one
 	// function per HTTP verb, named exactly as the verb.
-	nextVerbFunc  = regexp.MustCompile(`^export\s+(?:async\s+)?function\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b`)
-	nextVerbConst = regexp.MustCompile(`^export\s+(?:const|let)\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s*=`)
+	nextVerbFunc  = relazy.New(`^export\s+(?:async\s+)?function\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b`)
+	nextVerbConst = relazy.New(`^export\s+(?:const|let)\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s*=`)
 	// nextDefault is the Pages Router's handler: a default export, named or not.
-	nextDefault   = regexp.MustCompile(`^export\s+default\s+(?:async\s+)?(?:function\s*(\w*)|(\w+))`)
-	nextRouteFile = regexp.MustCompile(`^route\.(?:ts|tsx|js|jsx|mjs)$`)
-	nextPagesFile = regexp.MustCompile(`\.(?:ts|tsx|js|jsx|mjs)$`)
+	nextDefault   = relazy.New(`^export\s+default\s+(?:async\s+)?(?:function\s*(\w*)|(\w+))`)
+	nextRouteFile = relazy.New(`^route\.(?:ts|tsx|js|jsx|mjs)$`)
+	nextPagesFile = relazy.New(`\.(?:ts|tsx|js|jsx|mjs)$`)
 )
 
 // extractNext reads routes Next.js declares by file location rather than by a
@@ -189,7 +368,7 @@ func extractNext(path string, lines []string) []Route {
 	base := segs[len(segs)-1]
 
 	if nextRouteFile.MatchString(base) {
-		app := lastIndexOf(segs[:len(segs)-1], "app")
+		app := nextAppRoot(segs[:len(segs)-1])
 		if app < 0 {
 			return nil
 		}
@@ -255,6 +434,18 @@ func nextURL(dirs []string) string {
 		}
 	}
 	return "/" + strings.Join(parts, "/")
+}
+
+// nextAppRoot returns the index of the directory that is the app router's
+// root: the outermost "app". A project whose root segment is itself called
+// app (src/app/app/users) keeps the inner one as a URL segment.
+func nextAppRoot(dirs []string) int {
+	for i, d := range dirs {
+		if d == "app" {
+			return i
+		}
+	}
+	return -1
 }
 
 func lastIndexOf(segs []string, want string) int {
@@ -324,6 +515,10 @@ func languageOf(path string) string {
 	switch {
 	case strings.HasSuffix(path, ".java"):
 		return "java"
+	case strings.HasSuffix(path, ".kt"), strings.HasSuffix(path, ".kts"):
+		// Kotlin shares Spring's annotations with Java; only the handler
+		// declaration differs (see kotlinFunDecl).
+		return "java"
 	case strings.HasSuffix(path, ".go"):
 		return "go"
 	case strings.HasSuffix(path, ".py"):
@@ -332,9 +527,20 @@ func languageOf(path string) string {
 		return "csharp"
 	case strings.HasSuffix(path, ".rs"):
 		return "rust"
+	case strings.HasSuffix(path, ".rb"):
+		return "ruby"
+	case strings.HasSuffix(path, ".php"):
+		return "php"
+	case strings.HasSuffix(path, ".ex"), strings.HasSuffix(path, ".exs"):
+		return "elixir"
+	case strings.HasSuffix(path, ".proto"):
+		return "proto"
+	case strings.HasSuffix(path, ".graphql"), strings.HasSuffix(path, ".gql"):
+		return "graphql"
 	case strings.HasSuffix(path, ".ts"), strings.HasSuffix(path, ".js"),
 		strings.HasSuffix(path, ".tsx"), strings.HasSuffix(path, ".jsx"),
-		strings.HasSuffix(path, ".mjs"),
+		strings.HasSuffix(path, ".mjs"), strings.HasSuffix(path, ".cjs"),
+		strings.HasSuffix(path, ".mts"), strings.HasSuffix(path, ".cts"),
 		// Single-file components. The <script> block is ordinary JS or TS, and
 		// the line-oriented scan this package uses reads it perfectly well —
 		// the template and style blocks contain none of the patterns it looks
@@ -349,17 +555,69 @@ func languageOf(path string) string {
 // ---------------------------------------------------------------- Spring
 
 var (
-	springClassStart = regexp.MustCompile(`@RequestMapping\b`)
+	springClassStart = relazy.New(`@RequestMapping\b`)
 	// @RequestMapping("/payment") or @RequestMapping(value = "/payment", method = RequestMethod.POST)
-	springClassMapping = regexp.MustCompile(`@RequestMapping\s*\(([^)]*)\)`)
-	springVerbStart    = regexp.MustCompile(`@(Get|Post|Put|Patch|Delete|Request)Mapping\b`)
+	springClassMapping = relazy.New(`@RequestMapping\s*\(([^)]*)\)`)
+	springVerbStart    = relazy.New(`@(Get|Post|Put|Patch|Delete|Request)Mapping\b`)
 	// @GetMapping("/callback"), @PostMapping(value = "/callback")
-	springVerbMapping = regexp.MustCompile(`@(Get|Post|Put|Patch|Delete|Request)Mapping\s*(?:\(([^)]*)\))?`)
-	// The method declaration following an annotation.
-	javaMethodDecl = regexp.MustCompile(`(?:public|protected|private)\s+[\w<>\[\],.\s]+\s+(\w+)\s*\(`)
-	quotedString   = regexp.MustCompile(`"([^"]*)"`)
-	springMethodIn = regexp.MustCompile(`RequestMethod\.(\w+)`)
+	springVerbMapping = relazy.New(`@(Get|Post|Put|Patch|Delete|Request)Mapping\s*(?:\(([^)]*)\))?`)
+	// The method declaration following an annotation. The access modifier is
+	// optional: a package-private handler (`String get(...)`, no modifier) is
+	// as much a Spring handler as a public one, and requiring the modifier
+	// reported it with no handler. `?` is in the type class for
+	// `ResponseEntity<?>`.
+	javaMethodDecl = relazy.New(`^\s*(?:(?:public|protected|private)\s+)?[\w<>\[\],.?\s]+\s+(\w+)\s*\(`)
+	quotedString   = relazy.New(`"([^"]*)"`)
+	springMethodIn = relazy.New(`RequestMethod\.(\w+)`)
+	// springPathAttr is a mapping's path when it is named: path = "/x",
+	// value = "/x", or the first of an array, value = {"/x", "/y"}.
+	springPathAttr = relazy.New(`\b(?:path|value)\s*=\s*[{\[]?\s*"([^"]*)"`)
+	// kotlinFunDecl is a Kotlin handler declaration: modifiers, `fun`, optional
+	// type parameters and extension receiver, then the name.
+	kotlinFunDecl = relazy.New(`^\s*(?:(?:public|private|protected|internal|suspend|override|open|inline)\s+)*fun\s+(?:<[^>]*>\s*)?(?:[\w.<>?]+\.)?(\w+)\s*\(`)
+	// javaTypeDecl is a class-like declaration, the point where a class-level
+	// mapping takes effect and a previous class's ends.
+	javaTypeDecl = relazy.New(`(?:^|\s)(?:class|interface|enum|record)\s+[A-Za-z_$]`)
 )
+
+// springPath reads the path a mapping's arguments state: the named path= or
+// value= attribute, else the positional argument. The first quoted string is
+// not it — `(produces = "application/json", value = "/x")` begins with a media
+// type — and an argument list with no path (`(produces = "...")`, a constant)
+// maps the class's own path, which is "".
+func springPath(args string) string {
+	if m := springPathAttr.FindStringSubmatch(args); m != nil {
+		return m[1]
+	}
+	positional := strings.TrimLeft(strings.TrimSpace(args), "{[ \t\r\n")
+	if strings.HasPrefix(positional, `"`) {
+		return firstQuoted(positional)
+	}
+	return ""
+}
+
+// javaBraceDelta is how much a line changes the brace depth, braces inside
+// string literals and after a line comment aside.
+func javaBraceDelta(line string) int {
+	d, inString := 0, false
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		switch {
+		case inString && c == '\\':
+			i++
+		case c == '"':
+			inString = !inString
+		case inString:
+		case c == '/' && i+1 < len(line) && line[i+1] == '/':
+			return d
+		case c == '{':
+			d++
+		case c == '}':
+			d--
+		}
+	}
+	return d
+}
 
 // extractSpring reads Spring MVC annotations.
 //
@@ -368,9 +626,21 @@ var (
 // controller whose real route is `/payment/callback` — a route that does not
 // exist, which is the failure this package is built to avoid.
 func extractSpring(lines []string) []Route {
+	// A @FeignClient interface's mappings are the requests it sends
+	// (extractFeign reads them as client calls), not routes this service
+	// answers.
+	if feignClientAnno.MatchString(strings.Join(lines, "\n")) {
+		return nil
+	}
 	var out []Route
-	var classPrefix string
-	sawClassAnnotation := false
+	// classPrefix is the mapping of the class the scan is in; pending is a
+	// class-level mapping read but whose class is not declared yet. They are
+	// two because a file can hold several classes: the prefix is replaced at
+	// each top-level class declaration, so a second controller's mapping is
+	// its own prefix and not a method route under the first's.
+	var classPrefix, pending string
+	havePending := false
+	depth := 0
 
 	for i := 0; i < len(lines); i++ {
 		line := lines[i]
@@ -378,16 +648,28 @@ func extractSpring(lines []string) []Route {
 		if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "/*") || strings.HasPrefix(trimmed, "*") {
 			continue
 		}
+		atTopLevel := depth == 0
+		depth += javaBraceDelta(line)
 
-		// A class-level mapping is one that precedes a class declaration. The
-		// simplest reliable signal is that no method mapping has been seen yet
-		// and the next non-blank line declares a class.
-		if !sawClassAnnotation && springClassStart.MatchString(trimmed) {
+		if javaTypeDecl.MatchString(trimmed) && !strings.HasPrefix(trimmed, "@") {
+			// A nested class (a request DTO inside the controller) without a
+			// mapping of its own leaves the outer class's prefix in force.
+			switch {
+			case havePending:
+				classPrefix = pending
+			case atTopLevel:
+				classPrefix = ""
+			}
+			pending, havePending = "", false
+		}
+
+		// A class-level mapping is one that precedes a class declaration: the
+		// next non-blank, non-annotation line declares a class.
+		if springClassStart.MatchString(trimmed) {
 			fullText, endLine := readBalancedParen(lines, i, 15)
 			if declaresClassSoon(lines, endLine) {
 				if m := springClassMapping.FindStringSubmatch(fullText); m != nil {
-					classPrefix = firstQuoted(m[1])
-					sawClassAnnotation = true
+					pending, havePending = springPath(m[1]), true
 					continue
 				}
 			}
@@ -425,12 +707,15 @@ func extractSpring(lines []string) []Route {
 
 		r := Route{
 			Method:     method,
-			Path:       joinPath(classPrefix, firstQuoted(args)),
+			Path:       joinPath(classPrefix, springPath(args)),
 			Framework:  FrameworkSpring,
 			Line:       i + 1,
 			Confidence: model.ConfidenceHigh,
 		}
-		r.Handler = handlerAfter(lines, endLine, javaMethodDecl)
+		r.Handler = handlerAfter(lines, endLine, kotlinFunDecl)
+		if r.Handler == "" {
+			r.Handler = handlerAfter(lines, endLine, javaMethodDecl)
+		}
 		out = append(out, r)
 	}
 	return out
@@ -454,48 +739,60 @@ func declaresClassSoon(lines []string, from int) bool {
 
 var (
 	// http.HandleFunc("/path", handler) / mux.HandleFunc("/path", handler)
-	goHandleFunc = regexp.MustCompile(`\.\s*(HandleFunc|Handle)\s*\(\s*"([^"]*)"\s*,\s*([\w.]+)?`)
+	goHandleFunc = relazy.New(`\.\s*(HandleFunc|Handle)\s*\(\s*"([^"]*)"\s*,\s*&?([\w.]+(?:\{\}\.\w+)?)?`)
 	// Go 1.22 ServeMux patterns carry the method in the pattern itself:
 	// mux.HandleFunc("GET /api/health", h). The optional host and the path
 	// follow the method, separated by a space.
-	goPatternMethod = regexp.MustCompile(`^([A-Z]+)\s+(\S*)$`)
+	goPatternMethod = relazy.New(`^([A-Z]+)\s+(\S*)$`)
 	// r.Get("/path", handler) — chi, gin, echo, fiber all share this shape.
-	goRouterVerb = regexp.MustCompile(`(?:^|[^\w.])(\w+)\s*\.\s*(Get|Post|Put|Patch|Delete|GET|POST|PUT|PATCH|DELETE)\s*\(\s*"([^"]*)"\s*,\s*([\w.]+)?`)
+	goRouterVerb = relazy.New(`(?:^|[^\w.])(\w+)\s*\.\s*(Get|Post|Put|Patch|Delete|GET|POST|PUT|PATCH|DELETE)\s*\(\s*"([^"]*)"\s*,\s*&?([\w.]+(?:\{\}\.\w+)?)?`)
 	// mux.Handle("/path", ...).Methods("POST") — gorilla/mux.
-	goMuxMethods = regexp.MustCompile(`\.Methods\s*\(\s*"([A-Z]+)"`)
+	goMuxMethods = relazy.New(`\.Methods\s*\(\s*("[A-Za-z]+"(?:\s*,\s*"[A-Za-z]+")*)\s*\)`)
 	// r.Use(middleware1, middleware2)
-	goRouterUse = regexp.MustCompile(`(?:^|[^\w.])(\w+)\s*\.\s*Use\s*\(\s*([^)]+)\)`)
+	goRouterUse = relazy.New(`(?:^|[^\w.])(\w+)\s*\.\s*Use\s*\(\s*([^)]+)\)`)
 )
+
+// goClientReceivers are receivers whose Get/Post/... are outbound HTTP calls:
+// net/http's package functions and the common client libraries' defaults.
+var goClientReceivers = map[string]bool{
+	"http": true, "resty": true, "req": true, "grequests": true, "fasthttp": true,
+}
 
 func extractGo(lines []string) []Route {
 	var out []Route
-	routerMiddlewares := make(map[string][]string)
 	// Which router each registration is on, and the prefix that router
 	// carries within its function: groups (r.Group("/v1")), gorilla
 	// subrouters, and chi Route closures, whose parameter shadows the outer
 	// router's name. Prefixes a router gets from ANOTHER function are added
 	// by the pass that sees the whole run (pipeline.MountGoRouters).
 	sites := GoRouters([]byte(strings.Join(lines, "\n"))).Routes
+	// The function each registration sits in. Two mount functions in one
+	// file (MountWhatsApp, MountEmail) commonly declare the same "GET /";
+	// naming the function as the route's router keeps them two endpoints
+	// instead of one swallowing the other.
+	owners := enclosingNames("go", lines)
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "//") {
 			continue
 		}
 
-		if um := goRouterUse.FindStringSubmatch(trimmed); um != nil {
-			rName := um[1]
-			for _, part := range strings.Split(um[2], ",") {
-				id := lastIdent(strings.TrimSpace(part))
-				if id != "" {
-					routerMiddlewares[rName] = append(routerMiddlewares[rName], id)
-				}
-			}
+		if goRouterUse.MatchString(trimmed) {
 			continue
 		}
 
-		if m := goRouterVerb.FindStringSubmatch(trimmed); m != nil {
+		// Every registration on the line: echo's `e.GET(..); e.DELETE(..)`
+		// is two routes.
+		registered := false
+		trimmed, withMws := goStripWith(trimmed)
+		for _, m := range goRouterVerb.FindAllStringSubmatch(trimmed, -1) {
 			verb := strings.ToUpper(m[2])
 			routePath := m[3]
+			if !httpMethods[verb] || goClientReceivers[m[1]] || strings.Contains(routePath, "://") {
+				// http.Get("http://...") and client.Post(url) are outbound
+				// calls, not routes: a route is a path, never a URL.
+				continue
+			}
 			if site, ok := sites[i+1]; ok {
 				switch {
 				case site.Var.Prefix != "":
@@ -509,26 +806,34 @@ func extractGo(lines []string) []Route {
 					routePath = "/"
 				}
 			}
-			if httpMethods[verb] {
-				var mws []string
-				if active, ok := routerMiddlewares[m[1]]; ok {
-					mws = append([]string{}, active...)
-				}
-				out = append(out, Route{
-					Method: verb, Path: routePath, Handler: lastIdent(m[4]),
-					Middlewares: mws,
-					Framework:   FrameworkGoChi, Line: i + 1,
-					Confidence: model.ConfidenceHigh,
-				})
-				continue
-			}
+			// Only r.With(mw) is the route's own: what r.Use attaches depends
+			// on which router r is at that point (a chi Route closure shadows
+			// it) and on the routes registered after it, which the route guard
+			// pass reads from the router scopes (pipeline.LinkRouteGuards).
+			mws := append([]string(nil), withMws...)
+			recv, sel := goHandlerReceiver(lines, i, m[4])
+			out = append(out, Route{
+				Method: verb, Path: routePath, Handler: lastIdent(m[4]),
+				HandlerRecv: recv, HandlerSelector: sel,
+				Middlewares: mws,
+				Framework:   FrameworkGoChi, Line: i + 1,
+				Confidence: model.ConfidenceHigh,
+				Router:     owners[i],
+			})
+			registered = true
+		}
+		if registered {
+			continue
 		}
 
 		if m := goHandleFunc.FindStringSubmatch(trimmed); m != nil {
+			recv, sel := goHandlerReceiver(lines, i, m[3])
 			r := Route{
 				Path: m[2], Handler: lastIdent(m[3]),
+				HandlerRecv: recv, HandlerSelector: sel,
 				Framework: FrameworkGoHTTP, Line: i + 1,
 				Confidence: model.ConfidenceHigh,
+				Router:     owners[i],
 			}
 			if pm := goPatternMethod.FindStringSubmatch(m[2]); pm != nil {
 				// A verb this package does not report means the registration is
@@ -549,34 +854,50 @@ func extractGo(lines []string) []Route {
 			// to verbs this package does not report means the registration is not
 			// one of the endpoints it claims to cover, so it is skipped outright
 			// rather than reported as answering every method.
+			//
+			// .Methods("GET", "PUT") restricts it to each verb named: one
+			// route per verb.
 			if mm := goMuxMethods.FindStringSubmatch(trimmed); mm != nil {
-				verb := strings.ToUpper(mm[1])
-				if !httpMethods[verb] {
+				var verbs []string
+				for _, q := range quotedString.FindAllStringSubmatch(mm[1], -1) {
+					verbs = append(verbs, strings.ToUpper(q[1]))
+				}
+				ok := len(verbs) > 0
+				for _, v := range verbs {
+					ok = ok && httpMethods[v]
+				}
+				if !ok {
 					continue
 				}
-				r.Method = verb
+				for _, v := range verbs {
+					rv := r
+					rv.Method = v
+					out = append(out, rv)
+				}
+				continue
 			}
 			out = append(out, r)
 		}
 	}
-	return out
+	return goInlineHandlers(lines, out)
 }
 
 // ---------------------------------------------------------------- Python
 
 var (
 	// @app.get("/path"), @router.post("/path"), @app.route("/path", methods=["POST"])
-	pyDecoratorStart  = regexp.MustCompile(`^@\s*([\w.]+)\.\s*(get|post|put|patch|delete|route|api_route)\s*\(`)
-	pyRouterDecl      = regexp.MustCompile(`\b(\w+)\s*=\s*(?:fastapi\.)?APIRouter\([^)]*\bprefix\s*=\s*['"]([^'"]*)['"]`)
-	pyBlueprintDecl   = regexp.MustCompile(`\b(\w+)\s*=\s*(?:flask\.)?Blueprint\([^)]*\burl_prefix\s*=\s*['"]([^'"]*)['"]`)
-	pyRouterCallStart = regexp.MustCompile(`\b(?:APIRouter|Blueprint|include_router|register_blueprint)\s*\(`)
-	pyIncludeRouter   = regexp.MustCompile(`\b(\w+)\.(?:include_router|register_blueprint)\(\s*(\w+)[^)]*\b(?:url_)?prefix\s*=\s*['"]([^'"]*)['"]`)
-	pyMethodsArg      = regexp.MustCompile(`methods\s*=\s*\[([^\]]*)\]`)
-	pyFuncDecl        = regexp.MustCompile(`^\s*(?:async\s+)?def\s+(\w+)\s*\(`)
-	pyDepends         = regexp.MustCompile(`Depends\(\s*([\w.]+)\s*\)`)
+	pyDecoratorStart  = relazy.New(`^@\s*([\w.]+)\.\s*(get|post|put|patch|delete|route|api_route)\s*\(`)
+	pyRouterDecl      = relazy.New(`\b(\w+)\s*=\s*(?:fastapi\.)?APIRouter\([^)]*\bprefix\s*=\s*['"]([^'"]*)['"]`)
+	pyBlueprintDecl   = relazy.New(`\b(\w+)\s*=\s*(?:flask\.)?Blueprint\([^)]*\burl_prefix\s*=\s*['"]([^'"]*)['"]`)
+	pyRouterCallStart = relazy.New(`\b(?:APIRouter|Blueprint|include_router|register_blueprint|mount)\s*\(`)
+	pyIncludeRouter   = relazy.New(`\b(\w+)\.(?:include_router|register_blueprint)\(\s*(\w+)[^)]*\b(?:url_)?prefix\s*=\s*['"]([^'"]*)['"]`)
+	// methods= takes any iterable: a list, a tuple (`('POST',)`) or a set.
+	pyMethodsArg = relazy.New(`methods\s*=\s*(?:\[([^\]]*)\]|\(([^)]*)\)|\{([^}]*)\})`)
+	pyFuncDecl   = relazy.New(`^\s*(?:async\s+)?def\s+(\w+)\s*\(`)
+	pyDepends    = relazy.New(`Depends\(\s*([\w.]+)\s*\)`)
 	// Python spells a string with either quote, and Flask code commonly uses
 	// single ones: @app.route('/x') was read as having no path at all.
-	pyQuoted = regexp.MustCompile(`"([^"]*)"|'([^']*)'`)
+	pyQuoted = relazy.New(`"([^"]*)"|'([^']*)'`)
 )
 
 // pyFirstQuoted returns the first string literal in s, in either quote.
@@ -594,6 +915,12 @@ func pyFirstQuoted(s string) (string, bool) {
 // pyRouterPrefixes is the prefix every router variable in one file carries:
 // its own APIRouter(prefix=) or Blueprint(url_prefix=), and the prefix of any
 // include_router or register_blueprint in the same file that mounts it.
+// pyAppMount is `app.mount("/p", child)` with the child a variable: a
+// StaticFiles(...) or other application built in place is not a router of
+// this file, and a path that does not start with "/" (a requests session's
+// `mount("https://", adapter)`) is not a route prefix.
+var pyAppMount = relazy.New(`^(\w+)\.mount\s*\(\s*(?:path\s*=\s*)?["'](/[^"']*)["']\s*,\s*(?:app\s*=\s*)?([A-Za-z_][\w.]*)\s*[,)]`)
+
 func pyRouterPrefixes(lines []string) map[string]string {
 	routerPrefixes := make(map[string]string)
 	for i, l := range lines {
@@ -615,8 +942,24 @@ func pyRouterPrefixes(lines []string) map[string]string {
 			pfx := im[3]
 			routerPrefixes[child] = joinRoutePath(joinRoutePath(routerPrefixes[parent], pfx), routerPrefixes[child])
 		}
+		if im := pyAppMount.FindStringSubmatch(t); im != nil {
+			// app.mount("/subapi", subapi): a FastAPI or Starlette
+			// sub-application serves its routes below the path.
+			parent, pfx, child := im[1], im[2], im[3]
+			routerPrefixes[child] = joinRoutePath(joinRoutePath(routerPrefixes[parent], pfx), routerPrefixes[child])
+		}
 	}
 	return routerPrefixes
+}
+
+// pyMethodsList returns the items of a methods= argument, whichever kind of
+// iterable spells it.
+func pyMethodsList(s string) (string, bool) {
+	mm := pyMethodsArg.FindStringSubmatch(s)
+	if mm == nil {
+		return "", false
+	}
+	return mm[1] + mm[2] + mm[3], true
 }
 
 func extractPython(lines []string) []Route {
@@ -776,8 +1119,8 @@ func pyScanRoutes(code []string, from, to int, names, routerPrefixes map[string]
 				framework = FrameworkFlask
 			}
 			verb = "GET"
-			if mm := pyMethodsArg.FindStringSubmatch(fullDec); mm != nil {
-				for _, v := range strings.Split(mm[1], ",") {
+			if list, ok := pyMethodsList(fullDec); ok {
+				for _, v := range strings.Split(list, ",") {
 					v = strings.ToUpper(strings.Trim(strings.TrimSpace(v), `"'`))
 					if httpMethods[v] {
 						out = append(out, Route{
@@ -845,9 +1188,9 @@ func pyAddAPIRouteAt(code []string, i int, receiver string, names, routerPrefixe
 		confidence = model.ConfidenceMedium
 	}
 	methods := []string{"GET"}
-	if mm := pyMethodsArg.FindStringSubmatch(call); mm != nil {
+	if list, ok := pyMethodsList(call); ok {
 		methods = nil
-		for _, v := range splitTopLevelArgs(mm[1] + ")") {
+		for _, v := range splitTopLevelArgs(list + ")") {
 			// methods=[method] in a loop over (method, path, handler) rows.
 			if s, dyn, ok := pyStringExpr(v, names); ok && !dyn {
 				v = s
@@ -916,16 +1259,23 @@ var (
 	// urlconf itself (csrf_exempt, login_required, cache_page(60)(...)), so the
 	// second group must capture through any nesting of call-wrappers rather
 	// than stopping at the first identifier.
-	djangoPath = regexp.MustCompile(`^(?:re_)?path\s*\(\s*r?["']([^"']*)["']\s*,\s*((?:\w+(?:\([^()]*\))?\s*\(\s*)*[\w.]+)`)
+	// url(r"^users/?$", views.f) is the regex spelling every Django before
+	// 2.0 used (django.conf.urls.url), and re_path's ancestor.
+	djangoCallStart = relazy.New(`^(?:(?:re_)?path|url)\s*\(`)
+	djangoPath      = relazy.New(`^((?:re_)?path|url)\s*\(\s*r?["']([^"']*)["']\s*,\s*((?:\w+(?:\([^()]*\))?\s*\(\s*)*[\w.]+)`)
 	// djangoInner picks out the innermost dotted name at the end of a
 	// (possibly decorator-wrapped) second argument, e.g. "views.f" out of
 	// "csrf_exempt(views.f" or "cache_page(60)(views.f".
-	djangoInner = regexp.MustCompile(`([\w.]+)\s*$`)
+	djangoInner = relazy.New(`([\w.]+)\s*$`)
 )
 
 // isDjangoURLConf: Django registers routes in a module conventionally named
 // urls.py. `path` is also pathlib's constructor and an ordinary word, so the
 // extractor runs only where Django itself looks.
+// IsDjangoURLConf reports whether a file is a Django urlconf: urls.py, or a
+// module named *_urls.py.
+func IsDjangoURLConf(p string) bool { return isDjangoURLConf(p) }
+
 func isDjangoURLConf(p string) bool {
 	base := p
 	if i := strings.LastIndexAny(p, `/\`); i >= 0 {
@@ -954,17 +1304,21 @@ func extractDjango(lines []string) []Route {
 		if strings.HasPrefix(trimmed, "#") {
 			continue
 		}
+		if djangoCallStart.MatchString(trimmed) {
+			// An entry written over several lines, the view on the next.
+			trimmed, _ = readBalancedParen(lines, i, 10)
+		}
 		m := djangoPath.FindStringSubmatch(trimmed)
-		if m == nil || strings.HasPrefix(m[2], "include") || strings.HasSuffix(m[2], ".urls") {
+		if m == nil || strings.HasPrefix(m[3], "include") || strings.HasSuffix(m[3], ".urls") {
 			continue
 		}
-		p := strings.TrimSuffix(strings.TrimPrefix(m[1], "^"), "$")
+		p := djangoRoutePath(m[2], m[1] != "path")
 		// Unwrap call-wrapping decorators before naming the handler: the
 		// innermost dotted name is the view, and the wrapper around it
 		// (csrf_exempt, login_required, cache_page(60)) is not the endpoint's
 		// handler — naming it would be exactly the invented-handler failure
 		// this package's own rule for handlerAfter refuses to commit.
-		inner := m[2]
+		inner := m[3]
 		if im := djangoInner.FindStringSubmatch(inner); im != nil {
 			inner = im[1]
 		}
@@ -981,13 +1335,28 @@ func extractDjango(lines []string) []Route {
 	return out
 }
 
+// djangoNamedGroup is a regex route's named parameter, (?P<slug>[-\w]+).
+var djangoNamedGroup = relazy.New(`\(\?P<(\w+)>(?:[^()]|\([^()]*\))*\)`)
+
+// djangoRoutePath reads the path of a urlconf entry. A regex route (url(),
+// re_path()) is anchored (^, $), may end in an optional slash (/?), and names
+// its parameters with (?P<name>...): the URL is users/login, and
+// profiles/{username}.
+func djangoRoutePath(p string, regex bool) string {
+	p = strings.TrimSuffix(strings.TrimPrefix(p, "^"), "$")
+	if regex {
+		p = strings.TrimSuffix(p, "/?")
+		p = djangoNamedGroup.ReplaceAllString(p, "{$1}")
+	}
+	return p
+}
+
 // ---------------------------------------------------------------- Express
 
 var (
-	expressRouteStart = regexp.MustCompile(`\b([a-zA-Z_$][\w$]*)\s*\.\s*(get|post|put|patch|delete|all)\s*\(`)
-	expressPath       = regexp.MustCompile(`\b[a-zA-Z_$][\w$]*\s*\.\s*(?:get|post|put|patch|delete|all)\s*\(\s*['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `]\s*,`)
-	expressIdent      = regexp.MustCompile(`^[a-zA-Z_$][\w.$]*$`)
-	expressUse        = regexp.MustCompile(`\b([a-zA-Z_$][\w$]*)\s*\.\s*use\s*\(\s*(?:['"` + "`" + `][^'"` + "`" + `]*['"` + "`" + `]\s*,\s*)?([a-zA-Z_$][\w$]*)\s*\)`)
+	expressRouteStart = relazy.New(`\b([a-zA-Z_$][\w$]*)\s*\.\s*(get|post|put|patch|delete|all)\s*\(`)
+	expressIdent      = relazy.New(`^[a-zA-Z_$][\w.$]*$`)
+	expressUse        = relazy.New(`\b([a-zA-Z_$][\w$]*)\s*\.\s*use\s*\(\s*(?:['"` + "`" + `][^'"` + "`" + `]*['"` + "`" + `]\s*,\s*)?([a-zA-Z_$][\w$]*)\s*\)`)
 )
 
 var expressNoiseReceivers = map[string]bool{
@@ -996,83 +1365,13 @@ var expressNoiseReceivers = map[string]bool{
 	"Promise": true, "window": true, "document": true, "process": true,
 }
 
-func extractExpress(lines []string) []Route {
-	var out []Route
-	// Mounts within the file, with any middleware between the path and the
-	// router: app.use('/api', auth, api).
-	mountPrefixes := ExpressRouters([]byte(strings.Join(lines, "\n"))).Prefixes
-	var appMiddlewares []string
-
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "*") {
-			continue
-		}
-		if um := expressUse.FindStringSubmatch(trimmed); um != nil {
-			mw := um[2]
-			if mw != "" && !expressNoiseReceivers[mw] && expressIdent.MatchString(mw) {
-				appMiddlewares = append(appMiddlewares, lastIdent(mw))
-			}
-		}
-		sm := expressRouteStart.FindStringSubmatch(trimmed)
-		if sm == nil {
-			continue
-		}
-		receiver := sm[1]
-		if expressNoiseReceivers[receiver] {
-			continue
-		}
-		verb := strings.ToUpper(sm[2])
-		if verb == "ALL" {
-			verb = "" // every method; reported as ANY
-		} else if !httpMethods[verb] {
-			continue
-		}
-
-		fullCall, _ := readBalancedParen(lines, i, 25)
-		pm := expressPath.FindStringSubmatch(fullCall)
-		if pm == nil {
-			continue
-		}
-		path := pm[1]
-		if pfx, ok := mountPrefixes[receiver]; ok && pfx != "" {
-			path = joinRoutePath(pfx, path)
-		}
-		handler, routeMws := expressHandlerAndMiddlewares(fullCall[len(pm[0]):])
-		mws := append(append([]string{}, appMiddlewares...), routeMws...)
-
-		out = append(out, Route{
-			Method: verb, Path: path, Handler: handler,
-			Middlewares: mws,
-			Framework:   FrameworkExpress, Line: i + 1,
-			Confidence: model.ConfidenceHigh,
-		})
-	}
-	return out
-}
-
-func expressHandlerAndMiddlewares(rest string) (string, []string) {
-	rest = strings.TrimSpace(rest)
-	if idx := strings.LastIndex(rest, ")"); idx >= 0 {
-		rest = rest[:idx]
-	}
-	parts := strings.Split(rest, ",")
-	var idents []string
-	for _, p := range parts {
-		part := strings.TrimSpace(p)
-		if part != "" && expressIdent.MatchString(part) {
-			idents = append(idents, lastIdent(part))
-		}
-	}
-	if len(idents) == 0 {
-		return "", nil
-	}
-	handler := idents[len(idents)-1]
-	var mws []string
-	if len(idents) > 1 {
-		mws = idents[:len(idents)-1]
-	}
-	return handler, mws
+// expressClientReceivers are HTTP client objects: axios.post('/api/x', body)
+// is a request this code sends, not a route it serves. `this.http.get(...)`
+// (Angular's HttpClient) reads as receiver "http".
+var expressClientReceivers = map[string]bool{
+	"axios": true, "http": true, "https": true, "got": true, "superagent": true,
+	"request": true, "ky": true, "fetch": true, "$http": true, "httpClient": true,
+	"HttpClient": true, "needle": true, "undici": true,
 }
 
 // ---------------------------------------------------------------- NestJS
@@ -1082,21 +1381,21 @@ var (
 	// @Controller({ version: '1' }). The argument is mandatory: an
 	// @Controller(...) whose shape is not one of these is left to
 	// nestControllerAny below rather than matched here with an empty capture.
-	nestController = regexp.MustCompile(`^@Controller\s*\(\s*(?:['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `]|\{[^}]*path\s*:\s*['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `]|\{[^}]*\}|\))`)
+	nestController = relazy.New(`^@Controller\s*\(\s*(?:['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `]|\{[^}]*path\s*:\s*['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `]|\{[^}]*\}|\))`)
 	// nestControllerAny matches any @Controller( call, including the shapes
 	// nestController does not read (an array of prefixes, an object wrapped
 	// across lines). It exists only to detect that miss.
-	nestControllerAny = regexp.MustCompile(`^@Controller\s*\(`)
-	nestVerbStart     = regexp.MustCompile(`^@(Get|Post|Put|Patch|Delete|All)\b`)
+	nestControllerAny = relazy.New(`^@Controller\s*\(`)
+	nestVerbStart     = relazy.New(`^@(Get|Post|Put|Patch|Delete|All)\b`)
 	// @Get(':id') / @Post() / @Delete('x') / @All(). The argument is
 	// mandatory, same reasoning as nestController: a shape this does not
 	// read (an array, a template expression) simply does not match, and the
 	// decorator is skipped rather than reported at a guessed path.
-	nestVerb = regexp.MustCompile(`^@(Get|Post|Put|Patch|Delete|All)\s*\(\s*(?:['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `]|\))`)
+	nestVerb = relazy.New(`^@(Get|Post|Put|Patch|Delete|All)\s*\(\s*(?:['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `]|\))`)
 	// The method declared under the decorator: `async findOne(`, `remove(`.
-	tsMethodDecl = regexp.MustCompile(`^\s*(?:public\s+|private\s+|protected\s+)?(?:async\s+)?(\w+)\s*\(`)
+	tsMethodDecl = relazy.New(`^\s*(?:public\s+|private\s+|protected\s+)?(?:async\s+)?(\w+)\s*\(`)
 	// A class declaration, which is what a pending @Controller attaches to.
-	tsClassDecl = regexp.MustCompile(`^(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\b`)
+	tsClassDecl = relazy.New(`^(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\b`)
 )
 
 // nestHandlerAfter finds the method a verb decorator applies to, stepping over
@@ -1260,7 +1559,7 @@ func extractNest(lines []string) []Route {
 
 // handlerAfter finds the function or method declared just below an annotation
 // or decorator, which is the handler it applies to.
-func handlerAfter(lines []string, from int, decl *regexp.Regexp) string {
+func handlerAfter(lines []string, from int, decl *relazy.Regexp) string {
 	for i := from + 1; i < len(lines) && i < from+8; i++ {
 		t := strings.TrimSpace(lines[i])
 		if t == "" || strings.HasPrefix(t, "@") || strings.HasPrefix(t, "//") ||
@@ -1307,6 +1606,62 @@ func ensureLeadingSlash(s string) string {
 	}
 	return "/" + s
 }
+
+// goHandlerReceiver says which type a handler written as `value.Method` is a
+// method of, and whether it is written that way at all.
+//
+//	Health{}.Serve        -> Health
+//	capture.Serve         -> CaptureHandler, from `capture := &CaptureHandler{`
+//	s.handle (in a method of Server) -> Server
+//	handlers.Create       -> "" and selector: `handlers` is a package or a value
+//	                         the file does not show the type of
+//	createHandler         -> "" and not a selector: a plain function name
+//
+// Only what the file itself says is used: a constructor's result type, or a
+// value passed in, is not guessed.
+func goHandlerReceiver(lines []string, at int, expr string) (recv string, selector bool) {
+	expr = strings.TrimSpace(expr)
+	if m := goHandlerLiteral.FindStringSubmatch(expr); m != nil {
+		return lastIdent(m[1]), true
+	}
+	m := goHandlerSelector.FindStringSubmatch(expr)
+	if m == nil {
+		return "", false
+	}
+	name := m[1]
+	for j := at; j >= 0 && j < len(lines); j-- {
+		for _, d := range goValueDecl.Re().FindAllStringSubmatch(lines[j], -1) {
+			for k := 1; k+1 < len(d); k += 2 {
+				if d[k] == name && d[k+1] != "" {
+					return lastIdent(d[k+1]), true
+				}
+			}
+		}
+		if goFuncLine.Re().MatchString(lines[j]) {
+			for _, g := range goParenGroup.Re().FindAllStringSubmatch(lines[j], -1) {
+				for _, pm := range goParamPair.Re().FindAllStringSubmatch(g[1], -1) {
+					if pm[1] == name {
+						return lastIdent(pm[2]), true
+					}
+				}
+			}
+		}
+	}
+	return "", true
+}
+
+var (
+	goHandlerLiteral  = relazy.New(`^([\w.]+)\{\}\.\w+$`)
+	goHandlerSelector = relazy.New(`^(\w+)\.\w+$`)
+	// `x := &T{`, `x := T{`, `var x T`, `x := new(T)`, `x := pkg.NewT(...)`: the value's type as the
+	// file writes it (the last by the constructor convention; a wrong guess only fails to bind,
+	// because T then has no such method).
+	goValueDecl = relazy.New(`\b(\w+)\s*:?=\s*&?([A-Za-z_][\w.]*)\s*\{|\bvar\s+(\w+)\s+\*?([A-Za-z_][\w.]*)\b|\b(\w+)\s*:?=\s*new\(\s*([\w.]+)\s*\)|\b(\w+)(?:\s*,\s*\w+)*\s*:?=\s*(?:[\w.]+\.)?New([A-Z]\w*)\s*\(`)
+	// A func header's parameter list or receiver: `func (s *Server) ...`, `func(w, r, h *Health)`.
+	goFuncLine   = relazy.New(`^\s*func\b`)
+	goParenGroup = relazy.New(`\(([^()]*)\)`)
+	goParamPair  = relazy.New(`(\w+)\s+\*?([A-Za-z_][\w.]*)`)
+)
 
 // lastIdent reduces `pkg.Handler` or `h.ServeHTTP` to the final identifier,
 // which is what matches a symbol name in the index.
@@ -1362,100 +1717,96 @@ func readBalancedParen(lines []string, from int, maxLookahead int) (string, int)
 
 // ---------------------------------------------------------------- C# Minimal APIs
 
-var (
-	csharpGroupDecl = regexp.MustCompile(`\b(?:var|RouteGroupBuilder)\s+(\w+)\s*=\s*(\w+)\.MapGroup\s*\(\s*"([^"]*)"\s*\)`)
-	csharpMapVerb   = regexp.MustCompile(`\b(\w+)\s*\.\s*Map(Get|Post|Put|Patch|Delete)\s*\(\s*"([^"]*)"\s*(?:,\s*([\w.]+))?`)
-)
-
-func extractCSharpMinimal(lines []string) []Route {
-	var out []Route
-	groupPrefixes := make(map[string]string)
-
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "//") {
-			continue
-		}
-		if gm := csharpGroupDecl.FindStringSubmatch(trimmed); gm != nil {
-			varName := gm[1]
-			parentVar := gm[2]
-			prefix := gm[3]
-			parentPrefix := groupPrefixes[parentVar]
-			groupPrefixes[varName] = joinRoutePath(parentPrefix, prefix)
-			continue
-		}
-		if m := csharpMapVerb.FindStringSubmatch(trimmed); m != nil {
-			varName := m[1]
-			verb := strings.ToUpper(m[2])
-			routePath := m[3]
-			if pfx, ok := groupPrefixes[varName]; ok && pfx != "" {
-				routePath = joinRoutePath(pfx, routePath)
-			}
-			handler := lastIdent(m[4])
-			out = append(out, Route{
-				Method:     verb,
-				Path:       routePath,
-				Handler:    handler,
-				Framework:  FrameworkCSharpMinimal,
-				Line:       i + 1,
-				Confidence: model.ConfidenceHigh,
-			})
-		}
-	}
-	return out
-}
+// extractCSharpMinimal is in routes_csharp_minimal.go.
 
 // ---------------------------------------------------------------- Rust (Actix & Axum)
 
 var (
-	rustActixAttr = regexp.MustCompile(`^#\[\s*(get|post|put|patch|delete)\s*\(\s*"([^"]*)"`)
-	rustAxumRoute = regexp.MustCompile(`\.route\s*\(\s*"([^"]*)"\s*,\s*`)
-	rustAxumVerb  = regexp.MustCompile(`(get|post|put|patch|delete)\s*\(\s*(\w+)`)
-	rustFnDecl    = regexp.MustCompile(`(?:pub\s+)?(?:async\s+)?fn\s+(\w+)\s*\(`)
+	// rustAttr reads `#[get("/x")]` and its path-qualified spellings
+	// (`#[actix_web::get("/x")]`, `#[rocket::get("/x")]`); group 1 is the
+	// qualifier, if any.
+	rustActixAttr = relazy.New(`^#\[\s*((?:\w+::)*)(get|post|put|patch|delete)\s*\(\s*"([^"]*)"`)
+	rustUseRocket = relazy.New(`^\s*(?:pub\s+)?use\s+(?:::)?rocket\b|^\s*#\[macro_use\]\s*extern\s+crate\s+rocket\b`)
+	rustUseActix  = relazy.New(`^\s*(?:pub\s+)?use\s+(?:::)?actix_web\b`)
+	rustFnDecl    = relazy.New(`(?:pub\s+)?(?:async\s+)?fn\s+(\w+)\s*\(`)
 )
 
 func extractRust(lines []string) []Route {
 	var out []Route
+	// The bare `#[get("/x")]` is Rocket's and Actix's alike: the file's `use`
+	// lines say which crate brought the macro in.
+	rocket, actix := false, false
+	for _, l := range lines {
+		rocket = rocket || rustUseRocket.MatchString(l)
+		actix = actix || rustUseActix.MatchString(l)
+	}
 	for i := 0; i < len(lines); i++ {
 		trimmed := strings.TrimSpace(lines[i])
 		if strings.HasPrefix(trimmed, "//") {
 			continue
 		}
-		// Actix macro attribute: #[get("/path")]
+		// Actix and Rocket macro attribute: #[get("/path")]
 		if m := rustActixAttr.FindStringSubmatch(trimmed); m != nil {
-			verb := strings.ToUpper(m[1])
-			routePath := m[2]
+			verb := strings.ToUpper(m[2])
+			routePath := m[3]
 			handler := rustHandlerAfter(lines, i)
+			fw := FrameworkRustActix
+			switch {
+			case strings.HasPrefix(m[1], "rocket::"):
+				fw = FrameworkRustRocket
+			case strings.HasPrefix(m[1], "actix_web::"):
+			case m[1] != "":
+				continue // some other crate's macro
+			case rocket && !actix:
+				fw = FrameworkRustRocket
+			}
 			out = append(out, Route{
 				Method:     verb,
 				Path:       routePath,
 				Handler:    handler,
-				Framework:  FrameworkRustActix,
+				Framework:  fw,
 				Line:       i + 1,
 				Confidence: model.ConfidenceHigh,
 			})
 			continue
 		}
-		// Axum route: .route("/path", get(handler).post(handler2))
-		if m := rustAxumRoute.FindStringSubmatch(trimmed); m != nil {
-			routePath := m[1]
-			fullCall, _ := readBalancedParen(lines, i, 10)
-			verbs := rustAxumVerb.FindAllStringSubmatch(fullCall, -1)
-			for _, vm := range verbs {
-				verb := strings.ToUpper(vm[1])
-				handler := vm[2]
-				out = append(out, Route{
-					Method:     verb,
-					Path:       routePath,
-					Handler:    handler,
-					Framework:  FrameworkRustAxum,
-					Line:       i + 1,
-					Confidence: model.ConfidenceHigh,
-				})
+	}
+	// Builder routes (Axum's .route("/x", get(h)), Actix's
+	// web::scope("/p").route("/x", web::get().to(h))) are read as call
+	// expressions in routes_rust_builder.go.
+	return append(out, extractRustBuilder(lines, actix)...)
+}
+
+// balancedSegment returns s up to and including the paren that closes its
+// first '(', skipping parens inside string literals; all of s when it never
+// closes.
+func balancedSegment(s string) string {
+	depth := 0
+	var quote rune
+	escaped := false
+	for i, r := range s {
+		switch {
+		case quote != 0:
+			switch {
+			case escaped:
+				escaped = false
+			case r == '\\':
+				escaped = true
+			case r == quote:
+				quote = 0
+			}
+		case r == '"':
+			quote = r
+		case r == '(':
+			depth++
+		case r == ')':
+			depth--
+			if depth == 0 {
+				return s[:i+1]
 			}
 		}
 	}
-	return out
+	return s
 }
 
 func rustHandlerAfter(lines []string, from int) string {

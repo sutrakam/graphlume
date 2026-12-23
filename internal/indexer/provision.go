@@ -2,13 +2,10 @@ package indexer
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net"
-	"net/http"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,7 +14,10 @@ import (
 	"time"
 
 	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/download"
 	"github.com/sutrakam/graphlume/internal/errs"
+	"github.com/sutrakam/graphlume/internal/janitor"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // Indexer names a compiler-backed SCIP indexer.
@@ -53,6 +53,12 @@ const (
 	// it recorded — it is trust-on-first-use against the registry itself. So
 	// this channel additionally packs the tarball first and compares its SHA256
 	// against a digest pinned in this file before anything is installed.
+	//
+	// Only the package's own tarball and its pinned peers' tarballs are
+	// checked that way. Their dependencies are not: npm resolves each one
+	// from the registry by the semver range in package.json at install time,
+	// with no lockfile and no digest of ours. --ignore-scripts stops npm's
+	// install-time lifecycle scripts and nothing else.
 	ChannelNPM Channel = "npm"
 
 	// ChannelDocker pulls an image BY DIGEST. Pulling by digest is the
@@ -117,8 +123,23 @@ type Pin struct {
 
 	// TarballSHA256 is the hex SHA256 of the published npm tarball for exactly
 	// this version. Empty means "not recorded", and provisioning REFUSES rather
-	// than installing something unverified. See ErrNoRecordedDigest.
+	// than installing a package whose own tarball is unverified. See
+	// ErrNoRecordedDigest. It covers that tarball only: the package's
+	// dependencies are fetched by semver range and are not digest-checked
+	// (see ChannelNPM).
 	TarballSHA256 string
+
+	// Peers are npm peer dependencies installed with the package from their
+	// own verified tarballs (npm is told not to fetch peers itself), for a
+	// package whose output depends on its peers' versions.
+	Peers []NPMPeer `json:",omitempty"`
+
+	// Library marks an npm package that is a library, not a command: it
+	// installs no executable, so it is found by its package directory, in
+	// its toolchain directory (ToolchainDir), or in GraphLume's npm prefix
+	// (NPMModuleDir) for a 1.0 install, and its version is read from that
+	// directory's package.json. Binary and VersionArgs are empty.
+	Library bool `json:",omitempty"`
 
 	// Image and ImageDigest identify a container image. ImageDigest is the
 	// "sha256:..." manifest digest and, as with TarballSHA256, an empty value
@@ -141,13 +162,23 @@ type Pin struct {
 
 	// DockerEntry is the argv prefix inside the image, before this package's
 	// own arguments. Kept as data because it is the thing most likely to change
-	// when the image is rebuilt.
+	// when the image is rebuilt. For the npm-channel indexers the image is
+	// plain Node and this is the entry point of NPMPackage at Version, which
+	// a container that does not see the repository installs once
+	// (dockerNodeCommand).
 	DockerEntry []string
 
 	// ReleaseURL and ReleaseSHA256 locate and verify a standalone single-binary
 	// release, or (ChannelNuGetTool) a .NET tool's package file.
 	ReleaseURL    string
 	ReleaseSHA256 string
+	// ReleaseArchive is how ReleaseURL packs the binary: ArchiveNone for the
+	// executable itself, else gz, tar.gz or zip. ReleaseSHA256 is then the
+	// archive's digest, checked before anything in it is read.
+	ReleaseArchive ReleaseArchive `json:",omitempty"`
+	// ReleaseEntry is the archive member that is the binary (tar.gz, zip).
+	// Its base name is the installed file's name.
+	ReleaseEntry string `json:",omitempty"`
 
 	// NuGetPackage is the package id of a .NET tool (ChannelNuGetTool).
 	NuGetPackage string
@@ -155,6 +186,12 @@ type Pin struct {
 	// InstallHint is the tool's own install instruction, shown where
 	// GraphLume cannot or will not install it. Compile-time text only.
 	InstallHint string
+}
+
+// NPMPeer is a peer dependency pinned to an exact version and the SHA-256 of
+// its published tarball.
+type NPMPeer struct {
+	Package, Version, TarballSHA256 string
 }
 
 // pins is the pin table.
@@ -173,11 +210,11 @@ type Pin struct {
 // refuses to install through that channel, which is the fail-closed behaviour;
 // see TestProvisionRefusesWithoutRecordedDigest. Users who already have these
 // tools on PATH are unaffected, since a preexisting binary is used as-is.
-var pins = []Pin{
+var fixedPins = []Pin{
 	{
 		Indexer:     SCIPGo,
 		Language:    LangGo,
-		Version:     "v0.2.7",
+		Version:     "v0.2.10",
 		Binary:      "scip-go",
 		VersionArgs: []string{"--version"},
 		Channel:     ChannelGoInstall,
@@ -192,22 +229,30 @@ var pins = []Pin{
 		Channel:       ChannelNPM,
 		NPMPackage:    "@sourcegraph/scip-typescript",
 		TarballSHA256: "92a88678bcc021e7ff2afd0ab2684c1094344796840e582578aa4595020cc3f5",
-		Image:         "node",
-		ImageDigest:   "sha256:e13726ca604184d7a91fcacab1fc09eefd642dc28e79ac34e85540dd93b78cfb",
-		DockerEntry:   []string{"npx", "-y", "@sourcegraph/scip-typescript@0.3.14"},
+		// scip-typescript declares typescript ^5.6.2 as a dependency, so the
+		// compiler it analyses with was whatever npm resolved that day.
+		// typescript 5.9.3 (published 2025-09-30, the tarball svelte2tsx
+		// already pins) is installed beside it, and npmInstall removes the
+		// copy npm nests under the package so Node loads this one.
+		Peers: []NPMPeer{
+			{Package: "typescript", Version: "5.9.3", TarballSHA256: "10e108c9cf7d5f2879053dff18515fb405abf2ccef63eaaf017d9c571687a1d3"},
+		},
+		Image:       "node",
+		ImageDigest: "sha256:e13726ca604184d7a91fcacab1fc09eefd642dc28e79ac34e85540dd93b78cfb",
+		DockerEntry: []string{"scip-typescript"},
 	},
 	{
 		Indexer:       SCIPPython,
 		Language:      LangPython,
-		Version:       "0.6.6",
+		Version:       "0.6.8",
 		Binary:        "scip-python",
 		VersionArgs:   []string{"--version"},
 		Channel:       ChannelNPM,
 		NPMPackage:    "@sourcegraph/scip-python",
-		TarballSHA256: "be8e0a1ec180423c60e9f2c2672c208f49a35ab690ac0f8f1259e4223dbd6e42",
+		TarballSHA256: "2fbf424f75d83bcc2815d37e3fba55272a1456f957c60a3fdbeaa93fcb015653",
 		Image:         "node",
 		ImageDigest:   "sha256:e13726ca604184d7a91fcacab1fc09eefd642dc28e79ac34e85540dd93b78cfb",
-		DockerEntry:   []string{"npx", "-y", "@sourcegraph/scip-python@0.6.6"},
+		DockerEntry:   []string{"scip-python"},
 	},
 	{
 		// scip-dotnet is a .NET tool: a NuGet package that `dotnet tool install`
@@ -233,137 +278,62 @@ var pins = []Pin{
 		InstallHint:   "install the .NET SDK first (" + dotnetSDKHint + "), then run `graphlume indexers install`",
 	},
 	{
-		// scip-java runs as a build-tool plugin, so "installing" it natively
-		// means letting coursier fetch JVM artifacts and then letting Maven or
-		// Gradle execute the repository's own build. The container is the
-		// supported path here precisely because that blast radius belongs in a
-		// container; see Options.AllowRepoBuild.
-		Indexer:     SCIPJava,
-		Language:    LangJava,
-		Version:     "0.12.2",
-		Binary:      "scip-java",
-		VersionArgs: []string{"version"},
-		Channel:     ChannelDocker,
-		Image:       "sourcegraph/scip-java",
-		ImageDigest: "sha256:a05564b9c9951660fc7069b431f1a18f4575b570b7ce09a14936729832c1fc8d",
-		DockerEntry: []string{"scip-java"},
-		// Verified by running javac inside this exact digest:
-		//   javac 17.0.16
-		//   error: release version 25 not supported
+		// scip-java drives the project's own Maven or Gradle build with a
+		// compiler plugin that records what javac resolved. Two ways to run
+		// it, both pinned:
 		//
-		// 17 ON PURPOSE. The obvious fix — pin a
-		// newer image that ships a newer JDK — is unavailable: there is no
-		// such image to pin. Every tag sourcegraph/scip-java publishes was
-		// enumerated and the newest two were pulled BY DIGEST and asked
-		// directly:
+		// Natively, the release launcher: one file, a POSIX sh preamble that
+		// execs `$JAVA_HOME/bin/java -jar` on itself, followed by the jar.
+		// It runs on the host JDK and the host's Maven or Gradle (found off
+		// PATH too, jvmtools.go), so the Java release ceiling is the
+		// project's own JDK. Verified 2026-11-25: downloaded from
+		// github.com/scip-code/scip-java/releases/tag/v0.14.1, 84,819,140
+		// bytes; SHA-256 matches the release's .sha256 file and the GitHub
+		// API digest. The build is the repository's code, so a native run
+		// needs the user's yes for this repository (accuracy.indexers.
+		// repo_builds, or --allow-repo-build).
 		//
-		//	0.12.3          sha256:2ad40207c69b0758fc0be783314fbb802232358acd648b5ecc2f870e372ee618
-		//	latest-snapshot sha256:6617151d1896aef91884773d6c9ea482a1bf1c85c6f52a1215780852e9be3b33
-		//
-		//	$ docker run --rm --entrypoint javac sourcegraph/scip-java@<digest> --version
-		//	javac 17.0.16          # both
-		//	$ docker image inspect ... --format '{{.Config.Env}}'
-		//	JAVA_VERSION=jdk-17.0.16+8
-		//	$ ls /usr/lib/jvm /opt/java   # one JDK in the image, no alternative
-		//
-		// The project's own Dockerfile on main already reads
-		// `FROM eclipse-temurin:25`, so this is a publishing lag, not a
-		// decision: no image built from it has been pushed (newest tag
-		// latest-snapshot, 2026-06-30). Bumping the digest would move the pin
-		// without moving the ceiling — a supply-chain decision bought for
-		// nothing — so the pin stays where a verified digest and a verified
-		// ceiling agree.
-		//
-		// The consequence is honest and visible rather than silent: a Java 25
-		// project is reported as blocked by the preflight in release.go
-		// instead of failing seven minutes into a Maven build. Java precision
-		// stays UNMEASURED for releases above 17, and no claim in this
-		// repository should say otherwise until an image exists that changes
-		// this number.
-		MaxLanguageRelease: 17,
-	},
-	{
-		// scip-ruby is a Sorbet-based standalone binary indexer for Ruby.
-		// It reads and type-checks Ruby source code without running repository code.
-		Indexer:       SCIPRuby,
-		Language:      LangRuby,
-		Version:       "0.5.1",
-		Binary:        "scip-ruby",
+		// In a container, the image: an OCI index for linux/amd64 and
+		// linux/arm64 (the 0.12.2 image was amd64 only and ran under
+		// emulation on Apple silicon, at 2.7 GB). Verified 2026-11-25 from
+		// registry-1.docker.io: index digest below; the config of both
+		// platform images reads JAVA_VERSION=jdk-25.0.5+8 and PATH carries
+		// /opt/maven/bin and /opt/gradle/bin; history copies
+		// scip-java-docker-script.sh to /usr/bin/scip-java. Nothing was run.
+		Indexer:       SCIPJava,
+		Language:      LangJava,
+		Version:       "0.14.1",
+		Binary:        "scip-java",
 		VersionArgs:   []string{"--version"},
 		Channel:       ChannelStandaloneRelease,
-		ReleaseURL:    rubyReleaseURL(),
-		ReleaseSHA256: rubyReleaseSHA256(),
-		InstallHint:   "download the scip-ruby release from https://github.com/sourcegraph/scip-ruby/releases or run `gem install scip-ruby`",
+		ReleaseURL:    "https://github.com/scip-code/scip-java/releases/download/v0.14.1/scip-java-v0.14.1",
+		ReleaseSHA256: "06be799e2d9914e142ede285bb21c0f077e9ea84b6a835c90893c2fb048eeb53",
+		Image:         "sourcegraph/scip-java",
+		ImageDigest:   "sha256:73da20ce90986c63cd79627de6c3216012d7b0fcbd3eb881cba349dda8fd8c51",
+		DockerEntry:   []string{"scip-java"},
+		InstallHint:   "graphlume indexers install (downloads the pinned scip-java release; it runs on your JDK)",
+		// The JDK in the image. Applies to the container only: natively the
+		// project builds with the host JDK it was written for.
+		MaxLanguageRelease: 25,
 	},
 	{
+		// svelte2tsx is the Svelte language tools' converter from a .svelte
+		// component to TypeScript, with a source map back to the component.
+		// It is a library with no command: GraphLume runs it with node through
+		// a script of its own (internal/pipeline/svelte2tsx.cjs). Its closure,
+		// the svelte compiler it parses with, typescript and their
+		// dependencies, is pinned by SHA-512 in npmManifests.
 		Indexer:       Svelte2TSX,
 		Language:      "svelte",
 		Version:       "0.7.63",
-		Binary:        "svelte2tsx",
-		VersionArgs:   []string{"--version"},
+		Library:       true,
 		Channel:       ChannelNPM,
 		NPMPackage:    "svelte2tsx",
 		TarballSHA256: "f7232c6bbd19be3fc1cbc16f6e1e0c0ab228edfc21e5b2c9e66dcfa63a479e79",
-		InstallHint:   "npm install -g svelte2tsx",
-	},
-}
-
-func rubyReleaseURL() string {
-	switch runtime.GOOS + "/" + runtime.GOARCH {
-	case "darwin/arm64":
-		return "https://github.com/sourcegraph/scip-ruby/releases/download/scip-ruby-v0.5.1/scip-ruby-arm64-darwin"
-	case "linux/amd64":
-		return "https://github.com/sourcegraph/scip-ruby/releases/download/scip-ruby-v0.5.1/scip-ruby-x86_64-linux"
-	default:
-		return ""
-	}
-}
-
-func rubyReleaseSHA256() string {
-	switch runtime.GOOS + "/" + runtime.GOARCH {
-	case "darwin/arm64":
-		return "af0c8be10e714b56eb4a9ac64ec0014e7eff15cca86eb77a88eac58be222ddb1"
-	case "linux/amd64":
-		return "3b0eec58c00d2c742e182fc9070a048d933ff6485098bcc3e3c8b28fbcf32c8e"
-	default:
-		return ""
-	}
-}
-
-// userPins are indexers GraphLume runs when they are installed and never
-// installs: no exact version with a digest could be recorded for them without
-// downloading, so there is nothing to verify an install against. They are
-// deliberately absent from Pins(), the table `indexers pins` prints and CI
-// keys a cache on, which lists only what GraphLume may fetch.
-//
-// How each is invoked comes from the tool's own published interface, not from
-// running it (neither is installed on the machine this was written on):
-//
-//	rust-analyzer scip <path> [--output <file>] [--config-path <file>]
-//	    rust-analyzer's crates/rust-analyzer/src/cli/flags.rs: `path` is a
-//	    required positional, --output defaults to index.scip, and
-//	    --config-path names a JSON file of rust-analyzer settings.
-//	scip-clang --compdb-path=<compile_commands.json>   scip-clang's
-//	    docs/Development.md: run from the project root, not the build root.
-//	    --index-output-path is read from the option name in the driver source
-//	    (cliOpts.indexOutputPath) and is NOT confirmed against --help.
-var userPins = []Pin{
-	{
-		Indexer:     SCIPClang,
-		Language:    LangCPP,
-		Binary:      "scip-clang",
-		VersionArgs: []string{"--version"},
-		Channel:     ChannelUser,
-		InstallHint: "download the scip-clang release for your platform from " +
-			"https://github.com/sourcegraph/scip-clang/releases and put it on PATH",
-	},
-	{
-		Indexer:     SCIPRustAnalyzer,
-		Language:    LangRust,
-		Binary:      "rust-analyzer",
-		VersionArgs: []string{"--version"},
-		Channel:     ChannelUser,
-		InstallHint: "rustup component add rust-analyzer",
+		// A pin is a release that had been public for at least 14 days when
+		// it was pinned, so a supply-chain problem has had time to surface:
+		// svelte 5.57.3 was published 2026-10-26, typescript 5.9.3 2025-09-30.
+		InstallHint: "graphlume init --indexers (offered for a TypeScript project with a svelte.config file)",
 	},
 }
 
@@ -378,7 +348,7 @@ func UserInstalled() []Pin { return append([]Pin(nil), userPins...) }
 // Pin provenance, verified. Each digest below was fetched and
 // checked, not copied from documentation:
 //
-//	scip-go          v0.2.7   MODULE PATH MOVED: github.com/sourcegraph/scip-go
+//	scip-go          v0.2.10  MODULE PATH MOVED (v0.2.7 onward): github.com/sourcegraph/scip-go
 //	                          now declares itself as github.com/scip-code/scip-go,
 //	                          so the old path fails with "module declares its
 //	                          path as". Confirmed present in the module proxy's version
@@ -389,20 +359,25 @@ func UserInstalled() []Pin { return append([]Pin(nil), userPins...) }
 //	                          against the registry's own sha512 integrity field,
 //	                          which matched — independent confirmation the
 //	                          artifact was not substituted in transit.
-//	scip-python      0.6.6    same method, same cross-check.
-//	scip-java        0.12.2   manifest digest from registry-1.docker.io.
+//	scip-python      0.6.8    same method, same cross-check (2026-11-26: SHA-512
+//	                          and SHA-1 matched the registry's dist fields).
+//	scip-java        0.14.1   release SHA-256 (native) and OCI index digest from
+//	                          registry-1.docker.io (container); see the pin.
 //	                          NOTE: this repository's tags carry NO "v" prefix,
 //	                          and 0.10.5 was never published at all (0.10.4 is
 //	                          the highest 0.10.x). A pin of "v0.10.5"
 //	                          would fail with "manifest unknown".
+//	scip-clang       0.4.1    release SHA-256 per platform (releasepins.go),
+//	scip-ruby        0.5.1    read from the GitHub API digest and confirmed
+//	rust-analyzer    2026-11-16  by one download each; rust-analyzer's digest
+//	                          is the .gz/.zip archive's, checked before unpacking.
 //
-// Re-verified against the newer tags, and DELIBERATELY NOT BUMPED.
-// The method below reproduced this exact digest for 0.12.2, which is what makes
-// the two newer digests it produced trustworthy — and both of those images ship
-// the same JDK 17 as this one. See MaxLanguageRelease above for the full
-// enumeration and the commands. A version bump is authorisation for every
-// GraphLume user to execute new third-party code; there is no benefit here to
-// weigh against that.
+// scip-java was held at 0.12.2 while every newer image still shipped JDK 17:
+// a bump is authorisation for every GraphLume user to execute new third-party
+// code, and there was nothing to weigh against that. 0.14.1 changed both
+// facts: its image carries JDK 25 for amd64 and arm64, and its release ships a
+// launcher that runs on the host JDK with no container. It was bumped on the
+// owner's decision, with the verification recorded on the pin.
 //
 // To refresh:
 //
@@ -439,12 +414,22 @@ func PinFor(l Language) (Pin, bool) {
 }
 
 // Ref renders the pinned artifact reference for humans and for the prompt.
+// An npm pin with peers names them too, since one yes installs all of them.
+// It is display text, never an install argument or a file name.
 func (p Pin) Ref() string {
 	switch p.Channel {
 	case ChannelGoInstall:
 		return p.Module + "@" + p.Version
 	case ChannelNPM:
-		return p.NPMPackage + "@" + p.Version
+		ref := p.NPMPackage + "@" + p.Version
+		if pp := p.peerPackages(); len(pp) > 0 {
+			peers := make([]string, len(pp))
+			for i, peer := range pp {
+				peers[i] = peer.Package + "@" + peer.Version
+			}
+			ref += " (with " + strings.Join(peers, ", ") + ")"
+		}
+		return ref
 	case ChannelDocker:
 		if p.ImageDigest != "" {
 			return p.Image + "@" + p.ImageDigest
@@ -541,15 +526,30 @@ type Installed struct {
 	// claiming the pinned version for a binary we did not install would be a
 	// provenance lie.
 	Preexisting bool
+
+	// Shipped means the copy found is the full edition's own, in the
+	// toolchains folder beside the binary, not one the user put on PATH.
+	Shipped bool
+
+	// ProbeTimedOut means the version probe (or, for an image, `docker image
+	// inspect`) did not answer within probeTimeout. The tool was found; what
+	// it is, or whether it can run, is unknown. It is said as a timeout, never
+	// as "not installed" and never as an empty version.
+	ProbeTimedOut bool
 }
 
 // Provisioner installs pinned indexers, subject to policy.
 type Provisioner struct {
-	Runner  Runner
-	Policy  config.ProvisionPolicy
-	Prompt  PromptFunc
-	Audit   AuditSink
-	Timeout time.Duration
+	// NPMInstall is config accuracy.indexers.npm_install: "", "npm",
+	// "native" or "npm-ci". Empty means native.
+	NPMInstall string
+	// ManagedNode is config accuracy.indexers.managed_node.
+	ManagedNode bool
+	Runner      Runner
+	Policy      config.ProvisionPolicy
+	Prompt      PromptFunc
+	Audit       AuditSink
+	Timeout     time.Duration
 
 	// AssumeYes is the caller's explicit opt-in for a non-interactive session.
 	// It is a flag the human typed, never a default and never inferred from a
@@ -557,7 +557,26 @@ type Provisioner struct {
 	AssumeYes bool
 
 	// Runner selection: under RunnerDocker nothing is installed on the host.
+	// Containers names languages whose indexer runs in a container whatever
+	// RunnerKind says (accuracy.indexers.containers).
 	RunnerKind string
+	Containers map[Language]bool
+
+	// InstalledGo is the release of the go command on PATH, empty when
+	// unknown, and Log receives the notice that names a Go release before
+	// `go install` downloads it. Nil discards it.
+	InstalledGo string
+	Log         *slog.Logger
+
+	// Restrictions are the machine's tighten-only limits: under
+	// allow_network_downloads: false nothing is installed, on any channel,
+	// whatever Policy and AssumeYes say.
+	Restrictions security.Restrictions
+
+	// Platform is the pack platform installs are laid out for
+	// ("linux/arm64"). Empty means this machine; only StageToolchains sets
+	// it, to build a full edition for another platform.
+	Platform string
 }
 
 // Available reports whether the indexer can already be used, without installing
@@ -566,7 +585,10 @@ type Provisioner struct {
 // This is what makes `Plan` free of side effects and what implements "if a tool
 // is already on PATH, use it and record the version rather than installing".
 func (p *Provisioner) Available(ctx context.Context, pin Pin) (Installed, bool) {
-	if p.RunnerKind == RunnerDocker && (pin.Channel == ChannelDocker || pin.Image != "") {
+	if pin.Library {
+		return libraryAvailable(pin)
+	}
+	if p.kindFor(pin.Language) == RunnerDocker && (pin.Channel == ChannelDocker || pin.Image != "") {
 		return p.dockerAvailable(ctx, pin)
 	}
 	// Under the native runner a container-channel indexer can still be USED if
@@ -576,28 +598,62 @@ func (p *Provisioner) Available(ctx context.Context, pin Pin) (Installed, bool) 
 	if err != nil {
 		return Installed{}, false
 	}
-	inst := Installed{Indexer: pin.Indexer, Path: pathTo, Preexisting: true}
+	if pin.Indexer == SCIPRustAnalyzer {
+		// rustup's own first: it matches the toolchain's proc-macro ABI.
+		// Otherwise the one on PATH, as for every tool; the pinned release
+		// GraphLume installed is only used when that cannot run, below.
+		if real, ok := rustupWhich(ctx, p.Runner, p.Audit); ok {
+			pathTo = real
+		}
+	}
+	inst := Installed{Indexer: pin.Indexer, Path: pathTo, Preexisting: true, Shipped: isShipped(pathTo)}
 	if len(pin.VersionArgs) > 0 {
-		res, runErr := p.Runner.Run(ctx, Command{
-			Path: pathTo, Args: pin.VersionArgs, Timeout: probeTimeout,
-		})
-		recordErr(p.Audit, ActionProbe, AuditRecord{
-			Indexer: pin.Indexer, Language: pin.Language, Result: res,
-		}, runErr)
-		if runErr == nil && res.ExitCode == 0 {
+		res, runErr := p.probeVersion(ctx, pin, pathTo)
+		failed := (runErr != nil || res.ExitCode != 0) && !probeTimedOut(res, runErr)
+		if pin.Indexer == SCIPRustAnalyzer && failed {
+			// What is on PATH cannot report its version: a rustup proxy
+			// without the component, typically. The pinned release, if
+			// GraphLume installed it, stands in.
+			if own, ok := pinnedBinary(pin); ok && own != pathTo {
+				inst.Path, inst.Shipped = own, isShipped(own)
+				res, runErr = p.probeVersion(ctx, pin, own)
+			}
+		}
+		switch {
+		case runErr == nil && res.ExitCode == 0:
 			inst.Version = firstLine(string(res.Stdout))
 			if inst.Version == "" {
 				inst.Version = firstLine(string(res.Stderr))
 			}
-		} else if pin.Indexer == SCIPRustAnalyzer {
-			// rustup puts a `rust-analyzer` proxy on PATH whether or not the
-			// component is installed; without it the proxy exits non-zero on
-			// every call. A binary that cannot report its version is not
-			// something to run, and setup offers the component instead.
+		case probeTimedOut(res, runErr):
+			// Slow is not absent: a loaded machine misses the deadline, and
+			// reading that as "not installed" sent people to install a tool
+			// they have. rust-analyzer stays unusable, since a slow binary
+			// cannot be told from a proxy without the component, but the
+			// caller is told why.
+			inst.ProbeTimedOut = true
+			if pin.Indexer == SCIPRustAnalyzer {
+				return inst, false
+			}
+		default:
+			// A binary that cannot report its version is not something to
+			// run: a script whose interpreter is gone, a broken install, or
+			// the `rust-analyzer` proxy rustup puts on PATH whether or not
+			// the component is installed. Reporting it ready sent a run to
+			// fail; not available lets setup and Ensure offer the pin.
 			return Installed{}, false
 		}
 	}
 	return inst, true
+}
+
+// probeVersion runs pin's version probe on path and audits it.
+func (p *Provisioner) probeVersion(ctx context.Context, pin Pin, path string) (Result, error) {
+	res, runErr := p.Runner.Run(ctx, probeCommand(path, pin.VersionArgs))
+	recordErr(p.Audit, ActionProbe, AuditRecord{
+		Indexer: pin.Indexer, Language: pin.Language, Result: res,
+	}, runErr)
+	return res, runErr
 }
 
 func (p *Provisioner) dockerAvailable(ctx context.Context, pin Pin) (Installed, bool) {
@@ -615,6 +671,11 @@ func (p *Provisioner) dockerAvailable(ctx context.Context, pin Pin) (Installed, 
 	recordErr(p.Audit, ActionProbe, AuditRecord{
 		Indexer: pin.Indexer, Language: pin.Language, Tool: ToolDocker, Result: res,
 	}, runErr)
+	if probeTimedOut(res, runErr) {
+		// The daemon did not answer in time, so whether the image is here is
+		// unknown: not usable now, and said as a timeout rather than absence.
+		return Installed{Indexer: pin.Indexer, Image: ref, ProbeTimedOut: true}, false
+	}
 	if runErr != nil || res.ExitCode != 0 {
 		return Installed{}, false
 	}
@@ -626,7 +687,8 @@ func (p *Provisioner) dockerAvailable(ctx context.Context, pin Pin) (Installed, 
 // The order is deliberate and each step is a gate:
 //
 //  1. Already available? Use it. Nothing is downloaded and nobody is asked.
-//  2. Policy `never`? Refuse.
+//  2. Policy `never`, GRAPHLUME_OFFLINE set, or a restriction forbidding
+//     downloads? Refuse.
 //  3. Is there a digest to verify against? No digest, no install.
 //  4. Ask, unless the policy is `auto` (which is itself an explicit opt-in
 //     written into the user's own config file) or the caller passed AssumeYes.
@@ -646,18 +708,36 @@ func (p *Provisioner) Ensure(ctx context.Context, pin Pin) (Installed, error) {
 			WithField("language", string(pin.Language))
 	}
 
+	// GRAPHLUME_OFFLINE forbids every channel, including the ones a tool
+	// (go, npm, docker, dotnet) would fetch for us, and is checked before
+	// anyone is asked: there is no point approving a download that cannot
+	// happen.
+	if download.Offline() {
+		return Installed{}, errs.Wrap(errs.KindUnsupported, "indexer.Ensure",
+			fmt.Errorf("%w: %s is not installed and will not be fetched; install it yourself or unset %s",
+				download.ErrOffline, pin.Ref(), download.OfflineEnv)).
+			WithField("indexer", string(pin.Indexer))
+	}
+
+	if by := p.Restrictions.DownloadsForbiddenBy; by != "" {
+		return Installed{}, errs.Wrap(errs.KindUnsupported, "indexer.Ensure",
+			fmt.Errorf("%w: %s sets %s: false, so %s is not installed and will not be fetched; install it yourself",
+				security.ErrRestricted, by, security.KeyAllowNetworkDownloads, pin.Ref())).
+			WithField("indexer", string(pin.Indexer))
+	}
+
 	if err := pin.verifiable(); err != nil {
 		return Installed{}, errs.Wrap(errs.KindUnsupported, "indexer.Ensure", err).
 			WithField("indexer", string(pin.Indexer))
 	}
 
 	mutates := pin.Channel != ChannelDocker
-	if p.RunnerKind == RunnerDocker {
+	if p.kindFor(pin.Language) == RunnerDocker {
 		mutates = false
 	}
 	ref := pin.Ref()
 	reqChannel := pin.Channel
-	if p.RunnerKind == RunnerDocker && pin.Image != "" {
+	if p.kindFor(pin.Language) == RunnerDocker && pin.Image != "" {
 		reqChannel = ChannelDocker
 		if pin.ImageDigest != "" {
 			ref = pin.Image + "@" + pin.ImageDigest
@@ -675,7 +755,7 @@ func (p *Provisioner) Ensure(ctx context.Context, pin Pin) (Installed, error) {
 		return Installed{}, err
 	}
 
-	if p.RunnerKind == RunnerDocker && pin.Image != "" {
+	if p.kindFor(pin.Language) == RunnerDocker && pin.Image != "" {
 		return p.dockerPull(ctx, pin)
 	}
 
@@ -683,7 +763,7 @@ func (p *Provisioner) Ensure(ctx context.Context, pin Pin) (Installed, error) {
 	case ChannelGoInstall:
 		return p.goInstall(ctx, pin)
 	case ChannelNPM:
-		return p.npmInstall(ctx, pin)
+		return p.installNPMPin(ctx, pin)
 	case ChannelDocker:
 		return p.dockerPull(ctx, pin)
 	case ChannelStandaloneRelease:
@@ -776,11 +856,11 @@ func (p *Provisioner) timeout() time.Duration {
 // `toolchain` directive) and `npm` in a repository reads its .npmrc, which can
 // redirect the registry to an attacker's host. A temp directory has neither.
 func scratchDir(purpose string) (string, func(), error) {
-	dir, err := os.MkdirTemp("", "graphlume-provision-"+purpose+"-")
+	dir, cleanup, err := janitor.MkdirTemp("", "graphlume-provision-"+purpose+"-")
 	if err != nil {
 		return "", func() {}, fmt.Errorf("indexer: create scratch dir: %w", err)
 	}
-	return dir, func() { _ = os.RemoveAll(dir) }, nil
+	return dir, cleanup, nil
 }
 
 func (p *Provisioner) goInstall(ctx context.Context, pin Pin) (Installed, error) {
@@ -799,8 +879,11 @@ func (p *Provisioner) goInstall(ctx context.Context, pin Pin) (Installed, error)
 		Path:    goBin,
 		Args:    []string{"install", pin.Module + "@" + pin.Version},
 		Dir:     scratch,
-		Env:     goEnv(),
+		Env:     goEnv(p.goInstallToolchain(pin)),
 		Timeout: p.timeout(),
+	}
+	if err := recordFetch("indexer.Ensure", ToolGo, goFetchHost(cmd.Env, pin.Module), pin.Module+"@"+pin.Version); err != nil {
+		return Installed{}, err
 	}
 	res, runErr := p.Runner.Run(ctx, cmd)
 	recordErr(p.Audit, ActionProvision, AuditRecord{
@@ -837,46 +920,21 @@ func (p *Provisioner) npmInstall(ctx context.Context, pin Pin) (Installed, error
 	}
 	defer cleanup()
 
-	packCmd := Command{
-		Path: npmBin,
-		Args: []string{
-			"pack", pin.NPMPackage + "@" + pin.Version,
-			"--pack-destination", scratch,
-			"--ignore-scripts",
-			"--no-audit", "--no-fund", "--loglevel", "error",
-		},
-		Dir:     scratch,
-		Env:     os.Environ(),
-		Timeout: p.timeout(),
-	}
-	res, runErr := p.Runner.Run(ctx, packCmd)
-	recordErr(p.Audit, ActionProvision, AuditRecord{
-		Indexer: pin.Indexer, Language: pin.Language, Result: res,
-	}, runErr)
-	if runErr != nil {
-		return Installed{}, errs.Wrap(errs.KindOf(runErr), "indexer.Ensure", runErr)
-	}
-	if res.ExitCode != 0 {
-		return Installed{}, errs.Wrap(errs.KindUnsupported, "indexer.Ensure",
-			fmt.Errorf("npm pack %s exited %d: %s", pin.Ref(), res.ExitCode, res.Diagnostic()))
-	}
-
-	tarball, err := soleTarball(scratch)
+	tarball, err := p.packVerified(ctx, npmBin, scratch, pin, pin.NPMPackage, pin.Version, pin.TarballSHA256)
 	if err != nil {
-		return Installed{}, errs.Wrap(errs.KindInternal, "indexer.Ensure", err)
+		return Installed{}, err
 	}
-	sum, err := sha256File(tarball)
-	if err != nil {
-		return Installed{}, errs.Wrap(errs.KindInternal, "indexer.Ensure", err)
-	}
-	if !equalHex(sum, pin.TarballSHA256) {
-		// KindCorrupt rather than KindTransient: retrying fetches the same
-		// bytes, and if they really are different bytes than we pinned, the
-		// last thing to do is fetch them again until one gets through.
-		return Installed{}, errs.Wrap(errs.KindCorrupt, "indexer.Ensure",
-			fmt.Errorf("%w: %s has sha256 %s, pinned %s",
-				ErrChecksumMismatch, pin.Ref(), sum, pin.TarballSHA256)).
-			WithField("indexer", string(pin.Indexer))
+	tarballs := []string{tarball}
+	for _, peer := range pin.Peers {
+		dir := filepath.Join(scratch, "peer-"+peer.Package)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return Installed{}, errs.Wrap(errs.KindInternal, "indexer.Ensure", err)
+		}
+		t, err := p.packVerified(ctx, npmBin, dir, pin, peer.Package, peer.Version, peer.TarballSHA256)
+		if err != nil {
+			return Installed{}, err
+		}
+		tarballs = append(tarballs, t)
 	}
 
 	// Into a prefix GraphLume owns, not npm's global one. The global prefix is
@@ -891,15 +949,18 @@ func (p *Provisioner) npmInstall(ctx context.Context, pin Pin) (Installed, error
 	}
 	installCmd := Command{
 		Path: npmBin,
-		Args: []string{
-			"install", "--global", "--prefix", prefix, "--ignore-scripts",
-			"--no-audit", "--no-fund", "--loglevel", "error", tarball,
-		},
+		Args: append([]string{
+			"install", "--global", "--prefix", prefix, "--ignore-scripts", "--legacy-peer-deps",
+			"--no-audit", "--no-fund", "--loglevel", "error",
+		}, tarballs...),
 		Dir:     scratch,
-		Env:     os.Environ(),
+		Env:     download.ChildEnv(os.Environ()),
 		Timeout: p.timeout(),
 	}
-	res, runErr = p.Runner.Run(ctx, installCmd)
+	if err := recordFetch("indexer.Ensure", ToolNPM, npmFetchHost(installCmd.Env), pin.Ref()); err != nil {
+		return Installed{}, err
+	}
+	res, runErr := p.Runner.Run(ctx, installCmd)
 	recordErr(p.Audit, ActionProvision, AuditRecord{
 		Indexer: pin.Indexer, Language: pin.Language, Result: res,
 	}, runErr)
@@ -910,7 +971,52 @@ func (p *Provisioner) npmInstall(ctx context.Context, pin Pin) (Installed, error
 		return Installed{}, errs.Wrap(errs.KindUnsupported, "indexer.Ensure",
 			fmt.Errorf("npm install %s exited %d: %s", pin.Ref(), res.ExitCode, res.Diagnostic()))
 	}
+	if err := dropNestedPeers(pin); err != nil {
+		return Installed{}, errs.Wrap(errs.KindInternal, "indexer.Ensure", err)
+	}
 	return p.locateInstalled(pin)
+}
+
+// packVerified packs pkg@version into dir and checks the tarball against
+// sha before anything installs it.
+func (p *Provisioner) packVerified(ctx context.Context, npmBin, dir string, pin Pin, pkg, version, sha string) (string, error) {
+	if err := recordFetch("indexer.Ensure", ToolNPM, npmFetchHost(os.Environ()), pkg+"@"+version); err != nil {
+		return "", err
+	}
+	res, runErr := p.Runner.Run(ctx, Command{
+		Path: npmBin,
+		Args: []string{
+			"pack", pkg + "@" + version,
+			"--pack-destination", dir,
+			"--ignore-scripts",
+			"--no-audit", "--no-fund", "--loglevel", "error",
+		},
+		Dir:     dir,
+		Env:     download.ChildEnv(os.Environ()),
+		Timeout: p.timeout(),
+	})
+	recordErr(p.Audit, ActionProvision, AuditRecord{Indexer: pin.Indexer, Language: pin.Language, Result: res}, runErr)
+	if runErr != nil {
+		return "", errs.Wrap(errs.KindOf(runErr), "indexer.Ensure", runErr)
+	}
+	if res.ExitCode != 0 {
+		return "", errs.Wrap(errs.KindUnsupported, "indexer.Ensure",
+			fmt.Errorf("npm pack %s@%s exited %d: %s", pkg, version, res.ExitCode, res.Diagnostic()))
+	}
+	tarball, err := soleTarball(dir)
+	if err != nil {
+		return "", errs.Wrap(errs.KindInternal, "indexer.Ensure", err)
+	}
+	sum, err := download.SHA256File(tarball)
+	if err != nil {
+		return "", errs.Wrap(errs.KindInternal, "indexer.Ensure", err)
+	}
+	if !download.EqualHex(sum, sha) {
+		return "", errs.Wrap(errs.KindCorrupt, "indexer.Ensure",
+			fmt.Errorf("%w: %s@%s has sha256 %s, pinned %s", ErrChecksumMismatch, pkg, version, sum, sha)).
+			WithField("indexer", string(pin.Indexer))
+	}
+	return tarball, nil
 }
 
 // dockerPull fetches the image by digest.
@@ -928,7 +1034,10 @@ func (p *Provisioner) dockerPull(ctx context.Context, pin Pin) (Installed, error
 	ref := pin.Image + "@" + pin.ImageDigest
 	cmd := Command{
 		Path: docker, Args: []string{"pull", "--quiet", ref},
-		Env: os.Environ(), Timeout: p.timeout(),
+		Env: os.Environ(), Timeout: pullTimeout(p.timeout()),
+	}
+	if err := recordFetch("indexer.Ensure", ToolDocker, imageHost(pin.Image), ref); err != nil {
+		return Installed{}, err
 	}
 	res, runErr := p.Runner.Run(ctx, cmd)
 	recordErr(p.Audit, ActionProvision, AuditRecord{
@@ -951,6 +1060,15 @@ func (p *Provisioner) dockerPull(ctx context.Context, pin Pin) (Installed, error
 // locateInstalled finds the binary that was just installed and records what it
 // says its version is, rather than assuming the pin took effect.
 func (p *Provisioner) locateInstalled(pin Pin) (Installed, error) {
+	if pin.Library {
+		inst, ok := libraryAvailable(pin)
+		if !ok {
+			return Installed{}, errs.Wrap(errs.KindUnsupported, "indexer.Ensure",
+				fmt.Errorf("installed %s but %s does not hold every package of it at its pinned version", pin.Ref(), NPMPrefixDir()))
+		}
+		inst.Preexisting = false
+		return inst, nil
+	}
 	pathTo, err := p.Runner.LookPath(pin.Binary)
 	if err != nil {
 		return Installed{}, errs.Wrap(errs.KindUnsupported, "indexer.Ensure",
@@ -982,50 +1100,154 @@ func soleTarball(dir string) (string, error) {
 	return found[0], nil
 }
 
-func sha256File(path string) (string, error) {
-	f, err := os.Open(path) //nolint:gosec // path is inside a temp dir this process created
-	if err != nil {
-		return "", fmt.Errorf("open artifact: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", fmt.Errorf("hash artifact: %w", err)
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-// equalHex compares two hex digests case-insensitively, refusing an empty
-// expectation. It is not constant-time and does not need to be: both values are
-// public, and there is no secret to leak through timing.
-func equalHex(got, want string) bool {
-	if want == "" || got == "" {
-		return false
-	}
-	return strings.EqualFold(strings.TrimSpace(got), strings.TrimSpace(want))
-}
-
 // GraphlumeBinDir returns ~/.graphlume/bin on disk.
-func GraphlumeBinDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".graphlume", "bin")
-}
+func GraphlumeBinDir() string { return download.UserDir("bin") }
 
 // NPMPrefixDir is the npm prefix GraphLume installs its npm-distributed
 // indexers into: ~/.graphlume/npm.
-func NPMPrefixDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
+func NPMPrefixDir() string { return download.UserDir("npm") }
+
+// NPMModuleDir is where npm puts package pkg installed into GraphLume's npm
+// prefix: <prefix>/lib/node_modules/<pkg> on Unix, <prefix>/node_modules/<pkg>
+// on Windows.
+func NPMModuleDir(pkg string) string {
+	prefix := NPMPrefixDir()
+	if prefix == "" {
 		return ""
 	}
-	return filepath.Join(home, ".graphlume", "npm")
+	if runtime.GOOS == "windows" {
+		return filepath.Join(prefix, "node_modules", filepath.FromSlash(pkg))
+	}
+	return filepath.Join(prefix, "lib", "node_modules", filepath.FromSlash(pkg))
+}
+
+// dropNestedPeers removes each pinned peer's copy that npm nested under the
+// package itself (<module>/node_modules/<peer>). npm installs a package's own
+// dependency range there even when the pinned peer is installed beside it,
+// and Node resolves the nested copy first, so without this the pin would not
+// be the version that runs.
+func dropNestedPeers(pin Pin) error {
+	mod := NPMModuleDir(pin.NPMPackage)
+	if mod == "" {
+		return nil
+	}
+	for _, peer := range pin.peerPackages() {
+		nested := filepath.Join(mod, "node_modules", filepath.FromSlash(peer.Package))
+		if err := os.RemoveAll(nested); err != nil {
+			return fmt.Errorf("remove the unpinned %s under %s: %w", peer.Package, pin.NPMPackage, err)
+		}
+	}
+	return nil
+}
+
+// libraryAvailable finds a Library pin at exactly the pinned version: first
+// its whole closure in its toolchain directory (every manifest package at its
+// install directory, with its name and pinned version), else a 1.0 install
+// under GraphLume's npm prefix with every peer it pins at exactly its pinned
+// version beside it. Another version is not the one pinned, and a copy
+// anywhere else is not one GraphLume verified. A missing or stale package
+// makes the pin not ready, so a re-pinned package reaches an existing install.
+func libraryAvailable(pin Pin) (Installed, bool) {
+	if m, ok := NPMManifestFor(pin.Indexer); ok {
+		if dir := findToolchainDir(pin.Indexer, pin.Version); dir != "" && closureInstalledAt(dir, m) {
+			return Installed{Indexer: pin.Indexer, Version: pin.Version,
+				Path: filepath.Join(dir, filepath.FromSlash(m.Top.Dir())), Preexisting: true, Shipped: isShipped(dir)}, true
+		}
+	}
+	if v, ok := installedVersion(pin.NPMPackage); !ok || v != pin.Version {
+		return Installed{}, false
+	}
+	for _, peer := range pin.peerPackages() {
+		if v, ok := installedVersion(peer.Package); !ok || v != peer.Version {
+			return Installed{}, false
+		}
+	}
+	return Installed{Indexer: pin.Indexer, Version: pin.Version, Path: NPMModuleDir(pin.NPMPackage), Preexisting: true}, true
+}
+
+// closureInstalledAt reports whether every package of m is under dir at its
+// install directory, at its pinned version.
+func closureInstalledAt(dir string, m NPMManifest) bool {
+	for _, pk := range append([]NPMPackage{m.Top}, m.Deps...) {
+		if v, ok := packageVersionAt(filepath.Join(dir, filepath.FromSlash(pk.Dir())), pk.Name); !ok || v != pk.Version {
+			return false
+		}
+	}
+	return true
+}
+
+// installedVersion reads the version of npm package pkg installed under
+// GraphLume's npm prefix from its package.json, which must name pkg.
+func installedVersion(pkg string) (string, bool) {
+	return packageVersionAt(NPMModuleDir(pkg), pkg)
+}
+
+// packageVersionAt reads the version of npm package pkg from the
+// package.json in dir, which must name pkg.
+func packageVersionAt(dir, pkg string) (string, bool) {
+	if dir == "" {
+		return "", false
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", false
+	}
+	defer func() { _ = root.Close() }()
+	raw, err := root.ReadFile("package.json")
+	if err != nil {
+		return "", false
+	}
+	var meta struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+	}
+	if json.Unmarshal(raw, &meta) != nil || meta.Name != pkg || meta.Version == "" {
+		return "", false
+	}
+	return meta.Version, true
+}
+
+// peerPackages are the packages installed beside an npm pin: its own Peers
+// when it pins them, else the peers its npm manifest names, at the version
+// the closure pins (with no SHA-256: the closure is checked by SHA-512).
+func (p Pin) peerPackages() []NPMPeer {
+	if len(p.Peers) > 0 {
+		return p.Peers
+	}
+	m, ok := NPMManifestFor(p.Indexer)
+	if !ok {
+		return nil
+	}
+	var out []NPMPeer
+	for _, name := range m.Peers {
+		for _, d := range m.Deps {
+			if d.Name == name {
+				out = append(out, NPMPeer{Package: name, Version: d.Version})
+				break
+			}
+		}
+	}
+	return out
+}
+
+// Svelte2TSXPin is the pin of the Svelte component converter.
+func Svelte2TSXPin() Pin {
+	for _, p := range pins {
+		if p.Indexer == Svelte2TSX {
+			return p
+		}
+	}
+	return Pin{}
 }
 
 // npmBinDir is where npm puts executables for a prefix: <prefix>/bin on Unix,
 // the prefix itself on Windows.
+//
+// It holds the commands of every package installed into the prefix, peers
+// included: typescript's tsc and tsserver sit beside the indexers. So it is
+// never put on PATH and never searched before PATH (ExecRunner.LookPath looks
+// there only after PATH has no answer), or a user's own tsc would be
+// shadowed by one GraphLume installed for svelte2tsx.
 func npmBinDir() string {
 	prefix := NPMPrefixDir()
 	if prefix == "" {
@@ -1038,119 +1260,57 @@ func npmBinDir() string {
 }
 
 func (p *Provisioner) standaloneInstall(ctx context.Context, pin Pin) (Installed, error) {
-	binDir := GraphlumeBinDir()
-	if binDir == "" {
-		return Installed{}, errs.New(errs.KindInternal, "indexer.standaloneInstall", "unable to locate user home directory for ~/.graphlume/bin")
+	if pin.ReleaseArchive != ArchiveNone {
+		return p.archivedInstall(ctx, pin)
+	}
+	dir := ToolchainDir(pin.Indexer, pin.Version)
+	if dir == "" {
+		return Installed{}, errs.New(errs.KindInternal, "indexer.standaloneInstall", "unable to locate the user cache directory for toolchains")
+	}
+	binDir := filepath.Join(dir, "bin")
+	target := filepath.Join(binDir, pin.Binary)
+	if p.Platform == "" {
+		// A 1.0 install of exactly this release is moved, not downloaded again.
+		if moved, err := migrateLegacyBinary(pin); err == nil && moved {
+			return Installed{Indexer: pin.Indexer, Path: target, Version: pin.Version}, nil
+		}
 	}
 	if err := os.MkdirAll(binDir, 0o750); err != nil {
 		return Installed{}, errs.Wrap(errs.KindInternal, "indexer.standaloneInstall", err)
 	}
-
-	target := filepath.Join(binDir, pin.Binary)
-
-	if !strings.HasPrefix(pin.ReleaseURL, "https://") && !strings.HasPrefix(pin.ReleaseURL, "http://127.0.0.1") && !strings.HasPrefix(pin.ReleaseURL, "http://localhost") {
-		return Installed{}, errs.New(errs.KindInvalid, "indexer.standaloneInstall", "only secure https:// release URLs are permitted for remote downloads")
+	// A directory of its own for each download, so two installs of the same
+	// pin at once never write the same file.
+	tmpDir, err := os.MkdirTemp(binDir, "."+pin.Binary+".download-*")
+	if err != nil {
+		return Installed{}, errs.Wrap(errs.KindInternal, "indexer.standaloneInstall", err)
 	}
-
-	tmpFile := filepath.Join(binDir, fmt.Sprintf(".%s.%d.download", pin.Binary, os.Getpid()))
-	defer func() { _ = os.Remove(tmpFile) }()
-	if err := fetchVerified(ctx, pin.ReleaseURL, pin.ReleaseSHA256, tmpFile, 0o700, pin.Binary); err != nil {
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+	tmpFile := filepath.Join(tmpDir, pin.Binary)
+	if err := p.fetchVerified(ctx, pin.ReleaseURL, pin.ReleaseSHA256, tmpFile, 0o700, pin.Binary); err != nil {
 		return Installed{}, err
 	}
-
 	if err := os.Rename(tmpFile, target); err != nil {
 		return Installed{}, errs.Wrap(errs.KindInternal, "indexer.standaloneInstall", err)
 	}
-
-	return Installed{
-		Indexer: pin.Indexer,
-		Path:    target,
-		Version: pin.Version,
-	}, nil
+	return Installed{Indexer: pin.Indexer, Path: target, Version: pin.Version}, nil
 }
 
-// maxDownloadBytes bounds one verified download.
-const maxDownloadBytes = 500 << 20 // 500 MiB
-
-// fetchVerified downloads url to dest and compares its SHA-256 with want. The
-// file is left at dest only when the digest matches.
-//
-// Bounded per phase, not overall: a whole-request Timeout would cut off a
-// large file on a slow link however healthy the transfer. Connecting, the TLS
-// handshake and the response headers each get a deadline; the body is bounded
-// by ctx (the provisioning timeout) and by the size cap. Redirects must stay
-// on https, so a mirror cannot downgrade the fetch.
-func fetchVerified(ctx context.Context, url, want, dest string, mode os.FileMode, what string) error {
-	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://127.0.0.1") && !strings.HasPrefix(url, "http://localhost") {
-		return errs.New(errs.KindInvalid, "indexer.fetchVerified", "only secure https:// release URLs are permitted for remote downloads")
+// fetchVerified downloads url to dest through the shared download path
+// (resume, size cap, https only, GRAPHLUME_OFFLINE) and keeps it only when
+// its SHA-256 is want. A mismatch is also this package's ErrChecksumMismatch,
+// which the CLI reports differently from an ordinary failure.
+func (p *Provisioner) fetchVerified(ctx context.Context, url, want, dest string, mode os.FileMode, what string) error {
+	err := verifiedDownload(ctx, download.Request{URL: url, SHA256: want, Dest: dest, Mode: mode, What: what, Restrictions: p.Restrictions})
+	if errors.Is(err, download.ErrChecksumMismatch) {
+		return errs.Wrap(errs.KindCorrupt, "indexer.fetchVerified", fmt.Errorf("%w: %w", ErrChecksumMismatch, err))
 	}
-	client := &http.Client{
-		Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			DialContext:           (&net.Dialer{Timeout: 30 * time.Second}).DialContext,
-			TLSHandshakeTimeout:   30 * time.Second,
-			ResponseHeaderTimeout: 60 * time.Second,
-		},
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 10 {
-				return errors.New("too many redirects")
-			}
-			if req.URL.Scheme != "https" && req.URL.Hostname() != "127.0.0.1" && req.URL.Hostname() != "localhost" {
-				return fmt.Errorf("redirect to non-https URL %s refused", req.URL.Redacted())
-			}
-			return nil
-		},
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return errs.Wrap(errs.KindInvalid, "indexer.fetchVerified", err)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return errs.Wrap(errs.KindTransient, "indexer.fetchVerified", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return errs.New(errs.KindTransient, "indexer.fetchVerified",
-			fmt.Sprintf("download %s: HTTP %d", url, resp.StatusCode))
-	}
-
-	f, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode) //nolint:gosec // G304: a temporary name under a directory GraphLume owns
-	if err != nil {
-		return errs.Wrap(errs.KindInternal, "indexer.fetchVerified", err)
-	}
-	hasher := sha256.New()
-	_, copyErr := io.Copy(io.MultiWriter(f, hasher), io.LimitReader(resp.Body, maxDownloadBytes))
-	closeErr := f.Close()
-	if copyErr != nil {
-		_ = os.Remove(dest)
-		return errs.Wrap(errs.KindTransient, "indexer.fetchVerified", copyErr)
-	}
-	if closeErr != nil {
-		_ = os.Remove(dest)
-		return errs.Wrap(errs.KindInternal, "indexer.fetchVerified", closeErr)
-	}
-	observed := hex.EncodeToString(hasher.Sum(nil))
-	if !equalHex(observed, want) {
-		_ = os.Remove(dest)
-		return errs.Wrap(errs.KindCorrupt, "indexer.fetchVerified",
-			fmt.Errorf("%w: downloaded %s got %s, want %s", ErrChecksumMismatch, what, observed, want))
-	}
-	return nil
+	return err
 }
 
 // DotnetToolDir is the directory GraphLume installs .NET tools into:
 // ~/.graphlume/dotnet. `dotnet tool install --tool-path` puts the tool's
 // executable directly in it.
-func DotnetToolDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".graphlume", "dotnet")
-}
+func DotnetToolDir() string { return download.UserDir("dotnet") }
 
 // nugetInstall fetches the pinned package, verifies it, and installs it with
 // `dotnet tool install`.
@@ -1180,7 +1340,7 @@ func (p *Provisioner) nugetInstall(ctx context.Context, pin Pin) (Installed, err
 	defer cleanup()
 
 	file := filepath.Join(scratch, strings.ToLower(pin.NuGetPackage)+"."+pin.Version+".nupkg")
-	if err := fetchVerified(ctx, pin.ReleaseURL, pin.ReleaseSHA256, file, 0o600, pin.Ref()); err != nil {
+	if err := p.fetchVerified(ctx, pin.ReleaseURL, pin.ReleaseSHA256, file, 0o600, pin.Ref()); err != nil {
 		return Installed{}, err
 	}
 	if err := os.MkdirAll(toolDir, 0o750); err != nil {
@@ -1203,6 +1363,11 @@ func (p *Provisioner) nugetInstall(ctx context.Context, pin Pin) (Installed, err
 		Env:     env,
 		Timeout: p.timeout(),
 	}
+	// The package itself comes from the verified local file, but its
+	// dependencies may still be resolved from NuGet.
+	if err := recordFetch("indexer.Ensure", ToolDotnet, "api.nuget.org", pin.Ref()); err != nil {
+		return Installed{}, err
+	}
 	res, runErr := p.Runner.Run(ctx, cmd)
 	recordErr(p.Audit, ActionProvision, AuditRecord{
 		Indexer: pin.Indexer, Language: pin.Language, Tool: ToolDotnet, Result: res,
@@ -1215,4 +1380,63 @@ func (p *Provisioner) nugetInstall(ctx context.Context, pin Pin) (Installed, err
 			fmt.Errorf("dotnet tool install %s exited %d: %s", pin.Ref(), res.ExitCode, res.Diagnostic()))
 	}
 	return p.locateInstalled(pin)
+}
+
+// goInstallToolchain is the GOTOOLCHAIN entry for `go install` of a pinned
+// indexer. The build uses the release GraphLume was built with, so an older
+// installed Go makes the go command download that release first: it is named
+// here before that happens, and GOTOOLCHAIN=local in the user's environment
+// refuses it (the build then uses the installed Go, and may fail if the
+// indexer needs newer).
+func (p *Provisioner) goInstallToolchain(pin Pin) string {
+	if strings.TrimSpace(os.Getenv("GOTOOLCHAIN")) == "local" {
+		return "GOTOOLCHAIN=local"
+	}
+	self, ok := parseGoVersion(runtime.Version())
+	if !ok {
+		return "GOTOOLCHAIN=" + runtime.Version()
+	}
+	if installed, known := parseGoVersion(p.InstalledGo); (!known || self.newer(installed)) && p.Log != nil {
+		have := p.InstalledGo
+		if have == "" {
+			have = "an unknown release"
+		}
+		p.Log.Warn(fmt.Sprintf("installing %s builds it with %s and your Go is %s, so the go command downloads %s "+
+			"first (an official release, checksum-verified, about 70 MB). Set GOTOOLCHAIN=local to prevent this.",
+			pin.Indexer, self.toolchain(), have, self.toolchain()))
+	}
+	return "GOTOOLCHAIN=" + self.toolchain()
+}
+
+// runnerFor is the runner an indexer for lang uses: a container for a language
+// the user named in accuracy.indexers.containers, otherwise the configured
+// runner. Java is the reason: its only installable indexer is a container
+// image, and moving every language into containers to index it slowed and
+// broke the others.
+func runnerFor(kind string, containers map[Language]bool, lang Language) string {
+	if containers[lang] {
+		return RunnerDocker
+	}
+	if kind == "" {
+		return RunnerNative
+	}
+	return kind
+}
+
+func (p *Provisioner) kindFor(lang Language) string {
+	return runnerFor(p.RunnerKind, p.Containers, lang)
+}
+
+// imagePullTimeout bounds a docker pull. The indexer run timeout (10 minutes
+// by default) is for an indexer reading a project; scip-java's image is a
+// 2.7 GB download, which on an ordinary connection outlasts it, and was killed
+// at 10 minutes with most of it fetched. Docker keeps the layers it finished,
+// so a pull that is stopped still resumes.
+const imagePullTimeout = time.Hour
+
+func pullTimeout(run time.Duration) time.Duration {
+	if run > imagePullTimeout {
+		return run
+	}
+	return imagePullTimeout
 }

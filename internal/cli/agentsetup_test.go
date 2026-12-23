@@ -1,9 +1,9 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,39 +15,12 @@ import (
 	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/internal/store"
-
-	"github.com/spf13/cobra"
 )
 
 // runAgent executes the agent command against an isolated project root.
-//
-// It builds its own root rather than using the shared run() helper because
-// NewRoot does not expose the *Global it owns, and this command needs one that
-// PersistentPreRunE has resolved. Replace this with run() once root.go
-// registers newAgentCmd.
 func runAgent(t *testing.T, projectRoot string, args ...string) (string, error) {
 	t.Helper()
-
-	g := &Global{}
-	root := &cobra.Command{
-		Use:               "graphlume",
-		SilenceUsage:      true,
-		SilenceErrors:     true,
-		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error { return g.setup(cmd) },
-	}
-	pf := root.PersistentFlags()
-	pf.BoolVar(&g.JSON, "json", false, "")
-	pf.BoolVarP(&g.Verbose, "verbose", "v", false, "")
-	pf.BoolVarP(&g.Quiet, "quiet", "q", false, "")
-	pf.StringVar(&g.Project, "project", "", "")
-	root.AddCommand(newAgentCmd(g))
-
-	var out bytes.Buffer
-	root.SetOut(&out)
-	root.SetErr(&out)
-	root.SetArgs(append([]string{"--project", projectRoot, "--quiet", "agent"}, args...))
-	err := root.ExecuteContext(context.Background())
-	return out.String(), err
+	return runAlone(t, projectRoot, "agent", newAgentCmd, args...)
 }
 
 // ------------------------------------------------------------------ drift
@@ -59,6 +32,7 @@ func runAgent(t *testing.T, projectRoot string, args ...string) (string, error) 
 // agent tries it, the call fails, and per the isError policy in
 // internal/mcp/server.go a failed call teaches it to stop using the toolset.
 func TestAgentGuidanceNamesOnlyRealTools(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "index.db")
 
@@ -101,6 +75,30 @@ func TestAgentGuidanceNamesOnlyRealTools(t *testing.T) {
 	}
 }
 
+// The guidance is written for every profile, and the default, minimal, lacks
+// impact and tests. A rule naming a tool minimal does not register must give
+// the agent a fallback minimal has, or the agent calls a tool that is absent.
+func TestAgentGuidanceFallsBackFromToolsMinimalLacks(t *testing.T) {
+	parallelTest(t)
+	minimal, _ := devmcp.ProfileTools()
+	onMinimal := make(map[string]bool, len(minimal))
+	for _, name := range minimal {
+		onMinimal[name] = true
+	}
+	for _, name := range []string{"impact", "tests"} {
+		if onMinimal[name] {
+			continue
+		}
+		for _, rule := range strings.Split(agentGuidance, "\n- ") {
+			if strings.Contains(rule, "`"+name+"`") &&
+				(!strings.Contains(rule, "where the\n  profile exposes it") && !strings.Contains(rule, "where the profile exposes it") ||
+					!strings.Contains(rule, "otherwise")) {
+				t.Errorf("the rule naming %s gives no fallback for the minimal profile:\n%s", name, rule)
+			}
+		}
+	}
+}
+
 // TestAgentGuidanceStaysShort guards the one property that makes guidance work.
 //
 // An agent skims project memory. A block that grows into a page stops being
@@ -108,6 +106,7 @@ func TestAgentGuidanceNamesOnlyRealTools(t *testing.T) {
 // ignored. The ceiling is arbitrary and generous; what matters is that adding a
 // rule now costs a decision about which rule to drop.
 func TestAgentGuidanceStaysShort(t *testing.T) {
+	parallelTest(t)
 	const maxLines = 40
 	if n := strings.Count(agentGuidance, "\n"); n > maxLines {
 		t.Errorf("guidance is %d lines, ceiling is %d — cut a rule rather than raising it", n, maxLines)
@@ -131,7 +130,7 @@ func TestAgentPrintsRegistrationAndGuidance(t *testing.T) {
 	}
 	for _, want := range []string{
 		"claude mcp add graphlume -- graphlume --project " + root + " serve",
-		"claude --plugin-dir " + root,
+		"claude --plugin-dir " + filepath.Join(root, ".graphlume", "claude-plugin"),
 		"stdio",
 		agentGuidanceOpen,
 		agentGuidanceClose,
@@ -361,5 +360,105 @@ func TestAgentCheckSeesIndexAndTools(t *testing.T) {
 	}
 	if !strings.Contains(out, "graphlume index") {
 		t.Errorf("--check must name the command that fixes it\n---\n%s", out)
+	}
+}
+
+// TestAgentCheckPluginStates: the plugin users load is the embedded one that
+// `setup --plugin` writes under .graphlume/claude-plugin, so the check reads
+// that copy and compares its version with the binary's.
+func TestAgentCheckPluginStates(t *testing.T) {
+	root := isolate(t)
+	status := func() check {
+		t.Helper()
+		out, err := runAgent(t, root, "--check", "--json")
+		if err != nil {
+			t.Fatalf("--check --json: %v\n%s", err, out)
+		}
+		var doc struct {
+			Checks []check `json:"checks"`
+		}
+		if err := json.Unmarshal([]byte(out), &doc); err != nil {
+			t.Fatalf("not JSON: %v\n%s", err, out)
+		}
+		for _, c := range doc.Checks {
+			if c.Name == "plugin manifest" {
+				return c
+			}
+		}
+		t.Fatal("no plugin manifest check")
+		return check{}
+	}
+	if c := status(); c.Status != "warn" || !strings.Contains(c.Remedy, "graphlume setup --plugin") {
+		t.Errorf("missing: %+v", c)
+	}
+
+	if _, _, err := installPlugin(root, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if c := status(); c.Status != "ok" {
+		t.Errorf("current: %+v", c)
+	}
+
+	manifest := filepath.Join(root, filepath.FromSlash(pluginManifestPath))
+	if err := os.WriteFile(manifest, []byte(`{"name":"graphlume","version":"0.0.1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := status()
+	if c.Status != "warn" || !strings.Contains(c.Detail, "out of date") || !strings.Contains(c.Remedy, "graphlume setup --plugin") {
+		t.Errorf("stale: %+v", c)
+	}
+}
+
+func TestInstallPluginKeepsEditsUnlessForced(t *testing.T) {
+	root := t.TempDir()
+	if _, _, err := installPlugin(root, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".graphlume")); err == nil {
+		t.Fatal("dry run wrote files")
+	}
+	if _, _, err := installPlugin(root, false, false); err != nil {
+		t.Fatal(err)
+	}
+	agent := filepath.Join(root, ".graphlume", "claude-plugin", "agents", "graphlume-explorer.md")
+	if err := os.WriteFile(agent, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, kept, err := installPlugin(root, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(agent); string(b) != "mine" || len(kept) != 1 {
+		t.Errorf("edit not kept: %q kept=%v", b, kept)
+	}
+	if _, _, err := installPlugin(root, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(agent); string(b) == "mine" {
+		t.Errorf("--force did not replace the edited file")
+	}
+}
+
+// CLI end-to-end C5: --write took the next flag as its path (a file named
+// --force) and wrote outside the project.
+func TestAgentWriteRefusesAFlagAndAPathOutsideTheProject(t *testing.T) {
+	root := isolate(t)
+	outside := filepath.Join(filepath.Dir(root), "escape-agent.md")
+	for _, args := range [][]string{
+		{"--write", "--force"},
+		{"--write", outside},
+		{"--write", filepath.Join(root, "..", "escape-agent.md")},
+	} {
+		out, err := runAgent(t, root, args...)
+		var ec *ExitCodeError
+		if !errors.As(err, &ec) || ec.Code != exitCodeUsage {
+			t.Errorf("%v: want a usage error, got %v\n%s", args, err, out)
+		}
+	}
+	if _, err := os.Stat(outside); err == nil {
+		t.Errorf("%s was written", outside)
+	}
+	if _, err := os.Stat(filepath.Join(root, "--force")); err == nil {
+		t.Error("a file named --force was written")
 	}
 }

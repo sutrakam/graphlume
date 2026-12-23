@@ -1,8 +1,8 @@
 package parse
 
 import (
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"path"
-	"regexp"
 	"strings"
 )
 
@@ -37,7 +37,7 @@ import (
 func init() {
 	registerDefinitions("bash", `
 (command name: (command_name (word) @name) @reference.call
-  (#not-any-of? @name "source" "." "load"))
+  (#not-any-of? @name "source" "." "\\." "load"))
 ; A function handed to a command that runs it: bats's "run fetch x", "time fn",
 ; "trap cleanup EXIT". The tag is the word alone, so the call is bare.
 (command (command_name (word) @_r) . (word) @name @reference.call
@@ -89,7 +89,7 @@ func init() {
 //	"${BASH_SOURCE%/*}/x.sh"          "${0%/*}/x.sh"
 //	"$SCRIPT_DIR/x.sh"                "${SCRIPT_DIR}/x.sh"
 //	"$BATS_TEST_DIRNAME/x.bash"       (bats: the test file's directory)
-var bashSourceDir = regexp.MustCompile(`^"?(?:` +
+var bashSourceDir = relazy.New(`^"?(?:` +
 	`\$\(\s*dirname\s+"?(?:\$0|\$\{?BASH_SOURCE(?:\[[0-9@*]\])?\}?)"?\s*\)` +
 	`|\$\(\s*cd\s+"?\$\(\s*dirname\s+"?(?:\$0|\$\{?BASH_SOURCE(?:\[[0-9@*]\])?\}?)"?\s*\)"?\s*&&\s*pwd\s*\)` +
 	`|\$\{(?:BASH_SOURCE(?:\[[0-9@*]\])?|0)%/\*\}` +

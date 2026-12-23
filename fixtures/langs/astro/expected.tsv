@@ -1,0 +1,6 @@
+# Astro: the component (class, named after the file), and the definitions of its frontmatter script, read as
+# TypeScript: interfaces, functions and top-level constants. Not definitions: an import, a destructured prop, the markup.
+Card.astro	1	class	Card
+Card.astro	5	interface	Props
+Card.astro	12	function	label
+Card.astro	16	constant	shown

@@ -295,7 +295,7 @@ func TestAbortRunLeavesNoRows(t *testing.T) {
 		`SELECT count(*) FROM index_runs`,
 		`SELECT count(*) FROM files`,
 		`SELECT count(*) FROM symbols`,
-		`SELECT count(*) FROM edges`,
+		`SELECT count(*) FROM edges_v`,
 		`SELECT count(*) FROM files_fts`,
 		`SELECT count(*) FROM files_fts_map`,
 	} {
@@ -482,7 +482,7 @@ func TestSQLCheckAlsoRejectsExactNonCompiler(t *testing.T) {
 	ids := writeContent(t, r, run.ID, files, nil)
 
 	_, err := db.ExecContext(ctx, `
-		INSERT INTO edges (index_run_id, src_id, dst_id, kind, confidence,
+		INSERT INTO edges_v (index_run_id, src_id, dst_id, kind, confidence,
 		                   evidence_file, evidence_line, evidence_col, source)
 		VALUES (?,?,?,'CALLS','exact','pkg/a.go',1,0,'inferred')`,
 		run.ID, ids["pkg/a.go#handleCallback"], ids["pkg/b.go#updateStatus"])
@@ -538,7 +538,7 @@ func TestCommitRejectsCrossRunEdge(t *testing.T) {
 	// An edge in run B pointing at a symbol owned by run A. Committing this
 	// would leave run B's graph referencing rows that the next swap deletes.
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO edges (index_run_id, src_id, dst_id, kind, confidence,
+		INSERT INTO edges_v (index_run_id, src_id, dst_id, kind, confidence,
 		                   evidence_file, evidence_line, evidence_col, source)
 		VALUES (?,?,?,'CALLS','high','pkg/a.go',1,0,'source_code')`,
 		runB.ID, idsB["pkg/a.go#handleCallback"], idsA["pkg/b.go#updateStatus"]); err != nil {
@@ -579,7 +579,7 @@ func TestReplaceFileRemovesStaleEdges(t *testing.T) {
 	run, _ := r.BeginRun(ctx, "auto", "rev")
 	writeContent(t, r, run.ID, files, edges)
 
-	if n := mustCount(t, db, `SELECT count(*) FROM edges WHERE index_run_id = ?`, run.ID); n != 3 {
+	if n := mustCount(t, db, `SELECT count(*) FROM edges_v WHERE index_run_id = ?`, run.ID); n != 3 {
 		t.Fatalf("setup wrote %d edges, want 3", n)
 	}
 
@@ -890,10 +890,60 @@ func TestDegradedStatusOnParseFailures(t *testing.T) {
 	}
 }
 
+// TestMutationSeqFollowsInPlaceWrites: the sequence a reader checks moves
+// with every in-place write, and a run that does not exist is reported as
+// such rather than as sequence zero.
+func TestMutationSeqFollowsInPlaceWrites(t *testing.T) {
+	r, _ := newTestRegistry(t)
+	ctx := context.Background()
+	run, err := r.BeginRun(ctx, "auto", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := r.MutationSeq(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.MarkMutated(ctx, run.ID)
+	if got, err := r.MutationSeq(ctx, run.ID); err != nil || got != before+1 {
+		t.Errorf("MutationSeq after one write = %d, %v; want %d", got, err, before+1)
+	}
+	if _, err := r.MutationSeq(ctx, run.ID+1); !errors.Is(err, ErrRunNotFound) {
+		t.Errorf("MutationSeq of a run that does not exist = %v, want ErrRunNotFound", err)
+	}
+}
+
 func TestNoCommittedRunIsNotAnError(t *testing.T) {
 	ctx := context.Background()
 	r, _ := newTestRegistry(t)
 	if _, err := r.CurrentRun(ctx); !errors.Is(err, ErrNoCommittedRun) {
 		t.Errorf("CurrentRun on an empty store = %v, want ErrNoCommittedRun", err)
+	}
+}
+
+// TestMarkMutatedMovesTheSequenceEvenWhenCanceled: snapshots of a run are
+// keyed on its mutation sequence, so a pass that wrote and was then canceled
+// must still move it.
+func TestMarkMutatedMovesTheSequenceEvenWhenCanceled(t *testing.T) {
+	r, db := newTestRegistry(t)
+	ctx := context.Background()
+	run, err := r.BeginRun(ctx, "auto", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq := func() int64 {
+		var n int64
+		if err := db.QueryRowContext(ctx, `SELECT mutation_seq FROM index_runs WHERE id = ?`, run.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := seq()
+	r.MarkMutated(ctx, run.ID)
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	r.MarkMutated(canceled, run.ID)
+	if got := seq(); got != before+2 {
+		t.Errorf("mutation_seq = %d, want %d", got, before+2)
 	}
 }

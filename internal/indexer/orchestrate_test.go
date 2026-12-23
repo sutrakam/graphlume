@@ -10,6 +10,7 @@ import (
 
 	"github.com/sutrakam/graphlume/internal/config"
 	"github.com/sutrakam/graphlume/internal/errs"
+	"github.com/sutrakam/graphlume/internal/janitor"
 )
 
 // testConfig builds a resolved config the way config.Load would, without
@@ -29,6 +30,7 @@ func polyglotRepo(t *testing.T) string {
 		"web/tsconfig.json":        "{}",
 		"services/api/pom.xml":     "<project/>",
 		"tools/gen/pyproject.toml": "",
+		"tools/gen/gen.py":         "",
 	})
 }
 
@@ -310,10 +312,13 @@ func TestJavaNeedsAnExplicitBuildOptIn(t *testing.T) {
 		t.Fatalf("java ran without an opt-in: %+v", plan.Steps)
 	}
 	reason := plan.BlockedSteps()[0].Reason
-	for _, want := range []string{"arbitrary code", "docker"} {
+	for _, want := range []string{"arbitrary code", "--allow-repo-build"} {
 		if !strings.Contains(reason, want) {
 			t.Errorf("reason %q does not mention %q", reason, want)
 		}
+	}
+	if strings.Contains(reason, "docker") || strings.Contains(reason, "container") {
+		t.Errorf("reason %q offers a container as a way to skip the opt-in", reason)
 	}
 
 	plan, err = NewPlanWith(context.Background(), root, testConfig(root, config.AccuracyAuto),
@@ -578,8 +583,10 @@ func TestExecuteLeavesOnlyIndexesInTheOutputDirectory(t *testing.T) {
 		t.Fatalf("read output dir: %v", err)
 	}
 	for _, e := range entries {
-		if filepath.Ext(e.Name()) != ".scip" {
-			t.Errorf("%s survived in the output directory; only the indexes should", e.Name())
+		// The owner file stays: it keeps the janitor off the directory while
+		// the indexes in it are still being read.
+		if filepath.Ext(e.Name()) != ".scip" && e.Name() != janitor.OwnerFile {
+			t.Errorf("%s survived in the output directory; only the indexes and the owner file should", e.Name())
 		}
 	}
 	for _, ix := range res.Indexes {
@@ -726,7 +733,7 @@ func TestExecuteWritesIntoACallerOutputDirAndLeavesItAlone(t *testing.T) {
 // A missing JVM build tool names the way out that needs none of them.
 func TestMissingBuildToolReasonOffersTheContainerRoute(t *testing.T) {
 	got := missingToolsReason([]Tool{ToolGradle}, RunnerNative)
-	for _, want := range []string{"gradle is not installed", "install it", "runner to docker"} {
+	for _, want := range []string{"gradle is not installed", "install it", "containers: [java]"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("reason %q lacks %q", got, want)
 		}

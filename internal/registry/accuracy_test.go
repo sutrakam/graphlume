@@ -130,7 +130,7 @@ func seedAdjudication(t *testing.T, withCompiler bool) *Registry {
 	)
 	for _, e := range heuristic {
 		stmts = append(stmts, fmt.Sprintf(
-			`INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence,
+			`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence,
 			                   evidence_file, evidence_line, source)
 			   VALUES(1,%d,%d,'CALLS','%s','%s',%d,'source_code')`,
 			e.src, e.dst, e.confidence, e.file, e.line))
@@ -145,7 +145,7 @@ func seedAdjudication(t *testing.T, withCompiler bool) *Registry {
 		compiler = append(compiler, cEdge{2, 111}, cEdge{3, 111}, cEdge{2, 200})
 		for _, e := range compiler {
 			stmts = append(stmts, fmt.Sprintf(
-				`INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence,
+				`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence,
 				                   evidence_file, evidence_line, source)
 				   VALUES(1,1,%d,'REFERENCES','exact','pkg/a.go',%d,'compiler')`,
 				e.dst, e.line))
@@ -323,9 +323,9 @@ func TestAccuracyAdjudicationIgnoresAFactAboutTheReceiver(t *testing.T) {
 	for _, s := range []string{
 		`INSERT INTO symbol_references(index_run_id, file_id, name, kind, start_line, resolution)
 		   VALUES(1,1,'callee','reference.call',300,'resolved')`,
-		`INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, source)
+		`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, source)
 		   VALUES(1,1,3,'CALLS','high','pkg/a.go',300,'source_code')`,
-		`INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, source)
+		`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, source)
 		   VALUES(1,1,1,'REFERENCES','exact','pkg/a.go',300,'compiler')`,
 	} {
 		if _, err := reg.db.ExecContext(ctx, s); err != nil {
@@ -435,5 +435,73 @@ func TestAccuracyAdjudicationAgreesWithResolutionPrecision(t *testing.T) {
 	}
 	if adj.Coverage.HeuristicEdges == 0 {
 		t.Error("both report zero resolver edges, which agrees by reading nothing")
+	}
+}
+
+// A compiler withdrawing a wrong edge must not erase it from the resolver's
+// score. Line 106 was answered `high` and wrong; after the withdrawal it is
+// still high-and-wrong, not a miss and not gone.
+func TestAccuracyAdjudicationScoresWithdrawnEdges(t *testing.T) {
+	ctx := context.Background()
+	for _, how := range []string{"DeleteEdges", "WithdrawContradictedCalls"} {
+		t.Run(how, func(t *testing.T) {
+			reg := seedAdjudication(t, true)
+			before, err := reg.AccuracyAdjudication(ctx, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			precBefore, err := reg.ResolutionPrecision(ctx, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch how {
+			case "DeleteEdges":
+				if _, err := reg.DeleteEdges(ctx, []int64{edgeAt(t, reg, 106)}); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				for _, s := range []string{
+					`INSERT INTO compiler_coverage(index_run_id, file_id, tool) VALUES(1, 1, 'scip-go')`,
+					`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, source)
+					 VALUES(1, 1, 2, 'CALLS', 'exact', 'pkg/a.go', 106, 'compiler')`,
+				} {
+					if _, err := reg.db.ExecContext(ctx, s); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if n, _, err := reg.WithdrawContradictedCalls(ctx, 1); err != nil || n != 1 {
+					t.Fatalf("withdrew %d, %v; want 1", n, err)
+				}
+			}
+			after, err := reg.AccuracyAdjudication(ctx, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			count := func(a Adjudication, k outcomeKey) int64 {
+				var n int64
+				for _, o := range a.Outcomes {
+					if (outcomeKey{o.Language, o.Tier, o.Correct}) == k {
+						n += o.Count
+					}
+				}
+				return n
+			}
+			wrongHigh := outcomeKey{"go", "high", false}
+			if count(after, wrongHigh) != count(before, wrongHigh) || count(after, wrongHigh) != 1 {
+				t.Errorf("high-and-wrong call sites: %d before, %d after the withdrawal; want 1 and 1",
+					count(before, wrongHigh), count(after, wrongHigh))
+			}
+			if after.Coverage.HeuristicEdges != before.Coverage.HeuristicEdges {
+				t.Errorf("resolver edges counted %d before and %d after; a withdrawn claim is still a claim",
+					before.Coverage.HeuristicEdges, after.Coverage.HeuristicEdges)
+			}
+			precAfter, err := reg.ResolutionPrecision(ctx, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fmt.Sprint(precAfter.Rows) != fmt.Sprint(precBefore.Rows) {
+				t.Errorf("precision rows changed by a withdrawal:\nbefore %+v\nafter  %+v", precBefore.Rows, precAfter.Rows)
+			}
+		})
 	}
 }

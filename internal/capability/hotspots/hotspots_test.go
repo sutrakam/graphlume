@@ -345,3 +345,35 @@ func TestAMergeIsNotCountedAsAChange(t *testing.T) {
 		}
 	}
 }
+
+// TestChurnCountsAskedPathsAsRankDoes: Churn counts each asked-for path the
+// way Rank does (one per non-merge commit, a path listed twice in a commit
+// once), keeps an untouched path at 0, ignores paths nobody asked for, and
+// says how much history it read.
+func TestChurnCountsAskedPathsAsRankDoes(t *testing.T) {
+	h := &fakeHistory{commits: []Commit{
+		{SHA: "c3", Paths: []string{"a.go", "a.go", "b.go"}},
+		{SHA: "m", Paths: []string{"a.go", "b.go"}, Merge: true},
+		{SHA: "c2", Paths: []string{"a.go", "x.go"}},
+		{SHA: "c1", Paths: []string{"x.go"}},
+	}}
+	got, err := Churn(context.Background(), h, []string{"a.go", "b.go", "never.go"}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int{"a.go": 2, "b.go": 1, "never.go": 0}
+	if len(got.Commits) != len(want) {
+		t.Fatalf("Commits = %v, want %v", got.Commits, want)
+	}
+	for p, n := range want {
+		if got.Commits[p] != n {
+			t.Errorf("%s: %d commit(s), want %d", p, got.Commits[p], n)
+		}
+	}
+	if got.CommitsRead != 4 || got.MergesSkipped != 1 || got.WindowFull {
+		t.Errorf("window = read %d, merges %d, full %v; want 4, 1, false", got.CommitsRead, got.MergesSkipped, got.WindowFull)
+	}
+	if _, err := Churn(context.Background(), nil, []string{"a.go"}, 10); err == nil {
+		t.Error("Churn without a history must fail, not report zero churn")
+	}
+}

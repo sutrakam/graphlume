@@ -40,6 +40,8 @@ func TestElixirResolution(t *testing.T) {
 		{"lib/shop/cart.ex:Shop.Cart.total", "lib/shop/fmt.ex:Shop.Fmt.fmt", high},
 		// `use` runs code nothing records; a function of the module is `low`.
 		{"lib/shop/cart.ex:Shop.Cart.total", "lib/shop/worker.ex:Shop.Worker.enqueue", model.ConfidenceLow},
+		// `use` itself is a use of the module.
+		{"lib/shop/cart.ex:Shop.Cart", "lib/shop/worker.ex:Shop.Worker", high},
 		// Two modules in one file, each reached by its own name.
 		{"lib/shop/cart.ex:Shop.Cart.total", "lib/shop/geo.ex:Shop.Geo.Zone.name", high},
 		// A test aliases and calls the module under test.
@@ -201,5 +203,95 @@ end
   end
 end
 `,
+	}
+}
+
+// TestElixirArityCapturesAndImplementations: a call reaches the function of the
+// arity it passes (a pipe passes one more), a capture `&f/1` is a reference to
+// the function of that arity and not a call, and `defimpl` implements the
+// protocol it names.
+func TestElixirArityCapturesAndImplementations(t *testing.T) {
+	got := langEdges(t, map[string]string{
+		"lib/shop/printable.ex": `defprotocol Shop.Printable do
+  def print(x)
+end
+`,
+		"lib/shop/cart.ex": `defmodule Shop.Cart do
+  def total(c), do: c
+  def total(c, tax), do: c + tax
+
+  def run(list) do
+    Enum.map(list, &total/1)
+    Enum.map(list, &Shop.Cart.total/2)
+    list |> total(1)
+  end
+end
+
+defimpl Shop.Printable, for: Shop.Cart do
+  def print(c), do: c
+end
+`,
+	})
+	type key struct {
+		src, dst string
+		kind     model.EdgeKind
+	}
+	have := map[key]bool{}
+	for _, e := range got {
+		have[key{e.Src, e.Dst, e.Kind}] = true
+	}
+	// The two arities share a qualified name; the parse test checks which
+	// arity each site names (parse/lang_elixir_arity_test.go).
+	total, run := "lib/shop/cart.ex:Shop.Cart.total", "lib/shop/cart.ex:Shop.Cart.run"
+	if !have[key{run, total, model.EdgeReferences}] {
+		t.Errorf("the captures are not references to total: %v", got)
+	}
+	if !have[key{run, total, model.EdgeCalls}] {
+		t.Errorf("the piped call does not reach total: %v", got)
+	}
+	if !have[key{"lib/shop/cart.ex:Shop.Printable", "lib/shop/printable.ex:Shop.Printable", model.EdgeImplements}] {
+		t.Errorf("defimpl does not implement Shop.Printable: %v", got)
+	}
+	for _, e := range got {
+		if e.Kind == model.EdgeCalls && e.Src == run && e.Dst == total && e.Confidence == model.ConfidenceLow {
+			t.Errorf("a capture is a call: %+v", e)
+		}
+	}
+}
+
+// TestElixirDefaultArgumentHeadTakesTheCallsItAllows: `def opt(a, b \\ 1)` is
+// opt/1 and opt/2. A call passing one or two reaches it, at high, and not the
+// opt/3 beside it; a call passing three reaches opt/3.
+func TestElixirDefaultArgumentHeadTakesTheCallsItAllows(t *testing.T) {
+	got := langEdges(t, map[string]string{
+		"lib/shop/opts.ex": `defmodule Shop.Opts do
+  def opt(a, b \\ 1), do: a + b
+  def opt(a, b, c), do: a + b + c
+
+  def one(x), do: opt(x)
+  def two(x), do: opt(x, 2)
+  def three(x), do: opt(x, 2, 3)
+end
+`,
+	})
+	want := map[string]int{"lib/shop/opts.ex:Shop.Opts.one": 2, "lib/shop/opts.ex:Shop.Opts.two": 2, "lib/shop/opts.ex:Shop.Opts.three": 3}
+	seen := map[string]bool{}
+	for _, e := range got {
+		line, ok := want[e.Src]
+		if !ok || e.Kind != model.EdgeCalls || e.Dst != "lib/shop/opts.ex:Shop.Opts.opt" {
+			continue
+		}
+		seen[e.Src] = true
+		if e.DstLine != line {
+			t.Errorf("%s calls the opt on line %d, want line %d: %+v", e.Src, e.DstLine, line, e)
+		}
+		if e.Confidence != model.ConfidenceHigh {
+			t.Errorf("%s: %s, want high: %+v", e.Src, e.Confidence, e)
+		}
+	}
+	for src := range want {
+		if !seen[src] {
+			t.Errorf("%s has no call to opt: %v", src, got)
+		}
 	}
 }

@@ -26,10 +26,13 @@ import "strings"
 //
 // # Three ecosystems, chosen
 //
-// GORM, JPA/Hibernate and SQLAlchemy. Prisma, Sequelize and ActiveRecord are
-// deliberately absent: each needs its own entity-declaration story (a schema
-// DSL, a migration DSL, a convention with no declaration at all), and three
-// done properly is worth more than six done by keyword.
+// GORM, JPA/Hibernate and SQLAlchemy were the first three. Prisma, Django,
+// EF Core, TypeORM, ActiveRecord, Eloquent, Sequelize, Drizzle, Mongoose,
+// Ent, Knex, Kysely, Doctrine, Diesel, SeaORM, Ecto and Exposed followed,
+// each in its own orm_<name>.go, each gated on the framework's own import or
+// base class and each reporting a table only for a model the same file
+// declares or a table spelled as a literal. MyBatis XML mappers are SQL and go
+// through Parse (mybatis.go); sqlc query files are .sql files and need nothing.
 //
 // # Where the table name comes from
 //
@@ -89,23 +92,88 @@ func ORMStatements(path string, src []byte) []ORMStatement {
 	}
 	lower := strings.ToLower(path)
 	var out []ORMStatement
+	text := string(src)
 	switch {
 	case strings.HasSuffix(lower, ".go"):
-		out = gormStatements(string(src))
+		out = append(gormStatements(text), entStatements(text)...)
 	case strings.HasSuffix(lower, ".java"):
-		out = jpaStatements(string(src))
+		out = jpaOrRoomStatements(text)
+	case strings.HasSuffix(lower, ".kt"), strings.HasSuffix(lower, ".kts"):
+		out = append(jpaOrRoomStatements(text), exposedStatements(text)...)
 	case strings.HasSuffix(lower, ".py"):
-		out = sqlAlchemyStatements(string(src))
+		out = append(sqlAlchemyStatements(text), djangoStatements(path, text)...)
+		out = append(out, sqlModelStatements(text)...)
+		out = append(out, alembicStatements(text)...)
+	case strings.HasSuffix(lower, ".cs"):
+		out = efCoreStatements(text)
+	case strings.HasSuffix(lower, ".rb"):
+		out = append(activeRecordStatements(path, text), railsSchemaStatements(text)...)
+	case strings.HasSuffix(lower, ".php"):
+		out = qualifyPHPRefs(append(eloquentStatements(text), doctrineStatements(text)...), text)
+		out = append(out, laravelSchemaStatements(text)...)
+	case strings.HasSuffix(lower, ".rs"):
+		out = append(dieselStatements(text), seaORMStatements(text)...)
+	case strings.HasSuffix(lower, ".ex"), strings.HasSuffix(lower, ".exs"):
+		out = ectoStatements(text)
 	case strings.HasSuffix(lower, ".prisma"):
-		out = prismaSchemaStatements(string(src))
+		out = prismaSchemaStatements(text)
 	case strings.HasSuffix(lower, ".ts"), strings.HasSuffix(lower, ".tsx"),
 		strings.HasSuffix(lower, ".js"), strings.HasSuffix(lower, ".mjs"),
 		strings.HasSuffix(lower, ".cjs"):
-		out = prismaClientStatements(string(src))
+		out = prismaClientStatements(text)
+		out = append(out, typeORMStatements(text)...)
+		out = append(out, sequelizeStatements(text)...)
+		out = append(out, drizzleStatements(text)...)
+		out = append(out, mongooseStatements(text)...)
+		out = append(out, knexStatements(text)...)
+		out = append(out, kyselyStatements(text)...)
 	default:
 		return nil
 	}
 	return normaliseORM(out)
+}
+
+// jpaOrRoomStatements reads a Java or Kotlin file as Room when it imports
+// Room and as JPA otherwise: both spell an entity @Entity, and a Room entity
+// read as a JPA one declared a second table named after the class.
+func jpaOrRoomStatements(text string) []ORMStatement {
+	if strings.Contains(text, "androidx.room") {
+		return roomStatements(text)
+	}
+	return jpaStatements(text)
+}
+
+// ORMFrameworks names, for every ORM ORMStatements recognises (the Framework
+// an ORMStatement carries), the grammars (as `graphlume languages` names
+// them) whose files it reads for it. It is the ORM column of
+// docs/reference/languages.md.
+func ORMFrameworks() map[string][]string {
+	js := []string{"javascript", "tsx", "typescript"}
+	return map[string][]string{
+		"gorm":         {"go"},
+		"ent":          {"go"},
+		"jpa":          {"java", "kotlin"},
+		"sqlalchemy":   {"python"},
+		"django":       {"python"},
+		"efcore":       {"c_sharp"},
+		"activerecord": {"ruby"},
+		"eloquent":     {"php"},
+		"prisma":       {"javascript", "prisma", "tsx", "typescript"},
+		"typeorm":      js,
+		"sequelize":    js,
+		"drizzle":      js,
+		"mongoose":     js,
+		"knex":         js,
+		"kysely":       js,
+		"doctrine":     {"php"},
+		"diesel":       {"rust"},
+		"seaorm":       {"rust"},
+		"ecto":         {"elixir"},
+		"exposed":      {"kotlin"},
+		"sqlmodel":     {"python"},
+		"alembic":      {"python"},
+		"room":         {"java", "kotlin"},
+	}
 }
 
 // mapping is a resolved entity-to-table decision, and how sure it is.

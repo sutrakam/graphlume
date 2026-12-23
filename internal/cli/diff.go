@@ -113,12 +113,17 @@ func runDiff(cmd *cobra.Command, g *Global, args []string) error {
 	// the diff would compare a run with itself and report that nothing
 	// changed, which reads as an answer and is not one.
 	if base.RunID == head.RunID && filepath.Clean(fromPath) == filepath.Clean(toPath) && fromRef != toRef {
-		return fmt.Errorf("diff: %q and %q both name run %d of the same index. An incremental update rewrites "+
+		// --to not given means the current run; say so rather than quote "".
+		toLabel, toArg := fmt.Sprintf("%q", toRef), " --to "+toRef
+		if toRef == "" {
+			toLabel, toArg = "the current run (--to not given)", ""
+		}
+		return fmt.Errorf("diff: %q and %s both name run %d of the same index. An incremental update rewrites "+
 			"its one run in place, so this index holds no separate run for the earlier commit. Index that commit "+
 			"in its own directory and diff across the two files, for example:\n"+
 			"  git worktree add ../at-%s %s && (cd ../at-%s && graphlume init && graphlume index)\n"+
-			"  graphlume diff --from-index ../at-%s/.graphlume/index.db --from %s --to %s",
-			fromRef, toRef, base.RunID, shortRef(fromRef), fromRef, shortRef(fromRef), shortRef(fromRef), fromRef, toRef)
+			"  graphlume diff --from-index ../at-%s/.graphlume/index.db --from %s%s",
+			fromRef, toLabel, base.RunID, shortRef(fromRef), fromRef, shortRef(fromRef), shortRef(fromRef), fromRef, toArg)
 	}
 
 	var opts []diffgraph.Option

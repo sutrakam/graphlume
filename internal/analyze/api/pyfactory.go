@@ -1,7 +1,7 @@
 package api
 
 import (
-	"regexp"
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"strings"
 )
 
@@ -76,12 +76,12 @@ type PyFactoryCall struct {
 }
 
 var (
-	pyCallAssign  = regexp.MustCompile(`^([A-Za-z_]\w*)\s*(?::\s*[^=]+)?=\s*([A-Za-z_][\w.]*)\s*\(`)
-	pyCallStmt    = regexp.MustCompile(`^([A-Za-z_][\w.]*)\s*\(`)
-	pyLocalAssign = regexp.MustCompile(`^([A-Za-z_]\w*)\s*(?::\s*[^=]+)?=[^=]`)
-	pyReturnName  = regexp.MustCompile(`^return\s+([A-Za-z_]\w*)\s*$`)
-	pyRouterBuild = regexp.MustCompile(`^([A-Za-z_]\w*)\s*(?::\s*[^=]+)?=\s*(?:fastapi\.|flask\.)?(APIRouter|Blueprint)\s*\(`)
-	pyInlineCall  = regexp.MustCompile(`^([A-Za-z_][\w.]*)\s*\(`)
+	pyCallAssign  = relazy.New(`^([A-Za-z_]\w*)\s*(?::\s*[^=]+)?=\s*([A-Za-z_][\w.]*)\s*\(`)
+	pyCallStmt    = relazy.New(`^([A-Za-z_][\w.]*)\s*\(`)
+	pyLocalAssign = relazy.New(`^([A-Za-z_]\w*)\s*(?::\s*[^=]+)?=[^=]`)
+	pyReturnName  = relazy.New(`^return\s+([A-Za-z_]\w*)\s*$`)
+	pyRouterBuild = relazy.New(`^([A-Za-z_]\w*)\s*(?::\s*[^=]+)?=\s*(?:fastapi\.|flask\.)?(APIRouter|Blueprint)\s*\(`)
+	pyInlineCall  = relazy.New(`^([A-Za-z_][\w.]*)\s*\(`)
 )
 
 // pyDef is a module-level function: its name, parameters, and body lines.

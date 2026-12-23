@@ -160,3 +160,84 @@ class K extends CalendarPrimitive {}
 		"reference.extends CalendarPrimitive/",
 	})
 }
+
+// A constant that holds what a call returned is a function when the file
+// calls it by its name: `const got = create(defaults)` then `got('/')`.
+// Without the call a plain `const x = f()` is still no definition.
+func TestTypeScriptConstantCalledByNameIsADefinition(t *testing.T) {
+	res := parse(t, "client.ts", `import {create, promisify} from './lib.js'
+const got = create(1)
+const wrapped = got as unknown as (u: string) => string
+const wait = promisify(setTimeout)
+const config = create(2)
+const answer = create(3)
+export default got
+export function use() {
+  got('a')
+  wrapped('b')
+  const x = config.value
+  void answer
+}
+`)
+	wantList(t, "definitions", defList(res), []string{
+		"2 constant got", "3 constant wrapped", "8 function use",
+	})
+}
+
+func TestTypeScriptOptionalAndNonNullCallsAreCalls(t *testing.T) {
+	res := parse(t, "req.ts", `export class Req {
+  private _prepare?: (d: string) => void
+  private _plain: (d: string) => void = d => {}
+  pipe(d: string) { this._prepare?.(d) }
+  pipe2(d: string) { this._prepare!(d) }
+  pipe3(d: string) { this._plain(d) }
+}
+`)
+	wantList(t, "calls", refNames(res, "reference.call"), []string{"_plain/this", "_prepare/this", "_prepare/this"})
+}
+
+// TestScriptCallOfLocalRecordsItsProducer: `const use = make(); use()` calls
+// whatever make returned. The call is indirect (it names a local, not a
+// definition) and carries the position of the call that initialised the
+// local, so the resolver can follow make to the function it returns. A
+// local initialised by anything but one plain call carries none.
+func TestScriptCallOfLocalRecordsItsProducer(t *testing.T) {
+	for _, file := range []string{"a.ts", "a.js", "a.tsx"} {
+		res := parse(t, file, `function t(cb) {
+  const use = make('id', { a: 1 })
+  use()
+  cb()
+  const other = cond ? make() : null
+  other()
+  it('x', () => { use() })
+}
+`)
+		var makeAt model.Position
+		for _, r := range res.References {
+			if r.Name == "make" && r.Range.Start.Line == 2 {
+				makeAt = r.Range.Start
+			}
+		}
+		if makeAt.Line == 0 {
+			t.Fatalf("%s: no call of make on line 2", file)
+		}
+		got := map[int]model.Position{}
+		for _, r := range res.References {
+			if !strings.HasSuffix(r.Kind, IndirectCallSuffix) {
+				continue
+			}
+			got[r.Range.Start.Line] = r.Value
+		}
+		want := map[int]model.Position{3: makeAt, 6: {}, 7: makeAt}
+		for line, v := range want {
+			g, ok := got[line]
+			if !ok {
+				t.Errorf("%s: line %d: call is not indirect", file, line)
+				continue
+			}
+			if g != v {
+				t.Errorf("%s: line %d: value %+v, want %+v", file, line, g, v)
+			}
+		}
+	}
+}

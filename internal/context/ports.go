@@ -48,6 +48,15 @@ type topLevelSource interface {
 	FileCallerIDs(ctx context.Context, runID int64) (map[string]int64, error)
 }
 
+// docSource is the optional read of one symbol's doc comment by id. With it
+// the catalogue keeps no doc comments: a pack shows one only beside a
+// signature-only item, a handful per request, so each is read when shown
+// rather than held for every symbol of the run. A Registry without it keeps
+// the docs Symbols returned, as before.
+type docSource interface {
+	SymbolDoc(ctx context.Context, symbolID int64) (string, error)
+}
+
 // Graph is the traversal surface. One method: expansion is bounded and
 // confidence-aware inside internal/graph, and this package uses that rather
 // than reimplementing it.
@@ -63,4 +72,5 @@ var (
 	_ Graph    = (*graph.Graph)(nil)
 
 	_ topLevelSource = (*registry.Registry)(nil)
+	_ docSource      = (*registry.Registry)(nil)
 )

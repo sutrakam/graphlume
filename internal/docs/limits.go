@@ -34,38 +34,38 @@ import "fmt"
 // typo.
 type Limits struct {
 	// MaxComponents caps the component table and the component diagram's nodes.
-	MaxComponents int
+	MaxComponents int `json:"max_components"`
 	// MaxCrossings caps the component diagram's edges. Higher than the node cap
 	// because a readable component diagram is dense in edges and sparse in
 	// boxes, which is the opposite of the flow diagrams.
-	MaxCrossings int
+	MaxCrossings int `json:"max_crossings"`
 	// MaxEndpointFlows caps how many endpoints get a diagram.
-	MaxEndpointFlows int
+	MaxEndpointFlows int `json:"max_endpoint_flows"`
 	// MaxCallDepth bounds the CALLS walk out of a handler. Three hops covers
 	// handler -> service -> repository, which is the shape the flow diagram is
 	// named after. Deeper walks reach the whole program and stop describing the
 	// endpoint.
-	MaxCallDepth int
+	MaxCallDepth int `json:"max_call_depth"`
 	// MaxCallsPerFlow and MaxTablesPerFlow cap one endpoint's diagram.
-	MaxCallsPerFlow  int
-	MaxTablesPerFlow int
+	MaxCallsPerFlow  int `json:"max_calls_per_flow"`
+	MaxTablesPerFlow int `json:"max_tables_per_flow"`
 	// MaxInheritance caps the inheritance view's edges.
-	MaxInheritance int
+	MaxInheritance int `json:"max_inheritance"`
 	// MaxCapabilities caps the capability model.
-	MaxCapabilities int
+	MaxCapabilities int `json:"max_capabilities"`
 	// MaxEndpointsPerCapability and MaxTablesPerCapability cap one capability's
 	// listing.
-	MaxEndpointsPerCapability int
-	MaxTablesPerCapability    int
+	MaxEndpointsPerCapability int `json:"max_endpoints_per_capability"`
+	MaxTablesPerCapability    int `json:"max_tables_per_capability"`
 	// MaxDependenciesPerCapability caps one capability's "depends on" list.
-	MaxDependenciesPerCapability int
+	MaxDependenciesPerCapability int `json:"max_dependencies_per_capability"`
 	// MaxSharedTables caps the shared-data section.
-	MaxSharedTables int
+	MaxSharedTables int `json:"max_shared_tables"`
 	// MaxUnclaimed caps EACH of the two unclaimed listings — endpoints and
 	// tables — rather than their total. A repository with 400 unattributed
 	// endpoints and 3 unattributed tables must still be told about the 3, and a
 	// shared budget spent in declaration order would hide them.
-	MaxUnclaimed int
+	MaxUnclaimed int `json:"max_unclaimed"`
 }
 
 // DefaultLimits is what a caller gets when it asks for nothing.

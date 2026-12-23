@@ -1,9 +1,10 @@
 # C++: known gaps
 
-## `using` aliases
+## Namespace aliases
 
-`using Callback = int (*)(int);` is an `alias_declaration`; the query has no
-pattern for it. `typedef` is extracted.
+`namespace short_name = detail;` names a namespace declared elsewhere and is
+not recorded. A namespace itself is (package), and so are `using` aliases
+(type_alias) and C++20 concepts (interface).
 
 ## Declarations
 

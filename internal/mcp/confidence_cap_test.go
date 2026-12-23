@@ -69,76 +69,11 @@ func newCappedTestServer(t *testing.T, maxItems int, seed func(context.Context, 
 // low-confidence CALLS edges and exactly one high-confidence CALLS edge, so
 // low-confidence edges vastly outnumber the item cap.
 func seedManyLowConfidenceCallersOneHigh(lowCount int) func(context.Context, *registry.Registry, int64) {
-	return func(ctx context.Context, reg *registry.Registry, runID int64) {
-		w, err := reg.NewWriter(ctx, runID)
-		if err != nil {
-			panic(err)
-		}
-		defer w.Close()
-
-		tgtFile := model.File{Path: "svc/Target.java", Language: "java", ContentHash: "ht", ParseStatus: "ok"}
-		tgtFileID, _ := w.AddFile(ctx, &tgtFile)
-		target := model.Symbol{
-			FileID: tgtFileID, Kind: model.KindMethod, Name: "process",
-			FQN: "svc.Target#process", Exported: true,
-			Range:      model.Range{Start: model.Position{Line: 5}, End: model.Position{Line: 10}},
-			Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode,
-		}
-		targetID, _ := w.AddSymbol(ctx, &target)
-
-		var edges []model.Edge
-		for i := 0; i < lowCount; i++ {
-			path := fmt.Sprintf("callers/Low%d.java", i)
-			f := model.File{Path: path, Language: "java", ContentHash: fmt.Sprintf("hl%d", i), ParseStatus: "ok"}
-			fID, _ := w.AddFile(ctx, &f)
-			sym := model.Symbol{
-				FileID: fID, Kind: model.KindMethod, Name: fmt.Sprintf("lowCaller%d", i),
-				FQN:        fmt.Sprintf("callers.Low%d#lowCaller%d", i, i),
-				Exported:   true,
-				Range:      model.Range{Start: model.Position{Line: 1}, End: model.Position{Line: 2}},
-				Confidence: model.ConfidenceLow, Source: model.SourceSourceCode,
-			}
-			symID, _ := w.AddSymbol(ctx, &sym)
-			edges = append(edges, model.Edge{
-				SrcID: symID, DstID: targetID, Kind: model.EdgeCalls,
-				Confidence: model.ConfidenceLow,
-				Evidence: model.Evidence{
-					FilePath: path,
-					Range:    model.Range{Start: model.Position{Line: 1}},
-					Source:   model.SourceSourceCode,
-					Detail:   "weak name match",
-				},
-			})
-		}
-
-		hiFile := model.File{Path: "callers/HighCaller.java", Language: "java", ContentHash: "hh", ParseStatus: "ok"}
-		hiFileID, _ := w.AddFile(ctx, &hiFile)
-		hiSym := model.Symbol{
-			FileID: hiFileID, Kind: model.KindMethod, Name: "highCaller",
-			FQN: "callers.HighCaller#highCaller", Exported: true,
-			Range:      model.Range{Start: model.Position{Line: 1}, End: model.Position{Line: 2}},
-			Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode,
-		}
-		hiSymID, _ := w.AddSymbol(ctx, &hiSym)
-		edges = append(edges, model.Edge{
-			SrcID: hiSymID, DstID: targetID, Kind: model.EdgeCalls,
-			Confidence: model.ConfidenceHigh,
-			Evidence: model.Evidence{
-				FilePath: hiFile.Path,
-				Range:    model.Range{Start: model.Position{Line: 1}},
-				Source:   model.SourceSourceCode,
-				Detail:   "receiver type matches",
-			},
-		})
-
-		_ = w.IndexFileText(ctx, tgtFileID, tgtFile.Path, "class Target { void process() {} }")
-		_ = w.Flush(ctx)
-		_ = w.Close()
-
-		if _, err := reg.AddResolvedEdges(ctx, runID, edges); err != nil {
-			panic(err)
-		}
-	}
+	return seedCrowdedCaller(crowd{
+		count: lowCount, pkg: "callers", class: "Low%d", method: "lowCaller%d", hash: "hl%d",
+		kind: model.EdgeCalls, confidence: model.ConfidenceLow, detail: "weak name match",
+		callerPkg: "callers",
+	})
 }
 
 // TestMinConfidenceSurvivesTheItemCap guards against
@@ -152,6 +87,7 @@ func seedManyLowConfidenceCallersOneHigh(lowCount int) func(context.Context, *re
 // high-confidence edge), callers with min_confidence="high" returns
 // nothing — while a real high-confidence caller exists.
 func TestMinConfidenceSurvivesTheItemCap(t *testing.T) {
+	parallelTest(t)
 	const maxItems = 3
 	const lowCount = 20
 
@@ -187,6 +123,28 @@ func TestMinConfidenceSurvivesTheItemCap(t *testing.T) {
 // sort ahead of the one high-confidence CALLS edge alphabetically, plus that
 // one CALLS edge itself.
 func seedSameConfidenceMixedKind(refCount int) func(context.Context, *registry.Registry, int64) {
+	return seedCrowdedCaller(crowd{
+		count: refCount, pkg: "aaa", class: "Ref%02d", method: "refFrom%d", hash: "hr%d",
+		kind: model.EdgeReferences, confidence: model.ConfidenceHigh, detail: "plain reference",
+		callerPkg: "zzz",
+	})
+}
+
+// crowd describes the edges seedCrowdedCaller floods a target with. class,
+// method and hash are formats given the edge's index.
+type crowd struct {
+	count                    int
+	pkg, class, method, hash string
+	kind                     model.EdgeKind
+	confidence               model.Confidence
+	detail                   string
+	// callerPkg is the package of the one high-confidence CALLS edge.
+	callerPkg string
+}
+
+// seedCrowdedCaller builds svc.Target#process with c.count crowding edges into
+// it and exactly one high-confidence CALLS edge from <callerPkg>.HighCaller#highCaller.
+func seedCrowdedCaller(c crowd) func(context.Context, *registry.Registry, int64) {
 	return func(ctx context.Context, reg *registry.Registry, runID int64) {
 		w, err := reg.NewWriter(ctx, runID)
 		if err != nil {
@@ -205,49 +163,33 @@ func seedSameConfidenceMixedKind(refCount int) func(context.Context, *registry.R
 		targetID, _ := w.AddSymbol(ctx, &target)
 
 		var edges []model.Edge
-		for i := 0; i < refCount; i++ {
-			path := fmt.Sprintf("aaa/Ref%02d.java", i)
-			f := model.File{Path: path, Language: "java", ContentHash: fmt.Sprintf("hr%d", i), ParseStatus: "ok"}
+		add := func(path, hash, name, fqn string, kind model.EdgeKind, conf model.Confidence, detail string) {
+			f := model.File{Path: path, Language: "java", ContentHash: hash, ParseStatus: "ok"}
 			fID, _ := w.AddFile(ctx, &f)
 			sym := model.Symbol{
-				FileID: fID, Kind: model.KindMethod, Name: fmt.Sprintf("refFrom%d", i),
-				FQN:        fmt.Sprintf("aaa.Ref%02d#refFrom%d", i, i),
-				Exported:   true,
+				FileID: fID, Kind: model.KindMethod, Name: name, FQN: fqn, Exported: true,
 				Range:      model.Range{Start: model.Position{Line: 1}, End: model.Position{Line: 2}},
-				Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode,
+				Confidence: conf, Source: model.SourceSourceCode,
 			}
 			symID, _ := w.AddSymbol(ctx, &sym)
 			edges = append(edges, model.Edge{
-				SrcID: symID, DstID: targetID, Kind: model.EdgeReferences,
-				Confidence: model.ConfidenceHigh,
+				SrcID: symID, DstID: targetID, Kind: kind, Confidence: conf,
 				Evidence: model.Evidence{
 					FilePath: path,
 					Range:    model.Range{Start: model.Position{Line: 1}},
 					Source:   model.SourceSourceCode,
-					Detail:   "plain reference",
+					Detail:   detail,
 				},
 			})
 		}
-
-		hiFile := model.File{Path: "zzz/HighCaller.java", Language: "java", ContentHash: "hh", ParseStatus: "ok"}
-		hiFileID, _ := w.AddFile(ctx, &hiFile)
-		hiSym := model.Symbol{
-			FileID: hiFileID, Kind: model.KindMethod, Name: "highCaller",
-			FQN: "zzz.HighCaller#highCaller", Exported: true,
-			Range:      model.Range{Start: model.Position{Line: 1}, End: model.Position{Line: 2}},
-			Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode,
+		for i := 0; i < c.count; i++ {
+			class := fmt.Sprintf(c.class, i)
+			method := fmt.Sprintf(c.method, i)
+			add(c.pkg+"/"+class+".java", fmt.Sprintf(c.hash, i), method,
+				c.pkg+"."+class+"#"+method, c.kind, c.confidence, c.detail)
 		}
-		hiSymID, _ := w.AddSymbol(ctx, &hiSym)
-		edges = append(edges, model.Edge{
-			SrcID: hiSymID, DstID: targetID, Kind: model.EdgeCalls,
-			Confidence: model.ConfidenceHigh,
-			Evidence: model.Evidence{
-				FilePath: hiFile.Path,
-				Range:    model.Range{Start: model.Position{Line: 1}},
-				Source:   model.SourceSourceCode,
-				Detail:   "receiver type matches",
-			},
-		})
+		add(c.callerPkg+"/HighCaller.java", "hh", "highCaller", c.callerPkg+".HighCaller#highCaller",
+			model.EdgeCalls, model.ConfidenceHigh, "receiver type matches")
 
 		_ = w.IndexFileText(ctx, tgtFileID, tgtFile.Path, "class Target { void process() {} }")
 		_ = w.Flush(ctx)
@@ -270,6 +212,7 @@ func seedSameConfidenceMixedKind(refCount int) func(context.Context, *registry.R
 // min_confidence="high" must still see a real high-confidence caller in that
 // situation.
 func TestFindCallersSurvivesKindCrowding(t *testing.T) {
+	parallelTest(t)
 	const maxItems = 3
 	const refCount = 20
 
@@ -283,5 +226,17 @@ func TestFindCallersSurvivesKindCrowding(t *testing.T) {
 		t.Fatalf("min_confidence=high dropped the only CALLS caller because same-confidence "+
 			"REFERENCES edges, which sort ahead of it but are not calls, exhausted the item cap "+
 			"before callers's kind filter ran:\n%s", text)
+	}
+}
+
+// TestSeedCrowdedCallerBuildsTheCrowdAndOneCaller checks the fixture the two
+// tests above stand on: with no cap in the way, callers sees every crowding
+// CALLS edge plus the one high-confidence caller.
+func TestSeedCrowdedCallerBuildsTheCrowdAndOneCaller(t *testing.T) {
+	parallelTest(t)
+	sess := newCappedTestServer(t, 50, seedManyLowConfidenceCallersOneHigh(4))
+	text := resultText(callTool(t, sess, "callers", map[string]any{"name": "process"}))
+	if !strings.Contains(text, "5 caller(s)") || !strings.Contains(text, "highCaller") || !strings.Contains(text, "lowCaller3") {
+		t.Fatalf("want 4 low-confidence callers and highCaller:\n%s", text)
 	}
 }

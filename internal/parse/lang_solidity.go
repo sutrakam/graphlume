@@ -74,8 +74,8 @@ func (p *genericParser) solidityBindings(tree *ts.Tree, src []byte) (out []Impor
 		return nil
 	}
 	lang := p.lang
-	for i := 0; i < root.ChildCount(); i++ {
-		d := root.Child(i)
+	for _, kid := range root.Children() {
+		d := kid
 		if d == nil || !d.IsNamed() || d.Type(lang) != "import_directive" {
 			continue
 		}
@@ -93,8 +93,7 @@ func (p *genericParser) solidityBindings(tree *ts.Tree, src []byte) (out []Impor
 				last = nil
 			}
 		}
-		for j := 0; j < d.ChildCount(); j++ {
-			c := d.Child(j)
+		for _, c := range d.Children() {
 			if c == nil {
 				continue
 			}

@@ -1,0 +1,9 @@
+{
+  "language": "python",
+  "provenance": "hand",
+  "edges": [
+    {"kind": "CALLS", "from": "main.py:run", "to": "shapes.py:area"},
+    {"kind": "CALLS", "from": "main.py:run", "to": "shapes.py:double"},
+    {"kind": "INHERITS", "from": "shapes.py:Square", "to": "shapes.py:Shape"}
+  ]
+}

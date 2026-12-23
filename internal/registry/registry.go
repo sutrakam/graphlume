@@ -31,6 +31,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sutrakam/graphlume/internal/store"
@@ -45,16 +47,33 @@ var ErrNoCommittedRun = errors.New("registry: no committed index run")
 // ErrRunNotFound means the requested index_runs row does not exist.
 var ErrRunNotFound = errors.New("registry: index run not found")
 
+// ErrDeferredSchema: a run cannot be published while indexes or triggers
+// dropped for a bulk load (DeferBulkObjects) have not been restored.
+var ErrDeferredSchema = errors.New("registry: bulk-load indexes or triggers are not restored")
+
 // ErrNotFound means the requested record does not exist.
 var ErrNotFound = errors.New("registry: not found")
 
 // Registry is the write and read facade over the registry tables.
 //
-// It holds no mutable state of its own; all coordination happens in SQLite, so
-// a Registry value is safe to share between goroutines (subject to the
+// Its only mutable state is its read caches (adjacency.go, ftswhole.go), each
+// guarded and keyed to the run's mutation sequence; all other coordination
+// happens in SQLite, so a Registry value is safe to share between goroutines (subject to the
 // single-writer rule above).
 type Registry struct {
 	db *store.DB
+
+	// fps caches committed runs' fingerprints by their write position; see
+	// CatalogueFingerprint.
+	fps fingerprintCache
+
+	// chunked caches which files of the committed run are stored as several
+	// files_fts rows; see chunkedFiles.
+	chunked chunkedCache
+
+	// reclaimFiles is the size, in files, of the next reclaim transaction
+	// (reclaim.go); 0 until the first one.
+	reclaimFiles atomic.Int64
 
 	// now is injectable so tests can control started/finished timestamps.
 	// Timestamps deliberately never feed the digest — see digest.go — but they
@@ -74,6 +93,17 @@ type Registry struct {
 	// in the CLI layer, and an adapter must not depend upward on it
 	// (docs/development.md §1).
 	producerVersion string
+
+	// redactorVersion is the redaction rules version a new run's text is
+	// written under; see WithRedactorVersion.
+	redactorVersion int
+
+	// adj caches the edges EdgesFrom and EdgesInto read; see adjacency.go.
+	adj adjacencyCache
+
+	// dvConn is the connection DataVersion reads on; see dataversion.go.
+	dvMu   sync.Mutex
+	dvConn *sql.Conn
 }
 
 // Option configures a Registry at construction.
@@ -87,6 +117,15 @@ type Option func(*Registry)
 // direction.
 func WithProducerVersion(v string) Option {
 	return func(r *Registry) { r.producerVersion = v }
+}
+
+// WithRedactorVersion records v as the redaction rules a new run's stored
+// text is written under. A run that carries rows forward from the committed
+// one records the lower of the two versions, so text written under older
+// rules is never marked current. Zero (the default) marks every new run as
+// due for a rewrite.
+func WithRedactorVersion(v int) Option {
+	return func(r *Registry) { r.redactorVersion = v }
 }
 
 // DefaultBatchSize is the number of rows a Writer buffers per transaction.
@@ -129,10 +168,11 @@ func (r *Registry) BeginRun(ctx context.Context, accuracyMode, gitRev string) (*
 	}
 
 	started := r.now()
-	res, err := r.db.ExecContext(ctx,
-		`INSERT INTO index_runs (status, committed, started_unix, git_revision, accuracy_mode, producer_version)
-		 VALUES ('indexing', 0, ?, ?, ?, ?)`,
-		started, nullString(gitRev), accuracyMode, r.producerVersion)
+	res, err := r.db.ExecWrite(ctx,
+		`INSERT INTO index_runs (status, committed, started_unix, git_revision, accuracy_mode, producer_version, redactor_version)
+		 VALUES ('indexing', 0, ?1, ?2, ?3, ?4,
+		         min(?5, COALESCE((SELECT redactor_version FROM index_runs WHERE committed = 1), ?5)))`,
+		started, nullString(gitRev), accuracyMode, r.producerVersion, r.redactorVersion)
 	if err != nil {
 		return nil, fmt.Errorf("registry: begin run: %w", err)
 	}
@@ -182,7 +222,12 @@ type CommitOption func(*commitConfig)
 type commitConfig struct {
 	completeness    *Completeness
 	recoveredPanics int64
+	flip            bool
 }
+
+// WithPublishFlip publishes the run without deleting the one it replaces in
+// the same transaction; ReclaimRetired deletes that later in short chunks.
+func WithPublishFlip() CommitOption { return func(c *commitConfig) { c.flip = true } }
 
 // WithCompleteness stamps the run with the caller's coverage proof.
 //
@@ -207,7 +252,7 @@ func (r *Registry) AddRecoveredPanics(ctx context.Context, runID, n int64) error
 	if n <= 0 {
 		return nil
 	}
-	if _, err := r.db.ExecContext(ctx,
+	if _, err := r.db.ExecWrite(ctx,
 		`UPDATE index_runs SET recovered_panics = COALESCE(recovered_panics, 0) + ? WHERE id = ?`,
 		n, runID); err != nil {
 		return fmt.Errorf("registry: add recovered panics to run %d: %w", runID, err)
@@ -239,11 +284,40 @@ func (r *Registry) CommitRun(ctx context.Context, runID int64, opts ...CommitOpt
 		opt(&cfg)
 	}
 
-	tx, err := r.db.BeginTx(ctx, nil)
+	// Under a flip publish the validation, counts, digest and rollups are
+	// computed in a write transaction of their own over the still-invisible
+	// run, so the publishing transaction is short. If anything writes to the
+	// run between the two, the flip recomputes them itself.
+	var pre *prepared
+	if cfg.flip {
+		ptx, err := r.db.BeginWrite(ctx)
+		if err != nil {
+			return fmt.Errorf("registry: commit run %d: begin prepare: %w", runID, err)
+		}
+		p, err := prepareCommit(ctx, ptx, runID)
+		if err != nil {
+			_ = ptx.Rollback()
+			return err
+		}
+		if err := ptx.Commit(); err != nil {
+			return fmt.Errorf("registry: commit run %d: prepare: %w", runID, err)
+		}
+		pre = &p
+	}
+
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: commit run %d: begin: %w", runID, err)
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	var deferred int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM deferred_schema`).Scan(&deferred); err != nil {
+		return fmt.Errorf("registry: commit run %d: read deferred schema: %w", runID, err)
+	}
+	if deferred > 0 {
+		return fmt.Errorf("registry: commit run %d: %d object(s): %w", runID, deferred, ErrDeferredSchema)
+	}
 
 	var status string
 	var committed int
@@ -270,28 +344,23 @@ func (r *Registry) CommitRun(ctx context.Context, runID int64, opts ...CommitOpt
 		return fmt.Errorf("registry: commit run %d: status is %q, want %q", runID, status, model.StatusIndexing)
 	}
 
-	if err := validateRun(ctx, tx, runID); err != nil {
-		return err
+	var p prepared
+	if pre != nil {
+		var seq int64
+		if err := tx.QueryRowContext(ctx, `SELECT mutation_seq FROM index_runs WHERE id = ?`, runID).Scan(&seq); err != nil {
+			return fmt.Errorf("registry: commit run %d: read mutation_seq: %w", runID, err)
+		}
+		if seq == pre.seq {
+			p = *pre
+			p.ok = true
+		}
 	}
-
-	counts, err := countRun(ctx, tx, runID)
-	if err != nil {
-		return err
+	if !p.ok {
+		if p, err = prepareCommit(ctx, tx, runID); err != nil {
+			return err
+		}
 	}
-
-	// The digest is computed over the rows about to become visible and stored
-	// with them, so a later determinism check compares like with like without
-	// having to re-derive it from a tree that may have moved on.
-	dg, err := digest(ctx, tx, runID)
-	if err != nil {
-		return err
-	}
-
-	// The file rollups are summed before the run becomes visible, so a reader
-	// of a published run always finds them.
-	if err := rebuildFileRollup(ctx, tx, runID); err != nil {
-		return fmt.Errorf("registry: commit run %d: %w", runID, err)
-	}
+	counts, dg := p.counts, p.digest
 
 	var prevID sql.NullInt64
 	if err := tx.QueryRowContext(ctx,
@@ -357,7 +426,7 @@ func (r *Registry) CommitRun(ctx context.Context, runID int64, opts ...CommitOpt
 		return fmt.Errorf("registry: commit run %d: publish: %w", runID, err)
 	}
 
-	if prevID.Valid {
+	if prevID.Valid && !cfg.flip {
 		if err := deleteRunRows(ctx, tx, prevID.Int64); err != nil {
 			return fmt.Errorf("registry: commit run %d: retire run %d: %w", runID, prevID.Int64, err)
 		}
@@ -373,6 +442,41 @@ func (r *Registry) CommitRun(ctx context.Context, runID int64, opts ...CommitOpt
 	return nil
 }
 
+// prepared is what publishing a run needs computed over its rows.
+type prepared struct {
+	counts Counts
+	digest string
+	seq    int64
+	ok     bool
+}
+
+func prepareCommit(ctx context.Context, tx *sql.Tx, runID int64) (prepared, error) {
+	var p prepared
+	if err := validateRun(ctx, tx, runID); err != nil {
+		return p, err
+	}
+	var err error
+	if p.counts, err = countRun(ctx, tx, runID); err != nil {
+		return p, err
+	}
+	// The digest is computed over the rows about to become visible and stored
+	// with them, so a later determinism check compares like with like without
+	// having to re-derive it from a tree that may have moved on.
+	if p.digest, err = digest(ctx, tx, runID); err != nil {
+		return p, err
+	}
+	// The file rollups are summed before the run becomes visible, so a reader
+	// of a published run always finds them.
+	if err := rebuildFileRollup(ctx, tx, runID); err != nil {
+		return p, fmt.Errorf("registry: commit run %d: %w", runID, err)
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT mutation_seq FROM index_runs WHERE id = ?`, runID).Scan(&p.seq); err != nil {
+		return p, fmt.Errorf("registry: commit run %d: read mutation_seq: %w", runID, err)
+	}
+	p.ok = true
+	return p, nil
+}
+
 // AbortRun discards a staging run and everything written against it.
 //
 // Safe to call on a run that was never written to, and safe to call twice; the
@@ -380,7 +484,7 @@ func (r *Registry) CommitRun(ctx context.Context, runID int64, opts ...CommitOpt
 // would be a deletion of live data, which is CommitRun's job and only ever as
 // part of a swap.
 func (r *Registry) AbortRun(ctx context.Context, runID int64) error {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: abort run %d: begin: %w", runID, err)
 	}
@@ -424,13 +528,7 @@ func (r *Registry) AbortRun(ctx context.Context, runID int64) error {
 // that a live process is still filling. Callers get the same single-writer
 // guarantee SQLite already requires of them, so this is not a new constraint.
 func (r *Registry) ReclaimAbandoned(ctx context.Context) ([]int64, error) {
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("registry: reclaim: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM index_runs WHERE committed = 0 ORDER BY id`)
+	rows, err := r.db.QueryContext(ctx, `SELECT id FROM index_runs WHERE committed = 0 ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("registry: reclaim: list runs: %w", err)
 	}
@@ -449,18 +547,31 @@ func (r *Registry) ReclaimAbandoned(ctx context.Context) ([]int64, error) {
 	}
 	_ = rows.Close()
 
+	// A chunk of files per transaction, so reclaiming a large carcass never
+	// holds the write lock for long. It runs only under the index's write lock,
+	// before a new run begins, so every uncommitted run here is abandoned or
+	// retired; that is why it may reclaim runs still marked indexing, which
+	// ReclaimRetired may not.
 	for _, id := range ids {
-		if err := deleteRunRows(ctx, tx, id); err != nil {
-			return nil, fmt.Errorf("registry: reclaim run %d: %w", id, err)
+		for {
+			finished, err := r.reclaimStep(ctx, id)
+			if err != nil {
+				return nil, fmt.Errorf("registry: reclaim run %d: %w", id, err)
+			}
+			if finished {
+				break
+			}
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("registry: reclaim: commit: %w", err)
 	}
 	// A run that died during a bulk load left schema objects set aside
 	// (RestoreDeferred). Its rows are gone now, so they come back for free.
 	if _, err := r.RestoreDeferred(ctx); err != nil {
 		return nil, fmt.Errorf("registry: reclaim: %w", err)
+	}
+	// A compiler import that died between StageProof and its apply left its
+	// batch; with no other writer open, every staged batch is such a one.
+	if _, err := r.db.ExecWrite(ctx, `DELETE FROM proof_staging`); err != nil {
+		return nil, fmt.Errorf("registry: reclaim: staged proof: %w", err)
 	}
 	return ids, nil
 }
@@ -507,17 +618,33 @@ type Counts struct {
 	// read to the end is not abandoned work, whether it reported syntax errors
 	// or declared nothing; those are counted and shown by ParseSummary.
 	ParseFailures int64
+	// Headings is document section titles (kind heading). They are indexed
+	// for search and are not counted in Symbols.
+	Headings int64
 }
+
+// countRunSQL counts a run's rows from indexes alone.
+//
+// The two symbol figures are one pass over idx_symbols_fold, which holds kind
+// and leaves out kind 'file': `kind <> 'file'` is written as the index's own
+// condition so the planner may use it. Asked as `kind NOT IN ('file',
+// 'heading')` and `kind = 'heading'` they were two passes over
+// idx_symbols_name with a read of the table row for every symbol of the run,
+// to learn its kind: 45 ms of the 48 ms this statement took on a 30,000
+// symbol index, and nearly all of what `overview` cost.
+var countRunSQL = `
+	SELECT (SELECT count(*) FROM files   WHERE index_run_id = ?1),
+	       s.n - s.headings,
+	       (SELECT count(*) FROM edges_v WHERE index_run_id = ?1),
+	       (SELECT count(*) FROM files   WHERE index_run_id = ?1 AND ` + model.SQLParseAbandoned("") + `),
+	       s.headings
+	  FROM (SELECT count(*) AS n, COALESCE(sum(kind = 'heading'), 0) AS headings
+	          FROM symbols WHERE index_run_id = ?1 AND kind <> 'file') s`
 
 func countRun(ctx context.Context, q queryer, runID int64) (Counts, error) {
 	var c Counts
-	err := q.QueryRowContext(ctx, `
-		SELECT (SELECT count(*) FROM files   WHERE index_run_id = ?),
-		       (SELECT count(*) FROM symbols WHERE index_run_id = ? AND kind <> 'file'),
-		       (SELECT count(*) FROM edges   WHERE index_run_id = ?),
-		       (SELECT count(*) FROM files   WHERE index_run_id = ? AND `+model.SQLParseAbandoned("")+`)`,
-		runID, runID, runID, runID).
-		Scan(&c.Files, &c.Symbols, &c.Edges, &c.ParseFailures)
+	err := q.QueryRowContext(ctx, countRunSQL, runID).
+		Scan(&c.Files, &c.Symbols, &c.Edges, &c.ParseFailures, &c.Headings)
 	if err != nil {
 		return c, fmt.Errorf("registry: count run %d: %w", runID, err)
 	}
@@ -538,7 +665,7 @@ func validateRun(ctx context.Context, q queryer, runID int64) error {
 	// the constraint.
 	var bad int64
 	if err := q.QueryRowContext(ctx,
-		`SELECT count(*) FROM edges WHERE index_run_id = ? AND confidence = 'exact' AND source <> 'compiler'`,
+		`SELECT count(*) FROM edges_v WHERE index_run_id = ? AND confidence = 'exact' AND source <> 'compiler'`,
 		runID).Scan(&bad); err != nil {
 		return fmt.Errorf("registry: validate run %d: exact-edge check: %w", runID, err)
 	}
@@ -552,7 +679,7 @@ func validateRun(ctx context.Context, q queryer, runID int64) error {
 	// edge straddling two runs would be destroyed by the very next swap, so it
 	// is treated as corruption and blocks the commit.
 	if err := q.QueryRowContext(ctx, `
-		SELECT count(*) FROM edges e
+		SELECT count(*) FROM edges_v e
 		  JOIN symbols s ON s.id = e.src_id
 		 WHERE e.index_run_id = ? AND s.index_run_id <> e.index_run_id`, runID).Scan(&bad); err != nil {
 		return fmt.Errorf("registry: validate run %d: src-run check: %w", runID, err)
@@ -561,7 +688,7 @@ func validateRun(ctx context.Context, q queryer, runID int64) error {
 		return fmt.Errorf("registry: run %d has %d edge(s) whose src symbol belongs to another run", runID, bad)
 	}
 	if err := q.QueryRowContext(ctx, `
-		SELECT count(*) FROM edges e
+		SELECT count(*) FROM edges_v e
 		  JOIN symbols s ON s.id = e.dst_id
 		 WHERE e.index_run_id = ? AND s.index_run_id <> e.index_run_id`, runID).Scan(&bad); err != nil {
 		return fmt.Errorf("registry: validate run %d: dst-run check: %w", runID, err)
@@ -595,6 +722,14 @@ func nullString(s string) any {
 	return s
 }
 
+// nullHash stores a symbol hash, 0 (not computed) as NULL.
+func nullHash(h int64) any {
+	if h == 0 {
+		return nil
+	}
+	return h
+}
+
 // StampProducer records that runID has been brought up to date by this build.
 //
 // The full-index path stamps at BeginRun because it creates the run. The
@@ -610,9 +745,12 @@ func nullString(s string) any {
 // Called only after a pass completes successfully. Stamping a run that failed
 // part-way would claim the current build's rules for files the current build
 // never touched.
+//
+// A run that already carries the stamp is not written: a pass that changed
+// nothing must leave no write behind it (MarkMutatedSince).
 func (r *Registry) StampProducer(ctx context.Context, runID int64, version string) error {
-	_, err := r.db.ExecContext(ctx,
-		`UPDATE index_runs SET producer_version = ? WHERE id = ?`, version, runID)
+	_, err := r.db.ExecWrite(ctx,
+		`UPDATE index_runs SET producer_version = ?1 WHERE id = ?2 AND producer_version IS NOT ?1`, version, runID)
 	if err != nil {
 		return fmt.Errorf("registry: stamp producer on run %d: %w", runID, err)
 	}
@@ -637,10 +775,86 @@ func (r *Registry) StampProducer(ctx context.Context, runID int64, version strin
 // Called only after a pass completes, for the same reason as StampProducer: a
 // run that failed part-way must not claim a revision it did not finish indexing.
 func (r *Registry) StampGitRevision(ctx context.Context, runID int64, rev string) error {
-	_, err := r.db.ExecContext(ctx,
+	_, err := r.db.ExecWrite(ctx,
 		`UPDATE index_runs SET git_revision = ? WHERE id = ?`, nullString(rev), runID)
 	if err != nil {
 		return fmt.Errorf("registry: stamp git revision on run %d: %w", runID, err)
 	}
 	return nil
 }
+
+// SymbolTextRedactor scrubs credentials from a symbol's signature or doc
+// comment before the row is stored.
+//
+// A PORT, injected rather than imported: internal/security sits above this
+// adapter (docs/development.md §1), exactly as with ImportMatcher. The CLI
+// layer wires security.RedactSymbolText in at start-up.
+type SymbolTextRedactor func(string) string
+
+var symbolTextRedactor SymbolTextRedactor
+
+// ErrNoRedactor is returned by every write of symbol text (a signature or a
+// doc) made while no SymbolTextRedactor is installed. A process that forgot
+// the wiring fails loudly instead of building an index whose symbols are
+// stored unredacted, or silently without their text.
+var ErrNoRedactor = errors.New("registry: symbol-text redactor not installed")
+
+// requireSymbolTextRedactor reports ErrNoRedactor when any of texts is
+// non-empty and no redactor is installed. Text-free writes need none.
+func requireSymbolTextRedactor(texts ...string) error {
+	if symbolTextRedactor != nil {
+		return nil
+	}
+	for _, t := range texts {
+		if t != "" {
+			return ErrNoRedactor
+		}
+	}
+	return nil
+}
+
+// SetSymbolTextRedactor installs the redactor every write path applies to
+// symbol signatures and docs. Call it once at process start, before any index
+// run; it is not safe to change while writers are active.
+func SetSymbolTextRedactor(f SymbolTextRedactor) { symbolTextRedactor = f }
+
+// ExtractorVersioner names the extractor version that reads a file of a
+// language at a path (a file of no language can still be read by its
+// format). The registry is an adapter and may not import extractver
+// (docs/development.md §1), so the version is injected from the layer above;
+// pipeline installs it.
+type ExtractorVersioner func(language, path string) string
+
+var extractorVersioner ExtractorVersioner
+
+// SetExtractorVersioner installs the function every write path uses to stamp
+// files.extractor_version. Unset, files are stamped with the empty version,
+// which the next incremental pass treats as stale and re-reads once.
+func SetExtractorVersioner(f ExtractorVersioner) { extractorVersioner = f }
+
+func extractorVersionOf(language, path string) string {
+	if extractorVersioner == nil {
+		return ""
+	}
+	return extractorVersioner(language, path)
+}
+
+// redactSymbolText applies the injected redactor. Every write path refuses
+// symbol text with ErrNoRedactor before it gets here when none is installed;
+// as a second line, an unwired call still FAILS CLOSED: the text is withheld
+// entirely rather than stored unredacted, because an identity default would
+// silently reintroduce credentials into the index.
+func redactSymbolText(s string) string {
+	if s == "" {
+		return s
+	}
+	if symbolTextRedactor == nil {
+		return ""
+	}
+	return symbolTextRedactor(s)
+}
+
+// SeparateWriter reports whether the store writes through a connection of its
+// own, so that a read on one goroutine does not wait for a write on another
+// (a file store in WAL mode; an in-memory store has one shared cache).
+func (r *Registry) SeparateWriter() bool { return r.db.SeparateWriter() }

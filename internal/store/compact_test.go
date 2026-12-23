@@ -73,7 +73,9 @@ func TestCompactReclaimsAndShrinksFile(t *testing.T) {
 		t.Fatalf("free space %d, want about 8 MiB", before.FreeBytes())
 	}
 
-	res, err := compact(ctx, db, 1<<20, 0.2)
+	// A minute, not compactBudget: this checks that every free page goes, and
+	// under the race detector on a loaded machine 3 s can end after one chunk.
+	res, err := compact(ctx, db, 1<<20, 0.2, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +114,7 @@ func TestCompactBelowThresholdDoesNothing(t *testing.T) {
 		t.Fatalf("Compact = %+v, want nothing below the threshold", res)
 	}
 	// And the fraction alone holds it back too.
-	res, err = compact(ctx, db, 1, 0.99)
+	res, err = compact(ctx, db, 1, 0.99, compactBudget)
 	if err != nil || res.ReclaimedBytes != 0 {
 		t.Fatalf("compact at 99%% = %+v, %v; want nothing", res, err)
 	}
@@ -160,7 +162,7 @@ func TestCompactSkipsDatabaseWithoutAutoVacuum(t *testing.T) {
 	if fs.AutoVacuum != AutoVacuumNone {
 		t.Fatalf("auto_vacuum = %q, want none: Open must not change an existing database", fs.AutoVacuum)
 	}
-	res, err := compact(ctx, db, 1, 0.01)
+	res, err := compact(ctx, db, 1, 0.01, compactBudget)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +173,7 @@ func TestCompactSkipsDatabaseWithoutAutoVacuum(t *testing.T) {
 
 // A reader in the middle of a transaction (the MCP server, the portal) must
 // neither fail nor hold the writer for the busy timeout: the checkpoint falls
-// back to PASSIVE at once.
+// back to PASSIVE once checkpointTruncateWait has passed.
 func TestCompactWithOpenReader(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "idx.db")
@@ -193,7 +195,7 @@ func TestCompactWithOpenReader(t *testing.T) {
 	}
 
 	start := time.Now()
-	res, err := compact(ctx, db, 1<<20, 0.2)
+	res, err := compact(ctx, db, 1<<20, 0.2, compactBudget)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,8 +217,125 @@ func TestCompactWithOpenReader(t *testing.T) {
 	}
 }
 
+// A read that finishes within checkpointTruncateWait does not turn the
+// TRUNCATE away: the checkpoint waits for it and then cuts the log, where a
+// checkpoint that did not wait at all fell back to PASSIVE whenever any read
+// was in flight. The writer's own busy timeout is put back afterwards.
+func TestCheckpointWaitsBrieflyForAShortReader(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "idx.db")
+	db := openMigrated(t, path)
+	fillAndFree(t, db, 2)
+
+	reader, err := Open(ctx, Options{Path: path, ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	tx, err := reader.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	// The read ends a little after the checkpoint has begun, so the
+	// checkpoint meets it in flight.
+	released := make(chan struct{})
+	checkpointStarted = func() {
+		go func() {
+			time.Sleep(checkpointTruncateWait / 4)
+			_ = tx.Rollback()
+			close(released)
+		}()
+	}
+	t.Cleanup(func() { checkpointStarted = nil })
+
+	mode, err := checkpointWAL(ctx, db)
+	<-released
+	if err != nil || mode != "truncate" {
+		t.Fatalf("checkpoint behind a read that ended after %s = %q, %v; want truncate",
+			checkpointTruncateWait/4, mode, err)
+	}
+	if wal, err := os.Stat(path + "-wal"); err == nil && wal.Size() != 0 {
+		t.Fatalf("-wal is %d bytes after a truncate checkpoint", wal.Size())
+	}
+	var ms int
+	if err := db.Writer().QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&ms); err != nil {
+		t.Fatal(err)
+	}
+	if ms != db.busyMillis {
+		t.Fatalf("writer busy_timeout after the checkpoint = %d, want %d", ms, db.busyMillis)
+	}
+}
+
 // openPlain opens path with none of Open's pragmas, the way a test fixture or
 // another tool would create a database.
 func openPlain(path string) (*sql.DB, error) {
 	return sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)")
+}
+
+// The checkpoint runs on the writer connection, so it waits for an open write
+// transaction to finish instead of running beside it on a reader connection.
+func TestCheckpointWaitsForTheWriter(t *testing.T) {
+	ctx := context.Background()
+	db := openMigrated(t, filepath.Join(t.TempDir(), "idx.db"))
+	if !db.SeparateWriter() {
+		t.Fatal("the disk store has no separate writer; this test would prove nothing")
+	}
+	tx, err := db.BeginWrite(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE held(x)`); err != nil {
+		t.Fatal(err)
+	}
+
+	type outcome struct {
+		mode string
+		err  error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		mode, err := checkpointWAL(ctx, db)
+		done <- outcome{mode, err}
+	}()
+	select {
+	case o := <-done:
+		_ = tx.Rollback()
+		t.Fatalf("checkpoint ran beside an open write transaction (%q, %v); it must use the writer connection", o.mode, o.err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	o := <-done
+	if o.err != nil || o.mode != "truncate" {
+		t.Fatalf("checkpoint after the writer committed = %q, %v; want truncate", o.mode, o.err)
+	}
+}
+
+// The checkpoint zeroes the writer connection's busy timeout for itself alone.
+// That connection is never recycled, so when the caller's context is cancelled
+// mid-checkpoint the timeout must still be put back; otherwise every later
+// write that meets a lock fails with SQLITE_BUSY at once instead of waiting.
+func TestCheckpointRestoresBusyTimeoutAfterCancel(t *testing.T) {
+	db := openMigrated(t, filepath.Join(t.TempDir(), "idx.db"))
+	if !db.SeparateWriter() {
+		t.Fatal("the disk store has no separate writer; this test would prove nothing")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	checkpointStarted = cancel
+	t.Cleanup(func() { checkpointStarted = nil })
+
+	_, _ = checkpointWAL(ctx, db)
+
+	var ms int
+	if err := db.Writer().QueryRowContext(context.Background(), "PRAGMA busy_timeout").Scan(&ms); err != nil {
+		t.Fatal(err)
+	}
+	if ms != db.busyMillis {
+		t.Fatalf("writer busy_timeout after a cancelled checkpoint = %d, want %d", ms, db.busyMillis)
+	}
 }

@@ -293,3 +293,44 @@ func FuzzIngest(f *testing.F) {
 		}
 	})
 }
+
+// TestSkipLeavesOutChangedDocuments: background enrichment skips a document
+// whose file changed after the indexer read it; it is counted, never emitted.
+func TestSkipLeavesOutChangedDocuments(t *testing.T) {
+	data := indexBytes(t, metadata("file:///build/repo"), serviceDoc(), handlerDoc())
+	var emitted []string
+	var skipped string
+	st, err := New(Options{RepoRoot: "/build/repo", KnownPaths: knownPaths(), Skip: func(p string) bool {
+		if skipped == "" {
+			skipped = p
+			return true
+		}
+		return false
+	}}).Ingest(context.Background(), bytes.NewReader(data), func(_ context.Context, f *FileFacts) error {
+		emitted = append(emitted, f.Path)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.DocumentsSkipped != 1 || len(emitted) != 1 || emitted[0] == skipped {
+		t.Fatalf("skipped %q (%d), emitted %v", skipped, st.DocumentsSkipped, emitted)
+	}
+}
+
+// CLI end-to-end CFG-2: importing GraphLume's own `export --format scip`
+// stored 267 of the index's heuristic edges as exact compiler edges.
+func TestSelfExportIsRefused(t *testing.T) {
+	md := metadata("file:///graphlume-export")
+	md.ToolInfo = &scippb.ToolInfo{Name: SelfExportTool, Version: "dev"}
+	emitted := 0
+	_, err := New(Options{RepoRoot: "/build/repo", KnownPaths: knownPaths()}).Ingest(context.Background(),
+		bytes.NewReader(indexBytes(t, md, serviceDoc())),
+		func(context.Context, *FileFacts) error { emitted++; return nil })
+	if !errors.Is(err, ErrSelfExport) {
+		t.Fatalf("want ErrSelfExport, got %v", err)
+	}
+	if emitted != 0 {
+		t.Fatalf("%d documents emitted from a self export", emitted)
+	}
+}

@@ -13,6 +13,7 @@ import (
 // it called names that do not exist. Every backticked snake_case name in the
 // guide's MCP section, and in the server's own guidance notes, must be a tool.
 func TestUserGuideNamesOnlyRealTools(t *testing.T) {
+	parallelTest(t)
 	real := toolDescriptions()
 
 	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "USER_GUIDE.md"))

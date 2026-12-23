@@ -8,6 +8,7 @@ import (
 )
 
 func TestMissedRejectsUnknownKind(t *testing.T) {
+	parallelTest(t)
 	root := indexedProject(t)
 	_, err := run(t, root, "blindspots", "--kind", "unresolvd_call")
 	if err == nil || !strings.Contains(err.Error(), "unresolved_call") {
@@ -16,6 +17,7 @@ func TestMissedRejectsUnknownKind(t *testing.T) {
 }
 
 func TestMissedRejectsUnknownFailOn(t *testing.T) {
+	parallelTest(t)
 	root := indexedProject(t)
 	if _, err := run(t, root, "blindspots", "--fail-on", "critical"); err == nil {
 		t.Fatal("--fail-on accepted a severity that does not exist")
@@ -23,6 +25,7 @@ func TestMissedRejectsUnknownFailOn(t *testing.T) {
 }
 
 func TestMissedWritesToTheCommandOutput(t *testing.T) {
+	parallelTest(t)
 	root := indexedProject(t)
 	out, err := run(t, root, "blindspots")
 	if err != nil {
@@ -34,6 +37,7 @@ func TestMissedWritesToTheCommandOutput(t *testing.T) {
 }
 
 func TestBlindspotGate(t *testing.T) {
+	parallelTest(t)
 	found := []missed.Blindspot{{Severity: "low"}, {Severity: "medium"}}
 	cases := []struct {
 		failOn  string

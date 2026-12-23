@@ -1,0 +1,11 @@
+DELETE /api/articles/<slug>/comments/<cid> -> delete_comment_on_article [high] conduit/user/views.py:34
+GET /api/user -> get_user [high] conduit/user/views.py:19
+PATCH /api/user -> update_user [high] conduit/user/views.py:25
+POST /api/users -> register_user [high] conduit/user/views.py:7
+POST /api/users/login -> login_user [high] conduit/user/views.py:13
+PUT /api/user -> update_user [high] conduit/user/views.py:25
+# absent
+GET /api/users/login
+GET /api/users
+POST /api/users/logout
+GET /api/articles/<slug>/comments/<cid>

@@ -22,6 +22,6 @@ sample.less	37	class	namespace
 sample.less	38	function	mixin
 sample.less	41	function	helper
 sample.less	46	variable	@detached
-sample.less	53	class	pulse
+sample.less	53	class	fadein
 sample.less	58	class	card
 sample.less	76	class	sidebar

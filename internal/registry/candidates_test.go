@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"context"
 	"fmt"
 	"testing"
 )
@@ -111,5 +112,16 @@ func TestCandidateCacheAdmitAndLRUBudget(t *testing.T) {
 	}
 	if _, ok := cache.entries["bar"]; !ok {
 		t.Errorf("expected bar to remain in cache")
+	}
+}
+
+func TestCandidateCacheCountsNamesCutAtTheCap(t *testing.T) {
+	r, runID := seedDefinitions(t, "build", 5)
+	c := NewCandidateCache(r, runID, 0, 3)
+	if _, err := c.Candidates(context.Background(), []string{"build"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Stats().Truncated; got != 1 {
+		t.Fatalf("Truncated = %d, want 1: one name was cut at 3 of its 5 rows", got)
 	}
 }

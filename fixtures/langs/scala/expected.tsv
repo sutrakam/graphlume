@@ -1,28 +1,46 @@
 # Scala: traits (listed as interfaces), classes, case classes, enums (listed as
-# classes), objects (listed as variables: a singleton value, so a companion
-# does not compete with its class), and defs (listed as functions: a member is
-# a function whose qualified name carries its type). An enum case is listed as
-# a function, the catch-all kind for a kind the query does not name. A call, a
+# classes), objects (listed as classes, flagged singleton; a companion, an object
+# beside a class, trait or enum of its name, is not listed: its members are the
+# class's), and defs (a method in the body of a class, trait, object or enum, a
+# function at the top of a file). An enum case is a
+# constant. A call, a
 # `new` and an import are not definitions. A type alias (also an abstract type
-# member) is a type_alias, and an operator def (`def /`) a function. A def local
-# to a block, and a def of an anonymous class, are not definitions.
+# member) is a type_alias, and an operator def (`def /`) a method. A def local
+# to a block, and a def of an anonymous class, are not definitions. A `val` or `var` in the body of a
+# class, object or trait is a field, abstract (`val name: String`, Abstract.scala) or with a value
+# (`val step = 1`, Members.scala); one in a def's block or an anonymous class is a local, and a
+# destructuring `val (a, b) = ...` is not listed.
 Sample.scala	6	interface	Shape
-Sample.scala	7	function	area
+Sample.scala	7	method	area
 Sample.scala	10	class	Circle
-Sample.scala	11	function	area
-Sample.scala	13	function	grow
+Sample.scala	11	method	area
+Sample.scala	13	method	grow
 Sample.scala	16	class	Point
-Sample.scala	18	variable	Circle
-Sample.scala	19	function	apply
-Sample.scala	21	function	unit
+Sample.scala	19	method	apply
+Sample.scala	21	method	unit
 Sample.scala	24	class	Suit
-Sample.scala	25	function	Hearts
-Sample.scala	25	function	Spades
-Sample.scala	28	variable	Main
-Sample.scala	29	function	main
+Sample.scala	25	constant	Hearts
+Sample.scala	25	constant	Spades
+Sample.scala	28	class	Main
+Sample.scala	29	method	main
 Sample.scala	35	class	Path
 Sample.scala	36	type_alias	Segment
-Sample.scala	37	function	/
-Sample.scala	38	function	++
-Sample.scala	40	function	run
+Sample.scala	37	method	/
+Sample.scala	38	method	++
+Sample.scala	40	method	run
 Sample.scala	47	type_alias	Table
+Abstract.scala	1	interface	Settings
+Abstract.scala	2	field	name
+Abstract.scala	3	field	retries
+Abstract.scala	4	field	timeout
+Members.scala	1	class	Counter
+Members.scala	2	field	step
+Members.scala	3	field	current
+Members.scala	4	field	label
+Members.scala	7	method	next
+Members.scala	15	class	Defaults
+Members.scala	16	field	retries
+Members.scala	17	field	name
+Members.scala	18	method	build
+Members.scala	24	interface	Limits
+Members.scala	25	field	ceiling

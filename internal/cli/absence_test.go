@@ -73,6 +73,7 @@ func Run(s storage.Writer) error { return s.Persist("x") }
 // relationship answer is never presented as
 // proof of absence.
 func TestAnEmptyResultStillReportsCoverage(t *testing.T) {
+	parallelTest(t)
 	root := seedAmbiguousRepo(t)
 
 	out, err := run(t, root, "callers", "Persist")
@@ -92,6 +93,7 @@ func TestAnEmptyResultStillReportsCoverage(t *testing.T) {
 // say so — with the file, the line and the recorded outcome — rather than
 // leaving the reader to conclude the call does not exist.
 func TestAnUnboundReferenceIsDiagnosedNotHidden(t *testing.T) {
+	parallelTest(t)
 	root := seedAmbiguousRepo(t)
 
 	out, err := run(t, root, "callers", "Persist")
@@ -126,6 +128,7 @@ func TestAnUnboundReferenceIsDiagnosedNotHidden(t *testing.T) {
 // would pad a diagnostic with the rows that are not the problem, which is how a
 // useful diagnostic becomes one people skip.
 func TestABoundReferenceIsNotListedAsAProblem(t *testing.T) {
+	parallelTest(t)
 	root := seedVerifyRepo(t) // Repo.CreateOrder binds cleanly from Service.PlaceOrder
 
 	out, err := run(t, root, "callers", "CreateOrder")

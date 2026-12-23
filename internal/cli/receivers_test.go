@@ -152,7 +152,7 @@ func receiverEdgesAt(t *testing.T, db *sql.DB, m receiverMarker) []receiverEdge 
 	t.Helper()
 	rows, err := db.Query(`
 		SELECT e.kind, e.confidence, f.path, s.start_line, COALESCE(e.detail, '')
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN symbols s ON s.id = e.dst_id
 		  JOIN files f ON f.id = s.file_id
 		 WHERE e.source = 'source_code'
@@ -184,6 +184,7 @@ func receiverEdgesAt(t *testing.T, db *sql.DB, m receiverMarker) []receiverEdge 
 
 // TestReceiverFixtureBindsNothingWrongly is the gate.
 func TestReceiverFixtureBindsNothingWrongly(t *testing.T) {
+	parallelTest(t)
 	// fixtureCopy initialises, indexes and resolves the copy.
 	// The heuristic resolver is what this suite audits, so the compiler passes
 	// stay off: the Go type check would raise the edges it reads by source.
@@ -269,14 +270,14 @@ func TestReceiverFixtureBindsNothingWrongly(t *testing.T) {
 	//
 	// A CALLS edge points at something callable.
 	if n := scalar(t, db, `
-		SELECT COUNT(*) FROM edges e JOIN symbols s ON s.id = e.dst_id
+		SELECT COUNT(*) FROM edges_v e JOIN symbols s ON s.id = e.dst_id
 		 WHERE e.kind = 'CALLS' AND e.source = 'source_code' AND s.kind NOT IN ('function', 'method')
 		   AND NOT (s.kind = 'variable' AND COALESCE(e.detail, '') LIKE '%the object is called%')`); n != 0 {
 		t.Errorf("%d CALLS edge(s) point at something that is not a function or a method", n)
 	}
 	// An INSTANTIATES edge points at a type.
 	if n := scalar(t, db, `
-		SELECT COUNT(*) FROM edges e JOIN symbols s ON s.id = e.dst_id
+		SELECT COUNT(*) FROM edges_v e JOIN symbols s ON s.id = e.dst_id
 		 WHERE e.kind = 'INSTANTIATES' AND s.kind <> 'class'`); n != 0 {
 		t.Errorf("%d INSTANTIATES edge(s) point at something that is not a type", n)
 	}
@@ -284,7 +285,7 @@ func TestReceiverFixtureBindsNothingWrongly(t *testing.T) {
 	// together; nothing else in this fixture does.
 	rows, err := db.Query(`
 		SELECT sf.path, sf.language, df.path, df.language
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN symbols ss ON ss.id = e.src_id JOIN files sf ON sf.id = ss.file_id
 		  JOIN symbols ds ON ds.id = e.dst_id JOIN files df ON df.id = ds.file_id
 		 WHERE e.source = 'source_code' AND e.kind IN ('CALLS', 'INSTANTIATES')
@@ -328,7 +329,7 @@ func checkHierarchyMarker(t *testing.T, db *sql.DB, defs map[string]receiverDef,
 	}
 	rows, err := db.Query(`
 		SELECT e.kind, f.path, s.start_line
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN symbols s ON s.id = e.dst_id
 		  JOIN files f ON f.id = s.file_id
 		 WHERE e.source = 'source_code' AND e.kind IN ('EXTENDS', 'IMPLEMENTS')
@@ -362,5 +363,32 @@ func checkHierarchyMarker(t *testing.T, db *sql.DB, defs map[string]receiverDef,
 	}
 	if m.target != "none" && !found {
 		t.Errorf("%s:%d: %s produced no hierarchy edge to %s", m.file, m.line, m.name, m.target)
+	}
+}
+
+// The first resolve of a fresh index reports the same reference figures as
+// every later resolve of it: they are read after go/types has written, not
+// before.
+func TestResolveSummaryIsTheSameEveryRun(t *testing.T) {
+	parallelTest(t)
+	root := fixtureCopy(t, "receivers")
+	if out, err := run(t, root, "index", "--full"); err != nil { // a fresh run, never resolved
+		t.Fatalf("index: %v\n%s", err, out)
+	}
+	resolved := func() string {
+		out, err := run(t, root, "resolve", "--foreground")
+		if err != nil {
+			t.Fatalf("resolve: %v\n%s", err, out)
+		}
+		for _, l := range strings.Split(out, "\n") {
+			if strings.Contains(l, "Resolved:") {
+				return strings.TrimSpace(l)
+			}
+		}
+		t.Fatalf("no Resolved line:\n%s", out)
+		return ""
+	}
+	if a, b := resolved(), resolved(); a != b {
+		t.Fatalf("second resolve says %q, first said %q", b, a)
 	}
 }

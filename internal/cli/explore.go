@@ -60,10 +60,12 @@ associated HTTP routes.
 			}
 			defer s.close()
 
-			target, all, err := resolveTarget(ctx, s, name, path)
+			_, all, err := resolveTarget(ctx, s, name, path)
 			if err != nil {
 				return err
 			}
+			// The explore tool's choice among same-named definitions.
+			target := preferKinds(all, preferCallable)
 
 			// Read source excerpt
 			lines := target.EndLine - target.StartLine + 1
@@ -120,8 +122,10 @@ associated HTTP routes.
 						"confidence": target.Confidence,
 						"excerpt":    excerpt,
 					},
-					"callers": callers,
-					"callees": callees,
+					"ambiguous":  len(all) > 1,
+					"candidates": candidatesJSON(all),
+					"callers":    callers,
+					"callees":    callees,
 				}
 				if matchedRoute != "" {
 					out["route"] = matchedRoute
@@ -181,7 +185,7 @@ associated HTTP routes.
 
 	cmd.Flags().StringVar(&path, "path", "", "choose a definition by file path")
 	cmd.Flags().IntVar(&line, "line", 0, "choose a definition by line number")
-	cmd.Flags().IntVar(&limit, "limit", 15, "maximum callers and callees to list")
+	cmd.Flags().IntVarP(&limit, "limit", "n", 15, "maximum callers and callees to list")
 	cmd.Flags().StringVar(&minConfidence, "min-confidence", "", "lowest confidence to report: exact, high, medium, low")
 	cmd.Flags().StringVar(&diagram, "diagram", "", "print the callers and callees as a diagram instead: mermaid, dot or html")
 

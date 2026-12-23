@@ -49,6 +49,11 @@
 //   - A file that dot-imports a stub is skipped.
 //   - An implementation is kept only when no type involved in it is unknown.
 //   - Generic methods and variables map to their declaration through Origin.
+//   - A call the checker could not resolve is reported as leaving the repository
+//     only when its receiver is declared as a stubbed package's type
+//     (stuborigin.go), or is a repository field of such a type read from what a
+//     stubbed generic holds (stubheld.go); any other unresolved call is reported
+//     as not known.
 //   - Positions are reported as written, not as //line directives claim.
 //
 // # What it does not cover
@@ -57,6 +62,8 @@
 // constraints exclude is not checked, keeps its heuristic edges, and nothing is
 // claimed for other platforms. Packages with type errors are checked and keep
 // what the checker resolved; packages with stubbed imports lose what depends on
-// the stubs. cgo packages are checked with a fake "C". Type-parameterised types
-// and interfaces are not part of the implementation relation.
+// the stubs. cgo packages are checked with a fake "C". A type-parameterised
+// type is judged as instantiated with its own type parameters, so it implements
+// a non-generic interface only when every instantiation does; a
+// type-parameterised interface is not part of the implementation relation.
 package gotypes

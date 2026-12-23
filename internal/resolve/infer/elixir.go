@@ -141,6 +141,14 @@ func elixirPick(c call, among []registry.SymbolIndexEntry, reason string) decisi
 	if s, ok := preferByArity(c.ref, among); ok {
 		return bound(candidate{s, model.ConfidenceHigh, reason + "; argument count selects the arity"})
 	}
+	// A head with a default (`def f(a, b \\ 1)`) records the range of counts it
+	// takes (parse/lang_elixir_arity.go): when one definition alone allows the
+	// call's count, the call is that definition's.
+	if c.ref.ArgCount.Known() {
+		if allowed := narrowByArity(c.ref, among); len(allowed) == 1 && allowed[0].ParamCount.IsRange() {
+			return bound(candidate{allowed[0], model.ConfidenceHigh, reason + "; argument count selects the arity"})
+		}
+	}
 	return bound(candidate{among[0], model.ConfidenceMedium, reason + " (several arities)"})
 }
 

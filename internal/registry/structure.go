@@ -128,7 +128,7 @@ const (
 	// still unused code), and a symbol's edges to itself are recursion.
 	incomingEdge = `e.index_run_id = s.index_run_id
 		                      AND e.dst_id = s.id
-		                      AND e.kind NOT IN ('CONTAINS', 'DOCUMENTS')
+		                      AND e.kind_id NOT IN (SELECT id FROM edge_kinds WHERE name IN ('CONTAINS', 'DOCUMENTS'))
 		                      AND e.src_id <> s.id`
 
 	nameUnboundProbe = `EXISTS (SELECT 1 FROM symbol_references sr INDEXED BY idx_refs_name_binding
@@ -139,7 +139,7 @@ const (
 	overridesProbe = `EXISTS (SELECT 1 FROM edges o INDEXED BY idx_edges_src
 		                WHERE o.index_run_id = s.index_run_id
 		                  AND o.src_id = s.id
-		                  AND o.kind IN ('IMPLEMENTS','EXTENDS'))`
+		                  AND o.kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('IMPLEMENTS','EXTENDS')))`
 
 	// consumesEventProbe checks the destination's kind because CONSUMES is
 	// also the edge a client call draws to the endpoint it requests, and a
@@ -147,7 +147,7 @@ const (
 	consumesEventProbe = `EXISTS (SELECT 1 FROM edges c INDEXED BY idx_edges_src
 		                WHERE c.index_run_id = s.index_run_id
 		                  AND c.src_id = s.id
-		                  AND c.kind = 'CONSUMES'
+		                  AND c.kind_id = (SELECT id FROM edge_kinds WHERE name = 'CONSUMES')
 		                  AND EXISTS (SELECT 1 FROM symbols t
 		                               WHERE t.id = c.dst_id AND t.kind = 'event'))`
 )
@@ -168,9 +168,9 @@ func placeholders(n int) string {
 // than use, and excludes a symbol's edges to itself, so plain recursion does
 // not keep a function alive.
 //
-// Every EXISTS probe is an index lookup: idx_edges_dst (index_run_id, dst_id,
-// kind) for the incoming check, idx_refs_run_name (index_run_id, name) for
-// the unbound-name check and idx_edges_src (index_run_id, src_id, kind) for
+// Every EXISTS probe is an index lookup: idx_edges_dst (dst_id, kind,
+// index_run_id) for the incoming check, idx_refs_name_binding (index_run_id, name, resolution, resolved_symbol_id) for
+// the unbound-name check and idx_edges_src (src_id, kind, index_run_id) for
 // the two outgoing checks. None scans.
 func (r *Registry) UnreferencedSymbols(ctx context.Context, runID, afterID int64, limit int) ([]UnreferencedSymbol, error) {
 	return r.UnreferencedSymbolsUnder(ctx, runID, afterID, limit, "")
@@ -481,7 +481,7 @@ const unboundHandlersSQL = `
 	   AND NOT EXISTS (SELECT 1 FROM edges x INDEXED BY idx_edges_src
 	                    WHERE x.index_run_id = e.index_run_id
 	                      AND x.src_id = e.id
-	                      AND x.kind = ?)`
+	                      AND x.kind_id = (SELECT id FROM edge_kinds WHERE name = ?))`
 
 // UnboundRouteHandlers returns the handler names that HTTP routes in the run
 // declare and that no definition was bound to.
@@ -556,7 +556,7 @@ func fileStructureSQL(n int) string {
 		          CROSS JOIN symbols sr ON sr.id = e.src_id
 		         WHERE d.file_id = f.id
 		           AND sr.file_id <> f.id
-		           AND e.kind NOT IN ('CONTAINS', 'DOCUMENTS'))
+		           AND e.kind_id NOT IN (SELECT id FROM edge_kinds WHERE name IN ('CONTAINS', 'DOCUMENTS')))
 		  FROM files f
 		 WHERE f.index_run_id = ?
 		   AND f.path IN (` + placeholders(n) + `)`
@@ -608,11 +608,13 @@ func (r *Registry) EdgeBetween(ctx context.Context, runID, srcID, dstID int64) (
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT e.src_id, src.name, srcf.path, e.dst_id, dst.name,
 		       e.kind, e.confidence, e.source, COALESCE(e.detail,''),
-		       e.evidence_file, e.evidence_line, e.evidence_col
-		  FROM edges e
+		       e.evidence_file, e.evidence_line, e.evidence_col,
+		       COALESCE(src.fqn,''), COALESCE(dst.fqn,''), COALESCE(dstf.path,'')
+		  FROM edges_v e
 		  JOIN symbols src  ON src.id = e.src_id
 		  JOIN files   srcf ON srcf.id = src.file_id
 		  JOIN symbols dst  ON dst.id = e.dst_id
+		  LEFT JOIN files dstf ON dstf.id = dst.file_id
 		 WHERE e.index_run_id = ? AND e.src_id = ? AND e.dst_id = ?
 		 ORDER BY `+fmt.Sprintf(confidenceRankCase, "e.confidence")+` DESC, e.kind, e.evidence_line
 		 LIMIT 1`, runID, srcID, dstID)
@@ -625,11 +627,14 @@ func (r *Registry) EdgeBetween(ctx context.Context, runID, srcID, dstID int64) (
 		return EdgeHit{}, false, rows.Err()
 	}
 	var e EdgeHit
+	var srcFQN, dstFQN, dstPath string
 	if err := rows.Scan(&e.SrcID, &e.SrcName, &e.SrcPath, &e.DstID, &e.DstName,
 		&e.Kind, &e.Confidence, &e.Source, &e.Detail,
-		&e.EvidenceFile, &e.EvidenceLine, &e.EvidenceCol); err != nil {
+		&e.EvidenceFile, &e.EvidenceLine, &e.EvidenceCol, &srcFQN, &dstFQN, &dstPath); err != nil {
 		return EdgeHit{}, false, fmt.Errorf("registry: scan edge: %w", err)
 	}
+	e.SrcQualified = qualifiedName(e.SrcName, srcFQN, e.SrcPath)
+	e.DstQualified = qualifiedName(e.DstName, dstFQN, dstPath)
 	return e, true, rows.Err()
 }
 
@@ -712,11 +717,10 @@ func (r *Registry) IdentifierMentions(ctx context.Context, runID int64, name str
 		return nil, false, nil
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT f.path, files_fts.content
-		  FROM files_fts
-		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  JOIN files f         ON f.id = m.file_id
-		 WHERE files_fts MATCH ?
+		SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len)
+		  FROM files f
+		  JOIN file_blobs fb ON fb.file_id = f.id
+		 WHERE f.id IN (`+ftsMatchedFiles+`)
 		   AND f.index_run_id = ?
 		 LIMIT ?`, "content : "+phrase, runID, mentionFileCap)
 	if err != nil {

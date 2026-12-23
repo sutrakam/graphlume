@@ -23,9 +23,9 @@ func TestGoIndexToolchainRaisesToTheProjectDirective(t *testing.T) {
 
 	dir := writeRepo(t, map[string]string{"go.mod": "module x\n\ngo " +
 		strings.TrimPrefix(newer.String(), "go") + "\n"})
-	if got := goIndexToolchain(dir); got != newer.String() {
+	if got := goIndexToolchain(dir); got != newer.toolchain() {
 		t.Errorf("goIndexToolchain = %q, want %q: a project that needs a newer Go must get one, "+
-			"or it produces no index at all", got, newer.String())
+			"or it produces no index at all", got, newer.toolchain())
 	}
 }
 
@@ -115,8 +115,33 @@ func TestSCIPGoCommandCarriesAPinnedToolchain(t *testing.T) {
 	if got == "" || got == "auto" || strings.HasSuffix(got, "+auto") {
 		t.Errorf("GOTOOLCHAIN = %q; must name one release so no third party chooses the compiler", got)
 	}
-	if _, ok := parseGoVersion(got); !ok && got != runtime.Version() {
+	// "local" is a pin too: the installed Go, chosen when the environment
+	// sets GOTOOLCHAIN=local (the official Go images do) or it is new enough.
+	if _, ok := parseGoVersion(got); !ok && got != runtime.Version() && got != "local" {
 		t.Errorf("GOTOOLCHAIN = %q is not a Go release identifier", got)
+	}
+}
+
+// TestSCIPGoCommandIsOfflineWhenDownloadsAreForbidden: under
+// GRAPHLUME_OFFLINE=1 background enrichment ran scip-go, whose go list
+// downloaded a module the fixture's go.mod requires. Forbidden downloads
+// now give the Go command GOPROXY=off; otherwise the user's proxy stands.
+func TestSCIPGoCommandIsOfflineWhenDownloadsAreForbidden(t *testing.T) {
+	t.Parallel()
+	repo := writeRepo(t, map[string]string{"go.mod": "module x\n\ngo 1.21\n"})
+	for _, noDownloads := range []bool{true, false} {
+		e := &Executor{Runner: newFakeRunner("go"), NoDownloads: noDownloads}
+		cmd, err := e.command(
+			Installed{Indexer: SCIPGo, Path: fakeBin("scip-go")},
+			Project{Language: LangGo, Dir: "."},
+			"", repo, repo, t.TempDir(), filepath.Join(t.TempDir(), "go.scip"))
+		if err != nil {
+			t.Fatalf("command: %v", err)
+		}
+		off := envValue(cmd.Env, "GOPROXY") == "off"
+		if off != noDownloads {
+			t.Errorf("NoDownloads=%v: GOPROXY=%q", noDownloads, envValue(cmd.Env, "GOPROXY"))
+		}
 	}
 }
 

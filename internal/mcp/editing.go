@@ -8,11 +8,12 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
-	"path/filepath"
 	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	afs "github.com/sutrakam/graphlume/internal/acquire/fs"
 	"github.com/sutrakam/graphlume/internal/edit"
+	"github.com/sutrakam/graphlume/internal/security"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
@@ -60,7 +61,7 @@ func (s *Server) replaceSymbolBody(ctx context.Context, req *sdk.CallToolRequest
 
 	q := symbolQuery{
 		Tool: "replace_symbol_body", Param: "name", PathParam: "path", LineParam: "line",
-		Name: strings.TrimSpace(args.Name), Path: args.Path, Line: args.Line,
+		Name: strings.TrimSpace(args.Name), Path: args.Path, Line: args.Line, Write: true,
 	}
 	sel, sc, scResp := s.selectSymbol(ctx, req, q)
 	if sc != nil {
@@ -72,35 +73,83 @@ func (s *Server) replaceSymbolBody(ctx context.Context, req *sdk.CallToolRequest
 	if repoRoot == "" {
 		repoRoot, _ = os.Getwd()
 	}
-	absPath := filepath.Join(repoRoot, filepath.FromSlash(target.FilePath))
-	contentBytes, err := os.ReadFile(absPath) //nolint:gosec // G304: an indexed file of this repository
-	if err != nil {
-		return failFrom(err, "read %s: %v", target.FilePath, err)
+	contentBytes, wantHash, text, fail := s.readIndexedText(ctx, sel.RunID, repoRoot, target.FilePath)
+	if fail != nil {
+		return fail()
 	}
-
-	originalText := string(contentBytes)
+	originalText := text.View
 	lines := strings.Split(originalText, "\n")
 	if target.StartLine < 1 || target.EndLine > len(lines) || target.StartLine > target.EndLine {
 		return failWith("range_error", "Symbol line boundaries are out of range for current file contents. Re-index and retry.", "line out of range")
 	}
 
-	startIdx := target.StartLine - 1
-	endIdx := target.EndLine - 1
+	newText := spliceSymbolBody(originalText, target.FilePath, target.StartLine, target.EndLine, insertedText(args.NewBody), preserve)
+
+	newBytes := text.Bytes(newText)
+	diffPreview := generateUnifiedDiff(target.FilePath, string(contentBytes), string(newBytes))
+
+	resp := &Response{
+		IndexRevision: sel.RunID,
+		IndexStatus:   sel.Status,
+		Summary: fmt.Sprintf("Replaced implementation body of %s (%s) at %s:%d-%d.",
+			target.Name, target.Kind, target.FilePath, target.StartLine, target.EndLine),
+	}
+	if args.DryRun {
+		resp.Notes = append(resp.Notes, "[dry-run] No changes written to disk.")
+		resp.Items = append(resp.Items, Item{
+			Kind: target.Kind, Name: target.Name, Path: target.FilePath, Line: target.StartLine,
+			Why: "diff_preview", Excerpt: diffPreview,
+		})
+		return s.reply(ctx, req, resp)
+	}
+
+	// Commit safely through internal/edit with lock, hash check, and rollback
+	ed := edit.New(repoRoot)
+	prep, probs, err := ed.PrepareDirect(ctx, target.FilePath, wantHash, newBytes)
+	if err != nil {
+		return failFrom(err, "prepare edit %s: %v", target.FilePath, err)
+	}
+	if len(probs) > 0 {
+		if errors.Is(probs[0].Err, edit.ErrStale) {
+			return editCommitFailure(probs[0].Err, target.FilePath)
+		}
+		return failEcho("edit_error", "The edit could not be applied; the text under SOURCE EVIDENCE says why. Fix the cause, re-index if the file changed, and retry.",
+			"the edit was refused"+errEvidenceTail, probs[0].Reason)
+	}
+	if err := ed.Commit(ctx, []edit.Prepared{prep}); err != nil {
+		return editCommitFailure(err, target.FilePath)
+	}
+	s.invalidateIndex()
+
+	resp.Items = append(resp.Items, Item{
+		Kind: target.Kind, Name: target.Name, Path: target.FilePath, Line: target.StartLine,
+		Why: "replaced_body", Excerpt: diffPreview,
+	})
+	return s.reply(ctx, req, resp)
+}
+
+// spliceSymbolBody returns originalText with the symbol on startLine..endLine
+// given newBody: only the inner body when preserve is set and the body can be
+// found, the whole span otherwise.
+func spliceSymbolBody(originalText, filePath string, startLine, endLine int, newBody string, preserve bool) string {
+	lines := strings.Split(originalText, "\n")
+	startIdx := startLine - 1
+	endIdx := endLine - 1
 
 	var newText string
 	if preserve {
 		// 1. Go AST accurate parsing if Go file
-		if strings.HasSuffix(target.FilePath, ".go") {
-			openOff, closeOff, ok := findGoBodyOffsets(originalText, target.StartLine)
+		if strings.HasSuffix(filePath, ".go") {
+			openOff, closeOff, ok := findGoBodyOffsets(originalText, startLine)
 			if ok {
 				pre := originalText[:openOff+1]
 				post := originalText[closeOff:]
-				newText = pre + "\n" + args.NewBody + "\n" + post
+				newText = pre + "\n" + newBody + "\n" + post
 			}
 		}
 		// 2. Python body preservation
-		if newText == "" && strings.HasSuffix(target.FilePath, ".py") {
-			newText = replacePythonBody(lines, startIdx, endIdx, args.NewBody)
+		if newText == "" && strings.HasSuffix(filePath, ".py") {
+			newText = replacePythonBody(lines, startIdx, endIdx, newBody)
 		}
 		// 3. General brace matching with balanced parens/brackets
 		if newText == "" {
@@ -109,7 +158,7 @@ func (s *Server) replaceSymbolBody(ctx context.Context, req *sdk.CallToolRequest
 			if ok {
 				pre := spanText[:openBrace+1]
 				post := spanText[closeBrace:]
-				newSpan := pre + "\n" + args.NewBody + "\n" + post
+				newSpan := pre + "\n" + newBody + "\n" + post
 
 				var b strings.Builder
 				for i := 0; i < startIdx; i++ {
@@ -133,58 +182,14 @@ func (s *Server) replaceSymbolBody(ctx context.Context, req *sdk.CallToolRequest
 			b.WriteString(lines[i])
 			b.WriteString("\n")
 		}
-		b.WriteString(args.NewBody)
+		b.WriteString(newBody)
 		if endIdx+1 < len(lines) {
 			b.WriteString("\n")
 			b.WriteString(strings.Join(lines[endIdx+1:], "\n"))
 		}
 		newText = b.String()
 	}
-
-	diffPreview := generateUnifiedDiff(target.FilePath, originalText, newText)
-
-	resp := &Response{
-		IndexRevision: sel.RunID,
-		IndexStatus:   sel.Status,
-		Summary: fmt.Sprintf("Replaced implementation body of %s (%s) at %s:%d-%d.",
-			target.Name, target.Kind, target.FilePath, target.StartLine, target.EndLine),
-	}
-	if args.DryRun {
-		resp.Notes = append(resp.Notes, "[dry-run] No changes written to disk.")
-		resp.Items = append(resp.Items, Item{
-			Kind: target.Kind, Name: target.Name, Path: target.FilePath, Line: target.StartLine,
-			Why: "diff_preview", Excerpt: diffPreview,
-		})
-		return s.reply(ctx, req, resp)
-	}
-
-	// Commit safely through internal/edit with lock, hash check, and rollback
-	file, _ := s.deps.Registry.FileByPath(ctx, sel.RunID, target.FilePath)
-	wantHash := ""
-	if file != nil {
-		wantHash = file.ContentHash
-	}
-	ed := edit.New(repoRoot)
-	prep, probs, err := ed.PrepareDirect(ctx, target.FilePath, wantHash, []byte(newText))
-	if err != nil {
-		return failFrom(err, "prepare edit %s: %v", target.FilePath, err)
-	}
-	if len(probs) > 0 {
-		if errors.Is(probs[0].Err, edit.ErrStale) {
-			return editCommitFailure(probs[0].Err, target.FilePath)
-		}
-		return failWith("edit_error", probs[0].Reason, "%s", probs[0].Reason)
-	}
-	if err := ed.Commit(ctx, []edit.Prepared{prep}); err != nil {
-		return editCommitFailure(err, target.FilePath)
-	}
-	s.invalidateIndex()
-
-	resp.Items = append(resp.Items, Item{
-		Kind: target.Kind, Name: target.Name, Path: target.FilePath, Line: target.StartLine,
-		Why: "replaced_body", Excerpt: diffPreview,
-	})
-	return s.reply(ctx, req, resp)
+	return newText
 }
 
 func (s *Server) insertAfterSymbol(ctx context.Context, req *sdk.CallToolRequest, args insertAfterSymbolArgs) (*sdk.CallToolResult, *Response, error) {
@@ -201,7 +206,7 @@ func (s *Server) insertAfterSymbol(ctx context.Context, req *sdk.CallToolRequest
 
 	q := symbolQuery{
 		Tool: "insert_after_symbol", Param: "name", PathParam: "path", LineParam: "line",
-		Name: strings.TrimSpace(args.Name), Path: args.Path, Line: args.Line,
+		Name: strings.TrimSpace(args.Name), Path: args.Path, Line: args.Line, Write: true,
 	}
 	sel, sc, scResp := s.selectSymbol(ctx, req, q)
 	if sc != nil {
@@ -213,26 +218,25 @@ func (s *Server) insertAfterSymbol(ctx context.Context, req *sdk.CallToolRequest
 	if repoRoot == "" {
 		repoRoot, _ = os.Getwd()
 	}
-	absPath := filepath.Join(repoRoot, filepath.FromSlash(target.FilePath))
-	contentBytes, err := os.ReadFile(absPath) //nolint:gosec // G304: an indexed file of this repository
-	if err != nil {
-		return failFrom(err, "read %s: %v", target.FilePath, err)
+	contentBytes, wantHash, text, fail := s.readIndexedText(ctx, sel.RunID, repoRoot, target.FilePath)
+	if fail != nil {
+		return fail()
 	}
-
-	originalText := string(contentBytes)
+	originalText := text.View
 	lines := strings.Split(originalText, "\n")
-	insertLine := target.EndLine
-	if insertLine > len(lines) {
-		insertLine = len(lines)
+	if target.EndLine < 1 || target.EndLine > len(lines) {
+		return failWith("range_error", "Symbol line boundaries are out of range for current file contents. Re-index and retry.", "line out of range")
 	}
+	insertLine := target.EndLine
 
 	var newLines []string
 	newLines = append(newLines, lines[:insertLine]...)
-	newLines = append(newLines, args.Code)
+	newLines = append(newLines, insertedText(args.Code))
 	newLines = append(newLines, lines[insertLine:]...)
 	newText := strings.Join(newLines, "\n")
 
-	diffPreview := generateUnifiedDiff(target.FilePath, originalText, newText)
+	newBytes := text.Bytes(newText)
+	diffPreview := generateUnifiedDiff(target.FilePath, string(contentBytes), string(newBytes))
 
 	resp := &Response{
 		IndexRevision: sel.RunID,
@@ -249,13 +253,8 @@ func (s *Server) insertAfterSymbol(ctx context.Context, req *sdk.CallToolRequest
 		return s.reply(ctx, req, resp)
 	}
 
-	file, _ := s.deps.Registry.FileByPath(ctx, sel.RunID, target.FilePath)
-	wantHash := ""
-	if file != nil {
-		wantHash = file.ContentHash
-	}
 	ed := edit.New(repoRoot)
-	prep, probs, err := ed.PrepareDirect(ctx, target.FilePath, wantHash, []byte(newText))
+	prep, probs, err := ed.PrepareDirect(ctx, target.FilePath, wantHash, newBytes)
 	if err != nil {
 		return failFrom(err, "prepare edit %s: %v", target.FilePath, err)
 	}
@@ -263,7 +262,8 @@ func (s *Server) insertAfterSymbol(ctx context.Context, req *sdk.CallToolRequest
 		if errors.Is(probs[0].Err, edit.ErrStale) {
 			return editCommitFailure(probs[0].Err, target.FilePath)
 		}
-		return failWith("edit_error", probs[0].Reason, "%s", probs[0].Reason)
+		return failEcho("edit_error", "The edit could not be applied; the text under SOURCE EVIDENCE says why. Fix the cause, re-index if the file changed, and retry.",
+			"the edit was refused"+errEvidenceTail, probs[0].Reason)
 	}
 	if err := ed.Commit(ctx, []edit.Prepared{prep}); err != nil {
 		return editCommitFailure(err, target.FilePath)
@@ -288,7 +288,7 @@ func (s *Server) safeDeleteSymbol(ctx context.Context, req *sdk.CallToolRequest,
 
 	q := symbolQuery{
 		Tool: "safe_delete_symbol", Param: "name", PathParam: "path", LineParam: "line",
-		Name: strings.TrimSpace(args.Name), Path: args.Path, Line: args.Line,
+		Name: strings.TrimSpace(args.Name), Path: args.Path, Line: args.Line, Write: true,
 	}
 	sel, sc, scResp := s.selectSymbol(ctx, req, q)
 	if sc != nil {
@@ -335,13 +335,11 @@ func (s *Server) safeDeleteSymbol(ctx context.Context, req *sdk.CallToolRequest,
 	if repoRoot == "" {
 		repoRoot, _ = os.Getwd()
 	}
-	absPath := filepath.Join(repoRoot, filepath.FromSlash(target.FilePath))
-	contentBytes, err := os.ReadFile(absPath) //nolint:gosec // G304: an indexed file of this repository
-	if err != nil {
-		return failFrom(err, "read %s: %v", target.FilePath, err)
+	contentBytes, wantHash, text, fail := s.readIndexedText(ctx, sel.RunID, repoRoot, target.FilePath)
+	if fail != nil {
+		return fail()
 	}
-
-	originalText := string(contentBytes)
+	originalText := text.View
 	lines := strings.Split(originalText, "\n")
 	startIdx := target.StartLine - 1
 	endIdx := target.EndLine - 1
@@ -357,7 +355,8 @@ func (s *Server) safeDeleteSymbol(ctx context.Context, req *sdk.CallToolRequest,
 	}
 	newText := strings.Join(remainingLines, "\n")
 
-	diffPreview := generateUnifiedDiff(target.FilePath, originalText, newText)
+	newBytes := text.Bytes(newText)
+	diffPreview := generateUnifiedDiff(target.FilePath, string(contentBytes), string(newBytes))
 
 	resp := &Response{
 		IndexRevision: sel.RunID,
@@ -374,13 +373,8 @@ func (s *Server) safeDeleteSymbol(ctx context.Context, req *sdk.CallToolRequest,
 		return s.reply(ctx, req, resp)
 	}
 
-	file, _ := s.deps.Registry.FileByPath(ctx, sel.RunID, target.FilePath)
-	wantHash := ""
-	if file != nil {
-		wantHash = file.ContentHash
-	}
 	ed := edit.New(repoRoot)
-	prep, probs, err := ed.PrepareDirect(ctx, target.FilePath, wantHash, []byte(newText))
+	prep, probs, err := ed.PrepareDirect(ctx, target.FilePath, wantHash, newBytes)
 	if err != nil {
 		return failFrom(err, "prepare edit %s: %v", target.FilePath, err)
 	}
@@ -388,7 +382,8 @@ func (s *Server) safeDeleteSymbol(ctx context.Context, req *sdk.CallToolRequest,
 		if errors.Is(probs[0].Err, edit.ErrStale) {
 			return editCommitFailure(probs[0].Err, target.FilePath)
 		}
-		return failWith("edit_error", probs[0].Reason, "%s", probs[0].Reason)
+		return failEcho("edit_error", "The edit could not be applied; the text under SOURCE EVIDENCE says why. Fix the cause, re-index if the file changed, and retry.",
+			"the edit was refused"+errEvidenceTail, probs[0].Reason)
 	}
 	if err := ed.Commit(ctx, []edit.Prepared{prep}); err != nil {
 		return editCommitFailure(err, target.FilePath)
@@ -563,12 +558,54 @@ func generateUnifiedDiff(filePath string, before, after string) string {
 // editCommitFailure explains a refused or failed write. A stale file is the
 // common case after an earlier edit to the same file: the index still holds
 // the old line ranges, and writing by them would corrupt the file.
+// readIndexedText reads path for a symbol editor: contained through os.Root
+// (the file may have been swapped for a symlink since it was indexed), only
+// if the index holds it, and only if its bytes are the bytes the index read,
+// because the symbol's line range is the index's. The text is
+// refused unless it is UTF-8 with one line ending, so inserted text can take
+// the file's own form. On failure, fail returns the tool's answer.
+func (s *Server) readIndexedText(ctx context.Context, runID int64, root, path string) (raw []byte, hash string, text edit.Text, fail func() (*sdk.CallToolResult, *Response, error)) {
+	raw, _, err := security.ReadFileContained(root, path, security.WithMaxBytes(s.maxServedFileBytes()))
+	if err != nil {
+		return nil, "", edit.Text{}, func() (*sdk.CallToolResult, *Response, error) {
+			return failFrom(err, "read %s: %v", path, err)
+		}
+	}
+	indexed, ierr := s.deps.Registry.FileByPath(ctx, runID, path)
+	if ierr != nil {
+		return nil, "", edit.Text{}, func() (*sdk.CallToolResult, *Response, error) {
+			return failFrom(ierr, "read the index's record of %s: %v", path, ierr)
+		}
+	}
+	if indexed == nil || indexed.ContentHash == "" || indexed.ContentHash != afs.HashBytes(raw) {
+		stale := fmt.Errorf("%w: %s is not the file the index read", edit.ErrStale, path)
+		return nil, "", edit.Text{}, func() (*sdk.CallToolResult, *Response, error) {
+			return editCommitFailure(stale, path)
+		}
+	}
+	text, err = edit.NewText(raw)
+	if err != nil {
+		return nil, "", edit.Text{}, func() (*sdk.CallToolResult, *Response, error) {
+			return failEcho("edit_error", "This file cannot be edited by symbol; the text under SOURCE EVIDENCE says why. Edit it by hand.",
+				"the edit was refused"+errEvidenceTail, err.Error())
+		}
+	}
+	return raw, indexed.ContentHash, text, nil
+}
+
+// insertedText is code a caller passed, in "\n" line endings and without
+// trailing line breaks: the editor places it on its own lines, and
+// edit.Text.Bytes gives it the file's line ending.
+func insertedText(code string) string {
+	return strings.TrimRight(edit.LF(code), "\n")
+}
+
 func editCommitFailure(err error, path string) (*sdk.CallToolResult, *Response, error) {
 	if errors.Is(err, edit.ErrStale) {
-		return failWith("stale_index",
+		return failEcho("stale_index",
 			"The file changed since it was indexed (an earlier edit, or another writer), so its line ranges "+
 				"cannot be trusted. Changed files are re-indexed before the next call: retry this edit.",
-			"%s changed since it was indexed: %v", path, err)
+			"%s changed since it was indexed"+errEvidenceTail, err.Error(), path)
 	}
 	return failFrom(err, "commit %s: %v", path, err)
 }

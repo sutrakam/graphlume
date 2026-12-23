@@ -1,10 +1,14 @@
 package cli
 
 import (
-	"bytes"
+	"bufio"
 	stdctx "context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +17,8 @@ import (
 
 	"github.com/sutrakam/graphlume/internal/analyze/metrics"
 	"github.com/sutrakam/graphlume/internal/export"
+	"github.com/sutrakam/graphlume/internal/safefile"
+	"github.com/sutrakam/graphlume/internal/security"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
@@ -38,9 +44,10 @@ import (
 // below: a test can construct an exportOptions with nothing but a Format and
 // assert on the refusal, which is exactly what the format-validation test does.
 type exportOptions struct {
-	Format        string
-	Out           string
-	MinConfidence string
+	Format             string
+	Out                string
+	MinConfidence      string
+	IncludeSecretPaths bool
 
 	g   *Global
 	cmd *cobra.Command
@@ -59,6 +66,7 @@ func newExportCmd(g *Global) *cobra.Command {
   graphlume export --format json --out graph.json           # notebooks, jq, diffing
   graphlume export --format csv --out edges.csv             # spreadsheets, pandas
   graphlume export --format svg --out graph.svg             # no graphviz required
+  graphlume export --format scip --out index.scip           # SCIP readers, 'scip import'
 
 Every format carries edge DIRECTION from the edge itself, and every format that
 can hold a confidence level does. A format that cannot hold something says so
@@ -82,9 +90,11 @@ a good artifact with a truncated one.`,
 
 	f := cmd.Flags()
 	f.StringVar(&opts.Format, "format", "", fmt.Sprintf("output format (%s)", formatList()))
-	f.StringVar(&opts.Out, "out", "", "write to this file instead of stdout")
+	f.StringVarP(&opts.Out, "out", "o", "", "write to this file instead of stdout")
 	f.StringVar(&opts.MinConfidence, "min-confidence", string(model.ConfidenceLow),
 		"confidence floor for exported facts (exact|high|medium|low)")
+	f.BoolVar(&opts.IncludeSecretPaths, "include-secret-paths", false,
+		"also export definitions in secret-bearing files (.env, credentials, keys, secrets/); names only, never values")
 	if err := cmd.MarkFlagRequired("format"); err != nil {
 		// MarkFlagRequired only fails on a flag that was never registered, two
 		// lines above. Panicking here would be a naked panic in production
@@ -114,6 +124,7 @@ func runExport(opts exportOptions) error {
 	if err != nil {
 		return err
 	}
+	isSCIP := ex.Format() == export.FormatSCIP
 
 	floor := model.Confidence(strings.TrimSpace(opts.MinConfidence))
 	if opts.MinConfidence == "" {
@@ -152,7 +163,13 @@ func runExport(opts exportOptions) error {
 	}
 	defer s.close()
 
-	g, st, err := loadExportGraph(ctx, s, floor)
+	if isSCIP {
+		return runExportSCIP(ctx, opts, s, floor, out, errOut)
+	}
+
+	stopLoad := busyOn(errOut, "Loading the graph")
+	g, st, err := loadExportGraph(ctx, s, floor, opts.IncludeSecretPaths)
+	stopLoad()
 	if err != nil {
 		return err
 	}
@@ -163,6 +180,56 @@ func runExport(opts exportOptions) error {
 	reportExportDeltas(errOut, st, floor)
 
 	return emitExport(ctx, ex, g, out, errOut, opts.Out)
+}
+
+// runExportSCIP writes the committed run as a SCIP index. It does not go
+// through metrics.Graph: an occurrence is a position, and the graph has none.
+// The confidence floor is applied here to symbols and then to edges, the same
+// rule buildExportGraph states: an edge below the floor is not exported, and a
+// symbol below it is kept only when an edge at the floor names it.
+func runExportSCIP(ctx stdctx.Context, opts exportOptions, s *session, floor model.Confidence, out, errOut io.Writer) error {
+	stopLoad := busyOn(errOut, "Loading the index")
+	paths, symbols, edges, _, err := loadExportRows(ctx, s, opts.IncludeSecretPaths)
+	stopLoad()
+	if err != nil {
+		return err
+	}
+	kept := symbols[:0:0]
+	endpoints := floorEndpoints(edges, floor)
+	for _, sym := range symbols {
+		if sym.Confidence.AtLeast(floor) || endpoints[sym.ID] {
+			kept = append(kept, sym)
+		}
+	}
+	keptEdges := edges[:0:0]
+	for _, e := range edges {
+		if e.Confidence.AtLeast(floor) {
+			keptEdges = append(keptEdges, e)
+		}
+	}
+	reportExportProvenance(errOut, exportProvenanceOf(ctx, s))
+	in := export.SCIPInput{ToolVersion: Version, Paths: paths, Symbols: kept, Edges: keptEdges}
+	var st export.SCIPStats
+	write := func(w io.Writer) error {
+		var werr error
+		st, werr = export.WriteSCIP(ctx, w, in)
+		return werr
+	}
+	if ex, err := export.ForFormat(export.FormatSCIP); err == nil {
+		noteLine(errOut, "note: ", fmt.Sprintf("%s export is lossy — %s", ex.Format(), ex.Lossy()))
+	}
+	if strings.TrimSpace(opts.Out) == "" {
+		if err := write(out); err != nil {
+			return fmt.Errorf("export scip: %w", err)
+		}
+		return nil
+	}
+	if err := writeAtomicStream(opts.Out, write); err != nil {
+		return fmt.Errorf("export scip to %s: %w", opts.Out, err)
+	}
+	fmt.Fprintf(errOut, "wrote %d documents, %d definitions, %d references and %d relationships to %s (%d edges had an end outside the export)\n",
+		st.Documents, st.Definitions, st.References, st.Relationships, opts.Out, st.Dropped)
+	return nil
 }
 
 // exportStats is the accounting for one export: everything read, and every
@@ -177,6 +244,8 @@ type exportStats struct {
 	symbolsRead       int
 	symbolsBelowFloor int
 	symbolsUnkeyable  int // no FQN and no name: nothing to call the node
+	symbolsSecretPath int
+	symbolsAsEndpoint int // below the floor, kept because an edge at the floor names it
 	nodesKept         int // metrics.Graph.Order()
 	disambiguated     int // keys that collided and were made distinct
 
@@ -184,20 +253,64 @@ type exportStats struct {
 	edgesBelowFloor int
 	edgesDangling   int // an endpoint was dropped above, so the edge has none
 	edgesSelfLoop   int // from == to: metrics.NewGraph will not keep it
+	edgesSecretPath int
 	edgesKept       int // len(metrics.Graph.Edges())
 }
 
 // edgesDropped is the sum of the named reasons, so a test can assert that
 // read minus kept is fully explained rather than approximately explained.
 func (st exportStats) edgesDropped() int {
-	return st.edgesBelowFloor + st.edgesDangling + st.edgesSelfLoop
+	return st.edgesBelowFloor + st.edgesDangling + st.edgesSelfLoop + st.edgesSecretPath
 }
 
-// loadExportGraph reads the committed run into the shape internal/export takes.
-func loadExportGraph(ctx stdctx.Context, s *session, floor model.Confidence) (metrics.Graph, exportStats, error) {
+// secretCut counts what withoutSecretPaths removed, so the export can say so.
+type secretCut struct{ symbols, edges int }
+
+// withoutSecretPaths removes every symbol defined in a secret-bearing file
+// (security.IsSecretBearingPath) and every edge touching one. This is the
+// bulk-surface half of the secret-path policy: an export enumerates
+// definitions nobody asked about, and a credential file's definitions are
+// its content. Config keys stay, unless the file defining them is
+// secret-bearing.
+func withoutSecretPaths(paths map[int64]string, symbols []model.Symbol, edges []model.Edge) ([]model.Symbol, []model.Edge, secretCut) {
+	var cut secretCut
+	dropped := make(map[int64]bool)
+	kept := make([]model.Symbol, 0, len(symbols))
+	for _, s := range symbols {
+		if security.IsSecretBearingPath(paths[s.FileID]) {
+			dropped[s.ID] = true
+			cut.symbols++
+			continue
+		}
+		kept = append(kept, s)
+	}
+	keptEdges := make([]model.Edge, 0, len(edges))
+	for _, e := range edges {
+		if dropped[e.SrcID] || dropped[e.DstID] {
+			cut.edges++
+			continue
+		}
+		keptEdges = append(keptEdges, e)
+	}
+	return kept, keptEdges, cut
+}
+
+// apply folds the cut into the stats as read-and-dropped, so every count
+// still adds up.
+func (c secretCut) apply(st exportStats) exportStats {
+	st.symbolsRead += c.symbols
+	st.symbolsSecretPath = c.symbols
+	st.edgesRead += c.edges
+	st.edgesSecretPath = c.edges
+	return st
+}
+
+// loadExportRows returns the committed run's raw rows (file paths, symbols,
+// edges) plus the count of what the secret-path cut removed.
+func loadExportRows(ctx stdctx.Context, s *session, includeSecret bool) (map[int64]string, []model.Symbol, []model.Edge, secretCut, error) {
 	files, err := s.reg.Files(ctx, s.runID)
 	if err != nil {
-		return metrics.Graph{}, exportStats{}, fmt.Errorf("export: read files of run %d: %w", s.runID, err)
+		return nil, nil, nil, secretCut{}, fmt.Errorf("export: read files of run %d: %w", s.runID, err)
 	}
 	paths := make(map[int64]string, len(files))
 	for _, f := range files {
@@ -206,22 +319,36 @@ func loadExportGraph(ctx stdctx.Context, s *session, floor model.Confidence) (me
 
 	symbols, err := s.reg.Symbols(ctx, s.runID)
 	if err != nil {
-		return metrics.Graph{}, exportStats{}, fmt.Errorf("export: read symbols of run %d: %w", s.runID, err)
+		return nil, nil, nil, secretCut{}, fmt.Errorf("export: read symbols of run %d: %w", s.runID, err)
 	}
 	edges, err := s.reg.Edges(ctx, s.runID)
 	if err != nil {
-		return metrics.Graph{}, exportStats{}, fmt.Errorf("export: read edges of run %d: %w", s.runID, err)
+		return nil, nil, nil, secretCut{}, fmt.Errorf("export: read edges of run %d: %w", s.runID, err)
 	}
 	// The top-level callers are kept out of Symbols and Edges for the consumers
 	// that list definitions; the graph needs them, or a call made outside every
 	// function is missing from it although `callers` lists it.
 	top, err := s.reg.TopLevelCalls(ctx, s.runID)
 	if err != nil {
-		return metrics.Graph{}, exportStats{}, fmt.Errorf("export: read top-level calls of run %d: %w", s.runID, err)
+		return nil, nil, nil, secretCut{}, fmt.Errorf("export: read top-level calls of run %d: %w", s.runID, err)
 	}
 	symbols = append(symbols, top.Callers...)
 	edges = append(edges, top.Edges...)
-	return buildExportGraph(ctx, paths, symbols, edges, floor)
+	cut := secretCut{}
+	if !includeSecret {
+		symbols, edges, cut = withoutSecretPaths(paths, symbols, edges)
+	}
+	return paths, symbols, edges, cut, nil
+}
+
+// loadExportGraph reads the committed run into the shape internal/export takes.
+func loadExportGraph(ctx stdctx.Context, s *session, floor model.Confidence, includeSecret bool) (metrics.Graph, exportStats, error) {
+	paths, symbols, edges, cut, err := loadExportRows(ctx, s, includeSecret)
+	if err != nil {
+		return metrics.Graph{}, exportStats{}, err
+	}
+	g, st, err := buildExportGraph(ctx, paths, symbols, edges, floor)
+	return g, cut.apply(st), err
 }
 
 // buildExportGraph turns rows into the domain graph, and counts what it loses.
@@ -291,12 +418,14 @@ func loadExportGraph(ctx stdctx.Context, s *session, floor model.Confidence) (me
 // colliding key changes only when the symbol's own file or line changes,
 // which is a change a diff should show anyway.
 //
-// The floor is applied to symbols AND edges. A symbol below the floor takes
-// its edges with it, which is the correct reading of "export only facts at
-// least this confident": an edge between two entities GraphLume is not sure
-// exist is not a fact worth more than they are. Every such drop is counted
-// into exportStats and reported by reportExportDeltas — nothing leaves this
-// function unaccounted for.
+// The floor is applied to symbols AND edges. A symbol below the floor is
+// dropped, with its edges, unless an edge that clears the floor names it: an
+// edge the compiler proved is proof that both of its ends exist, whatever
+// confidence the extractor gave the definition. Without that exception
+// `--min-confidence exact` exported nothing at all, because the parsers record
+// every definition as high and only edges are ever exact. Every drop is
+// counted into exportStats and reported by reportExportDeltas, so nothing
+// leaves this function unaccounted for.
 func buildExportGraph(
 	ctx stdctx.Context,
 	paths map[int64]string,
@@ -305,6 +434,7 @@ func buildExportGraph(
 	floor model.Confidence,
 ) (metrics.Graph, exportStats, error) {
 	st := exportStats{symbolsRead: len(symbols), edgesRead: len(edges)}
+	endpoints := floorEndpoints(edges, floor)
 
 	// First pass counts base keys, because whether a key needs disambiguating
 	// is a property of the whole run, not of the symbol in hand.
@@ -313,8 +443,11 @@ func buildExportGraph(
 	keyed := make([]model.Symbol, 0, len(symbols))
 	for _, sym := range symbols {
 		if !sym.Confidence.AtLeast(floor) {
-			st.symbolsBelowFloor++
-			continue
+			if !endpoints[sym.ID] {
+				st.symbolsBelowFloor++
+				continue
+			}
+			st.symbolsAsEndpoint++
 		}
 		k := exportKey(sym, paths[sym.FileID])
 		if k == "" {
@@ -408,6 +541,20 @@ func buildExportGraph(
 	return g, st, nil
 }
 
+// floorEndpoints is the set of symbol ids that an edge at or above floor
+// names, at either end. buildExportGraph and runExportSCIP keep those symbols
+// whatever their own confidence.
+func floorEndpoints(edges []model.Edge, floor model.Confidence) map[int64]bool {
+	ids := make(map[int64]bool)
+	for _, e := range edges {
+		if e.Confidence.AtLeast(floor) {
+			ids[e.SrcID] = true
+			ids[e.DstID] = true
+		}
+	}
+	return ids
+}
+
 // exportKey is the one place the base node-key rule is spelled, so the two
 // branches cannot drift apart the way a duplicated fallback would. The
 // collision suffix is NOT applied here: whether a key collides is a property
@@ -454,7 +601,7 @@ func uniqueKey(taken map[string]bool, want string) string {
 // ordinary invocation and a caveat written there is a parse error, not a caveat.
 func reportExportDeltas(errOut io.Writer, st exportStats, floor model.Confidence) {
 	if lost := st.symbolsRead - st.nodesKept; lost > 0 {
-		fmt.Fprintf(errOut, "note: %d of %d symbol(s) are not in this export", lost, st.symbolsRead)
+		fmt.Fprintf(errOut, "%s%d of %d symbol(s) are not in this export", notePrefix(errOut, "note: "), lost, st.symbolsRead)
 		reasons := make([]string, 0, 3)
 		if st.symbolsBelowFloor > 0 {
 			reasons = append(reasons, fmt.Sprintf("%d below --min-confidence %s", st.symbolsBelowFloor, floor))
@@ -462,7 +609,10 @@ func reportExportDeltas(errOut io.Writer, st exportStats, floor model.Confidence
 		if st.symbolsUnkeyable > 0 {
 			reasons = append(reasons, fmt.Sprintf("%d have neither an FQN nor a name", st.symbolsUnkeyable))
 		}
-		if unexplained := lost - st.symbolsBelowFloor - st.symbolsUnkeyable; unexplained > 0 {
+		if st.symbolsSecretPath > 0 {
+			reasons = append(reasons, fmt.Sprintf("%d in secret-bearing files (pass --include-secret-paths to export their names; values are never exported)", st.symbolsSecretPath))
+		}
+		if unexplained := lost - st.symbolsBelowFloor - st.symbolsUnkeyable - st.symbolsSecretPath; unexplained > 0 {
 			// Should be unreachable now that keys are disambiguated. Printed
 			// rather than assumed away: an unexplained loss the reader can see
 			// is a bug report, an invisible one is the defect being fixed here.
@@ -470,9 +620,15 @@ func reportExportDeltas(errOut io.Writer, st exportStats, floor model.Confidence
 		}
 		fmt.Fprintf(errOut, " (%s)\n", strings.Join(reasons, ", "))
 	}
+	if st.symbolsAsEndpoint > 0 {
+		fmt.Fprintf(errOut,
+			notePrefix(errOut, "note: ")+"%d symbol(s) below --min-confidence %s are in this export because an edge "+
+				"at that floor names them\n",
+			st.symbolsAsEndpoint, floor)
+	}
 	if st.disambiguated > 0 {
 		fmt.Fprintf(errOut,
-			"note: %d symbol(s) share a fully-qualified name with another; their node ids carry "+
+			notePrefix(errOut, "note: ")+"%d symbol(s) share a fully-qualified name with another; their node ids carry "+
 				"a '@<path>' (and, if that still ties, '#L<line>') suffix so no symbol is dropped "+
 				"and no edge is re-parented\n",
 			st.disambiguated)
@@ -488,38 +644,41 @@ func reportExportDeltas(errOut io.Writer, st exportStats, floor model.Confidence
 		if st.edgesSelfLoop > 0 {
 			reasons = append(reasons, fmt.Sprintf("%d are self-loops (direct recursion), which the graph model does not hold", st.edgesSelfLoop))
 		}
+		if st.edgesSecretPath > 0 {
+			reasons = append(reasons, fmt.Sprintf("%d touch a secret-bearing file", st.edgesSecretPath))
+		}
 		if unexplained := lost - st.edgesDropped(); unexplained > 0 {
 			reasons = append(reasons, fmt.Sprintf("%d for no reason this command can name — please report", unexplained))
 		}
-		fmt.Fprintf(errOut, "note: %d of %d edge(s) are not in this export (%s)\n",
+		fmt.Fprintf(errOut, "%s%d of %d edge(s) are not in this export (%s)\n", notePrefix(errOut, "note: "),
 			lost, st.edgesRead, strings.Join(reasons, ", "))
 	}
 	if st.nodesKept == 0 {
-		fmt.Fprintf(errOut, "note: the exported graph is empty — %s\n", emptyExportReason(st, floor))
+		noteLine(errOut, "note: ", "the exported graph is empty — "+emptyExportReason(st, floor))
 	}
 }
 
 // emptyExportReason names the cause of an empty export, in the terms the
 // reader can act on.
 //
-// The 'exact' case is the one worth spelling out: it is not a strict-but-
-// reachable setting on this index. model.Edge.Validate refuses
-// confidence=exact unless source=compiler, so exact facts exist only where a
-// SCIP index produced by a real typechecker was ingested. Without one the
-// floor can never match anything, and "try a lower floor" is the whole remedy.
+// A symbol below the floor survives when an edge at the floor names it, so an
+// empty export under a floor means that no edge in the index clears it either.
+// For 'exact' that is a statement about the index (no compiler proved
+// anything: Go type checking did not run and no SCIP index was ingested), and
+// the remedy is a lower floor or a resolve that can type-check.
 func emptyExportReason(st exportStats, floor model.Confidence) string {
 	switch {
 	case st.symbolsRead == 0:
 		return "the committed index holds no symbols at all; run 'graphlume index' first"
-	case floor == model.ConfidenceExact:
+	case floor == model.ConfidenceExact && st.symbolsBelowFloor > 0:
 		return fmt.Sprintf(
-			"all %d symbol(s) were dropped by --min-confidence exact. 'exact' means a compiler "+
-				"proved it, which in GraphLume means the fact came from an ingested SCIP index; "+
-				"this index has none, so no floor of 'exact' can ever match. Re-run with "+
+			"all %d symbol(s) were dropped by --min-confidence exact, and no edge in this index is exact "+
+				"either. 'exact' means a compiler proved it (Go type checking during resolve, or an "+
+				"ingested SCIP index), and this index holds no compiler-proven edge. Re-run with "+
 				"--min-confidence high (or low) to export what it does hold",
 			st.symbolsRead)
 	case st.symbolsBelowFloor > 0:
-		return fmt.Sprintf("all %d symbol(s) were dropped by --min-confidence %s; lower the floor",
+		return fmt.Sprintf("all %d symbol(s) were dropped by --min-confidence %s and no edge clears it; lower the floor",
 			st.symbolsRead, floor)
 	default:
 		return "no symbol in the committed index could be given a node id"
@@ -538,14 +697,15 @@ func emptyExportReason(st exportStats, floor model.Confidence) string {
 // is not a caveat — it is a corrupt header row that the reader will discover
 // as a parse error a week later.
 //
-// Buffered to memory before an --out write, on purpose. The exporters stream,
-// and streaming straight into the destination file is exactly the case
-// writeAtomic exists to prevent: an exporter that fails a third of the way
-// through would leave a syntactically valid, silently truncated artifact where
-// yesterday's good one was.
+// An --out write streams into a temp file beside the destination through a
+// bounded buffer (exportBufferSize), then syncs and renames it into place. The
+// artifact is never held whole in memory, and the destination is never written
+// directly: an exporter that fails a third of the way through leaves
+// yesterday's good artifact where it was, not a syntactically valid, silently
+// truncated one.
 func emitExport(ctx stdctx.Context, ex export.Exporter, g metrics.Graph, out, errOut io.Writer, path string) error {
 	if note := ex.Lossy(); note != "" {
-		fmt.Fprintf(errOut, "note: %s export is lossy — %s\n", ex.Format(), note)
+		noteLine(errOut, "note: ", fmt.Sprintf("%s export is lossy — %s", ex.Format(), note))
 	}
 
 	if strings.TrimSpace(path) == "" {
@@ -555,11 +715,15 @@ func emitExport(ctx stdctx.Context, ex export.Exporter, g metrics.Graph, out, er
 		return nil
 	}
 
-	var buf bytes.Buffer
-	if err := ex.Write(ctx, &buf, g); err != nil {
-		return fmt.Errorf("export %s: %w", ex.Format(), err)
+	var produceErr error
+	err := writeAtomicStream(path, func(w io.Writer) error {
+		produceErr = ex.Write(ctx, w, g)
+		return produceErr
+	})
+	if produceErr != nil {
+		return fmt.Errorf("export %s: %w", ex.Format(), produceErr)
 	}
-	if err := writeAtomic(path, buf.Bytes()); err != nil {
+	if err != nil {
 		return fmt.Errorf("export %s to %s: %w", ex.Format(), path, err)
 	}
 	nodes, edges := ex.Counts(g)
@@ -578,9 +742,24 @@ func emitExport(ctx stdctx.Context, ex export.Exporter, g metrics.Graph, out, er
 // the file's data blocks; without the fsync a crash between the two can leave
 // the new name pointing at a zero-length file, which is a worse outcome than
 // either the old content or no file at all.
-func writeAtomic(path string, data []byte) (err error) {
+func writeAtomic(path string, data []byte) error {
+	return writeAtomicStream(path, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	})
+}
+
+// exportBufferSize bounds what an --out export holds in memory before it
+// reaches the temp file.
+const exportBufferSize = 64 << 10
+
+// writeAtomicStream is writeAtomic for content produced incrementally: produce
+// writes into a buffered writer over the temp file, so memory stays at
+// exportBufferSize whatever the artifact's size. If produce fails, the temp
+// file is removed and path is left exactly as it was.
+func writeAtomicStream(path string, produce func(io.Writer) error) (err error) {
 	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	f, err := createUmaskTemp(dir, "."+filepath.Base(path)+".tmp-")
 	if err != nil {
 		return fmt.Errorf("create temp file in %s: %w", dir, err)
 	}
@@ -595,24 +774,47 @@ func writeAtomic(path string, data []byte) (err error) {
 		}
 	}()
 
-	if _, err = f.Write(data); err != nil {
+	bw := bufio.NewWriterSize(f, exportBufferSize)
+	if err = produce(bw); err != nil {
+		return err
+	}
+	if err = bw.Flush(); err != nil {
 		return fmt.Errorf("write %s: %w", tmp, err)
 	}
-	if err = f.Sync(); err != nil {
+	if err = safefile.Sync(f); err != nil {
 		return fmt.Errorf("sync %s: %w", tmp, err)
 	}
 	if err = f.Close(); err != nil {
 		return fmt.Errorf("close %s: %w", tmp, err)
 	}
-	// 0600 from CreateTemp is too strict for an artifact meant to be opened by
-	// another tool; 0644 matches what a shell redirection would have produced.
-	if err = os.Chmod(tmp, 0o644); err != nil { //nolint:gosec // G302: a document for another tool, not a secret; 0644 matches a shell redirection
-		return fmt.Errorf("chmod %s: %w", tmp, err)
-	}
 	if err = os.Rename(tmp, path); err != nil {
 		return fmt.Errorf("rename %s to %s: %w", tmp, path, err)
 	}
+	// The rename itself survives a power loss only once the directory is
+	// synced.
+	if err = safefile.SyncDir(dir); err != nil {
+		return fmt.Errorf("sync %s: %w", dir, err)
+	}
 	return nil
+}
+
+// createUmaskTemp creates a new, uniquely named file in dir with mode 0666
+// less the user's umask: the mode a shell redirection gives a new file, so an
+// export is as private as the user's other files, never forced to 0644.
+func createUmaskTemp(dir, prefix string) (*os.File, error) {
+	for range 100 {
+		var b [8]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return nil, err
+		}
+		name := filepath.Join(dir, prefix+hex.EncodeToString(b[:]))
+		f, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o666) //nolint:gosec // G302,G304: a document for another tool under the user's umask, at a name built here
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		return f, err
+	}
+	return nil, fmt.Errorf("no free temporary name in %s", dir)
 }
 
 // exportProvenance is what an export artifact describes: which index run, and
@@ -661,7 +863,7 @@ func reportExportProvenance(errOut io.Writer, p exportProvenance) {
 	}
 	fmt.Fprintf(errOut, "index_revision: %d  %s\n", p.runID, at)
 	if p.stale != "" {
-		fmt.Fprintf(errOut, "note: %s\n", p.stale)
+		noteLine(errOut, "note: ", p.stale)
 	}
 }
 

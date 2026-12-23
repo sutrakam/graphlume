@@ -1,0 +1,30 @@
+DELETE /articles/{article} -> ArticleController.destroy [medium] routes/api.php:8
+DELETE /articles/{article}/comments/{comment} -> CommentController.destroy [medium] routes/api.php:14
+DELETE /users/{member} -> UserController.destroy [medium] routes/api.php:22
+GET /articles -> ArticleController.index [medium] routes/api.php:8
+GET /articles/{article} -> ArticleController.show [medium] routes/api.php:8
+GET /articles/{article}/comments -> CommentController.index [medium] routes/api.php:14
+GET /photos -> PhotoController.index [medium] routes/api.php:20
+GET /photos/{photo} -> PhotoController.show [medium] routes/api.php:20
+GET /tags -> TagController.index [medium] routes/api.php:6
+GET /users -> UserController.index [medium] routes/api.php:22
+GET /users/{member} -> UserController.show [medium] routes/api.php:22
+PATCH /articles/{article} -> ArticleController.update [medium] routes/api.php:8
+PATCH /users/{member} -> UserController.update [medium] routes/api.php:22
+POST /articles -> ArticleController.store [medium] routes/api.php:8
+POST /articles/{article}/comments -> CommentController.store [medium] routes/api.php:14
+POST /users -> UserController.store [medium] routes/api.php:22
+PUT /articles/{article} -> ArticleController.update [medium] routes/api.php:8
+PUT /users/{member} -> UserController.update [medium] routes/api.php:22
+# absent
+GET /articles/create
+GET /articles/{article}/edit
+GET /articles/{article}/comments/create
+GET /articles/{article}/comments/{comment}
+PUT /articles/{article}/comments/{comment}
+GET /photos/create
+DELETE /photos/{photo}
+GET /users/create
+GET /users/{user}
+GET /drafts
+GET /notes

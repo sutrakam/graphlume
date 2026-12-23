@@ -50,6 +50,7 @@ func patchInvoker(t *testing.T, files map[string]string) (context.Context, func(
 
 // A compile error is never reported beside a SAFE or proven headline.
 func TestAnalyzePatchGoArityChangeIsNotSafe(t *testing.T) {
+	parallelTest(t)
 	_, patch := patchInvoker(t, map[string]string{
 		"go.mod": "module example.com/m\n\ngo 1.22\n",
 		"a.go":   "package m\n\nfunc Beta(x int) {}\n",
@@ -71,6 +72,7 @@ func TestAnalyzePatchGoArityChangeIsNotSafe(t *testing.T) {
 }
 
 func TestAnalyzePatchPythonArityChangeIsDetected(t *testing.T) {
+	parallelTest(t)
 	_, patch := patchInvoker(t, map[string]string{
 		"a.py": "def beta(x):\n    return x\n",
 		"b.py": "from a import beta\n\n\ndef use():\n    return beta(1)\n",

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"path"
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/registry"
@@ -53,10 +54,14 @@ func parseSummaryLines(s registry.ParseSummary) []summaryLine {
 		})
 	}
 	if s.Incomplete > 0 {
+		value := fmt.Sprintf("%d %s whose parse was stopped early; definitions after the stop are missing",
+			s.Incomplete, files(s.Incomplete))
+		if s.TooSlow > 0 {
+			value += fmt.Sprintf("; %d skipped by refresh as too slow to parse (see below)", s.TooSlow)
+		}
 		out = append(out, summaryLine{
-			Label: "Incomplete",
-			Value: fmt.Sprintf("%d %s whose parse was stopped early; definitions after the stop are missing",
-				s.Incomplete, files(s.Incomplete)),
+			Label:  "Incomplete",
+			Value:  value,
 			Detail: noteLines(s.IncompleteFiles, s.Incomplete, true),
 		})
 	}
@@ -77,9 +82,8 @@ func parseSummaryLines(s registry.ParseSummary) []summaryLine {
 	if s.TooLarge > 0 {
 		out = append(out, summaryLine{
 			Label: "Too large",
-			Value: fmt.Sprintf("%d %s over the size limit, not parsed and not searchable "+
-				"(raise index.max_file_bytes in .graphlume.yml to include them)",
-				s.TooLarge, files(s.TooLarge)),
+			Value: fmt.Sprintf("%d %s %s, %s %s",
+				s.TooLarge, files(s.TooLarge), tooLargeLimit(s.LargestTooLarge), tooLargeReach(s), tooLargeAdvice(s.LargestTooLarge)),
 			Detail: noteLines(s.LargestTooLarge, s.TooLarge, false),
 		})
 	}
@@ -101,17 +105,36 @@ func parseSummaryLines(s registry.ParseSummary) []summaryLine {
 	return out
 }
 
+// tooLargeReach says what is still known of the files over the size limit: a
+// text file under the scan bound is searchable with its definitions read by a
+// line scan, or, in C and C++, parsed in pieces; the rest are not searchable
+// at all.
+func tooLargeReach(s registry.ParseSummary) string {
+	switch {
+	case s.LineScanned <= 0:
+		return "not parsed and not searchable"
+	case s.LineScanned >= s.TooLarge:
+		return "not parsed whole; searchable by text, definitions found by a line scan (C and C++ parsed in pieces)"
+	default:
+		return fmt.Sprintf("not parsed whole; %d searchable by text with definitions found by a line scan (C and C++ parsed in pieces), %d not searchable",
+			s.LineScanned, s.TooLarge-s.LineScanned)
+	}
+}
+
 // writeParseSummary prints the rows, each label padded to width, with file
 // names indented beneath the row they belong to.
 func writeParseSummary(w io.Writer, s registry.ParseSummary, indent string, width int) {
 	for _, l := range parseSummaryLines(s) {
+		// The label column is width wide, value included in none of it, so
+		// these rows line up with the summary rows around them.
 		label := l.Label + ":"
-		if pad := width - len(label); pad > 0 {
-			label += strings.Repeat(" ", pad)
+		pad := width - len(label)
+		if pad < 1 {
+			pad = 1
 		}
-		_, _ = fmt.Fprintf(w, "%s%s %s\n", indent, label, l.Value)
+		_, _ = fmt.Fprintf(w, "%s%s%s%s\n", indent, label, strings.Repeat(" ", pad), l.Value)
 		for _, d := range l.Detail {
-			_, _ = fmt.Fprintf(w, "%s%s   %s\n", indent, strings.Repeat(" ", width), d)
+			_, _ = fmt.Fprintf(w, "%s%s  %s\n", indent, strings.Repeat(" ", width), d)
 		}
 	}
 }
@@ -136,9 +159,9 @@ func isAre(n int64) string {
 func noteLines(notes []registry.FileNote, total int64, withDetail bool) []string {
 	out := make([]string, 0, len(notes)+1)
 	for _, n := range notes {
-		line := fmt.Sprintf("%s (%s)", n.Path, humanBytes(n.SizeBytes))
+		line := fmt.Sprintf("%s (%s)", termSafe(n.Path), humanBytes(n.SizeBytes))
 		if withDetail && n.Detail != "" {
-			line += ": " + n.Detail
+			line += ": " + termSafe(n.Detail)
 		}
 		out = append(out, line)
 	}
@@ -171,4 +194,72 @@ func reasonList(reasons []registry.ReasonCount) string {
 		parts = append(parts, fmt.Sprintf("%s %d", r.Reason, r.Files))
 	}
 	return strings.Join(parts, ", ")
+}
+
+// dataExtensions are files that hold data rather than code. A database dump
+// over the size limit is not a gap in the code graph, and raising the limit to
+// parse a 60 MB SQL export would cost minutes and add nothing.
+var dataExtensions = map[string]bool{
+	".sql": true, ".csv": true, ".tsv": true, ".json": true, ".jsonl": true, ".ndjson": true,
+	".xml": true, ".log": true, ".txt": true, ".dump": true, ".bak": true, ".parquet": true,
+}
+
+// overMemoryLimit reports whether every file of largest was kept from a whole
+// parse by the run's memory limit rather than by index.max_file_bytes (see
+// pipeline.SetParseMemoryAllowance).
+func overMemoryLimit(largest []registry.FileNote) bool {
+	for _, n := range largest {
+		if !strings.Contains(n.Detail, "memory limit (--memory-limit") {
+			return false
+		}
+	}
+	return len(largest) > 0
+}
+
+// tooLargeLimit names the limit the files over a limit are over.
+func tooLargeLimit(largest []registry.FileNote) string {
+	if overMemoryLimit(largest) {
+		return "too large to parse under the memory limit"
+	}
+	return "over the size limit"
+}
+
+// tooLargeAdvice is what to do about the files over the limit, judged from the
+// largest of them: when most are data, keep them out of the index (naming the
+// folder they share); otherwise raise the limit.
+func tooLargeAdvice(largest []registry.FileNote) string {
+	if overMemoryLimit(largest) {
+		return "(raise --memory-limit, or leave it off, to parse them whole)"
+	}
+	var data []string
+	for _, n := range largest {
+		if dataExtensions[strings.ToLower(path.Ext(n.Path))] {
+			data = append(data, n.Path)
+		}
+	}
+	if len(largest) == 0 || len(data)*2 < len(largest) {
+		return "(raise index.max_file_bytes in .graphlume.yml to include them)"
+	}
+	where := commonDir(data)
+	if where == "" {
+		return "(most are data files such as SQL or CSV exports, not code: list their folders under index.exclude in .graphlume.yml to stop reading them)"
+	}
+	return fmt.Sprintf("(most are data files such as SQL or CSV exports, not code: add %q to index.exclude in .graphlume.yml to stop reading them)", where+"/**")
+}
+
+// commonDir is the deepest folder every path is in, or "" for the root.
+func commonDir(paths []string) string {
+	if len(paths) == 0 {
+		return ""
+	}
+	dir := path.Dir(paths[0])
+	for _, p := range paths[1:] {
+		for dir != "." && dir != "/" && !strings.HasPrefix(p, dir+"/") {
+			dir = path.Dir(dir)
+		}
+	}
+	if dir == "." || dir == "/" {
+		return ""
+	}
+	return dir
 }

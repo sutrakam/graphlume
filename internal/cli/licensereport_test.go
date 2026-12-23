@@ -76,6 +76,7 @@ func TestLicensesJSONReadsTheLocalModuleCache(t *testing.T) {
 // before the column existed, or on a machine with another module cache,
 // still checks; a changed module does not.
 func TestThirdPartyCheckIgnoresTheLicenceColumn(t *testing.T) {
+	parallelTest(t)
 	mods := []moduleInfo{{Path: "a.example/x", Version: "v1.0.0", License: "MIT"}, {Path: "b.example/y", Version: "v2.0.0", Indirect: true}}
 	now := renderThirdParty(mods)
 	if !strings.Contains(now, "| `a.example/x` | v1.0.0 | yes | MIT |") || !strings.Contains(now, "| `b.example/y` | v2.0.0 | no | unknown |") {

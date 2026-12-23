@@ -7,8 +7,9 @@ import (
 	iofs "io/fs"
 	"os"
 	"path"
-	"path/filepath"
 	"strings"
+
+	"github.com/sutrakam/graphlume/internal/globmatch"
 )
 
 // Why this file exists rather than a dependency:
@@ -60,8 +61,38 @@ type pattern struct {
 	// directory; this is what makes nested .gitignore files behave like git
 	// rather than like one concatenated list.
 	base string
+	// baseDepth is how many components base has (0 for the root): a path
+	// under base, split at '/', has the rule's own subpath from this index on.
+	baseDepth int
 
 	raw string // original line, for debugging and test failure messages
+
+	// own is true for a rule read from .graphlumeignore: the repository's own
+	// word to GraphLume, which a tracked file does not override (tracked.go).
+	own bool
+}
+
+// relPath is a candidate path with its components split at most once.
+//
+// The walk tests every entry against the config exclusions and then against
+// every rule in scope, and each test used to split the path again. Carrying
+// the split with the path makes it one split per entry, made only if some
+// rule gets as far as comparing components.
+type relPath struct {
+	rel   string
+	parts []string
+}
+
+func (rp *relPath) split() []string {
+	if rp.parts == nil {
+		rp.parts = strings.Split(rp.rel, "/")
+	}
+	return rp.parts
+}
+
+// name is the path's last component, without splitting it.
+func (rp *relPath) name() string {
+	return rp.rel[strings.LastIndexByte(rp.rel, '/')+1:]
 }
 
 // compilePattern parses one ignore-file line. ok is false for blank lines,
@@ -74,6 +105,9 @@ func compilePattern(line, base string) (pattern, bool) {
 	}
 
 	p := pattern{base: base, raw: line}
+	if base != "" {
+		p.baseDepth = strings.Count(base, "/") + 1
+	}
 	switch {
 	case strings.HasPrefix(line, "!"):
 		p.negate = true
@@ -165,26 +199,40 @@ func trimUnescapedTrailingSpace(s string) string {
 
 // scope trims rel to the portion this rule governs, reporting false when rel
 // lies outside the directory that owns the rule.
-func (p *pattern) scope(rel string) (string, bool) {
+//
+// The subpath is returned as components: rel split at '/', from baseDepth
+// on, which is the subpath split at '/' (splitting base+"/"+sub gives base's
+// components followed by sub's). An empty subpath — rel is the rule's own
+// directory, or the root — is outside it too.
+func (p *pattern) scope(rp *relPath) ([]string, bool) {
+	rel := rp.rel
 	if p.base == "" {
-		return rel, true
+		if rel == "" {
+			return nil, false
+		}
+		return rp.split(), true
 	}
-	if !strings.HasPrefix(rel, p.base) || len(rel) <= len(p.base) || rel[len(p.base)] != '/' {
-		return "", false
+	if !strings.HasPrefix(rel, p.base) || len(rel) <= len(p.base)+1 || rel[len(p.base)] != '/' {
+		return nil, false
 	}
-	return rel[len(p.base)+1:], true
+	return rp.split()[p.baseDepth:], true
 }
 
 // match reports whether the rule applies to rel, a repo-relative slash path.
 func (p *pattern) match(rel string, isDir bool) bool {
+	return p.matchPath(&relPath{rel: rel}, isDir)
+}
+
+// matchPath is match for a path whose split is shared between rules.
+func (p *pattern) matchPath(rp *relPath, isDir bool) bool {
 	if p.dirOnly && !isDir {
 		return false
 	}
-	sub, ok := p.scope(rel)
-	if !ok || sub == "" {
+	sub, ok := p.scope(rp)
+	if !ok {
 		return false
 	}
-	return matchComps(p.comps, strings.Split(sub, "/"))
+	return matchComps(p.comps, sub)
 }
 
 // coversDir reports whether the rule excludes a directory outright — either by
@@ -192,7 +240,12 @@ func (p *pattern) match(rel string, isDir bool) bool {
 // things beneath it. Recognising the second form is what stops the walk at
 // `.git` instead of descending and rejecting every loose object individually.
 func (p *pattern) coversDir(rel string) bool {
-	if p.match(rel, true) {
+	return p.coversDirPath(&relPath{rel: rel})
+}
+
+// coversDirPath is coversDir for a path whose split is shared between rules.
+func (p *pattern) coversDirPath(rp *relPath) bool {
+	if p.matchPath(rp, true) {
 		return true
 	}
 	if !p.contentsOnly {
@@ -204,91 +257,39 @@ func (p *pattern) coversDir(rel string) bool {
 	if len(base) == 0 {
 		return true // a bare "**" covers every directory
 	}
-	sub, ok := p.scope(rel)
-	if !ok || sub == "" {
+	sub, ok := p.scope(rp)
+	if !ok {
 		return false
 	}
-	return matchComps(base, strings.Split(sub, "/"))
+	return matchComps(base, sub)
+}
+
+// literalName is the name a rule can only match a path ending in, when it
+// has one: a rule whose last component is literal matches a path only if the
+// path's last component is exactly that (matchComps aligns its last fixed
+// component with the path's last component in every shape, "**" or not). A
+// "dir/**" rule has the synthetic "*" last and no such name, which also keeps
+// it out of the index for coversDir's second form.
+func (p *pattern) literalName() (string, bool) {
+	last := p.comps[len(p.comps)-1]
+	if !last.lit || p.contentsOnly {
+		return "", false
+	}
+	return last.s, true
 }
 
 // matchComps matches compiled components against path components, where "**"
-// spans zero or more components.
+// spans zero or more components, through the shared linear matcher: an
+// ignore file is repository content, and its cost must not grow faster than
+// the pattern and the path.
 func matchComps(comps []seg, parts []string) bool {
-	// Two fast paths that avoid allocating DP rows. Between them they cover
-	// every pattern shape that occurs in practice; the general case below is
-	// the correctness backstop for forms like "a/**/b/**/c".
-	switch {
-	case len(comps) == 0:
+	if len(comps) == 0 {
 		return false
-	case !hasDoubleStar(comps):
-		if len(comps) != len(parts) {
-			return false
-		}
-		// len(comps) == len(parts) was established immediately above; indexing
-		// parts by a comps index is therefore in range. Ranging over the
-		// shorter slice explicitly makes that legible to a reader and to
-		// gosec's bounds analysis.
-		if len(comps) != len(parts) {
-			return false
-		}
-		// Iterate parts, not comps, and index comps: gosec tracks the bound on
-		// the ranged slice, so ranging the one being indexed is what makes the
-		// safety visible to it as well as to a reader.
-		for i, part := range parts {
-			if !matchSeg(comps[i], part) {
-				return false
-			}
-		}
-		return true
-	case comps[0].s == "**" && !hasDoubleStar(comps[1:]):
-		// A leading "**" followed by fixed-arity components: only one
-		// alignment is possible, so no search is needed.
-		tail := comps[1:]
-		if len(parts) < len(tail) {
-			return false
-		}
-		off := len(parts) - len(tail)
-		for i := range tail {
-			if !matchSeg(tail[i], parts[off+i]) {
-				return false
-			}
-		}
-		return true
 	}
-
-	// next[j] reports whether comps[i+1:] matches parts[j:]. The table is
-	// O(len(comps)*len(parts)) and never backtracks, so an adversarial pattern
-	// costs time linear in its own size rather than exponential.
-	n, m := len(comps), len(parts)
-	next := make([]bool, m+1)
-	cur := make([]bool, m+1)
-	next[m] = true
-	for i := n - 1; i >= 0; i-- {
-		if comps[i].s == "**" {
-			cur[m] = next[m]
-			for j := m - 1; j >= 0; j-- {
-				// Either "**" matches nothing here, or it swallows parts[j].
-				cur[j] = next[j] || cur[j+1]
-			}
-		} else {
-			cur[m] = false
-			for j := m - 1; j >= 0; j-- {
-				cur[j] = next[j+1] && matchSeg(comps[i], parts[j])
-			}
-		}
-		cur, next = next, cur
-	}
-	return next[0]
+	return globmatch.Match(comps, parts, segIsDoubleStar, matchSeg)
 }
 
-func hasDoubleStar(comps []seg) bool {
-	for i := range comps {
-		if comps[i].s == "**" {
-			return true
-		}
-	}
-	return false
-}
+func segIsDoubleStar(s seg) bool { return s.s == globmatch.DoubleStar }
 
 func matchSeg(s seg, name string) bool {
 	if s.lit {
@@ -306,12 +307,46 @@ func matchSeg(s seg, name string) bool {
 // (a deeper .gitignore overrides a shallower one), given rules are appended in
 // root-to-leaf order.
 type ruleSet struct {
+	// tracked, when set, says the walk is inside a directory the ignore rules
+	// exclude and holds the tracked files it was let into for. See tracked.go.
+	tracked *trackedIgnored
+
 	pats []pattern
+	// idx, when set, narrows which rules can match a path; nil (a set built
+	// by hand) means every rule is a candidate. See ruleIndex.
+	idx *ruleIndex
+}
+
+// ruleIndex splits a ruleSet's rules by whether they can only match a path
+// with one particular last component (literalName): most rules in real ignore
+// files are such names (node_modules, dist, .env, Thumbs.db), and a path is
+// tested only against the ones naming its own last component plus every rule
+// with no such name. Both lists hold rule indices in increasing order, so
+// walking the two from the end together visits the candidates exactly in the
+// order the plain backward scan would, and the first hit is the same rule:
+// the last match still decides, negations included. A rule left out can never
+// match the path, so leaving it out changes no answer.
+type ruleIndex struct {
+	byName map[string][]int32
+	rest   []int32
+}
+
+func indexRules(pats []pattern) *ruleIndex {
+	idx := &ruleIndex{byName: make(map[string][]int32)}
+	for i := range pats {
+		if name, ok := pats[i].literalName(); ok {
+			idx.byName[name] = append(idx.byName[name], int32(i)) //nolint:gosec // bounded: ignore files are capped at maxIgnoreFileBytes each
+		} else {
+			idx.rest = append(idx.rest, int32(i)) //nolint:gosec // bounded as above
+		}
+	}
+	return idx
 }
 
 // extend returns a ruleSet with extra appended. It always copies: a child
 // directory's rules are built while sibling goroutines still read the parent's
-// slice, and appending in place would be a data race.
+// slice, and appending in place would be a data race. The index is rebuilt
+// with the copy, which costs what the copy does.
 func (r ruleSet) extend(extra []pattern) ruleSet {
 	if len(extra) == 0 {
 		return r
@@ -319,16 +354,53 @@ func (r ruleSet) extend(extra []pattern) ruleSet {
 	out := make([]pattern, 0, len(r.pats)+len(extra))
 	out = append(out, r.pats...)
 	out = append(out, extra...)
-	return ruleSet{pats: out}
+	return ruleSet{pats: out, idx: indexRules(out), tracked: r.tracked}
+}
+
+// lastHit returns the last rule, in rule order, for which hit is true, or
+// nil. Without an index it is the plain backward scan; with one it visits
+// only the candidates (see ruleIndex), in the same order.
+func (r ruleSet) lastHit(rp *relPath, isDir, prune bool) *pattern {
+	hit := func(p *pattern) bool {
+		if prune {
+			return p.coversDirPath(rp)
+		}
+		return p.matchPath(rp, isDir)
+	}
+	if r.idx == nil {
+		for i := len(r.pats) - 1; i >= 0; i-- {
+			if hit(&r.pats[i]) {
+				return &r.pats[i]
+			}
+		}
+		return nil
+	}
+	named, rest := r.idx.byName[rp.name()], r.idx.rest
+	i, j := len(named)-1, len(rest)-1
+	for i >= 0 || j >= 0 {
+		var k int32
+		if j < 0 || i >= 0 && named[i] > rest[j] {
+			k, i = named[i], i-1
+		} else {
+			k, j = rest[j], j-1
+		}
+		if hit(&r.pats[k]) {
+			return &r.pats[k]
+		}
+	}
+	return nil
 }
 
 // ignored reports whether rel is excluded. It scans backwards and stops at the
 // first hit, because the last matching rule is the one that decides.
 func (r ruleSet) ignored(rel string, isDir bool) bool {
-	for i := len(r.pats) - 1; i >= 0; i-- {
-		if r.pats[i].match(rel, isDir) {
-			return !r.pats[i].negate
-		}
+	return r.ignoredPath(&relPath{rel: rel}, isDir)
+}
+
+// ignoredPath is ignored for a path whose split is shared with other checks.
+func (r ruleSet) ignoredPath(rp *relPath, isDir bool) bool {
+	if p := r.lastHit(rp, isDir, false); p != nil {
+		return !p.negate
 	}
 	return false
 }
@@ -341,12 +413,31 @@ func (r ruleSet) ignored(rel string, isDir bool) bool {
 // who want re-inclusion write "build/*" rather than "build/", and that form is
 // handled correctly here because "build" itself then fails to match.
 func (r ruleSet) prunes(rel string) bool {
-	for i := len(r.pats) - 1; i >= 0; i-- {
-		if r.pats[i].coversDir(rel) {
-			return !r.pats[i].negate
-		}
+	return r.prunesPath(&relPath{rel: rel})
+}
+
+// prunesPath is prunes for a path whose split is shared with other checks.
+func (r ruleSet) prunesPath(rp *relPath) bool {
+	if p := r.lastHit(rp, true, true); p != nil {
+		return !p.negate
 	}
 	return false
+}
+
+// ignoredBy is the rule that excludes a file, or nil.
+func (r ruleSet) ignoredBy(rp *relPath) *pattern {
+	if p := r.lastHit(rp, false, false); p != nil && !p.negate {
+		return p
+	}
+	return nil
+}
+
+// prunedBy is the rule that excludes a directory without a walk, or nil.
+func (r ruleSet) prunedBy(rp *relPath) *pattern {
+	if p := r.lastHit(rp, true, true); p != nil && !p.negate {
+		return p
+	}
+	return nil
 }
 
 // parseIgnoreFile compiles every rule in an ignore file that lives in base.
@@ -368,37 +459,51 @@ func parseIgnoreFile(data []byte, base string) []pattern {
 // is opened only when the listing names it: most directories have none, and
 // two failed opens per directory were a measurable share of a walk that reads
 // nothing else.
-func loadDirRules(parent ruleSet, dir, rel string, entries []iofs.DirEntry) ruleSet {
+//
+// Only a regular file is read. An ignore file that is a symbolic link is
+// skipped, as git skips one, so rules from outside the repository never shape
+// the walk; a FIFO or device is skipped rather than waited on. The read goes
+// through root (rootopen.go), which also refuses anything swapped in after
+// the listing.
+func loadDirRules(root *os.Root, parent ruleSet, rel string, entries []iofs.DirEntry) ruleSet {
 	var extra []pattern
 	for _, name := range ignoreFileNames {
-		if !listed(entries, name) {
+		if !listedRegular(entries, name) {
 			continue
 		}
-		data, err := readCapped(filepath.Join(dir, name), maxIgnoreFileBytes)
+		data, err := readCapped(root, path.Join(rel, name), maxIgnoreFileBytes)
 		if err != nil {
 			// A missing or unreadable ignore file must not abort indexing. The
 			// worst outcome is indexing more than the author wanted, which the
 			// user can see and correct; failing the whole run is not.
 			continue
 		}
-		extra = append(extra, parseIgnoreFile(data, rel)...)
+		rules := parseIgnoreFile(data, rel)
+		if name == ".graphlumeignore" {
+			for i := range rules {
+				rules[i].own = true
+			}
+		}
+		extra = append(extra, rules...)
 	}
 	return parent.extend(extra)
 }
 
-// listed reports whether a directory listing holds an entry with this name.
-// os.ReadDir returns entries sorted by name, but nothing here depends on it.
-func listed(entries []iofs.DirEntry, name string) bool {
+// listedRegular reports whether a directory listing holds a regular file with
+// this name. Entries are sorted by name, but nothing here depends on it.
+func listedRegular(entries []iofs.DirEntry, name string) bool {
 	for _, e := range entries {
 		if e.Name() == name {
-			return true
+			return e.Type().IsRegular()
 		}
 	}
 	return false
 }
 
-func readCapped(name string, limit int64) ([]byte, error) {
-	f, err := os.Open(name) //nolint:gosec // name is composed from a walked directory entry
+// readCapped reads at most limit bytes of rel, a repo-relative slash path,
+// through root. Anything but a regular file is refused without blocking.
+func readCapped(root *os.Root, rel string, limit int64) ([]byte, error) {
+	f, err := openRegular(root, osRel(rel))
 	if err != nil {
 		return nil, err
 	}

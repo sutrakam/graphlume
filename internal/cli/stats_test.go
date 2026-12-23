@@ -3,11 +3,13 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 )
@@ -37,6 +39,7 @@ func recordedCalls(t *testing.T) (root, logPath string) {
 }
 
 func TestStatsSummarisesARecordedLog(t *testing.T) {
+	parallelTest(t)
 	root, logPath := recordedCalls(t)
 
 	out, err := run(t, root, "stats", logPath)
@@ -89,6 +92,7 @@ func TestStatsSummarisesARecordedLog(t *testing.T) {
 }
 
 func TestStatsJSONMatchesTheLog(t *testing.T) {
+	parallelTest(t)
 	root, logPath := recordedCalls(t)
 
 	// What the log itself adds up to, computed here from its lines.
@@ -175,6 +179,7 @@ func TestStatsWithNoLogSaysHowToRecordOne(t *testing.T) {
 }
 
 func TestStatsReadsStandardInput(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	log := `{"time":"2026-11-12T09:00:00Z","transport":"mcp","tool":"callers","duration_ms":4,"outcome":"ok","result_bytes":1000}` + "\n" +
 		"a line that is not an event\n"
@@ -209,6 +214,7 @@ func TestStatsReadsStandardInput(t *testing.T) {
 // A log of MCP sessions counts each file once per session, so the caveat about
 // shell calls would be noise there; the bound itself is still stated.
 func TestStatsCitedFilesNoteFitsTheTransport(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	logPath := filepath.Join(t.TempDir(), "audit.jsonl")
 	line := `{"time":"2026-11-12T09:00:00Z","transport":"mcp","tool":"callers","duration_ms":4,"outcome":"ok","result_bytes":1000,"cited_files":2,"cited_file_bytes":9000}` + "\n"
@@ -230,6 +236,7 @@ func TestStatsCitedFilesNoteFitsTheTransport(t *testing.T) {
 }
 
 func TestStatsFiltersByDate(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	logPath := filepath.Join(t.TempDir(), "audit.jsonl")
 	var log strings.Builder
@@ -262,6 +269,7 @@ func TestStatsFiltersByDate(t *testing.T) {
 }
 
 func TestStatsOnAnEmptyLog(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	logPath := filepath.Join(t.TempDir(), "empty.jsonl")
 	if err := os.WriteFile(logPath, nil, 0o600); err != nil {
@@ -279,6 +287,7 @@ func TestStatsOnAnEmptyLog(t *testing.T) {
 // The agent tool is reachable from the shell like every other, and says why a
 // shell session has nothing in it.
 func TestToolCallGetSessionStats(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 
 	out, err := run(t, root, "tool", "call", "stats")
@@ -324,6 +333,7 @@ func TestToolCallGetSessionStats(t *testing.T) {
 
 // The schema cost stats reports is the one `tool list` prints.
 func TestSessionStatsDefinitionCostMatchesToolList(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 
 	listed, err := run(t, root, "--json", "tool", "list")
@@ -351,5 +361,92 @@ func TestSessionStatsDefinitionCostMatchesToolList(t *testing.T) {
 	}
 	if got := rep.Result.SessionStats.ToolDefinitions; got == nil || got.EstimatedTokensPerRequest != list.Total {
 		t.Errorf("stats says %+v; 'tool list' says %d tokens", got, list.Total)
+	}
+}
+
+// --since takes a duration back from now, --export refuses an unknown
+// format, CSV is written by encoding/csv, and the text prints the
+// percentiles, an overflow as >60s, and the session filter's count.
+func TestStatsDurationsExportAndText(t *testing.T) {
+	parallelTest(t)
+	root := isolate(t)
+	logPath := filepath.Join(t.TempDir(), "audit.jsonl")
+	now := time.Now().UTC()
+	var log strings.Builder
+	for i, ev := range []struct {
+		at      time.Time
+		session string
+		tool    string
+		ms      int
+	}{
+		{now.Add(-48 * time.Hour), "s1", "callers", 1},
+		{now.Add(-1 * time.Hour), "s1", "callers", 70000},
+		{now.Add(-30 * time.Minute), "s1", `odd,"name`, 3},
+		{now.Add(-10 * time.Minute), "s2", "search", 2},
+	} {
+		_ = i
+		b, _ := json.Marshal(map[string]any{"time": ev.at.Format(time.RFC3339), "session": ev.session,
+			"transport": "mcp", "tool": ev.tool, "duration_ms": ev.ms, "outcome": "ok"})
+		log.Write(b)
+		log.WriteByte('\n')
+	}
+	if err := os.WriteFile(logPath, []byte(log.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := run(t, root, "stats", logPath, "--since", "24h", "--session", "s1")
+	if err != nil {
+		t.Fatalf("stats: %v\n%s", err, out)
+	}
+	text := flat(out)
+	for _, want := range []string{"1 call(s) fell outside --since/--until", "1 call(s) from other sessions were left out by --session",
+		">60s", "P95"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	if _, err := run(t, root, "stats", logPath, "--since", "7d"); err != nil {
+		t.Errorf("--since 7d: %v", err)
+	}
+
+	csvOut, err := run(t, root, "stats", logPath, "--export", "csv")
+	if err != nil {
+		t.Fatalf("--export csv: %v\n%s", err, csvOut)
+	}
+	rows, err := csv.NewReader(strings.NewReader(csvOut)).ReadAll()
+	if err != nil {
+		t.Fatalf("CSV does not parse: %v\n%s", err, csvOut)
+	}
+	found := false
+	for _, r := range rows {
+		if len(r) != 11 {
+			t.Fatalf("row has %d columns: %q", len(r), r)
+		}
+		// A name GraphLume does not declare is grouped, never printed raw.
+		found = found || r[0] == "(unknown)"
+	}
+	if !found || len(rows) != 4 {
+		t.Errorf("unexpected CSV:\n%s", csvOut)
+	}
+	for _, bad := range [][]string{{"--export", "xml"}, {"--since", "0d"}, {"--since", "-5h"}} {
+		if out, err := run(t, root, append([]string{"stats", logPath}, bad...)...); err == nil {
+			t.Errorf("%v was accepted:\n%s", bad, out)
+		}
+	}
+}
+
+// TestStatsSaysWhichSessionsArePerClient: a stateless client group is not a
+// conversation, and the summary must not let it read as one.
+func TestStatsSaysWhichSessionsArePerClient(t *testing.T) {
+	parallelTest(t)
+	var out strings.Builder
+	renderAuditSummary(&out, "audit.jsonl", devmcp.AuditSummary{Calls: 9, SessionCount: 4, ClientGroups: 2})
+	if !strings.Contains(out.String(), "2 are per client, not per conversation") {
+		t.Fatalf("summary does not say which sessions are per-client groups:\n%s", out.String())
+	}
+	out.Reset()
+	renderAuditSummary(&out, "audit.jsonl", devmcp.AuditSummary{Calls: 9, SessionCount: 4})
+	if strings.Contains(out.String(), "per client") {
+		t.Fatalf("summary mentions per-client groups when there are none:\n%s", out.String())
 	}
 }

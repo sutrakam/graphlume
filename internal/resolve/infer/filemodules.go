@@ -9,69 +9,55 @@ import (
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
-// # Nim and D: a module is a file
+// # D: a module is a file
 //
-// Both name a module by a path (`import shop/cart` in Nim, `import shop.cart;` in
-// D, stored by the parser with slashes) and bring its public names into the file
-// that imports it. Neither has the packages, namespaces or classpaths the shaped
-// rules read, so resolveCall hands this file every call of these two languages.
+// D names a module by a path (`import shop.cart;`, stored by the parser with
+// slashes) and brings its public names into the file that imports it. It has
+// none of the packages, namespaces or classpaths the shaped rules read, so
+// resolveCall hands this file every call of the language.
 //
-//	Nim   a name is public when it carries the export marker (`proc f*()`): the
-//	      parser flags every other as private (parse/private.go) and a private
-//	      name of another file is never a candidate (fileLocalPrivate).
-//	      `import a/b` brings every public name, `from a import f` the listed ones,
-//	      `import a except f` all but those, `include a` makes a's definitions
-//	      this file's own, and `export a` in a file brings a's names to whoever
-//	      imports that file. `import a as x` names the module x as well as a.
-//	D     a name is public unless it is marked `private`, which is the module's
-//	      own. `import a.b` brings every public name, `import a.b : f` the listed
-//	      ones, `import x = a.b` the qualifier x only, `static import a.b` the
-//	      qualified names only, and `public import a.b` re-exports a.b. A class
-//	      member is reached through its type, and a bare name inside a method may
-//	      be a member of the class around it.
+// A name is public unless it is marked `private`, which is the module's own.
+// `import a.b` brings every public name, `import a.b : f` the listed ones,
+// `import x = a.b` the qualifier x only, `static import a.b` the qualified
+// names only, and `public import a.b` re-exports a.b. A class member is reached
+// through its type, and a bare name inside a method may be a member of the
+// class around it.
 //
 // A module's name is matched against a file by the path's tail: the repository
-// does not state its source root (`-I src`, nimble's srcDir). Nim searches the
-// importing file's own directory first, so a module written by a path that is
-// that directory's own beats a longer match; where several files remain the call
+// does not state its source root (`-I src`). Where several files remain the call
 // is ambiguous and binds nothing.
 //
 // What a call reaches, in the order the language asks:
 //
 //	f(x)        a definition of the file itself (a member of the class around the
-//	            call in D) or of a file it `include`s; a public name of an imported
+//	            call) or of a file it includes; a public name of an imported
 //	            module; the language's own (corefunctions.go), which no module of the
 //	            repository replaces except by being in the same file
-//	m.f(x)      the public f of the module m names: an alias, the module's name
-//	            written in full (D), or the last segment of its path (Nim)
-//	T.f(x)      D: the member f of the type T the receiver names
+//	m.f(x)      the public f of the module m names: an alias, or the module's name
+//	            written in full
+//	T.f(x)      the member f of the type T the receiver names
 //	x.f(y)      uniform function-call syntax: the one visible function f whose first
 //	            parameter is x, which is bound at medium (the parameter's type is not
 //	            read, so the overloads of a name cannot be told apart) and at low where
-//	            the name is also one of the language's own (`x.add(1)` on a sequence)
+//	            the name is also one of the language's own
 //
-// A qualified call whose module no file of the repository is (`strutils.split`,
-// `std.stdio.writeln`) leaves the repository. Nothing is bound on a name alone: a
-// call that none of this accounts for is unresolved, never a guess. Nim ignores
-// case after the first letter and underscores in a name; this does not, so a name
-// written in another style than it was declared in does not bind.
-var fileModuleLanguages = map[string]bool{"nim": true, "d": true}
+// A qualified call whose module no file of the repository is
+// (`std.stdio.writeln`) leaves the repository. Nothing is bound on a name alone: a
+// call that none of this accounts for is unresolved, never a guess.
+var fileModuleLanguages = map[string]bool{"d": true}
 
-// fileModuleLang is what differs between the two languages.
+// fileModuleLang is what a file-module language states about itself.
 type fileModuleLang struct {
 	// dotted is the separator a receiver writes between a module's segments: D's
-	// `a.b.f()`. Nim's qualifier is one identifier.
+	// `a.b.f()`.
 	dotted bool
-	// sameDirFirst: the language looks for a module beside the importing file first.
-	sameDirFirst bool
 	// members: a type's members are reached through the type, and a bare name inside
 	// a type may be a member of it.
 	members bool
 }
 
 var fileModuleRules = map[string]fileModuleLang{
-	"nim": {sameDirFirst: true},
-	"d":   {dotted: true, members: true},
+	"d": {dotted: true, members: true},
 }
 
 // loadReach reads the export directives of a language's files, once, so that a
@@ -134,7 +120,7 @@ func fileInModules(filePath string, modules []string) bool {
 	return false
 }
 
-// callFileModule resolves one call of a Nim or D file.
+// callFileModule resolves one call of a D file.
 func (r *Resolver) callFileModule(c call, stats *Stats) decision {
 	if isConstruction(c.ref.Kind) {
 		return r.fmConstruct(c)
@@ -190,7 +176,7 @@ func (r *Resolver) fmVisible(c call) (local, imported []registry.SymbolIndexEntr
 // fmNarrow keeps, of definitions in several files, those in the file the language
 // would have found first for the module written: the one whose path is the
 // module's own (a path relative to the repository root, which the parser writes
-// for `./x` and `../x`), and for Nim the one beside the importing file.
+// for `./x` and `../x`).
 func fmNarrow(c call, in []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
 	files := map[int64]struct{}{}
 	for _, s := range in {
@@ -200,12 +186,11 @@ func fmNarrow(c call, in []registry.SymbolIndexEntry) []registry.SymbolIndexEntr
 		return in
 	}
 	dirs := c.factsOf().moduleDirectives()
-	rules := fileModuleRules[c.spec.Name]
 	var keep []registry.SymbolIndexEntry
 	for _, s := range in {
 		p := strings.TrimSuffix(s.FilePath, path.Ext(s.FilePath))
 		for _, d := range dirs.imports {
-			if p == d.module || (rules.sameDirFirst && p == path.Join(path.Dir(c.fr.Path), d.module)) {
+			if p == d.module {
 				keep = append(keep, s)
 				break
 			}
@@ -265,7 +250,7 @@ func (r *Resolver) fmConstruct(c call) decision {
 	local, imported := r.fmVisible(c)
 	var types []registry.SymbolIndexEntry
 	for _, s := range append(local, fmNarrow(c, imported)...) {
-		if isConstructibleKind(s.Kind) {
+		if isConstructible(s) {
 			types = append(types, s)
 		}
 	}
@@ -279,8 +264,16 @@ func (r *Resolver) fmConstruct(c call) decision {
 	if len(files) > 1 {
 		return ambiguousCall
 	}
+	if len(types) == 1 {
+		return bound(candidate{types[0], model.ConfidenceHigh, ruleConstructs + " (" + c.ref.Name + ")"})
+	}
+	// Several classes of the name in one file. Declarations of one definition
+	// are that definition; different ones leave the choice a guess.
 	sortCandidates(types)
-	return bound(candidate{types[0], model.ConfidenceHigh, ruleConstructs + " (" + c.ref.Name + ")"})
+	if first, ok := firstDeclaration(types); ok {
+		return bound(candidate{first, model.ConfidenceHigh, ruleConstructs + " (" + c.ref.Name + ")"})
+	}
+	return bound(candidate{types[0], model.ConfidenceLow, ruleConstructs + " (" + c.ref.Name + "), several definitions of the name"})
 }
 
 // fmMember binds a call to the member of a type the file or one it imports declares.
@@ -298,7 +291,7 @@ func (r *Resolver) fmMember(c call, qual, reason string, conf model.Confidence) 
 }
 
 // fmModulesNamed is the modules a qualifier names in this file: an alias, the
-// module's whole name (D), or its last segment (Nim).
+// module's whole name, or its last segment.
 func (r *Resolver) fmModulesNamed(c call, recv string) []string {
 	rules := fileModuleRules[c.spec.Name]
 	facts := c.factsOf()
@@ -364,7 +357,7 @@ func (r *Resolver) fmQualified(c call, stats *Stats) decision {
 	if rules.members && len(segs) == 1 && capitalised(segs[0]) && c.ref.ReceiverKind != model.ReceiverValue {
 		var types []registry.SymbolIndexEntry
 		for _, s := range c.symbols[segs[0]] {
-			if isConstructibleKind(s.Kind) && moduleLevel(lang, s) && r.fmTypeVisible(c, s) {
+			if isConstructible(s) && moduleLevel(lang, s) && r.fmTypeVisible(c, s) {
 				types = append(types, s)
 			}
 		}
@@ -387,7 +380,7 @@ func (r *Resolver) fmQualified(c call, stats *Stats) decision {
 	if rules.members && c.ref.ReceiverKind == model.ReceiverType && len(segs) == 1 {
 		var types []registry.SymbolIndexEntry
 		for _, s := range c.symbols[segs[0]] {
-			if isConstructibleKind(s.Kind) && moduleLevel(lang, s) && r.fmTypeVisible(c, s) {
+			if isConstructible(s) && moduleLevel(lang, s) && r.fmTypeVisible(c, s) {
 				types = append(types, s)
 			}
 		}

@@ -3,7 +3,7 @@ package pipeline
 import (
 	"context"
 	"errors"
-	"os"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"time"
@@ -19,8 +19,12 @@ import (
 type CompilerRestoreOutcome struct {
 	// Projects is how many cached indexes were read again.
 	Projects int
-	// Restored is the edges put back as exact (new or upgraded from heuristic).
+	// Restored is the edges put back from the cached index (new or upgraded
+	// from heuristic); the incremental pass then lowers them (LowerEdited).
 	Restored int
+	// Discarded is the cached indexes removed unread because their SHA-256
+	// is not the one their sidecar records.
+	Discarded int
 	// Elapsed is the wall time of the whole step.
 	Elapsed time.Duration
 	// Err is the first failure; the step is best effort and never stops a refresh.
@@ -39,12 +43,26 @@ type CompilerRestoreOutcome struct {
 // check is re-run in process); SCIP indexes do, and `watch` and `serve`'s
 // per-request check never run `resolve`.
 //
+// Engine v2 replaces a file in place (registry.WithStableIdentity): a
+// definition keeps its row and id, and the proven edges into it from
+// unchanged files stay. The loss is then confined to definitions that were
+// deleted, created or re-signed, and Incremental hands this repair only the
+// files where that happened; after a body edit it is given none and reads no
+// index. The call is kept for those files and for engine v1.
+//
 // THE REPAIR. For each project with a cached index, the index is read again and
 // an edge is written when its source is in a document that still describes its
 // file and its target is a definition in a document that does not (the files
 // the refresh replaced). Everything about a document of a changed file except
 // its definitions is ignored, because its line numbers describe the file as it
 // was.
+//
+// WHAT IT CLAIMS. The cached index proved the call before the target's file
+// was edited, so the edge it puts back is the compiler's but not exact: the
+// pass that called it lowers every compiler edge into or out of a file it
+// changed (registry.LowerEdited) to high, with the reason, and the next
+// `resolve` proves it again or retracts it. The repair keeps the relationship
+// and its provenance; it does not claim a proof of the edited code.
 //
 // STALENESS is decided by content hash, never by time. The sidecar written
 // beside each index records the hash of every file the index was built from
@@ -84,9 +102,12 @@ func RestoreCompilerProof(ctx context.Context, reg *registry.Registry, runID int
 	if len(modified) == 0 || root == "" {
 		return out
 	}
-	dir := filepath.Join(root, filepath.FromSlash(CompilerIndexDir))
-	sidecars, err := filepath.Glob(filepath.Join(dir, "*.key"))
-	if err != nil || len(sidecars) == 0 {
+	dir, err := CompilerCacheDir(root)
+	if err != nil {
+		return out
+	}
+	sidecars := sidecarFiles(dir)
+	if len(sidecars) == 0 {
 		return out
 	}
 
@@ -109,6 +130,12 @@ func RestoreCompilerProof(ctx context.Context, reg *registry.Registry, runID int
 			continue
 		}
 		family := languageFamily(indexer.Language(rec.Language))
+		if len(rec.Family) > 0 {
+			family = map[string]bool{}
+			for _, l := range rec.Family {
+				family[l] = true
+			}
+		}
 		prefix := ""
 		if rec.Dir != "." && rec.Dir != "" {
 			prefix = rec.Dir + "/"
@@ -132,9 +159,14 @@ func RestoreCompilerProof(ctx context.Context, reg *registry.Registry, runID int
 		return out
 	}
 	defer func() { _ = passLock.Unlock() }()
+	// Past this point the repair may write the run's edges in place. Moving
+	// the mutation sequence here, failed or not, does not depend on the caller
+	// doing it: readers holding a CSR snapshot or hub limits reload on it.
+	defer reg.MarkMutated(ctx, runID)
 
 	// One table read for every project, as resolve shares them.
 	shared := &scipimport.SharedTables{}
+	marks := &scipimport.MarkScope{}
 	for _, rec := range todo {
 		if err := ctx.Err(); err != nil {
 			out.Err = err
@@ -142,17 +174,29 @@ func RestoreCompilerProof(ctx context.Context, reg *registry.Registry, runID int
 		}
 		proj := indexer.Project{Language: indexer.Language(rec.Language), Dir: rec.Dir}
 		path := indexPath(dir, proj)
-		// The index must still be the file the sidecar describes. The key is
-		// not compared: it is expected to differ now, which is why this runs.
-		if fi, err := os.Stat(path); err != nil || fi.Size() == 0 || fi.Size() != rec.Size {
+		// The index must still be the file the sidecar describes: its size
+		// and, when the sidecar records one, its SHA-256. The key is not
+		// compared: it is expected to differ now, which is why this runs.
+		switch state, digest := checkIndexFile(path, rec); state {
+		case indexAbsent:
 			continue
+		case indexTampered:
+			removeCachedIndex(dir, proj)
+			out.Discarded++
+			slog.Warn("discarded a cached compiler index whose SHA-256 is not the one its sidecar records; it was changed after it was written and is not read, and the next 'graphlume resolve' runs the indexer again",
+				"index", path, "recorded", rec.SHA256, "found", digest)
+			continue
+		case indexUnverified:
+			// Written before sidecars recorded digests: read on size as
+			// before, and recorded now (the pass lock is held).
+			_ = stampIndexDigest(sidecarPath(dir, proj), rec, digest)
 		}
 		recorded := rec.Files
 		impOpts := scip.Options{RepoRoot: root, MaxBytes: scip.DefaultMaxBytes}
 		if rec.Dir != "" && rec.Dir != "." {
 			impOpts.PathPrefix = rec.Dir
 		}
-		res, err := scipimport.NewImporter(reg, runID, impOpts).ShareTables(shared).Restore(ctx, path, scipimport.RestoreSpec{
+		res, err := scipimport.NewImporter(reg, runID, impOpts).ShareTables(shared).ShareMarkScope(marks).Restore(ctx, path, scipimport.RestoreSpec{
 			Fresh: func(p string) bool {
 				h, ok := recorded[p]
 				cur, here := current[p]

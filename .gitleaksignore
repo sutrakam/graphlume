@@ -1,0 +1,149 @@
+# Findings of a full-history scan (gitleaks, all branches) that were checked
+# by hand on 2026-12-12 and are not credentials. Each line is one finding's
+# fingerprint (commit:file:rule:line), so a new secret in the same file is
+# still reported. Shapes that recur, such as commit SHAs, are allowlisted by
+# pattern in .gitleaks.toml instead.
+
+# Planted fake secrets in the redaction and secret-file tests and their
+# golden files: AWS documentation example keys, private-key stubs, a GitHub
+# token whose checksum is invalid, short made-up Stripe values, canary words.
+0416efa358df81b72f3b618b202d6b9d4802fbcc:internal/analyze/infra/edges_test.go:generic-api-key:50
+09e241260d46bc30523a80b6668deddec537c98d:internal/pipeline/testdata/golden/v7/incremental.json:generic-api-key:14
+09e241260d46bc30523a80b6668deddec537c98d:internal/pipeline/testdata/golden/v7/incremental.json:generic-api-key:22
+09e241260d46bc30523a80b6668deddec537c98d:internal/pipeline/testdata/golden/v7/mixed.json:generic-api-key:14
+09e241260d46bc30523a80b6668deddec537c98d:internal/pipeline/testdata/golden/v7/mixed.json:generic-api-key:22
+29b280f25192bcab33284d526452085b93a53a4f:internal/cli/serve_pathtoken_test.go:generic-api-key:64
+2c5345883642d034db75a12b413a828577ec77a7:internal/analyze/config/config_test.go:stripe-access-token:37
+2c5345883642d034db75a12b413a828577ec77a7:internal/analyze/config/config_test.go:stripe-access-token:50
+2c5345883642d034db75a12b413a828577ec77a7:internal/analyze/infra/infra_test.go:generic-api-key:293
+2c5345883642d034db75a12b413a828577ec77a7:internal/analyze/infra/infra_test.go:generic-api-key:556
+2c5345883642d034db75a12b413a828577ec77a7:internal/cli/infra_test.go:generic-api-key:119
+2c5345883642d034db75a12b413a828577ec77a7:internal/cli/serve_http_test.go:generic-api-key:26
+2c5345883642d034db75a12b413a828577ec77a7:internal/context/redact_test.go:stripe-access-token:17
+2c5345883642d034db75a12b413a828577ec77a7:internal/security/bench_test.go:stripe-access-token:83
+2c5345883642d034db75a12b413a828577ec77a7:internal/security/fuzz_test.go:generic-api-key:38
+2c5345883642d034db75a12b413a828577ec77a7:internal/security/fuzz_test.go:private-key:36
+2c5345883642d034db75a12b413a828577ec77a7:internal/security/redact_test.go:aws-access-token:27
+2c5345883642d034db75a12b413a828577ec77a7:internal/security/redact_test.go:aws-access-token:29
+2c5345883642d034db75a12b413a828577ec77a7:internal/security/redact_test.go:aws-access-token:481
+2c5345883642d034db75a12b413a828577ec77a7:internal/security/redact_test.go:generic-api-key:140
+2c5345883642d034db75a12b413a828577ec77a7:internal/security/redact_test.go:generic-api-key:142
+2c5345883642d034db75a12b413a828577ec77a7:internal/security/redact_test.go:generic-api-key:175
+2c5345883642d034db75a12b413a828577ec77a7:internal/security/redact_test.go:generic-api-key:333
+2c5345883642d034db75a12b413a828577ec77a7:internal/security/redact_test.go:generic-api-key:374
+2c5345883642d034db75a12b413a828577ec77a7:internal/security/redact_test.go:generic-api-key:391
+2c5345883642d034db75a12b413a828577ec77a7:internal/security/redact_test.go:generic-api-key:77
+2c5345883642d034db75a12b413a828577ec77a7:internal/security/redact_test.go:generic-api-key:94
+2c5345883642d034db75a12b413a828577ec77a7:internal/security/redact_test.go:jwt:337
+2c5345883642d034db75a12b413a828577ec77a7:internal/security/redact_test.go:jwt:75
+2c5345883642d034db75a12b413a828577ec77a7:internal/security/redact_test.go:private-key:81
+2c5345883642d034db75a12b413a828577ec77a7:internal/security/redact_test.go:private-key:90
+2c5345883642d034db75a12b413a828577ec77a7:internal/security/redact_test.go:private-key:98
+2c5345883642d034db75a12b413a828577ec77a7:internal/security/redact_test.go:stripe-access-token:490
+2c5345883642d034db75a12b413a828577ec77a7:internal/security/redact_test.go:stripe-access-token:491
+2c5345883642d034db75a12b413a828577ec77a7:internal/security/redact_test.go:stripe-access-token:63
+2c5345883642d034db75a12b413a828577ec77a7:internal/security/redact_test.go:stripe-access-token:65
+2c5345883642d034db75a12b413a828577ec77a7:tests/integration/secret_leak_test.go:github-pat:36
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/analyze/config/config_test.go:stripe-access-token:37
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/analyze/config/config_test.go:stripe-access-token:50
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/analyze/infra/infra_test.go:generic-api-key:293
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/analyze/infra/infra_test.go:generic-api-key:556
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/cli/infra_test.go:generic-api-key:119
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/cli/serve_http_test.go:generic-api-key:26
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/context/redact_test.go:stripe-access-token:17
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/mcp/secretfiles_test.go:generic-api-key:107
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/mcp/secretfiles_test.go:generic-api-key:108
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/mcp/secretfiles_test.go:generic-api-key:53
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/mcp/secretfiles_test.go:generic-api-key:78
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/bench_test.go:stripe-access-token:83
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/fuzz_test.go:generic-api-key:38
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/fuzz_test.go:private-key:36
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/redact_test.go:aws-access-token:27
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/redact_test.go:aws-access-token:29
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/redact_test.go:aws-access-token:481
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/redact_test.go:generic-api-key:140
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/redact_test.go:generic-api-key:142
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/redact_test.go:generic-api-key:175
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/redact_test.go:generic-api-key:333
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/redact_test.go:generic-api-key:374
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/redact_test.go:generic-api-key:391
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/redact_test.go:generic-api-key:77
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/redact_test.go:generic-api-key:94
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/redact_test.go:jwt:337
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/redact_test.go:jwt:75
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/redact_test.go:private-key:81
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/redact_test.go:private-key:90
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/redact_test.go:private-key:98
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/redact_test.go:stripe-access-token:490
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/redact_test.go:stripe-access-token:491
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/redact_test.go:stripe-access-token:63
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/redact_test.go:stripe-access-token:65
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/secretbearing_test.go:curl-auth-header:58
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/secretbearing_test.go:generic-api-key:19
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/secretbearing_test.go:generic-api-key:20
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/secretbearing_test.go:generic-api-key:21
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/secretbearing_test.go:generic-api-key:23
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:internal/security/secretbearing_test.go:generic-api-key:51
+67e64852ef4e4f120b4ecdcd9bb2e82d9fa0bb6a:tests/integration/secret_leak_test.go:github-pat:36
+6e7fddb155b3a815351289b4d7e9372d469fc9d8:internal/security/vendor_test.go:generic-api-key:20
+71abaa7d87fbb6eb6c3a51f9fef64e5f476fe0bf:internal/cli/pull_filetext_redact_test.go:stripe-access-token:48
+a60bb0100158b43d47c54fe74003f737cf08283c:internal/tee/redact_test.go:private-key:24
+bf82293496ffa3676b2e8b7bb0eb15fbeb4ac966:internal/cli/audit_privacy_test.go:stripe-access-token:112
+bf82293496ffa3676b2e8b7bb0eb15fbeb4ac966:internal/cli/audit_privacy_test.go:stripe-access-token:83
+bf82293496ffa3676b2e8b7bb0eb15fbeb4ac966:internal/mcp/audit_test.go:stripe-access-token:18
+bf82293496ffa3676b2e8b7bb0eb15fbeb4ac966:internal/mcp/audit_test.go:stripe-access-token:195
+bf82293496ffa3676b2e8b7bb0eb15fbeb4ac966:internal/mcp/audit_test.go:stripe-access-token:31
+d490154990c9ad43523105803082fa8b4ccd7d9f:internal/compress/compress_test.go:aws-access-token:275
+d6c02551f64697be271c779867d710b6d5684512:internal/hookledger/ledger_test.go:curl-auth-header:133
+d83c5c40e5f3cfa3409d1542f517d867f609957b:internal/cli/verify_diff_test.go:generic-api-key:185
+ef73a223d06a7031158734ed96725063c7c5b8db:internal/pipeline/sink_writer_test.go:stripe-access-token:189
+f5c589a9209eebbb48781834006114f870cfd379:internal/mcp/secretfiles_test.go:generic-api-key:107
+f5c589a9209eebbb48781834006114f870cfd379:internal/mcp/secretfiles_test.go:generic-api-key:108
+f5c589a9209eebbb48781834006114f870cfd379:internal/mcp/secretfiles_test.go:generic-api-key:53
+f5c589a9209eebbb48781834006114f870cfd379:internal/mcp/secretfiles_test.go:generic-api-key:78
+f5c589a9209eebbb48781834006114f870cfd379:internal/security/secretbearing_test.go:curl-auth-header:58
+f5c589a9209eebbb48781834006114f870cfd379:internal/security/secretbearing_test.go:generic-api-key:19
+f5c589a9209eebbb48781834006114f870cfd379:internal/security/secretbearing_test.go:generic-api-key:20
+f5c589a9209eebbb48781834006114f870cfd379:internal/security/secretbearing_test.go:generic-api-key:21
+f5c589a9209eebbb48781834006114f870cfd379:internal/security/secretbearing_test.go:generic-api-key:23
+f5c589a9209eebbb48781834006114f870cfd379:internal/security/secretbearing_test.go:generic-api-key:51
+f5c589a9209eebbb48781834006114f870cfd379:tests/studio/specs/pack.spec.ts:generic-api-key:260
+
+# Plan notes and docs (since untracked) quoting those test values, task keys
+# in a plan script, and migration names; no credential.
+4771bd851fb4065fba7b3793fc5816522d4680a8:docs/git-workflow.md:generic-api-key:179
+60eba34050e6235fa5653fda6720dc915e791724:docs/superpowers/plans/2026-12-08-gaps-b01-security.md:generic-api-key:216
+c8590488d38166d36b5eaaea2398206607275d1d:docs/superpowers/plans/2026-12-02-hardening-w1-live-defects.md:generic-api-key:1108
+f5b29cc20110c359515c69f71034d1374a1fa251:docs/plans/feature-gaps/ws6-audit-metrics.md:generic-api-key:1917
+f5b29cc20110c359515c69f71034d1374a1fa251:docs/plans/feature-gaps/ws6-audit-metrics.md:generic-api-key:1928
+f5b29cc20110c359515c69f71034d1374a1fa251:docs/plans/feature-gaps/ws6-audit-metrics.md:generic-api-key:1982
+f5b29cc20110c359515c69f71034d1374a1fa251:docs/plans/feature-gaps/ws8-graph.md:generic-api-key:2507
+f5b29cc20110c359515c69f71034d1374a1fa251:docs/plans/handoff/gates/security-blockers.js:generic-api-key:78
+f5b29cc20110c359515c69f71034d1374a1fa251:docs/plans/handoff/gates/security-blockers.js:generic-api-key:93
+
+# The v1.1.0 release is one commit made from the public export, and its own ID
+# cannot be written inside it, so these have no commit (file:rule:line). Each
+# was read on 2026-12-23: planted fakes in redaction and audit tests, golden
+# checksums, and a migration name quoted in the docs. An entry stops matching
+# when its line moves.
+docs/git-workflow.md:generic-api-key:197
+internal/analyze/config/usage_test.go:stripe-access-token:251
+internal/analyze/infra/edges_test.go:generic-api-key:50
+internal/analyze/infra/redactcut_test.go:github-pat:12
+internal/cli/audit_privacy_test.go:stripe-access-token:113
+internal/cli/audit_privacy_test.go:stripe-access-token:84
+internal/cli/pull_filetext_redact_test.go:stripe-access-token:49
+internal/cli/serve_pathtoken_test.go:generic-api-key:64
+internal/cli/verify_diff_test.go:generic-api-key:190
+internal/compress/compress_test.go:aws-access-token:275
+internal/deps/redactcut_test.go:github-pat:14
+internal/hookledger/ledger_test.go:curl-auth-header:133
+internal/parse/redactcut_test.go:github-pat:13
+internal/pipeline/sink_writer_test.go:stripe-access-token:202
+internal/pipeline/testdata/golden/v7/incremental.json:generic-api-key:14
+internal/pipeline/testdata/golden/v7/incremental.json:generic-api-key:22
+internal/pipeline/testdata/golden/v7/mixed.json:generic-api-key:14
+internal/pipeline/testdata/golden/v7/mixed.json:generic-api-key:22
+internal/security/redactcut_test.go:github-pat:11
+internal/security/vendor_test.go:generic-api-key:20
+internal/tee/redact_test.go:private-key:24

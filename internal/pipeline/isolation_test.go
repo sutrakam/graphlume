@@ -2,9 +2,11 @@ package pipeline
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/sutrakam/graphlume/internal/parse"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/internal/store"
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -129,5 +131,128 @@ func TestOneUnpersistableFileDoesNotAbortTheRun(t *testing.T) {
 
 	if n, last := sink.UnpersistableFiles(); n != 1 || !strings.Contains(last, "bad.go") {
 		t.Errorf("UnpersistableFiles() = %d, %q; want 1 naming bad.go", n, last)
+	}
+}
+
+// TestWriteFilesWritesWhatWriteFileWrites: files written together, under one
+// savepoint, leave exactly the rows, ids and counts they leave written one at
+// a time, an unpersistable file among them included: the batch is undone and
+// its files written one at a time.
+func TestWriteFilesWritesWhatWriteFileWrites(t *testing.T) {
+	ctx := context.Background()
+	good := func(path string) FileFacts {
+		return FileFacts{
+			File: model.File{Path: path, Language: "go", ContentHash: path,
+				SizeBytes: 10, ParseStatus: "ok"},
+			Symbols: []model.Symbol{{
+				Kind: model.KindFunction, Name: "Ok", FQN: path + ":Ok",
+				Range:      model.Range{Start: model.Position{Line: 1}, End: model.Position{Line: 2}},
+				Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode,
+			}},
+			References: []parse.Reference{{Name: "Other", Kind: "call",
+				Range: model.Range{Start: model.Position{Line: 1, Col: 3}}}},
+			Content: []byte("package p\nconst apiToken = \"" + path + "-sk_live_0123456789abcdef\"\nfunc Ok() { Other() }\n"),
+		}
+	}
+	bad := FileFacts{
+		File: model.File{Path: "bad.go", Language: "go", ContentHash: "bad",
+			SizeBytes: 10, ParseStatus: "ok"},
+		Symbols: []model.Symbol{
+			{Kind: model.KindFunction, Name: "Ok", FQN: "bad.go:Ok",
+				Range:      model.Range{Start: model.Position{Line: 1}, End: model.Position{Line: 2}},
+				Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode},
+			{Kind: model.KindFunction, Name: "Bogus", FQN: "bad.go:Bogus",
+				Range:      model.Range{Start: model.Position{Line: 5}, End: model.Position{Line: 6}},
+				Confidence: model.ConfidenceExact, Source: model.SourceSourceCode},
+		},
+	}
+	files := []FileFacts{good("a.go"), good("b.go"), bad, good("c.go"), good("d.go"), good("e.go")}
+
+	type result struct {
+		rows                   string
+		secrets, unpersistable int
+		lastUnpersistable      string
+	}
+	index := func(write func(*RegistrySink) error) result {
+		db, err := store.OpenMemory(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		reg := registry.New(db)
+		run, err := reg.BeginRun(ctx, "auto", "batch")
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, err := reg.NewWriter(ctx, run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sink := NewRegistrySink(w)
+		if err := write(sink); err != nil {
+			t.Fatal(err)
+		}
+		if err := sink.Flush(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		var b strings.Builder
+		for _, q := range []string{
+			`SELECT id, path, parse_status, COALESCE(parse_error, '') FROM files ORDER BY id`,
+			`SELECT id, file_id, name, fqn FROM symbols ORDER BY id`,
+			`SELECT id, file_id, name, start_line FROM symbol_references ORDER BY id`,
+			`SELECT m.fts_rowid, f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files_fts_map m
+			   JOIN files f ON f.id = m.file_id JOIN file_blobs fb ON fb.file_id = m.file_id ORDER BY m.fts_rowid`,
+		} {
+			rows, err := db.QueryContext(ctx, q)
+			if err != nil {
+				t.Fatalf("%s: %v", q, err)
+			}
+			cols, _ := rows.Columns()
+			for rows.Next() {
+				vals := make([]any, len(cols))
+				ptrs := make([]any, len(cols))
+				for i := range vals {
+					ptrs[i] = &vals[i]
+				}
+				if err := rows.Scan(ptrs...); err != nil {
+					t.Fatal(err)
+				}
+				fmt.Fprintln(&b, vals...)
+			}
+			_ = rows.Close()
+		}
+		n, last := sink.UnpersistableFiles()
+		return result{b.String(), sink.SecretsRedacted(), n, last}
+	}
+
+	want := index(func(s *RegistrySink) error {
+		for _, f := range files {
+			if err := s.WriteFile(ctx, f); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if want.unpersistable != 1 || want.secrets == 0 {
+		t.Fatalf("the fixture should leave one unpersistable file and some secrets: %+v", want)
+	}
+	for _, split := range [][]int{{6}, {2, 4}, {3, 3}, {1, 5}} {
+		got := index(func(s *RegistrySink) error {
+			at := 0
+			for _, n := range split {
+				written, err := s.WriteFiles(ctx, files[at:at+n])
+				if err != nil || written != n {
+					return fmt.Errorf("WriteFiles(%d files) = %d, %w", n, written, err)
+				}
+				at += n
+			}
+			return nil
+		})
+		if got != want {
+			t.Errorf("written in batches of %v:\n%+v\nwant, as written one at a time:\n%+v", split, got, want)
+		}
 	}
 }

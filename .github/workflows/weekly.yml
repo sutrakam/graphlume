@@ -1,0 +1,208 @@
+name: Weekly
+
+# Cross-package coverage held to tests/coverage/floors.txt, and the
+# large-index performance smoke (300k symbols, about 1M references).
+# Owner only, like ci.yml. Neither job gates a pull request.
+# Dispatch only, by the owner's rule (never run CI unless asked). A weekly
+# run needs a schedule trigger under on:, which the owner adds:
+#   schedule:
+#     - cron: "17 3 * * 1"
+on:
+  workflow_dispatch:
+    inputs:
+      perf:
+        description: "Also run the large-index perf smoke (300k symbols)"
+        type: boolean
+        default: true
+      windows-indexers:
+        description: "Also run the Windows indexer job (TypeScript, Python, Rust)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GO_VERSION: "1.26.12"
+
+jobs:
+  coverage:
+    name: cross-package coverage
+    if: github.event_name == 'schedule' || github.triggering_actor == 'satyendrakumarsingh'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with: { go-version: "${{ env.GO_VERSION }}", cache: true }
+      - name: whole suite with -coverpkg=./...
+        shell: bash
+        run: |
+          set -euo pipefail
+          GOMODCACHE="$(go env GOMODCACHE)"; GOCACHE="$(go env GOCACHE)"; GOPATH="$(go env GOPATH)"
+          export GOMODCACHE GOCACHE GOPATH
+          export HOME="$RUNNER_TEMP/home"; mkdir -p "$HOME"
+          go test -tags slow -count=1 -timeout 50m -coverpkg=./... -coverprofile="$RUNNER_TEMP/cover.out" ./...
+      - name: per-package floors
+        env: { GRAPHLUME_COVER_PROFILE: "${{ runner.temp }}/cover.out" }
+        run: go test -count=1 -v -run TestCoverageMeetsTheFloors ./tests/coverage/
+      - name: functions at 0%
+        shell: bash
+        run: |
+          go tool cover -func="$RUNNER_TEMP/cover.out" > "$RUNNER_TEMP/func.txt"
+          tail -1 "$RUNNER_TEMP/func.txt"
+          awk '$NF=="0.0%"' "$RUNNER_TEMP/func.txt" | sed 's#github.com/sutrakam/graphlume/##' > "$RUNNER_TEMP/zero.txt"
+          echo "functions at 0%: $(wc -l < "$RUNNER_TEMP/zero.txt")"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coverage
+          path: |
+            ${{ runner.temp }}/func.txt
+            ${{ runner.temp }}/zero.txt
+          retention-days: 7
+
+  perf-smoke:
+    name: large-index perf smoke
+    if: (github.event_name == 'schedule' || github.triggering_actor == 'satyendrakumarsingh') && (github.event_name == 'schedule' || inputs.perf)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GRAPHLUME_SCALE_SYMBOLS: "300000"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with: { go-version: "${{ env.GO_VERSION }}", cache: true }
+      - name: context under 10 s, status under 2 s
+        run: go test ./tests/scale/ -run TestContextAndStatusStayWithinBudgetOnALargeIndex -count=1 -v -timeout 50m
+
+  snapshot-transport:
+    name: snapshot transport recipe (ORAS, local registry)
+    if: github.event_name == 'schedule' || github.triggering_actor == 'satyendrakumarsingh'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      registry:
+        image: registry:2
+        ports: ["5000:5000"]
+    env:
+      ORAS_VERSION: "1.4.0"
+      ORAS_SHA256: "d8e1dce2fd8ce996f1d901845b688eb0cf505a6082897606f053825bb47935d1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with: { go-version: "${{ env.GO_VERSION }}", cache: true }
+      - name: install oras (pinned)
+        shell: bash
+        run: |
+          set -euo pipefail
+          a="oras_${ORAS_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$a" "https://github.com/oras-project/oras/releases/download/v${ORAS_VERSION}/$a"
+          echo "${ORAS_SHA256}  $RUNNER_TEMP/$a" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$a" -C "$RUNNER_TEMP" oras
+      - name: pack, push, pull, install
+        shell: bash
+        run: |
+          set -euo pipefail
+          go build -tags "$(scripts/grammar-tags.sh)" -o "$RUNNER_TEMP/graphlume" ./cmd/graphlume
+          cp -R fixtures/payment-platform "$RUNNER_TEMP/proj" && cd "$RUNNER_TEMP/proj"
+          mkdir -p "$RUNNER_TEMP/out"
+          gl="$RUNNER_TEMP/graphlume"; oras="$RUNNER_TEMP/oras"
+          git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm fixture
+          "$gl" init && "$gl" index && "$gl" resolve
+          "$gl" snapshot pack --out "$RUNNER_TEMP/out/graphlume-snapshot.tar.gz"
+          cd "$RUNNER_TEMP/out"
+          "$oras" push --plain-http localhost:5000/graphlume-index:weekly \
+            graphlume-snapshot.tar.gz:application/vnd.graphlume.snapshot.v1.tar+gzip \
+            graphlume-snapshot.tar.gz.sha256:text/plain
+          mkdir -p "$RUNNER_TEMP/in" && cd "$RUNNER_TEMP/in"
+          "$oras" pull --plain-http localhost:5000/graphlume-index:weekly -o .
+          cd "$RUNNER_TEMP/proj"
+          "$gl" snapshot pull --from "$RUNNER_TEMP/in/graphlume-snapshot.tar.gz" --force
+          "$gl" status | grep -qE "Index: +(READY|DEGRADED)"
+
+  published-release:
+    name: verify the latest release as documented
+    if: github.event_name == 'schedule' || github.triggering_actor == 'satyendrakumarsingh'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: run the documented commands
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release/verify-published.sh
+
+  windows-indexers:
+    name: windows indexers (ts, python, rust)
+    if: (github.event_name == 'schedule' || github.triggering_actor == 'satyendrakumarsingh') && (github.event_name == 'schedule' || inputs.windows-indexers)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with: { go-version: "${{ env.GO_VERSION }}", cache: true }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with: { node-version: "26" }
+      - name: rust-analyzer component
+        run: rustup component add rust-analyzer
+      - name: build
+        run: go build -tags "$(scripts/grammar-tags.sh)" -o "$RUNNER_TEMP/graphlume.exe" ./cmd/graphlume
+      - name: fixture repository
+        run: |
+          set -euo pipefail
+          R="$RUNNER_TEMP/fixture"; mkdir -p "$R/web" "$R/py/pkg" "$R/rs/src"
+          printf '{"name":"web","private":true}\n' > "$R/web/package.json"
+          printf 'export function hello(): string { return "hi" }\nexport const x = hello()\n' > "$R/web/a.ts"
+          printf '[project]\nname = "py"\nversion = "0.0.0"\n' > "$R/py/pyproject.toml"
+          printf 'def hello():\n    return 1\n\nx = hello()\n' > "$R/py/pkg/__init__.py"
+          printf '[package]\nname = "rs"\nversion = "0.1.0"\nedition = "2021"\n' > "$R/rs/Cargo.toml"
+          printf 'fn hello() -> u8 { 1 }\nfn main() { let _ = hello(); }\n' > "$R/rs/src/main.rs"
+          git -C "$R" init -q && git -C "$R" add -A && git -C "$R" -c user.name=ci -c user.email=ci@example.invalid commit -qm fixture
+      - name: user config (auto provisioning, native npm install)
+        run: |
+          set -euo pipefail
+          export GRAPHLUME_CONFIG_HOME="$RUNNER_TEMP/cfg"; mkdir -p "$GRAPHLUME_CONFIG_HOME"
+          printf 'accuracy:\n  indexers:\n    provision: auto\n    npm_install: native\n' > "$GRAPHLUME_CONFIG_HOME/config.yml"
+          echo "GRAPHLUME_CONFIG_HOME=$GRAPHLUME_CONFIG_HOME" >> "$GITHUB_ENV"
+          echo "GRAPHLUME_TOOLCHAIN_DIR=$RUNNER_TEMP/toolchains" >> "$GITHUB_ENV"
+      - name: indexers list
+        working-directory: ${{ runner.temp }}/fixture
+        run: '"$RUNNER_TEMP/graphlume.exe" indexers list --json > "$RUNNER_TEMP/list-before.json"; cat "$RUNNER_TEMP/list-before.json"'
+      - name: indexers install
+        working-directory: ${{ runner.temp }}/fixture
+        run: '"$RUNNER_TEMP/graphlume.exe" indexers install --yes --allow-repo-build'
+      - name: index and enrich
+        working-directory: ${{ runner.temp }}/fixture
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/graphlume.exe" index
+          "$RUNNER_TEMP/graphlume.exe" enrich --allow-repo-build
+      - name: every language proven
+        working-directory: ${{ runner.temp }}/fixture
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/graphlume.exe" indexers list --json > "$RUNNER_TEMP/list-after.json"
+          python - "$RUNNER_TEMP/list-after.json" <<'PY'
+          import json, sys
+          rows = json.load(open(sys.argv[1]))["rows"]
+          bad = [r for r in rows if r["language"] in ("typescript", "python", "rust") and not (r.get("proof_pct") or 0) > 0]
+          for r in rows: print(r)
+          sys.exit(1 if bad else 0)
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: windows-indexers
+          path: |
+            ${{ runner.temp }}/list-before.json
+            ${{ runner.temp }}/list-after.json
+          retention-days: 14

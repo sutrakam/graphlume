@@ -17,12 +17,14 @@ var manifestPaths = []string{
 	"charts/api/values.yaml",
 	"charts/api/templates/deployment.yaml",
 	"infra/main.tf",
+	"cfn/app.template.json",
+	".gitlab-ci.yml",
 	"README.md",
 }
 
 var knownFormats = map[Format]bool{
 	FormatDockerfile: true, FormatCompose: true, FormatKubernetes: true,
-	FormatHelm: true, FormatTerraform: true,
+	FormatHelm: true, FormatTerraform: true, FormatCloudFormation: true, FormatGitLabCI: true,
 }
 
 var knownSources = map[EnvSource]bool{
@@ -35,6 +37,10 @@ var fuzzSeeds = []string{
 	composeSrc,
 	k8sSrc,
 	terraformSrc,
+	terraformRefsSrc,
+	helmTemplateSrc,
+	cfnSrc,
+	gitlabSrc,
 	"FROM\nENV\nARG\nEXPOSE\nENTRYPOINT\n",
 	"# escape=`\nFROM a `\n",
 	"FROM a \\",
@@ -170,6 +176,23 @@ func FuzzParse(f *testing.F) {
 			for _, k := range ks.Keys {
 				checkEnvKey(t, k, lines, src, path)
 			}
+		}
+
+		// A reference is a name too, and held to the same rule as a key.
+		if len(file.Reads) > maxReads {
+			t.Fatalf("%d reads in one file, over the %d bound", len(file.Reads), maxReads)
+		}
+		for _, r := range file.Reads {
+			if !plausibleName(r.Name) || IsRedacted(r.Name) {
+				t.Fatalf("read %q is not a plausible name; from %q in %q", r.Name, src, path)
+			}
+			if r.EnvName != "" && !plausibleName(r.EnvName) && !IsRedacted(r.EnvName) {
+				t.Fatalf("read %q names env %q, not a plausible name; from %q in %q", r.Name, r.EnvName, src, path)
+			}
+			if r.Mechanism == "" {
+				t.Fatalf("read %q has no mechanism", r.Name)
+			}
+			checkLine("read "+r.Name, r.Line)
 		}
 
 		// Summarize runs over whatever Parse produced; a report that panics on a

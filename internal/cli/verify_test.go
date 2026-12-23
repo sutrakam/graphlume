@@ -92,6 +92,7 @@ func exitCodeOf(err error) int {
 // TestVerifyExitsZeroWhenTheChangeHonoursTheContract is the green path: the
 // files the contract scoped are the files that changed.
 func TestVerifyExitsZeroWhenTheChangeHonoursTheContract(t *testing.T) {
+	parallelTest(t)
 	root := seedVerifyRepo(t)
 	c := contractFile(t, root, "Add idempotency to order creation")
 
@@ -111,6 +112,7 @@ func TestVerifyExitsZeroWhenTheChangeHonoursTheContract(t *testing.T) {
 // here, that no architecture is declared — because a gate that quietly narrows
 // its own scope stops gating without ever saying so.
 func TestVerifyStatesWhatItCouldNotCheck(t *testing.T) {
+	parallelTest(t)
 	root := seedVerifyRepo(t)
 	c := contractFile(t, root, "Add idempotency to order creation")
 
@@ -124,18 +126,20 @@ func TestVerifyStatesWhatItCouldNotCheck(t *testing.T) {
 	}
 }
 
-// TestVerifyRefusesToInventAContract: a missing contract is exit 1 with an
-// explanation, never a pass. "Nothing to check against" must never render as
-// "checked and clean".
-func TestVerifyRefusesToInventAContract(t *testing.T) {
+// TestVerifyWithoutAContractSaysScopeWasNotChecked: with no contract the
+// diff checks still run, and the report says scope drift was not asked. Here
+// the directory is not a git repository, so neither side of the change can be
+// compared either, and "nothing could be checked" is exit 2, never a pass.
+func TestVerifyWithoutAContractSaysScopeWasNotChecked(t *testing.T) {
+	parallelTest(t)
 	root := seedVerifyRepo(t)
 
 	out, err := run(t, root, "verify", "--changed", "store.go")
-	if err == nil {
-		t.Fatalf("verify with no contract succeeded:\n%s", out)
+	if code := exitCodeOf(err); code != 3 {
+		t.Fatalf("exit = %d, want 3 (unverified)\n%s", code, out)
 	}
-	if !strings.Contains(err.Error(), "--contract is required") {
-		t.Errorf("error does not say what is missing: %v", err)
+	if !strings.Contains(out, "No contract scope was supplied") {
+		t.Errorf("the report does not say scope drift was not checked:\n%s", out)
 	}
 }
 
@@ -144,6 +148,7 @@ func TestVerifyRefusesToInventAContract(t *testing.T) {
 // zero contract, which would verify clean against any change at all — the worst
 // possible outcome for a gate.
 func TestVerifyRejectsAContractItCannotParse(t *testing.T) {
+	parallelTest(t)
 	root := seedVerifyRepo(t)
 	bad := filepath.Join(t.TempDir(), "bad.json")
 	if err := os.WriteFile(bad, []byte("this is not json"), 0o600); err != nil {
@@ -159,25 +164,27 @@ func TestVerifyRejectsAContractItCannotParse(t *testing.T) {
 	}
 }
 
-// TestVerifyNeedsToKnowWhatChanged: with no change set there is no question to
-// ask, and inventing one by scanning git would silently disagree with the caller
-// about staged, unstaged and untracked files.
-func TestVerifyNeedsToKnowWhatChanged(t *testing.T) {
+// TestVerifyOutsideGitNeedsToBeToldWhatChanged: with no change set named,
+// verify reads one from git, and outside a repository it says to name one
+// rather than inventing an empty change.
+func TestVerifyOutsideGitNeedsToBeToldWhatChanged(t *testing.T) {
+	parallelTest(t)
 	root := seedVerifyRepo(t)
 	c := contractFile(t, root, "Add idempotency to order creation")
 
 	_, err := run(t, root, "verify", "--contract", c)
 	if err == nil {
-		t.Fatal("verify ran with no change set")
+		t.Fatal("verify ran with no change set outside a git repository")
 	}
 	if !strings.Contains(err.Error(), "--changed") {
-		t.Errorf("error does not name the missing flag: %v", err)
+		t.Errorf("error does not name the flag to pass: %v", err)
 	}
 }
 
 // TestVerifyReadsAChangeSetFromAFile covers the form CI actually uses, where the
 // path list comes from `git diff --name-only > changed.txt`.
 func TestVerifyReadsAChangeSetFromAFile(t *testing.T) {
+	parallelTest(t)
 	root := seedVerifyRepo(t)
 	c := contractFile(t, root, "Add idempotency to order creation")
 
@@ -199,6 +206,7 @@ func TestVerifyReadsAChangeSetFromAFile(t *testing.T) {
 // mean silently preferring one, and a gate that ignores half its input is worse
 // than one that refuses to start.
 func TestVerifyRefusesTwoSourcesOfTruthForTheChangeSet(t *testing.T) {
+	parallelTest(t)
 	root := seedVerifyRepo(t)
 	c := contractFile(t, root, "Add idempotency to order creation")
 
@@ -216,6 +224,7 @@ func TestVerifyRefusesTwoSourcesOfTruthForTheChangeSet(t *testing.T) {
 // --min-confidence must not be read as "no floor". Silently widening a gate
 // because its argument was misspelled is the failure this rejects.
 func TestVerifyRejectsAConfidenceFloorItDoesNotUnderstand(t *testing.T) {
+	parallelTest(t)
 	root := seedVerifyRepo(t)
 	c := contractFile(t, root, "Add idempotency to order creation")
 
@@ -244,6 +253,7 @@ func TestVerifyRejectsAConfidenceFloorItDoesNotUnderstand(t *testing.T) {
 // that wants the stricter gate opts in with --fail-on-leads. The escalation is a
 // choice the repository makes, never one the tool makes on its behalf.
 func TestAMissedCallerOnAHeuristicEdgeIsALeadNotAFact(t *testing.T) {
+	parallelTest(t)
 	root := seedVerifyRepo(t)
 	c := contractFile(t, root, "Change how Repo.CreateOrder validates its identifier")
 

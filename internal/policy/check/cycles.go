@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/analyze/metrics"
-	"github.com/sutrakam/graphlume/internal/capability/architecture"
 	"github.com/sutrakam/graphlume/internal/capability/impact"
 	"github.com/sutrakam/graphlume/internal/policy"
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -72,113 +71,121 @@ type hop struct {
 // directory a node, which is a Go package exactly and a reasonable proxy
 // elsewhere. A dependency between two symbols is a dependency between their
 // files (or directories); one inside a single node is ignored.
-func cycles(ctx context.Context, reg Registry, runID int64, r policy.NoNewCycles, d impact.DiffReport) ([]Violation, []string, error) {
+//
+// A change that touches no indexed file cannot create a cycle, so the graph
+// is not read at all then; otherwise it is read the way the other
+// whole-graph rules read it, once per evaluation. Reading its own copy of
+// every file, symbol and edge cost 4.7 s on a 17,700-file index, with the
+// same cost for an empty diff.
+func cycles(ctx context.Context, gs *graphSource, r policy.NoNewCycles, d impact.DiffReport) ([]Violation, []string, error) {
 	level := r.Level
 	if level == "" {
 		level = policy.LevelPackage
 	}
-	files, err := reg.Files(ctx, runID)
+	changed := changedIndexFiles(d)
+	if len(changed) == 0 {
+		return nil, nil, nil
+	}
+	if err := gs.ready(); err != nil {
+		return nil, nil, err
+	}
+	cg, err := gs.cycleGraphFor(level, changed)
 	if err != nil {
-		return nil, nil, fmt.Errorf("read files: %w", err)
+		return nil, nil, err
 	}
-	symbols, err := reg.Symbols(ctx, runID)
-	if err != nil {
-		return nil, nil, fmt.Errorf("read symbols: %w", err)
-	}
-	edges, err := reg.Edges(ctx, runID)
-	if err != nil {
-		return nil, nil, fmt.Errorf("read edges: %w", err)
-	}
+	return reportCycles(ctx, cg, r, level, d.IndexRootPrefix)
+}
 
-	filePath := make(map[int64]string, len(files))
-	for _, f := range files {
-		filePath[f.ID] = f.Path
-	}
-	symFile := make(map[int64]string, len(symbols))
-	for _, s := range symbols {
-		symFile[s.ID] = filePath[s.FileID]
-	}
-
-	// Edges that start at a file's own top level (a script's calls, an
-	// import-time call) have no symbol to start from; without them a cycle
-	// closed by a top-level import would be invisible.
-	type fileEdge struct {
-		model.Edge
-		src string
-	}
-	all := make([]fileEdge, 0, len(edges))
-	for _, e := range edges {
-		all = append(all, fileEdge{e, symFile[e.SrcID]})
-	}
-	if tl, ok := reg.(architecture.TopLevelSource); ok {
-		top, err := tl.TopLevelEdges(ctx, runID)
-		if err != nil {
-			return nil, nil, fmt.Errorf("read top-level edges: %w", err)
-		}
-		for _, t := range top {
-			all = append(all, fileEdge{t.Edge, t.CallerPath})
-		}
-	}
-
+// changedIndexFiles is the diff's changed files, in index space.
+func changedIndexFiles(d impact.DiffReport) map[string]bool {
 	changed := map[string]bool{}
 	for _, c := range d.ChangedFiles {
 		if p, ok := indexSpace(d.IndexRootPrefix, c); ok {
 			changed[p] = true
 		}
 	}
+	return changed
+}
 
-	node := func(file string) string {
-		if level == policy.LevelFile {
-			return file
-		}
-		return path.Dir(file)
+// cycleNode is the node of the cycle graph a file is in: the file itself at
+// level file, its directory at level package.
+func cycleNode(level, file string) string {
+	if level == policy.LevelFile {
+		return file
 	}
+	return path.Dir(file)
+}
 
+// cycleHops is the evidence chosen for every pair of nodes g has a dependency
+// between at or above cycleFloor. A dependency inside one node is ignored.
+func cycleHops(g *depGraph, level string, changed map[string]bool) map[pair]hop {
+	floor := cycleFloor.Rank()
 	best := map[pair]hop{}
-	nodes := map[string]bool{}
-	for _, fe := range all {
-		if !cycleKinds[fe.Kind] || !fe.Confidence.AtLeast(cycleFloor) {
+	for k := range g.edges {
+		e := &g.edges[k]
+		if !cycleKinds[e.Kind] || !e.atLeast(floor) {
 			continue
 		}
-		dstFile, ok := symFile[fe.DstID]
-		if !ok || fe.src == "" || dstFile == "" {
-			continue
-		}
-		from, to := node(fe.src), node(dstFile)
+		from, to := cycleNode(level, g.files[e.srcFile]), cycleNode(level, g.files[e.dstFile])
 		if from == to {
 			continue
 		}
-		ev := fe.Evidence.FilePath
-		if ev == "" {
-			ev = fe.src
-		}
-		h := hop{path: ev, line: fe.Evidence.Range.Start.Line, changed: changed[ev]}
-		k := pair{from, to}
-		cur, seen := best[k]
+		h := hop{path: e.path, line: e.line, changed: changed[e.path]}
+		key := pair{from, to}
+		cur, seen := best[key]
 		// A changed-file line is preferred over an unchanged one for the same
 		// pair, because that is the evidence this rule is about.
 		if !seen || (h.changed && !cur.changed) ||
 			(h.changed == cur.changed && (h.path < cur.path || (h.path == cur.path && h.line < cur.line))) {
-			best[k] = h
+			best[key] = h
 		}
-		nodes[from], nodes[to] = true, true
 	}
+	return best
+}
 
+// cycleGraph is the dependency graph as no_new_cycles needs it: every pair of
+// nodes with a dependency at or above cycleFloor, the pairs with one written
+// in a changed file, and the evidence of given pairs (hopsOf), which is asked
+// only for the hops of the cycles reported.
+type cycleGraph struct {
+	pairs   []pair
+	touched map[pair]bool
+	hopsOf  func([]pair) (map[pair]hop, error)
+}
+
+// liveCycleGraph is the cycle graph of the whole dependency graph g.
+func liveCycleGraph(g *depGraph, level string, changed map[string]bool) cycleGraph {
+	best := cycleHops(g, level, changed)
+	cg := cycleGraph{touched: map[pair]bool{}, hopsOf: func([]pair) (map[pair]hop, error) { return best, nil }}
+	for k, h := range best {
+		cg.pairs = append(cg.pairs, k)
+		if h.changed {
+			cg.touched[k] = true
+		}
+	}
+	return cg
+}
+
+// reportCycles is no_new_cycles over a cycle graph: every cycle through a
+// touched pair, at most maxCycleViolations of them, in a fixed order.
+func reportCycles(ctx context.Context, cg cycleGraph, r policy.NoNewCycles, level, prefix string) ([]Violation, []string, error) {
+	nodes := map[string]bool{}
+	adj := map[string][]string{}
+	es := make([]metrics.Edge, 0, len(cg.pairs))
+	for _, k := range cg.pairs {
+		nodes[k.from], nodes[k.to] = true, true
+		es = append(es, metrics.Edge{From: k.from, To: k.to, Weight: 1})
+		adj[k.from] = append(adj[k.from], k.to)
+	}
 	var ns []metrics.Node
 	for n := range nodes {
 		ns = append(ns, metrics.Node{Key: n, Kind: model.KindFile})
 	}
-	var es []metrics.Edge
-	adj := map[string][]string{}
-	for k := range best {
-		es = append(es, metrics.Edge{From: k.from, To: k.to, Weight: 1})
-		adj[k.from] = append(adj[k.from], k.to)
-	}
 	for _, v := range adj {
 		sort.Strings(v)
 	}
-	g := metrics.NewGraph(ns, es)
-	comps, err := metrics.Components(ctx, g)
+	mg := metrics.NewGraph(ns, es)
+	comps, err := metrics.Components(ctx, mg)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -194,8 +201,8 @@ func cycles(ctx context.Context, reg Registry, runID int64, r policy.NoNewCycles
 	// Walk the touched edges in a fixed order so the same index always
 	// yields the same violations.
 	var touched []pair
-	for k, h := range best {
-		if h.changed && compOf[k.from] == compOf[k.to] && size[compOf[k.from]] > 1 {
+	for k := range cg.touched {
+		if compOf[k.from] == compOf[k.to] && size[compOf[k.from]] > 1 {
 			touched = append(touched, k)
 		}
 	}
@@ -206,10 +213,8 @@ func cycles(ctx context.Context, reg Registry, runID int64, r policy.NoNewCycles
 		return touched[i].to < touched[j].to
 	})
 
-	sev := r.Severity.Or()
-	id := policy.RuleID(policy.RuleNoNewCycles)
 	seenCycle := map[string]bool{}
-	var out []Violation
+	var loops [][]string
 	total := 0
 	for _, e := range touched {
 		cyc := shortestPath(adj, compOf, e.to, e.from)
@@ -225,10 +230,29 @@ func cycles(ctx context.Context, reg Registry, runID int64, r policy.NoNewCycles
 		}
 		seenCycle[key] = true
 		total++
-		if len(out) >= maxCycleViolations {
+		if len(loops) >= maxCycleViolations {
 			continue
 		}
-		out = append(out, cycleViolation(sev, id, level, loop, best, d.IndexRootPrefix))
+		loops = append(loops, loop)
+	}
+
+	var out []Violation
+	if len(loops) > 0 {
+		var need []pair
+		for _, loop := range loops {
+			for i := range loop {
+				need = append(need, pair{loop[i], loop[(i+1)%len(loop)]})
+			}
+		}
+		best, err := cg.hopsOf(need)
+		if err != nil {
+			return nil, nil, err
+		}
+		sev := r.Severity.Or()
+		id := policy.RuleID(policy.RuleNoNewCycles)
+		for _, loop := range loops {
+			out = append(out, cycleViolation(sev, id, level, loop, best, prefix))
+		}
 	}
 
 	var notes []string

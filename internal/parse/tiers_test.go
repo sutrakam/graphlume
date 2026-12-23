@@ -93,7 +93,7 @@ func TestNewlyResolvedLanguages(t *testing.T) {
 // A single-file component has no import query of its own: its script is read
 // as TypeScript or JavaScript, so it is resolved when that language is.
 func TestSingleFileComponentsAreResolved(t *testing.T) {
-	for _, lang := range []string{"vue", "svelte", "apex", "solidity"} {
+	for _, lang := range []string{"vue", "svelte", "astro", "apex", "solidity"} {
 		if got := TierFor(lang); got != TierResolved {
 			t.Errorf("%s: want TierResolved, got %v", lang, got)
 		}
@@ -125,10 +125,10 @@ func TestFileAndModuleLanguagesAreResolved(t *testing.T) {
 	}
 }
 
-// Nim, Crystal, D, ReScript, GDScript and HCL (Terraform) read their imports, and so bind
+// Crystal, D, ReScript, GDScript and HCL (Terraform) read their imports, and so bind
 // calls and references across files.
 func TestFileModuleLanguagesAreResolved(t *testing.T) {
-	for _, lang := range []string{"nim", "crystal", "d", "rescript", "gdscript", "hcl"} {
+	for _, lang := range []string{"crystal", "d", "rescript", "gdscript", "hcl"} {
 		if ImportQuery(lang) == "" {
 			t.Errorf("%s: no import query", lang)
 		}
@@ -156,10 +156,10 @@ func TestTiersCoversEveryGrammar(t *testing.T) {
 // only when this list is changed with it.
 func TestPublishedTiersArePinned(t *testing.T) {
 	want := map[Tier][]string{
-		TierTyped: {"c_sharp", "cpp", "go", "java", "javascript", "kotlin", "php", "python", "ruby", "rust", "scala", "typescript"},
-		TierResolved: {"apex", "bash", "c", "clojure", "cmake", "crystal", "cuda", "d", "dart", "elixir", "erlang", "fortran",
-			"fsharp", "gdscript", "glsl", "groovy", "haskell", "hcl", "hlsl", "julia", "lua", "matlab", "nim", "objc", "ocaml",
-			"perl", "powershell", "r", "rescript", "solidity", "svelte", "swift", "tsx", "vue", "zig"},
+		TierTyped: {"c_sharp", "cpp", "go", "java", "javascript", "kotlin", "php", "python", "ruby", "rust", "scala", "tsx", "typescript"},
+		TierResolved: {"apex", "astro", "bash", "c", "clojure", "cmake", "crystal", "cuda", "d", "dart", "elixir", "erlang", "fortran",
+			"fsharp", "gdscript", "glsl", "graphql", "groovy", "haskell", "hcl", "hlsl", "julia", "lua", "matlab", "objc", "ocaml",
+			"perl", "powershell", "proto", "r", "rescript", "solidity", "svelte", "swift", "vue", "zig"},
 	}
 	got := map[Tier][]string{}
 	for lang, tier := range Tiers() {

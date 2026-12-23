@@ -19,6 +19,11 @@ section — what is **not**.
 The user's own machine and the user's own config file are trusted. The threat is
 the repository, not the operator.
 
+The per-boundary version, with every threat's control and the risks that have
+none, is the [threat model](security/threat-model.md); what data moves where is
+the [data flow](security/data-flow.md). Running a shared server is covered by
+both and by the [Helm chart](../deploy/helm/graphlume/README.md).
+
 ## Repository config cannot grant execution
 
 This is the control the whole config package exists for.
@@ -97,6 +102,29 @@ cannot be turned off should not be presented as a control.
 Guarded by `TestRepoCannotDisableRedaction`, which CI runs in the same named
 security gate as the execution test.
 
+### A repository's estate stays inside the repository
+
+An estate file lists other repositories' indexes, and the `estate` MCP tool
+reads every one of them: their routes, calls and symbols reach the agent. A
+repository may name its own estate with `estate:` in `.graphlume.yml`, so both
+the file and the members in it are repository content. The file must be a
+relative path that stays inside the repository once symlinks are resolved, and
+so must every member's `index:`. An absolute index path, a `..` path that leaves
+the repository, and a member directory, `.graphlume` or database reached
+through a symlink out of it are refused, and `graphlume serve` does not start;
+the error names the member. Without this, a cloned repository could list
+`index: ../other-repo` or an absolute path and have another repository on the
+machine read out to the agent.
+
+Estates you name yourself are not held to this: `serve --estate FILE`,
+`estate:` in user config and `system --members` read members anywhere. To trust
+a repository's estate whose members sit beside it, name that same file with
+`estate:` in your user config. User config applies to every project you serve,
+so that estate is then the one served everywhere.
+
+Guarded by `TestRepoEstateRefusesMembersOutsideTheRepository` and the
+`TestLoadRepoEstate` tests in `internal/multirepo`.
+
 ## Symlinks are never followed
 
 A repository can commit a symlink named `config.go` pointing at `/etc/passwd`, or
@@ -138,6 +166,25 @@ Symlinked **directories** are refused by the watcher too (`watch/dirs.go` skips
 entries with `os.ModeSymlink`), so a link cannot be used to make the watcher
 register watches outside the tree.
 
+### Files GraphLume writes into the repository
+
+Setup writes files of the repository: the project MCP configs `install` merges
+(`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, Continue's), `.gitignore`,
+`.claudeignore`, `.claude/settings.json`, `AGENTS.md`, `.graphlume/.gitignore`.
+A repository can commit any of them, or the directory holding one, as a link to
+a file of the user's (`.claudeignore -> ../../.zshrc`). Every such write
+through `writeFileAtomicMode` first finds the repository the file is in (the nearest
+directory with `.git` or `.graphlume`, below the home directory) and refuses
+when the file, or the nearest existing directory above it, resolves outside it;
+nothing is written and `install` lists the config as a manual step. The Claude
+Code hook setup checks `.claude/settings.json` and both ignore files the same
+way before it writes any of them, and `brief` refuses an `AGENTS.md` that is a
+link at all. A link that
+stays inside the repository is followed. Files outside any repository, such as
+`~/.claude.json` and `~/.cursor/mcp.json`, are the user's own configuration, and
+a link there (to a dotfiles directory, say) is followed as before; so is a link
+under the repository's own `.git`, which a checkout cannot create.
+
 ## Path handling
 
 - Discovered paths are repository-relative and **always forward-slashed**, on
@@ -168,6 +215,7 @@ memory or wall time is enough.
 | `maxIgnoreFileBytes` | 1 MiB | A multi-gigabyte committed `.gitignore` |
 | `watch.DefaultMaxWatchDirs` | 8192 | Exhausting OS watch descriptors |
 | `config` `max_graph_depth` | 1..10 | Unbounded traversal on a large repository |
+| The query tool's connection limits | 9 MiB per value or row, 128 columns, 16 MiB per result | A `SELECT` that builds one huge value (`printf` widths, `replace`, a string doubled in a recursive query). SQLite checks the 3 s timeout only between operations, so a single call could hold gigabytes past it. The limits are set with `sqlite3_limit` on the query's connection and put back afterwards; `randomblob`, `zeroblob`, `sqlite_dbpage` and `dbstat` are refused outright (the last two read raw pages, free pages included, where deleted or redacted text can remain) |
 
 Two details worth noting:
 
@@ -229,7 +277,7 @@ rather than free prose, and content is separated into labelled sections:
 | Section | Trust |
 |---|---|
 | `SYSTEM METADATA` | GraphLume's own reporting. Trusted |
-| `SOURCE EVIDENCE` | Verbatim repository content. **Untrusted** |
+| `SOURCE EVIDENCE` | Repository content, verbatim but for the control characters and banner-shaped lines described below. **Untrusted** |
 | `INFERRED` | GraphLume's conclusions, carrying confidence |
 | `DEVELOPER RULES` | Developer-declared configuration |
 
@@ -261,6 +309,62 @@ A third property is a correctness control that happens to matter here:
 the index it is querying, so a prompt-injected tool call cannot corrupt state for
 the next session.
 
+### Repository text cannot forge GraphLume's own lines
+
+A section's trust comes from where a line sits, so the line structure itself is
+part of the boundary. Repository text reaches an answer in more places than an
+excerpt: a file path, a symbol name, a reason or a refreshed-file list can come
+from the repository, and git allows a newline in a file name. A file named
+`pay\n=== SYSTEM METADATA ===\nnote: ...` would otherwise print a forged
+`SYSTEM METADATA` section. Three layers stop that:
+
+- **The walk refuses the name.** A file whose repository path holds a control
+  character (U+0000 to U+001F, which includes tab, newline, carriage return and
+  escape; DEL; or a C1 control, U+0080 to U+009F) is not opened, parsed or
+  searched. It is recorded as skipped with reason `control_char_in_path`, by a
+  full index and an incremental update alike (`internal/acquire/fs/controlpath.go`).
+- **Every one-line field stays on its line.** In an answer's text, every field
+  written into a line of any section (summary, notes, names, paths, `why`,
+  provenance, verdict, redirect, rename and session lines, and an error's
+  message and hint) has each control character, and U+2028 and U+2029, replaced
+  by U+FFFD (`internal/mcp/textsafe.go`). This covers names a parser took from a
+  string and indexes written before the walk refused such paths.
+  `TestRenderTextKeepsEveryFieldOnItsLine` sets every string field of an answer
+  to a forged banner, so a field added later is held to the rule too.
+- **An excerpt cannot close the evidence block or open a model's turn.**
+  Excerpts under `SOURCE EVIDENCE` keep their lines, tabs and indentation,
+  with three exceptions: a CRLF ending is shown as a newline and any other
+  control character as U+FFFD; a line that starts (after blanks) with `===`,
+  the shape of a section banner, or with a role heading (`### system`,
+  `### user`, `### assistant`, `### instruction`) is shown with `| ` in front
+  of it; and a chat-template or role token (`<|name|>`, also with fullwidth
+  bars, `<<SYS>>`, `<</SYS>>`, `[INST]`, `[/INST]`) has its brackets shown as
+  look-alikes (`‹ ›`, `⁅ ⁆`), so the word stays readable but the token is
+  gone. The same rules (`internal/untrusted`) apply to the repository text in
+  hook answers (a read outline, a search answered from the index) and in the
+  failing-code slice `hook wrap` adds to a failed command's output.
+- **Each evidence block names the file version it shows.** The heading of an
+  excerpt carries `[content_hash=...]`, the first 16 hex digits of the index's
+  hash of that file, and the structured result carries the whole hash as
+  `content_hash`. A hash that is not plain hex is not shown.
+
+The structured result (`structuredContent`, sent on the `standard` and `full`
+profiles and wherever `mcp.structured_content` is set) runs its excerpts through the
+same defusing as the text, and the answer carries
+`trust {untrusted_fields, preamble}` naming the fields that hold repository
+content; JSON escapes control characters. Every CLI command writes its output and its
+error lines through one writer that replaces each control character it is
+given (an escape, a carriage return, BEL, DEL, a C1 control, an invalid UTF-8
+byte) with U+FFFD, keeping newlines and tabs, so an escape sequence in an
+indexed name or path cannot set the terminal's title, recolour it or rewrite
+the screen, whichever command prints it. GraphLume's own colours and line
+redraws are written with a marker drawn at random when the process starts and
+never printed, and the writer turns only those markers into escape sequences,
+after it has replaced the escapes the text held; an index cannot hold a marker
+it never saw (`internal/cli/termsafe.go`). The status line printed for Claude
+Code and the output of a command run by `hook wrap` are passed as they are.
+`--json` output is escaped by the encoder.
+
 ## The HTTP transport
 
 `graphlume serve` speaks stdio unless `--http` is given. Over HTTP:
@@ -287,7 +391,8 @@ Each token also has a role: `viewer` (the default) never writes, even on a
 server started with `--allow-edits`; `editor` may write when the server allows
 edits; `admin` may also list every project registered on the server's machine.
 A role only narrows what the server allows.
-The file is read once at start and a malformed one stops the server. See
+The file is read at start, when a malformed one stops the server, and again on
+`graphlume reload`, when a malformed one leaves the loaded tokens in place. See
 [sharing one index with a team](guides/protocols.md#sharing-one-index-with-a-team),
 including what it is not: there is no SSO, no user directory and no
 per-repository permission.
@@ -297,18 +402,90 @@ including through a tunnel the user runs, can query the whole index for as long
 as the server runs. There is no TLS in the binary; a remote client should reach
 it through an HTTPS tunnel or proxy.
 
+## The portal hub
+
+`graphlume ui` serves the portal from a hub on a loopback address. The hub
+refuses a `Host` that is not this machine and a cross-origin request, so a
+web page in the browser cannot read it, and the index is opened read-only.
+
+Every route that answers with project data (a project's API, the pre-hub
+`/api/v1/…` routes, the project list, the cleanup inventory) and every
+write (attach and detach, the Indexes page's cleanup of a project's
+GraphLume files, and starting `graphlume enrich`) needs the hub token, a
+256-bit value made at each start and compared with `crypto/subtle`. Only the
+health route `GET /api/v1/hub` and the page's static files answer without it.
+
+- No route returns it. The hub writes it to `<pid>.hub-token` in the process
+  registry's directory (beside the user config, mode 0700; the file is 0600)
+  and removes it when it stops.
+- A script sends it in the `X-GraphLume-Hub-Token` header.
+- A browser holds a session cookie instead. `graphlume ui` prints the page's
+  URL with the token as `?hub_token=…` (`login_url` in `--json`), for copying;
+  a `ui` that joins a running hub reads it from the file. The first visit to
+  that URL is answered with the `graphlume_hub` cookie, whose value is an
+  HMAC-SHA256 keyed by the token (never the token), HttpOnly,
+  `SameSite=Strict` and `Path=/`, and a redirect to the same address without
+  the token. No script on the page sees the token or the cookie.
+- `--open` does not put the token in the browser's command line, where any
+  process on the machine can read it. It writes a one-time code (32 random
+  bytes, hex) as a 0600 file in `~/.graphlume/hub-login/` (0700) and opens
+  `/login?code=…`. The hub accepts a code once, within 60 seconds of its
+  write, deletes it, and sets the same cookie. A `ui` that joins a hub it
+  cannot show to be its own (the process registry does not list that pid at
+  that address) opens the plain page, with no code.
+- A page opened without a session shows the page and is told to open the
+  printed link; it reads nothing.
+
+What it does not protect: a process running as the same user can read the
+token file and the login-code directory, as it can read the index and every
+file GraphLume writes. The token stops other local users and processes that
+can reach the port but not the user's files. Cookies are scoped to the host,
+not the port: two hubs on one machine share the cookie's name, and the later
+login replaces the earlier one's cookie (each hub accepts only its own).
+Before 1.1.0 the health route returned the token to anyone who asked, and a
+page read the index without it.
+
 ## Source content does not leave the machine
 
 By default, nothing GraphLume does makes a network request.
 
-- Storage is a local SQLite file at `.graphlume/index.db`, which `init`
-  `.gitignore`s so it is never committed.
-- Git access is in-process through `go-git`. GraphLume deliberately does **not**
-  shell out to a `git` binary: it may be absent, it behaves differently across
-  versions, and spawning subprocesses from a tool that runs over untrusted
-  repositories is an attack surface the project declines to open.
-- The single binary has no update check, no analytics, and no telemetry
-  destination configured.
+- Storage is a local SQLite file at `.graphlume/index.db`, mode 0600 with its
+  `-wal` and `-shm`, in a directory created 0750, which `init` `.gitignore`s
+  so it is not committed by accident. A `.graphlume`, `index.db`, `-wal` or
+  `-shm` that is a symbolic link is refused by every command (`store.Open`,
+  `init`, the index lock), so a repository that commits `.graphlume` as a link
+  cannot have the index written, or read, outside it.
+- The other files GraphLume writes in `.graphlume/` (the index lock and its
+  `.pid` note, `reindex.pending`, `writer.lease` and its pid, the enricher's
+  rerun request and logs, the audit log) are opened through `internal/safefile`,
+  which refuses a path that is a link, a dangling one included: an `Lstat`
+  first on every OS, and `O_NOFOLLOW` on Unix so a link put in place after the
+  `Lstat` is refused too. A repository that commits `reindex.lock.pid` as a
+  link to `~/.zshrc` gets an error, not a rewritten profile.
+- A repository that commits anything under `.graphlume/` is refused by `init`,
+  the index lock and the hook-run indexer: `git ls-files -- .graphlume` is run
+  read-only (fsmonitor off), and a non-empty answer names the count and the fix,
+  `git rm -r --cached .graphlume`. Without git, or outside a repository, there
+  is nothing committed and nothing is refused.
+- Git history is read in-process through `go-git`. A `git` binary is run only to
+  *read*, and only where go-git cannot: a repository using an extension go-git
+  does not implement (linked worktrees turn one on), and the working tree's
+  status and diff that `prompt` and `handoff` need. Every such call is a fixed
+  subcommand with the repository's own fsmonitor, signature, external-diff and
+  textconv hooks turned off, and git never prompts or takes an optional lock. A
+  binary that is absent makes those answers unresolved, never wrong.
+- The single binary has no analytics and no telemetry destination configured,
+  and checks for nothing on its own. `graphlume version --check` and
+  `graphlume upgrade` make one request to the release host, only when you run
+  them (recorded in the network ledger, refused under `GRAPHLUME_OFFLINE`). See
+  [egress](operations/egress.md).
+- The requests it does make once you consent (indexer provisioning, the
+  semantic model) all leave through one download path, which records each one
+  in `~/.graphlume/network.jsonl` (time, host, file) before sending it and does
+  not send a request to the network it cannot record (a request to this machine,
+  such as an offline bundle on `127.0.0.1`, only warns). `graphlume stats --card` counts them;
+  the normal count is 0. Package managers GraphLume runs to install an indexer
+  make their own requests, which that count does not include.
 
 **Telemetry is off by default and is currently not wired at all.** OpenTelemetry
 support exists in `internal/observe`, but it is enabled only by calling
@@ -353,6 +530,373 @@ suite runs with telemetry disabled.
 Errors recorded on spans carry only `error.type` (the Go type name). The error
 *string* is never exported, because an error message routinely contains a path.
 
+## What the tools that take a path can read
+
+An MCP caller is not trusted to name only files it should see. `outline` and
+`skeleton`, which return a file's text, and `precheck`, which takes content for
+a path, hold every path to the repository:
+
+- An absolute path, a `..` path, a drive or UNC path, and a symlink that leads
+  out of the repository are refused.
+- Anything under `.graphlume/` (the audit log, which holds other sessions' ids
+  and task text) or `.git/` (its config) is refused, by name and through a link.
+- Environment files, key files and credential files are refused, whatever their
+  extension.
+- A file over `index.max_file_bytes` is refused, and a FIFO, socket or device is
+  not opened at all.
+
+The same holds over `serve --http`, where the caller is a remote token holder.
+The CLI `outline <file>` follows the same rules: an absolute path inside the
+repository is accepted; for a file elsewhere, run it with `--project` pointing
+at the repository that holds the file.
+
+## The audit log records no arguments
+
+`--audit-log` writes one JSON line per call. Since 1.1.0 a line holds the tool,
+the outcome, sizes and timings, the arguments' **shape** (each top-level name,
+its JSON type and its size; a name that is not an identifier is written as
+`(invalid)`) and `arg_hash`, a salted SHA-256 of the tool and its canonical
+arguments, so a repeated call can be spotted without recording what was asked.
+The arguments themselves are never written: the one place an event is recorded
+reduces it, so no caller can persist them.
+
+A stdio `serve` that a client starts in a project with no index yet answers
+every call with what to run. Those calls are recorded too, with outcome
+`no_index`. The log a project names is usually `.graphlume/audit.jsonl`, and
+`serve` never creates `.graphlume/`: only `graphlume init` does. So the records
+are kept in memory (4,096 at most) and written, ahead of any later line, when
+the index appears; a log whose directory already exists is written at once. A
+server that ends while the directory is still absent logs how many records it
+did not write.
+
+The salt is per user, not per process or repository: `audit.salt`, mode 0600 in
+a 0700 directory, beside the user configuration (`GRAPHLUME_CONFIG_HOME` when
+set). It is created exclusively, so concurrent servers agree on one, and it is
+tightened if someone made it readable. Hashes match across restarts, and a log
+that is shared does not carry a salt.
+
+Logs written before 1.1.0 may hold raw arguments (task text, pasted diffs).
+`graphlume stats` says when a log does, and `graphlume stats --purge-args FILE`
+rewrites it without them, keeping every other field and the owner-only mode.
+Stop servers writing to the log first: the rewrite replaces the file, so one
+still appending to the old file loses those lines. The log rotates at
+`audit.max_mb` (100 by default) under a lock that every writing process takes,
+and rotated files are removed only by `audit.max_backups` or
+`audit.retention_days`, which only the user configuration can set; a
+repository's `.graphlume.yml` cannot shorten its own record. See
+[rotating it](guides/protocols.md#rotating-it).
+
+Exporting the log (`audit.syslog`, `audit.otlp_endpoint`, `audit.export_file`
+in the user configuration only) is off by default. Every string value of a
+line is redacted before it reaches an export, the export file is 0600 and
+never written through a link, and an export that is slow or down drops lines
+(counted, and warned about once) rather than delaying a call. See
+[sending the log elsewhere](audit-fields.md#sending-the-log-elsewhere).
+
+## Snapshots are untrusted input
+
+`graphlume snapshot pull --from FILE` installs an index someone else built, so
+the file is treated as hostile. It reads a local file only: nothing is
+downloaded. It is unpacked into a staging directory created 0700 inside the
+index directory and removed when the pull returns, whether or not it
+succeeds (the modes are listed under
+[File and directory permissions](#file-and-directory-permissions)). Before the
+live index is touched:
+
+1. The file's SHA-256 must match `--sha` or `FILE.sha256`; there is no way to
+   skip the check.
+2. It may hold only `index.db` and `manifest.json`, as regular files, within
+   size caps enforced on the bytes *decompressed* (a compression bomb stops at
+   the cap), and no path may leave the staging directory.
+3. `index.db` must match the SHA-256 and size in the manifest, open read-only at
+   exactly this build's schema version, and carry no table, trigger or view this
+   build does not create.
+4. It must pass `PRAGMA integrity_check` and the graph invariants that
+   `doctor --verify-index` runs.
+5. Every `files.path` must be a clean, relative, forward-slash path inside the
+   repository (no absolute, drive, UNC or `..` path).
+6. Symbol signatures and doc comments, and every file's stored search text (in
+   `file_blobs`, with its `files_fts` row), are
+   redacted again with the redactor local indexing uses: a secret-bearing file
+   such as `.env` is suppressed whole and credentials elsewhere are masked, with
+   the search index and definition rows rebuilt from the redacted text. A pulled
+   index never serves a secret a local build would have masked. The candidate is
+   opened for writing only when something changes.
+
+`index pull` applies the same checks (5 and 6 included) to an index CI built.
+
+Only then is it swapped in, under the index lock that writers take, and an
+existing index is replaced only with `--force` (kept as `index.db.bak` until the
+next successful `graphlume index`). Invariants are carried from the old index into
+the new one only when the old index carries this machine's stamp: one a
+repository committed is not trusted to supply approved invariants. A corrupt, oversized or tampered file leaves the current
+index untouched. `snapshot pack` copies the database with `VACUUM INTO`, so
+committed write-ahead-log frames are in the file, and holds the index lock only
+for the copy.
+
+## An index this machine did not build is not read
+
+A repository can commit its own `.graphlume/index.db` with `git add -f`. None of
+the snapshot checks above apply to a file that is simply there, and its rows
+(files that do not exist, edges marked exact that no compiler proved, text that
+was never redacted) would be served. So:
+
+- Every index GraphLume creates is stamped as it is migrated: a random nonce and
+  HMAC-SHA256 of it under a 32-byte key in `~/.graphlume/index-trust.key`
+  (mode 0600, directory 0700), which never leaves the machine
+  (`store/stamp.go`, migration 0022). `snapshot pull` and `index pull` stamp the
+  index they install after their checks; `index export` and `snapshot pack` drop
+  the stamp from the copy, so a published snapshot carries nothing that verifies
+  anywhere.
+- Every door to a project index checks the stamp when it opens one
+  (`internal/cli/opendb.go`): every read command, `serve` (the MCP server,
+  including when it reopens a replaced index), the portal, the Claude Code
+  hook, estate members, and every command that writes. An index whose stamp
+  does not verify is refused, and the refusal says why: `git tracks it` when
+  `git ls-files` lists it (run read-only, fsmonitor off), otherwise that it has
+  no stamp from this machine.
+- `init` does not call such a project "already set up": it moves the index
+  aside as `index.db.untrusted-<time>` and builds a new one. `graphlume index`
+  and every other command that writes do the same, so an incremental update
+  keeps none of its rows. Nothing is deleted.
+- An index GraphLume 1.0 built on this machine has no stamp. When the key is
+  first made, the indexes that `init` registered in `~/.graphlume/registry.json`
+  are recorded (`index-trust-legacy.json`); entries the portal added for an index
+  it found are not. Such an index, when git does not track it, is put once
+  through the snapshot checks (this build's schema and no other object,
+  `integrity_check`, clean stored paths, the graph invariants, symbol and file
+  text redacted again), stamped, and taken off the list. One that fails is
+  treated as foreign.
+
+`status`, `doctor` and `migrate` open the index without this check to report on
+it; they serve no rows to an agent. The stamp proves where an index was made,
+not what it says: anyone who can write the user's files can also read the key.
+In a container whose home directory does not persist, every index is foreign
+after a restart and is rebuilt; mount `~/.graphlume` to keep the key.
+
+## Cached compiler indexes are checked before every import
+
+Compiler indexes (`.scip`) live in the user cache directory, not the
+repository. GitHub's digest of a pulled artifact zip is checked once, at
+download. From then on each index's own SHA-256, recorded in its sidecar (by
+CI, by the run that built it, or by `scip pull` right after extraction for
+artifacts from older Actions), is checked before every import: resolve's reuse,
+adopting a pulled index, `scip pull` and the refresh-time restore. A mismatch
+removes the index; it is never imported, and the indexer runs instead
+(`scip pull` reports `digest_mismatch`). A sidecar written before 1.1.0 has no
+digest: its index is accepted once on size, as before, and the digest is
+recorded then. The digest detects an index changed on its own; it is not a
+signature, since anyone who can write your cache directory can rewrite the
+sidecar too.
+
+The cache key and the CI build-inputs digest read build configuration only
+inside the repository: a tsconfig `extends` or a build file that leads out of
+it is recorded as `outside-repository`, not read.
+
+## Prompt grounding is opt-in
+
+`graphlume prompt` and the `prompt` tool add candidate symbols, tests and changed
+files to a prompt only when you turn grounding on (`prompt_grounding.enabled` in
+the *user* config, `--ground`, or `GRAPHLUME_PROMPT_GROUNDING=1`, which wins).
+A repository's own `.graphlume.yml` cannot turn it on. Grounding makes no
+network request: it reads the local index and runs read-only `git`. What it adds
+is wrapped in `<graphlume_context readonly>` with control characters removed,
+every path is checked to exist, and a prompt it cannot ground in its time budget
+is returned unchanged.
+
+## The semantic search model
+
+Semantic search is the one feature that can make GraphLume download something
+other than a compiler indexer, so it is off until the machine's owner turns it
+on, and what it fetches is pinned.
+
+| Question | Answer |
+|---|---|
+| What is downloaded? | Nothing by default: release binaries carry the model (`blink-code-16m-int8.glsm`, about 17 MB) compiled into the binary and checked against its pinned SHA-256 before it is used. Other builds (`go install`, a source build) need `--model-dir` or `GRAPHLUME_MODEL_MIRROR`; nothing is downloaded by default. The file is converted by `scripts/release/semanticmodel` from the upstream weights (`minishlab/blink-code-16M`) at a pinned upstream commit. The model card's metadata declares the MIT license; the repository has no LICENSE file and names no copyright holder for the weights, so the licence written beside the file states that and the card's attribution, and invents no copyright line. The converter is deterministic, so anyone can rebuild the file and compare its SHA-256. |
+| Who decides? | You. A terminal answer at the `init --all` question, `--yes`, `init --semantic`, or `graphlume semantic enable`. The yes is recorded in your **user** config (`semantic:`), never in the repository, and names the SHA-256 it was given for. |
+| Can a repository enable it? | No. A `semantic:` key in `.graphlume.yml` is ignored with a warning on stderr, the same structural asymmetry as the execution settings above (`TestRepoConfigCannotEnableSemantic`, `TestRepoConfigSemanticKeyWarns`). A clone can neither download the model nor switch the feature on or off. |
+| Can an agent? | No. `internal/mcp` may not import the download or fetch packages (checked by `tests/architecture`), and `TestNoMCPToolCanEnableSemantic` walks every registered tool. An agent can only use the model once you have enabled it. |
+| What is verified? | The size and SHA-256 compiled into the binary. A download that differs by one byte is refused, its temporary file removed and no consent recorded. A cached or `--model-dir` file is verified again before it is used, and a model that no longer matches is not loaded: results fall back to lexical search with one message. |
+| What does a changed pin do? | Consent names the exact SHA-256. A GraphLume release that pins a different file is not covered by your earlier yes: at a terminal you are asked again, and without one `semantic enable` stops unless you pass `--yes`. Until then search stays lexical. |
+| Which address is contacted? | The release URL compiled into the binary, over HTTPS; or, if you set it, `GRAPHLUME_MODEL_MIRROR`. Plain HTTP is accepted only for a loopback address, and a redirect must stay on HTTPS. Nothing about you or the repository is sent: it is a plain `GET` of a file name. |
+| Can I forbid it? | `GRAPHLUME_OFFLINE=1` makes every download fail clearly (the model cache and `--model-dir` still work), including indexer provisioning and every download `init`'s setup guide would otherwise offer. An administrator can forbid it for every user of a machine, or allow only named model digests and hosts, with the [OS policy lock](#the-os-policy-lock); `--yes` and `semantic enable` do not override it. |
+| Air-gapped machines | Copy the file to a directory and run `graphlume semantic enable --model-dir DIR`: it is verified against the same SHA-256 and installed into `~/.graphlume/models` without the network. |
+| Where does the model run? | In-process, in pure Go (no CGO, no ONNX runtime, no subprocess). Queries and symbol text are embedded on this machine and never leave it. |
+| What is stored? | Per embedded symbol, in `.graphlume/index.db`: a vector (256 int8 values and 32 bytes of sign bits), the scale and a hash of the embedded text. The text of a symbol is its split name, container, signature and first doc line, which the index already holds. `graphlume semantic disable` deletes the vectors. |
+
+A semantic hit is a discovery mode, never evidence: it can pick where a search
+starts, and nothing it finds is reported as `exact` or given a confidence it did
+not earn from the graph.
+
+What is not protected: the vectors are a lossy encoding of symbol names and doc
+lines and sit in the same unencrypted index file as the names themselves, so
+they widen nothing an index reader could not already see. The model's upstream
+weights are trusted to the extent the pinned commit is; the checksum proves the
+file is the one GraphLume's maintainers converted, not that the upstream model
+is free of bias.
+
+## The OS policy lock
+
+An administrator can lock down what GraphLume may fetch and run on a machine,
+for every user, with a policy file:
+
+| System | Path | Accepted only when |
+|---|---|---|
+| Linux, macOS | `/etc/graphlume/policy.json` | owned by root, and neither it nor its directory is group- or world-writable |
+| Windows | `%ProgramData%\GraphLume\policy.json` | owned by Administrators, SYSTEM or TrustedInstaller, and no allow entry that applies to the file lets anyone else write it |
+
+```json
+{
+  "allow_network_downloads": false,
+  "allowed_model_sha256": ["<sha256 of the semantic model asset>"],
+  "allowed_model_hosts": ["mirror.corp.example"],
+  "enforce_audit_redaction": true,
+  "allow_repo_build": false
+}
+```
+
+Every key is optional. A file that fails the ownership check, does not parse,
+names a key this build does not know, or holds a malformed digest or host is
+**refused as a whole**, never half-applied: every command prints a warning and
+`graphlume doctor` fails (exit 3) with what to fix.
+
+| Key | Effect |
+|---|---|
+| `allow_network_downloads: false` | nothing is downloaded: no indexer is provisioned (on any channel: release, `go install`, npm, NuGet, container image), `init`'s setup guide says so before it offers anything and then asks about and runs nothing that downloads (no `brew`, `rustup`, `go mod download` or indexer install, whatever the answer), and the semantic model comes only from the cache or `--model-dir`. `--yes`, `--semantic` and `semantic enable` do not override it |
+| `allowed_model_sha256` | the semantic model assets that may be downloaded, installed from `--model-dir`, or loaded from the cache |
+| `allowed_model_hosts` | the hosts a model may be downloaded from: the release host and `GRAPHLUME_MODEL_MIRROR` alike, as `host` or `host:port`. It is checked on the URL the request is sent to; a redirect must still stay on HTTPS |
+| `enforce_audit_redaction: true` | this build never writes a call's arguments to the audit log; under this key `doctor` also fails while the project's audit log holds arguments recorded before 1.1.0, naming `graphlume stats --purge-args` |
+| `allow_repo_build: false` | no repository's own build runs, on the host or in a container: `--allow-repo-build` is ignored with a warning, a build agreed to in the user config (`accuracy.indexers.repo_builds`) is not run, and `init` does not offer one. That covers Java (Maven or Gradle, natively and under the docker runner or `accuracy.indexers.containers`: the container keeps the build off the host, but the repository's build scripts and plugins still run in it), C# (MSBuild and NuGet restore) and C/C++ (the compilers in `compile_commands.json`); each is reported as blocked, naming the layer that forbids it, and its files keep their tree-sitter index. Rust is still indexed, with build scripts and procedural macros off and cargo offline. The indexing plan and the step that runs an indexer both apply the key themselves, so no caller can get past it by passing the flag |
+
+Without `allow_repo_build: false`, a repository build runs only once you
+have agreed to it: C/C++, C# and Java need `--allow-repo-build` or
+the per-repository, per-language answer `init` records in
+`accuracy.indexers.repo_builds`. That answer records the repository's
+identity as well as its path: the root commit, the normalised origin URL and
+the root directory's inode (a repository with no commits or no origin is
+identified by inode and path). A different repository later put at the same
+path, or an answer recorded by an older build without an identity, allows
+nothing: `init` asks again, a run that cannot ask refuses, and `doctor`
+reports it under "repo build consent".
+
+Java under the docker runner (`accuracy.indexers.runner: docker`, or `java`
+in `accuracy.indexers.containers`) needs the same answer. The container keeps
+the build off the host, but Maven or Gradle still run the repository's build
+scripts and plugins inside it, so nothing is started until you have agreed
+for that repository. The container is never given the checkout to write to:
+the build runs on a disposable copy of it (under podman, on an overlay whose
+writes are discarded). It is also given GraphLume's own output directory,
+the build-cache directory under `container_workcopy`, and `~/.m2` only under
+`mount_local_artifacts`; not the rest of the host. It has no network
+(`--network=none`, with Maven and Gradle told to resolve offline) unless
+`accuracy.indexers.java_network: true` is set in the user config. A build
+whose dependencies are not already in the cache needs that setting; with
+`container_workcopy` the downloads are kept between runs, so it can be
+turned off again, or `java_offline` can drop the network by itself once one
+online run has filled the cache. The memory and CPU limits below apply to it
+as to every indexer container.
+
+The image holds no JDK the build runs on: its `scip-java` script asks coursier
+for JDK 21, then 17. With `--network=none` that could not work on a machine
+that had never built, so the JDKs are fetched apart, as the Node packages
+below are. One container for each release runs the image's own
+`coursier java --jvm <release>`: it has the network and GraphLume's own
+directory (`jvm-tools`, mode 0700, beside the toolchain directory), no mount
+of the repository, and a working directory GraphLume has just emptied. The
+build container gets that directory's coursier cache read-only, with
+`COURSIER_MODE=offline`, and still has `--network=none`, so no container has
+the network and the repository together and one repository's build cannot
+change the JDK the next one runs on. The fetch is one line in the network
+ledger, is refused under `GRAPHLUME_OFFLINE` and `allow_network_downloads:
+false` (no container starts, and the run says the JDKs are not cached), and
+is not repeated once it has succeeded for that image. If it fails the
+repository is not opened in a container. It trusts coursier's JVM index and
+the JDK vendor over TLS; GraphLume holds no checksum of a JDK.
+
+What cannot be fetched apart is whatever only the repository names: its
+dependencies and build plugins, the Gradle or Maven distribution a wrapper
+(`gradlew`, `mvnw`) asks for, and a JVM named in its `lsif-java.json`.
+Fetching those means reading the repository's build, so they stay behind
+`java_network`, which you set knowing it puts a network beside that
+repository. A container given the network by `java_network` is not given
+the `jvm-tools` cache at all and fetches its own JDK as before; a repository
+with an `lsif-java.json` is not given it either, and with no network its
+build fails as before; a `container_workcopy` home that an earlier online
+run already put a JDK in goes on using that one.
+
+The scip-typescript and scip-python containers (the docker runner) only read
+the checkout, so they are given it read-only (`:ro`), with
+`--cap-drop=ALL` and `--security-opt=no-new-privileges`. A TypeScript project
+without a `tsconfig.json` is indexed with a tsconfig GraphLume infers and writes
+to the output mount; scip-typescript's own `--infer-tsconfig`, which writes into
+the project, is never used in a container, and if the inferred tsconfig cannot
+be written the project is not indexed and the run reports why. Their image is plain
+Node, so the pinned indexer package has to be fetched once, and a cloned
+repository must not decide where from: npm reads a `.npmrc` from its working
+directory (registry, scoped registries, proxy, CA file, `script-shell`,
+`node-options`), and `npx` runs a copy of the package it finds in that
+directory's `node_modules` in place of the pinned one. So no container has the
+network and the repository together. The fetch is its own container: it has the
+network and GraphLume's own directory (`node-cache`, mode 0700, beside the
+toolchain directory, mounted at `/npm-cache`), the repository is not mounted,
+and it runs `npm install` of the exact pinned version from
+`https://registry.npmjs.org/`, named on the command line, without install
+scripts, in a directory GraphLume has just emptied. The container that reads
+the repository always has `--network=none`, starts the installed package
+directly (neither `npx` nor `npm` runs there), and has `/npm-cache` read-only,
+so what runs on one repository cannot change what runs on the next. If the
+fetch fails the repository is not opened in a container. Once that exact pin is
+installed no later run fetches; a new pin is fetched once. Under
+`GRAPHLUME_OFFLINE` or `allow_network_downloads: false` the fetch container
+is not started: the run reports that the package is not cached and how to
+allow one fetch. The fetch is one
+line in the network ledger. It trusts the npm registry over TLS for the pinned
+version and its dependencies: the tarball digests GraphLume records are checked
+when it installs an indexer on the host, not in this container. Every indexer
+container is bounded by
+`--memory` and `--cpus` from `accuracy.indexers.container_memory` (default
+`4g`) and `accuracy.indexers.container_cpus` (default `2`), user config only.
+
+**Restrictions only tighten.** The same keys may also be written in the
+environment (`GRAPHLUME_OFFLINE=1` is `allow_network_downloads: false`), in
+the user config and in `.graphlume.yml`, each under `restrictions:`. They are
+applied strongest first, policy > environment > user config > `.graphlume.yml`,
+and a weaker layer may add a restriction but never remove one: a value that
+would relax what a stronger layer set (`GRAPHLUME_OFFLINE=0`,
+`allow_network_downloads: true`, a host or digest outside the list above it) is
+ignored, printed as a warning, and listed by `doctor` under
+`rejected overrides`. So a cloned repository can make GraphLume more careful,
+never less, and cannot name a URL or a host to fetch from: there is no key for
+one, and a host it lists can only narrow the allow-list.
+
+Restrictions are a separate path from settings. Settings such as prompt
+grounding still resolve environment > flag > user config > default, in either
+direction; a restriction is enforced where the download or build would happen.
+
+Tests: `TestOSPolicyMonotonicPrecedence`, `TestLowerLayersOnlyTighten`,
+`TestPolicyLockBeatsEnvFlagAndRepo`, `TestPolicyFileWithLooseOwnershipRefused`,
+`TestUntrustedRepoCannotSetModelURLOrHost`,
+`TestPolicyForbidsSemanticDownloadEvenWithYes`,
+`TestPolicyForbidsIndexerProvisioning`, `TestIndexerSetupGuideHonoursOfflineAndPolicy`,
+`TestDoctorExitCodes`, `TestDoctorModelIntegrityOffline`.
+
+## File and directory permissions
+
+- `~/.graphlume`, which holds the index-trust key, the project registry and
+  hub state, the network ledger and provisioned indexers, is created 0700.
+  One an earlier build created 0750 is tightened to 0700 by the next
+  `graphlume` command (`internal/cli/userdir.go`, `safefile.MkdirPrivate`).
+  The files with secrets in it (`index-trust.key`) are 0600.
+- Every SQLite connection GraphLume opens (the index, the hooks ledger, the
+  reader pool) runs with `trusted_schema=OFF`, so a database a repository or
+  a snapshot supplied cannot run SQL functions with side effects from its
+  views, triggers or CHECK constraints, and with `cell_size_check=ON`, so a
+  malformed page is reported as corruption instead of being read past
+  (`store/sqlite.go`, `connectionPragmas`).
+- `graphlume export` writes its file with mode 0666 less your umask, the mode
+  a shell redirection would give it: under `umask 077` it is 0600. It is never
+  forced to 0644.
+
 ## What is NOT protected
 
 Stated plainly. A security document that only lists wins is a marketing document.
@@ -363,9 +907,10 @@ FTS-indexed file content. Anyone who can read that file learns a great deal abou
 the codebase. It is `.gitignore`d, not protected. On a shared machine, ordinary
 filesystem permissions are the only control.
 
-**Search rows contain file content verbatim.** `files_fts` stores the original
-text so `snippet()` can return real source. This is a copy of your source inside
-the index. Deleting a file removes its rows, but the index is not a
+**The index holds a copy of your source.** `file_blobs` keeps each file's
+(redacted) text once, zstd-compressed, so search can show real source;
+`files_fts` indexes the words without keeping the text. This is a copy of your
+source inside the index. Deleting a file removes its rows, but the index is not a
 content-addressed store you can audit for leftovers.
 
 **Secrets are redacted before they reach the index.**
@@ -376,7 +921,39 @@ being filtered on the way out. `RedactFile` classifies by path first, so an
 entire `.env` or private key is suppressed wholesale rather than pattern-matched
 line by line. Verified: a repository containing `AWS_KEY=AKIAIOSFODNN7EXAMPLE`
 in both a `.env` and a Go constant yields no match for that key from
-`graphlume search`, and zero rows in `files_fts` containing it.
+`graphlume search`, and no stored text in `file_blobs` containing it.
+
+Content redaction recognises these credential shapes on their own, with no
+name beside them, and names each in its placeholder: private keys
+(`private-key`), credentials in a URL (`connection-string`), AWS access keys,
+GitHub, Slack, Stripe secret and Google API keys, JWTs, OpenAI (`openai-key`,
+`sk-` and `sk-proj-`), Anthropic (`anthropic-key`, `sk-ant-`), GitLab
+(`gitlab-token`, `glpat-`), npm (`npm-token`, `npm_`), PyPI upload tokens
+(`pypi-token`), Hugging Face (`huggingface-token`, `hf_`), SendGrid
+(`sendgrid-key`, `SG.`), DigitalOcean (`digitalocean-token`, `dop_v1_`),
+Shopify (`shopify-token`, `shpat_`), Twilio API keys (`twilio-key`, `SK`) and
+the `AccountKey=` of an Azure storage connection string (`azure-storage-key`).
+Short prefixes that also occur in ordinary code (`sk-`, `hf_`, `npm_`, `SK`)
+must start a word and be followed by a body of the token's own length, so a
+CSS class such as `sk-progress` is left alone. Anything else is caught only
+beside a credential-like name (`password=`, `api_key:`). The rule set has a
+version, `security.RedactorVersion` (now 2), bumped whenever a detector is
+added. Each index run records the version its stored text was written under
+(`index_runs.redactor_version`, migration 0023). An incremental pass skips a
+file whose content is unchanged, so on its next writable open (`index`,
+`watch`, and `serve` with `--watch` or its edit refresher) an index written
+under an older version has its stored file text, definition text, signatures
+and docs redacted again under the current rules, in one transaction, and the
+new version recorded; after that the check is one read. A read-only open never
+rewrites.
+
+Text that is kept to a length limit is redacted before it is cut. A symbol's
+signature (240 bytes), its doc comment and rationale comment (300 characters
+each), a field of the infrastructure report (400 bytes) and a dependency's
+declaration in `deps.db` (200 characters) are each a piece of longer text,
+and a credential the limit cuts through would no longer look like one. The
+credential is found in the longer text and replaced whole by its placeholder;
+for a signature that means reading up to 4096 bytes past the limit.
 
 Redaction runs **unconditionally**, and there is no setting that suggests
 otherwise: neither repository config nor the resolved `Config` has a

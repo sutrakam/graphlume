@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/sutrakam/graphlume/internal/analyze"
@@ -48,14 +49,78 @@ func NewRegistrySink(w *registry.Writer) *RegistrySink {
 func (s *RegistrySink) WriteFile(ctx context.Context, facts FileFacts) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.writeFile(ctx, facts)
+}
 
+// WriteFiles persists files in order under one savepoint, which is what makes
+// it cheaper than WriteFile for each: a savepoint costs two statements, and
+// SQLite copies each page a savepoint's rows change into its journal once
+// per savepoint, and the pages every file touches (the tail of each index)
+// were copied for every file.
+//
+// It leaves exactly what WriteFile leaves for each in turn. Rows are numbered
+// in the order they are written, the same order either way; and when one
+// file's rows cannot be persisted, the whole batch is rolled back, which
+// returns the row numbers too, and its files are written again one at a time,
+// each under its own savepoint as WriteFile does. See BatchSink.
+func (s *RegistrySink) WriteFiles(ctx context.Context, files []FileFacts) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(files) > 1 {
+		n, ok, err := s.writeBatch(ctx, files)
+		if ok || err != nil {
+			return n, err
+		}
+	}
+	for i, facts := range files {
+		if err := s.writeFile(ctx, facts); err != nil {
+			return i, err
+		}
+	}
+	return len(files), nil
+}
+
+// writeBatch writes files under one savepoint. ok is false, with nothing of
+// the batch left and no error, when a file's rows could not be persisted.
+// On an error, files[n] is the file it belongs to.
+func (s *RegistrySink) writeBatch(ctx context.Context, files []FileFacts) (n int, ok bool, err error) {
+	if err := s.writer.BeginFile(ctx); err != nil {
+		return 0, false, err
+	}
+	secrets, duplicates := s.secretsFound, s.duplicateSymbols
+	for i, facts := range files {
+		// Without ctx's cancellation; see writeFile.
+		if err := s.writeFileRows(context.WithoutCancel(ctx), facts); err != nil {
+			if rbErr := s.writer.RollbackFile(ctx); rbErr != nil {
+				return i, false, fmt.Errorf("persist %s: %w", facts.File.Path, err)
+			}
+			s.secretsFound, s.duplicateSymbols = secrets, duplicates
+			return 0, false, nil
+		}
+	}
+	if err := s.writer.CommitFile(ctx); err != nil {
+		return len(files) - 1, false, err
+	}
+	return len(files), true, nil
+}
+
+// writeFile is WriteFile with s.mu held.
+func (s *RegistrySink) writeFile(ctx context.Context, facts FileFacts) error {
 	// One file, one savepoint. If persisting this file fails for a reason
 	// local to its rows, undo just those rows and record the file as failed
 	// rather than taking the run down with it — see Writer.BeginFile.
 	if err := s.writer.BeginFile(ctx); err != nil {
 		return err
 	}
-	if err := s.writeFileRows(ctx, facts); err != nil {
+	// The rows are written under ctx without its cancellation. The SQLite
+	// driver watches a context that can be cancelled with a goroutine of its
+	// own for the length of each statement, and that is two thread wake-ups
+	// for every row of a run, all in the one writer every file waits for. A
+	// row is a single INSERT that takes microseconds, and cancellation still
+	// stops the run where it did: the transaction was begun under ctx (and is
+	// rolled back when ctx is cancelled), and the savepoint is released or
+	// rolled back under ctx.
+	if err := s.writeFileRows(context.WithoutCancel(ctx), facts); err != nil {
 		if rbErr := s.writer.RollbackFile(ctx); rbErr != nil {
 			// The rollback failed, so the batch really is doomed. Report the
 			// original cause, not the rollback.
@@ -103,6 +168,12 @@ func (s *RegistrySink) writeFileRows(ctx context.Context, facts FileFacts) error
 	if err != nil {
 		return fmt.Errorf("add file %s: %w", f.Path, err)
 	}
+	// Whether the clock stopped this parse, counted per content. A full
+	// index reads every file whatever the count says; a refresh reads the
+	// count (see skipTooSlow).
+	if err := s.writer.NoteParseClock(ctx, f.Path, f.ContentHash, facts.ClockLimit); err != nil {
+		return fmt.Errorf("clock stop of %s: %w", f.Path, err)
+	}
 
 	// Analysis symbols (endpoints, tables, columns) are written alongside the
 	// parser's, not in a separate pass: they belong to the same file and the
@@ -132,17 +203,22 @@ func (s *RegistrySink) writeFileRows(ctx context.Context, facts FileFacts) error
 	resolveFQNs(f.Path, symbols)
 	symbols, droppedDupes := collapseDuplicateDeclarations(symbols)
 	s.duplicateSymbols += droppedDupes
+	// Each symbol's stable key, from the whole file's list: the owner chain
+	// and the ordinal depend on its neighbours (registry.StableKeys).
+	keys := registry.StableKeys(f.Path, symbols)
 
 	for i := range symbols {
 		sym := symbols[i]
 		sym.FileID = fileID
-		id, err := s.writer.AddSymbol(ctx, &sym)
+		id, err := s.writer.AddSymbolKeyed(ctx, &sym, keys[i])
 		if err != nil {
 			return fmt.Errorf("add symbol %s in %s: %w", sym.Name, f.Path, err)
 		}
 		fqnToID[sym.FQN] = id
-		if registry.HasDefinitionText(sym.Kind) {
-			defSpans = append(defSpans, registry.DefinitionSpan{ID: id, Name: sym.Name, Start: sym.Range.Start.Line, End: sym.Range.End.Line})
+		withID := sym
+		withID.ID = id
+		if sp, ok := registry.DefinitionSpanOf(withID); ok {
+			defSpans = append(defSpans, sp)
 		}
 		if sym.Name != "" {
 			// Also keyed by bare name, so a route naming its handler
@@ -155,8 +231,21 @@ func (s *RegistrySink) writeFileRows(ctx context.Context, facts FileFacts) error
 		}
 	}
 
+	if err := s.writer.SetFileHashes(ctx, fileID, withFamilies(registry.FileHashes{
+		Summary: SummaryHash(f.Language, symbols, registryImports(facts), facts.References),
+	}, facts, symbols)); err != nil {
+		return fmt.Errorf("hashes of %s: %w", f.Path, err)
+	}
+
 	if err := s.writeAnalysis(ctx, f.Path, fileID, facts.Analysis, fqnToID); err != nil {
 		return err
+	}
+
+	if err := s.writer.AddGeneratedFrom(ctx, fileID, generatedRows(facts.Analysis.Generated)); err != nil {
+		return fmt.Errorf("add generated header of %s: %w", f.Path, err)
+	}
+	if err := s.writer.AddSchemaColumns(ctx, fileID, schemaColumnRows(facts.Analysis.Columns)); err != nil {
+		return fmt.Errorf("add schema columns of %s: %w", f.Path, err)
 	}
 
 	if err := s.writeCalls(ctx, f.Path, fileID, facts.Calls, fqnToID); err != nil {
@@ -179,17 +268,20 @@ func (s *RegistrySink) writeFileRows(ctx context.Context, facts FileFacts) error
 
 	for _, ref := range facts.References {
 		if err := s.writer.AddReference(ctx, fileID, registry.Reference{
-			Name:         ref.Name,
-			Kind:         ref.Kind,
-			Receiver:     ref.Receiver,
-			ReceiverKind: ref.ReceiverKind,
-			ArgCount:     ref.ArgCount,
-			Line:         ref.Range.Start.Line,
-			Col:          ref.Range.Start.Col,
-			ValueLine:    ref.Value.Line,
-			ValueCol:     ref.Value.Col,
-			Reassigns:    ref.Reassigns,
-			Block:        ref.Block,
+			Name:            ref.Name,
+			Kind:            ref.Kind,
+			Receiver:        ref.Receiver,
+			ReceiverKind:    ref.ReceiverKind,
+			ArgCount:        ref.ArgCount,
+			Line:            ref.Range.Start.Line,
+			Col:             ref.Range.Start.Col,
+			ValueLine:       ref.Value.Line,
+			ValueCol:        ref.Value.Col,
+			Reassigns:       ref.Reassigns,
+			Block:           ref.Block,
+			ReceiverGeneric: ref.ReceiverGeneric,
+			Header:          ref.Header,
+			TypeArgs:        ref.TypeArgs,
 		}); err != nil {
 			return fmt.Errorf("add reference %s in %s: %w", ref.Name, f.Path, err)
 		}
@@ -205,35 +297,74 @@ func (s *RegistrySink) writeFileRows(ctx context.Context, facts FileFacts) error
 		}
 	}
 
-	// Search rows only for files that actually carry text. Skipped files
-	// (binary, oversized) are recorded in `files` so the gap stays visible,
-	// but they must not pollute the search index.
-	//
-	// A file whose grammar yields no definitions is the exception among the
-	// skipped: it has text and nothing else, and a function name that appears
-	// only in a Perl or Haskell file must still be findable.
-	if len(facts.Content) > 0 && model.TextIndexed(f.ParseStatus, f.ParseError) {
-		// REDACT BEFORE STORING. This is the first of two barriers, and the
-		// more important one: a credential that never enters the index cannot
-		// leak from it later, through search results, an excerpt, a backup of
-		// .graphlume/, or a future tool nobody has written yet.
-		//
-		// RedactFile classifies by path first, so an entire .env or private key
-		// is suppressed wholesale rather than pattern-matched line by line.
-		text, findings := security.RedactFile(f.Path, string(facts.Content))
+	// Search rows for the files that carry text (see hasSearchText), made
+	// ready by PrepareFile in the parse worker, or here when it was not.
+	st := facts.searchText
+	if st == nil && hasSearchText(facts) {
+		st = newSearchText(facts)
+	}
+	if st != nil {
 		// s.mu is already held for the whole of WriteFile; taking it again here
 		// would deadlock on Go's non-reentrant Mutex.
-		s.secretsFound += len(findings)
-		if err := s.writer.IndexFileText(ctx, fileID, f.Path, text); err != nil {
+		s.secretsFound += st.secrets
+		if err := s.writer.IndexExpandedFileText(ctx, fileID, f.Path, st.text, st.expanded); err != nil {
 			return fmt.Errorf("index text for %s: %w", f.Path, err)
 		}
 		// Each function's and method's own text, so a definition deep in a
 		// long file can be found by what it does (migration 0001).
-		if err := s.writer.IndexDefinitionText(ctx, text, defSpans); err != nil {
+		if err := s.writer.IndexDefinitionText(ctx, st.text, defSpans); err != nil {
 			return fmt.Errorf("index definition text for %s: %w", f.Path, err)
 		}
 	}
 	return nil
+}
+
+// searchText is a file's text as the search index stores it.
+type searchText struct {
+	text     string // the content, redacted
+	expanded string // its identifiers split into words (search.ExpandIdentifiers)
+	secrets  int    // the credentials redaction removed
+}
+
+// hasSearchText reports whether the file gets search rows. Only files that
+// actually carry text do. Skipped files (binary, oversized) are recorded in
+// `files` so the gap stays visible, but they must not pollute the search
+// index.
+//
+// A file whose grammar yields no definitions is the exception among the
+// skipped: it has text and nothing else, and a function name that appears
+// only in a Perl or Haskell file must still be findable.
+func hasSearchText(facts FileFacts) bool {
+	return len(facts.Content) > 0 && model.TextIndexed(facts.File.ParseStatus, facts.File.ParseError)
+}
+
+// newSearchText redacts the file's content and expands its identifiers.
+//
+// REDACT BEFORE STORING. This is the first of two barriers, and the more
+// important one: a credential that never enters the index cannot leak from it
+// later, through search results, an excerpt, a backup of .graphlume/, or a
+// future tool nobody has written yet.
+//
+// RedactFile classifies by path first, so an entire .env or private key is
+// suppressed wholesale rather than pattern-matched line by line.
+func newSearchText(facts FileFacts) *searchText {
+	text, findings := security.RedactFile(facts.File.Path, string(facts.Content))
+	// A text the index stores as several rows has each piece expanded on its
+	// own when it is written; expanding the whole here would only be dropped.
+	expanded := ""
+	if len(text) <= registry.FTSChunkBytes {
+		expanded = search.ExpandIdentifiers(text)
+	}
+	return &searchText{text: text, expanded: expanded, secrets: len(findings)}
+}
+
+// PrepareFile redacts the file's text and expands its identifiers for the
+// search index, so the parse worker does it and not the writer: on cal.com it
+// was 1.5 s of the writer's 17 s. See FilePreparer.
+func (s *RegistrySink) PrepareFile(facts *FileFacts) {
+	if facts.searchText == nil && hasSearchText(*facts) {
+		facts.searchText = newSearchText(*facts)
+	}
 }
 
 // SecretsRedacted reports how many credentials were removed during indexing.
@@ -298,13 +429,17 @@ func (s *RegistrySink) writeCalls(
 ) error {
 	for _, c := range calls {
 		var srcID int64
-		if c.Caller != "" {
+		if c.CallerFQN != "" {
+			srcID = fqnToID[c.CallerFQN]
+		}
+		if srcID == 0 && c.Caller != "" {
 			srcID = fqnToID[nameKey(c.Caller)]
 		}
+		client := clientLabel(c)
 		if err := s.writer.AddClientCall(ctx, fileID, registry.ClientCall{
 			Method:     c.Method,
 			Path:       c.Path,
-			Client:     string(c.Client),
+			Client:     client,
 			SrcID:      srcID,
 			Line:       c.Line,
 			Dynamic:    c.Dynamic,
@@ -382,29 +517,9 @@ func (s *RegistrySink) writeAnalysis(
 		if !ok {
 			continue
 		}
-		if exp.HandlerName == "" {
-			// A route whose handler the framework did not reveal. The endpoint
-			// node still exists and is still reported; inventing an edge to the
-			// nearest function would be a guess wearing an edge's clothes.
-			continue
-		}
-		handlerID, ok := fqnToID[nameKey(exp.HandlerName)]
-		if !ok {
-			continue
-		}
-		edge := model.Edge{
-			SrcID: endpointID, DstID: handlerID, Kind: model.EdgeExposes,
-			Confidence: exp.Confidence,
-			Evidence: model.Evidence{
-				FilePath: path,
-				Range:    model.Range{Start: model.Position{Line: exp.Line}},
-				Source:   model.SourceSourceCode,
-				Detail:   exp.Detail,
-			},
-		}
-		if _, err := s.writer.AddEdge(ctx, &edge); err != nil {
-			return fmt.Errorf("add exposes edge in %s: %w", path, err)
-		}
+		// Middleware named on the route runs before its handler whether or
+		// not the handler is a definition of this file: a handler written in
+		// place, one in another file, or one the framework did not reveal.
 		for _, mw := range exp.Middlewares {
 			mwID, ok := fqnToID[nameKey(mw)]
 			if !ok {
@@ -423,6 +538,29 @@ func (s *RegistrySink) writeAnalysis(
 			if _, err := s.writer.AddEdge(ctx, &mwEdge); err != nil {
 				return fmt.Errorf("add middleware exposes edge in %s: %w", path, err)
 			}
+		}
+		if exp.HandlerName == "" {
+			// A route whose handler the framework did not reveal. The endpoint
+			// node still exists and is still reported; inventing an edge to the
+			// nearest function would be a guess wearing an edge's clothes.
+			continue
+		}
+		handlerID, ok := inFileHandler(fqnToID, path, exp)
+		if !ok {
+			continue
+		}
+		edge := model.Edge{
+			SrcID: endpointID, DstID: handlerID, Kind: model.EdgeExposes,
+			Confidence: exp.Confidence,
+			Evidence: model.Evidence{
+				FilePath: path,
+				Range:    model.Range{Start: model.Position{Line: exp.Line}},
+				Source:   model.SourceSourceCode,
+				Detail:   exp.Detail,
+			},
+		}
+		if _, err := s.writer.AddEdge(ctx, &edge); err != nil {
+			return fmt.Errorf("add exposes edge in %s: %w", path, err)
 		}
 	}
 
@@ -567,6 +705,19 @@ func (s *RegistrySink) writeInfra(
 		}
 	}
 
+	// The keys a manifest refers to by name, staged exactly as a source file's
+	// configuration reads are, so the one binder joins both to the declaration.
+	for _, read := range infraConfigReads(f) {
+		if err := s.writer.AddConfigUsage(ctx, fileID, registry.ConfigUsage{
+			Key:       read.Key,
+			Mechanism: read.Mechanism,
+			SrcID:     fqnToID[read.SrcSymbolFQN],
+			Line:      read.Line,
+		}); err != nil {
+			return fmt.Errorf("add config usage %s in %s: %w", read.Key, f.Path, err)
+		}
+	}
+
 	for _, e := range infraEdges(f, symbolID) {
 		edge := e
 		if _, err := s.writer.AddEdge(ctx, &edge); err != nil {
@@ -574,4 +725,31 @@ func (s *RegistrySink) writeInfra(
 		}
 	}
 	return nil
+}
+
+// inFileHandler finds the symbol in this file that a route's handler names.
+//
+// Several types in one file commonly share a method name (every HTTP handler
+// has a Serve), so the bare name alone is trusted only where it cannot be
+// wrong: a plain function name binds first-wins, a handler whose receiver type
+// the route shows binds to exactly that type's method, and a `value.Method`
+// whose type the file does not show binds to nothing here. The cross-file pass
+// (registry.BindEndpointHandlers) takes the last two: it matches on the type,
+// or on the bare name when the whole run has exactly one candidate.
+func inFileHandler(fqnToID map[string]int64, path string, exp analyze.Exposure) (int64, bool) {
+	// A .proto file declares an rpc and implements nothing: the rpc's own
+	// declaration in the same file is the contract, never its handler. The
+	// cross-file pass binds the implementation.
+	if strings.HasSuffix(path, ".proto") {
+		return 0, false
+	}
+	switch {
+	case exp.HandlerRecv != "":
+		id, ok := fqnToID[path+":"+exp.HandlerRecv+"."+exp.HandlerName]
+		return id, ok
+	case exp.HandlerSelector:
+		return 0, false
+	}
+	id, ok := fqnToID[nameKey(exp.HandlerName)]
+	return id, ok
 }

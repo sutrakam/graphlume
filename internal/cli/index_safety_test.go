@@ -13,6 +13,78 @@ import (
 	"github.com/sutrakam/graphlume/internal/acquire/fs"
 )
 
+// TestInitForceWaitsForTheLockBeforeRemovingTheIndex: init --force takes
+// reindex.lock before it deletes the index, so a writer holding the lock
+// keeps its database; before the fix the files were removed first and the
+// lock taken only for the new schema.
+func TestInitForceWaitsForTheLockBeforeRemovingTheIndex(t *testing.T) {
+	root, dbPath := builtProject(t)
+	old := indexLockWait
+	indexLockWait = 200 * time.Millisecond
+	t.Cleanup(func() { indexLockWait = old })
+
+	lock, err := fs.TryLock(filepath.Join(filepath.Dir(dbPath), "reindex.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Unlock() }()
+	before, err := os.Stat(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := run(t, root, "init", "--force")
+	if err == nil || !strings.Contains(err.Error(), "another index is running") {
+		t.Fatalf("init --force while another writer held the lock: err %v\n%s", err, out)
+	}
+	after, err := os.Stat(dbPath)
+	if err != nil {
+		t.Fatalf("init --force removed the index before it had the lock: %v", err)
+	}
+	if !os.SameFile(before, after) {
+		t.Error("init --force replaced the index before it had the lock")
+	}
+}
+
+// TestAnInterruptedInstallIsPutBack: an install killed between its renames
+// leaves index.db.bak and no index.db. The next command puts the backup back,
+// unless reindex.lock is held, as it is while an install is under way.
+func TestAnInterruptedInstallIsPutBack(t *testing.T) {
+	parallelTest(t)
+	root, dbPath := builtProject(t)
+	for _, ext := range []string{"", "-wal", "-shm"} {
+		_ = os.Remove(dbPath + ".bak" + ext)
+	}
+	if err := os.WriteFile(dbPath+installingSuffix, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dbPath, dbPath+".bak"); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(dbPath + "-wal")
+	_ = os.Remove(dbPath + "-shm")
+
+	lock, err := fs.TryLock(filepath.Join(filepath.Dir(dbPath), "reindex.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreInterruptedInstall(dbPath); err != nil {
+		t.Fatal(err)
+	}
+	if fileExists(dbPath) {
+		t.Fatal("the backup was put back while reindex.lock was held")
+	}
+	_ = lock.Unlock()
+
+	if out, err := run(t, root, "status"); err != nil {
+		t.Fatalf("status after an interrupted install: %v\n%s", err, out)
+	}
+	if !fileExists(dbPath) || fileExists(dbPath+".bak") || fileExists(dbPath+installingSuffix) {
+		t.Errorf("index.db present %v, index.db.bak present %v, marker present %v; want the backup put back",
+			fileExists(dbPath), fileExists(dbPath+".bak"), fileExists(dbPath+installingSuffix))
+	}
+}
+
 // builtProject returns a project with a built index.
 func builtProject(t *testing.T) (root, dbPath string) {
 	t.Helper()
@@ -91,7 +163,17 @@ func TestIndexAndResolveRefuseWhileAnotherWriterHoldsTheLock(t *testing.T) {
 
 // Two indexes started together run one after the other; neither corrupts the
 // index and both report success.
+//
+// The second waits for the first for at most indexLockWait, and on a loaded
+// machine (a CI runner, the rest of the package beside it) a full index of
+// even this small fixture can hold the lock longer than that: the second
+// then stops with "another index is running", as it should, and the test
+// would be timing the machine. The wait is raised here so the test asserts
+// the ordering, not the speed; changing it is why this test is not parallel.
 func TestConcurrentIndexesAreSerialised(t *testing.T) {
+	old := indexLockWait
+	indexLockWait = 10 * time.Minute
+	t.Cleanup(func() { indexLockWait = old })
 	root, _ := builtProject(t)
 
 	var wg sync.WaitGroup
@@ -109,13 +191,17 @@ func TestConcurrentIndexesAreSerialised(t *testing.T) {
 			t.Errorf("concurrent index %d: %v", i, err)
 		}
 	}
-	out, err := run(t, root, "doctor", "--verify-index")
-	if err != nil {
-		t.Fatalf("doctor after concurrent indexes: %v\n%s", err, out)
+	// The fixture's files over the size limit are a warning (they stay
+	// searchable by a line scan, and doctor says so): degraded, and no
+	// invariant check fails.
+	out, err := run(t, root, "doctor", "--verify-index", "--strict")
+	if doctorCode(t, err) != doctorDegraded {
+		t.Fatalf("doctor after concurrent indexes: %v, want exit %d\n%s", err, doctorDegraded, out)
 	}
 }
 
 func TestNewerSchemaIsRefusedByEveryCommand(t *testing.T) {
+	parallelTest(t)
 	root, dbPath := builtProject(t)
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
@@ -134,10 +220,15 @@ func TestNewerSchemaIsRefusedByEveryCommand(t *testing.T) {
 			t.Errorf("%v accepted an index from a newer build:\n%s", args, out)
 			continue
 		}
-		for _, want := range []string{"newer graphlume", "v99", "init --force"} {
+		for _, want := range []string{"newer graphlume", "v99", "upgrade graphlume to the version that wrote this index"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("%v: error %q lacks %q", args, err, want)
 			}
+		}
+		// A newer index is never advised to be deleted: the build that wrote
+		// it reads it fine.
+		if strings.Contains(err.Error(), "--force") {
+			t.Errorf("%v: error advises deleting a newer index: %q", args, err)
 		}
 		if strings.Contains(err.Error(), "to upgrade it") {
 			t.Errorf("%v: error still tells the user to run a command that cannot upgrade it: %q", args, err)
@@ -165,6 +256,7 @@ func TestNewerSchemaIsRefusedByEveryCommand(t *testing.T) {
 }
 
 func TestCorruptIndexIsNamedAndDoctorFails(t *testing.T) {
+	parallelTest(t)
 	cases := map[string]func(t *testing.T, dbPath string){
 		"garbage": func(t *testing.T, p string) {
 			if err := os.WriteFile(p, []byte(strings.Repeat("this is not sqlite ", 500)), 0o600); err != nil {
@@ -195,8 +287,10 @@ func TestCorruptIndexIsNamedAndDoctorFails(t *testing.T) {
 					t.Errorf("%v succeeded on a corrupt index:\n%s", args, out)
 					continue
 				}
-				// The repair is one command, which keeps the damaged file.
-				for _, want := range []string{"corrupt", "init --all", "backup"} {
+				// The repair keeps the damaged file, and is plain init: --all
+				// is the onboarding wizard, which also registers agents and
+				// writes rules.
+				for _, want := range []string{"corrupt", "'graphlume init'", "backup"} {
 					if !strings.Contains(err.Error(), want) {
 						t.Errorf("%v: error %q lacks %q", args, err, want)
 					}
@@ -213,11 +307,19 @@ func TestCorruptIndexIsNamedAndDoctorFails(t *testing.T) {
 			if !strings.Contains(out, "FAIL") || strings.Contains(out, "[ok  ]  index") {
 				t.Errorf("doctor does not report the index as failed:\n%s", out)
 			}
+
+			// The repair the message names works.
+			for _, args := range [][]string{{"init"}, {"index"}, {"symbol", "Clean"}} {
+				if out, err := run(t, root, args...); err != nil {
+					t.Fatalf("repair step %v: %v\n%s", args, err, out)
+				}
+			}
 		})
 	}
 }
 
 func TestReadOnlyIndexCanBeQueried(t *testing.T) {
+	parallelTest(t)
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores file modes")
 	}
@@ -256,6 +358,7 @@ var (
 // doctor and index describe the same run, so their totals must agree. doctor
 // must not print every discovered file as the total, skipped ones included.
 func TestDoctorParseTotalsAgreeWithIndex(t *testing.T) {
+	parallelTest(t)
 	root := seedMixedRepo(t)
 	if out, err := run(t, root, "init"); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)
@@ -264,9 +367,10 @@ func TestDoctorParseTotalsAgreeWithIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("index: %v\n%s", err, idx)
 	}
-	doc, err := run(t, root, "doctor")
-	if err != nil {
-		t.Fatalf("doctor: %v\n%s", err, doc)
+	// The repository has files over the size limit, a warning: degraded.
+	doc, err := run(t, root, "doctor", "--strict")
+	if code := doctorCode(t, err); code != doctorDegraded {
+		t.Fatalf("doctor: exit %d (%v), want %d for the size-limit warning\n%s", code, err, doctorDegraded, doc)
 	}
 	a := indexFilesLine.FindStringSubmatch(idx)
 	b := doctorFilesRow.FindStringSubmatch(oneLine(doc))

@@ -139,8 +139,8 @@ func (d Deps) Validate() error {
 // Freshen tells the cache which state of the index it is serving. The cache
 // is keyed by run ID, and an incremental update rewrites the current run in
 // place without a new ID, so a long-lived caller (the MCP server) passes a
-// stamp that changes with every update — the run's timestamps and counts — and
-// the cache drops what it holds when the stamp moves. A zero Deps has no cache
+// stamp that changes with every update — the run's write position and counts —
+// and the cache drops what it holds when the stamp moves. A zero Deps has no cache
 // and ignores it.
 func (d Deps) Freshen(stamp string) {
 	if d.cache != nil {
@@ -154,16 +154,92 @@ func (d Deps) SymbolIndex(ctx context.Context, runID int64) (*SymbolIndex, error
 		return nil, err
 	}
 	load := func() (*SymbolIndex, error) {
-		byName, err := d.Registry.LoadSymbolIndex(ctx, runID)
-		if err != nil {
-			return nil, fmt.Errorf("capability: load symbol index for run %d: %w", runID, err)
+		if d.cache != nil {
+			if base := d.cache.baseFor(runID); base != nil {
+				if idx := d.patchedSymbolIndex(ctx, base, runID); idx != nil {
+					return idx, nil
+				}
+			}
 		}
-		return buildSymbolIndex(runID, byName), nil
+		return d.loadSymbolIndex(ctx, runID)
 	}
 	if d.cache == nil {
 		return load()
 	}
 	return d.cache.get(ctx, runID, load)
+}
+
+// symbolChanges is the optional half of Registry that lets a held symbol
+// index follow an update in place: where the run stands, which files were
+// written since, and those files' entries. Optional so a test double that
+// only loads still works; without it the table is read whole after every
+// change.
+type symbolChanges interface {
+	CatalogueFingerprint(ctx context.Context, runID int64) (registry.Fingerprint, error)
+	ChangedFilesSince(ctx context.Context, runID, since int64) ([]int64, bool, error)
+	LoadSymbolIndexFiles(ctx context.Context, runID int64, fileIDs []int64) (map[string][]registry.SymbolIndexEntry, error)
+}
+
+// loadSymbolIndex reads every symbol of the run. The run's position is read
+// first, so a write that lands while the rows are read is at that position
+// or later and the next patch reads its file again.
+func (d Deps) loadSymbolIndex(ctx context.Context, runID int64) (*SymbolIndex, error) {
+	var (
+		seq       int64
+		patchable bool
+	)
+	if sc, ok := d.Registry.(symbolChanges); ok {
+		if fp, err := sc.CatalogueFingerprint(ctx, runID); err == nil {
+			seq, patchable = fp.MutationSeq, true
+		}
+	}
+	byName, err := d.Registry.LoadSymbolIndex(ctx, runID)
+	if err != nil {
+		return nil, fmt.Errorf("capability: load symbol index for run %d: %w", runID, err)
+	}
+	idx := buildSymbolIndex(runID, byName)
+	idx.seq, idx.patchable = seq, patchable
+	return idx, nil
+}
+
+// patchedSymbolIndex is the run's index built from base and the files
+// written since base was read, or nil when that cannot be done and the run
+// must be read whole: the registry keeps no change log, the log no longer
+// reaches back to base or names too many files, a read failed, or the
+// result does not hold as many symbols as the run does (a write the log did
+// not name, or one that landed between the reads).
+func (d Deps) patchedSymbolIndex(ctx context.Context, base *SymbolIndex, runID int64) *SymbolIndex {
+	sc, ok := d.Registry.(symbolChanges)
+	if !ok || !base.patchable {
+		return nil
+	}
+	fp, err := sc.CatalogueFingerprint(ctx, runID)
+	if err != nil {
+		return nil
+	}
+	files, ok, err := sc.ChangedFilesSince(ctx, runID, base.seq)
+	if err != nil || !ok {
+		return nil
+	}
+	idx := base
+	if len(files) > 0 {
+		fresh, err := sc.LoadSymbolIndexFiles(ctx, runID, files)
+		if err != nil {
+			return nil
+		}
+		idx = patchSymbolIndex(base, files, fresh)
+	} else {
+		// The run moved and none of its symbols or files did: the same
+		// table, at the new position. A copy of the header only; the maps
+		// are shared and never written.
+		same := *base
+		idx = &same
+	}
+	if int64(len(idx.byID)) != fp.Symbols {
+		return nil
+	}
+	idx.seq, idx.patchable = fp.MutationSeq, true
+	return idx
 }
 
 // ResolutionStats returns the run's reference-resolution outcomes, loading them

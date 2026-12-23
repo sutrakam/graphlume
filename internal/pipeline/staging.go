@@ -4,16 +4,19 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+
+	acqfs "github.com/sutrakam/graphlume/internal/acquire/fs"
 )
 
 // Files the compiler pass writes into the user's tree, and how a crash is
 // cleaned up after.
 //
 // To make the indexers read what they need, a run writes files beside the
-// user's code: a pyrightconfig.json naming src/, a .vue.ts mirror next to
+// user's code: a scip-pyrightconfig.json naming src/, a .vue.ts mirror next to
 // every Vue component, and scip-typescript writes the tsconfig.json it infers.
 // They are removed when the run ends, but a run that is killed (a hook's
 // background pass, Ctrl-C at the wrong moment) left them behind: on a
@@ -133,4 +136,62 @@ func insideRoot(root, p string) bool {
 	}
 	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(p))
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// ErrPassRunning means a compiler pass holds the repository's pass lock:
+// its staged files are in use and are not swept.
+var ErrPassRunning = errors.New("a compiler pass is running in this repository")
+
+// StagedSweep is what SweepStaged found or did.
+type StagedSweep struct {
+	Staged   int      // files the ledger lists that are still on disk
+	Removed  int      // of those, removed (only when asked)
+	Leftover []string // inferred tsconfig.json files reported, never removed
+}
+
+// SweepStaged handles what a compiler pass that died left in the tree, from
+// outside any pass: doctor reports it (remove false), `indexers fix --safe`
+// removes it (remove true). It takes the pass lock first, so files a running
+// pass is using are never touched, and it removes exactly what recoverStaged
+// would: files still byte-for-byte as GraphLume wrote them.
+func SweepStaged(root string, remove bool) (StagedSweep, error) {
+	var out StagedSweep
+	dir, err := CompilerCacheDir(root)
+	if err != nil {
+		return out, err
+	}
+	if _, err := os.Stat(dir); err != nil {
+		return out, nil // no cache directory: nothing was ever staged
+	}
+	lock, err := acqfs.TryLock(filepath.Join(dir, "pass.lock"))
+	if err != nil {
+		if errors.Is(err, acqfs.ErrLocked) {
+			return out, ErrPassRunning
+		}
+		return out, err
+	}
+	defer func() { _ = lock.Unlock() }()
+	raw, err := os.ReadFile(filepath.Join(dir, stagingLedger)) //nolint:gosec // G304: this package's own ledger
+	if errors.Is(err, os.ErrNotExist) {
+		return out, nil
+	}
+	if err != nil {
+		return out, err
+	}
+	var entries []stagedFile
+	if json.Unmarshal(raw, &entries) == nil {
+		for _, e := range entries {
+			if !insideRootResolved(root, e.Path) {
+				continue
+			}
+			if fi, err := os.Lstat(e.Path); err == nil && fi.Mode().IsRegular() {
+				out.Staged++
+			}
+		}
+	}
+	if !remove {
+		return out, nil
+	}
+	out.Removed, out.Leftover = recoverStaged(dir, root)
+	return out, nil
 }

@@ -49,7 +49,8 @@ package api
 // a Path that happens to be non-empty.
 
 import (
-	"regexp"
+	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"strings"
 
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -70,7 +71,8 @@ const (
 // file makes none, or that it uses a client not in this list, and a user must be
 // able to tell those apart.
 func SupportedClients() []Client {
-	return []Client{ClientFetch, ClientAxios, ClientGoNetHTTP}
+	return []Client{ClientFetch, ClientAxios, ClientGoNetHTTP, ClientGateway,
+		ClientPythonHTTP, ClientJavaHTTP, ClientDotnetHTTP, ClientRubyHTTP, ClientPHPHTTP, ClientRustHTTP, ClientNodeHTTP, ClientGRPC, ClientGraphQL, ClientWebSocket, ClientMCP}
 }
 
 // Call is one discovered outbound HTTP request.
@@ -100,6 +102,12 @@ type Call struct {
 	// Dynamic marks a target assembled rather than literal. Path then holds the
 	// literal prefix, which may be empty.
 	Dynamic bool
+	// Upstream is the service a gateway route-table entry forwards Path (a
+	// prefix) to; set only for Client == ClientGateway. See gateway.go.
+	Upstream string
+	// CallerFQN is the enclosing definition named from the file's parsed
+	// symbols (analyze.AttributeCalls). Preferred over Caller when set.
+	CallerFQN string
 }
 
 // Signature renders a call the way a person writes it in a ticket.
@@ -126,19 +134,48 @@ func (c Call) Signature() string {
 // query set. Where a call is spread across lines, the parts on later lines are
 // not read, and the result is an unresolved path rather than a wrong one.
 func ExtractCalls(path string, src []byte) []Call {
-	lang := languageOf(path)
-	if lang != "go" && lang != "js" {
-		// Java and Python declare routes here but their clients are not covered.
-		// Returning nothing is the honest answer; SupportedClients says so.
+	// A test's outbound calls are fixtures, not dependencies of the service,
+	// whatever the language: checked before the switch so a Go *_test.go or a
+	// JS/TS *.test.ts or __tests__ file is dropped like every other language's
+	// test files, rather than only the ones the default branch reads.
+	if capability.IsTestPath(path) {
 		return nil
 	}
+	lang := callLanguage(path)
 	lines := strings.Split(string(src), "\n")
 
 	var calls []Call
-	if lang == "go" {
+	switch lang {
+	case "proto":
+		return nil
+	case "graphql":
+		// An operations document: every root field is a call.
+		return extractGraphQLOperations(lang, string(src))
+	case "go":
 		calls = extractGoClient(lines)
-	} else {
+		calls = append(calls, extractGoGatewayRoutes(string(src))...)
+		calls = append(calls, extractGRPCCalls(lang, lines)...)
+		calls = append(calls, extractProtocolCalls(lang, string(src), lines)...)
+	case "js":
 		calls = extractJSClient(lines)
+		// A consumer whose target cannot be read is kept as an unresolved
+		// call, so the file's call coverage counts it (see withTarget).
+		wrapped, unread := fetchWrapperConsumers(src)
+		calls = append(calls, wrapped...)
+		calls = append(calls, unread...)
+		calls = append(calls, extractRuleClients("jscore", lines)...)
+		calls = append(calls, extractProtocolCalls(lang, string(src), lines)...)
+	default:
+		// Python, Java/Kotlin, C#, Ruby, PHP, Rust: see clients_more.go. Their
+		// callers are named from the parsed symbols (analyze.AttributeCalls),
+		// which knows Python's indentation and every other language's scopes.
+		calls = extractRuleClients(lang, lines)
+		if lang == "java" {
+			calls = append(calls, extractFeign(string(src), lines)...)
+		}
+		calls = append(calls, extractGRPCCalls(lang, lines)...)
+		calls = append(calls, extractProtocolCalls(lang, string(src), lines)...)
+		return withTarget(calls)
 	}
 	return withTarget(attributeCalls(lang, lines, calls))
 }
@@ -172,12 +209,12 @@ var (
 	// The leading group is what stops `refetch(` and `client.fetch(` matching:
 	// Go's regexp has no lookbehind, so the preceding character is captured and
 	// required to be a non-identifier.
-	jsFetchCall = regexp.MustCompile(`(^|[^\w$.])(?:(?:window|globalThis|self)\.)?fetch\s*\(`)
+	jsFetchCall = relazy.New(`(^|[^\w$.])(?:(?:window|globalThis|self)\.)?fetch\s*\(`)
 	// axios.get("/api/users"). The receiver must be spelled `axios`; an instance
 	// from axios.create() assigned to `api` is not matched, deliberately.
-	jsAxiosCall = regexp.MustCompile(`(^|[^\w$.])axios\s*\.\s*(get|post|put|patch|delete)\s*\(`)
+	jsAxiosCall = relazy.New(`(^|[^\w$.])axios\s*\.\s*(get|post|put|patch|delete)\s*\(`)
 	// method: "POST" inside a fetch options object.
-	jsMethodOption = regexp.MustCompile("(?i)\\bmethod\\s*:\\s*['\"`]([A-Za-z]+)['\"`]")
+	jsMethodOption = relazy.New("(?i)\\bmethod\\s*:\\s*['\"`]([A-Za-z]+)['\"`]")
 )
 
 func extractJSClient(lines []string) []Call {
@@ -322,16 +359,16 @@ func verbOrEmpty(v string) string {
 
 var (
 	// http.NewRequest("POST", url, body) / http.NewRequestWithContext(ctx, ...)
-	goNewRequest = regexp.MustCompile(`\bhttp\s*\.\s*NewRequest(WithContext)?\s*\(`)
+	goNewRequest = relazy.New(`\bhttp\s*\.\s*NewRequest(WithContext)?\s*\(`)
 	// http.Get(url), client.Post(url, ...), s.httpClient.Get(url).
 	//
 	// The receiver is captured and gated: a bare `.Get(` matches every cache,
 	// map and repository in a Go codebase, so the receiver must name itself an
 	// http thing or a client. That misses `c.Get(url)` on a client called `c`,
 	// and missing it is the right trade — see the package comment.
-	goClientVerb = regexp.MustCompile(`\b([\w.]+)\s*\.\s*(Get|Post|PostForm)\s*\(`)
+	goClientVerb = relazy.New(`\b([\w.]+)\s*\.\s*(Get|Post|PostForm)\s*\(`)
 	// http.MethodPost as the method argument.
-	goMethodConst = regexp.MustCompile(`\bhttp\s*\.\s*Method(Get|Post|Put|Patch|Delete)\b`)
+	goMethodConst = relazy.New(`\bhttp\s*\.\s*Method(Get|Post|Put|Patch|Delete)\b`)
 )
 
 func extractGoClient(lines []string) []Call {
@@ -480,13 +517,13 @@ func enclosingNames(lang string, lines []string) []string {
 }
 
 var (
-	goFuncDecl = regexp.MustCompile(`^\s*func\s+(?:\(\s*\w+\s+[\*\w.\[\]]+\s*\)\s*)?(\w+)\s*[\(\[]`)
+	goFuncDecl = relazy.New(`^\s*func\s+(?:\(\s*\w+\s+[\*\w.\[\]]+\s*\)\s*)?(\w+)\s*[\(\[]`)
 	// function load() / export default async function Page()
-	jsFunctionDecl = regexp.MustCompile(`^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*(\w+)\s*\(`)
+	jsFunctionDecl = relazy.New(`^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*(\w+)\s*\(`)
 	// const load = async () => / let f = function () / export const C: FC = () =>
-	jsAssignedFunc = regexp.MustCompile(`^\s*(?:export\s+)?(?:const|let|var)\s+(\w+)\s*(?::[^=]*)?=\s*(?:async\s+)?(?:function\b|\(|\w+\s*=>)`)
+	jsAssignedFunc = relazy.New(`^\s*(?:export\s+)?(?:const|let|var)\s+(\w+)\s*(?::[^=]*)?=\s*(?:async\s+)?(?:function\b|\(|\w+\s*=>)`)
 	// A class or object method: `async load(id: string) {`.
-	jsMethodDecl = regexp.MustCompile(`^\s*(?:(?:public|private|protected|static|readonly|async)\s+)*(\w+)\s*\([^()]*\)\s*(?::[^{;]*)?\{`)
+	jsMethodDecl = relazy.New(`^\s*(?:(?:public|private|protected|static|readonly|async)\s+)*(\w+)\s*\([^()]*\)\s*(?::[^{;]*)?\{`)
 )
 
 // jsNotADecl are the keywords jsMethodDecl would otherwise read as method

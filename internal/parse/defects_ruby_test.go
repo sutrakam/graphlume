@@ -69,3 +69,76 @@ end
 	wantList(t, "calls", calls, []string{"extend/thing", "include/host"})
 	wantList(t, "supertypes", supers, []string{"Comparable", "Forwardable", "Hooks"})
 }
+
+// A name written alone in a method body is a call of a method of that name on
+// self unless the method declares a local of it. The grammar reads both as an
+// identifier, so the calls had no reference.
+func TestRubyBareNameInAMethodIsACallUnlessItIsALocal(t *testing.T) {
+	res := parse(t, "a.rb", `class T
+  def run(arg)
+    helper
+    x = 1
+    puts x + arg
+    list.each { |item| item.go }
+    timestamp + 1
+  end
+  value
+end
+`)
+	wantList(t, "references", refRows(res), []string{
+		"reference.call each recv=list/name args=?",
+		"reference.call go recv=item/name args=?",
+		"reference.call helper recv=/bare args=?",
+		"reference.call list recv=/bare args=?",
+		"reference.call puts recv=/bare args=1",
+		"reference.call timestamp recv=/bare args=?",
+	})
+}
+
+// A method defined inside another (`obj.instance_eval do def persisted? ...`)
+// is a definition: its name is not a bare call, and a held-out project had one
+// bound to itself per nested definition. Its own body is still read.
+func TestRubyNestedDefNameIsNotACall(t *testing.T) {
+	res := parse(t, "a.rb", `class T
+  def stub(obj)
+    obj.instance_eval do
+      def persisted?
+        helper
+      end
+    end
+  end
+end
+`)
+	wantList(t, "references", refRows(res), []string{
+		"reference.call helper recv=/bare args=?",
+		"reference.call instance_eval recv=obj/name args=?",
+	})
+}
+
+// An attribute declared in a block with no class or module around it
+// (`define_class("User") do attr_accessor :foo end`, `Class.new do ... end`)
+// belongs to a class made at run time that has no name here. Recorded as a
+// method of the file, it caught the DSL call `foo { 123 }` written beside it,
+// at high. Declared in a class body, or in a block inside a module, it stays.
+func TestRubyAttributeInATopLevelBlockIsNotAFileMethod(t *testing.T) {
+	res := parse(t, "a_spec.rb", `describe "x" do
+  it "y" do
+    define_class("User") do
+      attr_accessor :foo
+    end
+    foo { 123 }
+  end
+end
+
+module Concern
+  included do
+    attr_reader :bar
+  end
+end
+
+class T
+  attr_writer :baz
+end
+`)
+	wantList(t, "symbols", symbolNames(res), []string{"Concern", "bar", "T", "baz"})
+}

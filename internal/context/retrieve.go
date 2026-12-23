@@ -15,6 +15,14 @@ type seed struct {
 	// not for its name: it ranks like the weakest name seed, but a reason that
 	// said "named by the task" would claim a match the name does not have.
 	fromText bool
+	// fromSemantic marks a seed only a semantic hit chose (addSemanticSeeds).
+	// It gets no name score: the semantic signal and one corroborating term
+	// admit it, and its Why says so.
+	fromSemantic bool
+	// fromExpansion marks a seed chosen for a file the caller's expand terms
+	// admitted (addExpansionSeeds). Like a semantic seed it gets no name
+	// score: the expand terms admit it, and its Why says so.
+	fromExpansion bool
 }
 
 // findSeeds finds the symbols whose names answer the task.
@@ -68,17 +76,22 @@ type lexicalHit struct {
 	// the task (see admit).
 	terms []string
 
-	// weight is the summed weight of the matched terms — how much of the task's
+	// weight is the summed weight of the matched terms, each graded by how
+	// strongly the file says it (see lexicalHits) — how much of the task's
 	// intent this file accounts for.
 	weight float64
 
-	// best is the strongest bm25 score across the matching terms. FTS5 bm25 is
-	// negative and more negative is better; it is kept in that form and only
-	// normalised at the point of use.
+	// best is the file's bm25 for the task: the sum of its bm25 for each term
+	// it matched, which is what one query over all of them would score —
+	// rarer terms count for more, and a long file that mentions a word in
+	// passing for less than a short one about it. FTS5 bm25 is negative and
+	// more negative is better; it is kept in that form and only normalised at
+	// the point of use.
 	best float64
 }
 
-// searchLexical runs one full-text query per task term.
+// searchLexical runs one full-text query per task term and returns each
+// file's evidence.
 //
 // Per term rather than one OR query, on purpose. A single `a OR b OR c` query
 // returns a ranked list but not WHICH terms each file matched, and that count is
@@ -86,17 +99,45 @@ type lexicalHit struct {
 // outranks CallbackController on the word "payment" alone — it contains the
 // comment "Unrelated to payments" — and the only thing that distinguishes them
 // lexically is that the controller matches two task terms and the decoy matches
-// one. The cost is bounded by MaxQueryTerms queries, each indexed.
+// one. The cost is bounded by MaxQueryTerms terms, each a handful of indexed
+// queries.
 func searchLexical(ctx context.Context, reg Registry, in Intent, th Thresholds) (map[int64]*lexicalHit, error) {
-	hits := map[int64]*lexicalHit{}
-
 	terms := in.Terms
 	if len(terms) > th.MaxQueryTerms {
 		terms = terms[:th.MaxQueryTerms]
 	}
+	return lexicalHits(in, matchTerms(ctx, reg, terms), th), nil
+}
+
+// termMatches maps a term's text to every file whose text contains the term
+// (up to maxTermMatches), with the file's best bm25 across the term's forms.
+type termMatches map[string]map[int64]float64
+
+// maxTermMatches bounds how many files one query form returns. It is a bound
+// on a pathological repository, not a ranking cut: below it, a term's file set
+// is exact.
+const maxTermMatches = 5000
+
+// matchTerms asks the full-text index which files contain each term.
+//
+// EVERY matching file, not the best LexicalLimit by bm25. bm25 normalises by
+// length, so a term's top fifty on a large repository are the short files that
+// say it, and a long file that says it among other things is not in the list.
+// Cut per term, a file's term set was the terms whose top fifty it happened to
+// make, and the long file that holds most of the task's words was credited
+// with one of them: on GraphLume's own source, impact.go — "blast radius",
+// "edges", "expanding" — matched "expanding" alone and ranked 98th. The cut
+// now happens once, over files with their real term sets (lexicalHits), and
+// the same counts are what weighByRarity reads.
+func matchTerms(ctx context.Context, reg Registry, terms []Term) termMatches {
+	out := make(termMatches, len(terms))
 	for _, t := range terms {
+		if _, done := out[t.Text]; done {
+			continue
+		}
+		files := map[int64]float64{}
 		for _, word := range queryForms(t) {
-			matches, err := reg.SearchFiles(ctx, word, th.LexicalLimit)
+			matches, err := reg.SearchFiles(ctx, word, maxTermMatches)
 			if err != nil {
 				// A malformed FTS expression is a bug in escaping, not a
 				// user-visible failure mode; a term that finds nothing is
@@ -105,25 +146,93 @@ func searchLexical(ctx context.Context, reg Registry, in Intent, th Thresholds) 
 				continue
 			}
 			for _, m := range matches {
-				h := hits[m.FileID]
-				if h == nil {
-					h = &lexicalHit{fileID: m.FileID}
-					hits[m.FileID] = h
+				if cur, ok := files[m.FileID]; !ok || m.Score < cur {
+					files[m.FileID] = m.Score
 				}
-				if !contains(h.terms, t.Text) {
-					h.terms = append(h.terms, t.Text)
-					h.weight += t.Weight
+			}
+		}
+		out[t.Text] = files
+	}
+	return out
+}
+
+// lexicalPresence is the share of a term's weight a file earns for containing
+// it at all; the rest is earned by how strongly it says it (its bm25 for the
+// term against the best file's). Half and half, as fromLexical already
+// splits coverage and strength.
+const lexicalPresence = 0.5
+
+// lexicalHits turns the first MaxQueryTerms terms' matches into file
+// evidence, and keeps the files that account for the most of the task:
+// LexicalLimit per term queried, as many as the per-term lists once gave.
+func lexicalHits(in Intent, tm termMatches, th Thresholds) map[int64]*lexicalHit {
+	terms := in.Terms
+	if len(terms) > th.MaxQueryTerms {
+		terms = terms[:th.MaxQueryTerms]
+	}
+	hits := map[int64]*lexicalHit{}
+	for _, t := range terms {
+		// A term counts in full in the file that says it most strongly and
+		// in part elsewhere: present-or-absent, every long file that says
+		// each of the task's words once in passing outranked the short one
+		// about the task, because it held more of them.
+		var strongest float64
+		for _, score := range tm[t.Text] {
+			strongest = min(strongest, score)
+		}
+		for fileID, score := range tm[t.Text] {
+			h := hits[fileID]
+			if h == nil {
+				h = &lexicalHit{fileID: fileID}
+				hits[fileID] = h
+			}
+			if !contains(h.terms, t.Text) {
+				strength := 1.0
+				if strongest < 0 {
+					strength = score / strongest
 				}
-				if m.Score < h.best {
-					h.best = m.Score
-				}
+				h.terms = append(h.terms, t.Text)
+				h.weight += t.textWeight() * (lexicalPresence + (1-lexicalPresence)*strength)
+				h.best += score
 			}
 		}
 	}
 	for _, h := range hits {
 		sort.Strings(h.terms)
 	}
-	return hits, nil
+	keep := th.LexicalLimit * len(terms)
+	if keep <= 0 || len(hits) <= keep {
+		return hits
+	}
+	ranked := make([]*lexicalHit, 0, len(hits))
+	for _, h := range hits {
+		ranked = append(ranked, h)
+	}
+	// Ranked as fromLexical scores them — the task's intent covered, scaled
+	// by the text's strength — then by id: which files survive must not
+	// depend on map order.
+	var strongest float64
+	for _, h := range ranked {
+		strongest = min(strongest, h.best)
+	}
+	value := func(h *lexicalHit) float64 {
+		strength := 1.0
+		if strongest < 0 {
+			strength = h.best / strongest
+		}
+		return h.weight * (0.5 + 0.5*strength)
+	}
+	sort.Slice(ranked, func(i, j int) bool {
+		a, b := ranked[i], ranked[j]
+		if va, vb := value(a), value(b); va != vb {
+			return va > vb
+		}
+		return a.fileID < b.fileID
+	})
+	for _, h := range ranked[keep:] {
+		delete(hits, h.fileID)
+	}
+	return hits
 }
 
 // queryForms returns the FTS expressions to try for one term: the word itself
@@ -134,20 +243,44 @@ func searchLexical(ctx context.Context, reg Registry, in Intent, th Thresholds) 
 // can change the meaning of the query or make it a syntax error. Everything
 // outside [a-z0-9_] is dropped first, so nothing a caller writes can reach the
 // FTS parser as syntax.
+//
+// The full-text tables tokenize code words and do not stem (migration 0027),
+// so "payment" no longer finds "payments" by itself. The search asks for the
+// common English inflections of the term's base (its stem, or the word when it
+// has none) instead: -s, -es, -ed and -ing. Each is one more indexed lookup,
+// and a form that occurs nowhere costs nothing but the query.
 func queryForms(t Term) []string {
 	var out []string
-	for _, w := range []string{t.Text, t.Stem} {
+	add := func(w string) {
 		clean := sanitiseFTS(w)
 		if clean == "" {
-			continue
+			return
 		}
 		q := `"` + clean + `"`
 		if !contains(out, q) {
 			out = append(out, q)
 		}
 	}
+	add(t.Text)
+	add(t.Stem)
+	base := t.Stem
+	if base == "" {
+		base = t.Text
+	}
+	if len(sanitiseFTS(base)) >= minInflectedBase {
+		for _, suffix := range inflectionSuffixes {
+			add(base + suffix)
+		}
+	}
 	return out
 }
+
+// inflectionSuffixes are the endings queryForms adds to a term's base.
+var inflectionSuffixes = []string{"s", "es", "ed", "ing"}
+
+// minInflectedBase keeps inflection off very short bases, where an added
+// ending is more often a different word than a form of the same one.
+const minInflectedBase = 4
 
 func sanitiseFTS(w string) string {
 	var b strings.Builder
@@ -172,8 +305,8 @@ func contains(xs []string, x string) bool {
 //
 // THE GAP THIS CLOSES. Until this existed, `proximity` was reachable only from
 // findSeeds, which matches symbol NAMES. So when a task was phrased in the
-// user's vocabulary rather than the code's spelling, the call graph — the one
-// signal this tool has that its competitors do not — contributed nothing, and
+// user's vocabulary rather than the code's spelling, the call graph
+// contributed nothing, and
 // assemble.go said so out loud: "matched them textually, so there was nothing
 // to expand from". A file could be found and admitted, but never radiate.
 //
@@ -193,7 +326,7 @@ func contains(xs []string, x string) bool {
 // what separates evidence from coincidence, and that threshold has already been
 // measured. Seeds enter at exactly th.SeedName, the weakest admissible score,
 // so a text match can never outrank a symbol the task actually named.
-func addLexicalSeeds(c *catalogue, in Intent, seeds []seed, hits map[int64]*lexicalHit, ev map[int64]unitEvidence, th Thresholds) []seed {
+func addLexicalSeeds(ctx context.Context, c *catalogue, in Intent, seeds []seed, hits map[int64]*lexicalHit, ev map[int64]unitEvidence, th Thresholds) []seed {
 	// A RESERVED QUOTA, not leftover capacity. Taking
 	// only slots the name seeds have not claimed sounds safe and is
 	// inert: measured on the self bench, every one of the five cases arrives
@@ -254,14 +387,39 @@ func addLexicalSeeds(c *catalogue, in Intent, seeds []seed, hits map[int64]*lexi
 		}
 		corroborated = append(corroborated, &lexicalHit{fileID: fileID, terms: e.hit.terms, weight: e.hit.weight})
 	}
-	// Most of the task's intent first; among equals, the file whose best
-	// definition says it most strongly; then by id: two files with identical
-	// evidence must not swap places between runs, for the same reason
-	// findSeeds sorts by id — the pack is part of the determinism contract.
+	// Ranked as fromLexical scores text — the task's intent covered, scaled
+	// by how strongly the text says it — so a short file about the task's
+	// rarest word is not outranked by every long file that happens to hold
+	// its common ones. A file known only by a definition is scaled by that
+	// definition's own strength. Then by the best definition, then by id: two
+	// files with identical evidence must not swap places between runs, for the
+	// same reason findSeeds sorts by id — the pack is part of the determinism
+	// contract.
+	var strongestFile, strongestDef float64
+	for _, h := range corroborated {
+		strongestFile = min(strongestFile, h.best)
+	}
+	for _, e := range defBest {
+		strongestDef = min(strongestDef, e.hit.score)
+	}
+	// The stronger of the file's own text and its best definition's: a
+	// definition that says most of the task in a few lines — its name, its
+	// comment, its body — is the most specific text evidence there is, and
+	// its long file must not hide it.
+	value := func(h *lexicalHit) float64 {
+		strength := 0.0
+		if hit, ok := hits[h.fileID]; ok && hit == h && strongestFile < 0 {
+			strength = h.best / strongestFile
+		}
+		if e, ok := defBest[h.fileID]; ok && strongestDef < 0 {
+			strength = max(strength, e.hit.score/strongestDef)
+		}
+		return h.weight * (0.5 + 0.5*strength)
+	}
 	sort.Slice(corroborated, func(i, j int) bool {
 		a, b := corroborated[i], corroborated[j]
-		if a.weight != b.weight {
-			return a.weight > b.weight
+		if va, vb := value(a), value(b); va != vb {
+			return va > vb
 		}
 		if va, vb := defBest[a.fileID].value, defBest[b.fileID].value; va != vb {
 			return va > vb
@@ -314,7 +472,12 @@ func addLexicalSeeds(c *catalogue, in Intent, seeds []seed, hits map[int64]*lexi
 			if _, dup := seen[id]; dup || c.isDocUnit(id) || c.isTestUnit(id) {
 				continue
 			}
+			// Its name, and failing that its own documentation: in a file
+			// whose text answers the task, the declaration whose comment
+			// says the task's words is the one the file is about, where the
+			// first declared is often a constant.
 			score, _ := nameSignal(c.symbols[id].Name, in.Terms)
+			score += docCoverage(c.doc(ctx, id), in)
 			// Ties by id, never by map order: the pack is part of the
 			// determinism contract.
 			if best == 0 || score > bestScore || (score == bestScore && id < best) {
@@ -322,10 +485,42 @@ func addLexicalSeeds(c *catalogue, in Intent, seeds []seed, hits map[int64]*lexi
 			}
 		}
 		if best != 0 {
+			// A seed chosen for its own definition — its name, comment and
+			// body say the task's words — is evidence about that symbol, as
+			// a partial name match is, and ranks by how much of the task it
+			// says. A seed chosen only for its file's text keeps the
+			// weakest admissible score.
+			score := th.SeedName
+			if fromDefinition {
+				score = max(score, defBest[h.fileID].value)
+			}
 			seen[best] = struct{}{}
-			seeds = append(seeds, seed{symbolID: best, score: th.SeedName, matched: h.terms, fromText: true})
+			seeds = append(seeds, seed{symbolID: best, score: score, matched: h.terms, fromText: true})
 			room--
 		}
 	}
 	return seeds
+}
+
+// docCoverage is the share of the task's text weight a declaration's own
+// documentation accounts for, in [0,1].
+func docCoverage(doc string, in Intent) float64 {
+	total := in.textTotal()
+	if doc == "" || total <= 0 {
+		return 0
+	}
+	words := map[string]bool{}
+	for _, w := range fields(strings.ToLower(doc)) {
+		words[w] = true
+	}
+	var got float64
+	for _, t := range in.Terms {
+		for w := range words {
+			if matchesTerm(w, t) > 0 {
+				got += t.textWeight()
+				break
+			}
+		}
+	}
+	return got / total
 }

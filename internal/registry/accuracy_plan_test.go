@@ -51,7 +51,7 @@ func planFor(t *testing.T) string {
 	}
 
 	rows, err := db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+accuracyCTE+
-		" SELECT lang, correct, any_rank, hit_rank FROM scored", 1, 1, 1, 1)
+		" SELECT lang, correct, any_rank, hit_rank FROM scored", 1, 1, 1, 1, 1)
 	if err != nil {
 		t.Fatalf("explain: %v", err)
 	}
@@ -96,14 +96,16 @@ func TestAccuracyQueryUsesItsIndexes(t *testing.T) {
 // joined by scanning both. SQLite reports that as a bare `SCAN <cte>` with no
 // USING INDEX. A `SCAN` of a small materialised subquery is fine; a SCAN paired
 // with another SCAN over the product is not, which is why this asserts on the
-// count rather than on any single line.
+// count rather than on any single line. `SCAN pairs` is the GROUP BY over the
+// materialised union of live and withdrawn answers; it is one pass over rows
+// already restricted to adjudicated sites, not a product.
 func TestAccuracyQueryDoesNotNestLoopTheBigSide(t *testing.T) {
 	plan := planFor(t)
 
 	var bare []string
 	for _, line := range strings.Split(strings.TrimSpace(plan), "\n") {
 		l := strings.TrimSpace(line)
-		if strings.HasPrefix(l, "SCAN") && !strings.Contains(l, "USING") {
+		if strings.HasPrefix(l, "SCAN") && !strings.Contains(l, "USING") && l != "SCAN pairs" {
 			bare = append(bare, l)
 		}
 	}

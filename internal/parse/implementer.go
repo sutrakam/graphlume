@@ -14,13 +14,12 @@ func isImplTypeParameter(lang *ts.Language, impl *ts.Node, name string, src []by
 	if impl == nil || lang == nil {
 		return false
 	}
-	for i := 0; i < impl.ChildCount(); i++ {
-		list := impl.Child(i)
+	for _, kid := range impl.Children() {
+		list := kid
 		if list == nil || list.Type(lang) != "type_parameters" {
 			continue
 		}
-		for j := 0; j < list.ChildCount(); j++ {
-			param := list.Child(j)
+		for _, param := range list.Children() {
 			if param == nil || param.Type(lang) != "type_parameter" || param.ChildCount() == 0 {
 				continue
 			}

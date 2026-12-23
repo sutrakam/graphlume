@@ -172,8 +172,9 @@ func outermostErrors(root *ts.Node) []errorSpan {
 		if !n.HasError() {
 			continue
 		}
-		for i := n.ChildCount() - 1; i >= 0; i-- {
-			if c := n.Child(i); c != nil && (c.HasError() || c.IsError()) {
+		kids := n.Children()
+		for i := len(kids) - 1; i >= 0; i-- {
+			if c := kids[i]; c != nil && (c.HasError() || c.IsError()) {
 				stack = append(stack, c)
 			}
 		}
@@ -251,6 +252,9 @@ func (p *genericParser) lineShapeCandidates(tree *ts.Tree, src []byte) []shapeCa
 
 // matchShape reads one line for the rule's shape.
 func matchShape(rule shapeRule, line []byte) (shapeCandidate, bool) {
+	// A CRLF file's lines keep their "\r"; it is the end of the line, as the
+	// "\n" was. Offsets from the start of the line are unchanged.
+	line = bytes.TrimSuffix(line, []byte{'\r'})
 	le := len(line)
 	i := skipSpaces(line, 0, le)
 	indent := i
@@ -398,8 +402,8 @@ func (p *genericParser) lexedAsCode(root *ts.Node, off int) bool {
 			return false
 		}
 		var next *ts.Node
-		for i := 0; i < n.ChildCount(); i++ {
-			if c := n.Child(i); c != nil && int(c.StartByte()) <= off && off < int(c.EndByte()) {
+		for _, kid := range n.Children() {
+			if c := kid; c != nil && int(c.StartByte()) <= off && off < int(c.EndByte()) {
 				next = c
 				break
 			}

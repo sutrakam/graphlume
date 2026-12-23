@@ -136,3 +136,35 @@ func hasNestingOwner(segs []string, cands []registry.SymbolIndexEntry) bool {
 	}
 	return false
 }
+
+// lexicalSupertype narrows the candidates of an unqualified Ruby supertype
+// (`class MultipleParamsBase < Base`) the way Ruby looks a constant up: in
+// each module or class the declaration is nested in, innermost first. The
+// first scope that holds a type of the name is the answer; where none does,
+// the candidates are left as they were.
+func lexicalSupertype(fr registry.FileRefs, ref registry.Reference, cands []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
+	self, ok := enclosing(fr.Symbols, ref.Line)
+	if !ok {
+		return cands
+	}
+	var qual string
+	for _, s := range fr.Symbols {
+		if s.ID == self {
+			qual = strings.TrimPrefix(s.FQN, fr.Path+":")
+			break
+		}
+	}
+	for scope := outerQual(qual); scope != ""; scope = outerQual(scope) {
+		want := scope + "." + ref.Name
+		var kept []registry.SymbolIndexEntry
+		for _, c := range cands {
+			if isTypeKind(c.Kind) && strings.TrimPrefix(c.FQN, c.FilePath+":") == want {
+				kept = append(kept, c)
+			}
+		}
+		if len(kept) > 0 {
+			return kept
+		}
+	}
+	return cands
+}

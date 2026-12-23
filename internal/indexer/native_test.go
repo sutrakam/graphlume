@@ -69,7 +69,7 @@ func TestCPPIsRunnableWhenInstalledAndNeverInstalledWhenNot(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(noOptIn.Runnable()) != 0 || !strings.Contains(noOptIn.Steps[0].Reason,
-		"indexing C/C++ runs the compilers and flags named in the repository's compile_commands.json, which executes code the repository chooses; re-run with --allow-repo-build") {
+		"indexing C/C++ runs the compilers and flags named in the repository's compile_commands.json, which executes code the repository chooses; `graphlume init` asks once for this repository, or re-run with --allow-repo-build") {
 		t.Fatalf("an installed scip-clang without the opt-in: %+v, want blocked with that reason", noOptIn.Steps)
 	}
 	have, err := NewPlanWith(context.Background(), root, nativeCfg(),
@@ -81,7 +81,14 @@ func TestCPPIsRunnableWhenInstalledAndNeverInstalledWhenNot(t *testing.T) {
 		t.Fatalf("steps = %+v, want scip-clang runnable from PATH", have.Steps)
 	}
 
-	r := newFakeRunner() // not installed, and the policy would allow an install
+}
+
+// Where scip-clang publishes no build, GraphLume never installs it and says
+// where to get it.
+func TestCPPWithoutAPinIsNeverInstalled(t *testing.T) {
+	withPlatformPins(t, "freebsd/amd64")
+	root := writeRepo(t, map[string]string{"compile_commands.json": "[]"})
+	r := newFakeRunner()
 	miss, err := NewPlanWith(context.Background(), root, nativeCfg(), Options{Runner: r, AllowRepoBuild: true})
 	if err != nil {
 		t.Fatal(err)
@@ -96,6 +103,29 @@ func TestCPPIsRunnableWhenInstalledAndNeverInstalledWhenNot(t *testing.T) {
 	}
 	if len(res.Indexes) != 0 || len(r.calls()) != 0 {
 		t.Errorf("Execute ran %v for a user-installed indexer that is absent", r.argvs())
+	}
+}
+
+// Where it does, the pinned release is what setup offers; the run still
+// needs --allow-repo-build.
+func TestCPPWithAPinIsOfferedAsAVerifiedDownload(t *testing.T) {
+	withPlatformPins(t, "linux/amd64")
+	root := writeRepo(t, map[string]string{"compile_commands.json": "[]"})
+	p, err := NewPlanWith(context.Background(), root, nativeCfg(), Options{Runner: newFakeRunner(), AllowRepoBuild: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := p.Steps[0]
+	if s.Blocked || !s.NeedsProvision || s.Pin.Channel != ChannelStandaloneRelease ||
+		!strings.HasSuffix(s.Pin.ReleaseURL, "/scip-clang-x86_64-linux") {
+		t.Errorf("step = %+v, want an unblocked step that needs the pinned scip-clang", s)
+	}
+	noOptIn, err := NewPlanWith(context.Background(), root, nativeCfg(), Options{Runner: newFakeRunner()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !noOptIn.Steps[0].Blocked || !noOptIn.Steps[0].NeedsBuildConsent {
+		t.Errorf("without the opt-in: %+v, want blocked on repo-build consent", noOptIn.Steps[0])
 	}
 }
 
@@ -246,7 +276,7 @@ func TestRubyExecutionAndMoveIndex(t *testing.T) {
 }
 
 func TestSuggestNamesMissingIndexersAboveTheThreshold(t *testing.T) {
-	t.Parallel()
+	withPlatformPins(t, "freebsd/amd64")
 	langs := []LanguageFiles{
 		{"go", 500}, {"typescript", 6}, {"tsx", 5}, // 11 TypeScript-family files: over
 		{"python", SuggestMinFiles - 1}, // one short
@@ -287,10 +317,26 @@ func TestSuggestNamesMissingIndexersAboveTheThreshold(t *testing.T) {
 	}
 }
 
-func TestSuggestSaysWhyJavaIsNotInstalledByCommand(t *testing.T) {
+// TestSuggestInstallsJavaNatively: scip-java 0.14.1 ships a checksum-pinned
+// release that runs on the host JDK, so natively Java is installed like any
+// other indexer; it used to be told to switch every language to Docker.
+func TestSuggestInstallsJavaNatively(t *testing.T) {
 	t.Parallel()
 	got := Suggest(context.Background(), newFakeRunner(), nativeCfg(), []LanguageFiles{{"java", 30}})
-	if len(got) != 1 || got[0].Pinned || !strings.Contains(got[0].Command, "runner to docker") {
-		t.Errorf("java = %+v: natively the container pin is not something `indexers install` does", got)
+	if len(got) != 1 || !got[0].Pinned || got[0].Command != "graphlume indexers install" {
+		t.Errorf("java = %+v: want the pinned native install", got)
+	}
+}
+
+func TestSuggestRustPrefersRustupWhenItIsThere(t *testing.T) {
+	withPlatformPins(t, "linux/amd64")
+	langs := []LanguageFiles{{"rust", 12}}
+	got := Suggest(context.Background(), newFakeRunner("rustup"), nativeCfg(), langs)
+	if len(got) != 1 || got[0].Pinned || got[0].Command != "rustup component add rust-analyzer" {
+		t.Errorf("with rustup: %+v", got)
+	}
+	got = Suggest(context.Background(), newFakeRunner(), nativeCfg(), langs)
+	if len(got) != 1 || !got[0].Pinned || got[0].Command != "graphlume indexers install" {
+		t.Errorf("without rustup: %+v", got)
 	}
 }

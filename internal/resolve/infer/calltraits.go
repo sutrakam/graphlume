@@ -140,6 +140,13 @@ type CallTraits struct {
 	// function's name.
 	CallConstructs bool
 
+	// CallConverts reports that a call of a type by its name converts a value
+	// to the type and constructs nothing: Go's `RetryConditionFunc(f)` and
+	// `time.Duration(n)`. Such a call is recorded as a REFERENCE to the type,
+	// neither a CALL nor an INSTANTIATION of it (a Go value is constructed by
+	// a composite literal, `T{}`, which is not written as a call).
+	CallConverts bool
+
 	// NewConstructs reports that the language constructs with a keyword and
 	// the parser records each construction as a reference of kind
 	// reference.call.new whose name is the TYPE: Java's and PHP's
@@ -181,8 +188,8 @@ type CallTraits struct {
 
 	// ObjectsAreCallable reports that a singleton object can be called like a
 	// function, as its `apply`: Scala's `os.exists(p)` for `object exists`. The
-	// index holds an object as a variable, which a call cannot otherwise
-	// denote; see object.go.
+	// index holds an object as a class flagged singleton, which a call does
+	// not construct, so it cannot otherwise denote it; see object.go.
 	ObjectsAreCallable bool
 
 	// Overloads reports that one type may declare several different methods
@@ -221,7 +228,9 @@ type CallTraits struct {
 	// repository declares exactly once is then that type, not a guess from a
 	// unique name, and is bound at `high` where every other language gives that
 	// evidence `low`. It speaks only of a type: a function of a unique name keeps
-	// the weaker tier. Set for Apex alone.
+	// the weaker tier. Erlang's modules are the same: a module is named by its
+	// file, the runtime loads one module of a name, and the module is what a
+	// `-behaviour(m)` names.
 	TypesAreGlobal bool
 
 	// Imports says how the import table binds names.
@@ -236,7 +245,8 @@ type CallTraits struct {
 
 	// WildcardImports reports that `import a.b.*` brings every type of package
 	// a.b into scope, and the import row is the package path. Where unset a
-	// package import names no type, as it never has for Java, Kotlin and Scala.
+	// package import names no type, as it never has for Java and Scala. Groovy
+	// and Kotlin set it.
 	WildcardImports bool
 
 	// ExternalRoots are the first segments of a qualified path that always
@@ -254,6 +264,15 @@ type CallTraits struct {
 	// external. Deliberately short: the names every program in the language
 	// can use without declaring anything, not a model of a standard library.
 	Builtins []string
+
+	// LibraryTypes maps a library namespace to type names it exports that a
+	// project also commonly declares (`Path`, `File`, `Task`). A file that
+	// imports the namespace by name (`using System.IO;`) has that library
+	// type in scope, so a call on the name binds to the repository's one type
+	// of that name only as a lead: see libraryTypeInScope. Only the namespaces
+	// whose types are called by their bare name, and only types with members
+	// that are called on the type itself.
+	LibraryTypes map[string][]string
 }
 
 // ruleTiers are the confidence tiers of the rules whose precision is a fact
@@ -274,7 +293,9 @@ type ruleTiers struct {
 	//	typescript  7/12, then 24/30 on zod (docs/accuracy.md,
 	//	            "JavaScript, TypeScript and TSX")         medium
 	//	javascript  1/5 on express                            low
-	//	ruby        4/8                                       low
+	//	ruby        4/8, then 30/34 on rake (blind, two
+	//	            AI judges, 2026-12-15)                    medium
+	//	php         17/18 on psr7 (blind, AI judges)          medium
 	//	cpp         3/12                                      low
 	//
 	// Go is alone at the top for a reason the rule itself explains: a Go
@@ -466,6 +487,27 @@ var (
 		"Activator", "Environment", "GC", "Nullable", "Tuple", "Task", "Interlocked",
 		"string", "int", "long", "double", "decimal", "bool", "char", "object", "byte", "float",
 	}
+	// csharpLibraryTypes are the types of the base class library whose static
+	// members are called on the bare type name after a `using`, and whose
+	// names a project declares too. Measured by `Path.Combine`
+	// under `using System.IO;` was bound at high to a project's own `Path`
+	// in a namespace the file never imported.
+	csharpLibraryTypes = map[string][]string{
+		"System": {"Console", "Math", "Convert", "Environment", "Guid", "DateTime", "TimeSpan",
+			"Activator", "Random", "Uri", "Array", "String", "BitConverter", "Buffer", "GC",
+			"Version", "Lazy", "Tuple", "Enum", "TimeZoneInfo", "Nullable", "AppDomain"},
+		"System.IO": {"Path", "File", "Directory", "FileInfo", "DirectoryInfo", "Stream",
+			"StreamReader", "StreamWriter", "MemoryStream", "FileStream", "TextReader", "TextWriter"},
+		"System.Collections.Generic":     {"List", "Dictionary", "HashSet", "Queue", "Stack", "Comparer", "EqualityComparer"},
+		"System.Linq":                    {"Enumerable", "Queryable"},
+		"System.Text":                    {"StringBuilder", "Encoding"},
+		"System.Text.RegularExpressions": {"Regex"},
+		"System.Text.Json":               {"JsonSerializer"},
+		"System.Threading":               {"Thread", "Interlocked", "Monitor", "Timer", "Volatile"},
+		"System.Threading.Tasks":         {"Task", "Parallel", "ValueTask"},
+		"System.Net.Http":                {"HttpClient"},
+		"System.Diagnostics":             {"Debug", "Trace", "Process", "Stopwatch", "Debugger"},
+	}
 	swiftBuiltins = []string{
 		"String", "Int", "Double", "Float", "Bool", "Array", "Dictionary", "Set", "Character",
 		"Optional", "Result", "Date", "Data", "URL", "UUID", "Error", "Substring", "Range",
@@ -498,11 +540,13 @@ var (
 // defaultCallTraits, which claims the least: nothing implicit, nothing
 // capitalised, no import knowledge.
 var callTraitsByLanguage = map[string]CallTraits{
-	"go":         {Measured: ruleTiers{UnknownReceiver: model.ConfidenceHigh, NamedAfterType: model.ConfidenceHigh}, CallConstructs: true, OpenTypes: true, Imports: ImportsNameDirectories, Builtins: goBuiltins},
+	"go":         {Measured: ruleTiers{UnknownReceiver: model.ConfidenceHigh, NamedAfterType: model.ConfidenceHigh}, CallConstructs: true, CallConverts: true, OpenTypes: true, Imports: ImportsNameDirectories, Builtins: goBuiltins},
 	"java":       {NewConstructs: true, NoFreeFunctions: true, Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceHigh}, ImplicitSelf: true, Overloads: true, TypesAreCapitalised: true, Imports: ImportsNameClasses, ExternalRoots: []string{"java", "javax"}, Builtins: javaBuiltins},
 	"apex":       {TypesAreGlobal: true, NewConstructs: true, NoFreeFunctions: true, Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceHigh, UniqueTypeName: model.ConfidenceHigh}, ImplicitSelf: true, Overloads: true, TypesAreCapitalised: true, Builtins: apexBuiltins},
+	"proto":      {TypesAreCapitalised: true, Imports: ImportsNameModules},
+	"graphql":    {TypesAreGlobal: true, TypesAreCapitalised: true, Imports: ImportsNameModules},
 	"solidity":   {NewConstructs: true, ImplicitSelf: true, TypesAreCapitalised: true, Imports: ImportsNameModules, Builtins: solidityBuiltins},
-	"kotlin":     {Measured: ruleTiers{Extension: model.ConfidenceHigh}, ClassBodyCode: true, ExtensionCalls: true, CallConstructs: true, ImplicitSelf: true, Overloads: true, TypesAreCapitalised: true, Imports: ImportsNameClasses, ExternalRoots: []string{"java", "javax", "kotlin"}, Builtins: javaBuiltins},
+	"kotlin":     {Measured: ruleTiers{Extension: model.ConfidenceHigh}, WildcardImports: true, ClassBodyCode: true, ExtensionCalls: true, CallConstructs: true, ImplicitSelf: true, Overloads: true, TypesAreCapitalised: true, Imports: ImportsNameClasses, ExternalRoots: []string{"java", "javax", "kotlin"}, Builtins: javaBuiltins},
 	"scala":      {Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceHigh}, ObjectsAreCallable: true, ClassBodyCode: true, CallConstructs: true, ImplicitSelf: true, Overloads: true, TypesAreCapitalised: true, Imports: ImportsNameClasses, ExternalRoots: []string{"java", "javax", "scala"}, Builtins: javaBuiltins},
 	"python":     {CallConstructs: true, TypesAreCapitalised: true, Imports: ImportsNameModules},
 	"javascript": {Measured: ruleTiers{NamedAfterType: model.ConfidenceHigh}, CallConstructs: true, ValuesAreCallable: true, TypesAreCapitalised: true, Imports: ImportsNameModules, Builtins: scriptBuiltins},
@@ -512,8 +556,8 @@ var callTraitsByLanguage = map[string]CallTraits{
 	"svelte":     {Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium}, CallConstructs: true, ValuesAreCallable: true, TypesAreCapitalised: true, Imports: ImportsNameModules, Builtins: scriptBuiltins},
 	"astro":      {TypesAreCapitalised: true, Imports: ImportsNameModules, Builtins: scriptBuiltins},
 	"rust":       {Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceHigh, UniqueTypeName: model.ConfidenceHigh}, CallConstructs: true, OpenTypes: true, TypesAreCapitalised: true, ScopeNamesModule: true, ExternalRoots: []string{"std", "core", "alloc"}, Builtins: rustBuiltins},
-	"ruby":       {Measured: ruleTiers{NamedAfterType: model.ConfidenceHigh}, ImplicitSelf: true, DynamicSelf: true, OpenTypes: true, TypesAreCapitalised: true, Builtins: rubyBuiltins},
-	"c_sharp":    {NewConstructs: true, NoFreeFunctions: true, Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceLow, UniqueTypeName: model.ConfidenceHigh}, ImplicitSelf: true, Overloads: true, OpenTypes: true, TypesAreCapitalised: true, ExternalRoots: []string{"System", "Microsoft"}, Builtins: csharpBuiltins},
+	"ruby":       {Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceHigh}, ImplicitSelf: true, DynamicSelf: true, OpenTypes: true, TypesAreCapitalised: true, Builtins: rubyBuiltins},
+	"c_sharp":    {NewConstructs: true, NoFreeFunctions: true, Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceLow, UniqueTypeName: model.ConfidenceHigh}, ImplicitSelf: true, Overloads: true, OpenTypes: true, TypesAreCapitalised: true, ExternalRoots: []string{"System", "Microsoft"}, Builtins: csharpBuiltins, LibraryTypes: csharpLibraryTypes},
 	"cpp":        {PreprocessedVariants: true, Measured: ruleTiers{NamedAfterType: model.ConfidenceHigh, Neighbour: model.ConfidenceLow}, CallConstructs: true, ImplicitSelf: true, Overloads: true, OpenTypes: true, ScopeNamesModule: true, ExternalRoots: []string{"std"}},
 	// C reads a neighbour the include did not name at low, as C++ does: a `static`
 	// function of another file is not linkable, and a same-directory definition is
@@ -528,7 +572,7 @@ var callTraitsByLanguage = map[string]CallTraits{
 	"cmake":      {},
 	"matlab":     {CallConstructs: true, ExternalRoots: []string{"matlab", "containers", "java", "javax", "py", "System"}},
 	"fortran":    {CallConstructs: true, ExternalRoots: []string{"iso_fortran_env", "iso_c_binding", "omp_lib", "mpi", "ieee_arithmetic", "ieee_exceptions", "ieee_features"}},
-	"php":        {Measured: ruleTiers{NamedAfterType: model.ConfidenceHigh, UniqueTypeName: model.ConfidenceHigh}, NewConstructs: true, TypesAreCapitalised: true, Imports: ImportsNameClasses},
+	"php":        {Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceHigh, UniqueTypeName: model.ConfidenceHigh}, NewConstructs: true, TypesAreCapitalised: true, Imports: ImportsNameClasses},
 	"swift":      {CallConstructs: true, ImplicitSelf: true, Overloads: true, OpenTypes: true, TypesAreCapitalised: true, Builtins: swiftBuiltins},
 	"dart":       {CallConstructs: true, ImplicitSelf: true, TypesAreCapitalised: true, Imports: ImportsNameModules, Builtins: dartBuiltins},
 	"objc":       {OpenTypes: true, TypesAreCapitalised: true, Builtins: objcBuiltins},
@@ -537,10 +581,10 @@ var callTraitsByLanguage = map[string]CallTraits{
 	"powershell": {Measured: ruleTiers{UniqueTypeName: model.ConfidenceLow}},
 	"elixir":     {ExternalRoots: []string{"Kernel", "Enum", "Map", "MapSet", "List", "String", "Keyword", "Tuple", "Integer", "Float", "Atom", "Regex", "Range", "Stream", "IO", "File", "Path", "System", "Process", "Task", "Agent", "GenServer", "Supervisor", "DynamicSupervisor", "Application", "Logger", "Code", "Module", "Macro", "Access", "Date", "DateTime", "Time", "NaiveDateTime", "Calendar", "URI", "Base", "Bitwise", "Inspect", "Node", "Port", "Registry", "Version", "Record", "Exception", "ExUnit", "Mix", "Ecto", "Phoenix", "Plug", "Jason"}},
 	"r":          {ExternalRoots: []string{"base", "stats", "utils", "methods", "graphics", "grDevices", "datasets", "tools", "parallel", "compiler", "grid", "splines", "stats4"}},
-	"erlang":     {ExternalRoots: []string{"erlang", "lists", "io", "io_lib", "maps", "string", "binary", "proplists", "gen_server", "gen_statem", "gen_event", "gen_fsm", "supervisor", "application", "ets", "dets", "mnesia", "file", "filename", "os", "timer", "calendar", "crypto", "rand", "random", "sets", "ordsets", "gb_trees", "gb_sets", "dict", "orddict", "queue", "array", "digraph", "logger", "code", "net_kernel", "rpc", "inet", "gen_tcp", "gen_udp", "ssl", "unicode", "re", "sys", "proc_lib", "init", "eunit", "ct", "math", "base64", "zlib", "erl_scan", "erl_parse", "epp", "persistent_term", "atomics", "counters", "cowboy", "ranch", "lager", "jsx", "jiffy", "meck"}},
+	"erlang":     {TypesAreGlobal: true, ExternalRoots: []string{"erlang", "lists", "io", "io_lib", "maps", "string", "binary", "proplists", "gen_server", "gen_statem", "gen_event", "gen_fsm", "supervisor", "application", "ets", "dets", "mnesia", "file", "filename", "os", "timer", "calendar", "crypto", "rand", "random", "sets", "ordsets", "gb_trees", "gb_sets", "dict", "orddict", "queue", "array", "digraph", "logger", "code", "net_kernel", "rpc", "inet", "gen_tcp", "gen_udp", "ssl", "unicode", "re", "sys", "proc_lib", "init", "eunit", "ct", "math", "base64", "zlib", "erl_scan", "erl_parse", "epp", "persistent_term", "atomics", "counters", "cowboy", "ranch", "lager", "jsx", "jiffy", "meck"}},
 	"clojure":    {ExternalRoots: []string{"clojure", "java", "javax", "cljs", "js", "goog", "Math", "System", "String", "Integer", "Long", "Double", "Thread", "Character", "Boolean", "Object", "Class", "Runtime", "StringBuilder", "Pattern", "UUID", "Instant", "LocalDate", "Duration", "File", "Files", "Paths"}},
 	"julia":      {CallConstructs: true, ExternalRoots: []string{"Base", "Core", "Main", "LinearAlgebra", "Statistics", "Random", "Dates", "Test", "Printf", "Distributed", "SparseArrays", "Pkg", "Markdown", "Logging", "Libdl", "Sockets", "Serialization", "Unicode", "UUIDs", "REPL", "InteractiveUtils", "Mmap", "Downloads", "TOML", "DelimitedFiles", "Profile", "SHA", "Base64", "Threads", "JSON", "JSON3", "DataFrames", "CSV", "Plots", "HTTP"}},
-	"haskell":    {ExternalRoots: []string{"Prelude", "Data", "Control", "System", "Text", "GHC", "Numeric", "Foreign", "Debug", "Test", "Network", "Type", "Unsafe", "Language", "Hedgehog"}},
+	"haskell":    {CallConstructs: true, ExternalRoots: []string{"Prelude", "Data", "Control", "System", "Text", "GHC", "Numeric", "Foreign", "Debug", "Test", "Network", "Type", "Unsafe", "Language", "Hedgehog"}},
 	"ocaml":      {ExternalRoots: []string{"Stdlib", "List", "Array", "String", "Bytes", "Char", "Int", "Int32", "Int64", "Float", "Bool", "Option", "Result", "Seq", "Fun", "Hashtbl", "Map", "Set", "Queue", "Stack", "Buffer", "Printf", "Format", "Scanf", "Printexc", "Sys", "Filename", "Unix", "Str", "Random", "Lazy", "Lexing", "Parsing", "Arg", "Gc", "Obj", "Marshal", "Digest", "Complex", "Bigarray", "In_channel", "Out_channel", "Uchar", "Either", "Fmt", "Logs", "Lwt", "Lwt_main", "Base", "Core", "Stdio", "Alcotest", "OUnit", "OUnit2", "Yojson", "Cmdliner", "Re", "Cstruct", "Eio", "Ppx_deriving", "Sexplib", "Sexp"}},
 	"fsharp":     {ExternalRoots: []string{"System", "Microsoft", "FSharp", "List", "Seq", "Array", "Map", "Set", "String", "Option", "Result", "Async", "Task", "Printf", "Console", "Math", "File", "Path", "Directory", "Environment", "Char", "Int32", "Int64", "Double", "Decimal", "Convert", "DateTime", "DateTimeOffset", "TimeSpan", "Guid", "Lazy", "Object", "Seq", "Expecto", "Xunit", "NUnit", "FsCheck", "Newtonsoft", "Thoth", "Giraffe", "Fable", "Browser", "Feliz", "Elmish", "Swensen", "Unchecked", "Operators", "Checked", "ValueOption", "Nullable", "Regex", "Assert", "Tuple", "Unit", "Json", "Text", "IO", "Linq", "Collections", "Threading"}},
 	"perl":       {ExternalRoots: []string{"CORE", "List", "Scalar", "Data", "File", "POSIX", "Carp", "Cwd", "Time", "Test", "Getopt", "IO", "Storable", "Encode", "JSON", "Text", "Term", "Sys", "Socket", "Fcntl", "Benchmark", "Digest", "MIME", "LWP", "HTTP", "URI", "DBI", "Moose", "Moo", "Try", "Path", "Exporter", "Math", "Hash", "Tie", "Env", "Errno", "English", "FindBin", "UNIVERSAL", "Config", "Devel", "Mojo", "Mojolicious", "Dancer", "Plack", "Cpanel", "Class", "B", "DB", "Safe", "Symbol", "Unicode", "Pod", "Params", "Module"}},
@@ -551,7 +595,6 @@ var callTraitsByLanguage = map[string]CallTraits{
 	"crystal":  {Measured: ruleTiers{NamedAfterType: model.ConfidenceHigh, UniqueTypeName: model.ConfidenceHigh}, ImplicitSelf: true, OpenTypes: true, TypesAreCapitalised: true, TypesAreGlobal: true, Builtins: crystalBuiltins},
 	"gdscript": {TypesAreCapitalised: true, Builtins: gdscriptBuiltins},
 	"hcl":      {},
-	"nim":      {CallConstructs: true, ExternalRoots: []string{"system", "strutils", "sequtils", "os", "ospaths", "osproc", "tables", "sets", "json", "times", "math", "strformat", "algorithm", "options", "streams", "random", "re", "parseutils", "unicode", "sugar", "strtabs", "parseopt", "httpclient", "asyncdispatch", "asyncnet", "net", "uri", "base64", "hashes", "heapqueue", "deques", "lists", "intsets", "bitops", "macros", "typetraits", "terminal", "logging", "unittest", "tempfiles", "monotimes", "locks", "threadpool", "rdstdin", "colors", "md5", "sha1", "htmlparser", "xmltree", "cgi", "enumerate", "std", "pkg"}},
 	"d":        {NewConstructs: true, CallConstructs: true, TypesAreCapitalised: true, ExternalRoots: []string{"std", "core", "etc", "object"}},
 	"rescript": {ExternalRoots: []string{"Js", "Belt", "Array", "List", "String", "Int", "Float", "Option", "Result", "Promise", "Dict", "Console", "Math", "JSON", "Date", "Map", "Set", "Pervasives", "Stdlib", "Exn", "Lazy", "Obj", "Null", "Nullable", "Type", "Error", "Symbol", "BigInt", "Intl", "RegExp", "Iterator", "Bool", "Char", "Bytes", "Buffer", "Webapi", "Dom", "React", "ReactDOM", "ReactEvent", "RescriptCore", "Core", "RescriptReactRouter", "Node", "Fs", "Path", "Process", "Global", "Jest", "Vitest", "RescriptMocha", "RescriptTest", "Zora", "Ava", "Test"}},
 	"groovy":   {ImportAliases: true, WildcardImports: true, NewConstructs: true, Measured: ruleTiers{NamedAfterType: model.ConfidenceLow, UniqueTypeName: model.ConfidenceLow}, ImplicitSelf: true, Overloads: true, TypesAreCapitalised: true, Imports: ImportsNameClasses, ExternalRoots: []string{"java", "javax", "groovy"}, Builtins: javaBuiltins},
@@ -595,12 +638,20 @@ func (s LanguageSpec) canBind(c registry.SymbolIndexEntry, kind model.EdgeKind) 
 	if lang != s.Name && !containsString(s.Calls.Family, lang) {
 		return false
 	}
+	// A table is bound by the data-access pass, from SQL and ORM calls. A
+	// name in code spelled like it (`req.user = …`) is a field or a
+	// variable: bound by name it read as a write to table `user`.
+	if c.Kind == string(model.KindTable) && s.Name != "sql" {
+		return false
+	}
 	switch kind {
 	case model.EdgeCalls:
-		return isCallableKind(c.Kind) || (isConstructibleKind(c.Kind) && (s.Calls.CallConstructs || s.Calls.NewConstructs)) ||
+		return isCallableKind(c.Kind) || (isConstructible(c) && (s.Calls.CallConstructs || s.Calls.NewConstructs)) ||
 			(s.Calls.ValuesAreCallable && isValueKind(c.Kind)) || isMacroDefinition(c)
 	case model.EdgeExtends, model.EdgeImplements:
-		return isTypeKind(c.Kind)
+		// An object is a type a receiver may name, and no supertype: it has
+		// no subclass.
+		return isTypeKind(c.Kind) && (c.Kind != string(model.KindClass) || !c.Singleton)
 	default:
 		return true
 	}
@@ -616,11 +667,13 @@ func isValueKind(kind string) bool {
 	return kind == string(model.KindConstant) || kind == string(model.KindVariable)
 }
 
-// isConstructibleKind reports whether calling a symbol of this kind constructs
-// one: `Account(...)`, `Point{}` written as a call, a Go conversion. An
-// interface and a module are types and are not constructed by a call.
-func isConstructibleKind(kind string) bool {
-	return kind == string(model.KindClass)
+// isConstructible reports whether calling a symbol constructs one:
+// `Account(...)`, `Point{}` written as a call, a Go conversion. An interface
+// and a module are types and are not constructed by a call, and neither is a
+// Kotlin or Scala object, a class with its one instance already made (see
+// isObject).
+func isConstructible(s registry.SymbolIndexEntry) bool {
+	return s.Kind == string(model.KindClass) && !s.Singleton
 }
 
 // isTypeKind reports whether a symbol kind is a type: something a receiver may

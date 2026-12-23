@@ -3,11 +3,14 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io"
+	"sort"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/sutrakam/graphlume/internal/analyze/api"
 	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/capability/specdrift"
 	"github.com/sutrakam/graphlume/internal/graph"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -45,12 +48,23 @@ mentioning "GET /users" out of the report. Django routes are reported at
 medium confidence: the include() mount prefix that precedes a urls.py's own
 paths is not visible from the file.
 
-NOT covered: OpenAPI documents, GraphQL schemas, gRPC service definitions and
-API-gateway configuration. A service defined entirely in those will report no
-endpoints, which is why the supported list is printed alongside the result.`,
+An OpenAPI or Swagger document (openapi.yaml/.yml/.json, swagger.*) is read
+as the contract: when the repository has one, an "OpenAPI drift" section lists
+the operations no route serves and the routes the spec does not declare. A
+route matches an operation by method and path, with parameters folded
+({id}, :id and <id> are one). With --json the same is under spec_drift.
+
+NOT covered: GraphQL schemas, gRPC service definitions and API-gateway
+configuration as route sources. A service defined entirely in those will
+report no endpoints, which is why the supported list is printed alongside the
+result.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
+			offset, limit, err := listPageArgs(cmd)
+			if err != nil {
+				return err
+			}
 			s, err := openQuery(ctx, g)
 			if err != nil {
 				return err
@@ -77,12 +91,24 @@ endpoints, which is why the supported list is printed alongside the result.`,
 			}
 			endpoints = live
 
+			drift, err := specdrift.Report(ctx, s.reg, s.runID, live)
+			if err != nil {
+				return err
+			}
+
 			if g.JSON {
+				rows, pg := pageRows(live, offset, limit)
+				fixtures, _ := pageRows(fromTests, 0, limit)
 				return emitJSON(cmd.OutOrStdout(), map[string]any{
-					"index_revision":       s.runID,
-					"endpoints":            live,
-					"test_fixture_routes":  fromTests,
-					"supported_frameworks": api.SupportedFrameworks(),
+					"index_revision":            s.runID,
+					"endpoints":                 rows,
+					"total":                     pg.Total,
+					"truncated":                 pg.Truncated,
+					"page":                      pg,
+					"test_fixture_routes":       fixtures,
+					"test_fixture_routes_total": len(fromTests),
+					"supported_frameworks":      api.SupportedFrameworks(),
+					"spec_drift":                specDriftJSON(drift, live),
 				})
 			}
 
@@ -101,26 +127,33 @@ endpoints, which is why the supported list is printed alongside the result.`,
 			if len(endpoints) == 0 {
 				fmt.Fprintln(out, "No HTTP endpoints found.")
 				fmt.Fprintf(out, "\nRoute discovery covers %s.\n", frameworkList())
-				fmt.Fprintln(out, "A service defined through OpenAPI, GraphQL, gRPC or gateway "+
+				fmt.Fprintln(out, "A service defined through GraphQL, gRPC or gateway "+
 					"configuration will report nothing here — that is a coverage limit, not a "+
 					"finding about your code.")
+				writeSpecDrift(out, drift, endpoints)
 				return nil
 			}
 
+			rows, pg := pageRows(endpoints, offset, limit)
 			tw := tabwriter.NewWriter(out, 0, 8, 2, ' ', 0)
 			fmt.Fprintln(tw, "METHOD & PATH\tHANDLER\tDECLARED AT")
-			unhandled := 0
-			for _, e := range endpoints {
-				handler := e.Handler
+			for _, e := range rows {
+				handler := e.HandlerOwner
 				if handler == "" {
 					handler = "(not determined)"
-					unhandled++
 				} else if e.HandlerPath != "" && e.HandlerPath != e.FilePath {
 					handler += " (" + e.HandlerPath + ")"
 				}
 				fmt.Fprintf(tw, "%s\t%s\t%s:%d\n", e.Signature, handler, e.FilePath, e.Line)
 			}
 			_ = tw.Flush()
+			writePageFooter(out, pg, "endpoints")
+			unhandled := 0
+			for _, e := range endpoints {
+				if e.Handler == "" {
+					unhandled++
+				}
+			}
 
 			fmt.Fprintf(out, "\n%d endpoint(s). Discovery covers %s.\n",
 				len(endpoints), frameworkList())
@@ -133,13 +166,67 @@ endpoints, which is why the supported list is printed alongside the result.`,
 					"the framework's syntax did not name the function, and guessing it would send "+
 					"you to the wrong place.\n", unhandled)
 			}
+			writeSpecDrift(out, drift, endpoints)
 			_ = showUnhandled
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&showUnhandled, "all", false, "reserved; endpoints without handlers are always listed")
 	_ = cmd.Flags().MarkHidden("all")
+	addListPageFlags(cmd)
 	return cmd
+}
+
+// specDriftJSON is `api --json`'s spec_drift: where the OpenAPI specs and the
+// routes disagree. With no spec, operations is 0 and both lists are empty.
+func specDriftJSON(d specdrift.Drift, endpoints []registry.Endpoint) any {
+	type specOnly struct {
+		Operation   string `json:"operation"`
+		OperationID string `json:"operation_id,omitempty"`
+		Path        string `json:"path"`
+		Line        int    `json:"line"`
+	}
+	type undocumented struct {
+		Signature string `json:"signature"`
+		Path      string `json:"path"`
+		Line      int    `json:"line"`
+	}
+	so := make([]specOnly, 0, len(d.SpecOnly))
+	for _, op := range d.SpecOnly {
+		so = append(so, specOnly{op.Name, op.Signature, op.FilePath, op.StartLine})
+	}
+	un := []undocumented{}
+	listed := map[int64]bool{}
+	for _, e := range endpoints {
+		if d.Undocumented[e.SymbolID] && !listed[e.SymbolID] {
+			listed[e.SymbolID] = true
+			un = append(un, undocumented{e.Signature, e.FilePath, e.Line})
+		}
+	}
+	return map[string]any{"operations": d.Operations, "spec_only": so, "undocumented": un}
+}
+
+// writeSpecDrift prints where the OpenAPI specs and the routes disagree,
+// when the repository has a spec.
+func writeSpecDrift(out io.Writer, d specdrift.Drift, endpoints []registry.Endpoint) {
+	if d.Operations == 0 {
+		return
+	}
+	fmt.Fprintf(out, "\nOpenAPI drift (%d operation(s) in the spec; a route matches by method and path, "+
+		"parameters folded):\n", d.Operations)
+	for _, op := range d.SpecOnly {
+		fmt.Fprintf(out, "  no route serves: %s\t%s:%d\n", op.Name, op.FilePath, op.StartLine)
+	}
+	listed := map[int64]bool{}
+	for _, e := range endpoints {
+		if d.Undocumented[e.SymbolID] && !listed[e.SymbolID] {
+			listed[e.SymbolID] = true
+			fmt.Fprintf(out, "  not in the spec: %s\t%s:%d\n", e.Signature, e.FilePath, e.Line)
+		}
+	}
+	if len(d.SpecOnly) == 0 && len(listed) == 0 {
+		fmt.Fprintln(out, "  none: every operation has a route and every route an operation.")
+	}
 }
 
 func frameworkList() string {
@@ -171,6 +258,10 @@ service reading a database another service owns, and dropping it would make
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
+			offset, limit, err := listPageArgs(cmd)
+			if err != nil {
+				return err
+			}
 			s, err := openQuery(ctx, g)
 			if err != nil {
 				return err
@@ -183,8 +274,10 @@ service reading a database another service owns, and dropping it would make
 			}
 
 			if g.JSON {
+				rows, pg := pageRows(usage, offset, limit)
 				return emitJSON(cmd.OutOrStdout(), map[string]any{
-					"index_revision": s.runID, "tables": usage,
+					"index_revision": s.runID, "tables": rows,
+					"total": pg.Total, "truncated": pg.Truncated, "page": pg,
 				})
 			}
 
@@ -198,19 +291,25 @@ service reading a database another service owns, and dropping it would make
 				return nil
 			}
 
+			rows, pg := pageRows(usage, offset, limit)
 			tw := tabwriter.NewWriter(out, 0, 8, 2, ' ', 0)
 			fmt.Fprintln(tw, "TABLE\tREADS\tWRITES\tDECLARED HERE")
-			var external, uncertain int
-			for _, u := range usage {
+			for _, u := range rows {
 				declared := "yes"
 				if !u.Declared {
 					declared = "no — not declared in this repository"
-					external++
 				}
-				uncertain += u.Uncertain
 				fmt.Fprintf(tw, "%s\t%d\t%d\t%s\n", u.Table, u.Readers, u.Writers, declared)
 			}
 			_ = tw.Flush()
+			writePageFooter(out, pg, "tables")
+			var external, uncertain int
+			for _, u := range usage {
+				if !u.Declared {
+					external++
+				}
+				uncertain += u.Uncertain
+			}
 
 			fmt.Fprintf(out, "\n%d table(s).\n", len(usage))
 			if external > 0 {
@@ -225,6 +324,7 @@ service reading a database another service owns, and dropping it would make
 			return nil
 		},
 	}
+	addListPageFlags(cmd)
 	cmd.AddCommand(newDBTableCmd(g))
 	return cmd
 }
@@ -264,26 +364,34 @@ this", but "what exactly writes it, and where".`,
 				}
 			}
 			if target == nil {
-				names := make([]string, 0, len(usage))
-				for _, u := range usage {
-					names = append(names, u.Table)
+				// A declared table nothing reads or writes has no usage row.
+				declared, err := s.reg.DeclaredTables(ctx, s.runID)
+				if err != nil {
+					return err
 				}
-				if len(names) > 12 {
-					names = names[:12]
+				if id, ok := declared[table]; ok {
+					target = &registry.TableUsage{Table: table, SymbolID: id, Declared: true}
+				} else {
+					return unknownTableError(table, usage, declared)
 				}
-				return fmt.Errorf("no table %q in the index; known tables include %s",
-					table, strings.Join(names, ", "))
+			}
+
+			columns, err := s.reg.TableColumns(ctx, s.runID, table)
+			if err != nil {
+				return err
 			}
 
 			out := cmd.OutOrStdout()
 			if !target.Declared {
 				if g.JSON {
-					return emitJSON(out, map[string]any{"table": table, "declared": false, "accessors": nil})
+					return emitJSON(out, map[string]any{"table": table, "declared": false, "accessors": nil,
+						"columns": orEmptyColumns(columns)})
 				}
 				fmt.Fprintf(out, "%s — used but not declared in this repository.\n\n", table)
 				fmt.Fprintf(out, "%d read(s), %d write(s) recorded. Because no migration here "+
 					"declares it, the accesses are not attached to a table node and cannot be "+
-					"listed individually.\n", target.Readers, target.Writers)
+					"listed individually.\n\n", target.Readers, target.Writers)
+				renderColumns(out, columns)
 				return nil
 			}
 
@@ -303,12 +411,14 @@ this", but "what exactly writes it, and where".`,
 				return emitJSON(out, map[string]any{
 					"table": table, "declared": true,
 					"readers": readers, "writers": writers,
+					"columns": orEmptyColumns(columns),
 				})
 			}
 
 			fmt.Fprintf(out, "%s (declared in this repository)\n\n", table)
 			renderAccessors(out, "WRITTEN BY", writers, s)
 			renderAccessors(out, "READ BY", readers, s)
+			renderColumns(out, columns)
 			return nil
 		},
 	}
@@ -335,6 +445,48 @@ func renderAccessors(out interface{ Write([]byte) (int, error) }, label string,
 	fmt.Fprintln(out)
 }
 
+// orEmptyColumns keeps "no column facts" an empty list in JSON, not null.
+func orEmptyColumns(cols []registry.SchemaColumn) []registry.SchemaColumn {
+	if cols == nil {
+		return []registry.SchemaColumn{}
+	}
+	return cols
+}
+
+// renderColumns prints what each schema source says about the table's
+// columns, one line per statement, with the confidence that source earns.
+func renderColumns(out interface{ Write([]byte) (int, error) }, cols []registry.SchemaColumn) {
+	fmt.Fprintf(out, "COLUMNS (%d statement(s))\n", len(cols))
+	if len(cols) == 0 {
+		fmt.Fprintln(out, "  no column is declared or changed by a schema source this index read")
+		return
+	}
+	tw := tabwriter.NewWriter(out, 0, 8, 2, ' ', 0)
+	caveat := false
+	for _, c := range cols {
+		typ := c.DataType
+		if typ == "" {
+			typ = "-"
+		}
+		source := c.Origin
+		if c.Framework != "" {
+			source += " (" + c.Framework + ")"
+		}
+		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s:%d", c.Column, typ, c.Confidence, c.Operation, source, c.Path, c.Line)
+		if c.Caveat != "" {
+			caveat = true
+			fmt.Fprintf(tw, "\t%s", c.Caveat)
+		}
+		fmt.Fprintln(tw)
+	}
+	_ = tw.Flush()
+	if caveat {
+		fmt.Fprintln(out, "\nincremental_migrations_not_replayed: each migration is read on its own, never "+
+			"replayed in order, so a column one adds may be renamed or dropped by a later one. "+
+			"A schema snapshot (schema.sql, structure.sql) or an ORM declaration states the schema as it is.")
+	}
+}
+
 // symbolName resolves one symbol id to a display name, falling back to the id
 // so a missing row degrades to a number rather than an empty column.
 func symbolName(s *session, id int64) string {
@@ -346,4 +498,35 @@ func symbolName(s *session, id int64) string {
 		return fmt.Sprintf("symbol#%d", id)
 	}
 	return name + " (" + path + ")"
+}
+
+// unknownTableError answers a table name the index does not hold with the
+// names it does hold, accessed or declared, or says it holds none.
+func unknownTableError(table string, usage []registry.TableUsage, declared map[string]int64) error {
+	seen := map[string]bool{}
+	var names []string
+	for _, u := range usage {
+		if !seen[u.Table] {
+			seen[u.Table] = true
+			names = append(names, u.Table)
+		}
+	}
+	var rest []string
+	for n := range declared {
+		if !seen[n] {
+			seen[n] = true
+			rest = append(rest, n)
+		}
+	}
+	sort.Strings(rest)
+	names = append(names, rest...)
+	if len(names) == 0 {
+		return fmt.Errorf("no table %q in the index; the index records no tables (none is declared in a migration or schema, and no code reads or writes one)", table)
+	}
+	more := ""
+	if len(names) > 12 {
+		more = fmt.Sprintf(" and %d more ('graphlume db' lists them)", len(names)-12)
+		names = names[:12]
+	}
+	return fmt.Errorf("no table %q in the index; known tables include %s%s", table, strings.Join(names, ", "), more)
 }

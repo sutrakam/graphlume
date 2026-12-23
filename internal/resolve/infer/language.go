@@ -8,7 +8,7 @@ import (
 
 // # LanguageSpec — the binding constraint, made declarative
 //
-// GraphLume PARSES 206 grammars and RESOLVES four. The gap is not a missing
+// GraphLume PARSES 202 grammars and RESOLVES four. The gap is not a missing
 // algorithm; it is that everything resolution knows about a language was
 // scattered through the resolver as switches on a language name:
 //
@@ -421,10 +421,11 @@ type LanguageSpec struct {
 	// MaxCandidates is the point past which a name is too common to resolve in
 	// this language.
 	//
-	// Bounded above by the package-level MaxCandidates, which is a CROSS-PACKAGE
-	// CONTRACT: internal/pipeline sizes its candidate cache at MaxCandidates+1
-	// rows per name, so a spec asking for more would be served a truncated set
-	// and would silently resolve on partial evidence. TestSpecsRespectCandidateCap
+	// Bounded above by the package-level MaxCandidates. internal/pipeline loads
+	// up to registry.DefaultPerNameLimit (1,000) candidates per name
+	// (pipeline/resolve.go), far more than this cap, because receiver
+	// narrowing and inherited dispatch need the ones past it; the cap bounds
+	// how many the resolver will choose between. TestSpecsRespectCandidateCap
 	// enforces the bound.
 	MaxCandidates int
 
@@ -442,6 +443,11 @@ type LanguageSpec struct {
 	// included, so it is never the zero value for a named language. See
 	// calltraits.go.
 	Calls CallTraits
+
+	// Group is which files an incremental update resolves again together:
+	// files that can change each other's resolution without an import naming
+	// one from the other. See IncrementalGroup.
+	Group GroupBy
 }
 
 // namesAType reports whether a receiver token may be treated as the NAME OF A
@@ -688,6 +694,7 @@ func NewSpecs() *Specs {
 	add(LanguageSpec{
 		Name:    "go",
 		Interop: []string{"go"},
+		Group:   GroupPackageDir,
 		// A directory is a package and every file in it sees the others.
 		PackageIsDirectory: true,
 		// An import path names the DIRECTORY; go.mod paths never carry a file
@@ -719,6 +726,7 @@ func NewSpecs() *Specs {
 	add(LanguageSpec{
 		Name:                "java",
 		Interop:             []string{"java", "kotlin", "scala"},
+		Group:               GroupPackageDir,
 		PackageIsDirectory:  true,
 		ImportPathNamesFile: false,
 		// varTypeQueries rewrites `b.build()` to `Builder.build()` before the
@@ -851,9 +859,45 @@ func NewSpecs() *Specs {
 	}
 	add(solidity)
 
+	// Protocol Buffers. A file is a module whose `import "a/b.proto"` names one
+	// file by its path from an include root (the parser drops the extension), and
+	// a message or enum of another file is not in scope until it is imported, a
+	// rule protoc enforces, so a neighbour that was not imported is no evidence
+	// (TypesNeedImport, no proximity). Only types are referenced: there are no
+	// calls.
+	proto := LanguageSpec{
+		Name:                "proto",
+		Interop:             []string{"proto"},
+		ImportPathNamesFile: true,
+		TypesNeedImport:     true,
+		MemberSeparators:    sepDefault,
+		SelfNames:           commonSelfNames,
+		MinTypeNameLength:   2,
+		MaxCandidates:       MaxCandidates,
+		CallShapes:          CallBare,
+	}
+	add(proto)
+
+	// GraphQL. The schema is one namespace across its files: a type is visible
+	// by its name wherever it is declared (CallTraits.TypesAreGlobal), and the
+	// `# import "./x.graphql"` comments of the schema loaders name files whose
+	// types are the nearest evidence.
+	graphql := LanguageSpec{
+		Name:                "graphql",
+		Interop:             []string{"graphql"},
+		ImportPathNamesFile: true,
+		MemberSeparators:    sepDefault,
+		SelfNames:           commonSelfNames,
+		MinTypeNameLength:   2,
+		MaxCandidates:       MaxCandidates,
+		CallShapes:          CallBare,
+	}
+	add(graphql)
+
 	add(LanguageSpec{
 		Name:                "kotlin",
 		Interop:             []string{"java", "kotlin", "scala"},
+		Group:               GroupPackageDir,
 		PackageIsDirectory:  true,
 		ImportPathNamesFile: false,
 		ReceiverDenotesType: true,
@@ -911,13 +955,10 @@ func NewSpecs() *Specs {
 		// {tsx} alone, so every cross-file reference out of a .tsx file was
 		// refused — silently, as a missing edge rather than an error.
 		PackageIsDirectory: false,
-		// tsx is the typescript grammar plus JSX. It differs from `typescript`
-		// in exactly one field, ReceiverDenotesType, and ONLY because
-		// internal/parse ships no varTypeQuery for "tsx" — so a tsx receiver
-		// really does arrive as a variable name. Recorded as a value rather
-		// than left as an absent switch case.
+		// tsx is the typescript grammar plus JSX; it shares typescript's
+		// receiver and type-annotation handling.
 		ImportPathNamesFile: true,
-		ReceiverDenotesType: false,
+		ReceiverDenotesType: true,
 		QualifiedMembers:    false,
 		ClassSelfNames:      nil,
 		SuperName:           "",
@@ -1313,6 +1354,9 @@ func NewSpecs() *Specs {
 	// A type in a neighbouring file is in scope only through an #import, as in C:
 	// without one the compiler does not know it.
 	objc.TypesNeedImport = true
+	// An #import brings what the imported header imports, as in C: a framework's
+	// umbrella header (`#import <Kit/Kit.h>`) is a list of its public headers.
+	objc.TransitiveImports = true
 	add(objc)
 	// A class of a neighbouring file is in scope only through an #include, as in
 	// Objective-C and CUDA, so two directories' `Stack` are told apart by the header
@@ -1432,19 +1476,6 @@ func NewSpecs() *Specs {
 	})
 	crystal.ProximityIsEvidence = false
 	add(crystal)
-	// Nim. A module is a file, reached by `import a/b` and nothing else, and only the
-	// names it exports (`proc f*()`) are visible to its importers. A neighbour is no
-	// more in scope than any other file (ProximityIsEvidence off), and what a name
-	// reaches is filemodules.go's. Testament's tests are `t*.nim` under `tests/`, and
-	// unittest's `test_*.nim` and `*_test.nim`.
-	nim := scopeSpec("nim", []string{"nim"}, TestFiles{
-		Suffixes: []string{"_test.nim", "_tests.nim"},
-		Prefixes: []string{"test_"},
-		Dirs:     []string{"tests", "test"},
-	})
-	nim.ProximityIsEvidence = false
-	nim.MemberSeparators = sepDefault
-	add(nim)
 	// D. A module is a file, reached by `import a.b;`, and what a name reaches is
 	// what the file declares, what its class declares or what an import brings in
 	// (filemodules.go): a neighbour is no more in scope than any other file. Tests
@@ -1487,6 +1518,7 @@ func NewSpecs() *Specs {
 	add(LanguageSpec{
 		Name:                "c_sharp",
 		Interop:             []string{"c_sharp"},
+		Group:               GroupNamespace,
 		PackageIsDirectory:  false,
 		ImportPathNamesFile: false,
 		ReceiverDenotesType: false,

@@ -61,7 +61,7 @@ func TestExportIncludesCallsMadeAtAFilesTopLevel(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	g, st, err := loadExportGraph(ctx, &session{db: db, reg: reg, runID: run.ID}, model.ConfidenceLow)
+	g, st, err := loadExportGraph(ctx, &session{db: db, reg: reg, runID: run.ID}, model.ConfidenceLow, false)
 	if err != nil {
 		t.Fatal(err)
 	}

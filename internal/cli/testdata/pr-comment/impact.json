@@ -1,0 +1,17 @@
+{
+  "base_rev": "origin/main",
+  "head_rev": "HEAD",
+  "indexed_revision": "4f1c2d3",
+  "revision_matches_range": true,
+  "changed_files": ["store.go", "service.go", ".env"],
+  "seeds_found": 2,
+  "seeds": [],
+  "impacted": [
+    {"name": "Place", "file_path": "service.go", "depth": 1, "confidence": "exact", "is_test": false},
+    {"name": "Checkout", "file_path": "web/cart.go", "depth": 2, "confidence": "high", "is_test": false}
+  ],
+  "unknown": [],
+  "risk": {"level": "medium", "score": 42, "factors": [], "formula": "f"},
+  "completeness": {},
+  "truncated": false
+}

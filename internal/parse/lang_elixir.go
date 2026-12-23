@@ -1,7 +1,7 @@
 package parse
 
 import (
-	"regexp"
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"strconv"
 	"strings"
 
@@ -41,13 +41,14 @@ import (
 // is the module), @spec, imports, and the generated functions of `test`
 // blocks.
 // elixirForms are the macros and special forms that open a construct and are
-// written like a call. Quoted for a query predicate.
+// written like a call. Quoted for a query predicate. A module attribute
+// (`@spec`, `@derive`) is no call either, whatever its name: shape.go drops a
+// call written after `@`, so a function named `derive` or `type` is still
+// called.
 const elixirForms = `"def" "defp" "defmacro" "defmacrop" "defguard" "defguardp" "defdelegate" ` +
 	`"defmodule" "defprotocol" "defimpl" "defstruct" "defexception" "defoverridable" "defcallback" ` +
 	`"alias" "import" "require" "use" "quote" "unquote" "unquote_splicing" "if" "unless" "case" "cond" ` +
-	`"with" "for" "try" "receive" "fn" "else" "rescue" "catch" "after" "do" "end" ` +
-	`"doc" "moduledoc" "typedoc" "spec" "type" "typep" "opaque" "callback" "macrocallback" ` +
-	`"impl" "behaviour" "derive" "enforce_keys" "deprecated" "since" "dialyzer" "compile"`
+	`"with" "for" "try" "receive" "fn" "else" "rescue" "catch" "after" "do" "end"`
 
 func init() {
 	const defs = `"def" "defp" "defmacro" "defmacrop" "defguard" "defguardp" "defdelegate"`
@@ -60,6 +61,11 @@ func init() {
 	}
 
 	var q strings.Builder
+	// A module passed to a macro or a function by name (`action_fallback
+	// MyWeb.FallbackController`, `plug Auth.Pipeline, handler: MyWeb.Errors`)
+	// is a use of that module (reference.type): the framework calls into it,
+	// and no call names it. The directives that import a module are not such
+	// a use; they are import rows.
 	// Calls: `f(x)` (and `f x`), `Mod.f(x)` and `__MODULE__.f(x)`. A macro of the
 	// language that only opens a construct (`def`, `alias`, `if`) is not a call
 	// of anything the repository defines, and neither is the head of a clause
@@ -69,6 +75,15 @@ func init() {
   (#not-any-of? @name ` + elixirForms + `)
 (call (dot left: (alias) right: (identifier) @name)) @reference.call
 (call (dot left: (identifier) @_m right: (identifier) @name) (#eq? @_m "__MODULE__")) @reference.call
+
+; use Mod runs the __using__ macro of Mod in the module: a use of Mod.
+(call (identifier) @_k (arguments . (alias) @name) (#eq? @_k "use")) @reference.use
+(call (identifier) @_w (arguments (alias) @name @reference.type)
+  (#not-any-of? @_w ` + elixirForms + `))
+(call (identifier) @_w (arguments (keywords (pair value: (alias) @name @reference.type)))
+  (#not-any-of? @_w ` + elixirForms + `))
+(call (identifier) @_w (arguments (list (keywords (pair value: (alias) @name @reference.type))))
+  (#not-any-of? @_w ` + elixirForms + `))
 
 (call (identifier) @_head (arguments . (alias) @name) (#eq? @_head "defmodule")) @definition.module
 (call (identifier) @_head (arguments . (alias) @name) (#eq? @_head "defprotocol")) @definition.interface
@@ -123,8 +138,8 @@ func elixirModuleCall(call *ts.Node, lang *ts.Language, src []byte) (name string
 	var first *ts.Node
 	for i := 1; i < call.ChildCount(); i++ {
 		if c := call.Child(i); c != nil && c.Type(lang) == "arguments" {
-			for j := 0; j < c.ChildCount(); j++ {
-				if a := c.Child(j); a != nil && a.Type(lang) == "alias" {
+			for _, kid := range c.Children() {
+				if a := kid; a != nil && a.Type(lang) == "alias" {
 					first = a
 					break
 				}
@@ -145,7 +160,7 @@ func elixirModuleCall(call *ts.Node, lang *ts.Language, src []byte) (name string
 	return first.Text(src), true
 }
 
-var elixirImplFor = regexp.MustCompile(`for:\s*([A-Z][A-Za-z0-9_.]*)`)
+var elixirImplFor = relazy.New(`for:\s*([A-Z][A-Za-z0-9_.]*)`)
 
 // elixirOwners says which module every definition is in. A function's name does
 // not state it (`def total(c)` in `defmodule Shop.Cart`), and a call from
@@ -156,11 +171,12 @@ var elixirImplFor = regexp.MustCompile(`for:\s*([A-Z][A-Za-z0-9_.]*)`)
 // it is written with.
 func elixirOwners(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
 	var fixes map[uint32]definitionFix
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if !strings.HasPrefix(tag.Kind, "definition.") {
 			continue
 		}
-		n := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		n := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		// The module a tag declares has itself as its first enclosing call.
 		declares := ""
 		if kind := kindFromTag(tag.Kind); kind == model.KindPackage || kind == model.KindInterface || kind == model.KindClass {
@@ -219,14 +235,14 @@ func elixirClauseArity(name *ts.Node, lang *ts.Language) string {
 // namedChildCount is how many named, non-comment children the first child of
 // the given type has, as a string; "" when the node has no such child.
 func namedChildCount(n *ts.Node, childType string, lang *ts.Language) string {
-	for i := 0; i < n.ChildCount(); i++ {
-		c := n.Child(i)
+	for _, kid := range n.Children() {
+		c := kid
 		if c == nil || c.Type(lang) != childType {
 			continue
 		}
 		total := 0
-		for j := 0; j < c.ChildCount(); j++ {
-			if a := c.Child(j); a != nil && a.IsNamed() && !a.IsExtra() {
+		for _, kid := range c.Children() {
+			if a := kid; a != nil && a.IsNamed() && !a.IsExtra() {
 				total++
 			}
 		}
@@ -260,10 +276,10 @@ const (
 )
 
 var (
-	elixirDirective = regexp.MustCompile(`^(alias|import|use|require)\s*\(?\s*([A-Z][A-Za-z0-9_]*(?:\.[A-Z][A-Za-z0-9_]*)*)(?:\.\{([^}]*)\})?`)
-	elixirAs        = regexp.MustCompile(`\bas:\s*([A-Z][A-Za-z0-9_]*)`)
-	elixirOnly      = regexp.MustCompile(`\bonly:\s*\[([^\]]*)\]`)
-	elixirOnlyName  = regexp.MustCompile(`([a-z_][A-Za-z0-9_?!]*)\s*:`)
+	elixirDirective = relazy.New(`^(alias|import|use|require)\s*\(?\s*([A-Z][A-Za-z0-9_]*(?:\.[A-Z][A-Za-z0-9_]*)*)(?:\.\{([^}]*)\})?`)
+	elixirAs        = relazy.New(`\bas:\s*([A-Z][A-Za-z0-9_]*)`)
+	elixirOnly      = relazy.New(`\bonly:\s*\[([^\]]*)\]`)
+	elixirOnlyName  = relazy.New(`([a-z_][A-Za-z0-9_?!]*)\s*:`)
 )
 
 func elixirImport(_ string, imp Import) []Import {

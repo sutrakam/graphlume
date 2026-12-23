@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,6 +34,7 @@ func indexedFiles(t *testing.T, files map[string]string) string {
 // no caller in the graph. The agent tool leads INCOMPLETE and says so; the
 // command printed a table and "No callers found".
 func TestTheCallersCommandSaysWhatTheAgentToolSays(t *testing.T) {
+	parallelTest(t)
 	root := indexedFiles(t, map[string]string{
 		"lib/app.js": `function respond(ctx) {
   return ctx.body
@@ -64,6 +67,7 @@ function callback(p) {
 // TestTheImplementationsCommandListsTheTypesThatReachTheTarget: the command
 // printed the types that name the target, under a count of zero more.
 func TestTheImplementationsCommandListsTheTypesThatReachTheTarget(t *testing.T) {
+	parallelTest(t)
 	root := indexedFiles(t, map[string]string{
 		"a/Base.java": "package a;\npublic interface Base {\n  void run();\n}\n",
 		"a/Mid.java":  "package a;\npublic class Mid implements Base {\n  public void run() {}\n}\n",
@@ -91,4 +95,71 @@ func TestTheImplementationsCommandListsTheTypesThatReachTheTarget(t *testing.T) 
 	if !strings.Contains(direct, "Implemented or extended by (1)") || strings.Contains(direct, "depth 2") {
 		t.Errorf("--direct-only listed the deeper type:\n%s", direct)
 	}
+}
+
+// TestTheTestsJSONCountsWhatTheToolCounts: audit C-1. tests --json said 603
+// where the tool said 535: the JSON counted helpers in test files.
+func TestTheTestsJSONCountsWhatTheToolCounts(t *testing.T) {
+	parallelTest(t)
+	root := indexedFiles(t, map[string]string{
+		"store.py": "def save():\n    return 1\n",
+		"tests/test_store.py": "from store import save\n\n\ndef _make():\n    return save()\n\n\n" +
+			"def test_save_writes():\n    assert _make() == 1\n",
+	})
+	raw, err := run(t, root, "--json", "tests", "save")
+	if err != nil {
+		t.Fatalf("tests --json: %v\n%s", err, raw)
+	}
+	var got struct {
+		Tests    []json.RawMessage `json:"tests"`
+		Runnable int               `json:"runnable"`
+		Helpers  int               `json:"helpers"`
+	}
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("decode: %v\n%s", err, raw)
+	}
+	if len(got.Tests) != 2 {
+		t.Fatalf("fixture: want test_save_writes and the helper _make, got %d rows:\n%s", len(got.Tests), raw)
+	}
+	if got.Runnable != 1 || got.Helpers != 1 {
+		t.Errorf("runnable=%d helpers=%d, want 1 and 1", got.Runnable, got.Helpers)
+	}
+	tool, err := run(t, root, "tool", "call", "tests", "symbol=save")
+	if err != nil || !strings.Contains(tool, ": 1 test(s)") {
+		t.Errorf("the tool does not count 1 test: %v\n%s", err, tool)
+	}
+}
+
+// TestTheCallersCommandCountsTheRowsItPrints: audit W-1. On the private corpus the first
+// line said "rows 1-87 of 2385 are shown" above a table of 100 rows: the tool
+// behind the line was held to the agent's 24 KB, and the table is not.
+func TestTheCallersCommandCountsTheRowsItPrints(t *testing.T) {
+	parallelTest(t)
+	var b strings.Builder
+	b.WriteString("function target() {\n  return 1\n}\n")
+	for i := 0; i < 150; i++ {
+		fmt.Fprintf(&b, "function %sCaller%03d() {\n  return target()\n}\n", strings.Repeat("Wide", 30), i)
+	}
+	dir := "lib/a_rather_long_directory_name_for_paging/another_long_directory_name/and_one_more"
+	root := indexedFiles(t, map[string]string{dir + "/callers.js": b.String()})
+
+	tool, err := run(t, root, "tool", "call", "callers", "name=target", "limit=100")
+	if err != nil || strings.Contains(tool, "rows 1-100 of 150") {
+		t.Fatalf("fixture: the agent tool must be cut below 100 rows by its byte limit: %v\n%s", err, firstLinesCLI(tool, 3))
+	}
+	out, err := run(t, root, "callers", "target")
+	if err != nil {
+		t.Fatalf("callers: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "\n100 caller(s).\n") {
+		t.Fatalf("fixture: the table must hold 100 rows:\n%s", out)
+	}
+	if first := strings.SplitN(out, "\n", 2)[0]; !strings.Contains(first, "rows 1-100 of 150 are shown") {
+		t.Errorf("the first line does not count the table under it: %q", first)
+	}
+}
+
+func firstLinesCLI(s string, n int) string {
+	lines := strings.SplitN(s, "\n", n+1)
+	return strings.Join(lines[:min(n, len(lines))], "\n")
 }

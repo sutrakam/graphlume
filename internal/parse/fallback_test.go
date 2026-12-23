@@ -82,10 +82,12 @@ func sameRecovered(t *testing.T, got, want []recovered) {
 	}
 }
 
-// One substitution the Perl grammar cannot read (`s/.../$x->()/e`) takes the
-// subs after it into an ERROR. They come back by line shape, marked medium;
-// a comment, a forward declaration and the example code in the POD after
-// __END__ do not.
+// One substitution the Perl grammar cannot read (`s/.../$x->()/e`) took the
+// subs after it into an ERROR, and they came back by line shape, marked
+// medium. From gotreesitter v0.59 the error stays inside the substitution and
+// the grammar reads every sub itself, so line shape adds nothing: no sub is
+// found twice or at medium, and a comment, a forward declaration and the
+// example code in the POD after __END__ are still not definitions.
 func TestLineShapePerl(t *testing.T) {
 	src := `package Text::Box;
 use strict;
@@ -122,20 +124,28 @@ __END__
 `
 	res := shapeParse(t, "perl", src)
 	if res.Status != StatusPartial {
-		t.Fatalf("status %s: the snippet no longer breaks the grammar, so it tests nothing", res.Status)
+		t.Fatalf("status %s: the snippet no longer has a syntax error, so it tests nothing", res.Status)
 	}
-	sameRecovered(t, recoveredOf(res), []recovered{
-		{6, 11, model.KindFunction, "swap"}, // ends where its braces close
-		{13, 13, model.KindFunction, "size"},
-	})
+	sameRecovered(t, recoveredOf(res), nil)
+	got := map[string]int{}
 	for _, s := range res.Symbols {
-		if s.Name == "new" && s.Confidence != model.ConfidenceHigh {
-			t.Errorf("new was found by the grammar and must stay high, got %s", s.Confidence)
+		got[s.Name]++
+		if s.Kind == model.KindFunction && s.Confidence != model.ConfidenceHigh {
+			t.Errorf("%s was found by the grammar and must be high, got %s", s.Name, s.Confidence)
 		}
 	}
-	if res.RecoveredByShape != 2 || res.Err == nil ||
-		!strings.Contains(res.Err.Error(), "2 definitions recovered by line shape") {
-		t.Errorf("the parse error must say what was recovered: %d, %v", res.RecoveredByShape, res.Err)
+	for _, name := range []string{"new", "swap", "size", "trim"} {
+		if got[name] != 1 {
+			t.Errorf("%s found %d times, want once", name, got[name])
+		}
+	}
+	for _, name := range []string{"commented", "later", "in_docs"} {
+		if got[name] != 0 {
+			t.Errorf("%s is not a definition", name)
+		}
+	}
+	if res.RecoveredByShape != 0 {
+		t.Errorf("nothing is left for line shape, got %d", res.RecoveredByShape)
 	}
 }
 
@@ -167,7 +177,7 @@ public func freeMeter() -> Meter
 `
 	res := shapeParse(t, "swift", src)
 	sameRecovered(t, recoveredOf(res), []recovered{
-		{5, 6, model.KindMethod, "hash"},
+		{5, 5, model.KindMethod, "hash"}, // one line: gotreesitter v0.59 no longer runs it into the next
 		{14, 14, model.KindMethod, "zero"},
 		{15, 15, model.KindMethod, "make"},
 		{16, 16, model.KindClass, "Reading"},
@@ -241,6 +251,10 @@ func TestMatchShape(t *testing.T) {
 		{swift, "let f = func", ""},
 		{swift, "extension Foo {", ""},
 		{swift, "@available(iOS 13", ""},
+		{perl, "sub name\r", "name"},
+		{perl, "sub name;\r", ""},
+		{swift, "final class Foo\r", "Foo"},
+		{swift, "func\r", ""},
 	}
 	for _, c := range cases {
 		got, ok := matchShape(c.rule, []byte(c.line))

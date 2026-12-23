@@ -1,0 +1,5 @@
+# GLSL: structs (class) and functions. Not definitions: a field, a uniform or in/out variable, a parameter, a local,
+# a built-in call (dot, normalize, vec4).
+shade.frag	4	class	Light
+shade.frag	13	function	lambert
+shade.frag	17	function	main

@@ -19,11 +19,11 @@ import (
 // The zero value means "no citation", and Cited reports that. Nothing that
 // cannot answer Cited is allowed into a diagram; see View.Diagrams.
 type Evidence struct {
-	FilePath   string
-	Line       int
-	Source     model.SourceType
-	Confidence model.Confidence
-	Detail     string
+	FilePath   string           `json:"file_path"`
+	Line       int              `json:"line"`
+	Source     model.SourceType `json:"source"`
+	Confidence model.Confidence `json:"confidence"`
+	Detail     string           `json:"detail"`
 }
 
 // Cited reports whether this evidence can actually be checked by a reader.
@@ -93,10 +93,10 @@ func (e Evidence) less(o Evidence) bool {
 // honest; a bounded diagram that does not say it is bounded reads as a complete
 // picture of a system, which is worse than no picture at all.
 type Omission struct {
-	Subject string // what was truncated, e.g. "component dependencies"
-	Shown   int
-	Total   int
-	Order   string // the rule that decided which ones survived
+	Subject string `json:"subject"` // what was truncated, e.g. "component dependencies"
+	Shown   int    `json:"shown"`
+	Total   int    `json:"total"`
+	Order   string `json:"order"` // the rule that decided which ones survived
 }
 
 func (o Omission) String() string {
@@ -106,11 +106,11 @@ func (o Omission) String() string {
 
 // SymbolRef is one symbol as a document cites it.
 type SymbolRef struct {
-	Name      string
-	FQN       string
-	Kind      model.EntityKind
-	Component string // "" when no declared component owns its file
-	Evidence  Evidence
+	Name      string           `json:"name"`
+	FQN       string           `json:"fqn"`
+	Kind      model.EntityKind `json:"kind"`
+	Component string           `json:"component"` // "" when no declared component owns its file
+	Evidence  Evidence         `json:"evidence"`
 }
 
 // display is the label a diagram shows: the name when there is one, the FQN
@@ -129,45 +129,45 @@ func (s SymbolRef) display() string {
 // the text somebody wrote, and a component whose patterns match nothing is the
 // single most useful thing this section can surface.
 type Component struct {
-	Name     string
-	Include  []string
-	Exclude  []string
-	Files    int
-	Symbols  int
-	Evidence Evidence // the declaration itself, in the config file
+	Name     string   `json:"name"`
+	Include  []string `json:"include"`
+	Exclude  []string `json:"exclude"`
+	Files    int      `json:"files"`
+	Symbols  int      `json:"symbols"`
+	Evidence Evidence `json:"evidence"` // the declaration itself, in the config file
 }
 
 // Crossing is one component-to-component dependency, aggregated.
 type Crossing struct {
-	From    string
-	To      string
-	Kinds   []string // distinct edge kinds behind it, sorted
-	Count   int
-	Weakest model.Confidence
+	From    string           `json:"from"`
+	To      string           `json:"to"`
+	Kinds   []string         `json:"kinds"` // distinct edge kinds behind it, sorted
+	Count   int              `json:"count"`
+	Weakest model.Confidence `json:"weakest"`
 	// Verdict and RuleID come from the declared rules. A crossing the rules
 	// forbid is drawn differently, because a diagram that renders a violation
 	// identically to a permitted dependency has hidden the only part of it
 	// anybody needed to see.
-	Verdict  string
-	RuleID   string
-	Evidence Evidence // a stable representative among Count edges
+	Verdict  string   `json:"verdict"`
+	RuleID   string   `json:"rule_id"`
+	Evidence Evidence `json:"evidence"` // a stable representative among Count edges
 }
 
 // TableRef is one table a piece of code touches, and how.
 type TableRef struct {
-	Table    string
-	Access   string // "reads", "writes" or "reads/writes"
-	ViaName  string // the symbol performing the access
-	ViaFQN   string
-	Evidence Evidence
+	Table    string   `json:"table"`
+	Access   string   `json:"access"`   // "reads", "writes" or "reads/writes"
+	ViaName  string   `json:"via_name"` // the symbol performing the access
+	ViaFQN   string   `json:"via_fqn"`
+	Evidence Evidence `json:"evidence"`
 }
 
 // CallHop is one step along the path from a handler towards the data.
 type CallHop struct {
-	Symbol   SymbolRef
-	FromFQN  string
-	Depth    int
-	Evidence Evidence // the CALLS edge, not the symbol
+	Symbol   SymbolRef `json:"symbol"`
+	FromFQN  string    `json:"from_fqn"`
+	Depth    int       `json:"depth"`
+	Evidence Evidence  `json:"evidence"` // the CALLS edge, not the symbol
 }
 
 // EndpointFlow is one HTTP endpoint and everything the graph says it reaches.
@@ -179,22 +179,22 @@ type CallHop struct {
 // would be a guess wearing an edge's clothes. internal/pipeline declines to
 // write that edge for the same reason.
 type EndpointFlow struct {
-	Endpoint SymbolRef
-	Handler  *SymbolRef
+	Endpoint SymbolRef  `json:"endpoint"`
+	Handler  *SymbolRef `json:"handler"`
 	// Exposes is the EXPOSES edge's own citation, which is a different fact
 	// from the handler's declaration site.
-	Exposes   Evidence
-	Calls     []CallHop
-	Tables    []TableRef
-	Omissions []Omission
+	Exposes   Evidence   `json:"exposes"`
+	Calls     []CallHop  `json:"calls"`
+	Tables    []TableRef `json:"tables"`
+	Omissions []Omission `json:"omissions"`
 }
 
 // Inheritance is one IMPLEMENTS or EXTENDS relationship.
 type Inheritance struct {
-	Kind     model.EdgeKind
-	Child    SymbolRef
-	Parent   SymbolRef
-	Evidence Evidence
+	Kind     model.EdgeKind `json:"kind"`
+	Child    SymbolRef      `json:"child"`
+	Parent   SymbolRef      `json:"parent"`
+	Evidence Evidence       `json:"evidence"`
 }
 
 // Capability is one candidate business capability. A26.
@@ -210,21 +210,21 @@ type Inheritance struct {
 // would leave a reader believing the model covers the repository when it covers
 // the part of the repository with HTTP routes in it.
 type Capability struct {
-	Component string
-	Include   []string
-	Endpoints []SymbolRef
-	Tables    []TableRef
+	Component string      `json:"component"`
+	Include   []string    `json:"include"`
+	Endpoints []SymbolRef `json:"endpoints"`
+	Tables    []TableRef  `json:"tables"`
 	// DependsOn is what this capability needs from the others, read straight
 	// off the component crossings. A capability described only by what it
 	// exposes and what it stores is described as if it were alone in the
 	// system, and the first question anyone asks of a capability model is which
 	// other capabilities a change to this one reaches.
-	DependsOn []CapabilityLink
-	Symbols   int
-	Files     int
-	Silent    bool
-	Evidence  Evidence
-	Omissions []Omission
+	DependsOn []CapabilityLink `json:"depends_on"`
+	Symbols   int              `json:"symbols"`
+	Files     int              `json:"files"`
+	Silent    bool             `json:"silent"`
+	Evidence  Evidence         `json:"evidence"`
+	Omissions []Omission       `json:"omissions"`
 }
 
 // CapabilityLink is one capability's dependency on another.
@@ -233,19 +233,19 @@ type Capability struct {
 // not a second derivation of it: two derivations of the same dependency are two
 // chances for the two documents to disagree about the system.
 type CapabilityLink struct {
-	To       string
-	Kinds    []string
-	Count    int
-	Verdict  string
-	RuleID   string
-	Evidence Evidence
+	To       string   `json:"to"`
+	Kinds    []string `json:"kinds"`
+	Count    int      `json:"count"`
+	Verdict  string   `json:"verdict"`
+	RuleID   string   `json:"rule_id"`
+	Evidence Evidence `json:"evidence"`
 }
 
 // TableAccess is one capability's access to one table.
 type TableAccess struct {
-	Component string
-	Access    string // "reads", "writes" or "reads/writes"
-	Evidence  Evidence
+	Component string   `json:"component"`
+	Access    string   `json:"access"` // "reads", "writes" or "reads/writes"
+	Evidence  Evidence `json:"evidence"`
 }
 
 // SharedTable is a table more than one capability reaches.
@@ -257,8 +257,8 @@ type TableAccess struct {
 // every section by hand. Derived entirely from the READS/WRITES edges already
 // attributed above — nothing here decides that a table "belongs" to anybody.
 type SharedTable struct {
-	Table string
-	By    []TableAccess // sorted by component name
+	Table string        `json:"table"`
+	By    []TableAccess `json:"by"` // sorted by component name
 }
 
 // Unclaimed is one endpoint or table the index knows about that no declared
@@ -272,12 +272,12 @@ type SharedTable struct {
 // thing this document can honestly say about a repository that declared no
 // components at all: the endpoints are still facts, the capability names are not.
 type Unclaimed struct {
-	Symbol SymbolRef
+	Symbol SymbolRef `json:"symbol"`
 	// Detail states WHY it is unclaimed, in one sentence, chosen from a fixed
 	// set at derivation time. "Unclaimed" alone is ambiguous between "nothing
 	// declares it" and "nothing in the index touches it", and those call for
 	// different responses.
-	Detail string
+	Detail string `json:"detail"`
 }
 
 // Coverage is how much of what the index knows the capability model names.
@@ -286,23 +286,23 @@ type Unclaimed struct {
 // a number pretending to be a measurement, and the denominator is the part a
 // reader needs in order to judge the rest of the document.
 type Coverage struct {
-	Endpoints        int
-	EndpointsClaimed int
-	Tables           int
-	TablesClaimed    int
+	Endpoints        int `json:"endpoints"`
+	EndpointsClaimed int `json:"endpoints_claimed"`
+	Tables           int `json:"tables"`
+	TablesClaimed    int `json:"tables_claimed"`
 }
 
 // Counts are the raw index totals, printed so a reader can see how much of the
 // repository the document is a view of.
 type Counts struct {
-	Files          int
-	Symbols        int
-	Edges          int
-	Endpoints      int
-	Tables         int
-	ExposesEdges   int
-	InheritEdges   int
-	TableAccessEdg int
+	Files          int `json:"files"`
+	Symbols        int `json:"symbols"`
+	Edges          int `json:"edges"`
+	Endpoints      int `json:"endpoints"`
+	Tables         int `json:"tables"`
+	ExposesEdges   int `json:"exposes_edges"`
+	InheritEdges   int `json:"inherit_edges"`
+	TableAccessEdg int `json:"table_access_edges"`
 }
 
 // View is the whole derived model: one pass over the index, two documents.
@@ -311,20 +311,20 @@ type Counts struct {
 // than each deriving their own, so the two documents can never disagree about
 // what the graph contains.
 type View struct {
-	RunID      int64
-	ConfigPath string
-	Limits     Limits
+	RunID      int64  `json:"run_id"`
+	ConfigPath string `json:"config_path"`
+	Limits     Limits `json:"limits"`
 
 	// ComponentsDeclared is false when .graphlume.yml declares no components.
 	// The documents then say so instead of inventing a component model.
-	ComponentsDeclared bool
-	RulesDeclared      int
+	ComponentsDeclared bool `json:"components_declared"`
+	RulesDeclared      int  `json:"rules_declared"`
 
-	Components   []Component
-	Crossings    []Crossing
-	Endpoints    []EndpointFlow
-	Inheritance  []Inheritance
-	Capabilities []Capability
+	Components   []Component    `json:"components"`
+	Crossings    []Crossing     `json:"crossings"`
+	Endpoints    []EndpointFlow `json:"endpoints"`
+	Inheritance  []Inheritance  `json:"inheritance"`
+	Capabilities []Capability   `json:"capabilities"`
 
 	// SharedTables, UnclaimedEndpoints, UnclaimedTables and Coverage complete
 	// the capability model: what the capabilities share, what they do not
@@ -336,11 +336,11 @@ type View struct {
 	// from the capped Capabilities slice: an endpoint whose capability was
 	// dropped by MaxCapabilities is claimed but omitted, which is a different
 	// fact from unclaimed, and the omission list is where it is reported.
-	SharedTables       []SharedTable
-	UnclaimedEndpoints []Unclaimed
-	UnclaimedTables    []Unclaimed
-	Coverage           Coverage
+	SharedTables       []SharedTable `json:"shared_tables"`
+	UnclaimedEndpoints []Unclaimed   `json:"unclaimed_endpoints"`
+	UnclaimedTables    []Unclaimed   `json:"unclaimed_tables"`
+	Coverage           Coverage      `json:"coverage"`
 
-	Counts    Counts
-	Omissions []Omission
+	Counts    Counts     `json:"counts"`
+	Omissions []Omission `json:"omissions"`
 }

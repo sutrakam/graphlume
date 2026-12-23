@@ -40,7 +40,7 @@ func (l *loader) unknownDepth(t types.Type, depth int) bool {
 	case *types.Basic:
 		return t.Kind() == types.Invalid
 	case *types.Named:
-		if obj := t.Obj(); obj != nil && obj.Pkg() != nil && l.stubSet[obj.Pkg()] {
+		if obj := t.Obj(); obj != nil && obj.Pkg() != nil && l.isStub(obj.Pkg()) {
 			return true
 		}
 		if b, ok := t.Underlying().(*types.Basic); ok && b.Kind() == types.Invalid {

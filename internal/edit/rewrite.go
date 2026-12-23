@@ -199,6 +199,19 @@ func (e *Editor) Rewrite(f File, after []byte) (Prepared, *Problem) {
 	return Prepared{Path: f.Path, Replaced: 1, rel: f.rel, before: f.Data, after: after, mode: f.mode}, nil
 }
 
+// RewriteGated is Rewrite behind a gate: gate sees the new content first, and
+// content it refuses is a problem, never a Prepared. A structural rewrite
+// passes the language's parse check here, so a file that would no longer
+// parse is refused before anything is written.
+func (e *Editor) RewriteGated(f File, after []byte, gate func(after []byte) error) (Prepared, *Problem) {
+	if gate != nil {
+		if err := gate(after); err != nil {
+			return Prepared{}, &Problem{Path: f.Path, Reason: "refused by the check of the new content: " + err.Error(), Err: err}
+		}
+	}
+	return e.Rewrite(f, after)
+}
+
 // Create prepares the creation of f, which Load found absent, holding content
 // with like's permissions (a new file beside the one its text came from
 // should be as readable and writable as that one). Commit refuses if anything

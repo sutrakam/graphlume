@@ -521,3 +521,29 @@ func TestPrescanGuardsAreSound(t *testing.T) {
 		t.Errorf("prescan raised a signal on plain prose: %+v", sig)
 	}
 }
+
+func TestSuppressedNoticeNamesSizeNotContent(t *testing.T) {
+	n := SuppressedNotice("config/credentials.py", "a\nb")
+	if !strings.HasPrefix(n, "[REDACTED:sensitive-file] config/credentials.py suppressed in full: 2 lines, 3 bytes.") {
+		t.Errorf("notice = %q", n)
+	}
+}
+
+// A password in "user:password@host" form is masked without a scheme too, and
+// the loose look-alikes of that shape are left alone (E2E D14).
+func TestSchemelessUserPasswordIsMasked(t *testing.T) {
+	for in, want := range map[string]string{
+		"INSERT INTO users (email) VALUES ('admin:Sup3rS3cretPassw0rd@x');": "INSERT INTO users (email) VALUES ('admin:[REDACTED:connection-string]@x');",
+		"dsn = admin:hunter2hunter2@db.internal:5432/app":                   "dsn = admin:[REDACTED:connection-string]@db.internal:5432/app",
+		// Look-alikes: no digit, too short, an npm alias, a scoped package.
+		`"lodash": "npm:lodash@4.17.21"`:       `"lodash": "npm:lodash@4.17.21"`,
+		"Contact:alice@example.com":            "Contact:alice@example.com",
+		"key:ab1@host":                         "key:ab1@host",
+		`import x from "npm:@scope/pkg@1.2.3"`: `import x from "npm:@scope/pkg@1.2.3"`,
+		"git@github.com:org/repo.git":          "git@github.com:org/repo.git",
+	} {
+		if got, _ := Redact(in); got != want {
+			t.Errorf("Redact(%q)\n got %q\nwant %q", in, got, want)
+		}
+	}
+}

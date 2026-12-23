@@ -204,7 +204,7 @@ func TestSkippedFilesAreIdentifiedByNameOnly(t *testing.T) {
 		"bin/blob.m":    "@implementation Blob\x00\x00\x00",
 		"small/Small.m": "@implementation Small\n@end\n",
 	})
-	found := walkTree(t, root, minimalCfg(), WithMaxFileSize(1024))
+	found := walkTree(t, root, minimalCfg(), WithMaxFileSize(1024), WithScanBound(1))
 
 	huge, _ := lookup(found, "big/Huge.m")
 	if !huge.Skipped || huge.SkipReason != SkipTooLarge {
@@ -232,6 +232,7 @@ func TestSkippedFilesAreIdentifiedByNameOnly(t *testing.T) {
 func TestHashIsUnchangedByHeadCapture(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
+	r := openTestRoot(t, dir)
 	for _, size := range []int{0, 1, langdetect.HeadBytes - 1, langdetect.HeadBytes, langdetect.HeadBytes + 1,
 		32*1024 - 1, 32 * 1024, 32*1024 + 1, 100_000} {
 		content := []byte(strings.Repeat("abcdefghij\n", size/11+1)[:size])
@@ -239,12 +240,12 @@ func TestHashIsUnchangedByHeadCapture(t *testing.T) {
 		if err := os.WriteFile(name, content, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		plain, _, err := hashFile(name, DefaultMaxFileSize)
+		plain, _, err := hashFile(r, "f", DefaultMaxFileSize)
 		if err != nil {
 			t.Fatal(err)
 		}
 		head := make([]byte, 0, langdetect.HeadBytes)
-		withHead, _, err := hashFileHead(name, DefaultMaxFileSize, &head)
+		withHead, _, err := hashFileHead(r, "f", DefaultMaxFileSize, &head)
 		if err != nil {
 			t.Fatal(err)
 		}

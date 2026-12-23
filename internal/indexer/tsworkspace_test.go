@@ -394,7 +394,7 @@ func TestCommandUsesTheWorkspaceStandInForARootWithoutATsconfig(t *testing.T) {
 	solo := writeFiles(t, t.TempDir(), map[string]string{"package.json": `{}`})
 	p = Project{Language: LangTypeScript, Dir: ".", Markers: []string{"package.json"}}
 	cmd, _ = e.command(Installed{Indexer: SCIPTypeScript, Path: "/bin/scip-typescript"}, p, "", solo, solo, out, filepath.Join(out, "typescript.scip"))
-	if !hasArg(cmd.Args, "--infer-tsconfig") {
+	if !isInferredStandIn(cmd.Args) {
 		t.Fatalf("a plain project is inferred: %v", cmd.Args)
 	}
 }
@@ -408,7 +408,7 @@ func TestWorkspaceStandInFallsBackToTheInferredTsconfigOnce(t *testing.T) {
 	}
 	cmd := Command{Dir: root, Args: []string{"index", "--cwd", root, "--output", "/o/ts.scip", dir}}
 	retry, ok := fallbackCommand(Installed{Indexer: SCIPTypeScript}, RunnerNative, cmd, Result{ExitCode: 1, Stderr: []byte("error: no files got indexed")}, nil, filepath.Join(out, "typescript"), root)
-	if !ok || !hasArg(retry.Args, "--infer-tsconfig") || hasArg(retry.Args, "--cwd") || argAfter(retry.Args, "--output") != "/o/ts.scip" {
+	if !ok || !isInferredStandIn(retry.Args) || argAfter(retry.Args, "--cwd") != root || argAfter(retry.Args, "--output") != "/o/ts.scip" {
 		t.Fatalf("retry: %v %v", ok, retry.Args)
 	}
 	if _, ok := fallbackCommand(Installed{Indexer: SCIPTypeScript}, RunnerNative, retry, Result{ExitCode: 1, Stderr: []byte("error: no files got indexed")}, nil, filepath.Join(out, "typescript"), root); ok {
@@ -434,5 +434,88 @@ func TestStandInAfterAWorkspaceTsconfigFailureMapsTheSiblings(t *testing.T) {
 	paths, _, _ := readStandIn(t, retry.Args[len(retry.Args)-1])
 	if len(paths["@acme/db"]) != 1 || len(paths["@acme/ui/*"]) != 2 {
 		t.Errorf("the retry does not map the workspace: %v", paths)
+	}
+}
+
+func TestScriptAliasesReadsPathsAndWorkspaceNames(t *testing.T) {
+	root := t3Like(t)
+	files := []string{
+		"package.json", "pnpm-workspace.yaml", "packages/ui/package.json", "packages/ui/tsconfig.json",
+		"tooling/typescript/package.json", "apps/web/package.json", "apps/web/tsconfig.json", "apps/web/src/main.ts",
+	}
+	got := ScriptAliases(root, files)
+	find := func(project, pattern string) []string {
+		for _, a := range got {
+			if a.Project == project && a.Pattern == pattern {
+				return a.Targets
+			}
+		}
+		return nil
+	}
+	// The workspace package name, beneath the workspace root.
+	if g := find("", "@acme/ui"); len(g) != 1 || g[0] != "packages/ui/src/index.ts" {
+		t.Errorf("workspace package name: %v", g)
+	}
+	// The project's own alias (baseUrl src) and one inherited through extends
+	// from a member, both beneath the project.
+	if g := find("apps/web", "@/*"); len(g) != 1 || g[0] != "apps/web/src/*" {
+		t.Errorf("own alias: %v", g)
+	}
+	if g := find("apps/web", "@shared/*"); len(g) != 1 || g[0] != "apps/web/src/shared/*" {
+		t.Errorf("inherited alias: %v", g)
+	}
+	if ScriptAliases("", files) != nil {
+		t.Error("no root, no aliases")
+	}
+}
+
+// zod's package.json names its source files under a condition of its own
+// ("@zod/source", in tsconfig customConditions), and its files import the
+// package by its own name: `import * as z from "zod/v4"` inside packages/zod.
+// The standard conditions name build output (./v4/index.js) that a checkout
+// does not have, so the subpath was dropped and the import read as external.
+func TestScriptAliasesFollowACustomConditionAndASelfReference(t *testing.T) {
+	root := writeFiles(t, t.TempDir(), map[string]string{
+		"packages/zod/package.json": `{"name": "zod", "exports": {
+			".": {"@zod/source": "./src/index.ts", "types": "./index.d.cts", "import": "./index.js"},
+			"./v4": {"@zod/source": "./src/v4/index.ts", "types": "./v4/index.d.cts", "import": "./v4/index.js"}}}`,
+		"packages/zod/tsconfig.json":                       `{"compilerOptions": {"customConditions": ["@zod/source"]}}`,
+		"packages/zod/src/index.ts":                        "export * from './v4/index.js'\n",
+		"packages/zod/src/v4/index.ts":                     "export * from './classic/index.js'\n",
+		"packages/zod/src/v4/classic/tests/string.test.ts": "import * as z from 'zod/v4'\n",
+	})
+	files := []string{"packages/zod/package.json", "packages/zod/tsconfig.json", "packages/zod/src/index.ts",
+		"packages/zod/src/v4/index.ts", "packages/zod/src/v4/classic/tests/string.test.ts"}
+	got := ScriptAliases(root, files)
+	find := func(project, pattern string) []string {
+		for _, a := range got {
+			if a.Project == project && a.Pattern == pattern {
+				return a.Targets
+			}
+		}
+		return nil
+	}
+	if g := find("packages/zod", "zod/v4"); !reflect.DeepEqual(g, []string{"packages/zod/src/v4/index.ts"}) {
+		t.Errorf("zod/v4 inside zod: %v (aliases %+v)", g, got)
+	}
+	if g := find("packages/zod", "zod"); !reflect.DeepEqual(g, []string{"packages/zod/src/index.ts"}) {
+		t.Errorf("zod inside zod: %v", g)
+	}
+	// Only what exports names: no folder fallback for a self-reference.
+	if g := find("packages/zod", "zod/*"); g != nil {
+		t.Errorf("zod/* inside zod: %v, want none", g)
+	}
+}
+
+// A package without "exports" cannot import itself by name.
+func TestScriptAliasesNoSelfReferenceWithoutExports(t *testing.T) {
+	root := writeFiles(t, t.TempDir(), map[string]string{
+		"package.json": `{"name": "lib", "main": "./src/index.ts"}`,
+		"src/index.ts": "export const a = 1\n",
+	})
+	for _, a := range ScriptAliases(root, []string{"package.json", "src/index.ts"}) {
+		if a.Pattern == "lib" {
+			t.Errorf("self-reference without exports: %+v", a)
+		}
 	}
 }

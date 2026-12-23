@@ -3,6 +3,7 @@ package fs
 import (
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/sutrakam/graphlume/internal/config"
@@ -135,7 +136,15 @@ func TestNoIncludeCanReachTheObjectStore(t *testing.T) {
 		}
 	}
 	got := walkPaths(t, cfg)
-	for _, want := range []string{".syms.json", ".idea/workspace.xml", ".venv/lib/site.py", ".claude/.state.json"} {
+	// .venv is not among them: it is a default build-output exclude at any
+	// depth (config.DefaultBuildOutputExcludes), a config rule that no
+	// include pattern undoes, so it stays out for that reason, not this one.
+	for _, p := range got {
+		if strings.HasPrefix(p, ".venv/") {
+			t.Errorf("include \".*\" brought %s past the default .venv exclude", p)
+		}
+	}
+	for _, want := range []string{".syms.json", ".idea/workspace.xml", ".claude/.state.json"} {
 		found := false
 		for _, p := range got {
 			if p == want {
@@ -220,5 +229,40 @@ func TestIgnorePredicateAppliesTheHiddenRuleToEveryComponent(t *testing.T) {
 		if got := ignore(tc.path, tc.dir); got != tc.ignored {
 			t.Errorf("ignore(%q, dir=%v) = %v, want %v", tc.path, tc.dir, got, tc.ignored)
 		}
+	}
+}
+
+func TestEditorScratchFilesExcluded(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"main.go": "package main\n", "src/app.go": "package src\n",
+		"main.go~": "x", "main.go.orig": "x", "main.go.rej": "x", "a.tmp": "x",
+		"b.bak": "x", "c.swp": "x", "src/app.go___jb_tmp___": "x", "src/app.go___jb_old___": "x",
+	})
+	var got []string
+	for _, d := range walkTree(t, root, config.Defaults()) {
+		got = append(got, d.Path)
+	}
+	sort.Strings(got)
+	if want := []string{"main.go", "src/app.go"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("walk found %v, want %v", got, want)
+	}
+}
+
+func TestEditorScratchGuardsKeepLegitimateNames(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"x.tmp/a.go": "package x\n", "bak": "x", "tmp": "x", "notes.bak.md": "x", "x.tmp.go": "x",
+		"x.tmp/b.bak": "x",
+	})
+	var got []string
+	for _, d := range walkTree(t, root, config.Defaults()) {
+		got = append(got, d.Path)
+	}
+	sort.Strings(got)
+	if want := []string{"bak", "notes.bak.md", "tmp", "x.tmp.go", "x.tmp/a.go"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("walk found %v, want %v", got, want)
 	}
 }

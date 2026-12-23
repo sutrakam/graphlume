@@ -20,6 +20,7 @@ type langEdge struct {
 	Confidence model.Confidence
 	Reason     string
 	DstKind    model.EntityKind
+	DstLine    int // where the destination's definition starts
 }
 
 // langEdges indexes a tree through the whole pipeline and returns every edge
@@ -37,9 +38,11 @@ func langEdges(t *testing.T, files map[string]string) []langEdge {
 	}
 	fqn := map[int64]string{}
 	kinds := map[int64]model.EntityKind{}
+	lines := map[int64]int{}
 	for _, s := range syms {
 		fqn[s.ID] = s.FQN
 		kinds[s.ID] = s.Kind
+		lines[s.ID] = s.Range.Start.Line
 	}
 	edges, err := reg.Edges(ctx, runID)
 	if err != nil {
@@ -52,7 +55,7 @@ func langEdges(t *testing.T, files map[string]string) []langEdge {
 		default:
 			continue
 		}
-		out = append(out, langEdge{fqn[e.SrcID], fqn[e.DstID], e.Kind, e.Confidence, e.Evidence.Detail, kinds[e.DstID]})
+		out = append(out, langEdge{fqn[e.SrcID], fqn[e.DstID], e.Kind, e.Confidence, e.Evidence.Detail, kinds[e.DstID], lines[e.DstID]})
 	}
 	// Code outside every definition (a busted spec's describe/it callbacks, a
 	// script's top level) is attributed to the file's own synthetic caller, and
@@ -67,7 +70,7 @@ func langEdges(t *testing.T, files map[string]string) []langEdge {
 			if h.SrcID == 0 || fqn[h.SrcID] != "" {
 				continue
 			}
-			out = append(out, langEdge{h.SrcPath + ":(top level)", s.FQN, model.EdgeKind(h.Kind), model.Confidence(h.Confidence), h.Detail, s.Kind})
+			out = append(out, langEdge{h.SrcPath + ":(top level)", s.FQN, model.EdgeKind(h.Kind), model.Confidence(h.Confidence), h.Detail, s.Kind, s.Range.Start.Line})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {

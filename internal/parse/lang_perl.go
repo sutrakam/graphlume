@@ -1,7 +1,7 @@
 package parse
 
 import (
-	"regexp"
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"strings"
 
 	ts "github.com/odvcencio/gotreesitter"
@@ -80,11 +80,12 @@ func perlSplitQualified(src []byte, tags []ts.Tag) []ts.Tag {
 // any, and is left off.
 func perlOwners(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
 	var fixes map[uint32]definitionFix
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if !strings.HasPrefix(tag.Kind, "definition.") || kindFromTag(tag.Kind) == model.KindPackage {
 			continue
 		}
-		n := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		n := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		owner := ""
 	climb:
 		for p := n; p != nil; p = p.Parent() {
@@ -111,8 +112,8 @@ func perlOwners(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []t
 }
 
 func perlBlockOf(pkg *ts.Node, lang *ts.Language) *ts.Node {
-	for i := 0; i < pkg.ChildCount(); i++ {
-		if c := pkg.Child(i); c != nil && c.Type(lang) == "block" {
+	for _, kid := range pkg.Children() {
+		if c := kid; c != nil && c.Type(lang) == "block" {
 			return c
 		}
 	}
@@ -195,12 +196,12 @@ func perlImport(_ string, imp Import) []Import {
 }
 
 var (
-	perlUseStmt     = regexp.MustCompile(`(?s)^use\s+([A-Za-z][A-Za-z0-9_]*(?:::[A-Za-z0-9_]+)*)\s*(.*)$`)
-	perlRequireStmt = regexp.MustCompile(`^require\s+([A-Z][A-Za-z0-9_]*(?:::[A-Za-z0-9_]+)*)\s*;?$`)
-	perlQw          = regexp.MustCompile(`(?s)qw\s*[(\[{/]([^)\]}/]*)[)\]}/]`)
-	perlQuoted      = regexp.MustCompile(`'([^']*)'|"([^"]*)"|qw\s*[(\[{/]([^)\]}/]*)[)\]}/]`)
-	perlVersion     = regexp.MustCompile(`^v?[0-9][0-9._]*$`)
-	perlWords       = regexp.MustCompile(`['"]([A-Za-z_][A-Za-z0-9_]*)['"]`)
+	perlUseStmt     = relazy.New(`(?s)^use\s+([A-Za-z][A-Za-z0-9_]*(?:::[A-Za-z0-9_]+)*)\s*(.*)$`)
+	perlRequireStmt = relazy.New(`^require\s+([A-Z][A-Za-z0-9_]*(?:::[A-Za-z0-9_]+)*)\s*;?$`)
+	perlQw          = relazy.New(`(?s)qw\s*[(\[{/]([^)\]}/]*)[)\]}/]`)
+	perlQuoted      = relazy.New(`'([^']*)'|"([^"]*)"|qw\s*[(\[{/]([^)\]}/]*)[)\]}/]`)
+	perlVersion     = relazy.New(`^v?[0-9][0-9._]*$`)
+	perlWords       = relazy.New(`['"]([A-Za-z_][A-Za-z0-9_]*)['"]`)
 )
 
 const perlDefinitions = `
@@ -311,4 +312,4 @@ func perlShape(pre string) callShape {
 	return opaque
 }
 
-var perlPackageName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z0-9_]+)*$`)
+var perlPackageName = relazy.New(`^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z0-9_]+)*$`)

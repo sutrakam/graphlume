@@ -63,7 +63,7 @@ func TestProvisionRefusesOnChecksumMismatch(t *testing.T) {
 	r := newFakeRunner("npm")
 	fakeNPM(r, "malicious payload")
 
-	p := &Provisioner{Runner: r, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}}
+	p := &Provisioner{Runner: r, Policy: config.ProvisionAuto, NPMInstall: config.NPMInstallNPM, Audit: &MemoryAudit{}}
 	_, err := p.Ensure(context.Background(), npmPin(sha256Of("the expected package")))
 
 	if !errors.Is(err, ErrChecksumMismatch) {
@@ -89,7 +89,7 @@ func TestProvisionInstallsWhenTheDigestMatches(t *testing.T) {
 	r := newFakeRunner("npm")
 	fakeNPM(r, payload)
 
-	p := &Provisioner{Runner: r, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}}
+	p := &Provisioner{Runner: r, Policy: config.ProvisionAuto, NPMInstall: config.NPMInstallNPM, Audit: &MemoryAudit{}}
 	pin := npmPin(sha256Of(payload))
 
 	// The binary only appears on PATH once the install command has run.
@@ -228,7 +228,7 @@ func TestProvisionPromptIsNotSilent(t *testing.T) {
 		fakeNPM(r, payload)
 		asked := 0
 		p := &Provisioner{
-			Runner: r, Policy: config.ProvisionPrompt,
+			Runner: r, Policy: config.ProvisionPrompt, NPMInstall: config.NPMInstallNPM,
 			Prompt: func(context.Context, ProvisionRequest) (bool, error) { asked++; return false, nil },
 		}
 		_, err := p.Ensure(context.Background(), pin)
@@ -246,7 +246,7 @@ func TestProvisionPromptIsNotSilent(t *testing.T) {
 	t.Run("explicit opt-in", func(t *testing.T) {
 		r := newFakeRunner("npm")
 		r.handle("npm", withInstallSideEffect(r, payload, pin))
-		p := &Provisioner{Runner: r, Policy: config.ProvisionPrompt, AssumeYes: true}
+		p := &Provisioner{Runner: r, Policy: config.ProvisionPrompt, NPMInstall: config.NPMInstallNPM, AssumeYes: true}
 		if _, err := p.Ensure(context.Background(), pin); err != nil {
 			t.Fatalf("Ensure with AssumeYes: %v", err)
 		}
@@ -263,7 +263,7 @@ func TestProvisionPromptDescribesOnlyPinnedFacts(t *testing.T) {
 	pin := npmPin(sha256Of("pkg"))
 	r.handle("npm", withInstallSideEffect(r, "pkg", pin))
 	p := &Provisioner{
-		Runner: r, Policy: config.ProvisionPrompt,
+		Runner: r, Policy: config.ProvisionPrompt, NPMInstall: config.NPMInstallNPM,
 		Prompt: func(_ context.Context, req ProvisionRequest) (bool, error) { seen = req; return true, nil },
 	}
 	if _, err := p.Ensure(context.Background(), pin); err != nil {
@@ -369,7 +369,16 @@ func TestPinsAreFullySpecified(t *testing.T) {
 		if p.Version == "" || strings.Contains(p.Version, "latest") {
 			t.Errorf("%s: version %q must be an exact pin", p.Indexer, p.Version)
 		}
-		if p.Binary == "" || p.Language == "" || p.Channel == "" {
+		if p.Language == "" || p.Channel == "" {
+			t.Errorf("%s: incomplete pin %+v", p.Indexer, p)
+		}
+		// A library installs no command: it is found by its npm package
+		// directory instead, so it names the package and no binary.
+		if p.Library {
+			if p.Channel != ChannelNPM || p.NPMPackage == "" || p.Binary != "" || len(p.VersionArgs) != 0 {
+				t.Errorf("%s: a library pin needs an npm package and no binary: %+v", p.Indexer, p)
+			}
+		} else if p.Binary == "" {
 			t.Errorf("%s: incomplete pin %+v", p.Indexer, p)
 		}
 		if seen[p.Language] {
@@ -443,6 +452,8 @@ func TestProvisionStandaloneRelease(t *testing.T) {
 	// Overwrite HOME for the duration of the test so ~/.graphlume/bin goes to temp dir
 	tmpHome := t.TempDir()
 	t.Setenv("HOME", tmpHome)
+	tc := filepath.Join(t.TempDir(), "tc")
+	t.Setenv(ToolchainDirEnv, tc)
 
 	const goodPayload = "#!/bin/sh\necho \"scip-clang 0.5.0\"\n"
 	goodSHA := sha256Of(goodPayload)
@@ -472,7 +483,7 @@ func TestProvisionStandaloneRelease(t *testing.T) {
 	if inst.Version != "0.5.0" {
 		t.Errorf("version = %q, want 0.5.0", inst.Version)
 	}
-	expectedPath := filepath.Join(tmpHome, ".graphlume", "bin", "scip-clang")
+	expectedPath := filepath.Join(tc, "scip-clang@0.5.0", "bin", "scip-clang")
 	if inst.Path != expectedPath {
 		t.Errorf("path = %q, want %q", inst.Path, expectedPath)
 	}

@@ -36,6 +36,7 @@ const (
 	FormatJSON    Format = "json"
 	FormatCSV     Format = "csv"
 	FormatSVG     Format = "svg"
+	FormatSCIP    Format = "scip"
 )
 
 // Exporter writes a graph in one format.
@@ -73,6 +74,7 @@ func registry() map[Format]Exporter {
 		FormatJSON:    jsonExporter{},
 		FormatCSV:     csvExporter{},
 		FormatSVG:     svgExporter{},
+		FormatSCIP:    scipExporter{},
 	}
 }
 

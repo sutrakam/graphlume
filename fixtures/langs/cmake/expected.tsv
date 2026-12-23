@@ -1,0 +1,4 @@
+# CMake: function() and macro() definitions (function). Not definitions: a command call, include() and find_package()
+# (imports), a variable set by a command.
+CMakeLists.txt	7	function	shop_add_library
+CMakeLists.txt	12	function	shop_warnings

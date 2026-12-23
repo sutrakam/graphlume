@@ -24,12 +24,22 @@ const maxScanBytes = 4 << 20
 // statementsIn returns every SQL statement found in a file, with the line it
 // starts on.
 func statementsIn(path string, src []byte) []located {
+	lower := strings.ToLower(path)
+	if strings.HasSuffix(lower, ".csv") {
+		// Only the path is read: a seed of any size declares its table.
+		return dbtSeedStatement(path)
+	}
 	if len(src) == 0 || len(src) > maxScanBytes {
 		return nil
 	}
-	lower := strings.ToLower(path)
 	if strings.HasSuffix(lower, ".sql") {
+		if isDBTSQL(string(src)) {
+			return dbtStatements(path, string(src))
+		}
 		return sqlFileStatements(string(src))
+	}
+	if strings.HasSuffix(lower, ".xml") {
+		return mapperStatements(path, src)
 	}
 	// Markdown, documentation, and prose files do not run embedded SQL queries.
 	if strings.HasSuffix(lower, ".md") || strings.HasSuffix(lower, ".markdown") ||
@@ -49,8 +59,11 @@ func statementsIn(path string, src []byte) []located {
 	// hand states its table directly, where an ORM access usually states it by
 	// convention.
 	out := embeddedStatements(string(src))
+	if strings.HasSuffix(lower, ".java") || strings.HasSuffix(lower, ".kt") || strings.HasSuffix(lower, ".kts") {
+		out = jpqlEntityRefs(string(src), out)
+	}
 	for _, o := range db.ORMStatements(path, src) {
-		out = append(out, located{Statement: o.Statement, Line: o.Line})
+		out = append(out, located{Statement: o.Statement, Line: o.Line, Framework: o.Framework})
 	}
 	return out
 }
@@ -182,7 +195,7 @@ func embeddedStatements(src string) []located {
 	var out []located
 	seen := make(map[string]struct{})
 
-	for _, lit := range stringLiterals(src) {
+	for _, lit := range joinAdjacent(src, stringLiterals(src)) {
 		text := strings.TrimSpace(lit.text)
 		if !db.LooksLikeSQL(text) {
 			continue
@@ -207,6 +220,10 @@ func embeddedStatements(src string) []located {
 type literal struct {
 	text string
 	line int
+	// open is the offset of the opening quote, close the offset just past the
+	// closing one: what lies between two literals decides whether they are
+	// one string written in pieces.
+	open, close int
 }
 
 // stringLiterals extracts quoted strings from source, tracking line numbers.
@@ -239,7 +256,7 @@ func stringLiterals(src string) []literal {
 			if end < 0 {
 				return out
 			}
-			out = append(out, literal{text: src[start:end], line: line})
+			out = append(out, literal{text: src[start:end], line: line, open: i, close: end + 3})
 			line += strings.Count(src[i:end], "\n")
 			i = end + 2
 			continue
@@ -269,7 +286,7 @@ func stringLiterals(src string) []literal {
 			}
 		}
 		if j < len(src) && src[j] == quote {
-			out = append(out, literal{text: src[start:j], line: startLine})
+			out = append(out, literal{text: src[start:j], line: startLine, open: i, close: j + 1})
 		}
 		i = j
 	}
@@ -297,4 +314,195 @@ func itoa(n int) string {
 		n /= 10
 	}
 	return string(b[i:])
+}
+
+// joinAdjacent glues together literals that are one string written in
+// pieces: Python's implicit concatenation
+//
+//	q = ("SELECT id FROM tasks "
+//	     "WHERE status = :s")
+//
+// and `+` between literals in Java, JavaScript and C#. Read apart, the piece
+// that names the table may not look like SQL and the piece that does names no
+// table, so the statement was lost. A run is joined only across white space,
+// a line continuation, a `+`, or a string prefix (f, r, b, u); anything else
+// between two literals ends it. The joined literal keeps the first piece's
+// line.
+func joinAdjacent(src string, lits []literal) []literal {
+	if len(lits) < 2 {
+		return lits
+	}
+	out := make([]literal, 0, len(lits))
+	cur := lits[0]
+	for _, next := range lits[1:] {
+		if next.open >= cur.close && onlyJoiners(src[cur.close:next.open]) {
+			cur.text += " " + next.text
+			cur.close = next.close
+			continue
+		}
+		out = append(out, cur)
+		cur = next
+	}
+	return append(out, cur)
+}
+
+func onlyJoiners(between string) bool {
+	plus := 0
+	for i := 0; i < len(between); i++ {
+		switch c := between[i]; c {
+		case ' ', '\t', '\n', '\r', '\\':
+		case '+':
+			plus++
+		case 'f', 'F', 'r', 'R', 'b', 'B', 'u', 'U':
+			// a prefix belongs to the next literal only when it sits right
+			// before its quote
+			last := i == len(between)-1
+			twoLetter := i == len(between)-2 && strings.ContainsRune("rRfF", rune(between[i+1]))
+			if !last && !twoLetter {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return plus <= 1
+}
+
+// mapperStatements reads a MyBatis XML mapper. Each statement element is SQL
+// written out in full, so it goes through db.Parse exactly as a .sql file's
+// statements do; one whose dynamic elements were dropped is not certain. Any
+// other XML file holds no SQL this package reads.
+func mapperStatements(path string, src []byte) []located {
+	if !db.IsMyBatisMapperPath(path) {
+		return nil
+	}
+	var out []located
+	for _, m := range db.MyBatisMapperSQL(string(src)) {
+		st, ok := db.Parse(m.Text)
+		if !ok {
+			continue
+		}
+		if m.Dynamic {
+			st.Certain = false
+		}
+		out = append(out, located{Statement: st, Line: m.Line, Framework: "mybatis"})
+	}
+	return out
+}
+
+// jpqlMarkers open a call or annotation whose string argument is JPQL: the
+// names after FROM and JOIN are entity classes, not tables.
+var jpqlMarkers = []string{"@Query", "@NamedQuery", "createQuery"}
+
+// jpqlEntityRefs turns the tables of a JPQL query into references to the
+// entities it names. `@Query("select o from Owner o")` reads the entity
+// Owner, whose table is whatever Owner's own file maps it to (`owners`);
+// read as SQL it named a table `owner` that no database has, reported as a
+// table another service owns. A query marked nativeQuery is SQL and is left
+// as it is. A name no file declares as an entity (a path such as `o.pets`,
+// which is a field) binds to nothing and is not reported.
+func jpqlEntityRefs(src string, stmts []located) []located {
+	if len(stmts) == 0 || !usesJPQL(src) {
+		return stmts
+	}
+	type span struct{ from, to int }
+	var spans []span
+	for _, marker := range jpqlMarkers {
+		for at := 0; ; {
+			k := strings.Index(src[at:], marker)
+			if k < 0 {
+				break
+			}
+			start := at + k
+			at = start + len(marker)
+			if start > 0 && isIdentByte(src[start-1]) {
+				continue
+			}
+			open := at
+			for open < len(src) && (src[open] == ' ' || src[open] == '\t' || src[open] == '\n' || src[open] == '\r') {
+				open++
+			}
+			if open >= len(src) || src[open] != '(' {
+				continue
+			}
+			end := jpqlCloseParen(src, open)
+			if end < 0 {
+				continue
+			}
+			if args := src[open:end]; strings.Contains(strings.Join(strings.Fields(args), ""), "nativeQuery=true") {
+				continue
+			}
+			spans = append(spans, span{
+				from: 1 + strings.Count(src[:open], "\n"),
+				to:   1 + strings.Count(src[:end], "\n"),
+			})
+		}
+	}
+	if len(spans) == 0 {
+		return stmts
+	}
+	for i := range stmts {
+		st := &stmts[i]
+		if st.Access == db.AccessDDL {
+			continue
+		}
+		for _, sp := range spans {
+			if st.Line < sp.from || st.Line > sp.to {
+				continue
+			}
+			tables := make([]string, len(st.Tables))
+			for j, t := range st.Tables {
+				tables[j] = db.EntityRef(db.GuessModule, t)
+			}
+			st.Tables = tables
+			st.Verb = "jpa.@Query"
+			st.Framework = "jpa"
+			break
+		}
+	}
+	return stmts
+}
+
+// usesJPQL reports a file whose @Query and createQuery strings are JPQL: one
+// that imports Spring Data or the persistence API. Android Room spells its
+// DAO queries with the same annotation name, and those are SQL.
+func usesJPQL(src string) bool {
+	if strings.Contains(src, "androidx.room") {
+		return false
+	}
+	return strings.Contains(src, "org.springframework.data") ||
+		strings.Contains(src, "jakarta.persistence") || strings.Contains(src, "javax.persistence") ||
+		strings.Contains(src, "org.hibernate")
+}
+
+// jpqlCloseParen returns the offset of the parenthesis closing the one at
+// open, skipping string literals and text blocks, or -1.
+func jpqlCloseParen(src string, open int) int {
+	depth := 0
+	for i := open; i < len(src) && i < open+8192; i++ {
+		switch src[i] {
+		case '"':
+			if strings.HasPrefix(src[i:], `"""`) {
+				j := strings.Index(src[i+3:], `"""`)
+				if j < 0 {
+					return -1
+				}
+				i += 3 + j + 2
+				continue
+			}
+			for i++; i < len(src) && src[i] != '"' && src[i] != '\n'; i++ {
+				if src[i] == '\\' {
+					i++
+				}
+			}
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
 }

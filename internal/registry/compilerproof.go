@@ -2,6 +2,8 @@ package registry
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -27,21 +29,85 @@ const ResolutionSourceInstalled = "compiler_installed"
 // recorded for the run: the files it covered and the references it ruled out.
 // An import writes both again, so a second resolve describes the indexes it
 // has now and never the ones it had before.
+//
+// A reference a ruling unbound goes back to pending, so the resolve that
+// follows binds it again unless the new indexes rule it out again; any other
+// ruled-out reference gets back the verdict it had.
 func (r *Registry) ClearCompilerProof(ctx context.Context, runID int64) error {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: clear compiler proof: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM compiler_coverage WHERE index_run_id = ?`, runID); err != nil {
+	if err := clearCompilerProofTx(ctx, tx, runID, nil); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// clearCompilerProofTx clears the run's compiler proof, leaving the coverage
+// and the ruled-out and installed marks of the files at keep as they are.
+func clearCompilerProofTx(ctx context.Context, x execer, runID int64, keep []string) error {
+	notKept, args := "", []any(nil)
+	if len(keep) > 0 {
+		js, err := json.Marshal(keep)
+		if err != nil {
+			return err
+		}
+		notKept = ` AND file_id NOT IN (SELECT id FROM files WHERE index_run_id = ? AND path IN (SELECT value FROM json_each(?)))`
+		args = []any{runID, string(js)}
+	}
+	if _, err := x.ExecContext(ctx,
+		`DELETE FROM compiler_coverage WHERE index_run_id = ?`+notKept, append([]any{runID}, args...)...); err != nil {
 		return fmt.Errorf("registry: clear compiler coverage: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE symbol_references SET resolution_source = ''
-		 WHERE index_run_id = ? AND resolution_source IN (?, ?)`, runID,
-		ResolutionSourceRuledOut, ResolutionSourceInstalled); err != nil {
+	if _, err := x.ExecContext(ctx, `
+		UPDATE symbol_references
+		   SET resolution        = CASE WHEN prior_resolution = 'resolved' THEN 'pending'
+		                                WHEN prior_resolution <> ''        THEN prior_resolution
+		                                ELSE resolution END,
+		       prior_resolution  = '',
+		       resolution_source = ''
+		 WHERE index_run_id = ? AND resolution_source IN (?, ?)`+notKept,
+		append([]any{runID, ResolutionSourceRuledOut, ResolutionSourceInstalled}, args...)...); err != nil {
 		return fmt.Errorf("registry: clear ruled-out references: %w", err)
+	}
+	return nil
+}
+
+// ClearCompilerProofIn is ClearCompilerProof for the files named by repository
+// path: their coverage rows, and the ruled-out and installed marks on their
+// references (with the same restore of the resolver's verdict). An empty paths
+// is a no-op.
+func (r *Registry) ClearCompilerProofIn(ctx context.Context, runID int64, paths []string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	scope, err := json.Marshal(paths)
+	if err != nil {
+		return err
+	}
+	tx, err := r.db.BeginWrite(ctx)
+	if err != nil {
+		return fmt.Errorf("registry: clear compiler proof in: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	const inScope = `file_id IN (SELECT id FROM files WHERE index_run_id = ?1 AND path IN (SELECT value FROM json_each(?2)))`
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM compiler_coverage WHERE index_run_id = ?1 AND `+inScope,
+		runID, string(scope)); err != nil {
+		return fmt.Errorf("registry: clear compiler coverage in: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE symbol_references
+		   SET resolution        = CASE WHEN prior_resolution = 'resolved' THEN 'pending'
+		                                WHEN prior_resolution <> ''        THEN prior_resolution
+		                                ELSE resolution END,
+		       prior_resolution  = '',
+		       resolution_source = ''
+		 WHERE index_run_id = ?1 AND resolution_source IN (?3, ?4) AND `+inScope,
+		runID, string(scope), ResolutionSourceRuledOut, ResolutionSourceInstalled); err != nil {
+		return fmt.Errorf("registry: clear ruled-out references in: %w", err)
 	}
 	return tx.Commit()
 }
@@ -50,11 +116,19 @@ func (r *Registry) ClearCompilerProof(ctx context.Context, runID int64) error {
 // repository path. A path with no indexed file is ignored; the number recorded
 // is returned.
 func (r *Registry) RecordCompilerCoverage(ctx context.Context, runID int64, tool string, paths []string) (int, error) {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("registry: record compiler coverage: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	n, err := recordCompilerCoverageTx(ctx, tx, runID, tool, paths)
+	if err != nil {
+		return n, err
+	}
+	return n, tx.Commit()
+}
+
+func recordCompilerCoverageTx(ctx context.Context, tx *sql.Tx, runID int64, tool string, paths []string) (int, error) {
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT OR REPLACE INTO compiler_coverage (index_run_id, file_id, tool)
 		SELECT ?, id, ? FROM files WHERE index_run_id = ? AND path = ?`)
@@ -72,7 +146,7 @@ func (r *Registry) RecordCompilerCoverage(ctx context.Context, runID int64, tool
 			n += int(c)
 		}
 	}
-	return n, tx.Commit()
+	return n, nil
 }
 
 // RefSite is one reference row as the proof pass needs it: where it is, what
@@ -132,6 +206,18 @@ func (r *Registry) CoveredReferences(ctx context.Context, runID int64, fn func(R
 // It returns how many references were stamped and, of those, how many had been
 // bound.
 func (r *Registry) MarkRuledOut(ctx context.Context, ids []int64) (marked, unbound int, err error) {
+	tx, err := r.db.BeginWrite(ctx)
+	if err != nil {
+		return 0, 0, fmt.Errorf("registry: mark references ruled out: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if marked, unbound, err = markRuledOut(ctx, tx, ids); err != nil {
+		return 0, 0, err
+	}
+	return marked, unbound, tx.Commit()
+}
+
+func markRuledOut(ctx context.Context, x execer, ids []int64) (marked, unbound int, err error) {
 	const chunk = 500
 	for len(ids) > 0 {
 		n := min(chunk, len(ids))
@@ -141,7 +227,7 @@ func (r *Registry) MarkRuledOut(ctx context.Context, ids []int64) (marked, unbou
 		for _, id := range ids[:n] {
 			args = append(args, id)
 		}
-		res, err := r.db.ExecContext(ctx, `
+		res, err := x.ExecContext(ctx, `
 			UPDATE symbol_references
 			   SET prior_resolution   = CASE WHEN prior_resolution = '' THEN resolution
 			                                 ELSE prior_resolution END,
@@ -156,7 +242,7 @@ func (r *Registry) MarkRuledOut(ctx context.Context, ids []int64) (marked, unbou
 			marked += int(c)
 			unbound += int(c)
 		}
-		res, err = r.db.ExecContext(ctx, `
+		res, err = x.ExecContext(ctx, `
 			UPDATE symbol_references
 			   SET prior_resolution   = CASE WHEN prior_resolution = '' THEN resolution
 			                                 ELSE prior_resolution END,
@@ -179,6 +265,19 @@ func (r *Registry) MarkRuledOut(ctx context.Context, ids []int64) (marked, unbou
 // (ResolutionSourceInstalled). A reference that is bound, or that something else
 // already settled, is left alone. It returns how many were stamped.
 func (r *Registry) MarkInstalledCopy(ctx context.Context, ids []int64) (int, error) {
+	tx, err := r.db.BeginWrite(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("registry: mark references seen against an installed copy: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	n, err := markInstalledCopy(ctx, tx, ids)
+	if err != nil {
+		return 0, err
+	}
+	return n, tx.Commit()
+}
+
+func markInstalledCopy(ctx context.Context, x execer, ids []int64) (int, error) {
 	const chunk = 500
 	marked := 0
 	for len(ids) > 0 {
@@ -189,7 +288,7 @@ func (r *Registry) MarkInstalledCopy(ctx context.Context, ids []int64) (int, err
 		for _, id := range ids[:n] {
 			args = append(args, id)
 		}
-		res, err := r.db.ExecContext(ctx, `
+		res, err := x.ExecContext(ctx, `
 			UPDATE symbol_references
 			   SET prior_resolution   = CASE WHEN prior_resolution = '' THEN resolution
 			                                 ELSE prior_resolution END,
@@ -207,6 +306,27 @@ func (r *Registry) MarkInstalledCopy(ctx context.Context, ids []int64) (int, err
 	return marked, nil
 }
 
+// MarkCompilerVerdicts writes both kinds of verdict a compiler import makes
+// about references in one transaction, so a crash between them cannot leave
+// a run with one half of an import's verdicts.
+func (r *Registry) MarkCompilerVerdicts(ctx context.Context, ruledOut, installed []int64) (marked, unbound, installedN int, err error) {
+	tx, err := r.db.BeginWrite(ctx)
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("registry: compiler verdicts: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if marked, unbound, err = markRuledOut(ctx, tx, ruledOut); err != nil {
+		return 0, 0, 0, err
+	}
+	if installedN, err = markInstalledCopy(ctx, tx, installed); err != nil {
+		return 0, 0, 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, 0, 0, fmt.Errorf("registry: compiler verdicts: commit: %w", err)
+	}
+	return marked, unbound, installedN, nil
+}
+
 // CheckedLanguage is how much of one language's code a compiler stands
 // behind.
 type CheckedLanguage struct {
@@ -215,7 +335,10 @@ type CheckedLanguage struct {
 	// Checked is the files a compiler read: the documents of an imported
 	// compiler index, or for Go the files the type check wrote an edge in.
 	Checked int64 `json:"checked_files"`
-	// ExactEdges is the compiler-proven edges whose evidence is in those files.
+	// ExactEdges is the compiler-proven edges whose evidence is in those files
+	// and that are stored at exact: an edge the compiler mapped onto a
+	// definition (high), or lowered because its proof predates an edit, is not
+	// counted.
 	ExactEdges int64 `json:"exact_edges"`
 	// Tool names the compiler indexer or checker, when there is one.
 	Tool string `json:"tool,omitempty"`
@@ -259,9 +382,9 @@ func (r *Registry) CompilerCoverage(ctx context.Context, runID int64, goDetail s
 		case "go":
 			l.Checked, l.ExactEdges, l.Tool = 0, 0, ""
 			if err := r.db.QueryRowContext(ctx, `
-				SELECT count(DISTINCT evidence_file), count(*) FROM edges
-				 WHERE index_run_id = ? AND source = 'compiler' AND detail = ?`,
-				runID, goDetail).Scan(&l.Checked, &l.ExactEdges); err != nil {
+				SELECT count(DISTINCT evidence_file), COALESCE(sum(confidence = 'exact'), 0) FROM edges_v
+				 WHERE index_run_id = ? AND source = 'compiler' AND `+detailIs("detail"),
+				append([]any{runID}, detailArgs(goDetail)...)...).Scan(&l.Checked, &l.ExactEdges); err != nil {
 				return nil, fmt.Errorf("registry: count type-checked edges: %w", err)
 			}
 			if l.Checked > 0 {
@@ -272,8 +395,8 @@ func (r *Registry) CompilerCoverage(ctx context.Context, runID int64, goDetail s
 				continue
 			}
 			if err := r.db.QueryRowContext(ctx, `
-				SELECT count(*) FROM edges e
-				 WHERE e.index_run_id = ? AND e.source = 'compiler'
+				SELECT count(*) FROM edges_v e
+				 WHERE e.index_run_id = ? AND e.source = 'compiler' AND e.confidence = 'exact'
 				   AND e.evidence_file IN (
 				       SELECT f.path FROM files f JOIN compiler_coverage c ON c.file_id = f.id
 				        WHERE f.index_run_id = ? AND f.language = ?)`,
@@ -283,6 +406,63 @@ func (r *Registry) CompilerCoverage(ctx context.Context, runID int64, goDetail s
 		}
 	}
 	return out, nil
+}
+
+// CheckedFile is one file CompilerCoverage counts, and whether a compiler
+// read it.
+type CheckedFile struct {
+	Path     string
+	Language string
+	Checked  bool
+}
+
+// CompilerCoverageFiles lists the files CompilerCoverage counts, by the same
+// rules, so a caller can count them per directory: a repository's projects of
+// one language are covered separately.
+func (r *Registry) CompilerCoverageFiles(ctx context.Context, runID int64, goDetail string) ([]CheckedFile, error) {
+	goRead := map[string]bool{}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT DISTINCT evidence_file FROM edges_v
+		 WHERE index_run_id = ? AND source = 'compiler' AND `+detailIs("detail"),
+		append([]any{runID}, detailArgs(goDetail)...)...)
+	if err != nil {
+		return nil, fmt.Errorf("registry: type-checked files: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, fmt.Errorf("registry: type-checked files: scan: %w", err)
+		}
+		goRead[path] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("registry: type-checked files: %w", err)
+	}
+
+	files, err := r.db.QueryContext(ctx, `
+		SELECT f.path, f.language, c.file_id IS NOT NULL
+		  FROM files f
+		  LEFT JOIN compiler_coverage c ON c.file_id = f.id AND c.index_run_id = f.index_run_id
+		 WHERE f.index_run_id = ? AND f.language <> ''
+		   AND EXISTS (SELECT 1 FROM symbols s WHERE s.file_id = f.id AND s.kind <> 'file')
+		 ORDER BY f.path`, runID)
+	if err != nil {
+		return nil, fmt.Errorf("registry: compiler coverage files: %w", err)
+	}
+	defer func() { _ = files.Close() }()
+	var out []CheckedFile
+	for files.Next() {
+		var f CheckedFile
+		if err := files.Scan(&f.Path, &f.Language, &f.Checked); err != nil {
+			return nil, fmt.Errorf("registry: compiler coverage files: scan: %w", err)
+		}
+		if f.Language == "go" {
+			f.Checked = goRead[f.Path]
+		}
+		out = append(out, f)
+	}
+	return out, files.Err()
 }
 
 // CoveredLanguages lists the languages of the files a compiler indexer covered

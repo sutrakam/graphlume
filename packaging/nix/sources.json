@@ -1,0 +1,21 @@
+{
+  "platforms": {
+    "aarch64-darwin": {
+      "hash": "sha256-Ag4Oqvkm8vaZy/qo3OwLQ4QT8ZRlOBBoF0Kd2N2NFIc=",
+      "url": "https://github.com/sutrakam/graphlume/releases/download/v1.0.0/graphlume_v1.0.0_darwin_arm64.tar.gz"
+    },
+    "aarch64-linux": {
+      "hash": "sha256-VxAALeXhOolwBTa5q1o/uTiwYEyuQwTUoCil4TJbPc4=",
+      "url": "https://github.com/sutrakam/graphlume/releases/download/v1.0.0/graphlume_v1.0.0_linux_arm64.tar.gz"
+    },
+    "x86_64-darwin": {
+      "hash": "sha256-UO/qKYhTpQJr5Ywob3G5Yx9rs+Als0SWfxy3kEDKTY4=",
+      "url": "https://github.com/sutrakam/graphlume/releases/download/v1.0.0/graphlume_v1.0.0_darwin_amd64.tar.gz"
+    },
+    "x86_64-linux": {
+      "hash": "sha256-yCzF25g/hhzoHABLGX4nt4tFdW9A4Uq3wFSH1Vb3WZI=",
+      "url": "https://github.com/sutrakam/graphlume/releases/download/v1.0.0/graphlume_v1.0.0_linux_amd64.tar.gz"
+    }
+  },
+  "version": "1.0.0"
+}

@@ -1,0 +1,9 @@
+{
+  "language": "typescript",
+  "provenance": "hand",
+  "edges": [
+    {"kind": "CALLS", "from": "main.ts:run", "to": "repo.ts:locate"},
+    {"kind": "CALLS", "from": "main.ts:run", "to": "repo.ts:persist"},
+    {"kind": "CALLS", "from": "main.ts:(top level of main.ts)", "to": "main.ts:run"}
+  ]
+}

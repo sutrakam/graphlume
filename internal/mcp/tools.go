@@ -5,12 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/sutrakam/graphlume/internal/analyze/api"
 	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/config"
 	"github.com/sutrakam/graphlume/internal/diffmini"
-	"github.com/sutrakam/graphlume/internal/parse"
 	"github.com/sutrakam/graphlume/internal/prune"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/internal/security"
@@ -49,7 +50,7 @@ import (
 type emptyArgs struct{}
 
 type fileOutlineArgs struct {
-	Path string `json:"path" jsonschema:"File path to outline (relative to repo root or absolute). Prunes implementation bodies to reduce token size while preserving all types, structs, interfaces, signatures, and docstrings."`
+	Path string `json:"path" jsonschema:"File path to outline (relative to repo root or absolute). Prunes implementation bodies to reduce token size while preserving all types, structs, interfaces, signatures, and docstrings. Files outside the repository and files under .graphlume/ or .git/ are refused."`
 }
 
 type minimizeDiffArgs struct {
@@ -57,31 +58,38 @@ type minimizeDiffArgs struct {
 }
 
 type symbolArgs struct {
-	Name string `json:"name" jsonschema:"Symbol name to find, e.g. 'TransactionService' or 'updateStatus'. Exact match on the name, not a substring."`
-	Kind string `json:"kind,omitempty" jsonschema:"Optional filter: class, interface, function, method, field, constant, type_alias."`
+	Name   string `json:"name,omitempty" jsonschema:"Symbol name, e.g. 'TransactionService'. Omit it and pass within and/or kind to list the definitions there, paged."`
+	Kind   string `json:"kind,omitempty" jsonschema:"Only this kind: class, interface, function, method, field, constant, type_alias."`
+	Within string `json:"within,omitempty" jsonschema:"Only definitions in this file or directory, e.g. 'src/'."`
+	Offset int    `json:"offset,omitempty" jsonschema:"Rows to skip; the answer names the next offset."`
+	Match  string `json:"match,omitempty" jsonschema:"exact (default: the whole name, not a substring), prefix or fuzzy (prefix, substring and near-miss spellings, best first)."`
 
 	minConfidenceArg
+	fieldsArg
 }
 
 // symbolRefArgs selects one definition: by name, and by path and line when the
 // name is shared.
 type symbolRefArgs struct {
-	Name string `json:"name" jsonschema:"Symbol name, e.g. 'updateStatus' or 'TransactionService'."`
-	Path string `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between symbols that share the name."`
+	Name string `json:"name" jsonschema:"Symbol name, e.g. 'updateStatus'."`
+	Path string `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between namesakes."`
 	lineArg
 
 	minConfidenceArg
+
+	freshArg
 }
 
 // relationArgs is symbolRefArgs for a tool that lists the relationships of the
 // selected definition, and so can be paged.
 type relationArgs struct {
 	Name string `json:"name" jsonschema:"Symbol name whose relationships you want."`
-	Path string `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between symbols that share the name."`
+	Path string `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between namesakes."`
 	lineArg
 
 	minConfidenceArg
 	pageArg
+	fieldsArg
 }
 
 // siteArgs is relationArgs for the two tools whose rows are sites in the
@@ -89,7 +97,8 @@ type relationArgs struct {
 // site is.
 type siteArgs struct {
 	relationArgs
-	Within string `json:"within,omitempty" jsonschema:"Keep only rows whose call site is in this file or under this directory (e.g. 'src/'). The first line and the verdict then describe those rows alone."`
+	Within       string `json:"within,omitempty" jsonschema:"Only sites in this file or directory (e.g. 'src/'); the first line and verdict then describe those alone."`
+	ExcludeTests bool   `json:"exclude_tests,omitempty" jsonschema:"Leave out sites in test files; the first line and verdict then describe the rest."`
 }
 
 // minConfidenceArg carries the confidence floor every confidence-bearing tool
@@ -110,7 +119,19 @@ type siteArgs struct {
 // it was not. minConfidenceSurface in minconfidence_test.go records that
 // decision per tool and fails the build when a new tool leaves it unmade.
 type minConfidenceArg struct {
-	MinConfidence string `json:"min_confidence,omitempty" jsonschema:"Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives."`
+	MinConfidence string `json:"min_confidence,omitempty" jsonschema:"Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius."`
+}
+
+// contextMinConfidenceArg is like minConfidenceArg for tools whose default
+// floor is medium rather than low (plan).
+type contextMinConfidenceArg struct {
+	MinConfidence string `json:"min_confidence,omitempty" jsonschema:"Lowest confidence to return: exact, high, medium (default) or low. Pass high for automated edits and blast radius."`
+}
+
+// precisionMinConfidenceArg is context's floor, whose default is
+// precisionFloor: low relationships are left out unless asked for.
+type precisionMinConfidenceArg struct {
+	MinConfidence string `json:"min_confidence,omitempty" jsonschema:"Lowest confidence to return: exact, high, medium (default) or low. Pass low to see low ones, or high for proven and strong ones only."`
 }
 
 // hubDegreeLimitArg carries the hub bound offered by the traversal-backed
@@ -128,7 +149,7 @@ type minConfidenceArg struct {
 // bounded at all. hubPruneSurface in hubprune_mcp_test.go records that decision
 // per tool and fails the build when a new tool leaves it unmade.
 type hubDegreeLimitArg struct {
-	HubDegreeLimit int `json:"hub_degree_limit,omitempty" jsonschema:"Stop the walk from expanding THROUGH any symbol with more than this many edges. Default 0 (off), which is what every result you have seen so far used. Set it (50 is a reasonable start) when a result is enormous because the walk crossed a logger, a util or a base class; pruned symbols are still listed, only their neighbours are not explored, and the response says how many were cut."`
+	HubDegreeLimit int `json:"hub_degree_limit,omitempty" jsonschema:"Do not expand THROUGH a symbol with more than this many edges. Default 0 (off). Set it (start at 50) when a result is enormous because the walk crossed a logger, util or base class; pruned symbols are still listed and counted, their neighbours not explored."`
 }
 
 // parseHubDegreeLimit validates the wire value.
@@ -178,14 +199,17 @@ func parseImpactFloor(raw string) (model.Confidence, error) {
 	return parseMinConfidence(raw)
 }
 
-// parseTaskContextMinConfidence decodes the confidence floor for context.
-//
-// When empty or omitted, it defaults to model.ConfidenceMedium (suppressing
-// ungrounded low-tier guesses). If a caller explicitly specifies "low", it still
-// allows model.ConfidenceLow.
-func parseTaskContextMinConfidence(raw string) (model.Confidence, error) {
+// precisionFloor is the confidence floor context and pack apply when the
+// caller names none: low relationships are left out unless asked for. It is
+// the sweep's best point (contextsweep_test.go): medium kept the recall of
+// low, while high lost a table reached only through a medium edge.
+const precisionFloor = model.ConfidenceMedium
+
+// parseContextMinConfidence is the floor of context and pack: precisionFloor by default,
+// exactly what the caller names otherwise.
+func parseContextMinConfidence(raw string) (model.Confidence, error) {
 	if strings.TrimSpace(raw) == "" {
-		return model.ConfidenceMedium, nil
+		return precisionFloor, nil
 	}
 	return parseMinConfidence(raw)
 }
@@ -331,22 +355,32 @@ func toolDescriptions() map[string]string {
 			"the evidence path and a confidence (exact, high, medium, low); a licence not found locally is unknown " +
 			"with the reason, never guessed from a name. Nothing is downloaded and nothing is run.",
 
-		"vulns": "Check the declared dependencies against OSV-format advisories you supply as files inside the " +
+		"vulns": "Check the declared dependencies, and the packages their lockfiles record, against OSV-format advisories you supply as files inside the " +
 			"repository, and say for each match what the index shows about its use: affected version, and " +
 			"whether the code imports the package or references a symbol the advisory names. Nothing is " +
 			"downloaded and no advisories are built in; without any, the answer says nothing was checked. A " +
-			"version that could not be compared is reported as such, never as unaffected.",
+			"version that could not be compared is reported as such, never as unaffected. Missing or stale advisory data is reported as such (advisory_data.status), never as a clean result.",
 
 		"sbom": "Produce the CycloneDX software bill of materials of the dependencies the project declares, each " +
 			"with a package URL and the exact version its manifest or lockfile states, or a statement that no " +
 			"single version is known. Declared dependencies only: packages that only a lockfile names are not " +
-			"listed, and the document says so. The structured result is the whole document.",
+			"listed, and the document says so. The structured result holds the document under report, unless it is over 256 KiB, when it is left out and the answer says so.",
 
 		"events": "List the event bus topics the code publishes to or consumes from (Kafka, RabbitMQ, SQS, SNS, " +
 			"Pub/Sub, JMS), each with its producers and consumers: the function, file, line and confidence of every " +
 			"site. Use it to see who reads what a service emits before changing a message. Topics are recognised " +
 			"from broker client calls in the code; a topic named only in configuration or built at run time is not " +
 			"listed, and a topic with no producer here may be published by another service. Filter with topic or broker.",
+
+		"upkeep": "Report what keeps this index current and proven: how far the compiler indexers that turn very likely " +
+			"into proven have got, whether git hooks or graphlume watch re-index the code, whether Claude Code is " +
+			"registered to call GraphLume here, whether an estate file is configured and readable, and this " +
+			"project's running GraphLume processes. Reads files only; changes nothing.",
+
+		"rundiff": "Compare two runs recorded in this index, by content identity rather than by line: definitions " +
+			"added, removed, moved or orphaned; relationships added, removed or re-graded; routes whose handler " +
+			"changed; tables that gained or lost a reader or writer. Name each run by its id or commit SHA. An index " +
+			"usually holds one run, since each re-index replaces the last; the refusal lists the runs it has.",
 
 		"tour": "A reading order for an unfamiliar codebase: the HTTP routes with a bound handler and the main " +
 			"functions, each followed by what it calls, breadth first, from relationships the index holds at the " +
@@ -372,49 +406,47 @@ func toolDescriptions() map[string]string {
 			"relationship the index could not bind is not counted, so a folder that shows no inbound calls may still " +
 			"have callers.",
 
-		"overview": "Call this FIRST, before any other GraphLume tool. Reports what the " +
-			"project is, how much of it is indexed, which languages it uses, and how much of the " +
-			"code GraphLume could resolve. The resolution figure is the important one: it tells you " +
-			"whether relationship answers for this repo are trustworthy or mostly inferred. Do not " +
-			"guess at coverage — this tool states it.",
+		"overview": "Call this to ORIENT in a repository you do not know yet; to start a task, call context " +
+			"instead. Reports what the project is, how much of it is indexed, its languages, and how much " +
+			"of the code GraphLume could resolve. The resolution figure is the important one: it says " +
+			"whether relationship answers for this repo are trustworthy or mostly inferred. Do not guess " +
+			"at coverage — this tool states it.",
 
-		"search": "Full-text search across indexed source. Prefer this over your own grep: it " +
-			"searches the index and returns the paths of the matching files, best match first, at a " +
-			"fraction of the context. Use it when you know roughly what you are looking for but not " +
-			"where it lives, and to confirm any relationship result that came back empty, incomplete " +
-			"or low-confidence.",
+		"search": "Full-text search across indexed source. Prefer it over your own grep: it returns the paths " +
+			"of the matching files, best match first, at a fraction of the context. Use it when you know " +
+			"roughly what you are looking for but not where it lives, and to confirm any relationship " +
+			"result that came back empty, incomplete or low-confidence. For a vague or plain-English " +
+			"query, pass 3-8 identifier names the code likely uses in expand.",
 
-		"symbol": "Locate a symbol's definition by name. Faster and more precise than searching " +
-			"when you already know the identifier. Every definition of the name is listed with its " +
-			"file and line; when there are several, pass one row's `path` and `line` to the other " +
-			"tools to choose it. If this returns nothing, the symbol may still exist under a different " +
-			"name or in an unindexed file — fall back to search rather than concluding it is absent.",
+		"symbol": "Locate a symbol's definition by name. Faster and more precise than search when you know the " +
+			"identifier. Every definition of the name is listed with its file and line; when there are " +
+			"several, pass one row's `path` and `line` to the other tools to choose it. If this returns " +
+			"nothing, the symbol may still exist under another name or in an unindexed file — fall back " +
+			"to search rather than concluding it is absent.",
 
-		"definition": "Get a symbol's definition with a bounded source excerpt and its immediate " +
-			"relationships. Call this after symbol instead of reading the whole file. The excerpt " +
-			"is bounded and may be truncated; the response says so explicitly when it is, so check " +
-			"that flag rather than assuming you have the full body.",
+		"definition": "Get a symbol's definition with a bounded source excerpt and its immediate relationships. " +
+			"Call this after symbol instead of reading the whole file. The excerpt may be truncated; the " +
+			"response says so when it is, so check that rather than assuming you have the full body.",
 
-		"explore": "Deep-dive on a symbol in a single call. Returns its definition with a " +
-			"bounded verbatim source excerpt, upstream callers (each carrying a confidence tier: " +
-			"'exact' means a compiler proved the binding, 'high', 'medium', 'low' are inferred), " +
-			"downstream callees, blast-radius impact reach, and linked HTTP routes. An empty callers " +
-			"result is ambiguous and does not prove absence of callers; confirm with search.",
+		"explore": "Deep-dive on a symbol in one call: its definition with a bounded verbatim source excerpt, " +
+			"upstream callers (each with a confidence tier: 'exact' is compiler-proven; 'high', 'medium', " +
+			"'low' are inferred), downstream callees, blast-radius impact reach and linked HTTP routes. " +
+			"An empty callers result is ambiguous and does not prove absence of callers; confirm with " +
+			"search.",
 
-		"references": "Find where a symbol is used. Every result carries a confidence tier: " +
-			"'exact' means a compiler proved the binding, 'high' and 'medium' and 'low' mean GraphLume " +
-			"inferred it and may be wrong. Pass min_confidence='high' when a wrong result costs more " +
-			"than a missing one. CRITICAL: an EMPTY result is ambiguous — it may mean nothing " +
-			"references this symbol, or that GraphLume could not resolve the references that exist. " +
-			"Never conclude a symbol is unused from an empty result; confirm with search.",
+		"references": "Find where a symbol is used. Every result carries a confidence tier: 'exact' is " +
+			"compiler-proven; 'high', 'medium' and 'low' are inferred and may be wrong. Pass " +
+			"min_confidence='high' when a wrong result costs more than a missing one. CRITICAL: an EMPTY " +
+			"result is ambiguous — nothing may reference this symbol, or GraphLume could not resolve the " +
+			"references that exist. Never conclude a symbol is unused from an empty result; confirm with " +
+			"search.",
 
-		"callers": "Find the functions and methods that call a symbol — the callers, not merely " +
-			"the files mentioning it. Use before changing a signature or behaviour. Every result " +
-			"carries a confidence tier, from 'exact' (a compiler proved the binding) down through " +
-			"'high', 'medium' and 'low' (GraphLume inferred it and may be wrong); pass " +
-			"min_confidence='high' to see only bindings GraphLume can defend. CRITICAL: an EMPTY " +
-			"result is ambiguous and unresolved calls are reported separately, so absence of callers " +
-			"here is NOT evidence the symbol is dead. Confirm with search before deleting " +
+		"callers": "Find the functions and methods that call a symbol — the callers, not merely the files " +
+			"mentioning it. Use before changing a signature or behaviour. Every result carries a " +
+			"confidence tier: 'exact' is compiler-proven; 'high', 'medium' and 'low' are inferred and may " +
+			"be wrong. Pass min_confidence='high' for only the bindings GraphLume can defend. CRITICAL: " +
+			"an EMPTY result is ambiguous and unresolved calls are reported separately, so absence of " +
+			"callers here is NOT evidence the symbol is dead. Confirm with search before deleting " +
 			"anything.",
 
 		"rename": "Plan a symbol rename. Returns the edit SITES — a file and a line each, with " +
@@ -426,14 +458,16 @@ func toolDescriptions() map[string]string {
 			"absent, so after applying it, run search for the old name to find bindings that " +
 			"were missed entirely.",
 
-		"context": "CALL THIS FIRST when you are about to change code, before exploring the " +
-			"repository by hand. Give it the task in plain English and it returns the minimum set of " +
-			"files, symbols, tests and database tables the change actually touches, found by walking " +
-			"the call graph rather than by keyword matching. Every included item states why it is " +
-			"there, and notable near-misses are listed with the reason they were excluded. Using this " +
-			"instead of grepping the repository is the point of this server; prefer it over " +
-			"search and symbol when you are starting a change rather than looking up one " +
-			"known symbol.",
+		"context": "Call this BEFORE EDITING, before exploring the repository by hand (overview orients; this plans a " +
+			"change). Give it the task in plain English and it returns the " +
+			"minimum set of files, symbols, tests and database tables the change touches, found by " +
+			"walking the call graph rather than by keyword matching. Every item states why it is there, " +
+			"and notable near-misses are listed with why they were excluded. Prefer it over grepping, and " +
+			"over search and symbol unless you are looking up one known symbol. For a vague or " +
+			"plain-English task, pass 3-8 identifier names the code likely uses in expand. " +
+			"Items give file and line range, with no source " +
+			"unless view is bodies; relationships below medium confidence are left out unless " +
+			"min_confidence asks for them.",
 
 		"impact": "Before changing a symbol, find out what depends on it. Separates DIRECT " +
 			"callers (a proven call edge) from INDIRECT reach and from dispatch rows the runtime MAY " +
@@ -441,12 +475,21 @@ func toolDescriptions() map[string]string {
 			"unresolved references, traversal limits. The risk level is 'unknown', never 'low', when " +
 			"the callers could not be determined, and the first line says so. The result is a LOWER " +
 			"BOUND: treat an empty or short result as 'nothing found', never as proof that changing " +
-			"the symbol is safe.",
+			"the symbol is safe. Before a signature change, pass enumerate: true for every direct site " +
+			"at every confidence, bucketed compiler_proven (exact), review_required (high, medium) and " +
+			"low_confidence (low, listed, never dropped), with a count per bucket. Before an edit, mode " +
+			"dry_run with planned_symbols and planned_files names the callers to update, routes, tables, " +
+			"configuration keys, governing policy rules, sibling worktree conflicts and the minimal test " +
+			"command in one answer.",
 
 		"patch": "Dry-run a change before writing it: pass a unified diff (one or more files), or one " +
 			"file's path and full new content. Lists the callers that removed or re-signed definitions " +
 			"would break, and for Go type-checks the patched packages and their importers in memory and " +
 			"names every line that would stop compiling. Nothing is written.",
+
+		"preview_edit": "Preview one file's edit before writing it: pass the file's path and the full content you " +
+			"propose. Lists the callers the change would break (removed definitions, changed parameter " +
+			"counts) and, for Go, every line that would stop compiling. Nothing is written to disk.",
 
 		"tests": "Find the tests covering a symbol, and which signal found each one — a proven " +
 			"call edge is far stronger evidence than a matching filename, and the response names which " +
@@ -460,7 +503,8 @@ func toolDescriptions() map[string]string {
 			"Express member call — never from a string that merely looks like a path, which is what " +
 			"keeps a log message mentioning 'GET /users' out of the result. Pass method to filter to " +
 			"one HTTP verb, query to match part of a path or handler name, within to keep one folder; " +
-			"the answer is paged (limit, offset, next_offset) and states the total. NOT covered: OpenAPI documents, GraphQL schemas, gRPC service definitions " +
+			"the answer is paged (limit, offset, next_offset) and states the total. An OpenAPI spec's operations no route serves are listed as spec_operation. " +
+			"Client-side page routes (vue-router, Angular Router, React Router, React Navigation, Next.js and SvelteKit pages) are listed apart as ui_route, method PAGE, with the component each shows. NOT covered: GraphQL schemas, gRPC service definitions " +
 			"and API-gateway configuration — a service defined entirely in those reports no endpoints " +
 			"here, which is a coverage limit, not a finding about the code. Prefer this over grepping " +
 			"route decorators by hand.",
@@ -474,7 +518,11 @@ func toolDescriptions() map[string]string {
 			"declares is still reported — that is the normal shape of a service reading a database " +
 			"another service owns. Some statements are assembled at run time; the response says how " +
 			"many, because whether that exact statement executes as written cannot be established by " +
-			"a static read. Prefer this over grepping for SQL string literals or ORM calls: those are " +
+			"a static read. With table, the answer also lists the table's columns as each schema source states them: " +
+			"high for a schema.sql or structure.sql snapshot, a Prisma model or an ORM entity; medium for a " +
+			"column a migration creates or adds and low for one it alters, drops or renames away, both with the " +
+			"caveat incremental_migrations_not_replayed, since migrations are read one by one and never replayed. " +
+			"Prefer this over grepping for SQL string literals or ORM calls: those are " +
 			"exactly the queries this scan may also miss, and this tool says so instead of reporting a " +
 			"false all-clear.",
 
@@ -496,18 +544,21 @@ func toolDescriptions() map[string]string {
 			"declared and never read, which is either dead configuration or a lookup this scan cannot " +
 			"see. VALUES ARE NEVER READ: no field in the response can hold one, so a wrong redaction " +
 			"rule cannot leak one either; a key whose name looks like a credential is labelled " +
-			"sensitive by name alone. Declarations are read from .env, YAML, JSON, TOML and " +
-			".properties files — Kubernetes, Helm, Terraform and CI definitions are not, so a key set " +
-			"only there reports as undeclared even though it works in production, which is a coverage " +
-			"limit, not a finding. Prefer this over grepping for the key string across the repository.",
+			"sensitive by name alone. With key it lists every declaration and every reader (site, symbol, " +
+			"confidence). Declarations come from .env, YAML, JSON, TOML, .properties, container " +
+			"environments, Terraform variables and Helm values; a key assembled at run time is not seen, " +
+			"which is a coverage limit, not a finding. Prefer this over grepping for the key string.",
 
 		"outline": "Get a token-efficient structural outline of a source file by pruning " +
 			"implementation bodies while preserving all imports, types, interfaces, structs, function " +
-			"signatures, and docstrings. Use this instead of reading an entire large file (reducing " +
-			"10,000 tokens to 300 tokens) when you only need to inspect declarations, API contracts, " +
-			"or symbol signatures.",
+			"signatures, and docstrings. Use this instead of reading an entire large file when you only " +
+			"need to inspect declarations, API contracts, or symbol signatures. The answer reports the " +
+			"reduction it measured.",
 
-		"diff": "Compress unified git diffs into structured, token-efficient representations. " +
+		"diff": "Alias of compress_diff, kept for one release so a client that learnt the old name keeps working: " +
+			"it compresses a unified git diff in the same way. Call compress_diff in new code.",
+
+		"compress_diff": "Compress unified git diffs into structured, token-efficient representations. " +
 			"Strips redundant index hashes and file timestamps, extracts enclosing symbol headers, and " +
 			"collapses unchanged context runs to minimize context token usage. Use this when analyzing " +
 			"pull requests, patches, or git diffs to preserve context window space.",
@@ -567,6 +618,68 @@ func toolDescriptions() map[string]string {
 			"estimates (bytes / 4), and nothing here compares against working without GraphLume. " +
 			"Counts cover the current session only and leave out this call.",
 
+		"prompt": "Opt-in automatic prompt grounding: enrich a short or ambiguous task prompt with " +
+			"candidate symbols (each with its own confidence; only a compiler-proven one is exact), " +
+			"verification tests, and uncommitted diff scope from the index " +
+			"under strict timeout and token bounds. Off unless the user turned it on " +
+			"(prompt_grounding.enabled in the user config, or GRAPHLUME_PROMPT_GROUNDING=1); " +
+			"when off, the task comes back unmodified with reason disabled.",
+
+		"handoff": "Generate a deterministic, token-budgeted session handoff capsule from the working " +
+			"tree's git diff and the index: the indexed definitions it changed (deleted ones first), " +
+			"their direct callers split into compiler-proven (exact) and inferred (high, medium, low: " +
+			"leads to verify), the tests to run, changes no indexed definition covers, and every changed " +
+			"file. Lines are mapped onto definitions only when the diff is against the revision the index " +
+			"was built at, each file on the side the index holds (committed or working-tree content); " +
+			"otherwise it says line_mapping_unaligned and lists files only. An empty caller " +
+			"or test section is unresolved, not absent. The full lists are in the structured result under handoff.",
+
+		"taint": "Find call paths from an entry point (a handler a route is bound to, or a ServeHTTP " +
+			"method) to a dangerous call (command execution such as exec.Command or subprocess.run; SQL " +
+			"execution such as db.Exec or cursor.execute) with no sanitizer on the way, following CALLS " +
+			"edges only. Sinks are matched by qualified name, never by a substring. A finding is a call " +
+			"path, not a proven data flow: treat it as a lead to inspect. Confidence is the weakest edge " +
+			"on the path, high at most and never exact. Calls the index could not bind (libraries, " +
+			"interfaces, reflection, eval) are not followed and are listed in the notes, so an empty " +
+			"result means unresolved, not clean. By default it walks only the entry points that reach " +
+			"a changed file (the files named, else the working tree's changes); scope 'full' walks " +
+			"every entry point.",
+
+		"skeleton": "Alias of outline, kept for one release so a client that learnt the old name keeps working: " +
+			"it returns the same signature-only view of one file. Call outline in new code. Formats it cannot " +
+			"prune (Markdown, YAML) come back unchanged; each answer reports its own measured byte reduction.",
+
+		"stacktrace": "Resolve a pasted stack trace (Go panic or goroutine dump, Java or Kotlin exception, " +
+			"Python traceback, V8 stack) against the index. Each frame is owned (tied to one indexed file, " +
+			"with the definition its line falls in, that definition's declaration and the tests that reach " +
+			"it), ambiguous (several indexed files match equally well; unresolved, candidates listed), " +
+			"external (standard library or a dependency) or unmatched (no indexed file; not proof it is " +
+			"third-party). Container and CI prefixes are stripped by the longest path suffix shared with an " +
+			"indexed file; Java and Kotlin frames resolve through package and class. The innermost owned " +
+			"frame of the root cause is the primary suspect. Confidence is high at most, never exact. The " +
+			"full resolution is in the structured result under stack_trace.",
+
+		"dependency": "Check a third-party API before you call it: whether a package the repository " +
+			"imports declares a symbol, and its signature and first doc line, read from the exact version " +
+			"the repository pins (go.mod, package.json with its lockfile, pyproject.toml or requirements " +
+			"with theirs) out of the module cache, node_modules or the virtualenv. Use it instead of " +
+			"recalling an SDK from memory: package as your code imports it, symbol as Name or Type.method. " +
+			"Every row is high confidence: a signature read from the pinned source, not proof that a call " +
+			"binds to it. Nothing is ever downloaded; only direct, imported dependencies are indexed. A " +
+			"package not filled yet comes back INCOMPLETE and is filled in the background; ask again. An " +
+			"empty result is not proof a symbol does not exist when the answer says files were skipped.",
+
+		"precheck": "Check proposed file content in memory before writing it, without touching the disk. " +
+			"For Go it is a syntax check only (go/parser, verifier go_syntax): undefined names, types and " +
+			"imports are NOT checked, so a pass means the file parses, not that it compiles. Every other " +
+			"language comes back unverified (passed null, reason unverified_language), which is not a pass. " +
+			"Run the project's own compiler or tests for anything more.",
+
+		"scope": "Brief a task before coding: the entry files (read from the task the way context reads it), " +
+			"the tests to run (from the tests capability, strongest evidence first), and a stable block naming " +
+			"the files not to open in full (generated, vendored, lock or oversized) and the change hotspots " +
+			"among the entry files. An empty test list is unresolved, not absent.",
+
 		"callees": "List what a symbol calls: the definitions inside this repository that its body " +
 			"invokes, each with the file and line of the call and how the binding was established " +
 			"(exact, high, medium or low). Use it to read a function's dependencies without opening " +
@@ -605,6 +718,12 @@ func toolDescriptions() map[string]string {
 			"route handler or event consumer is never 'likely'. Pass include_test_only to also get, " +
 			"as a separate section that is never 'likely', definitions whose only callers are tests.",
 
+		"deprecated": "List the definitions their authors marked deprecated (a Go 'Deprecated:' paragraph, " +
+			"@Deprecated, JSDoc @deprecated, C# [Obsolete], Rust #[deprecated], Python warnings.deprecated) " +
+			"and, under each, the callers the index still holds, graded by confidence tier. Use it to plan a " +
+			"migration off an old API or to check that nothing new started using one. A use the index cannot " +
+			"bind (reflection, another repository) is not listed, so no caller shown does not mean none exists.",
+
 		"hotspots": "Rank files by how often they change against how much code they hold, from " +
 			"recent git history, and list for each the files that are usually committed with it. Use " +
 			"it to decide where a refactor pays back, to see where review attention should go, and — " +
@@ -625,17 +744,29 @@ func toolDescriptions() map[string]string {
 			"index could not bind; the response says how many those are. No communities found is not " +
 			"proof the files are unrelated.",
 
-		"graph": "Execute a guarded, read-only SQL query against the repository's code graph " +
-			"(tables: symbols, edges, files, file_edges, file_symbols, references, http_routes, data_access). " +
-			"file_edges holds the edges between files already summed, one row per src_file_id, dst_file_id, " +
-			"kind and confidence with the count n, and file_symbols each file's definition count n; group " +
+		"graph": "Execute a guarded, read-only SQL query against the repository's code graph. " +
+			"Query the committed-run views, which hold the last finished index and never the rows of a run still being written: " +
+			"symbols_v (id, file_id, kind, name, fqn, start_line), files_v (id, path, language), " +
+			"committed_edges_v (src_id, dst_id, kind, confidence, source, evidence_file, evidence_line), " +
+			"references_v (file_id, name, kind, receiver, start_line), file_edges_v and file_symbols_v. " +
+			"The bare tables hold every run, a run in progress included; http_routes and data_access (API routes and " +
+			"database access) have no committed view and are read as bare tables. " +
+			"file_edges_v holds the edges between files already summed, one row per src_file_id, dst_file_id, " +
+			"kind and confidence with the count n, and file_symbols_v each file's definition count n; group " +
 			"those by path to compare directories, which stays fast on a large index where grouping edges does not. " +
 			"Enables custom topological filtering and multi-hop queries without multi-roundtrip MCP calls.",
 
-		"graphlume": "Compact front-door code intelligence interface. Executes targeted code intelligence actions " +
-			"(context, search, symbol, callers, callees, references, impact, tests, diff, overview, query) through a single unified schema, " +
-			"saving over 25 KB of agent token context. Use action='context' for task-oriented context packing, 'search' for regex/code " +
-			"search, 'symbol' for definitions, 'callers'/'callees'/'references' for graph traversal, 'impact'/'tests' for blast-radius analysis, and 'query' for declarative graph queries.",
+		// The front door routes a chosen subset of the tools, not all of them:
+		// its schema is held to a measured budget (profilebudget_test.go), so
+		// the description says which tools are missing and where they are.
+		// It opens with the words an agent's tool search matches (who calls,
+		// what breaks, blast radius) and ends with one working call per action
+		// (frontdoor_examples.go), which is also where the action names are
+		// listed: the action argument's schema does not repeat them.
+		"graphlume": "Code intelligence: who calls it (callers), what it calls (callees), its definition (symbol), " +
+			"blast radius and what breaks if it changes (impact), tests that reach it (tests), full-text search, " +
+			"task context and SQL graph queries. Others, such as changes, owners, and hotspots, need full " +
+			"(coverage and the reports need standard or full). Examples (action args): " + frontdoorExampleList() + ".",
 	}
 }
 
@@ -713,6 +844,14 @@ func (s *Server) registerTools() error {
 	}, s.getFileOutline)
 
 	addTool(s, allowed, &sdk.Tool{
+		Name:        "compress_diff",
+		Description: descs["compress_diff"],
+	}, s.minimizeDiff)
+
+	// The old name, kept for one release so a client that learnt it keeps
+	// working. It is listed by the full profile only, so it costs the smaller
+	// profiles no schema.
+	addTool(s, allowed, &sdk.Tool{
 		Name:        "diff",
 		Description: descs["diff"],
 	}, s.minimizeDiff)
@@ -721,6 +860,23 @@ func (s *Server) registerTools() error {
 }
 
 // ---------------------------------------------------------------- overview
+
+// callHint is one sentence telling an agent how to reach tool for purpose on
+// this server: the tool itself, the front door's action for it, or, when
+// neither is registered, the profile that has it. A hint naming a tool the
+// agent cannot call sends it to an endpoint that does not exist.
+func (s *Server) callHint(tool, purpose string) string {
+	switch {
+	case s.hasTool(tool):
+		return fmt.Sprintf("Call '%s' %s.", tool, purpose)
+	case s.hasTool("graphlume") && slices.Contains(frontdoorActions, tool):
+		return fmt.Sprintf("Call graphlume {action: %q} %s.", tool, purpose)
+	}
+	if p := profileWithTool(tool); p != "" {
+		return fmt.Sprintf("The %s profile has '%s' %s; this server does not expose it.", p, tool, purpose)
+	}
+	return ""
+}
 
 func (s *Server) getProjectOverview(ctx context.Context, req *sdk.CallToolRequest, _ emptyArgs) (*sdk.CallToolResult, *Response, error) {
 	runID, status, err := s.currentRun(ctx)
@@ -743,12 +899,16 @@ func (s *Server) getProjectOverview(ctx context.Context, req *sdk.CallToolReques
 		Summary: fmt.Sprintf("%s — %d files, %d symbols, %d relationships indexed.",
 			s.deps.Config.ProjectName, counts.Files, counts.Symbols, counts.Edges),
 	}
+	if counts.Headings > 0 {
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"%d Markdown headings are indexed for search and not counted as symbols.", counts.Headings))
+	}
 
-	if eps, err := s.deps.Registry.EndpointReport(ctx, runID); err == nil && len(eps) > 0 {
+	if eps, err := s.endpointReport(ctx, runID); err == nil && len(eps) > 0 {
 		liveCount := 0
 		var samples []string
 		for _, e := range eps {
-			if !capability.IsTestPath(e.FilePath) {
+			if !capability.IsTestPath(e.FilePath) && !api.IsUIRouteSignature(e.Signature) {
 				liveCount++
 				if len(samples) < 4 {
 					samples = append(samples, e.Signature)
@@ -756,10 +916,7 @@ func (s *Server) getProjectOverview(ctx context.Context, req *sdk.CallToolReques
 			}
 		}
 		if liveCount > 0 {
-			hint := "Call 'endpoints' for full catalog."
-			if !s.hasTool("endpoints") && s.hasTool("graphlume") {
-				hint = "Call graphlume {action: \"endpoints\"} for full catalog."
-			}
+			hint := s.callHint("endpoints", "for full catalog")
 			resp.Notes = append(resp.Notes, fmt.Sprintf("Exposed HTTP APIs: %d live endpoints (e.g. %s). %s", liveCount, strings.Join(samples, ", "), hint))
 		}
 	}
@@ -771,18 +928,14 @@ func (s *Server) getProjectOverview(ctx context.Context, req *sdk.CallToolReques
 				samples = append(samples, t.Table)
 			}
 		}
-		hint := "Call 'tables' for the access graph."
-		if !s.hasTool("tables") && s.hasTool("graphlume") {
-			hint = "Call graphlume {action: \"tables\"} for the access graph."
-		}
+		hint := s.callHint("tables", "for the access graph")
 		resp.Notes = append(resp.Notes, fmt.Sprintf("Database Footprint: %d tables referenced (e.g. %s). %s", len(tbls), strings.Join(samples, ", "), hint))
 	}
 
-	guidance := "Agent Guidance: Use 'impact' to evaluate refactoring impact; use 'symbol' to resolve declarations; use 'callers' to trace upstream callers."
-	if !s.hasTool("impact") && s.hasTool("graphlume") {
-		guidance = "Agent Guidance: Use graphlume {action: 'impact'} to evaluate refactoring impact; use graphlume {action: 'symbol'} to resolve declarations; use graphlume {action: 'callers'} to trace upstream callers."
-	}
-	resp.Notes = append(resp.Notes, guidance)
+	resp.Notes = append(resp.Notes, "Agent Guidance: "+
+		s.callHint("impact", "to evaluate refactoring impact")+" "+
+		s.callHint("symbol", "to resolve declarations")+" "+
+		s.callHint("callers", "to trace upstream callers"))
 
 	// State the resolution rate plainly. An agent that believes the call graph
 	// is complete will trust an empty callers result as proof that nothing
@@ -846,11 +999,17 @@ func (s *Server) getProjectOverview(ctx context.Context, req *sdk.CallToolReques
 	if counts.Edges == 0 {
 		resp.Notes = append(resp.Notes, "The call graph is empty; relationship queries cannot answer yet.")
 	}
-	if recovered := parse.RecoveredPanics.Load(); recovered > 0 {
+	var recovered int64
+	if run, err := s.deps.Registry.CurrentRun(ctx); err == nil {
+		recovered = run.RecoveredPanics
+	}
+	if recovered > 0 {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
-			"Resilience alert: %d tree-sitter parser panic(s) were recovered during this session; parsing continued with partial or skipped trees.",
+			"Resilience alert: %d tree-sitter parser panic(s) were recovered while building the current index; parsing continued with partial or skipped trees.",
 			recovered))
 	}
+	resp.Rules = &RuleDocuments{DenyList: s.denyList(ctx), Policy: s.policyRules()}
+	resp.Notes = append(resp.Notes, ruleNotes(resp.Rules)...)
 	return s.reply(ctx, req, resp)
 }
 
@@ -858,11 +1017,46 @@ func (s *Server) getProjectOverview(ctx context.Context, req *sdk.CallToolReques
 
 // ---------------------------------------------------------------- symbols
 
+func matchesWithinPath(filePath, within string) bool {
+	if within == "" {
+		return true
+	}
+	w := strings.TrimSuffix(within, "/")
+	return filePath == w || strings.HasPrefix(filePath, w+"/")
+}
+
 func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args symbolArgs) (*sdk.CallToolResult, *Response, error) {
-	if strings.TrimSpace(args.Name) == "" {
+	var err error
+	if ctx, err = withFieldsArg(ctx, args.fieldsArg); err != nil {
+		return failEcho("invalid_argument", "Pass valid fields (kind, symbol, fqn, path, line, evidence, confidence, source, why, excerpt).", "invalid fields"+errEvidenceTail, err.Error())
+	}
+	listing := strings.TrimSpace(args.Name) == "" &&
+		(strings.TrimSpace(args.Within) != "" || strings.TrimSpace(args.Kind) != "")
+	if strings.TrimSpace(args.Name) == "" && !listing {
 		return failWith("invalid_argument",
-			"Pass a non-empty name, then call symbol again.",
+			"Pass a non-empty name, or pass within and/or kind to list definitions, then call symbol again.",
 			"name must not be empty")
+	}
+	if args.Offset < 0 {
+		return failWith("invalid_argument",
+			"Pass a non-negative offset, then call symbol again.",
+			"offset must be >= 0")
+	}
+	if k := strings.TrimSpace(args.Kind); k != "" {
+		valid := make([]string, 0, 24)
+		ok := false
+		for _, ek := range model.EntityKinds() {
+			valid = append(valid, string(ek))
+			if string(ek) == k {
+				ok = true
+			}
+		}
+		if !ok {
+			list := strings.Join(valid, ", ")
+			return failWith("invalid_argument",
+				"Pass kind as one of: "+list+", or leave it out, then call symbol again.",
+				"unknown kind %q; valid kinds are %s", k, list)
+		}
 	}
 	minConf, err := parseMinConfidence(args.MinConfidence)
 	if err != nil {
@@ -873,21 +1067,46 @@ func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 		return s.noRun(ctx, req, err)
 	}
 
-	syms, err := s.deps.Registry.FindSymbolsByName(ctx, runID, args.Name, args.Kind, s.limits.MaxItems)
+	limit := s.limits.MaxItems
+	if limit <= 0 {
+		limit = 50
+	}
+	if listing {
+		if m := strings.ToLower(strings.TrimSpace(args.Match)); m != "" && m != "exact" {
+			return failWith("invalid_argument",
+				"Drop match, or pass a name, then call symbol again.",
+				"match applies to a name; this call lists by within and kind")
+		}
+		return s.listSymbols(ctx, req, args, minConf, runID, status, limit)
+	}
+	if m := strings.ToLower(strings.TrimSpace(args.Match)); m != "" && m != "exact" {
+		if m != "prefix" && m != "fuzzy" {
+			return failWith("invalid_argument",
+				"Pass match as exact, prefix or fuzzy, then call symbol again.",
+				"match must be exact, prefix or fuzzy")
+		}
+		return s.findSymbolLike(ctx, req, args, m, minConf, runID, status, limit)
+	}
+	syms, err := s.deps.Registry.FindSymbolsByNamePaged(ctx, runID, args.Name, args.Kind, args.Within, limit+1, args.Offset)
 	if err != nil {
 		return failFrom(err, "symbol lookup failed: %v", err)
 	}
-	if len(syms) == 0 {
+	if len(syms) == 0 && args.Offset == 0 {
 		// An owner and a member: Guard.AgainstNull, Guard::AgainstNull, Mailer#deliver.
-		cands, _, qerr := s.deps.Registry.SymbolCandidatesQualified(ctx, runID, args.Name, s.limits.MaxItems)
+		cands, _, qerr := s.deps.Registry.SymbolCandidatesQualified(ctx, runID, args.Name, limit+1)
 		if qerr != nil {
 			return failFrom(qerr, "symbol lookup failed: %v", qerr)
 		}
+		within := strings.TrimPrefix(strings.TrimSpace(args.Within), "./")
 		for _, c := range cands {
-			if args.Kind == "" || c.Kind == args.Kind {
+			if (args.Kind == "" || c.Kind == args.Kind) && matchesWithinPath(c.FilePath, within) {
 				syms = append(syms, c.SymbolHit)
 			}
 		}
+	}
+	hasMore := len(syms) > limit
+	if hasMore {
+		syms = syms[:limit]
 	}
 
 	// A definition carries a confidence tier of its own: a compiler-indexed
@@ -904,6 +1123,19 @@ func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 		IndexStatus:   status,
 		Summary:       fmt.Sprintf("%d definition(s) named %q.", len(syms), args.Name),
 	}
+	if hasMore {
+		next := args.Offset + len(syms)
+		resp.markTruncated(fmt.Sprintf("more definition(s) named %q exist; pass offset=%d or within to narrow", args.Name, next))
+		resp.Page = &Page{
+			Offset:     args.Offset,
+			Limit:      limit,
+			Total:      next + 1,
+			Returned:   len(syms),
+			NextOffset: next,
+			noun:       "definition(s)",
+			max:        limit,
+		}
+	}
 	if note := floorNote(minConf, dropped); note != "" {
 		resp.Notes = append(resp.Notes, note)
 	}
@@ -916,13 +1148,151 @@ func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 			Line:       sym.StartLine,
 			Confidence: sym.Confidence,
 			Source:     sym.Source,
+			Why:        s.rowWhy(ctx, runID, sym),
+			Excerpt:    withDoc(sym.Signature, sym.Doc),
 		})
+	}
+	// The documents naming each definition: ADRs, the OpenAPI operations it
+	// serves. Only for an answer short enough to be about one thing; a
+	// listing by kind or folder is not.
+	if len(syms) <= maxSymbolExcerpts && strings.TrimSpace(args.Name) != "" {
+		for _, sym := range syms {
+			resp.Items = append(resp.Items, s.docItems(ctx, runID, sym, docFloor(args.MinConfidence, minConf))...)
+		}
+	}
+	resp.Notes = append(resp.Notes, s.llmNotes(ctx, runID, syms)...)
+	if len(syms) <= maxSymbolExcerpts {
+		resp.Notes = append(resp.Notes, s.proofPendingNotes(ctx, runID, syms)...)
 	}
 	if len(syms) == 0 {
 		resp.Notes = append(resp.Notes,
 			"Not found. The name must match exactly; use search for partial matches.")
+		if args.Offset == 0 {
+			if note := s.localeKeyNote(ctx, args.Name); note != "" {
+				resp.Notes = append(resp.Notes, note)
+			}
+		}
+	}
+	s.attachRedirects(ctx, runID, resp)
+	if strings.EqualFold(strings.TrimSpace(args.Kind), string(model.KindField)) {
+		resp.captureReads = []string{config.CaptureFields}
 	}
 	return s.reply(ctx, req, resp)
+}
+
+// findSymbolLike answers symbol with match=prefix or match=fuzzy: definitions
+// whose names start with, or resemble, the query, paged by offset. A name found
+// this way is a candidate, not the definition the reader asked for by name, so
+// the answer says how it was matched.
+func (s *Server) findSymbolLike(ctx context.Context, req *sdk.CallToolRequest, args symbolArgs, mode string, minConf model.Confidence, runID int64, status string, limit int) (*sdk.CallToolResult, *Response, error) {
+	var syms []registry.SymbolHit
+	var more bool
+	var err error
+	// within narrows in SQL, before the page is cut, so a page is never empty
+	// while matches lie further on and next_offset counts the rows read.
+	if mode == "prefix" {
+		syms, more, err = s.deps.Registry.SymbolsByPrefix(ctx, runID, args.Name, args.Kind, args.Within, limit, args.Offset)
+	} else {
+		var fz []registry.FuzzyHit
+		fz, more, err = s.deps.Registry.FuzzySymbolsPaged(ctx, runID, args.Name, args.Kind, args.Within, limit, args.Offset)
+		for _, h := range fz {
+			syms = append(syms, h.SymbolHit)
+		}
+	}
+	if err != nil {
+		return failFrom(err, "symbol lookup failed: %v", err)
+	}
+	// The page advances by the rows read, before the confidence floor drops
+	// any, so the next page starts where this one's query stopped.
+	read := len(syms)
+	syms, dropped := atLeastConfidence(syms, minConf)
+	if read > 0 && len(syms) == 0 && !more {
+		return s.belowFloorOnly(ctx, req, runID, status, args.Name, minConf, dropped)
+	}
+	resp := &Response{
+		IndexRevision: runID,
+		IndexStatus:   status,
+		Summary:       fmt.Sprintf("%d definition(s) with a name matching %q (%s).", len(syms), args.Name, mode),
+	}
+	if more {
+		next := args.Offset + read
+		resp.markTruncated(fmt.Sprintf("more definition(s) match %q; pass offset=%d", args.Name, next))
+		resp.Page = &Page{
+			Offset:     args.Offset,
+			Limit:      limit,
+			Total:      next + 1,
+			Returned:   len(syms),
+			NextOffset: next,
+			noun:       "definition(s)",
+			max:        limit,
+		}
+	}
+	if note := floorNote(minConf, dropped); note != "" {
+		resp.Notes = append(resp.Notes, note)
+	}
+	for _, sym := range syms {
+		resp.Items = append(resp.Items, Item{
+			Kind: sym.Kind, Name: sym.Name, FQN: sym.FQN, Path: sym.FilePath, Line: sym.StartLine,
+			Confidence: sym.Confidence, Source: sym.Source, Excerpt: withDoc(sym.Signature, sym.Doc),
+		})
+	}
+	if len(syms) == 0 && dropped == 0 {
+		resp.Notes = append(resp.Notes, "No name matched. Names are compared without regard to case; try a shorter start of the name.")
+	} else if len(syms) > 0 {
+		resp.Notes = append(resp.Notes, "These names match the query by "+mode+"; they are candidates, not the exact name asked for.")
+	}
+	return s.reply(ctx, req, resp)
+}
+
+// listSymbols answers symbol with no name: the definitions under within, of
+// kind, in path and line order, paged by offset.
+func (s *Server) listSymbols(ctx context.Context, req *sdk.CallToolRequest, args symbolArgs, minConf model.Confidence, runID int64, status string, limit int) (*sdk.CallToolResult, *Response, error) {
+	within := strings.TrimPrefix(strings.TrimSpace(args.Within), "./")
+	syms, more, err := s.deps.Registry.SymbolsInScope(ctx, runID, strings.TrimSpace(args.Kind), within, limit, args.Offset)
+	if err != nil {
+		return failFrom(err, "symbol listing failed: %v", err)
+	}
+	read := len(syms)
+	syms, dropped := atLeastConfidence(syms, minConf)
+	resp := &Response{
+		IndexRevision: runID,
+		IndexStatus:   status,
+		Summary:       fmt.Sprintf("%d definition(s) listed%s.", len(syms), listScope(args.Kind, within)),
+	}
+	if more {
+		next := args.Offset + read
+		resp.markTruncated(fmt.Sprintf("more definition(s) exist here; pass offset=%d or narrow within or kind", next))
+		resp.Page = &Page{
+			Offset: args.Offset, Limit: limit, Total: next + 1, Returned: len(syms),
+			NextOffset: next, noun: "definition(s)", max: limit,
+		}
+	}
+	if note := floorNote(minConf, dropped); note != "" {
+		resp.Notes = append(resp.Notes, note)
+	}
+	for _, sym := range syms {
+		resp.Items = append(resp.Items, Item{
+			Kind: sym.Kind, Name: sym.Name, FQN: sym.FQN, Path: sym.FilePath, Line: sym.StartLine,
+			Confidence: sym.Confidence, Source: sym.Source, Excerpt: sym.Signature,
+		})
+	}
+	if len(syms) == 0 && dropped == 0 {
+		resp.Notes = append(resp.Notes,
+			"Nothing is indexed there. Check within is a path as the index records it, and kind is one of the entity kinds.")
+	}
+	return s.reply(ctx, req, resp)
+}
+
+// listScope words the narrowing of a listing: " of kind function under billing/".
+func listScope(kind, within string) string {
+	out := ""
+	if k := strings.TrimSpace(kind); k != "" {
+		out += " of kind " + k
+	}
+	if within != "" {
+		out += " under " + within
+	}
+	return out
 }
 
 // maxSymbolExcerpts is how many definitions definition shows with source. Each
@@ -1027,6 +1397,15 @@ func (s *Server) getSymbol(ctx context.Context, req *sdk.CallToolRequest, args s
 	if note := floorNote(minConf, dropped); note != "" {
 		resp.Notes = append(resp.Notes, note)
 	}
+	// One definition is shown with its body, up to the excerpt limit. Several
+	// are several candidates for the one the caller meant, and the first line
+	// says to pass a path and line to see one: each is shown by its opening
+	// lines, enough to tell them apart, so five namesakes do not cost five
+	// bodies (they were 18 KB of the benchmark's 50 KB of definition answers).
+	excerptLines := 0
+	if len(shown) > 1 {
+		excerptLines = namesakeExcerptLines
+	}
 	for _, sym := range shown {
 		resp.Items = append(resp.Items, Item{
 			Kind:       sym.Kind,
@@ -1036,29 +1415,33 @@ func (s *Server) getSymbol(ctx context.Context, req *sdk.CallToolRequest, args s
 			Line:       sym.StartLine,
 			Confidence: sym.Confidence,
 			Source:     sym.Source,
-			Why:        "definition",
+			Why:        joinWhy("definition", s.rowWhy(ctx, runID, sym)),
 			// The tool's own description promises "a bounded source excerpt",
 			// and it was returning none — an agent that followed the
 			// description read the location, found no source, and opened the
 			// file, which is the one outcome this server exists to prevent.
 			// Served from the index rather than the filesystem, so what the
 			// agent reads is what GraphLume analysed.
-			Excerpt: s.symbolExcerpt(ctx, runID, sym),
+			Excerpt: s.symbolExcerptLines(ctx, runID, sym, excerptLines),
 		})
+		if it, ok := s.markedItem(ctx, runID, sym); ok {
+			resp.Items = append(resp.Items, it)
+		}
 	}
 	for _, sym := range shown {
-		if note := s.markedNote(ctx, runID, sym); note != "" {
-			resp.Notes = append(resp.Notes, note)
-		}
-		if note := s.docNote(ctx, runID, sym); note != "" {
-			resp.Notes = append(resp.Notes, note)
-		}
+		resp.Items = append(resp.Items, s.docItems(ctx, runID, sym, docFloor(args.MinConfidence, minConf))...)
 	}
+	ran := map[string]bool{}
+	for _, sym := range shown {
+		resp.Items = append(resp.Items, s.runsWithItems(ctx, runID, sym, minConf, ran)...)
+	}
+	resp.Notes = append(resp.Notes, s.llmNotes(ctx, runID, shown)...)
 	if rest := len(syms) - len(shown); rest > 0 {
 		resp.markTruncated(fmt.Sprintf("%d more definition(s) named %q are not shown; pass path to narrow, "+
 			"or symbol to list every one", rest, name))
 	}
-	return s.reply(ctx, req, resp)
+	s.attachRedirects(ctx, runID, resp)
+	return s.replyDeduped(ctx, req, resp, args.freshArg)
 }
 
 // symbolExcerpt reads a symbol's own lines out of the index.
@@ -1072,12 +1455,30 @@ func (s *Server) getSymbol(ctx context.Context, req *sdk.CallToolRequest, args s
 // isError would teach the agent the toolset is broken over a condition it can
 // neither see nor fix. See the isError policy in server.go.
 func (s *Server) symbolExcerpt(ctx context.Context, runID int64, sym registry.SymbolHit) string {
+	return s.symbolExcerptLines(ctx, runID, sym, 0)
+}
+
+// namesakeExcerptLines is how many lines of each definition are shown when
+// several share the name asked for.
+const namesakeExcerptLines = 8
+
+// symbolExcerptLines is symbolExcerpt held to at most maxLines lines; zero
+// means the server's excerpt limit alone. A definition longer than what is
+// shown ends with the same truncation mark Bound writes.
+func (s *Server) symbolExcerptLines(ctx context.Context, runID int64, sym registry.SymbolHit, maxLines int) string {
 	lines := sym.EndLine - sym.StartLine + 1
 	if lines < 1 {
 		lines = 1
 	}
 	if s.limits.MaxExcerptLines > 0 {
 		lines = min(lines, s.limits.MaxExcerptLines)
+	}
+	if maxLines > 0 && lines > maxLines {
+		text, err := s.deps.Registry.FileExcerpt(ctx, runID, sym.FilePath, sym.StartLine, maxLines)
+		if err != nil || text == "" {
+			return ""
+		}
+		return strings.TrimRight(text, "\n") + "\n… (truncated)"
 	}
 	text, err := s.deps.Registry.FileExcerpt(ctx, runID, sym.FilePath, sym.StartLine, lines)
 	if err != nil {
@@ -1096,6 +1497,12 @@ func (s *Server) findCallers(ctx context.Context, req *sdk.CallToolRequest, args
 	return s.relationshipQuery(ctx, req, args, true)
 }
 
+// findWriters answers "who writes this field or variable": the assignment
+// sites recorded as WRITES edges. A read is not listed; references has those.
+func (s *Server) findWriters(ctx context.Context, req *sdk.CallToolRequest, args siteArgs) (*sdk.CallToolResult, *Response, error) {
+	return s.relationshipQueryOf(ctx, req, args, false, "writers", "writer", []string{"WRITES"})
+}
+
 // relationshipQuery answers both references and callers.
 //
 // Shared because the honesty requirement is identical for both, and it is the
@@ -1104,10 +1511,18 @@ func (s *Server) findCallers(ctx context.Context, req *sdk.CallToolRequest, args
 // agent told "no callers" will happily delete a method. So an empty result
 // always carries what the index did with the references spelled like the name.
 func (s *Server) relationshipQuery(ctx context.Context, req *sdk.CallToolRequest, args siteArgs, callersOnly bool) (*sdk.CallToolResult, *Response, error) {
-	tool, label := "references", "reference"
-	var kinds []string
+	return s.relationshipQueryOf(ctx, req, args, callersOnly, "references", "reference", nil)
+}
+
+// relationshipQueryOf is relationshipQuery with the tool name, the noun and
+// the edge kinds chosen by the caller; callers overrides them.
+func (s *Server) relationshipQueryOf(ctx context.Context, req *sdk.CallToolRequest, args siteArgs, callersOnly bool, tool, label string, kinds []string) (*sdk.CallToolResult, *Response, error) {
+	var err error
+	if ctx, err = withFieldsArg(ctx, args.fieldsArg); err != nil {
+		return failEcho("invalid_argument", "Pass valid fields (kind, symbol, fqn, path, line, evidence, confidence, source, why, excerpt).", "invalid fields"+errEvidenceTail, err.Error())
+	}
 	q := symbolQuery{Param: "name", PathParam: "path", LineParam: "line",
-		Name: args.Name, Path: args.Path, Line: args.Line, Within: args.Within}
+		Name: args.Name, Path: args.Path, Line: args.Line, Within: args.Within, ExcludeTests: args.ExcludeTests}
 	if callersOnly {
 		tool, label = "callers", "caller"
 		kinds = []string{"CALLS"}
@@ -1130,9 +1545,9 @@ func (s *Server) relationshipQuery(ctx context.Context, req *sdk.CallToolRequest
 	if err != nil {
 		return failFrom(err, "%v", err)
 	}
-	page, err := s.page(args.pageArg, label+"(s)")
+	page, err := s.pageOf(args.pageArg, label+"(s)", siteListDefaultRows)
 	if err != nil {
-		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+		return pageFailure(err)
 	}
 
 	// The reference lookup itself — symbol selection, the confidence/kind
@@ -1144,6 +1559,7 @@ func (s *Server) relationshipQuery(ctx context.Context, req *sdk.CallToolRequest
 		return shortCircuit, lookup.Resp, nil
 	}
 	resp, target, runID := lookup.Resp, lookup.Target, lookup.RunID
+	resp.groupSites = true
 
 	// The TOTAL, not the number of rows in this answer: "how many callers" is
 	// the question, and the first line must answer it even when the rows are a
@@ -1154,11 +1570,18 @@ func (s *Server) relationshipQuery(ctx context.Context, req *sdk.CallToolRequest
 		// page.Total counts call sites. "How many callers" is a count of
 		// functions, and a function that calls three times is one of them: the
 		// line said "56 caller(s)" of a method that 18 functions call.
-		filter := registry.EdgeFilter{MinConfidence: minConf, Kinds: kinds, Within: args.Within}
-		if callers, cerr := s.deps.Registry.IncomingSourceCount(ctx, runID, target.ID, filter); cerr == nil && lookup.Constructions == 0 && callers < page.Total {
-			resp.Summary = fmt.Sprintf("%d %s(s) of %s (%s:%d) are recorded, at %d call sites.",
-				callers, label, target.Name, target.FilePath, target.StartLine, page.Total)
+		filter := registry.EdgeFilter{MinConfidence: minConf, Kinds: kinds, Within: args.Within, ExcludeFiles: lookup.ExcludeFiles}
+		if callers, cerr := s.deps.Registry.IncomingSourceCount(ctx, runID, target.ID, filter); cerr == nil {
+			resp.CallerCounts = &CallerCounts{Callers: callers, CallSites: page.Total}
+			if lookup.Constructions == 0 && callers < page.Total {
+				resp.Summary = fmt.Sprintf("%d %s(s) of %s (%s:%d) are recorded, at %d call sites.",
+					callers, label, target.Name, target.FilePath, target.StartLine, page.Total)
+			}
 		}
+	}
+
+	if callersOnly {
+		s.lexicalCallers(ctx, resp, runID, target, lookup.ExcludeFiles, args.Within, args.Cursor == "" && args.Offset <= 0)
 	}
 
 	// notCalls is informational only — how many further relationships point at
@@ -1171,7 +1594,7 @@ func (s *Server) relationshipQuery(ctx context.Context, req *sdk.CallToolRequest
 	// COUNT(*) has no such cap.
 	if callersOnly {
 		notCalls, err := s.deps.Registry.IncomingEdgeCount(ctx, runID, target.ID,
-			registry.EdgeFilter{MinConfidence: minConf, Within: args.Within}, []string{"CALLS"})
+			registry.EdgeFilter{MinConfidence: minConf, Within: args.Within, ExcludeFiles: lookup.ExcludeFiles}, []string{"CALLS"})
 		if err != nil {
 			resp.Notes = append(resp.Notes,
 				"could not determine whether other relationship kinds exist")
@@ -1196,7 +1619,7 @@ func (s *Server) relationshipQuery(ctx context.Context, req *sdk.CallToolRequest
 			// constructed therefore has no callers, which is easily read as
 			// "nothing uses it". Counted apart so the answer can say it is used.
 			constructs, cerr := s.deps.Registry.IncomingEdgeCount(ctx, runID, target.ID,
-				registry.EdgeFilter{MinConfidence: minConf, Kinds: []string{"INSTANTIATES"}, Within: args.Within}, nil)
+				registry.EdgeFilter{MinConfidence: minConf, Kinds: []string{"INSTANTIATES"}, Within: args.Within, ExcludeFiles: lookup.ExcludeFiles}, nil)
 			others := "imports, implementations or plain references, such as the function passed as a value"
 			if cerr == nil && constructs > 0 && lookup.Constructions == 0 {
 				others = fmt.Sprintf("%d of them construct it (INSTANTIATES), the rest are imports, "+
@@ -1211,6 +1634,13 @@ func (s *Server) relationshipQuery(ctx context.Context, req *sdk.CallToolRequest
 					"Use references to see them.",
 				notCalls, filtered, others))
 		}
+	}
+
+	resp.Notes = append(resp.Notes, s.declaredNotes(ctx, runID)...)
+	if callersOnly || len(kinds) == 0 {
+		// Calls bound to one of the target's overloads by choice may be
+		// another overload's: the caller list of each is ambiguous.
+		s.overloadChoice(ctx, resp, runID, target)
 	}
 
 	// Verdict is NOT set here. Server.reply grades every response once, after
@@ -1232,36 +1662,29 @@ func (s *Server) getFileOutline(ctx context.Context, req *sdk.CallToolRequest, a
 	}
 
 	// The path comes from an agent, and an agent's arguments derive from
-	// content it read, so it is untrusted: contain it to the repository root
-	// (rejects "../", absolute paths outside the root, and symlink escapes).
-	// An absolute path inside the root is accepted by rebasing it first, which
-	// keeps callers that echo back the paths the index reports working.
-	requested := args.Path
-	if filepath.IsAbs(requested) && s.deps.Config.RepoRoot != "" {
-		if rel, relErr := filepath.Rel(s.deps.Config.RepoRoot, requested); relErr == nil {
-			requested = rel
-		}
-	}
-	// ReadFileContained validates, then reads through os.Root so a component
-	// swapped for a symlink between check and open cannot escape either.
-	src, resolved, err := security.ReadFileContained(s.deps.Config.RepoRoot, requested)
+	// content it read, so it is untrusted: readRepoFile contains it to the
+	// repository root (rejects "../", absolute, drive and UNC paths outside the
+	// root, and symlink escapes), reads through os.Root so a component swapped
+	// for a symlink between check and open cannot escape either, and caps the
+	// size at index.max_file_bytes. An absolute path inside the root is
+	// rebased, which keeps callers that echo back the paths the index reports
+	// working.
+	f, err := s.readRepoFile(args.Path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return failFrom(err, "read file %q: %v", args.Path, err)
 		}
-		return failWith("invalid_argument",
+		return failEcho("invalid_argument",
 			"Pass a path relative to the project root that stays inside it, then call outline again.",
-			"path %q is not readable: %v", args.Path, err)
+			"path %q is not readable"+errEvidenceTail, err.Error(), args.Path)
 	}
+	src := f.Src
 
-	// Credential files are never served, outlined or not: the same policy and
-	// notice as security.RedactFile. Both the requested name and the resolved
-	// target are checked, so a link named notes.txt pointing at .env is caught.
-	if security.IsSensitivePath(requested) || security.IsSensitivePath(resolved) {
-		notice, _ := security.RedactFile(requested, string(src))
-		if !security.IsSensitivePath(requested) {
-			notice, _ = security.RedactFile(filepath.Base(resolved), string(src))
-		}
+	// Secret-bearing files are never served, outlined or not. Both the
+	// requested name and the resolved target are checked, so a link named
+	// notes.txt pointing at .env or secrets/vault.py is caught.
+	if f.isSecretBearing() {
+		notice := security.SuppressedNotice(args.Path, string(src))
 		return s.reply(ctx, req, &Response{
 			IndexRevision: runID,
 			IndexStatus:   status,
@@ -1290,6 +1713,7 @@ func (s *Server) getFileOutline(ctx context.Context, req *sdk.CallToolRequest, a
 		}
 	}
 
+	noteReplaced(ctx, replacedSignature, int64(origLen-prunedLen))
 	resp := &Response{
 		IndexRevision: runID,
 		IndexStatus:   status,
@@ -1300,10 +1724,12 @@ func (s *Server) getFileOutline(ctx context.Context, req *sdk.CallToolRequest, a
 				Kind:    "file_outline",
 				Path:    args.Path,
 				Why:     "structural AST pruning (bodies stripped, signatures preserved)",
-				Excerpt: string(pruned),
+				Excerpt: f.maskValues(string(pruned)),
 			},
 		},
+		wholeExcerpt: true,
 	}
+	resp.captureReads = []string{config.CaptureFields}
 	return s.reply(ctx, req, resp)
 }
 
@@ -1338,4 +1764,13 @@ func (s *Server) minimizeDiff(ctx context.Context, req *sdk.CallToolRequest, arg
 		},
 	}
 	return s.reply(ctx, req, resp)
+}
+
+// withDoc is a symbol's signature followed, when the index holds one, by the
+// first paragraph of its doc comment or docstring as a comment line.
+func withDoc(signature, doc string) string {
+	if doc == "" {
+		return signature
+	}
+	return signature + "\n// " + doc
 }

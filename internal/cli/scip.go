@@ -29,14 +29,14 @@ because that needs a type for svc, which needs the build graph. So heuristic
 resolution tops out at 'high' confidence, and 'exact' is reserved for facts a
 typechecker established.`,
 	}
-	cmd.AddCommand(newSCIPImportCmd(g))
+	cmd.AddCommand(newSCIPImportCmd(g), newSCIPPullCmd(g))
 	return cmd
 }
 
 func newSCIPImportCmd(g *Global) *cobra.Command {
 	var (
 		pathPrefix string
-		maxBytes   int64
+		maxBytesIn string
 	)
 
 	cmd := &cobra.Command{
@@ -79,6 +79,15 @@ emits, so on a real Go repository most of the index's symbols legitimately have
 no counterpart. Only a very low match RATE suggests the index and the working
 tree have diverged, and the command says so when it does.
 
+THE INDEX IS TAKEN ON YOUR WORD. This command does not check which tool wrote
+the file or that it describes the source on disk: naming the file is your
+statement that it does, and its relationships are marked 'exact' on that
+basis. Import only an index you or your CI built from this commit. For that
+reason 'graphlume resolve' never imports an index.scip it finds inside the
+repository; it reports the file and leaves the graph alone. The indexes resolve
+does import are the ones its own indexer runs keep in the user cache directory,
+and 'graphlume scip pull' checks where a CI artifact came from.
+
 PATHS ARE THE USUAL FAILURE. An index built in a container records paths like
 /build/repo/src/Main.java. GraphLume reconciles those against its own file list
 and reports how many documents matched. If that count is zero, pass --path-prefix
@@ -108,8 +117,14 @@ Index first, resolve second, import third:
 			cfg := g.Config()
 			dbPath := g.DBPath()
 			if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("no index at %s — run 'graphlume init' first", dbPath)
+				return errNoIndex(dbPath)
 			}
+
+			unlock, err := lockIndexFair(ctx, dbPath, cfg.Freshness.Fair())
+			if err != nil {
+				return err
+			}
+			defer unlock()
 
 			// Read-write: this mutates the committed run in place, which is the
 			// same posture `graphlume watch` takes for incremental updates.
@@ -133,8 +148,18 @@ Index first, resolve second, import third:
 				return err
 			}
 
+			// The import writes the committed run's edges in place. Moving its
+			// mutation sequence when it ends, failed or not, is what makes a
+			// running serve reload its CSR snapshot and hub limits instead of
+			// answering from the edges it loaded before.
+			defer reg.MarkMutated(ctx, run.ID)
+
 			// The import is summed into the file rollups whole when it ends.
 			if err := reg.MarkFileRollupStale(ctx, run.ID); err != nil {
+				return err
+			}
+			maxBytes, err := parseMaxBytes(maxBytesIn)
+			if err != nil {
 				return err
 			}
 			start := time.Now()
@@ -185,6 +210,7 @@ Index first, resolve second, import third:
 					Unresolved:       res.RelationsUnresolved,
 					FileAnchored:     res.FileAnchored,
 					DurationMS:       elapsed.Milliseconds(),
+					Verified:         false,
 				})
 			}
 
@@ -192,6 +218,7 @@ Index first, resolve second, import third:
 			fmt.Fprint(out, res.Summary())
 			fmt.Fprintf(out, "duration: %v\n", elapsed.Round(time.Millisecond))
 			renderImportGuidance(out, res)
+			fmt.Fprintln(out, scipImportUnverifiedNote)
 			return nil
 		},
 	}
@@ -199,8 +226,8 @@ Index first, resolve second, import third:
 	cmd.Flags().StringVar(&pathPrefix, "path-prefix", "",
 		"repo-relative directory the index's documents hang off, when the index "+
 			"records absolute build-container paths")
-	cmd.Flags().Int64Var(&maxBytes, "max-bytes", 0,
-		"cap the index size in bytes (0 = default, negative = no cap)")
+	cmd.Flags().StringVar(&maxBytesIn, "max-bytes", "",
+		"cap the index size in bytes (default 8 GiB; 0 or off = no cap)")
 	return cmd
 }
 
@@ -224,7 +251,14 @@ type scipImportReport struct {
 	Unresolved       int    `json:"relations_unresolved"`
 	FileAnchored     int64  `json:"file_anchored"`
 	DurationMS       int64  `json:"duration_ms"`
+	// Verified is always false: the file was imported because the user named
+	// it, and nothing here checked its producer or the source it describes.
+	Verified bool `json:"verified"`
 }
+
+// scipImportUnverifiedNote ends the text output of every 'scip import'.
+const scipImportUnverifiedNote = "note: this index was not verified: it was imported because you named it, " +
+	"without checking which tool wrote it or that it describes the source on disk"
 
 // guidanceSamples bounds how many examples each note prints. Five is enough to
 // see a shared prefix — the thing that makes a path problem diagnosable — and

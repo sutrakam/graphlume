@@ -8,13 +8,16 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/sutrakam/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/safefile"
 )
 
 const (
@@ -45,6 +48,12 @@ type ProjectEntry struct {
 	GitHead       string   `json:"git_head,omitempty"`
 	SchemaVersion int      `json:"schema_version"`
 	WatchPolicy   string   `json:"watch_policy,omitempty"` // "auto_lru", "disabled", "always"
+	// Origin and RootCommit identify the repository across a move: a hash of
+	// the normalised origin remote URL (never the URL, which can carry a
+	// credential) and the first commit. Both empty when unknown; RootCommit
+	// is empty for a shallow clone.
+	Origin     string `json:"origin,omitempty"`
+	RootCommit string `json:"root_commit,omitempty"`
 }
 
 // GlobalRegistry is the root structure serialized into ~/.graphlume/registry.json.
@@ -57,6 +66,29 @@ type GlobalRegistry struct {
 // GlobalRegistryPath returns the absolute path to ~/.graphlume/registry.json.
 func GlobalRegistryPath(home string) string {
 	return filepath.Join(home, GlobalRegistryDir, GlobalRegistryFileName)
+}
+
+// realHome is the account's home directory from the user database, not from
+// $HOME, which tests move. Replaced by the guard's own test.
+var realHome = func() string {
+	u, err := user.Current()
+	if err != nil {
+		return ""
+	}
+	return u.HomeDir
+}
+
+// guardRealHome panics inside a test binary that is about to write the
+// registry under the developer's real home. Tests must run with a temporary
+// HOME (internal/testhome); outside tests it does nothing.
+func guardRealHome(home string) {
+	if !testing.Testing() {
+		return
+	}
+	if rh := realHome(); rh != "" && CanonicalPath(home) == CanonicalPath(rh) {
+		panic("multirepo: a test is writing " + GlobalRegistryPath(home) +
+			", the developer's real registry; isolate HOME with internal/testhome.Run in the package's TestMain")
+	}
 }
 
 // GlobalRegistryLockPath returns the path to ~/.graphlume/registry.lock.
@@ -138,8 +170,9 @@ func LoadGlobalRegistry(home string) (*GlobalRegistry, error) {
 // SaveGlobalRegistry writes the global registry atomically under temp-file + rename.
 // It assumes the caller holds the registry lock if running in a mutating context.
 func SaveGlobalRegistry(home string, reg *GlobalRegistry) error {
+	guardRealHome(home)
 	dir := filepath.Join(home, GlobalRegistryDir)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	if err := safefile.MkdirPrivate(dir); err != nil {
 		return fmt.Errorf("create registry dir %s: %w", dir, err)
 	}
 
@@ -149,18 +182,26 @@ func SaveGlobalRegistry(home string, reg *GlobalRegistry) error {
 		return fmt.Errorf("marshal global registry: %w", err)
 	}
 
-	target := GlobalRegistryPath(home)
+	if err := writeFileAtomic(dir, GlobalRegistryPath(home), data); err != nil {
+		return fmt.Errorf("save global registry: %w", err)
+	}
+	return nil
+}
+
+// writeFileAtomic publishes data at target through a synced temporary file and
+// a rename, then syncs the directory: the rename is durable only once the
+// directory entry is, and without that a crash right after can come back with
+// the old file, or none.
+func writeFileAtomic(dir, target string, data []byte) error {
 	tmp := target + fmt.Sprintf(".tmp.%d", time.Now().UnixNano())
 	if err := writeSynced(tmp, data); err != nil {
 		_ = os.Remove(tmp)
-		return fmt.Errorf("write temp registry %s: %w", tmp, err)
+		return fmt.Errorf("write temp %s: %w", tmp, err)
 	}
 	if err := os.Rename(tmp, target); err != nil {
 		_ = os.Remove(tmp)
-		return fmt.Errorf("commit registry %s: %w", target, err)
+		return fmt.Errorf("commit %s: %w", target, err)
 	}
-	// The rename is durable only once the directory entry is: without this a
-	// crash right after can come back with the old file, or none.
 	syncDir(dir)
 	return nil
 }
@@ -196,36 +237,62 @@ func syncDir(dir string) {
 }
 
 // registryLockWait bounds how long a mutation waits for another process's
-// registry update. Updates are a read, a small edit and a write, so anything
-// longer means the holder is stuck and the caller should hear about it.
-const registryLockWait = 5 * time.Second
+// registry update while nothing moves. Updates are a read, a small edit and a
+// write, so a holder that writes nothing for this long is stuck and the
+// caller should hear about it. A queue that is moving is not stuck: each time
+// the guarded file changes, another holder finished, and the wait starts
+// again. Without that, twenty quick updates in a row on a loaded machine
+// failed the last ones although no holder was ever stuck.
+var registryLockWait = 5 * time.Second
+
+// acquireLock takes an exclusive cross-process lock on lockPath, retrying
+// until ctx is done or until guarded (the file the lock protects) has not
+// changed for registryLockWait.
+func acquireLock(ctx context.Context, lockPath, guarded string) (*fs.FileLock, error) {
+	stamp := func() (time.Time, int64) {
+		fi, err := os.Stat(guarded)
+		if err != nil {
+			return time.Time{}, -1
+		}
+		return fi.ModTime(), fi.Size()
+	}
+	lastMod, lastSize := stamp()
+	deadline := time.Now().Add(registryLockWait)
+	for {
+		lock, err := fs.TryLock(lockPath)
+		if err == nil {
+			return lock, nil
+		}
+		if !errors.Is(err, fs.ErrLocked) {
+			return nil, fmt.Errorf("acquire lock %s: %w", lockPath, err)
+		}
+		if mod, size := stamp(); !mod.Equal(lastMod) || size != lastSize {
+			lastMod, lastSize = mod, size
+			deadline = time.Now().Add(registryLockWait)
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("acquire lock %s: %w", lockPath, err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("acquire lock %s: %w", lockPath, ctx.Err())
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
 
 // MutateGlobalRegistry executes fn under an exclusive cross-process lock on
 // ~/.graphlume/registry.lock. Waiting for the lock stops when ctx is done.
 func MutateGlobalRegistry(ctx context.Context, home string, fn func(reg *GlobalRegistry) error) error {
+	guardRealHome(home)
 	dir := filepath.Join(home, GlobalRegistryDir)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	if err := safefile.MkdirPrivate(dir); err != nil {
 		return fmt.Errorf("create registry dir %s: %w", dir, err)
 	}
 
-	lockPath := GlobalRegistryLockPath(home)
-	// TryLock with retries for concurrent processes
-	var lock *fs.FileLock
-	var err error
-	deadline := time.Now().Add(registryLockWait)
-	for {
-		lock, err = fs.TryLock(lockPath)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, fs.ErrLocked) || time.Now().After(deadline) {
-			return fmt.Errorf("acquire registry lock %s: %w", lockPath, err)
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("acquire registry lock %s: %w", lockPath, ctx.Err())
-		case <-time.After(50 * time.Millisecond):
-		}
+	lock, err := acquireLock(ctx, GlobalRegistryLockPath(home), GlobalRegistryPath(home))
+	if err != nil {
+		return fmt.Errorf("registry: %w", err)
 	}
 	defer func() {
 		_ = lock.Unlock()
@@ -296,8 +363,14 @@ func RecordIndexed(ctx context.Context, home string, entry ProjectEntry) error {
 				continue
 			}
 			p.LastIndexedAt = entry.LastIndexedAt
+			if len(entry.Languages) > 0 {
+				p.Languages = entry.Languages
+			}
 			if entry.GitHead != "" {
 				p.GitHead = entry.GitHead
+			}
+			if entry.RootCommit != "" {
+				p.Origin, p.RootCommit = entry.Origin, entry.RootCommit
 			}
 			if entry.DBPath != "" {
 				p.DBPath = entry.DBPath
@@ -329,6 +402,40 @@ func uniqueProjectID(existing []ProjectEntry, root string) string {
 		}
 	}
 	return id
+}
+
+// RelocateProject points the project id at newRoot. The ID, and so the hub
+// attachment, stay; the index and lock paths move with the root when they
+// were under the old one. newRoot must not be another project's root.
+func RelocateProject(ctx context.Context, home, id, newRoot string) error {
+	newRoot = CanonicalPath(newRoot)
+	return MutateGlobalRegistry(ctx, home, func(reg *GlobalRegistry) error {
+		var target *ProjectEntry
+		for i := range reg.Projects {
+			p := &reg.Projects[i]
+			if p.ID == id {
+				target = p
+			} else if CanonicalPath(p.RootPath) == newRoot {
+				return fmt.Errorf("%s is already the directory of project %s", newRoot, p.ID)
+			}
+		}
+		if target == nil {
+			return fmt.Errorf("no registered project %q", id)
+		}
+		old := target.RootPath
+		rebase := func(p string) string {
+			if p == "" {
+				return p
+			}
+			if rel, err := filepath.Rel(old, p); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return filepath.Join(newRoot, rel)
+			}
+			return p
+		}
+		target.DBPath, target.LockPath = rebase(target.DBPath), rebase(target.LockPath)
+		target.RootPath = newRoot
+		return nil
+	})
 }
 
 // UnregisterProject removes a project entry by ID or RootPath.

@@ -54,6 +54,7 @@ func shallowFixture(t *testing.T) string {
 // answer from the commits that are there, say how many that is, and never
 // describe them as the repository's whole history.
 func TestHistoryCommandsReadAShallowCloneUpToItsBoundary(t *testing.T) {
+	parallelTest(t)
 	root := shallowFixture(t)
 
 	for _, tc := range []struct {
@@ -91,6 +92,7 @@ func TestHistoryCommandsReadAShallowCloneUpToItsBoundary(t *testing.T) {
 // The same checkout before it was cut says the opposite, so the wording above
 // is a statement about the clone and not something every answer now carries.
 func TestHistoryCommandsStillSayWhenTheWholeHistoryWasRead(t *testing.T) {
+	parallelTest(t)
 	root := whoFixture(t)
 	for args, want := range map[string]string{
 		"hotspots":                   "whole history (4 commits) fits inside the window",
@@ -111,6 +113,7 @@ func TestHistoryCommandsStillSayWhenTheWholeHistoryWasRead(t *testing.T) {
 // `impact --base HEAD~N` is how a CI job meets its own clone depth. The
 // failure must name the cause and the command that fixes it.
 func TestAChangeRangeBeyondTheShallowBoundaryIsExplained(t *testing.T) {
+	parallelTest(t)
 	root := shallowFixture(t)
 	out, err := run(t, root, "impact", "--base", "HEAD~3", "--head", "HEAD")
 	text := out

@@ -23,11 +23,20 @@ import (
 //	A::m(), self::m()    scoped_call_expression
 //	new A(...)           a reference of kind reference.call.new whose name is the
 //	                     TYPE; the resolver binds it to a class, as INSTANTIATES
+//	f(A $a): B, A::class a use of the type (reference.type): a parameter's, a
+//	                     promoted property's or a return type, which is where a
+//	                     container injects, and the class a `::class` names,
+//	                     which is how a binding or a route names one. It binds
+//	                     only to a type and is ignored where the repository has
+//	                     none of the name (lang_java.go)
+//
+// A class written with its namespace (`new Http\Request()`, `\App\A::m()`)
+// keeps the name as written, backslashes and all, as the receiver: see
+// phpQualifiedShape.
 //
 // Not extracted: a call through a variable (`$f()`, `$obj->$name()`), `new` of
-// a variable or of `static`/`self`/`parent`, a class named by a string, and
-// the receiver of a name written with a namespace separator
-// (`\App\A::m()` keeps the call, loses what it was made on).
+// a variable or of `parent`, a class named by a string, and the receiver of a
+// namespaced function (`Http\helper()` keeps the call, loses its namespace).
 func init() {
 	registerDefinitions("php", `
 (function_call_expression function: (name) @name) @reference.call
@@ -37,6 +46,12 @@ func init() {
 (scoped_call_expression name: (name) @name) @reference.call
 (object_creation_expression (name) @name @reference.call.new)
 (object_creation_expression (qualified_name (name) @name .) @reference.call.new)
+(named_type (name) @name @reference.type)
+(named_type (qualified_name (name) @name @reference.type .))
+(class_constant_access_expression . (name) @name @reference.type (name) @_c (#eq? @_c "class"))
+(class_constant_access_expression . (qualified_name (name) @name @reference.type .) (name) @_c (#eq? @_c "class"))
+(namespace_definition name: (namespace_name) @name) @definition.module
+(const_declaration (const_element (name) @name) @definition.constant)
 `, false)
 }
 
@@ -50,8 +65,10 @@ func init() {
 // The separator matters to the resolver: it splits an import path on `/` and
 // `.`, so a path with backslashes would be one segment that names nothing.
 // Whether `App\Util` is the directory `src/Util` is Composer's autoload map
-// and not the file's to say, so a name is also found by being the one type of
-// that name in the repository.
+// and not the file's to say: the resolver reads composer.json's `autoload`
+// psr-4 entries (indexer.PSR4Mappings) to turn a namespace into its file, and
+// a name no map covers is found by being the one type of that name in the
+// repository.
 func (p *genericParser) phpUses(tree *ts.Tree, src []byte) (out []Import) {
 	defer recoverPanic()
 	root := tree.RootNode()
@@ -76,8 +93,7 @@ func (p *genericParser) phpUses(tree *ts.Tree, src []byte) (out []Import) {
 	// clause reads one `Name\Path` or `Name\Path as Alias`.
 	clause := func(prefix string, c *ts.Node) {
 		var name, alias string
-		for i := 0; i < c.ChildCount(); i++ {
-			k := c.Child(i)
+		for _, k := range c.Children() {
 			if k == nil || !k.IsNamed() {
 				continue
 			}
@@ -106,16 +122,16 @@ func (p *genericParser) phpUses(tree *ts.Tree, src []byte) (out []Import) {
 		if n == nil || depth > 6 {
 			return
 		}
-		for i := 0; i < n.ChildCount(); i++ {
-			ch := n.Child(i)
+		for _, kid := range n.Children() {
+			ch := kid
 			if ch == nil || !ch.IsNamed() {
 				continue
 			}
 			switch ch.Type(lang) {
 			case "namespace_use_declaration":
 				prefix := ""
-				for j := 0; j < ch.ChildCount(); j++ {
-					k := ch.Child(j)
+				for _, kid := range ch.Children() {
+					k := kid
 					if k == nil || !k.IsNamed() {
 						continue
 					}
@@ -125,8 +141,8 @@ func (p *genericParser) phpUses(tree *ts.Tree, src []byte) (out []Import) {
 					case "namespace_use_clause":
 						clause("", k)
 					case "namespace_use_group":
-						for m := 0; m < k.ChildCount(); m++ {
-							if g := k.Child(m); g != nil && g.IsNamed() && g.Type(lang) == "namespace_use_clause" {
+						for _, kid := range k.Children() {
+							if g := kid; g != nil && g.IsNamed() && g.Type(lang) == "namespace_use_clause" {
 								clause(prefix, g)
 							}
 						}

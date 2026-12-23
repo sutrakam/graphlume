@@ -43,6 +43,9 @@ func TestReturnedTypeTypeScript(t *testing.T) {
 	}
 	extraOK := []want{
 		{"src/shop.ts:Shop.named", "src/repo.ts:Repo.find", medium},
+		// Type references, which this test is not about.
+		{"src/shop.ts:Shop.constructor", "src/repo.ts:Repo", high},
+		{"src/shop.ts:Shop.restated", "src/invoice.ts:Invoice", high},
 	}
 	scoreEdges(t, got, wants, forbid, extraOK)
 	capped(t, got, []want{

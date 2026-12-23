@@ -24,6 +24,7 @@ func constructorOnly(b *indexBuilder) {
 // TestAQuestionAboutTypesIsNotAnsweredZeroForAMethod: implementations
 // said "0 implementing" about a constructor because the name selected it.
 func TestAQuestionAboutTypesIsNotAnsweredZeroForAMethod(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, constructorOnly)
 
 	text := mustAnswer(t, fs, "implementations", map[string]any{"name": "BenchmarkReporter"})
@@ -53,6 +54,7 @@ func TestAQuestionAboutTypesIsNotAnsweredZeroForAMethod(t *testing.T) {
 // callers in the sense that matters, and callers says what constructs it.
 // What a class calls is a different matter: callees refuses.
 func TestACallableQuestionAboutAClassStillCountsTheConstructions(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, constructorOnly)
 
 	callers := mustAnswer(t, fs, "callers", map[string]any{"name": "Widget"})
@@ -70,6 +72,7 @@ func TestACallableQuestionAboutAClassStillCountsTheConstructions(t *testing.T) {
 // TestAnOverriddenMethodStillHasImplementations: implementations is about
 // types, and a method that something overrides has implementations too.
 func TestAnOverriddenMethodStillHasImplementations(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, func(b *indexBuilder) {
 		b.file("a/Base.java", "java", 30, typ("Base", model.KindClass, 1, 20), method("run", 5, 9, 0).ownedBy("Base"))
 		b.file("a/Sub.java", "java", 30, typ("Sub", model.KindClass, 1, 20), method("run", 5, 9, 0).ownedBy("Sub"))

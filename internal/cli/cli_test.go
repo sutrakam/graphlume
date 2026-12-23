@@ -9,11 +9,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sutrakam/graphlume/internal/pipeline"
 	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // run executes the CLI in-process against an isolated project root.
-func run(t *testing.T, projectRoot string, args ...string) (stdout string, err error) {
+func run(t testing.TB, projectRoot string, args ...string) (stdout string, err error) {
 	t.Helper()
 	root := NewRoot()
 	var out bytes.Buffer
@@ -26,14 +27,20 @@ func run(t *testing.T, projectRoot string, args ...string) (stdout string, err e
 }
 
 // isolate gives each test its own project root and user-config home so tests
-// never read the developer's real ~/.config/graphlume.
-func isolate(t *testing.T) string {
+// never read the developer's real ~/.config/graphlume. A test marked by
+// parallelTest gets the root only: it cannot set the environment, and shares
+// TestMain's throwaway home with the other parallel tests.
+func isolate(t testing.TB) string {
 	t.Helper()
+	if inParallelTest(t) {
+		return t.TempDir()
+	}
 	t.Setenv("GRAPHLUME_CONFIG_HOME", t.TempDir())
 	return t.TempDir()
 }
 
 func TestInitCreatesIndex(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 
 	out, err := run(t, root, "init")
@@ -55,9 +62,29 @@ func TestInitCreatesIndex(t *testing.T) {
 	}
 }
 
+// status labels each line once: the run's status is "Index", the readiness
+// beside it "Health". Both were "Index", two lines of one label that could
+// disagree.
+func TestStatusPrintsIndexOnce(t *testing.T) {
+	parallelTest(t)
+	root := isolate(t)
+	writeFiles(t, root, map[string]string{"main.go": "package main\n\nfunc main() {}\n"})
+	if out, err := run(t, root, "init", "--index"); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	out, err := run(t, root, "status")
+	if err != nil {
+		t.Fatalf("status: %v\n%s", err, out)
+	}
+	if n := strings.Count(out, "\nIndex:"); n != 1 || !strings.Contains(out, "\nHealth:") {
+		t.Errorf("status prints %d Index lines, want one and a Health line:\n%s", n, out)
+	}
+}
+
 // TestInitNeverClobbers: a second init keeps the index and says it is already
 // set up (people run it again to check their setup); only --force recreates it.
 func TestInitNeverClobbers(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if _, err := run(t, root, "init"); err != nil {
 		t.Fatal(err)
@@ -84,6 +111,7 @@ func TestInitNeverClobbers(t *testing.T) {
 }
 
 func TestStatusJSONIsMachineReadable(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if _, err := run(t, root, "init"); err != nil {
 		t.Fatal(err)
@@ -99,12 +127,13 @@ func TestStatusJSONIsMachineReadable(t *testing.T) {
 	if got["index_status"] != "empty" {
 		t.Errorf("index_status = %v, want empty", got["index_status"])
 	}
-	if got["schema_version"].(float64) < 1 {
-		t.Errorf("schema_version = %v, want >= 1", got["schema_version"])
+	if got["index_schema_version"].(float64) < 1 {
+		t.Errorf("index_schema_version = %v, want >= 1", got["index_schema_version"])
 	}
 }
 
 func TestStatusOnMissingIndex(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	out, err := run(t, root, "status")
 	if err != nil {
@@ -116,6 +145,7 @@ func TestStatusOnMissingIndex(t *testing.T) {
 }
 
 func TestDoctorPassesOnFreshIndex(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if _, err := run(t, root, "init"); err != nil {
 		t.Fatal(err)
@@ -136,6 +166,7 @@ func TestDoctorPassesOnFreshIndex(t *testing.T) {
 // A check that has only ever been observed passing is not evidence of
 // anything. This injects a real violation and requires doctor to catch it.
 func TestDoctorDetectsDanglingEdges(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if _, err := run(t, root, "init"); err != nil {
 		t.Fatal(err)
@@ -155,7 +186,7 @@ func TestDoctorDetectsDanglingEdges(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence, source)
+		INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence, source)
 		VALUES(1, 1, 9999, 'CALLS', 'high', 'source_code')`); err != nil {
 		t.Fatalf("seed dangling edge: %v", err)
 	}
@@ -174,6 +205,7 @@ func TestDoctorDetectsDanglingEdges(t *testing.T) {
 // TestDoctorDetectsUnprovenExactEdge guards the product's central promise: an
 // edge may not claim compiler certainty unless a compiler produced it.
 func TestDoctorDetectsUnprovenExactEdge(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if _, err := run(t, root, "init"); err != nil {
 		t.Fatal(err)
@@ -188,21 +220,21 @@ func TestDoctorDetectsUnprovenExactEdge(t *testing.T) {
 
 	// Layer 1: the storage CHECK must reject the corrupt write outright.
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence, source)
+		INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence, source)
 		VALUES(1, 1, 2, 'CALLS', 'exact', 'inferred')`); err == nil {
 		t.Fatal("storage accepted confidence=exact with source=inferred")
 	}
 
 	// A legitimate exact edge must still be insertable...
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence, source)
+		INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence, source)
 		VALUES(1, 1, 2, 'CALLS', 'exact', 'compiler')`); err != nil {
 		t.Fatalf("legitimate compiler-backed exact edge rejected: %v", err)
 	}
 	// ...and must not be downgradable into a false claim afterwards.
 	updateErr := func() error {
 		_, err := db.ExecContext(ctx,
-			`UPDATE edges SET source = 'inferred' WHERE confidence = 'exact'`)
+			`UPDATE edges_v SET source = 'inferred' WHERE confidence = 'exact'`)
 		return err
 	}()
 	if updateErr == nil {
@@ -223,14 +255,24 @@ func TestDoctorDetectsUnprovenExactEdge(t *testing.T) {
 }
 
 func TestVersionJSON(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	out, err := run(t, root, "version", "--json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var v map[string]string
-	if err := json.Unmarshal([]byte(out), &v); err != nil {
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(out), &raw); err != nil {
 		t.Fatalf("version --json invalid: %v\n%s", err, out)
+	}
+	if raw["schema_version"] != float64(JSONSchemaVersion) {
+		t.Errorf("version --json schema_version = %v", raw["schema_version"])
+	}
+	delete(raw, "schema_version")
+	v := map[string]string{}
+	for k, x := range raw {
+		s, _ := x.(string)
+		v[k] = s
 	}
 	for _, k := range []string{"version", "commit", "build_time", "go_os", "go_arch"} {
 		if v[k] == "" {
@@ -247,6 +289,7 @@ func TestUnknownProjectRootIsRejected(t *testing.T) {
 }
 
 func TestDoctorVacuum(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	initOut, err := run(t, root, "init")
 	if err != nil {
@@ -278,6 +321,7 @@ func seed(t *testing.T, db *store.DB, ctx context.Context) {
 }
 
 func TestStatusReportsStubbedImports(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\nfunc main() {}\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -285,7 +329,10 @@ func TestStatusReportsStubbedImports(t *testing.T) {
 	if _, err := run(t, root, "init", "--index"); err != nil {
 		t.Fatal(err)
 	}
-	scipDir := filepath.Join(root, ".graphlume", "scip")
+	scipDir, err := pipeline.CompilerCacheDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(scipDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +345,7 @@ func TestStatusReportsStubbedImports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = db.ExecContext(context.Background(), `INSERT INTO edges(id, index_run_id, src_id, dst_id, kind, confidence, source, detail, evidence_file) VALUES(1, 1, 1, 2, 'calls', 'exact', 'compiler', 'go/types (built in)', 'main.go')`)
+	_, _ = db.ExecContext(context.Background(), `INSERT INTO edges_v(id, index_run_id, src_id, dst_id, kind, confidence, source, detail, evidence_file) VALUES(1, 1, 1, 2, 'calls', 'exact', 'compiler', 'go/types (built in)', 'main.go')`)
 	_ = db.Close()
 
 	out, err := run(t, root, "status")

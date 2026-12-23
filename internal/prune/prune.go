@@ -25,32 +25,43 @@ func DefaultOptions() Options {
 
 // PruneFile reads source code and strips function and method bodies while
 // preserving declarations, type signatures, interfaces, imports, and docstrings.
-// This reduces token consumption by 90-95% for non-essential context files.
+// What it saves depends on how much of the file is bodies; a format it
+// cannot parse comes back unchanged.
 func PruneFile(path string, src []byte) ([]byte, error) {
 	return PruneFileWithOptions(path, src, DefaultOptions())
 }
 
 // PruneFileWithOptions strips implementation bodies using the specified options.
 func PruneFileWithOptions(path string, src []byte, opts Options) ([]byte, error) {
+	out, _, err := PruneFileCounted(path, src, opts)
+	return out, err
+}
+
+// PruneFileCounted is PruneFileWithOptions that also returns how many bodies
+// it stripped. The count comes from the pruner itself: a Python body is
+// replaced by "...", not by the placeholder, so counting the placeholder in
+// the output said 0 for every Python file.
+func PruneFileCounted(path string, src []byte, opts Options) ([]byte, int, error) {
 	if len(src) == 0 {
-		return src, nil
+		return src, 0, nil
 	}
 	if opts.Placeholder == "" {
 		opts.Placeholder = "/* ... */"
 	}
 
+	var bodies int
 	ext := strings.ToLower(filepath.Ext(path))
 	switch ext {
 	case ".py":
-		return prunePython(src, opts), nil
+		return prunePython(src, opts, &bodies), bodies, nil
 	default:
 		// Default to C-family / braced languages (Go, Java, TS, JS, Rust, C#, C, C++, PHP)
-		return pruneBraced(src, opts), nil
+		return pruneBraced(src, opts, &bodies), bodies, nil
 	}
 }
 
 // pruneBraced strips function and method bodies from braced languages.
-func pruneBraced(src []byte, opts Options) []byte {
+func pruneBraced(src []byte, opts Options, bodies *int) []byte {
 	var out bytes.Buffer
 	out.Grow(len(src) / 4)
 
@@ -168,6 +179,7 @@ func pruneBraced(src []byte, opts Options) []byte {
 					out.WriteString("{ ")
 					out.WriteString(opts.Placeholder)
 					out.WriteString(" }")
+					*bodies++
 					i = end + 1
 					inFuncSignature = false
 					continue
@@ -286,7 +298,7 @@ func isLikelyFunctionBody(src []byte, braceIdx int) bool {
 }
 
 // prunePython strips function and method bodies from Python code.
-func prunePython(src []byte, opts Options) []byte {
+func prunePython(src []byte, opts Options, bodies *int) []byte {
 	var out bytes.Buffer
 	lines := strings.Split(string(src), "\n")
 
@@ -308,6 +320,7 @@ func prunePython(src []byte, opts Options) []byte {
 				// After closing docstring, emit placeholder
 				indentStr := strings.Repeat(" ", defIndent+4)
 				out.WriteString(indentStr + "...\n")
+				*bodies++
 			}
 			continue
 		}
@@ -347,6 +360,7 @@ func prunePython(src []byte, opts Options) []byte {
 						// Single line docstring completed
 						indentStr := strings.Repeat(" ", defIndent+4)
 						out.WriteString(indentStr + "...\n")
+						*bodies++
 					} else {
 						inDocstring = true
 						docstringDelim = delim
@@ -358,6 +372,7 @@ func prunePython(src []byte, opts Options) []byte {
 			// No docstring, emit placeholder
 			indentStr := strings.Repeat(" ", defIndent+4)
 			out.WriteString(indentStr + "...\n")
+			*bodies++
 			continue
 		}
 

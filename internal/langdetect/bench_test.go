@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/sutrakam/graphlume/internal/grammarset"
 )
 
 // The benchmarks exist to keep one promise: detection runs for every file in a
@@ -13,7 +13,7 @@ import (
 
 func BenchmarkLibraryAlone(b *testing.B) {
 	for b.Loop() {
-		_ = grammars.DetectLanguage("resolver.go")
+		_ = grammarset.DetectLanguage("resolver.go")
 	}
 }
 

@@ -13,8 +13,9 @@ import (
 // In Scala `object exists { def apply(p: Path): Boolean }` is called
 // `os.exists(p)`: the callee names an object, and the call is its `apply`.
 // os-lib's whole API is written that way (`os.exists`, `os.isFile`, `os.walk`,
-// `os.remove`). The index holds an object as a symbol of kind `variable`, which
-// a call cannot denote, so without special handling every such call is dropped from the candidates and
+// `os.remove`). The index holds an object as a class flagged singleton (an
+// index written before, as a variable; see isObject), which a call does not
+// construct, so without special handling every such call is dropped from the candidates and
 // falls through to whatever method of the same name is left: 772 references
 // unresolved, 380 ambiguous, and `os.isFile(p)` bound to the instance method
 // `StatInfo.isFile`, `os.root(...)` to `Path.root`.
@@ -73,12 +74,15 @@ func (r *Resolver) callableByObjectRule(s registry.SymbolIndexEntry) bool {
 	if !isModuleLevel(s) {
 		return false
 	}
-	return isCallableKind(s.Kind) || isConstructibleKind(s.Kind) || isObjectKind(s.Kind)
+	return isCallableKind(s.Kind) || isConstructible(s) || isObject(s)
 }
 
-// isObjectKind reports whether a symbol kind is how a singleton object is
-// indexed.
-func isObjectKind(kind string) bool { return kind == string(model.KindVariable) }
+// isObject reports whether a symbol is a singleton object as the index holds
+// one: a class flagged singleton (a Kotlin or Scala `object`, parse/memberkind.go),
+// or a variable, which is how an index written before that held it.
+func isObject(s registry.SymbolIndexEntry) bool {
+	return s.Kind == string(model.KindVariable) || s.Kind == string(model.KindClass) && s.Singleton
+}
 
 // callBareObject binds `exists(p)` to an object defined in the same file or in
 // the same directory.
@@ -87,7 +91,7 @@ func (r *Resolver) callBareObject(c call) (decision, bool) {
 		return decision{}, false
 	}
 	for _, s := range c.cands {
-		if isConstructibleKind(s.Kind) && (s.FileID == c.fr.FileID || path.Dir(s.FilePath) == path.Dir(c.fr.Path)) {
+		if isConstructible(s) && (s.FileID == c.fr.FileID || path.Dir(s.FilePath) == path.Dir(c.fr.Path)) {
 			// A case class and its companion object share a name, and
 			// `Shellable(x)` constructs the class: the type rules say so.
 			return decision{}, false
@@ -96,7 +100,7 @@ func (r *Resolver) callBareObject(c call) (decision, bool) {
 	var here, pkg []registry.SymbolIndexEntry
 	dir := path.Dir(c.fr.Path)
 	for _, s := range c.symbols[c.ref.Name] {
-		if !isObjectKind(s.Kind) || !isModuleLevel(s) || (s.Language != "" && s.Language != c.spec.Name) {
+		if !isObject(s) || !isModuleLevel(s) || (s.Language != "" && s.Language != c.spec.Name) {
 			continue
 		}
 		switch {
@@ -121,7 +125,7 @@ func (r *Resolver) bindObjectOrFunction(c call, defs []registry.SymbolIndexEntry
 	// the class.
 	var classes []registry.SymbolIndexEntry
 	for _, s := range defs {
-		if isConstructibleKind(s.Kind) {
+		if isConstructible(s) {
 			classes = append(classes, s)
 		}
 	}
@@ -129,12 +133,12 @@ func (r *Resolver) bindObjectOrFunction(c call, defs []registry.SymbolIndexEntry
 		defs = classes
 	}
 	if o, ok := oneDeclaration(c.spec, c.ref, defs); ok {
-		if !isObjectKind(o.first.Kind) {
+		if !isObject(o.first) {
 			if r.callsTestHelper(c, o.first) {
 				return unresolvedCall
 			}
 			if o.overloaded() {
-				return bound(candidate{o.first, model.ConfidenceLow, overloadedReason(rule, "", o)})
+				return bound(candidate{o.first, o.tier(), overloadedReason(rule, "", o)})
 			}
 			return bound(candidate{o.first, model.ConfidenceHigh, rule})
 		}
@@ -164,7 +168,7 @@ func (r *Resolver) applyOf(c call, obj registry.SymbolIndexEntry, rule string) d
 	}
 	if o, ok := oneDeclaration(c.spec, c.ref, applies); ok {
 		if o.overloaded() {
-			return bound(candidate{o.first, model.ConfidenceLow, overloadedReason(rule+", called through apply", qual, o)})
+			return bound(candidate{o.first, o.tier(), overloadedReason(rule+", called through apply", qual, o)})
 		}
 		return bound(candidate{o.first, model.ConfidenceHigh, rule + ", called through apply"})
 	}
@@ -193,7 +197,7 @@ func (r *Resolver) callInObject(c call, segs []string) (decision, bool) {
 	if !r.layout.Known() || !r.layout.HasDirNamed(head) || len(segs) < 2 {
 		var objects []registry.SymbolIndexEntry
 		for _, s := range c.symbols[head] {
-			if isObjectKind(s.Kind) && isModuleLevel(s) && (s.FileID == c.fr.FileID || path.Dir(s.FilePath) == path.Dir(c.fr.Path)) {
+			if isObject(s) && isModuleLevel(s) && (s.FileID == c.fr.FileID || path.Dir(s.FilePath) == path.Dir(c.fr.Path)) {
 				objects = append(objects, s)
 			}
 		}
@@ -201,8 +205,16 @@ func (r *Resolver) callInObject(c call, segs []string) (decision, bool) {
 			return decision{}, false
 		}
 		owner = strings.Join(segs, ".")
+		// Objects of the name in more than one file of the directory: the
+		// first by path stands for them, never the first by id.
+		first := objects[0]
+		for _, o := range objects[1:] {
+			if declaredBefore(o, first) {
+				first = o
+			}
+		}
 		where = func(s registry.SymbolIndexEntry) bool {
-			return s.FileID == objects[0].FileID
+			return s.FileID == first.FileID
 		}
 	}
 	var members []registry.SymbolIndexEntry
@@ -214,7 +226,7 @@ func (r *Resolver) callInObject(c call, segs []string) (decision, bool) {
 			continue
 		}
 		if qual, ok := qualOf(s); ok && qual == owner+"."+c.ref.Name &&
-			(isCallableKind(s.Kind) || isConstructibleKind(s.Kind) || isObjectKind(s.Kind)) {
+			(isCallableKind(s.Kind) || isConstructible(s) || isObject(s)) {
 			members = append(members, s)
 		}
 	}

@@ -55,6 +55,7 @@ methods.jl	70	function	nested
 giveup.jl	7	function	row_scale
 giveup.jl	8	function	column_scale
 giveup.jl	10	function	solve!
+giveup.jl	15	function	shift
 giveup.jl	17	function	after
 giveup.jl	22	class	Pair2
 giveup.jl	27	constant	LIMIT

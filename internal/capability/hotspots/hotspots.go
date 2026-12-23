@@ -182,6 +182,20 @@ type Report struct {
 
 // Rank reads the commit window and ranks the files it touched.
 func Rank(ctx context.Context, hist History, st Structure, runID int64, opts Options) (*Report, error) {
+	return RankProgress(ctx, hist, st, runID, opts, nil)
+}
+
+// RankProgress is Rank that calls onStep, when set, after each stage with the
+// stage number (1 history read, 2 churn counted, 3 structure read, 4 coupling
+// counted) and the commits or files that stage held. It stops with the
+// context's error when the caller cancels between or inside stages.
+func RankProgress(ctx context.Context, hist History, st Structure, runID int64, opts Options,
+	onStep func(step, n int)) (*Report, error) {
+	step := func(n, count int) {
+		if onStep != nil {
+			onStep(n, count)
+		}
+	}
 	if hist == nil || st == nil {
 		return nil, fmt.Errorf("hotspots: history and structure are both required")
 	}
@@ -195,16 +209,10 @@ func Rank(ctx context.Context, hist History, st Structure, runID int64, opts Opt
 		return nil, fmt.Errorf("hotspots: read history: %w", err)
 	}
 
-	rep := &Report{RunID: runID, CommitsRead: len(commits), WindowFull: len(commits) >= window}
-	for i := range commits {
-		if commits[i].ShallowBoundary {
-			rep.ShallowClone = true
-		}
-		if commits[i].Truncated {
-			rep.Partial = true
-			rep.WindowFull = true // more history exists; it was not read in time
-		}
-	}
+	step(1, len(commits))
+
+	rep := &Report{RunID: runID}
+	describeWindow(rep, commits, window)
 
 	// Pass 1: change frequency per path.
 	type churn struct {
@@ -212,7 +220,12 @@ func Rank(ctx context.Context, hist History, st Structure, runID int64, opts Opt
 		last    int64
 	}
 	freq := map[string]*churn{}
-	for _, c := range commits {
+	for i, c := range commits {
+		if i%256 == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		if c.Merge {
 			rep.MergesSkipped++
 			continue
@@ -232,6 +245,7 @@ func Rank(ctx context.Context, hist History, st Structure, runID int64, opts Opt
 			}
 		}
 	}
+	step(2, len(freq))
 	if len(freq) == 0 {
 		rep.Notes = append(rep.Notes, emptyNote(len(commits), opts))
 		rep.Notes = append(rep.Notes, historyNotes(rep)...)
@@ -249,6 +263,7 @@ func Rank(ctx context.Context, hist History, st Structure, runID int64, opts Opt
 		return nil, fmt.Errorf("hotspots: %w", err)
 	}
 	rep.NotIndexed = len(paths) - len(structure)
+	step(3, len(structure))
 
 	// Score = commits x size, normalised to the largest product in this
 	// report. Normalising to the maximum rather than to fixed bounds is what
@@ -308,12 +323,16 @@ func Rank(ctx context.Context, hist History, st Structure, runID int64, opts Opt
 	for _, h := range hot {
 		wanted[h.Path] = true
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	together, skipped := coChanges(commits, wanted, structure, maxFiles, opts)
 	rep.LargeCommitsSkipped = skipped
 	for i := range hot {
 		hot[i].ChangesWith = partners(together[hot[i].Path], hot[i].Commits, minTogether)
 	}
 
+	step(4, len(hot))
 	rep.Hotspots = hot
 	rep.Notes = append(rep.Notes, historyNotes(rep)...)
 	if rep.NotIndexed > 0 {
@@ -413,6 +432,71 @@ func keep(p string, opts Options) bool {
 		return false
 	}
 	return true
+}
+
+// describeWindow records how much history a walk read: the count, whether
+// more exists beyond the window, and whether a shallow clone or the time
+// budget cut it.
+func describeWindow(rep *Report, commits []Commit, window int) {
+	rep.CommitsRead, rep.WindowFull = len(commits), len(commits) >= window
+	for i := range commits {
+		if commits[i].ShallowBoundary {
+			rep.ShallowClone = true
+		}
+		if commits[i].Truncated {
+			rep.Partial = true
+			rep.WindowFull = true // more history exists; it was not read in time
+		}
+	}
+}
+
+// ChurnReport is the change frequency of a set of files, counted the way
+// Rank counts it, with none of the ranking.
+type ChurnReport struct {
+	// Commits maps each asked-for path to how many non-merge commits in the
+	// window touched it. A path no commit touched is present with 0.
+	Commits map[string]int
+	// CommitsRead, WindowFull, ShallowClone, Partial and MergesSkipped say
+	// how much history the counts are drawn from, as on Report.
+	CommitsRead, MergesSkipped        int
+	WindowFull, ShallowClone, Partial bool
+	Notes                             []string
+}
+
+// Churn counts, for each of paths, the commits among the most recent window
+// (zero means DefaultCommitWindow) that touched it. Merge commits are not
+// counted, as in Rank, so the number reproduces from
+// `git log -n <window> --name-only`.
+func Churn(ctx context.Context, hist History, paths []string, window int) (ChurnReport, error) {
+	out := ChurnReport{Commits: make(map[string]int, len(paths))}
+	if hist == nil {
+		return out, fmt.Errorf("hotspots: history is required")
+	}
+	for _, p := range paths {
+		out.Commits[p] = 0
+	}
+	window = orDefault(window, DefaultCommitWindow)
+	commits, err := hist.Commits(ctx, window)
+	if err != nil {
+		return out, fmt.Errorf("hotspots: read history: %w", err)
+	}
+	rep := &Report{}
+	describeWindow(rep, commits, window)
+	for _, c := range commits {
+		if c.Merge {
+			rep.MergesSkipped++
+			continue
+		}
+		for _, p := range uniq(c.Paths) {
+			if n, ok := out.Commits[p]; ok {
+				out.Commits[p] = n + 1
+			}
+		}
+	}
+	out.CommitsRead, out.MergesSkipped = rep.CommitsRead, rep.MergesSkipped
+	out.WindowFull, out.ShallowClone, out.Partial = rep.WindowFull, rep.ShallowClone, rep.Partial
+	out.Notes = historyNotes(rep)
+	return out, nil
 }
 
 // historyNotes says how much of the history the ranking saw, when that is

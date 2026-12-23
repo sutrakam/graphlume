@@ -142,8 +142,8 @@ func swSkipTrivia(src []byte, i int) (int, bool) {
 // `if let host = url.host, flag, host != appHost {` are ordinary Swift, and the
 // grammar reads none of them: two conditions are fine, and so is a binding
 // (`let`, `var`, `case`) as the last, but a plain expression after the second
-// comma is an error, which costs the function around it (pulse's
-// WebViewController.swift: 12 error nodes).
+// comma is an error, which costs the function around it (12 error nodes in
+// one real view controller).
 //
 // The mask overwrites each such comma with `&`, a binary operator the grammar
 // reads between two expressions. The statement's meaning is not read by anything

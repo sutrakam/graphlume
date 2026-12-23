@@ -1,0 +1,10 @@
+{"Action":"run","Package":"x/cli","Test":"TestQuick"}
+{"Action":"pass","Package":"x/cli","Test":"TestQuick","Elapsed":0.4}
+{"Action":"run","Package":"x/cli","Test":"TestGroup"}
+{"Action":"pass","Package":"x/cli","Test":"TestGroup/sub","Elapsed":30.0}
+{"Action":"pass","Package":"x/cli","Test":"TestGroup","Elapsed":19.9}
+{"Action":"run","Package":"x/cli","Test":"TestSlowWalk"}
+{"Action":"pass","Package":"x/cli","Test":"TestSlowWalk","Elapsed":47.3}
+{"Action":"skip","Package":"x/cli","Test":"TestSkippedSlow","Elapsed":0}
+{"Action":"fail","Package":"x/cli","Test":"TestSlowFailure","Elapsed":20.5}
+{"Action":"pass","Package":"x/cli","Elapsed":120.0}

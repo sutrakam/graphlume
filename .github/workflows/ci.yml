@@ -2,7 +2,9 @@ name: CI
 
 # Manual only (Actions -> CI -> Run workflow), and only for the repository
 # owner: runs started by anyone else are skipped before any job starts. Jobs
-# form one chain, so the first failure stops everything after it.
+# form one chain, so the first failure stops everything after it. macOS runs
+# in the default chain (short unit and integration tests); Windows is part of
+# the chain but only starts when the windows input is set.
 on:
   workflow_dispatch:
     inputs:
@@ -17,13 +19,14 @@ on:
 
 permissions:
   contents: read
+  actions: write # a failed job cancels the rest of the run (the stop step below); checkouts do not keep the token
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 env:
-  GO_VERSION: "1.26.11"
+  GO_VERSION: "1.26.12"
   GOLANGCI_LINT_VERSION: "v2.15.0"
 
 jobs:
@@ -33,8 +36,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - name: gofmt
         run: |
@@ -45,12 +49,18 @@ jobs:
           go vet ./...
           go vet -tags soak ./tests/soak/...
           go vet -tags perf ./internal/context/...
+          go vet -tags otel ./internal/observe/...
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with: { version: "${{ env.GOLANGCI_LINT_VERSION }}" }
       - name: go.mod is tidy
         run: go mod tidy && git diff --exit-code go.mod go.sum
       - name: THIRD_PARTY.md matches the module graph
         run: go run ./cmd/graphlume licenses --check
+      - name: stop the run on the first failure
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
 
   test:
     name: test
@@ -58,23 +68,34 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7
-        with: { fetch-depth: 0 }
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
-      - name: unit and integration tests (race detector)
-        # internal/cli runs in test-cli, split across runners: under -race it
-        # takes about 30 minutes on one.
+      - name: unit and integration tests (race detector, coverage)
+        # internal/cli runs in test-cli, internal/mcp and internal/pipeline in
+        # test-sharded, split across runners: internal/mcp runs its tests in
+        # parallel and takes two shards, internal/pipeline runs one at a time and
+        # takes twelve.
+        # The profile credits each package with its own tests only; the weekly
+        # workflow measures cross-package. The coverage job checks the floors
+        # over this profile and the test-sharded ones together.
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t pkgs < <(go list ./... | grep -v '/internal/cli$')
-          go test -race -timeout 30m "${pkgs[@]}"
+          mapfile -t pkgs < <(go list ./... | grep -v -e '/internal/cli$' -e '/internal/mcp$' -e '/internal/pipeline$')
+          go test -race -covermode=atomic -coverprofile=coverage-unit.out -timeout 30m "${pkgs[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() && hashFiles('coverage-unit.out') != '' }}
+        with:
+          name: coverage-unit
+          path: coverage-unit.out
+          retention-days: 1 # merged by the coverage job in the same run
       - name: end-to-end on this repository
         shell: bash
         run: |
           set -euo pipefail
-          go build -o "$RUNNER_TEMP/graphlume" ./cmd/graphlume
+          go build -tags "$(scripts/grammar-tags.sh)" -o "$RUNNER_TEMP/graphlume" ./cmd/graphlume
           gl="$RUNNER_TEMP/graphlume"
           "$gl" init && "$gl" index && "$gl" resolve
           "$gl" compile "Add a confidence floor to impact traversal" --json > "$RUNNER_TEMP/contract.json"
@@ -97,52 +118,276 @@ jobs:
           gl="$RUNNER_TEMP/graphlume"
           "$gl" init && "$gl" index && "$gl" resolve
           "$gl" bench ../../fixtures/bench/payment.yml --fail-on-regression
+      - name: stop the run on the first failure
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
 
-  test-cli:
-    name: test internal/cli (${{ matrix.shard }} of 3)
+  test-sharded:
+    name: test internal/${{ matrix.pkg }} (${{ matrix.shard }} of ${{ matrix.of }})
     needs: lint
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: true
       matrix:
-        shard: [1, 2, 3]
+        # internal/pipeline runs its tests one at a time, so it needs more
+        # shards than internal/mcp to stay well inside the timeout under -race.
+        include:
+          - { pkg: mcp, shard: 1, of: 2 }
+          - { pkg: mcp, shard: 2, of: 2 }
+          - { pkg: pipeline, shard: 1, of: 12 }
+          - { pkg: pipeline, shard: 2, of: 12 }
+          - { pkg: pipeline, shard: 3, of: 12 }
+          - { pkg: pipeline, shard: 4, of: 12 }
+          - { pkg: pipeline, shard: 5, of: 12 }
+          - { pkg: pipeline, shard: 6, of: 12 }
+          - { pkg: pipeline, shard: 7, of: 12 }
+          - { pkg: pipeline, shard: 8, of: 12 }
+          - { pkg: pipeline, shard: 9, of: 12 }
+          - { pkg: pipeline, shard: 10, of: 12 }
+          - { pkg: pipeline, shard: 11, of: 12 }
+          - { pkg: pipeline, shard: 12, of: 12 }
     steps:
-      - uses: actions/checkout@v7
-        with: { fetch-depth: 0 }
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
-      - name: race-detector tests, one third of them
-        env: { SHARD: "${{ matrix.shard }}" }
+      - name: race-detector tests with coverage, one shard of them
+        env: { PKG: "${{ matrix.pkg }}", SHARD: "${{ matrix.shard }}", OF: "${{ matrix.of }}" }
         shell: bash
         run: |
           set -euo pipefail
-          tests=$(go test -list . ./internal/cli/ | grep -E '^(Test|Example|Fuzz)' | awk -v n=3 -v s="$SHARD" 'NR % n == s % n')
+          tests=$(go test -race -covermode=atomic -list . "./internal/$PKG/" | grep -E '^(Test|Example|Fuzz)' | awk -v n="$OF" -v s="$SHARD" 'NR % n == s % n')
           test -n "$tests"
-          go test -race -timeout 25m -run "^($(echo "$tests" | paste -sd '|' -))\$" ./internal/cli/
+          go test -race -covermode=atomic -coverprofile="coverage-$PKG-$SHARD.out" -timeout 25m \
+            -run "^($(echo "$tests" | paste -sd '|' -))\$" "./internal/$PKG/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coverage-${{ matrix.pkg }}-${{ matrix.shard }}
+          path: coverage-${{ matrix.pkg }}-${{ matrix.shard }}.out
+          retention-days: 1 # merged by the coverage job in the same run
+      - name: stop the run on the first failure
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
+
+  coverage:
+    name: coverage by package
+    needs: [test, test-sharded]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with: { go-version: "${{ env.GO_VERSION }}", cache: true }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: { pattern: coverage-*, merge-multiple: true, path: profiles }
+      - name: held to tests/coverage/ci-floors.txt
+        # One profile from the unit job and the test-sharded shards (a block run by
+        # two shards counts once). The report goes to the job summary; a
+        # package more than two points below its floor fails the job.
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat profiles/*.out > coverage.out
+          GRAPHLUME_CI_COVER_PROFILE="$PWD/coverage.out" GRAPHLUME_COVER_SUMMARY="$GITHUB_STEP_SUMMARY" \
+            go test -count=1 -run TestCoverageHoldsTheCIFloors ./tests/coverage/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coverage
+          path: coverage.out
+          retention-days: 7
+      - name: stop the run on the first failure
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
+
+  test-cli:
+    name: test internal/cli (${{ matrix.shard }} of 12)
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with: { go-version: "${{ env.GO_VERSION }}", cache: true }
+      - name: race-detector tests, one twelfth of them
+        env: { SHARD: "${{ matrix.shard }}", OF: 12 }
+        shell: bash
+        run: |
+          set -euo pipefail
+          tests=$(go test -tags slow -race -list . ./internal/cli/ | grep -E '^(Test|Example|Fuzz)' | awk -v n="$OF" -v s="$SHARD" 'NR % n == s % n')
+          test -n "$tests"
+          go test -tags slow -race -timeout 25m -run "^($(echo "$tests" | paste -sd '|' -))\$" ./internal/cli/
+      - name: stop the run on the first failure
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
+
+  portal-e2e:
+    name: portal end-to-end (graphlume ui)
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with: { go-version: "${{ env.GO_VERSION }}", cache: true }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with: { node-version: "26", cache: npm, cache-dependency-path: tests/portal/package-lock.json }
+      - name: install
+        working-directory: tests/portal
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: typecheck
+        working-directory: tests/portal
+        run: npm run typecheck
+      - name: portal tests at 1280, 1440 and 1920
+        working-directory: tests/portal
+        env: { CI: "1" }
+        run: npm run test:ci
+      - name: stop the run on the first failure
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
 
   build:
     name: release targets and vulnerabilities
-    needs: [test, test-cli]
+    needs: [test, test-cli, portal-e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - name: wall-clock parser tests (without -race)
-        run: go test -count=1 -run 'TestSwiftMaskRetryIsSkippedForAFileWithManyErrors|TestAnAbsurdlyNestedFileIsRecordedAsPartialQuickly|TestRetriesDoNotDisturbConcurrentParses' ./internal/parse/
+        run: go test -count=1 -run 'TestSwiftMaskRetryIsSkippedForAFileWithManyErrors|TestAnAbsurdlyNestedFileIsRecordedAsPartialQuickly|TestRetriesDoNotDisturbConcurrentParses|TestStatedTypesLinear|TestStatedTypesAdversarialScope' ./internal/parse/
+      - name: write-ahead log bound (alone, without -race)
+        run: go test -count=1 -run 'TestWriterBoundsWALWithoutGuard|TestWALStaysBoundedUnderReaders' ./internal/store/
+      - name: shared-server memory bound (alone, without -race)
+        run: go test -tags slow -count=1 -run '^TestSharedThirtyRelayProcessesMemory$' ./internal/cli/
       - name: cross-compile without CGO
         env: { CGO_ENABLED: "0" }
         run: |
           set -euo pipefail
-          for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64; do
-            GOOS="${target%/*}" GOARCH="${target#*/}" go build -trimpath -o /dev/null ./cmd/graphlume
+          tags="$(scripts/grammar-tags.sh)"
+          for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
+            GOOS="${target%/*}" GOARCH="${target#*/}" go build -tags "$tags" -trimpath -o /dev/null ./cmd/graphlume
           done
+      # A binary built the way the release builds one holds none of the
+      # grammars GraphLume does not ship (caddy, disassembly, jq, nim), and
+      # the parser and language detection pass under the release grammar set.
+      - name: release grammar set
+        env: { CGO_ENABLED: "0", GRAPHLUME_REQUIRE_RELEASE_GRAMMARS: "1" }
+        run: |
+          set -euo pipefail
+          tags="$(scripts/grammar-tags.sh)"
+          go vet -tags "$tags" ./internal/grammarset/ ./internal/parse/ ./internal/langdetect/
+          go test -count=1 -tags "$tags" ./internal/grammarset/ ./internal/langdetect/ ./scripts/release/checkgrammars/
+          go build -tags "$tags" -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/graphlume-release-grammars" ./cmd/graphlume
+          go run ./scripts/release/checkgrammars "$RUNNER_TEMP/graphlume-release-grammars"
       - uses: golang/govulncheck-action@032d45514ae346b1db93c04b0c90b841c370344f # v1.1.0
         with:
           go-version-input: "${{ env.GO_VERSION }}"
           check-latest: false
+      - name: stop the run on the first failure
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
+
+  cgo-differential:
+    name: CGO parser differential
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with: { go-version: "${{ env.GO_VERSION }}", cache: true }
+      - name: Pure-Go and CGO parsers agree
+        env: { CGO_ENABLED: "1" }
+        run: |
+          go test -count=1 -tags cgo_parser -run 'Differential|TestBothBackendsLoadAndParse|TestCGO' ./internal/parse/
+          go test -count=1 -tags cgo_parser -race -run 'TestGoPointer' ./internal/parse/
+      - name: stop the run on the first failure
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
+
+  zero-egress:
+    name: zero egress (no network, every connect traced)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with: { go-version: "${{ env.GO_VERSION }}", cache: true }
+      # The model is rebuilt from the pinned upstream weights and must match
+      # the pin, as the release builds it; a failure here fails the job.
+      - name: build the pinned semantic model and check its digest
+        shell: bash
+        run: scripts/release/build-model.sh --out "$RUNNER_TEMP/blink-code-16m-int8.glsm"
+      - name: the gate must fail on a swallowed connection (negative control)
+        shell: bash
+        run: |
+          set +e
+          scripts/verify-zero-egress.sh --model-asset "$RUNNER_TEMP/blink-code-16m-int8.glsm" --strace --negative-control
+          rc=$?
+          set -e
+          [ "$rc" -eq 1 ] || { echo "::error::the zero-egress gate did not catch the negative control (exit $rc)"; exit 1; }
+      - name: no network used
+        run: scripts/verify-zero-egress.sh --model-asset "$RUNNER_TEMP/blink-code-16m-int8.glsm" --strace
+      - name: stop the run on the first failure
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
+
+  macos:
+    name: macos (unit and integration, short)
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with: { go-version: "${{ env.GO_VERSION }}", cache: true }
+      - name: unit tests (short)
+        # internal/cli runs in test-cli on Linux; the scale and soak packages
+        # belong to the deep gates.
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t pkgs < <(go list ./... | grep -v -e '/internal/cli$' -e '/tests/scale$' -e '/tests/soak$' -e '/tests/integration$')
+          go test -short -count=1 -timeout 30m "${pkgs[@]}"
+      - name: integration tests (short)
+        run: go test -short -count=1 -timeout 30m ./tests/integration/
+      - name: stop the run on the first failure
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
 
   windows:
     name: windows
@@ -151,8 +396,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - name: installer script parses
         shell: pwsh
@@ -161,7 +407,12 @@ jobs:
           $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path install.ps1).Path, [ref]$null, [ref]$errs)
           if ($errs.Count -gt 0) { $errs | ForEach-Object { $_.ToString() }; exit 1 }
       - name: test suite
-        run: go test -count=1 -timeout 30m ./...
+        run: go test -count=1 -tags slow -timeout 30m ./...
+      - name: stop the run on the first failure
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
 
   deep:
     name: deep (${{ matrix.gate }})
@@ -181,11 +432,23 @@ jobs:
             run: go test -tags soak -race -timeout 45m ./tests/soak/... -soak.duration=8m
           - gate: latency
             run: go test -tags perf -timeout 25m -run 'TestP95|TestCatalogueCacheRemoves' ./internal/context/
+          - gate: oracle-fuzz
+            run: go test -run=NONE -fuzz=FuzzOracleEditClasses -fuzztime=10m ./internal/pipeline/
+          - gate: crash
+            run: GRAPHLUME_CRASH_TESTS=1 go test -count=1 -timeout 40m -run TestCrashRecovery ./internal/pipeline/
+          - gate: oracle-replay
+            run: GRAPHLUME_EQUIV_REPOS="$PWD@30" GRAPHLUME_ORACLE_REPORT=oracle-report.jsonl go test -count=1 -timeout 50m -run 'TestOracleGitReplay$' ./internal/pipeline/
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - run: ${{ matrix.run }}
+      - name: stop the run on the first failure
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
 
   real-corpus:
     name: real repository (${{ matrix.name }})
@@ -202,13 +465,13 @@ jobs:
           - { name: commons-lang, url: "https://github.com/apache/commons-lang.git", sha: "e66ad3dd2e8538e24940d97179c960a60dd25495" }
           - { name: scrapy, url: "https://github.com/scrapy/scrapy.git", sha: "c7eacdbb30a4563bbbe04ed02781768f4e19eabb" }
     steps:
-      - uses: actions/checkout@v7
-        with: { path: graphlume }
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false, path: graphlume }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache-dependency-path: graphlume/go.sum }
       - name: build
         working-directory: graphlume
-        run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/graphlume" ./cmd/graphlume
+        run: CGO_ENABLED=0 go build -tags "$(scripts/grammar-tags.sh)" -o "$RUNNER_TEMP/graphlume" ./cmd/graphlume
       - name: fetch ${{ matrix.name }} at its pinned revision
         env: { URL: "${{ matrix.url }}", SHA: "${{ matrix.sha }}" }
         run: |
@@ -223,7 +486,12 @@ jobs:
           gl="$RUNNER_TEMP/graphlume"
           "$gl" init && "$gl" index && "$gl" resolve
           "$gl" status | grep -qE "Index: +(READY|DEGRADED)"
-          "$gl" doctor --verify-index
+          "$gl" doctor --verify-index || [ "$?" -eq 1 ]
           a=$("$gl" index --full --digest --json | grep -o '"registry_digest": *"[^"]*"')
           b=$("$gl" index --full --digest --json | grep -o '"registry_digest": *"[^"]*"')
           [ "$a" = "$b" ] || { echo "::error::two indexes of the same tree disagree"; exit 1; }
+      - name: stop the run on the first failure
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true

@@ -1,0 +1,1821 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "arch": {
+      "properties": {
+        "components": {
+          "items": {
+            "properties": {
+              "files": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "symbols": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "files",
+              "name",
+              "symbols"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "crossings": {
+          "items": {
+            "properties": {
+              "count": {
+                "type": "integer"
+              },
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "violation": {
+                "type": "boolean"
+              },
+              "weakest_confidence": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "count",
+              "from",
+              "to",
+              "violation",
+              "weakest_confidence"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "data_coverage": {
+          "properties": {
+            "classified_tables": {
+              "type": "integer"
+            },
+            "confidence_floor": {
+              "type": "string"
+            },
+            "endpoints_considered": {
+              "type": "integer"
+            },
+            "max_hops": {
+              "type": "integer"
+            },
+            "paths_below_confidence_floor": {
+              "type": "integer"
+            },
+            "paths_omitted": {
+              "type": "integer"
+            },
+            "truncated_traversals": {
+              "type": "integer"
+            },
+            "unassigned_endpoints": {
+              "type": "integer"
+            },
+            "unclassified_tables": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "classified_tables",
+            "endpoints_considered",
+            "max_hops",
+            "paths_below_confidence_floor",
+            "paths_omitted",
+            "truncated_traversals",
+            "unassigned_endpoints",
+            "unclassified_tables"
+          ],
+          "type": "object"
+        },
+        "data_paths": {
+          "items": {
+            "properties": {
+              "access": {
+                "type": "string"
+              },
+              "classifications": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "confidence": {
+                "type": "string"
+              },
+              "endpoint": {
+                "type": "string"
+              },
+              "endpoint_component": {
+                "type": "string"
+              },
+              "steps": {
+                "items": {
+                  "properties": {
+                    "component": {
+                      "type": "string"
+                    },
+                    "confidence": {
+                      "type": "string"
+                    },
+                    "file_path": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string"
+                    },
+                    "line": {
+                      "type": "integer"
+                    },
+                    "symbol": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "confidence",
+                    "kind",
+                    "symbol"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "table": {
+                "type": "string"
+              },
+              "weakest_step": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "access",
+              "classifications",
+              "confidence",
+              "endpoint",
+              "steps",
+              "table",
+              "weakest_step"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "data_violations": {
+          "items": {
+            "properties": {
+              "classification": {
+                "type": "string"
+              },
+              "path": {
+                "properties": {
+                  "access": {
+                    "type": "string"
+                  },
+                  "classifications": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "confidence": {
+                    "type": "string"
+                  },
+                  "endpoint": {
+                    "type": "string"
+                  },
+                  "endpoint_component": {
+                    "type": "string"
+                  },
+                  "steps": {
+                    "items": {
+                      "properties": {
+                        "component": {
+                          "type": "string"
+                        },
+                        "confidence": {
+                          "type": "string"
+                        },
+                        "file_path": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "line": {
+                          "type": "integer"
+                        },
+                        "symbol": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "confidence",
+                        "kind",
+                        "symbol"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "table": {
+                    "type": "string"
+                  },
+                  "weakest_step": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "access",
+                  "classifications",
+                  "confidence",
+                  "endpoint",
+                  "steps",
+                  "table",
+                  "weakest_step"
+                ],
+                "type": "object"
+              },
+              "rule_id": {
+                "type": "string"
+              },
+              "severity": {
+                "type": "string"
+              },
+              "verdict": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "classification",
+              "path",
+              "rule_id",
+              "severity",
+              "verdict"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "edges_considered": {
+          "type": "integer"
+        },
+        "rules_evaluated": {
+          "type": "integer"
+        },
+        "unassigned_symbols": {
+          "type": "integer"
+        },
+        "violations": {
+          "items": {
+            "properties": {
+              "confidence": {
+                "type": "string"
+              },
+              "detail": {
+                "type": "string"
+              },
+              "file_path": {
+                "type": "string"
+              },
+              "from_component": {
+                "type": "string"
+              },
+              "from_symbol": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "line": {
+                "type": "integer"
+              },
+              "rule_id": {
+                "type": "string"
+              },
+              "severity": {
+                "type": "string"
+              },
+              "to_component": {
+                "type": "string"
+              },
+              "to_symbol": {
+                "type": "string"
+              },
+              "verdict": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "confidence",
+              "file_path",
+              "from_component",
+              "from_symbol",
+              "kind",
+              "line",
+              "rule_id",
+              "severity",
+              "to_component",
+              "to_symbol",
+              "verdict"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "components",
+        "crossings",
+        "data_coverage",
+        "data_paths",
+        "data_violations",
+        "edges_considered",
+        "rules_evaluated",
+        "unassigned_symbols",
+        "violations"
+      ],
+      "type": "object"
+    },
+    "architecture_declared": {
+      "type": "boolean"
+    },
+    "impact": {
+      "properties": {
+        "base_rev": {
+          "type": "string"
+        },
+        "changed_files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "co_change_commits_read": {
+          "type": "integer"
+        },
+        "co_change_partial": {
+          "type": "boolean"
+        },
+        "co_changed_files": {
+          "items": {
+            "properties": {
+              "count": {
+                "type": "integer"
+              },
+              "file_path": {
+                "type": "string"
+              },
+              "score": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "count",
+              "file_path",
+              "score"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "completeness": {
+          "properties": {
+            "ambiguous_references": {
+              "type": "integer"
+            },
+            "bindable_references": {
+              "type": "integer"
+            },
+            "binding_rate": {
+              "type": "number"
+            },
+            "caveats": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "indexed_symbols": {
+              "type": "integer"
+            },
+            "lower_bound": {
+              "type": "boolean"
+            },
+            "pending_references": {
+              "type": "integer"
+            },
+            "resolution": {
+              "properties": {
+                "ambiguous": {
+                  "type": "integer"
+                },
+                "by_compiler": {
+                  "type": "integer"
+                },
+                "ignored": {
+                  "type": "integer"
+                },
+                "pending": {
+                  "type": "integer"
+                },
+                "resolved": {
+                  "type": "integer"
+                },
+                "total": {
+                  "type": "integer"
+                },
+                "unresolved": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "ambiguous",
+                "by_compiler",
+                "ignored",
+                "pending",
+                "resolved",
+                "total",
+                "unresolved"
+              ],
+              "type": "object"
+            },
+            "truncated": {
+              "type": "boolean"
+            },
+            "truncated_reason": {
+              "type": "string"
+            },
+            "unresolved_references": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "ambiguous_references",
+            "bindable_references",
+            "binding_rate",
+            "caveats",
+            "indexed_symbols",
+            "lower_bound",
+            "pending_references",
+            "resolution",
+            "truncated",
+            "unresolved_references"
+          ],
+          "type": "object"
+        },
+        "confidence_floor": {
+          "type": "string"
+        },
+        "dispatch": {
+          "items": {
+            "properties": {
+              "confidence": {
+                "type": "string"
+              },
+              "depth": {
+                "type": "integer"
+              },
+              "detail": {
+                "type": "string"
+              },
+              "evidence": {
+                "items": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    },
+                    "file_path": {
+                      "type": "string"
+                    },
+                    "range": {
+                      "properties": {
+                        "end": {
+                          "properties": {
+                            "col": {
+                              "type": "integer"
+                            },
+                            "line": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "col",
+                            "line"
+                          ],
+                          "type": "object"
+                        },
+                        "start": {
+                          "properties": {
+                            "col": {
+                              "type": "integer"
+                            },
+                            "line": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "col",
+                            "line"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "end",
+                        "start"
+                      ],
+                      "type": "object"
+                    },
+                    "source": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "file_path",
+                    "range",
+                    "source"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "exported": {
+                "type": "boolean"
+              },
+              "file_path": {
+                "type": "string"
+              },
+              "fqn": {
+                "type": "string"
+              },
+              "is_test": {
+                "type": "boolean"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "symbol_id": {
+                "type": "integer"
+              },
+              "via": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "confidence",
+              "depth",
+              "detail",
+              "exported",
+              "file_path",
+              "fqn",
+              "is_test",
+              "kind",
+              "name",
+              "reason",
+              "symbol_id"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "head_rev": {
+          "type": "string"
+        },
+        "impacted": {
+          "items": {
+            "properties": {
+              "confidence": {
+                "type": "string"
+              },
+              "depth": {
+                "type": "integer"
+              },
+              "evidence": {
+                "items": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    },
+                    "file_path": {
+                      "type": "string"
+                    },
+                    "range": {
+                      "properties": {
+                        "end": {
+                          "properties": {
+                            "col": {
+                              "type": "integer"
+                            },
+                            "line": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "col",
+                            "line"
+                          ],
+                          "type": "object"
+                        },
+                        "start": {
+                          "properties": {
+                            "col": {
+                              "type": "integer"
+                            },
+                            "line": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "col",
+                            "line"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "end",
+                        "start"
+                      ],
+                      "type": "object"
+                    },
+                    "source": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "file_path",
+                    "range",
+                    "source"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "exported": {
+                "type": "boolean"
+              },
+              "file_path": {
+                "type": "string"
+              },
+              "fqn": {
+                "type": "string"
+              },
+              "is_test": {
+                "type": "boolean"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "symbol_id": {
+                "type": "integer"
+              },
+              "via": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "confidence",
+              "depth",
+              "exported",
+              "file_path",
+              "fqn",
+              "is_test",
+              "kind",
+              "name",
+              "symbol_id"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "index_root_prefix": {
+          "type": "string"
+        },
+        "indexed_revision": {
+          "type": "string"
+        },
+        "revision_matches_range": {
+          "type": "boolean"
+        },
+        "risk": {
+          "properties": {
+            "certainty": {
+              "type": "string"
+            },
+            "certainty_reason": {
+              "type": "string"
+            },
+            "factors": {
+              "items": {
+                "properties": {
+                  "detail": {
+                    "type": "string"
+                  },
+                  "evidence": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "points": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "detail",
+                  "name",
+                  "points"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "formula": {
+              "type": "string"
+            },
+            "level": {
+              "type": "string"
+            },
+            "lower_bound": {
+              "type": "boolean"
+            },
+            "score": {
+              "type": "integer"
+            },
+            "undetermined": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "certainty",
+            "certainty_reason",
+            "factors",
+            "formula",
+            "level",
+            "lower_bound",
+            "score"
+          ],
+          "type": "object"
+        },
+        "riskiest_seed": {
+          "type": "string"
+        },
+        "seeds": {
+          "items": {
+            "properties": {
+              "change_kind": {
+                "type": "string"
+              },
+              "exported": {
+                "type": "boolean"
+              },
+              "file_path": {
+                "type": "string"
+              },
+              "fqn": {
+                "type": "string"
+              },
+              "indexed_path": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "report": {
+                "properties": {
+                  "binding": {
+                    "properties": {
+                      "ambiguous": {
+                        "type": "integer"
+                      },
+                      "bound_to_other_definitions": {
+                        "type": "integer"
+                      },
+                      "bound_to_target": {
+                        "type": "integer"
+                      },
+                      "bound_without_relationship": {
+                        "type": "integer"
+                      },
+                      "definitions_of_name": {
+                        "type": "integer"
+                      },
+                      "known": {
+                        "type": "boolean"
+                      },
+                      "language": {
+                        "type": "string"
+                      },
+                      "language_definitions": {
+                        "type": "integer"
+                      },
+                      "language_extracts_references": {
+                        "type": "boolean"
+                      },
+                      "language_resolution": {
+                        "properties": {
+                          "ambiguous": {
+                            "type": "integer"
+                          },
+                          "by_compiler": {
+                            "type": "integer"
+                          },
+                          "ignored": {
+                            "type": "integer"
+                          },
+                          "pending": {
+                            "type": "integer"
+                          },
+                          "resolved": {
+                            "type": "integer"
+                          },
+                          "total": {
+                            "type": "integer"
+                          },
+                          "unresolved": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "ambiguous",
+                          "by_compiler",
+                          "ignored",
+                          "pending",
+                          "resolved",
+                          "total",
+                          "unresolved"
+                        ],
+                        "type": "object"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "pending": {
+                        "type": "integer"
+                      },
+                      "references_to_name": {
+                        "type": "integer"
+                      },
+                      "ruled_out_by_type_check": {
+                        "type": "integer"
+                      },
+                      "seen_against_installed_copy": {
+                        "type": "integer"
+                      },
+                      "unresolved": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "ambiguous",
+                      "bound_to_other_definitions",
+                      "bound_to_target",
+                      "bound_without_relationship",
+                      "known",
+                      "language_definitions",
+                      "language_extracts_references",
+                      "language_resolution",
+                      "pending",
+                      "references_to_name",
+                      "unresolved"
+                    ],
+                    "type": "object"
+                  },
+                  "completeness": {
+                    "properties": {
+                      "ambiguous_references": {
+                        "type": "integer"
+                      },
+                      "bindable_references": {
+                        "type": "integer"
+                      },
+                      "binding_rate": {
+                        "type": "number"
+                      },
+                      "caveats": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "indexed_symbols": {
+                        "type": "integer"
+                      },
+                      "lower_bound": {
+                        "type": "boolean"
+                      },
+                      "pending_references": {
+                        "type": "integer"
+                      },
+                      "resolution": {
+                        "properties": {
+                          "ambiguous": {
+                            "type": "integer"
+                          },
+                          "by_compiler": {
+                            "type": "integer"
+                          },
+                          "ignored": {
+                            "type": "integer"
+                          },
+                          "pending": {
+                            "type": "integer"
+                          },
+                          "resolved": {
+                            "type": "integer"
+                          },
+                          "total": {
+                            "type": "integer"
+                          },
+                          "unresolved": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "ambiguous",
+                          "by_compiler",
+                          "ignored",
+                          "pending",
+                          "resolved",
+                          "total",
+                          "unresolved"
+                        ],
+                        "type": "object"
+                      },
+                      "truncated": {
+                        "type": "boolean"
+                      },
+                      "truncated_reason": {
+                        "type": "string"
+                      },
+                      "unresolved_references": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "ambiguous_references",
+                      "bindable_references",
+                      "binding_rate",
+                      "caveats",
+                      "indexed_symbols",
+                      "lower_bound",
+                      "pending_references",
+                      "resolution",
+                      "truncated",
+                      "unresolved_references"
+                    ],
+                    "type": "object"
+                  },
+                  "confidence_floor": {
+                    "type": "string"
+                  },
+                  "direct": {
+                    "items": {
+                      "properties": {
+                        "confidence": {
+                          "type": "string"
+                        },
+                        "depth": {
+                          "type": "integer"
+                        },
+                        "evidence": {
+                          "items": {
+                            "properties": {
+                              "detail": {
+                                "type": "string"
+                              },
+                              "file_path": {
+                                "type": "string"
+                              },
+                              "range": {
+                                "properties": {
+                                  "end": {
+                                    "properties": {
+                                      "col": {
+                                        "type": "integer"
+                                      },
+                                      "line": {
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "col",
+                                      "line"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "start": {
+                                    "properties": {
+                                      "col": {
+                                        "type": "integer"
+                                      },
+                                      "line": {
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "col",
+                                      "line"
+                                    ],
+                                    "type": "object"
+                                  }
+                                },
+                                "required": [
+                                  "end",
+                                  "start"
+                                ],
+                                "type": "object"
+                              },
+                              "source": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "file_path",
+                              "range",
+                              "source"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "exported": {
+                          "type": "boolean"
+                        },
+                        "file_path": {
+                          "type": "string"
+                        },
+                        "fqn": {
+                          "type": "string"
+                        },
+                        "is_test": {
+                          "type": "boolean"
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "symbol_id": {
+                          "type": "integer"
+                        },
+                        "via": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "confidence",
+                        "depth",
+                        "exported",
+                        "file_path",
+                        "fqn",
+                        "is_test",
+                        "kind",
+                        "name",
+                        "symbol_id"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "direct_evidence_omitted": {
+                    "type": "boolean"
+                  },
+                  "direct_evidence_reason": {
+                    "type": "string"
+                  },
+                  "dispatch": {
+                    "items": {
+                      "properties": {
+                        "confidence": {
+                          "type": "string"
+                        },
+                        "depth": {
+                          "type": "integer"
+                        },
+                        "detail": {
+                          "type": "string"
+                        },
+                        "evidence": {
+                          "items": {
+                            "properties": {
+                              "detail": {
+                                "type": "string"
+                              },
+                              "file_path": {
+                                "type": "string"
+                              },
+                              "range": {
+                                "properties": {
+                                  "end": {
+                                    "properties": {
+                                      "col": {},
+                                      "line": {}
+                                    },
+                                    "required": [
+                                      "col",
+                                      "line"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "start": {
+                                    "properties": {
+                                      "col": {},
+                                      "line": {}
+                                    },
+                                    "required": [
+                                      "col",
+                                      "line"
+                                    ],
+                                    "type": "object"
+                                  }
+                                },
+                                "required": [
+                                  "end",
+                                  "start"
+                                ],
+                                "type": "object"
+                              },
+                              "source": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "file_path",
+                              "range",
+                              "source"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "exported": {
+                          "type": "boolean"
+                        },
+                        "file_path": {
+                          "type": "string"
+                        },
+                        "fqn": {
+                          "type": "string"
+                        },
+                        "is_test": {
+                          "type": "boolean"
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        },
+                        "symbol_id": {
+                          "type": "integer"
+                        },
+                        "via": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "confidence",
+                        "depth",
+                        "detail",
+                        "exported",
+                        "file_path",
+                        "fqn",
+                        "is_test",
+                        "kind",
+                        "name",
+                        "reason",
+                        "symbol_id"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "dispatch_through": {
+                    "items": {
+                      "properties": {
+                        "exported": {
+                          "type": "boolean"
+                        },
+                        "file_path": {
+                          "type": "string"
+                        },
+                        "fqn": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "symbol_id": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "exported",
+                        "file_path",
+                        "fqn",
+                        "kind",
+                        "name",
+                        "symbol_id"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "indirect": {
+                    "items": {
+                      "properties": {
+                        "confidence": {
+                          "type": "string"
+                        },
+                        "depth": {
+                          "type": "integer"
+                        },
+                        "evidence": {
+                          "items": {
+                            "properties": {
+                              "detail": {
+                                "type": "string"
+                              },
+                              "file_path": {
+                                "type": "string"
+                              },
+                              "range": {
+                                "properties": {
+                                  "end": {
+                                    "properties": {
+                                      "col": {
+                                        "type": "integer"
+                                      },
+                                      "line": {
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "col",
+                                      "line"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "start": {
+                                    "properties": {
+                                      "col": {
+                                        "type": "integer"
+                                      },
+                                      "line": {
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "col",
+                                      "line"
+                                    ],
+                                    "type": "object"
+                                  }
+                                },
+                                "required": [
+                                  "end",
+                                  "start"
+                                ],
+                                "type": "object"
+                              },
+                              "source": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "file_path",
+                              "range",
+                              "source"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "exported": {
+                          "type": "boolean"
+                        },
+                        "file_path": {
+                          "type": "string"
+                        },
+                        "fqn": {
+                          "type": "string"
+                        },
+                        "is_test": {
+                          "type": "boolean"
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "symbol_id": {
+                          "type": "integer"
+                        },
+                        "via": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "confidence",
+                        "depth",
+                        "exported",
+                        "file_path",
+                        "fqn",
+                        "is_test",
+                        "kind",
+                        "name",
+                        "symbol_id"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "low_confidence_hidden": {
+                    "type": "integer"
+                  },
+                  "low_confidence_hidden_direct": {
+                    "type": "integer"
+                  },
+                  "max_depth": {
+                    "type": "integer"
+                  },
+                  "risk": {
+                    "properties": {
+                      "certainty": {
+                        "type": "string"
+                      },
+                      "certainty_reason": {
+                        "type": "string"
+                      },
+                      "factors": {
+                        "items": {
+                          "properties": {
+                            "detail": {
+                              "type": "string"
+                            },
+                            "evidence": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "points": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "detail",
+                            "name",
+                            "points"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "formula": {
+                        "type": "string"
+                      },
+                      "level": {
+                        "type": "string"
+                      },
+                      "lower_bound": {
+                        "type": "boolean"
+                      },
+                      "score": {
+                        "type": "integer"
+                      },
+                      "undetermined": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "certainty",
+                      "certainty_reason",
+                      "factors",
+                      "formula",
+                      "level",
+                      "lower_bound",
+                      "score"
+                    ],
+                    "type": "object"
+                  },
+                  "target": {
+                    "properties": {
+                      "confidence": {
+                        "type": "string"
+                      },
+                      "exported": {
+                        "type": "boolean"
+                      },
+                      "file_path": {
+                        "type": "string"
+                      },
+                      "fqn": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string"
+                      },
+                      "language": {
+                        "type": "string"
+                      },
+                      "line": {
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "query": {
+                        "type": "string"
+                      },
+                      "source": {
+                        "type": "string"
+                      },
+                      "symbol_id": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "confidence",
+                      "exported",
+                      "file_path",
+                      "fqn",
+                      "kind",
+                      "line",
+                      "name",
+                      "query",
+                      "source",
+                      "symbol_id"
+                    ],
+                    "type": "object"
+                  },
+                  "truncated": {
+                    "type": "boolean"
+                  },
+                  "truncated_reason": {
+                    "type": "string"
+                  },
+                  "unknown": {
+                    "items": {
+                      "properties": {
+                        "count": {
+                          "type": "integer"
+                        },
+                        "count_is_lower_bound": {
+                          "type": "boolean"
+                        },
+                        "detail": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "related": {
+                          "items": {
+                            "properties": {
+                              "exported": {
+                                "type": "boolean"
+                              },
+                              "file_path": {
+                                "type": "string"
+                              },
+                              "fqn": {
+                                "type": "string"
+                              },
+                              "kind": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "symbol_id": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "exported",
+                              "file_path",
+                              "fqn",
+                              "kind",
+                              "name",
+                              "symbol_id"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "detail",
+                        "kind"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "value_use": {
+                    "properties": {
+                      "checked": {
+                        "type": "integer"
+                      },
+                      "out_of_time": {
+                        "type": "boolean"
+                      },
+                      "path_candidates": {
+                        "type": "integer"
+                      },
+                      "uses": {
+                        "items": {
+                          "properties": {
+                            "count_is_lower_bound": {
+                              "type": "boolean"
+                            },
+                            "line": {
+                              "type": "integer"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "on_path": {
+                              "type": "boolean"
+                            },
+                            "path": {
+                              "type": "string"
+                            },
+                            "places": {
+                              "type": "integer"
+                            },
+                            "sites": {
+                              "items": {
+                                "properties": {
+                                  "Line": {
+                                    "type": "integer"
+                                  },
+                                  "Path": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "Line",
+                                  "Path"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "symbol_id": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "places",
+                            "symbol_id"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "checked"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "binding",
+                  "completeness",
+                  "direct",
+                  "indirect",
+                  "risk",
+                  "target",
+                  "truncated",
+                  "unknown",
+                  "value_use"
+                ],
+                "type": "object"
+              },
+              "symbol_id": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "change_kind",
+              "exported",
+              "file_path",
+              "fqn",
+              "indexed_path",
+              "kind",
+              "name",
+              "report",
+              "symbol_id"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "seeds_found": {
+          "type": "integer"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "truncated_reason": {
+          "type": "string"
+        },
+        "unindexed_files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "unknown": {
+          "items": {
+            "properties": {
+              "count": {
+                "type": "integer"
+              },
+              "count_is_lower_bound": {
+                "type": "boolean"
+              },
+              "detail": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "related": {
+                "items": {
+                  "properties": {
+                    "exported": {
+                      "type": "boolean"
+                    },
+                    "file_path": {
+                      "type": "string"
+                    },
+                    "fqn": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "symbol_id": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "exported",
+                    "file_path",
+                    "fqn",
+                    "kind",
+                    "name",
+                    "symbol_id"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "detail",
+              "kind"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "untouched_definition_files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "vendored_files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "base_rev",
+        "changed_files",
+        "completeness",
+        "head_rev",
+        "impacted",
+        "revision_matches_range",
+        "risk",
+        "seeds",
+        "seeds_found",
+        "truncated",
+        "unknown"
+      ],
+      "type": "object"
+    },
+    "policy": {
+      "properties": {
+        "evaluated": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "violations": {
+          "items": {
+            "properties": {
+              "confidence": {
+                "type": "string"
+              },
+              "line": {
+                "type": "integer"
+              },
+              "message": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "rule_id": {
+                "type": "string"
+              },
+              "severity": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "confidence",
+              "line",
+              "message",
+              "path",
+              "rule_id",
+              "severity"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "evaluated",
+        "notes",
+        "violations"
+      ],
+      "type": "object"
+    },
+    "policy_declared": {
+      "type": "boolean"
+    },
+    "schema_version": {
+      "const": 1,
+      "description": "The version of this document's shape. It changes only when a field is removed or its meaning changes.",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "architecture_declared",
+    "impact",
+    "policy_declared"
+  ],
+  "title": "ci-check",
+  "type": "object"
+}

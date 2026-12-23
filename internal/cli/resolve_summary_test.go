@@ -18,6 +18,7 @@ import (
 // The fixture makes the two numbers differ: Twice calls Save two times in one
 // expression, which is two resolved references and one edge.
 func TestResolveSummaryCountsReferencesAndEdgesSeparately(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"svc/repo.go": "package svc\n\ntype Repo struct{}\n\nfunc (r *Repo) Save(id string) error { return nil }\n",
@@ -59,8 +60,11 @@ func TestResolveSummaryCountsReferencesAndEdgesSeparately(t *testing.T) {
 		t.Fatalf("fixture: %d resolved references and %d edges; the test needs more references than edges",
 			rep.Resolved, rep.EdgesTotal)
 	}
-	if got := sum(rep.ByConfidence); got != rep.Resolved {
-		t.Errorf("by_confidence sums to %d; it counts resolved references, of which there are %d", got, rep.Resolved)
+	// `index` already bound the references before publishing, so this pass
+	// binds none of them: by_confidence counts the references THIS pass bound
+	// per tier (never the edges), which cannot exceed the resolved ones.
+	if got := sum(rep.ByConfidence); got > rep.Resolved {
+		t.Errorf("by_confidence sums to %d; it counts references bound by this pass, and only %d are resolved", got, rep.Resolved)
 	}
 	if got := sum(rep.EdgesByConfid); got != rep.EdgesTotal {
 		t.Errorf("edges_by_confidence sums to %d, edges_total is %d", got, rep.EdgesTotal)
@@ -68,7 +72,7 @@ func TestResolveSummaryCountsReferencesAndEdgesSeparately(t *testing.T) {
 
 	// The edge rows themselves.
 	q, err := run(t, root, "--json", "query",
-		"SELECT confidence, count(*) AS n FROM edges WHERE index_run_id = :run AND kind = 'CALLS' GROUP BY confidence")
+		"SELECT confidence, count(*) AS n FROM edges_v WHERE index_run_id = :run AND kind = 'CALLS' GROUP BY confidence")
 	if err != nil {
 		t.Fatalf("query: %v\n%s", err, q)
 	}

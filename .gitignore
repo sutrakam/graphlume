@@ -1,6 +1,7 @@
 # Binaries and build artifacts
 /graphlume
 /dist/
+/npm/
 /bin/
 *.exe
 *.test
@@ -24,6 +25,7 @@ coverage.out
 coverage.html
 *.prof
 *.pprof
+!internal/observed/testdata/*.prof
 
 # IDEs, Editors & Operating Systems
 .DS_Store
@@ -63,7 +65,45 @@ editors/vscode/node_modules/
 editors/vscode/out/
 editors/vscode/*.vsix
 
+# Rendered previews of README and the user guide.
+.readme-preview.html
+.guide-preview.html
+
 # Maintainer notes kept on disk and never published.
 docs/internal/
 docs/archive/
 /scripts/compat/out/
+.graphlume/tee/
+
+# The built-in semantic model: rebuilt by scripts/release/build-model.sh, never committed
+/internal/semantic/builtin/*.glsm
+
+# Internal notes: plans, reviews, verification logs and dated analyses stay
+# on disk for the maintainer but are not part of the product tree. Nothing
+# tracked links to them; the docs checks read only files git does not ignore
+# (doccheck.VisibleFiles).
+/docs/superpowers/
+/docs/plans/
+/docs/rfc-review/
+/docs/verification/
+/docs/*-audit-20*.md
+/docs/*-strategy-20*.md
+/docs/*-gap-analysis-*.md
+/docs/*-for-*-review.md
+/internal-notes/
+
+# Growth planning working copies (kept local)
+docs/growth/ALIGNMENT.md
+docs/growth/PLAN.md
+docs/growth/SUBMISSIONS.md
+
+# Maintainer-only documents kept on disk under internal-notes/ (never published)
+/docs/design/
+/docs/corpus.md
+/docs/internal/
+/*_REPORT.md
+
+# Docs site (mkdocs.yml): build output and the local toolchain
+/site/
+/.venv-docs/
+__pycache__/

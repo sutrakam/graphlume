@@ -3,12 +3,15 @@ package capability
 import (
 	"context"
 	"fmt"
+	"maps"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 
 	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/symarena"
 )
 
 // Symbol is the hydrated view of a symbol a capability report needs.
@@ -60,6 +63,16 @@ type SymbolIndex struct {
 	// prefix probes per call, so a linear scan would be the dominant cost of
 	// test discovery.
 	names []string
+
+	// byFile is every symbol of a file, synthetic callers included: what a
+	// patch takes out when the file changed (patchSymbolIndex).
+	byFile map[int64][]int64
+
+	// seq is the run's mutation sequence read before the index's rows were,
+	// and patchable whether one was read: the change log since seq then
+	// names every file written after (registry.ChangedFilesSince).
+	seq       int64
+	patchable bool
 }
 
 func buildSymbolIndex(runID int64, byName map[string][]registry.SymbolIndexEntry) *SymbolIndex {
@@ -70,24 +83,32 @@ func buildSymbolIndex(runID int64, byName map[string][]registry.SymbolIndexEntry
 		byName: make(map[string][]int64, len(byName)),
 		byDir:  make(map[string][]int64, 256),
 		names:  make([]string, 0, len(byName)),
+		byFile: make(map[int64][]int64, 1024),
 	}
+	// The context catalogue builds its own view of the same symbols; both
+	// intern through the run's arena so a name, qualified name or path they
+	// share is held once.
+	arena := symarena.ForRun(runID)
 	for name, entries := range byName {
+		name = arena.Intern(name)
 		ids := make([]int64, 0, len(entries))
 		for _, e := range entries {
 			s := Symbol{
-				ID: e.ID, Name: e.Name, FQN: e.FQN, Kind: e.Kind,
-				FilePath: e.FilePath, Exported: e.Exported,
+				ID: e.ID, Name: arena.Intern(e.Name), FQN: arena.Intern(e.FQN), Kind: arena.Intern(e.Kind),
+				FilePath: arena.Intern(e.FilePath), Exported: e.Exported,
 			}
 			idx.byID[s.ID] = s
+			idx.byFile[e.FileID] = append(idx.byFile[e.FileID], s.ID)
 			if e.Kind == registry.FileCallerKind {
 				continue
 			}
 			idx.definitions++
-			// First writer wins. FQN is unique per repository by contract, but
-			// the schema only enforces uniqueness per (run, fqn, file, line),
-			// so a duplicate is possible and must not panic or reorder
-			// non-deterministically.
-			if _, seen := idx.byFQN[s.FQN]; !seen {
+			// The lowest id wins. FQN is unique per repository by contract,
+			// but the schema only enforces uniqueness per (run, fqn, file,
+			// line), so a duplicate is possible and must not panic, and the
+			// one chosen must not depend on the order rows were read in: a
+			// patched index has to choose as a fresh load does.
+			if owner, seen := idx.byFQN[s.FQN]; !seen || s.ID < owner {
 				idx.byFQN[s.FQN] = s.ID
 			}
 			ids = append(ids, s.ID)
@@ -103,8 +124,136 @@ func buildSymbolIndex(runID int64, byName map[string][]registry.SymbolIndexEntry
 	}
 	sort.Strings(idx.names)
 	for dir := range idx.byDir {
-		ids := idx.byDir[dir]
-		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+		slices.Sort(idx.byDir[dir])
+	}
+	for file := range idx.byFile {
+		slices.Sort(idx.byFile[file])
+	}
+	return idx
+}
+
+// patchSymbolIndex builds the index of the run as it is now from base, the
+// index of an earlier state of it, and fresh, the entries of the changed
+// files read again: every other file's symbols are taken from base. The
+// result is what buildSymbolIndex builds from every row of the run, because
+// each lookup holds ids in ascending order and the owner of a duplicated
+// qualified name is its lowest id, in both. base is not modified, and what
+// the two share is never written again.
+//
+// The cost is copying four maps in memory and reading the changed files'
+// rows; a fresh load reads and interns every symbol of the run.
+func patchSymbolIndex(base *SymbolIndex, changed []int64, fresh map[string][]registry.SymbolIndexEntry) *SymbolIndex {
+	idx := &SymbolIndex{
+		runID:       base.runID,
+		byID:        maps.Clone(base.byID),
+		byFQN:       maps.Clone(base.byFQN),
+		byName:      maps.Clone(base.byName),
+		byDir:       maps.Clone(base.byDir),
+		byFile:      maps.Clone(base.byFile),
+		definitions: base.definitions,
+	}
+	arena := symarena.ForRun(base.runID)
+
+	// What leaves: every symbol base held in a changed file.
+	gone := make(map[int64]bool)
+	names, dirs, fqns := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, file := range changed {
+		for _, id := range base.byFile[file] {
+			s := base.byID[id]
+			gone[id] = true
+			delete(idx.byID, id)
+			if s.Kind == registry.FileCallerKind {
+				continue
+			}
+			idx.definitions--
+			names[s.Name], dirs[s.Dir()], fqns[s.FQN] = true, true, true
+		}
+		delete(idx.byFile, file)
+	}
+
+	// What arrives: the changed files' symbols as they are now.
+	addName, addDir := map[string][]int64{}, map[string][]int64{}
+	for _, entries := range fresh {
+		for _, e := range entries {
+			s := Symbol{
+				ID: e.ID, Name: arena.Intern(e.Name), FQN: arena.Intern(e.FQN), Kind: arena.Intern(e.Kind),
+				FilePath: arena.Intern(e.FilePath), Exported: e.Exported,
+			}
+			idx.byID[s.ID] = s
+			idx.byFile[e.FileID] = append(idx.byFile[e.FileID], s.ID)
+			if e.Kind == registry.FileCallerKind {
+				continue
+			}
+			idx.definitions++
+			names[s.Name], dirs[s.Dir()], fqns[s.FQN] = true, true, true
+			addName[s.Name] = append(addName[s.Name], s.ID)
+			addDir[s.Dir()] = append(addDir[s.Dir()], s.ID)
+		}
+	}
+	for _, entries := range fresh {
+		for _, e := range entries {
+			if ids := idx.byFile[e.FileID]; !slices.IsSorted(ids) {
+				slices.Sort(ids)
+			}
+		}
+	}
+
+	// A lookup's list is base's without what left, with what arrived, in
+	// ascending order: a new slice, base's is shared with its readers.
+	merge := func(was, add []int64) []int64 {
+		out := make([]int64, 0, len(was)+len(add))
+		for _, id := range was {
+			if !gone[id] {
+				out = append(out, id)
+			}
+		}
+		out = append(out, add...)
+		slices.Sort(out)
+		return out
+	}
+	namesChanged := false
+	for name := range names {
+		_, had := base.byName[name]
+		ids := merge(base.byName[name], addName[name])
+		if len(ids) == 0 {
+			delete(idx.byName, name)
+			namesChanged = namesChanged || had
+			continue
+		}
+		idx.byName[name] = ids
+		namesChanged = namesChanged || !had
+	}
+	for dir := range dirs {
+		if ids := merge(base.byDir[dir], addDir[dir]); len(ids) > 0 {
+			idx.byDir[dir] = ids
+		} else {
+			delete(idx.byDir, dir)
+		}
+	}
+	idx.names = base.names
+	if namesChanged {
+		idx.names = make([]string, 0, len(idx.byName))
+		for name := range idx.byName {
+			idx.names = append(idx.names, name)
+		}
+		sort.Strings(idx.names)
+	}
+
+	// The owner of each qualified name that lost or gained a symbol is
+	// chosen again from every symbol holding it: one pass over the table in
+	// memory, only when a name is in question.
+	if len(fqns) > 0 {
+		for fqn := range fqns {
+			delete(idx.byFQN, fqn)
+		}
+		for id, s := range idx.byID {
+			if s.Kind == registry.FileCallerKind || !fqns[s.FQN] {
+				continue
+			}
+			if owner, seen := idx.byFQN[s.FQN]; !seen || id < owner {
+				idx.byFQN[s.FQN] = id
+			}
+		}
 	}
 	return idx
 }
@@ -199,6 +348,11 @@ type symbolCache struct {
 	idx    *SymbolIndex
 	flight *symbolFlight
 
+	// base is the index the cache held when the run last changed in place:
+	// the next one is patched from it with the files the change log names,
+	// in place of reading every symbol of the run again (patchSymbolIndex).
+	base *SymbolIndex
+
 	// stamp identifies the state of the run the cache was filled from; see
 	// Deps.Freshen.
 	stamp string
@@ -247,12 +401,26 @@ func (c *symbolCache) freshen(stamp string) {
 		return
 	}
 	if c.stamp != "" {
+		if c.idx != nil {
+			c.base = c.idx
+		}
 		c.idx, c.runID = nil, 0
 		c.statsOK, c.langsOK = false, false
 		c.langs = nil
 		c.flight = nil
 	}
 	c.stamp = stamp
+}
+
+// baseFor returns the index the cache held for runID before the run changed
+// in place, or nil.
+func (c *symbolCache) baseFor(runID int64) *SymbolIndex {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.base != nil && c.base.runID == runID {
+		return c.base
+	}
+	return nil
 }
 
 // get returns the cached index for runID, calling load at most once per run.
@@ -287,6 +455,8 @@ func (c *symbolCache) get(ctx context.Context, runID int64, load func() (*Symbol
 			c.mu.Lock()
 			if loadErr == nil && idx != nil && c.flight == fl {
 				c.runID, c.idx = runID, idx
+				// One table is held, not two: the base has served.
+				c.base = nil
 			}
 			fl.idx, fl.err = idx, loadErr
 			if c.flight == fl {

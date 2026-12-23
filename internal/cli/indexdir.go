@@ -1,0 +1,97 @@
+package cli
+
+import (
+	stdctx "context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/sutrakam/graphlume/internal/acquire/git"
+	"github.com/sutrakam/graphlume/internal/store"
+)
+
+// refuseLinkedIndexDir refuses an index directory that is a symbolic link, or
+// anything but a plain directory. A repository can commit .graphlume as a
+// link to any directory the user can write; following it would put the
+// index, its -wal and -shm, reindex.lock and .gitignore there, outside the
+// repository, and would read an index from there. A directory that does not
+// exist yet is fine: it is created as a real one.
+//
+// store.Open refuses the same for every database it opens; this check runs
+// before anything else is created in the directory.
+func refuseLinkedIndexDir(dir string) error {
+	fi, err := os.Lstat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+		return &store.ErrLinkedIndexPath{Path: dir}
+	}
+	return nil
+}
+
+// refuseTrackedIndexDir refuses a repository that commits .graphlume/. Every
+// file there is GraphLume's own (the index, its locks, pid files, logs and
+// caches); one the repository supplies is attacker-chosen content in a place
+// GraphLume writes, a link to a file in the user's home included. git is run
+// read-only, fsmonitor off. A git error, no git, or a directory that is not a
+// repository gives nil: there is nothing committed to refuse. Outside any
+// repository git is not started at all (outsideAnyRepository): every command
+// makes this check, and starting git for nothing was most of its cost.
+func refuseTrackedIndexDir(root string) error {
+	if outsideAnyRepository(root) {
+		return nil
+	}
+	ctx, cancel := stdctx.WithTimeout(stdctx.Background(), 5*time.Second)
+	defer cancel()
+	files, err := git.TrackedFiles(ctx, root, IndexDir)
+	if err != nil || len(files) == 0 {
+		return nil //nolint:nilerr // any git error (none installed, not a repository, the timeout) proves nothing committed; documented above
+	}
+	return fmt.Errorf("%s/ is committed to this repository (%d files); GraphLume will not use it. Remove it from git: git rm -r --cached %s", IndexDir, len(files), IndexDir)
+}
+
+// outsideAnyRepository reports whether git, started in dir, would find no
+// repository: GIT_DIR is unset and neither dir nor any directory above it
+// holds a .git entry (a directory, or the file a linked worktree or
+// submodule has). dir's links are resolved first, as git sees the physical
+// directory it was started in. When in doubt (a path that cannot be
+// resolved, a .git that cannot be read) it reports false, so git is asked.
+func outsideAnyRepository(dir string) bool {
+	if os.Getenv("GIT_DIR") != "" {
+		return false
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return false
+	}
+	if abs, err = filepath.EvalSymlinks(abs); err != nil {
+		return false
+	}
+	for {
+		if _, err := os.Lstat(filepath.Join(abs, ".git")); !errors.Is(err, fs.ErrNotExist) { //nolint:gosec // G703: only probed for existence, never opened
+			return false
+		}
+		parent := filepath.Dir(abs)
+		if parent == abs {
+			return true
+		}
+		abs = parent
+	}
+}
+
+// refuseTrackedIndexDirAt is refuseTrackedIndexDir for a caller that holds
+// the index directory rather than the repository root. A directory not named
+// .graphlume (an index kept elsewhere, a staging directory) is not checked.
+func refuseTrackedIndexDirAt(dir string) error {
+	if filepath.Base(dir) != IndexDir {
+		return nil
+	}
+	return refuseTrackedIndexDir(filepath.Dir(dir))
+}

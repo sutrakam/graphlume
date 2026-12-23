@@ -1,0 +1,25 @@
+package pypi acmepay 3.1.0 (module acme-pay, 1 files skipped)
+  class Charge [high] acmepay/types.py:5
+    sig: class Charge
+    doc: One payment.
+  class Client [high] acmepay/client.pyi:5
+    sig: class Client
+    doc: Client talks to the Acme API.
+  constant DEFAULT_TIMEOUT [high] acmepay/__init__.py:5
+    sig: DEFAULT_TIMEOUT = 30
+    doc: 
+  constant __version__ [high] acmepay/__init__.py:4
+    sig: __version__ = "3.1.0"
+    doc: 
+  function configure [high] acmepay/__init__.py:8
+    sig: def configure(api_key: str, *, timeout: int = DEFAULT_TIMEOUT) -> None
+    doc: Set the module-wide API key.
+  method Client.__init__ [high] acmepay/client.pyi:9
+    sig: def __init__(self, api_key: str, timeout: int = ...) -> None
+    doc: 
+  method Client.charge [high] acmepay/client.pyi:10
+    sig: def charge(self, amount: int, currency: str = ..., *, capture: bool = ...) -> Charge
+    doc: Create a charge and capture it unless capture is False.
+  method Client.refund [high] acmepay/client.pyi:13
+    sig: def refund(self, charge_id: str, amount: Optional[int] = ...) -> Charge
+    doc: 

@@ -2,9 +2,9 @@
   "manifest_version": "0.3",
   "name": "graphlume",
   "display_name": "GraphLume",
-  "version": "1.0.0",
-  "description": "Deterministic code intelligence and change safety for AI coding agents, served from a local code graph.",
-  "long_description": "GraphLume indexes a repository into a local SQLite code graph of symbols, references, APIs, database access, tests, configuration and Git history, and serves it to an AI agent over MCP. Every relationship carries a confidence level and the source location that justifies it.\n\nThis bundle runs `graphlume serve` over stdio against the repository you choose. The server does not build an index. If the repository has none, it still starts, and every tool answers with the commands that build one and the directory to run them in: `graphlume init`, `graphlume index` and `graphlume resolve`, from a terminal. It answers from the index as soon as it exists, without a restart.",
+  "version": "1.1.0",
+  "description": "Compiler-proven code intelligence for AI coding agents: callers, blast radius and tests over MCP, each with file:line evidence and a confidence level. Local, one Go binary.",
+  "long_description": "Compiler-proven code intelligence for AI coding agents. A local MCP server and CLI: callers, blast radius, tests, routes and tables, each with file:line evidence and a confidence level. Exact edges from SCIP and the Go type checker; graded tree-sitter edges elsewhere. One Go binary, no network requests while indexing or answering.\n\nThis bundle runs `graphlume serve` over stdio against the repository you choose. The server does not build an index. If the repository has none, it still starts, and every tool answers with the commands that build one and the directory to run them in: `graphlume init`, `graphlume index` and `graphlume resolve`, from a terminal. It answers from the index as soon as it exists, without a restart.",
   "author": {
     "name": "Satyendra Singh",
     "url": "https://github.com/sutrakam"
@@ -37,10 +37,25 @@
   "tools_generated": true,
   "keywords": [
     "code-intelligence",
+    "scip",
+    "mcp-server",
+    "mcp",
+    "model-context-protocol",
+    "claude-code",
+    "codex",
+    "cursor",
+    "coding-agents",
+    "ai-coding",
+    "knowledge-graph",
     "code-graph",
+    "call-graph",
     "impact-analysis",
     "static-analysis",
-    "mcp"
+    "tree-sitter",
+    "context-engineering",
+    "local-first",
+    "developer-tools",
+    "gemini-cli-extension"
   ],
   "license": "Apache-2.0",
   "compatibility": {
@@ -54,7 +69,7 @@
     "repository": {
       "type": "directory",
       "title": "Repository",
-      "description": "The root of the repository to serve. It must already be indexed with `graphlume init --index`.",
+      "description": "The root of the repository to serve. It must already be set up with `graphlume init --all`.",
       "required": true
     }
   }

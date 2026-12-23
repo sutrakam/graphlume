@@ -1,0 +1,573 @@
+== Amp (--client amp)
+path: <HOME>/.config/amp/settings.json
+key: amp.mcpServers
+{
+  "amp.mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== Antigravity (--client antigravity)
+path: <HOME>/.gemini/config/mcp_config.json
+key: mcpServers
+{
+  "mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== Antigravity (earlier path) (--client antigravity-earlier-path)
+path: <HOME>/.gemini/antigravity/mcp_config.json
+key: mcpServers
+only when the file exists
+{
+  "mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== Augment (Auggie) (--client augment-auggie)
+path: <HOME>/.augment/settings.json
+key: mcpServers
+{
+  "mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== Claude Code (--client claude-code)
+path: <HOME>/.claude.json
+key: mcpServers
+{
+  "mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== Claude Code (this project) (--client claude-code-this-project)
+path: <REPO>/.mcp.json
+key: mcpServers
+{
+  "mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== Claude Desktop (--client claude-desktop)
+path: <CLAUDE_DESKTOP_CONFIG>
+key: mcpServers
+{
+  "mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== Cline CLI (--client cline-cli)
+path: <HOME>/.cline/data/settings/cline_mcp_settings.json
+key: mcpServers
+{
+  "mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== CodeBuddy CLI (--client codebuddy-cli)
+path: <HOME>/.codebuddy/mcp.json
+key: mcpServers
+{
+  "mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== Codebuff (--client codebuff)
+path: <HOME>/.agents/mcp.json
+key: mcpServers
+{
+  "mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== Codex CLI (--client codex-cli)
+path: <HOME>/.codex/config.toml
+key: [mcp_servers.graphlume]
+[mcp_servers.graphlume]
+command = "graphlume"
+args = ["serve", "--root", "/path/to/repo"]
+
+== Continue (this project) (--client continue-this-project)
+path: <REPO>/.continue/mcpServers/graphlume.yaml
+key: mcpServers (a file of its own)
+mcpServers:
+  - args:
+      - serve
+      - --root
+      - /path/to/repo
+    command: graphlume
+    name: graphlume
+    type: stdio
+name: GraphLume
+schema: v1
+version: 0.0.1
+
+== Copilot CLI (--client copilot-cli)
+path: <HOME>/.copilot/mcp-config.json
+key: mcpServers
+{
+  "mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume",
+      "tools": [
+        "*"
+      ],
+      "type": "local"
+    }
+  }
+}
+
+== Cursor (--client cursor)
+path: <HOME>/.cursor/mcp.json
+key: mcpServers
+{
+  "mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== Cursor (this project) (--client cursor-this-project)
+path: <REPO>/.cursor/mcp.json
+key: mcpServers
+{
+  "mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== Devin Desktop (--client devin-desktop)
+path: <HOME>/.config/devin/mcp_config.json
+key: mcpServers
+{
+  "mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== Factory Droid (--client factory-droid)
+path: <HOME>/.factory/mcp.json
+key: mcpServers
+hook: <HOME>/.factory/settings.json (Read|Grep)
+{
+  "mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== Gemini CLI (--client gemini-cli)
+path: <HOME>/.gemini/settings.json
+key: mcpServers
+{
+  "mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== Goose (--client goose)
+path: <HOME>/.config/goose/config.yaml
+key: extensions
+extensions:
+  graphlume:
+    type: stdio
+    name: graphlume
+    cmd: graphlume
+    args:
+      - serve
+      - --root
+      - /path/to/repo
+    enabled: true
+    timeout: 300
+
+== Junie (JetBrains) (--client junie-jetbrains)
+path: <HOME>/.junie/mcp/mcp.json
+key: mcpServers
+{
+  "mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== Kilo Code (--client kilo-code)
+path: <HOME>/.config/kilo/kilo.json
+key: mcp
+{
+  "mcp": {
+    "graphlume": {
+      "command": [
+        "graphlume",
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "enabled": true,
+      "type": "local"
+    }
+  }
+}
+
+== Kimi Code CLI (--client kimi-code-cli)
+path: <HOME>/.kimi-code/mcp.json
+key: mcpServers
+{
+  "mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== Kiro (--client kiro)
+path: <HOME>/.kiro/settings/mcp.json
+key: mcpServers
+{
+  "mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== LM Studio (--client lm-studio)
+path: <HOME>/.lmstudio/mcp.json
+key: mcpServers
+{
+  "mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== Qoder CLI (--client qoder-cli)
+path: <HOME>/.qoder/settings.json
+key: mcpServers
+{
+  "mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== Qwen Code (--client qwen-code)
+path: <HOME>/.qwen/settings.json
+key: mcpServers
+{
+  "mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== Tabnine CLI (--client tabnine-cli)
+path: <HOME>/.tabnine/agent/settings.json
+key: mcpServers
+{
+  "mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== VS Code (Copilot) (--client vs-code-copilot)
+path: <VSCODE_USER_DIR>/mcp.json
+key: servers
+{
+  "servers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume",
+      "type": "stdio"
+    }
+  }
+}
+
+== VS Code (this project) (--client vs-code-this-project)
+path: <REPO>/.vscode/mcp.json
+key: servers
+{
+  "servers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume",
+      "type": "stdio"
+    }
+  }
+}
+
+== Warp (--client warp)
+path: <HOME>/.warp/.mcp.json
+key: mcpServers
+{
+  "mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== Windsurf (--client windsurf)
+path: <HOME>/.codeium/windsurf/mcp_config.json
+key: mcpServers
+{
+  "mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== Windsurf Next (--client windsurf-next)
+path: <HOME>/.codeium/windsurf-next/mcp_config.json
+key: mcpServers
+{
+  "mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== Zed (--client zed)
+path: <HOME>/.config/zed/settings.json
+key: context_servers
+{
+  "context_servers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== mcphub.nvim (Neovim: avante, CodeCompanion) (--client mcphub-nvim-neovim-avante-codecompanion)
+path: <HOME>/.config/mcphub/servers.json
+key: mcpServers
+{
+  "mcpServers": {
+    "graphlume": {
+      "args": [
+        "serve",
+        "--root",
+        "/path/to/repo"
+      ],
+      "command": "graphlume"
+    }
+  }
+}
+
+== Amazon Q Developer CLI (manual)
+q mcp add --name graphlume --command graphlume --args '["serve","--root","/path/to/repo"]'
+
+== Cline (VS Code extension) (manual)
+MCP Servers > Configure, then add to mcpServers: {"graphlume":{"args":["serve","--root","/path/to/repo"],"command":"graphlume"}}
+
+== JetBrains AI Assistant (manual)
+Settings > Tools > AI Assistant > Model Context Protocol, add as JSON: {"mcpServers":{"graphlume":{"args":["serve","--root","/path/to/repo"],"command":"graphlume"}}}
+
+== Crush (manual)
+crush mcp add graphlume --type stdio --command graphlume --args serve --args --root --args /path/to/repo
+
+== Jan (manual)
+jan cli mcp add graphlume --command graphlume --arg serve --arg --root --arg /path/to/repo --active
+
+== Eclipse (Copilot) (manual)
+Preferences > GitHub Copilot > MCP, paste: {"servers":{"graphlume":{"args":["serve","--root","/path/to/repo"],"command":"graphlume","type":"stdio"}}}
+
+== OpenCode (manual)
+opencode mcp add graphlume --global -- graphlume serve --root /path/to/repo
+
+== Qoder, Lingma, CodeBuddy and Trae IDEs (manual)
+Settings > MCP > Add (manual / raw JSON), paste: {"mcpServers":{"graphlume":{"args":["serve","--root","/path/to/repo"],"command":"graphlume"}}}
+
+== Raycast, Msty, Cherry Studio, 5ire (manual)
+add a stdio server in the app's MCP settings: command graphlume, arguments serve --root /path/to/repo
+
+== Roo Code (manual)
+add to .roo/mcp.json in the project: {"mcpServers":{"graphlume":{"args":["serve","--root","/path/to/repo"],"command":"graphlume"}}}
+

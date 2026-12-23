@@ -2,11 +2,13 @@ package multirepo
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/sutrakam/graphlume/internal/security"
 	"gopkg.in/yaml.v3"
 )
 
@@ -67,7 +69,9 @@ type EstateMember struct {
 	// Index is the path to that repository's index database, absolute or
 	// relative to the estate file itself. Relative to the FILE and not to the
 	// working directory, so `graphlume system --members ../estate.yml` means the
-	// same thing from every directory.
+	// same thing from every directory. In an estate a repository's own config
+	// names, it must be relative and stay inside that repository
+	// ([LoadRepoEstate]).
 	Index string `yaml:"index"`
 }
 
@@ -79,7 +83,178 @@ type EstateMember struct {
 // name would make every "which repository breaks" line ambiguous, which is the
 // one property the output cannot lose.
 func LoadEstate(path string) ([]EstateMember, error) {
-	raw, err := os.ReadFile(path) //nolint:gosec // path is operator-supplied
+	members, err := readEstate(path)
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Dir(path)
+	for i, m := range members {
+		idx := m.Index
+		if !filepath.IsAbs(idx) {
+			idx = filepath.Join(dir, idx)
+		}
+		members[i].Index = filepath.Clean(idx)
+	}
+	sort.Slice(members, func(i, j int) bool { return members[i].Name < members[j].Name })
+	return members, nil
+}
+
+// LoadRepoEstate is [LoadEstate] for an estate file that a repository's own
+// configuration named (estate: or policy.contracts.estate in .graphlume.yml).
+//
+// WHY MEMBERS ARE CONTAINED TOO. The caller already keeps the estate FILE
+// inside the repository, but the file is repository content as well, and every
+// member it lists is opened and read: its routes, calls and symbols reach the
+// agent, a PR comment or SARIF. A cloned repository listing
+// `index: /home/me/other/.graphlume/index.db` or `../other` would otherwise
+// read out another repository on the machine. So each member's index path must
+// be relative, and must stay inside root lexically and once symlinks are
+// resolved; anything else is a [*MemberOutsideRepoError].
+//
+// An estate the user names themselves (serve --estate, estate: in user config,
+// system --members) is not held to this and is read with [LoadEstate].
+//
+// A member named by its repository directory is read from that directory's
+// .graphlume/index.db, which this function does not derive; the caller checks
+// the final paths with [CheckMembersInside].
+func LoadRepoEstate(path, root string) ([]EstateMember, error) {
+	members, err := readEstate(path)
+	if err != nil {
+		return nil, err
+	}
+	realRoot, err := realPath(root)
+	if err != nil {
+		return nil, fmt.Errorf("multirepo: resolve repository root %s: %w", root, err)
+	}
+	realDir, err := realPath(filepath.Dir(path))
+	if err != nil {
+		return nil, fmt.Errorf("multirepo: resolve estate file %s: %w", path, err)
+	}
+	for i, m := range members {
+		if isAbsLike(m.Index) {
+			return nil, &MemberOutsideRepoError{Estate: path, Member: m.Name, Index: m.Index,
+				Reason: "is absolute, and a member outside the repository is refused; " +
+					"write it relative to the estate file"}
+		}
+		joined := filepath.Join(realDir, filepath.FromSlash(m.Index))
+		if err := indexInside(path, realRoot, m.Name, m.Index, joined); err != nil {
+			return nil, err
+		}
+		members[i].Index = joined
+	}
+	sort.Slice(members, func(i, j int) bool { return members[i].Name < members[j].Name })
+	return members, nil
+}
+
+// CheckMembersInside checks that every member's index, an absolute path,
+// resolves inside root once symlinks are resolved. It is the second half of
+// [LoadRepoEstate], run on the paths that are actually opened.
+func CheckMembersInside(estate, root string, members []EstateMember) error {
+	realRoot, err := realPath(root)
+	if err != nil {
+		return fmt.Errorf("multirepo: resolve repository root %s: %w", root, err)
+	}
+	for _, m := range members {
+		if err := indexInside(estate, realRoot, m.Name, m.Index, m.Index); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// MemberOutsideRepoError is a member of a repository-named estate whose index
+// is not inside that repository.
+type MemberOutsideRepoError struct {
+	Estate string // the estate file
+	Member string // the member's name
+	Index  string // the index path as written, or as derived
+	Reason string
+}
+
+func (e *MemberOutsideRepoError) Error() string {
+	return fmt.Sprintf("multirepo: %s: member %q: index %q %s; an estate named by a repository's "+
+		"own configuration may only read indexes inside that repository", e.Estate, e.Member, e.Index, e.Reason)
+}
+
+// indexInside reports, as a *MemberOutsideRepoError, an index path (abs)
+// that leaves realRoot lexically or through a symlink. written is the path as
+// the estate gave it, for the message.
+func indexInside(estate, realRoot, member, written, abs string) error {
+	rel, err := filepath.Rel(realRoot, filepath.Clean(abs))
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return &MemberOutsideRepoError{Estate: estate, Member: member, Index: written,
+			Reason: "is outside the repository"}
+	}
+	// ValidatePath resolves every existing component, so a symlink anywhere
+	// on the way (a member directory, its .graphlume, the database itself)
+	// is followed and judged by where it lands. A path that does not exist
+	// yet is fine here: the member is then reported as unavailable.
+	if _, err := security.ValidatePath(realRoot, rel); err != nil {
+		return &MemberOutsideRepoError{Estate: estate, Member: member, Index: written,
+			Reason: "resolves outside the repository through a symlink"}
+	}
+	return nil
+}
+
+// realPath is path made absolute with every symlink resolved, so it compares
+// with other resolved paths (on macOS the temporary directory is a symlink).
+func realPath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
+}
+
+// isAbsLike reports an absolute path on this OS or any OS: a rooted path, a
+// UNC path or a drive letter, so a Windows path in a file read on Unix (or the
+// reverse) is not taken for a relative one.
+func isAbsLike(p string) bool {
+	if filepath.IsAbs(p) || filepath.VolumeName(p) != "" ||
+		strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) {
+		return true
+	}
+	if len(p) >= 2 && p[1] == ':' {
+		c := p[0] | 0x20
+		return c >= 'a' && c <= 'z'
+	}
+	return false
+}
+
+// maxEstateBytes bounds an estate file. One lists repositories by name and
+// index path, a few hundred bytes each; a megabyte is thousands of members.
+const maxEstateBytes = 1 << 20
+
+// readEstateBytes reads an estate file, which can sit in a checkout and so be
+// a committed link to a device or a pipe: anything but a regular file within
+// maxEstateBytes is an error rather than a read that never ends.
+func readEstateBytes(path string) ([]byte, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("not a regular file")
+	}
+	f, err := os.Open(path) //nolint:gosec // path is operator-supplied or contained by the caller
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(f, maxEstateBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxEstateBytes {
+		return nil, fmt.Errorf("larger than %d bytes", maxEstateBytes)
+	}
+	return raw, nil
+}
+
+// readEstate reads and validates an estate file, returning its members in file
+// order with their index paths as written (trimmed, not resolved).
+func readEstate(path string) ([]EstateMember, error) {
+	raw, err := readEstateBytes(path)
 	if err != nil {
 		return nil, fmt.Errorf("multirepo: read estate file %s: %w", path, err)
 	}
@@ -93,7 +268,6 @@ func LoadEstate(path string) ([]EstateMember, error) {
 				"nothing is not a shorter answer, it is a wrong one", path)
 	}
 
-	dir := filepath.Dir(path)
 	seen := map[string]int{}
 	out := make([]EstateMember, 0, len(f.Members))
 	for i, m := range f.Members {
@@ -112,12 +286,8 @@ func LoadEstate(path string) ([]EstateMember, error) {
 				path, name, prev, i+1)
 		}
 		seen[name] = i + 1
-		if !filepath.IsAbs(idx) {
-			idx = filepath.Join(dir, idx)
-		}
-		out = append(out, EstateMember{Name: name, Index: filepath.Clean(idx)})
+		out = append(out, EstateMember{Name: name, Index: idx})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
 }
 

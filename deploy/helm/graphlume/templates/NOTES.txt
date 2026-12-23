@@ -1,0 +1,24 @@
+GraphLume {{ .Chart.AppVersion }} is installed as {{ include "graphlume.name" . }}.
+
+The server answers on port {{ .Values.service.port }} (MCP at /mcp, REST at /api/v1).
+Every request needs a named token from the Secret "{{ .Values.tokensSecret }}" (key {{ .Values.tokensKey }}).
+{{- if not .Values.allowedHosts }}
+
+WARNING: allowedHosts is empty. The server accepts only a loopback Host or Origin,
+so a client coming through an ingress or proxy gets 403. Set
+allowedHosts to the host name that client uses.
+{{- end }}
+{{- if not .Values.indexOnStart }}
+
+The server exits when /workspace/.graphlume has no index, so the pod restarts until
+one exists. Set indexOnStart=true (the repository must already be in the volume, for
+example cloned by an extraInitContainers entry), or run `graphlume index --project
+/workspace` in a one-off pod that mounts the same volumes.
+{{- end }}
+
+Reach it from your machine:
+  kubectl port-forward svc/{{ include "graphlume.name" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
+  curl http://127.0.0.1:{{ .Values.service.port }}/readyz
+
+TLS is not in the binary: put an HTTPS ingress or proxy in front. See
+docs/security/threat-model.md and docs/guides/team-server.md.

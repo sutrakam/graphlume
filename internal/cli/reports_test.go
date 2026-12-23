@@ -23,6 +23,8 @@ func TestOnlyReadOnlyCommandsMayRunAsReports(t *testing.T) {
 		{"tour", "--json"},
 		{"lesson", "report", "--json"},
 		{"licenses", "--json"},
+		{"upkeep", "--json"},
+		{"diff", "--json", "--from=1"},
 	} {
 		if err := allowedReport(ok); err != nil {
 			t.Errorf("%v refused: %v", ok, err)
@@ -51,6 +53,7 @@ func TestOnlyReadOnlyCommandsMayRunAsReports(t *testing.T) {
 }
 
 func TestCappedBufferKeepsTheStartAndSaysItCut(t *testing.T) {
+	parallelTest(t)
 	b := cappedBuffer{max: 5}
 	if n, err := b.Write([]byte("abc")); n != 3 || err != nil {
 		t.Fatalf("write 1: %d %v", n, err)
@@ -66,6 +69,7 @@ func TestCappedBufferKeepsTheStartAndSaysItCut(t *testing.T) {
 // The report tools answer with what the commands print, over a real index,
 // through the same invoker the REST endpoint and the web portal use.
 func TestReportToolsRunTheCommandsOverARealIndex(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"go.mod":            "module example.com/shop\n\ngo 1.22\n\nrequire example.com/unused v1.2.3\n",
@@ -108,6 +112,17 @@ func TestReportToolsRunTheCommandsOverARealIndex(t *testing.T) {
 		var out map[string]any
 		if len(res.Structured) > 0 {
 			_ = json.Unmarshal(res.Structured, &out)
+		}
+		// Report tools answer in the shared envelope (card batch 8): the
+		// command's own fields are report.evidence, beside the page counts.
+		if rep, ok := out["report"].(map[string]any); ok {
+			if ev, ok := rep["evidence"].(map[string]any); ok {
+				for k, v := range ev {
+					if _, taken := out[k]; !taken {
+						out[k] = v
+					}
+				}
+			}
 		}
 		return out, res.Text, res.IsError
 	}

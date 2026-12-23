@@ -1,0 +1,12 @@
+[
+  {"ask": "symbol", "name": "Charge", "want": ["pay/pay.go:6"]},
+  {"ask": "symbol", "name": "Refund", "want": ["pay/pay.go:12"]},
+  {"ask": "symbol", "name": "Audit", "want": ["util/util.go:4"]},
+  {"ask": "symbol", "name": "Round", "want": ["util/util.go:7"]},
+  {"ask": "symbol", "name": "Place", "want": ["order/order.go:12"]},
+  {"ask": "symbol", "name": "Order", "want": ["order/order.go:9"]},
+  {"ask": "callers", "name": "Charge", "want": ["order/order.go:Place", "pay/pay.go:Refund"]},
+  {"ask": "callers", "name": "Refund", "want": ["order/order.go:Cancel"]},
+  {"ask": "callers", "name": "Round", "want": ["pay/pay.go:Charge"]},
+  {"ask": "callers", "name": "Audit", "want": ["order/order.go:Place", "pay/pay.go:Charge", "pay/pay.go:Refund"]}
+]

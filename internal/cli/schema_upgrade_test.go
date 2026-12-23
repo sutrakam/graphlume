@@ -2,10 +2,12 @@ package cli
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -146,7 +148,7 @@ func TestOutdatedSchemaIsReportedNotCrashed(t *testing.T) {
 		t.Fatalf("a query against an outdated schema succeeded; expected a refusal:\n%s", out)
 	}
 	// The message has to name the fix, not just the problem.
-	if !strings.Contains(err.Error()+out, "graphlume index") {
+	if !strings.Contains(err.Error()+out, "graphlume migrate") {
 		t.Errorf("error does not tell the user how to fix it: %v\n%s", err, out)
 	}
 
@@ -192,5 +194,83 @@ func TestMigrateCommandUpgradesOutdatedIndex(t *testing.T) {
 	// Query should now succeed
 	if out, err = run(t, root, "symbol", "A"); err != nil {
 		t.Fatalf("symbol query failed after migrate: %v\n%s", err, out)
+	}
+}
+
+// TestStatusOnOutdatedSchemaDoesNotPrintZeroCounts: the audit's v1.1.0 index
+// opened by HEAD printed "Index: OUTDATED ... Files: 0", which reads as an
+// empty index. Status cannot count an index it cannot read, so it says so,
+// and it names the one-second fix rather than a full re-index.
+func TestStatusOnOutdatedSchemaDoesNotPrintZeroCounts(t *testing.T) {
+	root := isolate(t)
+	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("package a\n\nfunc A() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init"}, {"index"}} {
+		if out, err := run(t, root, args...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	previous := schemaVersionOf(t, filepath.Join(root, ".graphlume", "index.db"))
+	shipNextMigration(t)
+
+	st, err := run(t, root, "status")
+	if err != nil {
+		t.Fatalf("status: %v\n%s", err, st)
+	}
+	if want := fmt.Sprintf("unavailable (schema v%d)", previous); !strings.Contains(st, want) {
+		t.Errorf("status lacks %q:\n%s", want, st)
+	}
+	if regexp.MustCompile(`(?m)^(Files|Symbols):\s+0$`).MatchString(st) {
+		t.Errorf("status printed zero counts for an index it could not read:\n%s", st)
+	}
+	if !strings.Contains(st, "graphlume migrate") {
+		t.Errorf("status does not name the fix:\n%s", st)
+	}
+
+	raw, err := run(t, root, "--json", "status")
+	if err != nil {
+		t.Fatalf("status --json: %v\n%s", err, raw)
+	}
+	var doc struct {
+		CountsUnavailable string `json:"counts_unavailable"`
+	}
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatalf("status --json is not JSON: %v\n%s", err, raw)
+	}
+	if doc.CountsUnavailable != fmt.Sprintf("schema v%d", previous) {
+		t.Errorf("counts_unavailable = %q", doc.CountsUnavailable)
+	}
+
+	// A query refuses with the same fix.
+	if _, err := run(t, root, "symbol", "A"); err == nil || !strings.Contains(err.Error(), "graphlume migrate") {
+		t.Errorf("symbol on an outdated index: %v", err)
+	}
+}
+
+func TestSymbolJSONCarriesTheSignature(t *testing.T) {
+	parallelTest(t)
+	root := isolate(t)
+	if err := os.WriteFile(filepath.Join(root, "a.go"),
+		[]byte("package a\n\nfunc A(x int) (string, error) { return \"\", nil }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init"}, {"index"}} {
+		if out, err := run(t, root, args...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	raw, err := run(t, root, "--json", "symbol", "A")
+	if err != nil {
+		t.Fatalf("symbol: %v\n%s", err, raw)
+	}
+	var doc struct {
+		Symbols []struct{ Signature string } `json:"symbols"`
+	}
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Symbols) != 1 || doc.Symbols[0].Signature != "func A(x int) (string, error)" {
+		t.Fatalf("symbols: %+v\n%s", doc.Symbols, raw)
 	}
 }

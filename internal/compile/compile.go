@@ -128,6 +128,11 @@ type Contract struct {
 	TokenEstimate int `json:"token_estimate"`
 }
 
+// OriginRanking marks a ScopeItem that came from the context pack's
+// exclusions: the ranker left it out for budget or relevance. It is advice,
+// not a boundary a person drew.
+const OriginRanking = "ranking"
+
 // ScopeItem is one place the work is expected to land, or one place it is
 // expected not to.
 type ScopeItem struct {
@@ -135,6 +140,10 @@ type ScopeItem struct {
 	Symbol string `json:"symbol,omitempty"`
 	Kind   string `json:"kind,omitempty"`
 	Why    string `json:"why"`
+	// Origin is where an out-of-scope entry came from: "" for one a person
+	// wrote into the contract, OriginRanking for one the context pack
+	// dropped.
+	Origin string `json:"origin,omitempty"`
 }
 
 // Constraint is a rule the change must respect.
@@ -380,7 +389,7 @@ func outOfScopeItems(excluded []devctx.Exclusion) []ScopeItem {
 	}
 	out := make([]ScopeItem, 0, len(excluded))
 	for _, ex := range excluded {
-		out = append(out, ScopeItem{Path: ex.Path, Symbol: ex.Name, Why: ex.Reason})
+		out = append(out, ScopeItem{Path: ex.Path, Symbol: ex.Name, Why: ex.Reason, Origin: OriginRanking})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]

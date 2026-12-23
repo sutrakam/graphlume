@@ -3,6 +3,7 @@ package infer
 import (
 	"context"
 	"fmt"
+	"path"
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/registry"
@@ -119,6 +120,25 @@ type deferredRef struct {
 	srcID    int64
 	hasSrc   bool
 
+	// args is the call's argument count, which chooses among overloads of an
+	// extension function an ancestor declares (kotlinext.go).
+	args model.Arity
+	// typeArgs is the reference's TypeArgs: a Swift call's argument labels.
+	typeArgs string
+
+	// ceiling, where set, caps what the drain binds the reference at: the
+	// receiver's type rests on another binding (a chain, kotlinext.go), and the
+	// edge is no more confident than that one. via is said after the reason.
+	ceiling model.Confidence
+	via     string
+
+	// pending are the references of the calls the receiver's type was read
+	// through that were themselves parked, each assumed to return its own
+	// receiver (kotlinext.go). The drain binds them first, being earlier in
+	// the queue; the reference is bound only if each was bound to a function
+	// that does, and no more confidently than they were.
+	pending []int64
+
 	// static is true when the receiver's class is STATED by the source rather
 	// than read off a token: see static.go. receiver then holds that class's
 	// name, and ownership up the chain is decided by qualified name alone.
@@ -135,6 +155,13 @@ type deferredRef struct {
 	// reference keeps the ambiguous outcome it was parked with.
 	orUnresolved bool
 
+	// settledFallback, where set, replaces fallback when the hierarchy has
+	// nothing to say. fallback is still what a call on this one's result reads
+	// in pass one. Kotlin: a bare call bound by name to an extension on a type
+	// `this` is not shown to be (kotlinext.go) is high if an ancestor is that
+	// type, and medium if none is.
+	settledFallback *candidate
+
 	// named and overriders are set for a binding made by a receiver's name
 	// (override.go): named is the type the name pointed at, and overriders the
 	// other types that declare the same member. The drain asks whether any of
@@ -142,6 +169,12 @@ type deferredRef struct {
 	// binding to emit.
 	named      string
 	overriders []string
+
+	// classFile is, for a static reference, the file that declares the
+	// receiver's class. A class may extend one of its own name from another
+	// module (flask's `class Blueprint(SansioBlueprint)`), and the walk, which
+	// goes by name, tells the two apart by file.
+	classFile string
 }
 
 // deferInherited parks a reference pass one refused, if ancestry could
@@ -173,10 +206,25 @@ func (r *Resolver) deferInherited(
 		line:     ref.Line,
 		col:      ref.Col,
 	}
-	d.srcID, d.hasSrc = callerOf(fr, ref.Line)
-	r.deferred = append(r.deferred, d)
+	d.srcID, d.hasSrc = callerOfRef(fr, ref)
+	r.park(d)
 	stats.Deferred++
 }
+
+// park queues a reference for ResolveDeferred.
+func (r *Resolver) park(d deferredRef) {
+	if r.parked == nil {
+		r.parked = map[int64]bool{}
+	}
+	r.parked[d.refID] = true
+	r.deferred = append(r.deferred, d)
+}
+
+// Parked reports whether the reference waits for ResolveDeferred. The caller
+// holds such a reference's pass-one outcome until that pass has run: written
+// before it, a crash in between leaves the reference looking decided, and no
+// later `resolve` looks at it again.
+func (r *Resolver) Parked(refID int64) bool { return r.parked[refID] }
 
 // deferStatic parks a reference whose receiver's class is known and does not
 // declare the method, and reports whether it did.
@@ -219,12 +267,15 @@ func (r *Resolver) deferStatic(
 		filePath:    fr.Path,
 		line:        ref.Line,
 		col:         ref.Col,
+		args:        ref.ArgCount,
+		typeArgs:    ref.TypeArgs,
 		static:      true,
 		fallback:    fallback,
 		hasFallback: hasFallback,
+		classFile:   sr.filePath,
 	}
-	d.srcID, d.hasSrc = callerOf(fr, ref.Line)
-	r.deferred = append(r.deferred, d)
+	d.srcID, d.hasSrc = callerOfRef(fr, ref)
+	r.park(d)
 	stats.Deferred++
 	return true
 }
@@ -273,7 +324,9 @@ func (r *Resolver) Deferred() int { return len(r.deferred) }
 // index in, same edges out, in the same order.
 func (r *Resolver) ResolveDeferred(ctx context.Context, stats *Stats) ([]model.Edge, []registry.RefOutcome, error) {
 	queued := r.deferred
-	r.deferred = nil
+	r.deferred, r.parked = nil, nil
+	r.drained = nil
+	defer func() { r.drained = nil }()
 	// What an earlier drain learned about the hierarchy is not carried into
 	// this one: edges may have been written in between.
 	r.supertypes = nil
@@ -320,9 +373,17 @@ func (r *Resolver) drainChunk(
 		return err
 	}
 
+	cut := r.cutNames(symbols)
 	for _, d := range chunk {
 		cands := symbols[d.name]
 		if len(cands) == 0 {
+			continue
+		}
+		if cut[d.name] {
+			// The member's definitions were cut at the source's window, so the
+			// ancestor that declares it may be among the rows never read, and
+			// a nearer override with it. Pass one's outcome stands.
+			stats.CapTruncated++
 			continue
 		}
 		var best candidate
@@ -334,11 +395,25 @@ func (r *Resolver) drainChunk(
 			best, ok = settleOverride(d, known), true
 		} else {
 			best, ok, ambiguous = inheritedBinding(d, cands, known, r.ancestorKind(ctx))
+			if !ok && !ambiguous && d.static && d.spec.Calls.ExtensionCalls {
+				best, ok = extensionBinding(d, cands, known)
+			}
 			fromAncestry = ok
 		}
 		if d.static {
 			best, ok, ambiguous = settleStatic(d, best, ok, ambiguous)
 			fromAncestry = fromAncestry && ok
+		}
+		if ok && fromAncestry && d.ceiling != "" {
+			best.confidence = weaker(best.confidence, d.ceiling)
+			best.reason += d.via
+		}
+		if ok && len(d.pending) > 0 {
+			best, ok = r.settlePending(d, best)
+			ambiguous = ambiguous && ok
+		}
+		if ok && !ambiguous && d.spec.Calls.ExtensionCalls {
+			r.noteDrained(d.refID, best, cands)
 		}
 
 		if ambiguous {
@@ -390,14 +465,18 @@ func (r *Resolver) drainChunk(
 			continue
 		}
 		kind := edgeKindFor(d.kind)
-		if kind == model.EdgeCalls && isConstructibleKind(best.entry.Kind) {
+		if kind == model.EdgeCalls && isConstructible(best.entry) {
 			// The rule ResolveFile applies to a call bound to a type. A bare
 			// `Item(...)` written in a class is parked here whenever the
 			// repository declares a member named Item (a Dart or Kotlin
 			// constructor is indexed under its class's name), and without this
 			// it came out as a CALL of the class.
 			kind = model.EdgeInstantiates
-			stats.Instantiations++
+			if d.spec.Calls.CallConverts && !isConstruction(d.kind) {
+				kind = model.EdgeReferences
+			} else {
+				stats.Instantiations++
+			}
 		}
 		*edges = append(*edges, model.Edge{
 			SrcID:      d.srcID,
@@ -415,6 +494,15 @@ func (r *Resolver) drainChunk(
 			},
 		})
 		stats.Edges++
+		if kind == model.EdgeInstantiates {
+			ref := registry.Reference{ArgCount: d.args, TypeArgs: d.typeArgs}
+			if init, found := r.swiftInitialiser(ctx, d.spec, ref, d.filePath, best, symbols[best.entry.Name]); found {
+				e := (*edges)[len(*edges)-1]
+				e.DstID, e.Kind, e.Confidence, e.Evidence.Detail = init.entry.ID, model.EdgeCalls, init.confidence, init.reason
+				*edges = append(*edges, e)
+				stats.Edges++
+			}
+		}
 	}
 	return nil
 }
@@ -560,6 +648,12 @@ func inheritedBinding(
 	var declaration candidate
 	haveDeclaration := false
 
+	// selfNamed is set when the receiver's class extends a class of its own
+	// name declared elsewhere: `class Blueprint(SansioBlueprint)`, whose base
+	// is sansio's Blueprint. A type cannot extend itself, so at depth 1 that
+	// name is the parent, not a cycle; its members outside the class's own
+	// file are the parent's.
+	selfNamed := false
 	for depth := 1; depth <= MaxAncestryDepth && len(frontier) > 0; depth++ {
 		var next []string
 		for _, t := range frontier {
@@ -569,6 +663,10 @@ func inheritedBinding(
 				}
 				key := p
 				if _, dup := seen[key]; dup {
+					if depth == 1 && key == d.receiver && d.static && d.classFile != "" && !selfNamed {
+						selfNamed = true
+						next = append(next, p)
+					}
 					continue
 				}
 				seen[key] = struct{}{}
@@ -598,6 +696,10 @@ func inheritedBinding(
 					// for one, and never the base class's own helper.
 					continue
 				}
+				if selfNamed && depth == 1 && anc == d.receiver && c.FilePath == d.classFile {
+					// The class's own member, not its namesake parent's.
+					continue
+				}
 				if !ancestorOwns(d, anc, c) || containsID(owners, c.ID) {
 					// Deduplicated by symbol id: one definition matched through
 					// two ancestor names (or through both the qualified-name and
@@ -609,6 +711,23 @@ func inheritedBinding(
 			}
 		}
 
+		// The namesake parent is a direct base; the other supertypes the name
+		// answers at this depth may be its own bases, which the walk by name
+		// cannot place. Where it defines the member, it is the one reached.
+		if selfNamed && depth == 1 {
+			var direct []registry.SymbolIndexEntry
+			var directNames []string
+			for i, o := range owners {
+				if ownerNames[i] == d.receiver {
+					direct = append(direct, o)
+					directNames = append(directNames, ownerNames[i])
+				}
+			}
+			if len(direct) > 0 {
+				owners, ownerNames = direct, directNames
+			}
+		}
+
 		// # PHP: a trait's method overrides an inherited one
 		//
 		// A class's own methods come first, then the methods of the traits it
@@ -616,7 +735,12 @@ func inheritedBinding(
 		// `$this->m()` reaches T::m, though B declares m too and both are one
 		// level up: a `use` is recorded as an EXTENDS edge, like the parent.
 		// Where an owner at this level is a trait, the traits are the owners.
-		if kindOf != nil && d.spec.Name == "php" && len(owners) > 1 {
+		//
+		// Ruby orders a class's ancestors the same way: the modules it includes
+		// come before its superclass, so `class Error < Base; include
+		// PrecomputedContentTypes` calling `super` in initialize reaches the
+		// module's.
+		if kindOf != nil && (d.spec.Name == "php" || d.spec.Name == "ruby") && len(owners) > 1 {
 			var traits []registry.SymbolIndexEntry
 			var traitNames []string
 			for i, o := range owners {
@@ -676,6 +800,14 @@ func inheritedBinding(
 			}
 		}
 
+		if d.spec.Name == "objc" && len(owners) > 1 {
+			owners, ownerNames = objcDefinitionsOverDeclarations(owners, ownerNames)
+		}
+		if len(owners) > 1 {
+			if best, ok := ancestorOverloads(d, owners, ownerNames, depth); ok {
+				return best, true, false
+			}
+		}
 		switch len(owners) {
 		case 0:
 			frontier = next
@@ -714,7 +846,9 @@ var inheritsNoPrivate = map[string]bool{"java": true, "c_sharp": true, "kotlin":
 func ancestorOwns(d deferredRef, ancestor string, c registry.SymbolIndexEntry) bool {
 	if d.static {
 		owner, ok := memberOwner(c)
-		return ok && owner == ancestor
+		// Or a Kotlin extension function declared on the ancestor
+		// (kotlinext.go): `fun TestCommand.parse()` called on a subclass.
+		return ok && owner == ancestor || extendsAncestor(d.spec, ancestor, c)
 	}
 	return receiverMatches(d.spec, ancestor, c)
 }
@@ -736,6 +870,8 @@ func settleStatic(d deferredRef, inherited candidate, found, split bool) (candid
 	switch {
 	case found:
 		return inherited, true, false
+	case d.hasFallback && d.settledFallback != nil:
+		return *d.settledFallback, true, false
 	case d.hasFallback:
 		return d.fallback, true, false
 	default:
@@ -854,6 +990,10 @@ func (r *Resolver) ancestorKind(ctx context.Context) func(string) (iface, trait 
 			if c.Kind == string(model.KindInterface) {
 				iface = true
 				trait = trait || c.Trait
+			} else if c.Kind == string(model.KindPackage) && c.Language == "ruby" {
+				// A Ruby module is mixed in, as a PHP trait is used: its
+				// methods come before the superclass's.
+				trait = true
 			} else if isTypeKind(c.Kind) {
 				iface, trait = false, false
 				break
@@ -865,4 +1005,79 @@ func (r *Resolver) ancestorKind(ctx context.Context) func(string) (iface, trait 
 		r.interfaces[name], r.traits[name] = iface, trait
 		return iface && !trait, trait
 	}
+}
+
+// extensionBinding finds, for a call on a value of a known class, the
+// extension function of that name written beside the nearest class of its
+// ancestry that has one. Kotlin writes `fun TestCommand.parse(...)` in the file
+// that declares TestCommand, and a call on a subclass reaches the extension of
+// the most specific receiver type, which is the nearest ancestor.
+//
+// The index does not record what an extension extends, so the file named after
+// a class stands for it: the receiver itself first, then each level up. A level
+// with the name in two files says nothing, and the walk stops there; a name
+// written several times in one file (one per receiver type) is that file's.
+// It never claims more than medium: that the extension is the one written
+// beside the type is a convention of the language's code, not a statement it
+// makes.
+func extensionBinding(d deferredRef, cands []registry.SymbolIndexEntry, known map[string][]string) (candidate, bool) {
+	var free []registry.SymbolIndexEntry
+	for _, c := range cands {
+		if !isCallableKind(c.Kind) {
+			continue
+		}
+		if _, local := localScope(c); local {
+			continue
+		}
+		if _, member := memberOwner(c); member {
+			continue
+		}
+		free = append(free, c)
+	}
+	if len(free) == 0 {
+		return candidate{}, false
+	}
+	seen := map[string]struct{}{d.receiver: {}}
+	level := []string{d.receiver}
+	for depth := 0; depth <= MaxAncestryDepth && len(level) > 0; depth++ {
+		var owner registry.SymbolIndexEntry
+		var found bool
+		for _, c := range free {
+			stem := strings.TrimSuffix(path.Base(c.FilePath), path.Ext(c.FilePath))
+			for _, name := range level {
+				if stem != name {
+					continue
+				}
+				if found && owner.FileID != c.FileID {
+					return candidate{}, false
+				}
+				if !found {
+					owner, found = c, true
+				}
+			}
+		}
+		if found {
+			return candidate{
+				entry:      owner,
+				confidence: model.ConfidenceMedium,
+				reason: fmt.Sprintf("%s, written beside %s, %d level(s) up the inheritance chain of %s",
+					ruleExtension, strings.TrimSuffix(path.Base(owner.FilePath), path.Ext(owner.FilePath)), depth, d.receiver),
+			}, true
+		}
+		var next []string
+		for _, t := range level {
+			for _, p := range known[t] {
+				if p == "" {
+					continue
+				}
+				if _, dup := seen[p]; dup {
+					continue
+				}
+				seen[p] = struct{}{}
+				next = append(next, p)
+			}
+		}
+		level = next
+	}
+	return candidate{}, false
 }

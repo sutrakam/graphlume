@@ -28,19 +28,19 @@ jobs:
       security-events: write # SARIF upload to code scanning
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
       - name: Setup Go Environment
         id: setup-go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: '1.26.x'
           cache: true
 
       - name: Build GraphLume
-        run: go build -trimpath -ldflags="-s -w" -o ./bin/graphlume ./cmd/graphlume
+        run: go build -tags "$(scripts/grammar-tags.sh)" -trimpath -ldflags="-s -w" -o ./bin/graphlume ./cmd/graphlume
 
       - name: Index and Resolve
         run: |
@@ -56,7 +56,7 @@ jobs:
 
       - name: Cache Compiler Indexers
         if: env.GRAPHLUME_ACCURACY == 'auto'
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/go/bin/scip-go
           key: graphlume-indexers-${{ runner.os }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('graphlume-out/indexer-pins.txt') }}
@@ -88,7 +88,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verify Index Integrity
-        run: ./bin/graphlume doctor --verify-index
+        # doctor exits 1 for a warning, which names its remedy, and 2 for a
+        # failed check; only a failed check fails the step.
+        run: ./bin/graphlume doctor --verify-index || [ "$?" -eq 1 ]
 
       - name: Collect Findings
         run: |
@@ -98,7 +100,7 @@ jobs:
 
       - name: Impact Analysis of the Pull Request
         if: github.event_name == 'pull_request'
-        run: ./bin/graphlume --json impact --base "origin/${{ github.base_ref }}" --head HEAD > graphlume-out/impact.json
+        run: ./bin/graphlume --json impact --base "origin/${{ github.base_ref }}" --head HEAD --limit 0 > graphlume-out/impact.json
 
       - name: Render Reports
         run: |
@@ -112,7 +114,7 @@ jobs:
 
       - name: Upload SARIF to Code Scanning
         if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4
         with:
           sarif_file: graphlume-out/graphlume.sarif
           category: graphlume

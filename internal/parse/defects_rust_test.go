@@ -62,3 +62,42 @@ fn f() {
 		}
 	}
 }
+
+// A struct literal builds a value of the struct it names, as `Slim(b)` does
+// for a tuple struct, so it is recorded the same way; the resolver reads a
+// call that binds to a struct as an instantiation. `Self { .. }` names no
+// struct and is not recorded.
+func TestRustStructLiteralIsAConstruction(t *testing.T) {
+	res := parse(t, "a.rs", `struct Named { a: u8 }
+fn f(b: u8) {
+    let n = Named { a: b };
+    let m = m::Named { a: b };
+}
+impl Named {
+    fn g() -> Self { Self { a: 1 } }
+}
+`)
+	wantList(t, "references", refRows(res), []string{
+		"reference.call Named recv=/bare args=?",
+		"reference.call Named recv=m/scope args=?",
+	})
+}
+
+// A call that names its type arguments (`f::<T>()`, `x.m::<T>()`,
+// `Type::f::<T>()`) is a call of f and m and f: the grammar wraps the callee in
+// a generic_function, which the plain call patterns do not enter.
+func TestRustCallWithTypeArgumentsIsACall(t *testing.T) {
+	res := parse(t, "a.rs", `fn run(it: Items, p: Parser) {
+    assert_all::<Foo>();
+    it.collect::<Vec<u8>>();
+    Parser::parse::<u8>("x");
+    p.plain();
+}
+`)
+	wantList(t, "references", refRows(res), []string{
+		"reference.call assert_all recv=/bare args=0",
+		"reference.call collect recv=Items/type args=0",
+		"reference.call parse recv=Parser/scope args=1",
+		"reference.call plain recv=Parser/type args=0",
+	})
+}

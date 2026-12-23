@@ -8,7 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // testGlobal is the state a command gets for a project, without running one.
@@ -23,6 +27,7 @@ func testGlobal(t *testing.T, root string) *Global {
 // from the index once one exists, with no restart and without ever indexing
 // on its own.
 func TestServeWithoutAnIndexAnswersWithWhatToRun(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"main.go": "package main\n\nfunc main() { helper() }\n\nfunc helper() {}\n",
@@ -58,6 +63,11 @@ func TestServeWithoutAnIndexAnswersWithWhatToRun(t *testing.T) {
 		}
 		if res.IsError {
 			t.Errorf("%s: a missing index is not a tool failure:\n%s", tool, res.Text)
+		}
+		// Not a bare answer either: an agent acts on a first line without a
+		// lead word.
+		if !strings.HasPrefix(res.Text, "UNKNOWN — ") {
+			t.Errorf("%s: the answer does not open UNKNOWN:\n%s", tool, res.Text)
 		}
 		for _, want := range []string{
 			"no index yet", abs, "graphlume init", "graphlume index", "graphlume resolve",
@@ -105,6 +115,7 @@ func TestServeWithoutAnIndexAnswersWithWhatToRun(t *testing.T) {
 
 // Who gets the running server and who gets the exit message.
 func TestServeWithoutAnIndexOnlyForALaunchedStdioServer(t *testing.T) {
+	parallelTest(t)
 	for _, tc := range []struct {
 		name           string
 		http, terminal bool
@@ -135,6 +146,7 @@ func TestServeWithoutAnIndexOnlyForALaunchedStdioServer(t *testing.T) {
 }
 
 func TestCdTargetQuotesOnlyWhenNeeded(t *testing.T) {
+	parallelTest(t)
 	for in, want := range map[string]string{
 		"/home/dev/app":         "/home/dev/app",
 		"/Users/dev/my project": `"/Users/dev/my project"`,
@@ -144,5 +156,142 @@ func TestCdTargetQuotesOnlyWhenNeeded(t *testing.T) {
 		if got := cdTarget(in); got != want {
 			t.Errorf("cdTarget(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestPickWorkspaceRootPrefersIndexedRoot(t *testing.T) {
+	parallelTest(t)
+	unindexed := t.TempDir()
+	indexed := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(indexed, IndexDir), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(projectIndexPath(indexed), []byte("stub"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := pickWorkspaceRoot([]string{
+		"file:///",
+		"file://" + unindexed,
+		"file://" + indexed,
+	})
+	if got != indexed {
+		t.Errorf("pickWorkspaceRoot = %q, want %q", got, indexed)
+	}
+	gotUnindexed := pickWorkspaceRoot([]string{
+		"https://example.com/ignored",
+		"file://" + unindexed,
+	})
+	if gotUnindexed != unindexed {
+		t.Errorf("pickWorkspaceRoot unindexed = %q, want %q", gotUnindexed, unindexed)
+	}
+}
+
+// TestServeStartedInHomeSaysSoAndNeverSuggestsIndexingIt: a desktop client
+// started the server in the home directory and named no workspace; the
+// answer told the agent to build an index there, and the agent rebuilt a
+// project's index for twenty minutes.
+func TestServeStartedInHomeSaysSoAndNeverSuggestsIndexingIt(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("GRAPHLUME_CONFIG_HOME", t.TempDir())
+	g := testGlobal(t, home)
+	ctx := context.Background()
+	srv, stop, err := openPendingAgentServer(ctx, g, agentServerOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	inv, err := srv.NewInvoker(ctx, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = inv.Close() }()
+	res, err := inv.Call(ctx, srv.Tools()[0], json.RawMessage(`{}`))
+	if err != nil || res.IsError {
+		t.Fatalf("call: %v %+v", err, res)
+	}
+	if !strings.Contains(res.Text, "started outside any project") || !strings.Contains(res.Text, "--project") {
+		t.Errorf("the answer does not say the server started outside a project:\n%s", res.Text)
+	}
+	for _, bad := range []string{"graphlume init", "graphlume index", "cd "} {
+		if strings.Contains(res.Text, bad) {
+			t.Errorf("the answer suggests %q in the home directory:\n%s", bad, res.Text)
+		}
+	}
+}
+
+// TestWorkspaceRootsNeverPickHome: a client naming the home folder as a
+// workspace must not make it the project.
+func TestWorkspaceRootsNeverPickHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	project := filepath.Join(home, "src", "app")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := pickWorkspaceRoot([]string{"file://" + home}); got != "" {
+		t.Errorf("picked %q for a home-folder root", got)
+	}
+	if got := pickWorkspaceRoot([]string{"file://" + home, "file://" + project}); got != project {
+		t.Errorf("picked %q, want the project %q", got, project)
+	}
+}
+
+// A client that never answers the roots request used to hold the first tool
+// call for the whole retry schedule (0.5+1+2+4 s plus every request's own
+// timeout) before it got the answer the server already had. The call now
+// answers with what is known while discovery goes on behind it.
+func TestPendingServerFirstCallDoesNotWaitOutRootsRetries(t *testing.T) {
+	parallelTest(t)
+	root := isolate(t)
+	writeFiles(t, root, map[string]string{"main.go": "package main\n\nfunc main() {}\n"})
+	g := testGlobal(t, root)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	srv, stop, err := openPendingAgentServer(ctx, g, agentServerOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+
+	// A client that declares roots and never answers the request for them.
+	clientT, serverT := sdk.NewInMemoryTransports()
+	go func() { _ = srv.Run(ctx, serverT) }()
+	client := sdk.NewClient(&sdk.Implementation{Name: "silent-roots", Version: "1"}, nil)
+	var asked atomic.Int32
+	client.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+		return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+			if method == "roots/list" {
+				asked.Add(1)
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			return next(ctx, method, req)
+		}
+	})
+	cs, err := client.Connect(ctx, clientT, &sdk.ClientSessionOptions{ProtocolVersion: "2025-06-18"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cs.Close() }()
+
+	start := time.Now()
+	text := toolText(t, cs, srv.Tools()[0], map[string]any{})
+	if took := time.Since(start); took > 1500*time.Millisecond {
+		t.Errorf("the first call took %v waiting for roots; want about a second at most", took)
+	}
+	if !strings.Contains(text, "graphlume init") {
+		t.Errorf("the first call does not say what to run:\n%s", text)
+	}
+	if asked.Load() == 0 {
+		t.Error("the client's roots were never asked for")
+	}
+	// A second call does not wait again while discovery is still going.
+	start = time.Now()
+	_ = toolText(t, cs, srv.Tools()[0], map[string]any{})
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Errorf("the second call took %v", took)
 	}
 }

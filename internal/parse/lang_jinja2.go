@@ -1,6 +1,6 @@
 package parse
 
-import "regexp"
+import "github.com/sutrakam/graphlume/internal/relazy"
 
 // Jinja2. What the index holds, see fixtures/langs/jinja2/expected.tsv:
 //
@@ -28,7 +28,7 @@ const jinja2Definitions = `
   (#match? @name "^\\{%-?\\s*(macro|block)\\s+[A-Za-z_][A-Za-z0-9_]*")
 `
 
-var jinja2TagPattern = regexp.MustCompile(`^\{%-?\s*(?:macro|block)\s+([A-Za-z_][A-Za-z0-9_]*)`)
+var jinja2TagPattern = relazy.New(`^\{%-?\s*(?:macro|block)\s+([A-Za-z_][A-Za-z0-9_]*)`)
 
 // jinja2TagName returns the name a macro or block tag declares. The query has
 // already matched the tag, so the pattern always matches; the text is returned
