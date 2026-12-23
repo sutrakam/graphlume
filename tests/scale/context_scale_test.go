@@ -59,6 +59,11 @@ func TestContextAndStatusStayWithinBudgetOnALargeIndex(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `UPDATE index_runs SET finished_unix = started_unix + 1, accuracy_mode = 'fast'`); err != nil {
 		t.Fatal(err)
 	}
+	// graphlume index, resolve and every refresh end by storing the run's
+	// figures; without them each answer counts every reference of the run.
+	if err := registry.New(db).RefreshRunStats(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
 	_ = db.Close()
 
 	cfg := config.Defaults()
