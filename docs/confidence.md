@@ -39,7 +39,7 @@ the built-in type checker. TypeScript, JavaScript, Python, Java, Scala, Kotlin
 (Gradle builds only), C, C++, C#, Rust and Ruby reach it through their SCIP
 indexers; for Java, C# and C/C++ the indexer runs your build, which GraphLume
 asks about first. PHP, Swift and Dart have no compiler indexer and stay
-heuristic. The [README](../README.md#languages-graphlume-supports) lists the indexer for each
+heuristic. The [README](../README.md#supported-languages) lists the indexer for each
 language, and `graphlume indexers list` shows what this machine has.
 
 ## What the levels do not promise

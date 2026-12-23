@@ -1,7 +1,7 @@
 # Capabilities by task
 
 Every GraphLume command, grouped by the job it does, with the MCP tool that
-serves the same answer. The [README](../README.md#graphlume-capabilities-by-task) has the
+serves the same answer. The [README](../README.md#features) has the
 summary; the [CLI reference](CLI.md) has every flag.
 
 Six pillars:
