@@ -120,3 +120,33 @@ f5b29cc20110c359515c69f71034d1374a1fa251:docs/plans/feature-gaps/ws6-audit-metri
 f5b29cc20110c359515c69f71034d1374a1fa251:docs/plans/feature-gaps/ws8-graph.md:generic-api-key:2507
 f5b29cc20110c359515c69f71034d1374a1fa251:docs/plans/handoff/gates/security-blockers.js:generic-api-key:78
 f5b29cc20110c359515c69f71034d1374a1fa251:docs/plans/handoff/gates/security-blockers.js:generic-api-key:93
+
+# The v1.1.0 release is one commit made from the public export, and its own ID
+# cannot be written inside it, so these have no commit (file:rule:line). Each
+# was read on 2026-12-23: planted fakes in redaction and audit tests, golden
+# checksums, and a migration name quoted in the docs. An entry stops matching
+# when its line moves.
+docs/git-workflow.md:generic-api-key:197
+internal/analyze/config/usage_test.go:stripe-access-token:251
+internal/analyze/infra/edges_test.go:generic-api-key:50
+internal/analyze/infra/redactcut_test.go:github-pat:12
+internal/cli/audit_privacy_test.go:stripe-access-token:113
+internal/cli/audit_privacy_test.go:stripe-access-token:84
+internal/cli/pull_filetext_redact_test.go:stripe-access-token:49
+internal/cli/serve_pathtoken_test.go:generic-api-key:64
+internal/cli/verify_diff_test.go:generic-api-key:190
+internal/compress/compress_test.go:aws-access-token:275
+internal/deps/redactcut_test.go:github-pat:14
+internal/hookledger/ledger_test.go:curl-auth-header:133
+internal/mcp/audit_test.go:stripe-access-token:221
+internal/mcp/audit_test.go:stripe-access-token:27
+internal/mcp/audit_test.go:stripe-access-token:43
+internal/parse/redactcut_test.go:github-pat:13
+internal/pipeline/sink_writer_test.go:stripe-access-token:202
+internal/pipeline/testdata/golden/v7/incremental.json:generic-api-key:14
+internal/pipeline/testdata/golden/v7/incremental.json:generic-api-key:22
+internal/pipeline/testdata/golden/v7/mixed.json:generic-api-key:14
+internal/pipeline/testdata/golden/v7/mixed.json:generic-api-key:22
+internal/security/redactcut_test.go:github-pat:11
+internal/security/vendor_test.go:generic-api-key:20
+internal/tee/redact_test.go:private-key:24
