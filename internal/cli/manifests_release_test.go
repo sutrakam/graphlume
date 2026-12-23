@@ -194,3 +194,14 @@ func TestUpdateManifestsStampsCitationAndVSCode(t *testing.T) {
 		t.Errorf("editors/vscode/package-lock.json version %q, packages[\"\"] version %q", lock.Version, lock.Packages[""].Version)
 	}
 }
+
+// The VS Code extension is packaged from its own folder, so it carries copies
+// of the repository's licence files. Its npm tests compare them too, but those
+// run only at the end of publish.sh --verify.
+func TestVSCodeExtensionCarriesTheRepositoryLicenceFiles(t *testing.T) {
+	for _, name := range []string{"LICENSE", "NOTICE"} {
+		if repoFile(t, "editors/vscode/"+name) != repoFile(t, name) {
+			t.Errorf("editors/vscode/%s differs from %s; copy the repository's file over it", name, name)
+		}
+	}
+}
