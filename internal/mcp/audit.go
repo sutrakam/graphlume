@@ -41,7 +41,7 @@ import (
 // is per user and persistent (LoadOrCreateAuditSalt), so the hashes of one
 // user's logs compare across restarts and nobody else's do.
 //
-// Logs written before 1.0.1 kept the arguments themselves. They are still
+// Logs written before 1.1.0 kept the arguments themselves. They are still
 // read (LegacyArguments), counted by SummarizeAudit so `graphlume stats` can
 // say so, and removed by PurgeAuditArguments (`graphlume stats --purge-args`).
 
@@ -130,7 +130,7 @@ type AuditEvent struct {
 	ArgHash string `json:"arg_hash,omitempty"`
 
 	// LegacyArguments and LegacyArgsCut are read from logs written before
-	// 1.0.1, which kept the arguments as sent. They are never written: Record
+	// 1.1.0, which kept the arguments as sent. They are never written: Record
 	// clears both.
 	LegacyArguments json.RawMessage `json:"arguments,omitempty"`
 	LegacyArgsCut   bool            `json:"arguments_truncated,omitempty"`

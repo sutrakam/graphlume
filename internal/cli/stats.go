@@ -73,9 +73,8 @@ it again.
 Only numbers, tool names and transports are printed: a name GraphLume does not
 declare is counted under (unknown). The log itself records no call arguments,
 only their shape (names, types, sizes) and a salted hash. Logs written before
-1.1.0 kept names a client invented, and logs written before 1.0.1 kept the
-arguments as sent; stats says when a log holds such events, and --purge-args
-rewrites the file without them:
+1.1.0 kept the arguments as sent, and names a client invented; stats says when
+a log holds such events, and --purge-args rewrites the file without them:
 
   graphlume stats --purge-args .graphlume/audit.jsonl
 
@@ -493,7 +492,7 @@ func renderAuditFootnotes(out io.Writer, sum devmcp.AuditSummary) {
 	}
 	if sum.LegacyArgumentEvents > 0 {
 		fmt.Fprintln(out, wrapText(fmt.Sprintf("NOTE: %s event(s) in this log were written by a GraphLume "+
-			"version before 1.0.1, which recorded each call's input as sent. Current versions record only its "+
+			"version before 1.1.0, which recorded each call's input as sent. Current versions record only its "+
 			"shape and a salted hash. Run 'graphlume stats --purge-args FILE' to remove the old values.",
 			humanCount(sum.LegacyArgumentEvents)), 88))
 	}

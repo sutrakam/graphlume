@@ -385,7 +385,7 @@ graphlume stats .graphlume/audit.jsonl
 graphlume stats --since 2026-11-01 --json
 ```
 
-Logs written before 1.0.1 kept each call's arguments as sent, cut at 2 KB.
+Logs written before 1.1.0 kept each call's arguments as sent, cut at 2 KB.
 `graphlume stats` says when a log holds such events, and `--purge-args`
 rewrites the file without them, keeping every other field. Stop any server
 writing to the log first: the file is replaced.
