@@ -163,7 +163,7 @@ func (r *Registry) bindClientCalls(ctx context.Context, runID int64, fileIDs []i
 	// load-bearing here (see digest.go).
 	q := `
 		SELECT id, file_id, method, path, COALESCE(src_symbol_id, 0),
-		       start_line, dynamic, confidence, client
+		       start_line, dynamic, confidence, client, COALESCE(bound_symbol_id, 0)
 		  FROM client_calls
 		 WHERE index_run_id = ?`
 	args := []any{runID}
@@ -186,15 +186,16 @@ func (r *Registry) bindClientCalls(ctx context.Context, runID int64, fileIDs []i
 
 	for rows.Next() {
 		var (
-			id, fileID, srcID int64
-			method, path      string
-			line, dynamic     int
-			conf, client      string
+			id, fileID, srcID, was int64
+			method, path           string
+			line, dynamic          int
+			conf, client           string
 		)
-		if err := rows.Scan(&id, &fileID, &method, &path, &srcID, &line, &dynamic, &conf, &client); err != nil {
+		if err := rows.Scan(&id, &fileID, &method, &path, &srcID, &line, &dynamic, &conf, &client, &was); err != nil {
 			return st, err
 		}
 		st.Total++
+		row := accessBinding{id: id, was: was, src: srcID, file: fileID, line: line}
 
 		if svc, ok := strings.CutPrefix(client, gatewayClientPrefix); ok {
 			// A gateway route-table entry: every route under the prefix that
@@ -206,13 +207,13 @@ func (r *Registry) bindClientCalls(ctx context.Context, runID int64, fileIDs []i
 				if len(unbound) < maxUnboundSamples {
 					unbound["gateway "+path+" -> "+svc] = struct{}{}
 				}
-				bindings = append(bindings, accessBinding{id: id, boundTo: 0})
+				bindings = append(bindings, row)
 				continue
 			}
 			st.Bound++
 			st.GatewayBound++
 			st.GatewayRoutes += int64(len(ids))
-			bindings = append(bindings, accessBinding{id: id, boundTo: ids[0]})
+			bindings = append(bindings, row.to(ids[0]))
 			if srcID == 0 {
 				continue
 			}
@@ -246,11 +247,11 @@ func (r *Registry) bindClientCalls(ctx context.Context, runID int64, fileIDs []i
 			if len(unbound) < maxUnboundSamples {
 				unbound[callLabel(method, path, dynamic == 1)] = struct{}{}
 			}
-			bindings = append(bindings, accessBinding{id: id, boundTo: 0})
+			bindings = append(bindings, row)
 			continue
 		}
 		st.Bound++
-		bindings = append(bindings, accessBinding{id: id, boundTo: m.endpointID})
+		bindings = append(bindings, row.to(m.endpointID))
 
 		if srcID == 0 {
 			// The call sits outside every declaration — a module-level constant
@@ -279,6 +280,9 @@ func (r *Registry) bindClientCalls(ctx context.Context, runID int64, fileIDs []i
 		return st, err
 	}
 
+	if err := r.dropReboundEdges(ctx, bindings, model.KindEndpoint, `'CONSUMES'`); err != nil {
+		return st, err
+	}
 	written, err := r.AddResolvedEdges(ctx, runID, edges)
 	if err != nil {
 		return st, err

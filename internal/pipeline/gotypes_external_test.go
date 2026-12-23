@@ -2,7 +2,10 @@ package pipeline
 
 import (
 	"context"
+	"maps"
 	"testing"
+
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 func externalSiteCount(t *testing.T, h *harness, path string, line int) int {
@@ -84,4 +87,37 @@ func TestCompilerExternalSiteKeptOpenByRepoCall(t *testing.T) {
 	if rows := h.edgesInto("WriteString"); len(rows) != 0 {
 		t.Fatalf("the standard-library call was bound to a repository method: %+v", rows)
 	}
+}
+
+// TestFullBuildSettlesExternalCallsAsAnUpdateDoes: a full build resolves by
+// name before the type check runs. A call the check then proves leaves the
+// repository must read as an update of the same tree leaves it: unresolved and
+// external, not bound to (or ambiguous between) methods that share its name.
+func TestFullBuildSettlesExternalCallsAsAnUpdateDoes(t *testing.T) {
+	from := map[string]string{
+		"go.mod":    "module example.com/ext\n\ngo 1.22\n",
+		"q/q.go":    "package q\n\ntype Log struct{}\n\nfunc (Log) Flush() error { return nil }\n\ntype Buf struct{}\n\nfunc (Buf) Flush() error { return nil }\n",
+		"p/call.go": "package p\n\nimport \"bufio\"\n\nfunc Caller() error {\n\tw := bufio.NewWriter(nil)\n\treturn w.Flush()\n}\n",
+		"p/more.go": "package p\n\nfunc More() {}\n",
+	}
+	to := maps.Clone(from)
+	to["p/call.go"] += "\nfunc Later() { More() }\n"
+
+	full := oracleFull(t, to, true)
+	if externalSiteCount(t, full, "p/call.go", 7) == 0 {
+		t.Skip("no GOROOT can be found without running anything")
+	}
+	var resolution string
+	var external int
+	if err := full.db.QueryRowContext(context.Background(), `
+		SELECT r.resolution, r.external FROM symbol_references r JOIN files f ON f.id = r.file_id
+		 WHERE f.index_run_id = ? AND f.path = 'p/call.go' AND r.name = 'Flush'`, full.runID).Scan(&resolution, &external); err != nil {
+		t.Fatal(err)
+	}
+	if resolution != "unresolved" || external != 1 {
+		t.Errorf("a standard-library call reads %s, external %d after a full build; want unresolved, external 1", resolution, external)
+	}
+	updated := oracleFull(t, from, true)
+	updated.refreshTo(from, to, true, nil)
+	compareOracle(t, "external/full-against-update", updated, full, registry.OracleOptions{})
 }

@@ -14,6 +14,9 @@ import (
 // them what it said before: writing them all again was one DELETE per file and
 // one INSERT per site, 115,000 statements for a one-file edit on a repository
 // of 800 Go files.
+//
+// The references the resolver had already settled at a written file's sites are
+// settled again as it settles one that is proved to leave (settleExternalSQL).
 func (r *Registry) ReplaceExternalSites(ctx context.Context, fileIDs []int64, sites map[int64][][2]int) error {
 	if len(fileIDs) == 0 {
 		return nil
@@ -64,10 +67,12 @@ func (r *Registry) ReplaceExternalSites(ctx context.Context, fileIDs []int64, si
 		return fmt.Errorf("registry: external sites: %w", err)
 	}
 	defer func() { _ = ins.Close() }()
+	var changed []int64
 	for _, id := range fileIDs {
 		if sameSites(have[id], sites[id]) {
 			continue
 		}
+		changed = append(changed, id)
 		if len(have[id]) > 0 {
 			if _, err := del.ExecContext(ctx, id); err != nil {
 				return fmt.Errorf("registry: clear external sites: %w", err)
@@ -79,11 +84,37 @@ func (r *Registry) ReplaceExternalSites(ctx context.Context, fileIDs []int64, si
 			}
 		}
 	}
+	for _, chunk := range chunkIDs(changed, externalSitesChunk) {
+		if _, err := tx.ExecContext(ctx, settleExternalSQL, jsonIDs(chunk)); err != nil {
+			return fmt.Errorf("registry: settle external calls: %w", err)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("registry: external sites: %w", err)
 	}
 	return nil
 }
+
+// settleExternalSQL marks the call references at the external sites of a list
+// of files unresolved and external, which is what the resolver writes when it
+// finds the site recorded (infer.Resolver, ExternalSites). A full build
+// resolves before the type check, so without this its references kept the
+// guess, a repository method of the same name or an ambiguity between several,
+// until the next edit re-resolved the file, and an updated index and a fresh
+// one of the same tree disagreed.
+//
+// The kinds are infer's edgeKindFor's for a call. A pending reference is the
+// resolver's to settle, and one the compiler bound is not a guess.
+const settleExternalSQL = `
+	UPDATE symbol_references SET resolved_symbol_id = NULL, resolution = 'unresolved', external = 1
+	 WHERE id IN (
+	       SELECT r.id FROM json_each(?) j
+	        CROSS JOIN external_sites x ON x.file_id = j.value
+	        CROSS JOIN symbol_references r INDEXED BY idx_refs_file_line
+	               ON r.file_id = x.file_id AND r.start_line = x.line AND r.start_col = x.col
+	        WHERE r.resolution IN ('resolved','ambiguous','unresolved') AND r.resolution_source = ''
+	          AND NOT (r.resolution = 'unresolved' AND r.external = 1)
+	          AND instr(r.kind, 'call') > 0 AND instr(r.kind, '.capture') = 0)`
 
 // externalSitesChunk is how many file ids one read of external_sites names.
 const externalSitesChunk = 2000

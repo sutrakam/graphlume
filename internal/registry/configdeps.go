@@ -56,7 +56,8 @@ func (r *Registry) bindConfigUsages(ctx context.Context, runID int64, fileIDs []
 	}
 
 	q := `
-		SELECT id, key_name, mechanism, COALESCE(src_symbol_id, 0), start_line, file_id
+		SELECT id, key_name, mechanism, COALESCE(src_symbol_id, 0), start_line, file_id,
+		       COALESCE(bound_symbol_id, 0)
 		  FROM config_usages WHERE index_run_id = ?`
 	args := []any{runID}
 	if scoped {
@@ -75,23 +76,24 @@ func (r *Registry) bindConfigUsages(ctx context.Context, runID int64, fileIDs []
 	)
 	for rows.Next() {
 		var (
-			id, srcID, fileID int64
-			key, mechanism    string
-			line              int
+			id, srcID, fileID, was int64
+			key, mechanism         string
+			line                   int
 		)
-		if err := rows.Scan(&id, &key, &mechanism, &srcID, &line, &fileID); err != nil {
+		if err := rows.Scan(&id, &key, &mechanism, &srcID, &line, &fileID, &was); err != nil {
 			return st, err
 		}
 		st.Total++
+		row := accessBinding{id: id, was: was, src: srcID, file: fileID, line: line}
 
 		keyID, ok := matchConfigKey(keys, key)
 		if !ok {
 			st.Unbound++
-			bindings = append(bindings, accessBinding{id: id})
+			bindings = append(bindings, row)
 			continue
 		}
 		st.Bound++
-		bindings = append(bindings, accessBinding{id: id, boundTo: keyID})
+		bindings = append(bindings, row.to(keyID))
 
 		if srcID == 0 {
 			continue
@@ -111,6 +113,9 @@ func (r *Registry) bindConfigUsages(ctx context.Context, runID int64, fileIDs []
 		return st, err
 	}
 
+	if err := r.dropReboundEdges(ctx, bindings, model.KindConfiguration, `'CONFIGURED_BY'`); err != nil {
+		return st, err
+	}
 	written, err := r.AddResolvedEdges(ctx, runID, edges)
 	if err != nil {
 		return st, err

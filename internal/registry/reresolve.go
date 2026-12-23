@@ -29,6 +29,18 @@ import (
 // output for a file and leave everything else the file produced in place.
 const resolverEdgeKinds = `'CALLS','INSTANTIATES','EXTENDS','IMPLEMENTS','REFERENCES','DOCUMENTS'`
 
+// resolverWriteKind is the one kind the resolver shares: it writes WRITES for
+// an assignment, and the table binder writes WRITES for an SQL statement. A
+// reset drops the first and keeps the second (tableAccessEdge): the binder does
+// not run again for every file that is resolved again.
+const resolverWriteKind = `'WRITES'`
+
+// tableAccessEdge is true of an edge e, evidenced in the file f, that the
+// table binder wrote.
+const tableAccessEdge = `EXISTS (
+		       SELECT 1 FROM table_accesses ta
+		        WHERE ta.file_id = f.id AND ta.start_line = e.evidence_line AND ta.bound_symbol_id = e.dst_id)`
+
 // idChunk bounds how many ids or names one statement binds.
 const idChunk = 500
 
@@ -630,7 +642,8 @@ func resetResolutionsSQL(n int) string {
 	}
 	const decided = `
 		     AND e.source_id <> ` + compilerSourceID + `
-		     AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (` + resolverEdgeKinds + `))
+		     AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (` + resolverEdgeKinds + `,` + resolverWriteKind + `))
+		     AND NOT (e.kind_id = (SELECT id FROM edge_kinds WHERE name = ` + resolverWriteKind + `) AND ` + tableAccessEdge + `)
 		     AND (EXISTS (
 		         SELECT 1 FROM symbol_references sr
 		          WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line

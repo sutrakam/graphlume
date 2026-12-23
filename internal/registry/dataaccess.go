@@ -103,7 +103,7 @@ func (r *Registry) bindTableAccesses(ctx context.Context, runID int64, fileIDs [
 
 	q := `
 		SELECT id, table_name, access, verb, COALESCE(src_symbol_id, 0),
-		       start_line, certain, file_id
+		       start_line, certain, file_id, COALESCE(bound_symbol_id, 0)
 		  FROM table_accesses
 		 WHERE index_run_id = ?`
 	args := []any{runID}
@@ -142,15 +142,16 @@ func (r *Registry) bindTableAccesses(ctx context.Context, runID int64, fileIDs [
 
 	for rows.Next() {
 		var (
-			id, srcID, fileID int64
-			table, access     string
-			verb              string
-			line, certain     int
+			id, srcID, fileID, was int64
+			table, access          string
+			verb                   string
+			line, certain          int
 		)
-		if err := rows.Scan(&id, &table, &access, &verb, &srcID, &line, &certain, &fileID); err != nil {
+		if err := rows.Scan(&id, &table, &access, &verb, &srcID, &line, &certain, &fileID, &was); err != nil {
 			return st, err
 		}
 		st.Total++
+		row := accessBinding{id: id, was: was, src: srcID, file: fileID, line: line}
 
 		// A model declared in another file: resolve it to the table that
 		// model's own file declares.
@@ -179,7 +180,7 @@ func (r *Registry) bindTableAccesses(ctx context.Context, runID int64, fileIDs [
 			if resolved == "" {
 				// Counted in Models - ModelsBound, not in Unbound: it names a
 				// class, not a table another service owns.
-				bindings = append(bindings, accessBinding{id: id, boundTo: 0})
+				bindings = append(bindings, row)
 				continue
 			}
 			table, viaModel, weak = resolved, how, byConvention
@@ -201,14 +202,14 @@ func (r *Registry) bindTableAccesses(ctx context.Context, runID int64, fileIDs [
 			if len(unbound) < maxUnboundSamples {
 				unbound[strings.ToLower(table)] = struct{}{}
 			}
-			bindings = append(bindings, accessBinding{id: id, boundTo: 0})
+			bindings = append(bindings, row)
 			continue
 		}
 		st.Bound++
 		if viaModel != "" {
 			st.ModelsBound++
 		}
-		bindings = append(bindings, accessBinding{id: id, boundTo: tableID})
+		bindings = append(bindings, row.to(tableID))
 
 		if srcID == 0 {
 			// The statement sits outside every definition — a migration's top
@@ -253,6 +254,9 @@ func (r *Registry) bindTableAccesses(ctx context.Context, runID int64, fileIDs [
 		return st, err
 	}
 
+	if err := r.dropReboundEdges(ctx, bindings, model.KindTable, `'READS','WRITES','DEPENDS_ON'`); err != nil {
+		return st, err
+	}
 	written, err := r.AddResolvedEdges(ctx, runID, edges)
 	if err != nil {
 		return st, err
@@ -352,9 +356,64 @@ func filePathsFrom(ctx context.Context, q rowsQuerier, runID int64) (map[int64]s
 }
 
 // accessBinding is one staged access and the table it resolved to (0 = none).
+//
+// was is what the row was bound to before this pass (0: nothing), and src,
+// file and line are where its edges start and are evidenced (dropReboundEdges).
 type accessBinding struct {
 	id      int64
 	boundTo int64
+
+	was, src, file int64
+	line           int
+}
+
+// to is the row bound to target.
+func (b accessBinding) to(target int64) accessBinding {
+	b.boundTo = target
+	return b
+}
+
+// dropReboundEdges removes the edges of the rows bound to something else than
+// before, for the binder to write again: those of the given kinds (a constant
+// SQL list) from the row's definition, evidenced at the row's line, to a symbol
+// of kind target. A binder only adds what is missing, so without this a row
+// that moved kept its old edge beside the new one: a table declared again in an
+// earlier file, or a call a second route now matches, left an updated index
+// with edges a new one does not have. Rows that share a line share its edges,
+// and the binder has read every row of the file, so the ones that did not move
+// are written back.
+func (r *Registry) dropReboundEdges(ctx context.Context, bindings []accessBinding, target model.EntityKind, kinds string) error {
+	var moved []accessBinding
+	for _, b := range bindings {
+		if b.src != 0 && b.was != b.boundTo {
+			moved = append(moved, b)
+		}
+	}
+	if len(moved) == 0 {
+		return nil
+	}
+	tx, err := r.db.BeginWrite(ctx)
+	if err != nil {
+		return fmt.Errorf("registry: drop rebound edges: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	//nolint:gosec // G202: kinds is the caller's constant list
+	stmt, err := tx.PrepareContext(ctx, `
+		DELETE FROM edges
+		 WHERE src_id = ? AND kind_id IN (SELECT id FROM edge_kinds WHERE name IN (`+kinds+`))
+		   AND evidence_file_id = ? AND evidence_line = ?
+		   AND source_id = (SELECT id FROM edge_sources WHERE name = 'source_code')
+		   AND EXISTS (SELECT 1 FROM symbols s WHERE s.id = edges.dst_id AND s.kind = ?)`)
+	if err != nil {
+		return fmt.Errorf("registry: drop rebound edges: prepare: %w", err)
+	}
+	defer func() { _ = stmt.Close() }()
+	for _, b := range moved {
+		if _, err := stmt.ExecContext(ctx, b.src, b.file, b.line, string(target)); err != nil {
+			return fmt.Errorf("registry: drop rebound edges: row %d: %w", b.id, err)
+		}
+	}
+	return tx.Commit()
 }
 
 func (r *Registry) markBindings(ctx context.Context, bindings []accessBinding) error {

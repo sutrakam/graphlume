@@ -1700,6 +1700,7 @@ func (r *Registry) markCompilerResolutions(ctx context.Context, runID int64, fil
 		                                 ELSE prior_resolution END,
 		       resolution_source  = 'compiler',
 		       resolution         = 'resolved',
+		       external           = 0,
 		       resolved_symbol_id = (SELECT dst FROM temp.compiler_bound WHERE rid = symbol_references.id)
 		 WHERE id IN (SELECT rid FROM temp.compiler_bound)`); err != nil {
 		return st, fmt.Errorf("registry: mark compiler resolutions: update: %w", err)
