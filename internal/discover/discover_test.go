@@ -126,10 +126,10 @@ func TestRewrittenCommandsAreNotMissed(t *testing.T) {
 func TestMissedCommandsAreFoundByFamily(t *testing.T) {
 	dir := t.TempDir()
 	s := newSession(t, "s")
-	s.bash("cargo test --workspace SECRET_ARG", noise(400))
-	s.bash("cd sub && RUST_LOG=SECRET_ENV cargo test", noise(400))
+	s.bash("cargo bench --workspace SECRET_ARG", noise(400))
+	s.bash("cd sub && RUST_LOG=SECRET_ENV cargo bench", noise(400))
 	s.bash("git diff HEAD SECRET_REF", strings.Repeat("+ a changed line of code\n", 900))
-	s.bash("cargo test", "ok\n")                                 // small
+	s.bash("cargo bench", "ok\n")                                // small
 	s.bash("cat SECRET_FILE", strings.Repeat("line\n", 3000))    // its content is what was asked for
 	s.bash("go test ./... | tail -5", noise(400))                // compound: the hook leaves it alone
 	s.bash("npm run dev", noise(400))                            // runs until stopped
@@ -137,7 +137,7 @@ func TestMissedCommandsAreFoundByFamily(t *testing.T) {
 	s.bash("rm -rf x", noise(400))                               // excluded
 	s.bash("./SECRET_SCRIPT$X.sh", noise(400))                   // no name worth printing
 	s.bash("cargo build", strings.Repeat("distinct ", 10)+"end") // nothing to save
-	s.call("Bash", map[string]any{"command": "cargo test", "run_in_background": true}, noise(400))
+	s.call("Bash", map[string]any{"command": "cargo bench", "run_in_background": true}, noise(400))
 	s.call("Bash", map[string]any{"command": "make"}, []any{map[string]any{"type": "text", "text": noise(400)}})
 	s.save(dir, "s.jsonl")
 	rep := scanOf(t, dir, nil, nil)
@@ -145,7 +145,7 @@ func TestMissedCommandsAreFoundByFamily(t *testing.T) {
 	for _, f := range rep.Shell {
 		got[f.Command] = f
 	}
-	if len(got) != 3 || got["cargo test"].Calls != 2 || got["cargo test"].Configured || !strings.Contains(got["cargo test"].Suggestion, `add "cargo test" to wrap_commands`) ||
+	if len(got) != 3 || got["cargo bench"].Calls != 2 || got["cargo bench"].Configured || !strings.Contains(got["cargo bench"].Suggestion, `add "cargo bench" to wrap_commands`) ||
 		got["git diff"].Calls != 1 || !got["git diff"].Configured || got["make"].Calls != 1 {
 		t.Errorf("%+v", rep.Shell)
 	}

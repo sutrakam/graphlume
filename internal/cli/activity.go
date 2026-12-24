@@ -86,6 +86,8 @@ var activityMessages = map[string][]string{
 	"snapshot":        {"Checking the index...", "Packing it into one verified file..."},
 	"migrate":         {"Reading the schema version...", "Upgrading the index in place..."},
 	"brief":           {"Reading the repository's shape...", "Writing the brief..."},
+	"lock":            {"Reading the locks..."},
+	"note":            {"Reading the notes...", "Checking them against the code..."},
 	"invariant":       {"Reading the declared invariants...", "Checking them against the graph..."},
 	"policy":          {"Reading the policy rules...", "Checking the code against them..."},
 	"ci":              {"Reading the change...", "Running the gates..."},

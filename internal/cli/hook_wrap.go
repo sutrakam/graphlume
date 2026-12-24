@@ -21,6 +21,18 @@ import (
 // hookSessionEnv is the session Claude Code runs a command for.
 const hookSessionEnv = "CLAUDE_CODE_SESSION_ID"
 
+// newExecCmd is 'hook wrap' under a name a person or an agent without the hook
+// would type.
+func newExecCmd(g *Global) *cobra.Command {
+	cmd := newHookWrapCmd(g)
+	cmd.Use = "exec [flags] -- <command> [args...]"
+	cmd.Long = strings.ReplaceAll(cmd.Long, "graphlume hook wrap", "graphlume exec") +
+		"\n\nThe same as 'graphlume hook wrap', which Claude Code's hook puts before a noisy\ncommand by itself."
+	// As for the hook group: it runs anywhere, and as root it keeps nothing.
+	cmd.PersistentPreRunE = hookRootGuard(g)
+	return cmd
+}
+
 func newHookWrapCmd(g *Global) *cobra.Command {
 	var alwaysTee, keepRaw bool
 	var maxTokens int

@@ -41,7 +41,7 @@ func TestNoteStaleOrphanedAndConfirmed(t *testing.T) {
 	ctx := context.Background()
 	r, runID, ids := noteFixture(t)
 	for _, name := range []string{"Save", "Load", "Keep"} {
-		if _, err := r.AddAgentNote(ctx, runID, ids[name], name+" note", "s1"); err != nil {
+		if _, err := r.AddAgentNote(ctx, runID, NewNote{SymbolID: ids[name], Text: name + " note", Session: "s1"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -93,7 +93,7 @@ func TestNoteStaleOrphanedAndConfirmed(t *testing.T) {
 func TestOrphanedNoteKeptThenDeleted(t *testing.T) {
 	ctx := context.Background()
 	r, runID, ids := noteFixture(t)
-	if _, err := r.AddAgentNote(ctx, runID, ids["Load"], "Load note", "s1"); err != nil {
+	if _, err := r.AddAgentNote(ctx, runID, NewNote{SymbolID: ids["Load"], Text: "Load note", Session: "s1"}); err != nil {
 		t.Fatal(err)
 	}
 	gone := noteSyms(map[string]int64{"Save": 1, "Keep": 3})

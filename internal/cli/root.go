@@ -353,6 +353,7 @@ func newRoot(g *Global) *cobra.Command {
 		newReloadCmd(g),
 		newHooksCmd(g),
 		newHookCmd(g),
+		newExecCmd(g),
 		newDiscoverCmd(g),
 		newGainCmd(g),
 		newAutoIndexCmd(g),
@@ -420,6 +421,8 @@ func newRoot(g *Global) *cobra.Command {
 		newPolicyCmd(g),
 		newGuardCmd(g),
 		newInvariantCmd(g),
+		newNoteCmd(g),
+		newLockCmd(g),
 	)
 	for _, mk := range optionalCommands {
 		root.AddCommand(mk(g))

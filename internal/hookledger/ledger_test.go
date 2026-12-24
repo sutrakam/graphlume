@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -220,4 +221,39 @@ func TestAnEmptyLedgerFileIsReplaced(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = l.Close()
+}
+
+// TestEventsRoundTrip: an event comes back as written, one older than the
+// window does not, and Prune removes it.
+func TestEventsRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".graphlume"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(time.Now().Unix(), 0)
+	want := Event{Time: now, Source: SourceReadSymbol, PathKey: PathKey("a/b.go"), Raw: 9000, Shown: 400}
+	for _, e := range []Event{want, {Time: now.AddDate(0, 0, -KeepDays-1), Source: SourceSandboxQuery, Shown: 7}} {
+		if err := RecordEvent(ctx, root, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l, err := Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	got, err := l.EventsSince(ctx, now.Add(-time.Hour))
+	if err != nil || len(got) != 1 || got[0] != want {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	if err := l.Prune(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := l.EventsSince(ctx, time.Unix(0, 0)); err != nil || len(got) != 1 {
+		t.Errorf("after Prune: %+v, %v", got, err)
+	}
+	if err := l.AddEvent(ctx, Event{Time: now, Source: "other"}); err == nil {
+		t.Error("an unknown source was stored")
+	}
 }

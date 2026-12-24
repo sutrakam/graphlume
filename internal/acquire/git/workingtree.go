@@ -330,6 +330,23 @@ func ChangedPathsBetween(ctx context.Context, root, base, head string) ([]Status
 	return entries, nil
 }
 
+// StagedPaths is every path that differs between base and the index, relative
+// to root, sorted by path: what a commit made now would change. A path's staged
+// content is BlobsAt with an empty revision.
+func StagedPaths(ctx context.Context, root, base string) ([]StatusEntry, error) {
+	if base == "" || strings.HasPrefix(base, "-") {
+		return nil, errBadRevision(base)
+	}
+	out, err := readOnlyGit(ctx, root, "diff", "--name-status", "-z", "-M", "--no-ext-diff", "--no-textconv",
+		"--relative", "--cached", base, "--")
+	if err != nil {
+		return nil, err
+	}
+	entries := parseNameStatusZ(out)
+	sort.SliceStable(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
+	return entries, nil
+}
+
 // parseNameStatusZ parses `git diff --name-status -z`: a status field ("M",
 // "A", "D", or "R"/"C" followed by a similarity score), then the path, or for
 // a rename or copy the old path and the new one, each NUL-terminated.

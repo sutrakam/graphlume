@@ -91,6 +91,8 @@ func (s *Server) ScopedAs(profile config.MCPProfile, tools []string, perms Permi
 		deps.EditRole = perms.Role
 	}
 	deps.ListAllProjects = deps.ListAllProjects || perms.ListAllProjects
+	// What is kept is the output of commands of the person at this machine.
+	deps.KeepOutputs = false
 	if len(perms.Paths) > 0 {
 		deps.PathScope = append([]string(nil), perms.Paths...)
 	}

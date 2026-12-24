@@ -365,3 +365,35 @@ func BenchmarkRun(b *testing.B) {
 		Run(in, Options{})
 	}
 }
+
+// TestCargoAndMavenKeepTheFailure: hundreds of passing tests are counted, and
+// the one that failed is printed whole.
+func TestCargoAndMavenKeepTheFailure(t *testing.T) {
+	var cargo, mvn strings.Builder
+	cargo.WriteString("running 301 tests\n")
+	for i := range 300 {
+		fmt.Fprintf(&cargo, "test settle::case_%d ... ok\n", i)
+		fmt.Fprintf(&mvn, "Downloading from central: https://repo/x%d.jar\n[INFO] Running com.pay.Case%dTest\n"+
+			"[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.01 s -- in com.pay.Case%dTest\n", i, i, i)
+	}
+	cargo.WriteString("test settle::late ... FAILED\n\nthread 'settle::late' panicked at src/settle.rs:41:9:\n  left: 1\n right: 2\n")
+	mvn.WriteString("[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 0.01 s <<< FAILURE! -- in com.pay.SettleTest\n" +
+		"org.opentest4j.AssertionFailedError: expected: <1> but was: <2>\n\tat com.pay.SettleTest.late(SettleTest.java:14)\n[INFO] BUILD FAILURE\n")
+	for name, c := range map[string]struct {
+		raw  string
+		want []string
+	}{
+		"cargo": {cargo.String(), []string{"settle::late ... FAILED", "src/settle.rs:41:9", "left: 1", "300 passing tests"}},
+		"mvn":   {mvn.String(), []string{"<<< FAILURE! -- in com.pay.SettleTest", "expected: <1>", "SettleTest.java:14", "BUILD FAILURE", "300 passing tests"}},
+	} {
+		got := Run(c.raw, Options{Args: []string{name, "test"}, MaxTokens: 1200})
+		for _, w := range c.want {
+			if !strings.Contains(got, w) {
+				t.Errorf("%s: lost %q:\n%s", name, w, got)
+			}
+		}
+		if len(got) > 800 {
+			t.Errorf("%s: %d bytes are left of %d:\n%s", name, len(got), len(c.raw), got)
+		}
+	}
+}

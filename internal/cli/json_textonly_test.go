@@ -54,9 +54,10 @@ func TestTextOnlyMarkIsOnlyOnRunnableLeaves(t *testing.T) {
 	// a real cleanup); indexers uninstall (a plain removal report, no JSON
 	// form); edge dispute (records a dispute in links.yml and says so);
 	// wiki (writes Markdown pages and names the directory); completion and
-	// its four shells (a shell script has no JSON form).
-	if marked != 25 {
-		t.Errorf("%d commands marked text-only, want 25; update this test with the reason when the set changes", marked)
+	// its four shells (a shell script has no JSON form); exec (hook wrap by
+	// another name: it prints another program's output).
+	if marked != 26 {
+		t.Errorf("%d commands marked text-only, want 26; update this test with the reason when the set changes", marked)
 	}
 }
 

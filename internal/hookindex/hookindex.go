@@ -421,6 +421,32 @@ func (x *Index) Stored(ctx context.Context, p string) (rel string, defs []model.
 	return rel, defs, nil
 }
 
+// Invariants returns the approved invariants about the file at rel or about
+// one of names in it, the strictest first. Those about its folder or the whole
+// repository are left out: they hold for every edit, so naming them at each
+// one would say nothing about it.
+func (x *Index) Invariants(ctx context.Context, rel string, names []string) ([]registry.Invariant, error) {
+	var out []registry.Invariant
+	seen := map[string]bool{}
+	for _, name := range append([]string{""}, names...) {
+		key := ""
+		if name != "" {
+			key = rel + "::" + name
+		}
+		invs, err := x.reg.ApprovedInvariantsForTargets(ctx, rel, key, nil, 0, 0)
+		if err != nil {
+			return nil, err
+		}
+		for _, inv := range invs {
+			if !seen[inv.ID] && inv.TargetKind != "repo" {
+				seen[inv.ID] = true
+				out = append(out, inv)
+			}
+		}
+	}
+	return out, nil
+}
+
 // CallersOf is up to limit calls into the definition id at or above floor,
 // from files unchanged since they were indexed: a call in a file that has
 // changed may have been updated, and its line is no longer where it was.

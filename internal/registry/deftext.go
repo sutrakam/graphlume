@@ -381,6 +381,26 @@ func (r *Registry) SearchDefinitions(ctx context.Context, query string, limit in
 	return out, rows.Err()
 }
 
+// DefinitionIDs returns the ids of every definition a full-text query matches,
+// in no particular order: reading which rows hold a word costs a fraction of
+// ranking them. An id can belong to a run that is not committed.
+func (r *Registry) DefinitionIDs(ctx context.Context, query string) ([]int64, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT rowid FROM defs_fts WHERE defs_fts MATCH ?`, query)
+	if err != nil {
+		return nil, fmt.Errorf("registry: definition ids: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("registry: definition ids: scan: %w", err)
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // HasDefinitionIndex reports whether definition text is stored and complete.
 // An index with no definition rows has none until it is backfilled, and a
 // context pack then works from file-level text alone. A backfill commits in

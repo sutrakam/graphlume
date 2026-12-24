@@ -18,7 +18,7 @@ Key facts:
 - Set up a project and every detected agent: `graphlume init --all`. It asks before any download, builds the index in `.graphlume/`, registers the MCP server, adds guidance to the agent instruction files that already exist and installs Git hooks; `AGENTS.md` only with `--agents-md`. Index only: `graphlume init --index`. Check the wiring: `graphlume agent --check`.
 - Confidence: `exact` means a compiler proved the edge (the Go type checker, or a SCIP indexer) and nothing else may claim it; `high`, `medium` and `low` are graded heuristics. Act on exact and high, verify medium, treat low as a lead. Ambiguous names are refused rather than guessed. An answer is a lower bound: an empty result means "nothing found", never "nothing breaks".
 - Accuracy: 405 of 420 `high`-confidence edges correct and 450 of 529 calls found, checked by hand on 14 projects the work was not tuned on, 13 Nov 2026 (judge: human, n=420 and n=529). Method: BENCHMARKS.md.
-- MCP profiles: 8 tools by default (`minimal`), 21 (`standard`), 55 (`full`, 56 over stdio or with an estate), or one front-door tool (`compact`) of about 1,410 tokens.
+- MCP profiles: 8 tools by default (`minimal`), 21 (`standard`), 55 (`full`, 56 over stdio or with an estate), or one front-door tool (`compact`) of about 1,470 tokens.
 - Languages: 202 languages in four tiers: 13 typed, 36 resolved, 65 parsed and 88 text only.
 - Compiler proof: `exact` for Go (built-in type checker), TypeScript, JavaScript, Python, Java, Scala, Kotlin (Gradle builds only), C, C++, C#, Rust and Ruby, through their SCIP indexers. PHP, Swift and Dart have no compiler indexer and stay heuristic.
 - Agents: Registers itself with 30 agents and editors, and prints the steps for 16 more. Automatic: Amp, Antigravity, Augment, Claude Code, Claude Desktop, Cline CLI, CodeBuddy CLI, Codebuff, Codex CLI, Continue, Copilot CLI, Cursor, Devin Desktop, Factory Droid, Gemini CLI, Goose, Junie, Kilo Code, Kimi Code CLI, Kiro, LM Studio, mcphub.nvim, Qoder CLI, Qwen Code, Tabnine CLI, VS Code, Warp, Windsurf, Windsurf Next and Zed. `graphlume install --list` prints all of them and the manual steps.
@@ -4527,10 +4527,14 @@ input and always exits 0.
   ```
 
   It prints nothing when nothing may be broken, for a file the index does not
-  hold or did not parse cleanly, for a call site in a file changed since it was
-  indexed, on any error, and past its 1 s bound. It never blocks or changes the
+  hold, for one that did not parse cleanly, for a call site in a file changed
+  since it was indexed, on any error, and past its 1 s bound. It never blocks or changes the
   edit and never re-indexes. The comparison is with the indexed version, so
   edits made since the last index count too.
+
+  The same note names the approved [invariants](#invariant) about the file or a
+  definition the edit changed (up to 3), and the [locks](#lock) agents in other
+  worktrees hold on the file (up to 3).
 
 It keeps path hashes, line numbers, byte counts and the session id in
 `.graphlume/hooks.db`: never a path, a name or file contents; the edit check
@@ -4573,6 +4577,20 @@ and aliases are not seen. If the wrapper itself is killed, what was printed unti
 then is left in `.graphlume/tee` (`*.partial`, for a day) once that directory
 exists, and before that in the system's temporary files.
 
+### `exec`
+
+`graphlume exec [--always-tee] [--keep-raw] [--max-tokens N] -- <command> [args...]` is
+[`hook wrap`](#hook-wrap) under a shorter name, for a person or for an agent that has no hook:
+
+```bash
+graphlume exec -- cargo test
+graphlume exec --max-tokens 400 -- golangci-lint run ./...
+```
+
+It exits with the command's code, needs no index and works outside a project. Test
+and build output of any tool is shortened; passing tests are dropped by name for Go,
+pytest, vitest, Cargo and Maven.
+
 ### `discover`
 
 `graphlume discover [--since 7d] [--repo .] [--json]` reads Claude Code's
@@ -4601,7 +4619,13 @@ so it keeps nothing out and its line is the size of what it added, as a cost. A
 row from an earlier build, which denied the search, is an estimate of what the
 search would have printed (the matching files, or the lines when it asked for
 them), and nothing when the same session followed it with the search as text
-(`searched_anyway`). Each line carries its basis. A source can be negative: a short failure
+(`searched_anyway`). What `sandbox_query` then read back of a wrapped command's kept output was
+shown after all, so it is a cost line. The definitions `read_symbol` returned
+are set beside the most that reading their files would have cost, each file
+once a day, and are not added. The server records those two as sizes, a label,
+a time and a hash of the path (`telemetry_events` in `hooks.db`); nothing leaves
+the machine, and a server started with `--read-only` records nothing. Each
+line carries its basis. A source can be negative: a short failure
 shown with its code is longer than it was. Rows are kept 90 days. GraphLume's MCP
 answers are listed, from `.graphlume/audit.jsonl`, and not added.
 
@@ -9102,7 +9126,7 @@ worktree of one.
 
 | Flag | Effect |
 |---|---|
-| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~1,410 tokens), `minimal` (8 tools, ~3.2k tokens, the default), `standard` (21 tools, ~9.1k tokens), `full` (55 tools, 56 over stdio or with an estate, ~18.5k tokens) |
+| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~1,470 tokens), `minimal` (8 tools, ~3.2k tokens, the default), `standard` (21 tools, ~9.1k tokens), `full` (55 tools, 56 over stdio or with an estate, ~18.5k tokens) |
 
 | `--list-tools` | print the exposed tools and exit |
 | `--workspace <name\|dir>` | narrow the index the server keeps current to one monorepo workspace; see [Sparse workspaces](#sparse-workspaces) |
@@ -9639,10 +9663,11 @@ clock, so `--check` reports drift only when what the brief says has changed.
 
 ### `guard`
 
-Runs tree-sitter AST and call-graph structural anti-slop checks on working-tree changes (`guard diff`).
+Runs tree-sitter AST and call-graph structural anti-slop checks on working-tree changes (`guard diff`), or with `--staged` on what the next commit would hold, which suits a pre-commit hook.
 
 ```bash
 graphlume guard diff --base HEAD
+graphlume guard diff --staged
 graphlume guard diff --base HEAD --format json
 graphlume guard diff --base HEAD --format sarif
 ```
@@ -9651,11 +9676,55 @@ graphlume guard diff --base HEAD --format sarif
 |---|---|
 | `--base REV` | base git revision to compare against (default `HEAD`) |
 | `--format FMT` | output format: `text`, `json`, or `sarif` |
+| `--staged` | check the staged changes against `HEAD` instead of the working tree; what is not staged is not read |
 | `--threshold N` | caller in-degree threshold for `AST004_UNCOVERED_BLAST_RADIUS` warnings (default `5`) |
 
 A changed file in a language with no structural queries (anything but Go, Python, JavaScript, TypeScript and Java) is skipped, never failed: the text output ends with `skipped: unsupported language: <paths>`, and `--json` lists it under `skipped` with `"reason": "unsupported language"`.
 
-Exits `1` (`2` under `--exit-codes legacy`) if any blocking finding (`AST001_ASSERTION_EROSION`, `AST002_TEST_WEAKENING`, `AST003_SILENT_ERROR_SWALLOWING`, or `AST005_BOUNDARY_VIOLATION`) is detected.
+With an index, `AST004` is about the functions the change edited or added, not every function of a changed file, and is cleared by a change to a test linked to the function. `AST007_INVARIANT_IN_SCOPE` (a warning) names each approved [invariant](#invariant) about a changed file or an edited function. `AST006_SECRET_ADDED` is a value that looks like a credential on a line the change added, in a file of any language; it names the line and never the value, and is a warning in a test file.
+
+Exits `1` (`2` under `--exit-codes legacy`) if any blocking finding (`AST001_ASSERTION_EROSION`, `AST002_TEST_WEAKENING`, `AST003_SILENT_ERROR_SWALLOWING`, `AST005_BOUNDARY_VIOLATION`, or `AST006_SECRET_ADDED`) is detected.
+
+### `lock`
+
+Tells the agents and people in the repository's other worktrees what you are changing. A lock is advice and stops nothing: an edit of locked code, from Claude Code's own tools (through [`hook post-tool`](#hook-post-tool)) or through GraphLume's, and the `context`, `handoff` and `prompt` answers about it say which worktree holds the lock and until when.
+
+```bash
+graphlume lock acquire internal/pay/settle.go::Settle --note "changing the retry"
+graphlume lock acquire internal/pay/ --ttl 2h
+graphlume lock list
+graphlume lock acquire --id lock-4be1f0a29c33d871
+graphlume lock release lock-4be1f0a29c33d871
+```
+
+| Subcommand / Flag | Effect |
+|---|---|
+| `acquire <file, directory/ or file::symbol>...` | lock every target, or none when another lock covers one of them (exit `1`, with the locks in the way). `--ttl` is from `1m` to `24h` (default `30m`); `--note` says why, in at most 200 characters; `--id` extends a lock you hold and adds what you name to it |
+| `release <lock id>` | give the lock up |
+| `list` | the locks held now, in every worktree |
+
+Two symbols of one file can be locked apart. A lock expires by itself. Locks are kept on this machine, in one file per repository under `~/.graphlume/stores/locks`, shared by its worktrees and not by its other clones. An answer about locked code never repeats the note. Agents take locks with `graphlume_edit`'s `lock` action.
+
+### `note`
+
+Keeps short notes about a symbol or a file for the next agent or person: a gotcha, a decision and its reason, how a bug was fixed. A note is `current` until the code it is about changes, then `stale`; it is current again if the change is undone, or when you confirm it. A note about code that is gone is `orphaned`. Nothing leaves this machine.
+
+```bash
+graphlume note add internal/pay/settle.go::Settle --type gotcha --tag retries "retries twice, so callers must be idempotent"
+graphlume note add internal/pay/settle.go --type decision "one file on purpose: the ledger lock spans it"
+graphlume note search idempotent retries --within internal/pay
+graphlume note show 12
+graphlume note confirm internal/pay/settle.go::Settle
+```
+
+| Subcommand / Flag | Effect |
+|---|---|
+| `add <file[::symbol]> <text>` | write a note. `--type` is `note` (default), `gotcha`, `decision`, `bugfix` or `pattern`; `--tag WORD` can be repeated |
+| `search [words]` | notes that match any word, in their text, tags or the code's name, best first, with notes that are not current ranked lower; without words, the newest. `--type`, `--within PATH`, `--limit N` (default `10`) |
+| `show <number>` | one note |
+| `confirm <file::symbol>` | mark every note about the symbol current for its code as it is now |
+
+Agents find the same notes with the `memory_search` action, and an answer about code that has notes says so. A rebuild keeps them.
 
 ### `invariant`
 

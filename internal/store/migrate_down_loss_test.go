@@ -25,7 +25,7 @@ func TestMigrateDownNamesTheDataItDrops(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(losses) != 2 || !strings.Contains(strings.Join(losses, "\n"), "agent_notes") || !strings.Contains(strings.Join(losses, "\n"), "llm_notes") {
+	if len(losses) != 3 || !strings.Contains(losses[0], "tags and commit of every agent note") || !strings.Contains(strings.Join(losses, "\n"), "agent_notes") || !strings.Contains(strings.Join(losses, "\n"), "llm_notes") {
 		t.Fatalf("DownLosses = %v, want the agent_notes and llm_notes losses named", losses)
 	}
 	if l, _ := DownLosses(ctx, db.DB, latest); len(l) != 0 {

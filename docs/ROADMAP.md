@@ -29,7 +29,7 @@ date; items move to the [CHANGELOG](../CHANGELOG.md) when they ship.
 | Item | Status | Why it matters |
 |---|---|---|
 | Vue 3 SFC SCIP indexing | **Shipped** | Synthesizes `.vue.ts` mirrors with whitespace masking to preserve 1:1 line/column coordinates for `scip-typescript`. |
-| Compact MCP frontdoor profile | **Shipped** | Exposes a single unified `graphlume` router tool, about 1,410 tokens of schema against 19,240 for the full profile (`graphlume tool list`). |
+| Compact MCP frontdoor profile | **Shipped** | Exposes a single unified `graphlume` router tool, about 1,470 tokens of schema against 19,240 for the full profile (`graphlume tool list`). |
 
 | Temporal git coupling for impact | **Shipped** | Mines commit co-change history to boost PR blast-radius recall and discover coupled companion files. |
 | Test discovery through interface dispatch | **Shipped** | `tests` and `untested_critical` follow a method to the interface or base-class methods it implements, and report the tests that call those as `interface_dispatch`. |

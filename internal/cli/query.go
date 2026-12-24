@@ -444,6 +444,10 @@ carry no searchable text, and secrets are redacted before storage.
 
 This searches TEXT. To find a definition by name, use 'graphlume symbol'.
 
+A phrase in plain words ("validate webhook signatures") that few files hold in
+full also lists the definitions whose name, comment or body uses some of the
+words, ranked with the calls between them. No model is used.
+
 --expand adds identifier names you believe the code uses, searched as the
 search tool's expand parameter is: weighted below the query's own words, and a
 file only they find is listed when it matches two of them, tagged
@@ -481,14 +485,29 @@ discovery_mode=agent_expansion.`,
 			if matches == nil {
 				matches = []registry.FileMatch{}
 			}
+			var defs []devctx.BehaviorMatch
+			if len(matches) < devmcp.FewFiles && devctx.WantsBehavior(query) {
+				if defs, err = devctx.SearchBehavior(ctx, s.reg, s.runID, query, min(limit, devmcp.BehaviorItems), nil); err != nil {
+					return fmt.Errorf("search: %w", err)
+				}
+			}
 
 			if g.JSON {
-				return emitJSON(cmd.OutOrStdout(), map[string]any{
-					"query": query, "index_revision": s.runID, "matches": matches,
-				})
+				doc := map[string]any{"query": query, "index_revision": s.runID, "matches": matches}
+				if len(defs) > 0 {
+					doc["definitions"] = defs
+				}
+				return emitJSON(cmd.OutOrStdout(), doc)
 			}
 
 			out := termSafeWriter(cmd.OutOrStdout())
+			if len(defs) > 0 {
+				defer printBehavior(out, defs)
+			}
+			if len(matches) == 0 && len(defs) > 0 {
+				fmt.Fprintf(out, "No file holds every word of %q.\n", query)
+				return nil
+			}
 			if len(matches) == 0 {
 				fmt.Fprintf(out, "No files match %q.\n", query)
 				fmt.Fprintln(out, "\nSearch covers indexed files only; generated and oversized files carry no text.")
@@ -508,6 +527,16 @@ discovery_mode=agent_expansion.`,
 	cmd.Flags().IntVarP(&limit, "limit", "n", 20, "maximum files to report")
 	cmd.Flags().StringSliceVar(&expand, "expand", nil, "identifier names the code may use, comma-separated (at most 12)")
 	return cmd
+}
+
+// printBehavior lists the definitions a search in plain words found.
+func printBehavior(out io.Writer, defs []devctx.BehaviorMatch) {
+	fmt.Fprintln(out, "\nDefinitions that match some of the words, best first:")
+	tw := tabwriter.NewWriter(out, 0, 8, 2, ' ', 0)
+	for _, m := range defs {
+		fmt.Fprintf(tw, "  %s\t%s:%d\t%s\n", m.Name, m.FilePath, m.StartLine, m.Why())
+	}
+	_ = tw.Flush()
 }
 
 // searchExpanded is search with --expand: the query's full-text list fused

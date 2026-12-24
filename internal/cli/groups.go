@@ -72,7 +72,7 @@ func commandGroupOf() map[string]string {
 
 		// Check the repository and the index.
 		"status": groupHealth, "doctor": groupHealth, "ps": groupHealth, "reload": groupHealth, "bundle": groupHealth, "languages": groupHealth,
-		"blindspots": groupHealth, "edge": groupHealth, "lesson": groupHealth, "invariant": groupHealth, "dead-code": groupHealth, "deprecated": groupHealth, "hotspots": groupHealth,
+		"blindspots": groupHealth, "edge": groupHealth, "lesson": groupHealth, "invariant": groupHealth, "note": groupHealth, "lock": groupHealth, "dead-code": groupHealth, "deprecated": groupHealth, "hotspots": groupHealth,
 		"bus-factor": groupHealth, "arch": groupHealth, "policy": groupHealth, "accuracy": groupHealth, "bench": groupHealth,
 		"vulns": groupHealth, "coverage": groupHealth, "du": groupHealth, "gc": groupHealth,
 
@@ -80,7 +80,7 @@ func commandGroupOf() map[string]string {
 		"serve": groupServe, "tool": groupServe, "stats": groupServe, "audit": groupServe, "ui": groupServe, "view": groupServe,
 		"system": groupServe, "trace": groupServe, "traces": groupServe, "export": groupServe, "pack": groupServe,
 		"docs": groupServe, "docs-check": groupHealth, "report": groupServe, "sbom": groupServe, "ci": groupServe,
-		"workspace": groupServe, "discover": groupServe, "gain": groupServe,
+		"workspace": groupServe, "discover": groupServe, "gain": groupServe, "exec": groupServe,
 	}
 }
 

@@ -113,7 +113,10 @@ func safe(root string) error {
 }
 
 // Open opens the ledger of the project at root, creating it if needed.
-func Open(ctx context.Context, root string) (*Ledger, error) {
+func Open(ctx context.Context, root string) (*Ledger, error) { return openWait(ctx, root, busy) }
+
+// openWait is Open with writes that wait up to wait for another process's.
+func openWait(ctx context.Context, root string, wait time.Duration) (*Ledger, error) {
 	if err := safe(root); err != nil {
 		return nil, err
 	}
@@ -123,7 +126,7 @@ func Open(ctx context.Context, root string) (*Ledger, error) {
 	if fi, err := os.Lstat(Path(root)); err == nil && fi.Size() == 0 && time.Since(fi.ModTime()) > time.Minute {
 		_ = os.Remove(Path(root))
 	}
-	db, err := store.OpenHooksDB(ctx, Path(root), busy)
+	db, err := store.OpenHooksDB(ctx, Path(root), wait)
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +176,7 @@ func (l *Ledger) Add(ctx context.Context, r Row) error {
 // Prune deletes rows older than KeepDays.
 func (l *Ledger) Prune(ctx context.Context, now time.Time) error {
 	cut := now.AddDate(0, 0, -KeepDays).Unix()
-	for _, q := range []string{`DELETE FROM hook_rewrites WHERE ts < ?`, `DELETE FROM hook_focus WHERE ts < ?`, `DELETE FROM hook_reads WHERE ts < ?`, `DELETE FROM hook_searches WHERE ts < ?`} {
+	for _, q := range []string{`DELETE FROM hook_rewrites WHERE ts < ?`, `DELETE FROM hook_focus WHERE ts < ?`, `DELETE FROM hook_reads WHERE ts < ?`, `DELETE FROM hook_searches WHERE ts < ?`, `DELETE FROM telemetry_events WHERE ts < ?`} {
 		if _, err := l.db.ExecWrite(ctx, q, cut); err != nil && !missingTable(err) {
 			return err
 		}

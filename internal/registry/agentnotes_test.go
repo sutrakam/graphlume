@@ -61,7 +61,7 @@ func noteTexts(t *testing.T, r *Registry, runID, symID int64) []string {
 func TestNoteKeptWhenSymbolUnchanged(t *testing.T) {
 	ctx := context.Background()
 	r, runID, ids := noteFixture(t)
-	if _, err := r.AddAgentNote(ctx, runID, ids["Keep"], "keeps the cache warm", "s1"); err != nil {
+	if _, err := r.AddAgentNote(ctx, runID, NewNote{SymbolID: ids["Keep"], Text: "keeps the cache warm", Session: "s1"}); err != nil {
 		t.Fatal(err)
 	}
 	// An incremental pass over b.go only.
@@ -81,7 +81,7 @@ func TestNoteRedactsSecrets(t *testing.T) {
 	ctx := context.Background()
 	r, runID, ids := noteFixture(t)
 	secret := "AKIAIOSFODNN7EXAMPLE"
-	n, err := r.AddAgentNote(ctx, runID, ids["Save"], "reads key "+secret+" from env", "s1")
+	n, err := r.AddAgentNote(ctx, runID, NewNote{SymbolID: ids["Save"], Text: "reads key " + secret + " from env", Session: "s1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,18 +94,18 @@ func TestNoteRedactsSecrets(t *testing.T) {
 func TestNoteSizeAndCountCapped(t *testing.T) {
 	ctx := context.Background()
 	r, runID, ids := noteFixture(t)
-	if _, err := r.AddAgentNote(ctx, runID, ids["Save"], strings.Repeat("x", MaxAgentNoteLen+1), "s1"); err == nil {
+	if _, err := r.AddAgentNote(ctx, runID, NewNote{SymbolID: ids["Save"], Text: strings.Repeat("x", MaxAgentNoteLen+1), Session: "s1"}); err == nil {
 		t.Errorf("a note over %d characters was accepted", MaxAgentNoteLen)
 	}
-	if _, err := r.AddAgentNote(ctx, runID, ids["Save"], "  ", "s1"); err == nil {
+	if _, err := r.AddAgentNote(ctx, runID, NewNote{SymbolID: ids["Save"], Text: "  ", Session: "s1"}); err == nil {
 		t.Errorf("an empty note was accepted")
 	}
-	if _, err := r.AddAgentNote(ctx, runID, ids["Save"], strings.Repeat("é", MaxAgentNoteLen), "s1"); err != nil {
+	if _, err := r.AddAgentNote(ctx, runID, NewNote{SymbolID: ids["Save"], Text: strings.Repeat("é", MaxAgentNoteLen), Session: "s1"}); err != nil {
 		t.Errorf("a note of exactly %d characters was refused: %v", MaxAgentNoteLen, err)
 	}
 	for i := 1; i <= MaxAgentNotesPerSymbol+1; i++ {
 		r.now = func() int64 { return 1_700_000_000 + int64(i) }
-		if _, err := r.AddAgentNote(ctx, runID, ids["Save"], "note "+string(rune('a'+i)), "s1"); err != nil {
+		if _, err := r.AddAgentNote(ctx, runID, NewNote{SymbolID: ids["Save"], Text: "note " + string(rune('a'+i)), Session: "s1"}); err != nil {
 			t.Fatal(err)
 		}
 	}

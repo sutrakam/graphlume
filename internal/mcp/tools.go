@@ -80,6 +80,21 @@ type symbolRefArgs struct {
 	freshArg
 }
 
+// definitionArgs is symbolRefArgs with whole, which definition alone takes.
+type definitionArgs struct {
+	symbolRefArgs
+	Whole bool `json:"whole,omitempty" jsonschema:"Every line of the definition, not an excerpt."`
+}
+
+// getDefinition is the definition tool: getSymbol, or readSymbol when asked
+// for the whole of it.
+func (s *Server) getDefinition(ctx context.Context, req *sdk.CallToolRequest, args definitionArgs) (*sdk.CallToolResult, *Response, error) {
+	if args.Whole && strings.TrimSpace(args.Name) != "" {
+		return s.readSymbol(ctx, req, readSymbolArgs{Tool: "definition", Name: args.Name, Path: args.Path, Line: args.Line})
+	}
+	return s.getSymbol(ctx, req, args.symbolRefArgs)
+}
+
 // relationArgs is symbolRefArgs for a tool that lists the relationships of the
 // selected definition, and so can be paged.
 type relationArgs struct {
@@ -425,8 +440,23 @@ func toolDescriptions() map[string]string {
 			"to search rather than concluding it is absent.",
 
 		"definition": "Get a symbol's definition with a bounded source excerpt and its immediate relationships. " +
-			"Call this after symbol instead of reading the whole file. The excerpt may be truncated; the " +
-			"response says so when it is, so check that rather than assuming you have the full body.",
+			"Call this after symbol instead of reading the whole file. A truncated excerpt says so; " +
+			"whole=true returns the full body.",
+
+		"read_symbol": "Read one symbol whole: every line of its definition, verbatim, from the file as it is on disk, with " +
+			"the symbol_hash an edit can name so it is refused if the symbol changed meanwhile. Use it before editing, " +
+			"in place of reading the file. When several definitions share the name, pass path and line. A symbol too " +
+			"long for one answer is kept, and the answer names the sandbox_id to read the rest with.",
+
+		"memory_search": "Find what earlier agents noted about this code: gotchas, decisions, bug fixes and patterns, each tied to " +
+			"a symbol or a file and marked stale once that code changed. query takes words (without it, the newest notes); " +
+			"within narrows to a directory or file and kind to one type (note, gotcha, decision, bugfix, pattern). Rows carry the " +
+			"start of each note; pass one's number as name for all of it. A note is what an agent wrote, not proved by the index.",
+
+		"sandbox_query": "Read part of an output that was kept because it was too long to show: a command's log or a cut " +
+			"answer. sandbox_id names it; without one the kept outputs are listed. kind is summary (default), head, tail, " +
+			"lines (limit lines from line), grep (lines matching the regular expression in query) or json (the value at " +
+			"the path in query, such as items[0].name; without query, the document's shape). Credentials were removed when it was kept.",
 
 		"explore": "Deep-dive on a symbol in one call: its definition with a bounded verbatim source excerpt, " +
 			"upstream callers (each with a confidence tier: 'exact' is compiler-proven; 'high', 'medium', " +
@@ -792,7 +822,7 @@ func (s *Server) registerTools() error {
 	addTool(s, allowed, &sdk.Tool{
 		Name:        "definition",
 		Description: descs["definition"],
-	}, s.getSymbol)
+	}, s.getDefinition)
 
 	s.registerExplore(allowed)
 

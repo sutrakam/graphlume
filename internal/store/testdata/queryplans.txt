@@ -5,7 +5,7 @@
 # re-plan only with: go test ./internal/store -run TestEveryIndexIsUsed -update
 # Sites starting "fk " are not captured: they are the child lookup SQLite runs
 # for each foreign key when a parent row is deleted.
-# source-fingerprint: 00ec624099793341
+# source-fingerprint: 4426ce3a8f1d1e4b
 
 ### captest.BuildSynthetic
 SELECT count(*) FROM edges_v WHERE index_run_id = ?
@@ -876,6 +876,31 @@ WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4,?5)) SELECT e.
   CORRELATED SCALAR SUBQUERY 8
   SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
 
+### graph.(*Graph).readFileEdges
+WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4,?5,?6)) SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.src_id IN (SELECT id FROM cs) UNION ALL SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.dst_id IN (SELECT id FROM cs) AND e.src_id NOT IN (SELECT id FROM cs)
+  COMPOUND QUERY
+  LEFT-MOST SUBQUERY
+  SEARCH ss USING INTEGER PRIMARY KEY (rowid=?)
+  LIST SUBQUERY 2
+  SEARCH symbols USING COVERING INDEX idx_symbols_file (file_id=?)
+  REUSE LIST SUBQUERY 2
+  SEARCH e USING INDEX idx_edges_src (src_id=?)
+  SEARCH ds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 12
+  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  UNION ALL
+  SEARCH ds USING INTEGER PRIMARY KEY (rowid=?)
+  LIST SUBQUERY 4
+  SEARCH symbols USING COVERING INDEX idx_symbols_file (file_id=?)
+  REUSE LIST SUBQUERY 4
+  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
+  LIST SUBQUERY 5
+  SEARCH symbols USING COVERING INDEX idx_symbols_file (file_id=?)
+  CREATE BLOOM FILTER
+  SEARCH ss USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 8
+  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+
 ### graph.loadNodeFiles
 SELECT id, file_id FROM symbols WHERE index_run_id = ?
   SEARCH symbols USING COVERING INDEX sqlite_autoindex_symbols_1 (index_run_id=?)
@@ -1396,6 +1421,10 @@ SELECT x.key_name, x.mechanism, f.path, x.start_line, COALESCE(x.src_symbol_id, 
   SEARCH x USING INDEX idx_cfguse_run_key (index_run_id=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR LAST 3 TERMS OF ORDER BY
+
+### registry.(*Registry).DefinitionIDs
+SELECT rowid FROM defs_fts WHERE defs_fts MATCH ?
+  SCAN defs_fts VIRTUAL TABLE INDEX 0:M1
 
 ### registry.(*Registry).DefinitionsInFiles
 SELECT f.id, f.path, f.content_hash, s.id, s.kind, s.name, s.fqn, s.start_line, s.start_col, s.end_line, s.end_col, COALESCE(s.signature,''), COALESCE(s.doc,''), s.exported, s.confidence, s.source, s.param_count FROM files f LEFT JOIN symbols s ON s.file_id = f.id AND s.kind <> 'file' WHERE f.index_run_id = ? AND f.path IN (?) ORDER BY f.path, s.start_line, s.fqn
@@ -2177,7 +2206,7 @@ SELECT gl_file_blob(fb.zstd, fb.raw_len) FROM files_fts JOIN files_fts_map m ON 
   SCAN files_fts VIRTUAL TABLE INDEX 0:=
 
 ### registry.(*Registry).FileDefinitions
-SELECT id, file_id, kind, name, fqn, start_line, start_col, end_line, end_col, COALESCE(signature,''), exported, confidence, source, param_count, COALESCE(sig_hash, 0) FROM symbols WHERE index_run_id = ? AND file_id = ? AND kind <> 'file' ORDER BY start_line, end_line DESC, id
+SELECT id, file_id, kind, name, fqn, start_line, start_col, end_line, end_col, COALESCE(signature,''), exported, confidence, source, param_count, COALESCE(sig_hash, 0), COALESCE(body_hash, 0) FROM symbols WHERE index_run_id = ? AND file_id = ? AND kind <> 'file' ORDER BY start_line, end_line DESC, id
   SEARCH symbols USING INDEX idx_symbols_file (file_id=?)
   USE TEMP B-TREE FOR ORDER BY
 
@@ -3426,6 +3455,28 @@ SELECT k.scip_symbol, s.id FROM scip_symbol_keys k JOIN files f ON f.index_run_i
   SEARCH k USING PRIMARY KEY (index_run_id=?)
   SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=? AND path=?)
   SEARCH s USING INDEX idx_symbols_file (file_id=?)
+
+### registry.(*Registry).SearchAgentNotes
+SELECT n.id, 0.0 FROM agent_notes n WHERE 1 = 1 AND n.kind = ? ORDER BY 2, n.created_at DESC, n.id DESC LIMIT ?
+  SCAN n
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).SearchAgentNotes
+SELECT n.id, 0.0 FROM agent_notes n WHERE 1 = 1 ORDER BY 2, n.created_at DESC, n.id DESC LIMIT ?
+  SCAN n USING COVERING INDEX idx_agent_notes_symbol
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).SearchAgentNotes
+SELECT n.id, bm25(agent_notes_fts) FROM agent_notes_fts JOIN agent_notes n ON n.id = agent_notes_fts.rowid WHERE 1 = 1 AND ((n.symbol_key >= ? AND n.symbol_key < ?) OR (n.symbol_key >= ? AND n.symbol_key < ?)) AND agent_notes_fts MATCH ? ORDER BY 2, n.created_at DESC, n.id DESC LIMIT ?
+  SCAN agent_notes_fts VIRTUAL TABLE INDEX 0:M1
+  SEARCH n USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).SearchAgentNotes
+SELECT n.id, bm25(agent_notes_fts) FROM agent_notes_fts JOIN agent_notes n ON n.id = agent_notes_fts.rowid WHERE 1 = 1 AND agent_notes_fts MATCH ? ORDER BY 2, n.created_at DESC, n.id DESC LIMIT ?
+  SCAN agent_notes_fts VIRTUAL TABLE INDEX 0:M1
+  SEARCH n USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).SearchDefinitions
 SELECT s.id, s.file_id, bm25(defs_fts) FROM defs_fts JOIN symbols s ON s.id = defs_fts.rowid JOIN index_runs r ON r.id = s.index_run_id AND r.committed = 1 WHERE defs_fts MATCH ? ORDER BY bm25(defs_fts), s.id LIMIT ?
@@ -4815,6 +4866,10 @@ SELECT DISTINCT s.file_id FROM symbols s WHERE s.index_run_id = ? AND s.stable_k
   SEARCH k USING INDEX idx_symbols_file (file_id=?)
   USE TEMP B-TREE FOR DISTINCT
 
+### registry.(*Registry).fileNoteDigest
+SELECT content_hash FROM files WHERE index_run_id = ? AND path = ?
+  SEARCH files USING INDEX sqlite_autoindex_files_1 (index_run_id=? AND path=?)
+
 ### registry.(*Registry).findMovedSymbol
 SELECT f.path, s.name, s.start_line, s.end_line, COALESCE(s.signature, '') FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.end_line - s.start_line + 1 = ? ORDER BY f.path, s.start_line LIMIT ?
   SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
@@ -4928,11 +4983,22 @@ SELECT file_id, name, COALESCE(CAST(body_hash AS TEXT), '') FROM symbols WHERE i
   SEARCH symbols USING INDEX idx_symbols_name (index_run_id=? AND name=?)
 
 ### registry.(*Registry).readAgentNotes
-SELECT id, symbol_key, digest, text, session, created_at, COALESCE(confirmed_at, 0) FROM agent_notes WHERE symbol_key = ? ORDER BY symbol_key, created_at, id
+SELECT id, symbol_key, digest, text, session, created_at, COALESCE(confirmed_at, 0), kind, tags, source_commit FROM agent_notes WHERE id = ? ORDER BY symbol_key, created_at, id
+  SEARCH agent_notes USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).readAgentNotes
+SELECT id, symbol_key, digest, text, session, created_at, COALESCE(confirmed_at, 0), kind, tags, source_commit FROM agent_notes WHERE id IN (SELECT value FROM json_each(?)) ORDER BY symbol_key, created_at, id
+  SEARCH agent_notes USING INTEGER PRIMARY KEY (rowid=?)
+  LIST SUBQUERY 1
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).readAgentNotes
+SELECT id, symbol_key, digest, text, session, created_at, COALESCE(confirmed_at, 0), kind, tags, source_commit FROM agent_notes WHERE symbol_key = ? ORDER BY symbol_key, created_at, id
   SEARCH agent_notes USING INDEX idx_agent_notes_symbol (symbol_key=?)
 
 ### registry.(*Registry).readAgentNotes
-SELECT id, symbol_key, digest, text, session, created_at, COALESCE(confirmed_at, 0) FROM agent_notes WHERE symbol_key >= ? AND symbol_key < ? ORDER BY symbol_key, created_at, id
+SELECT id, symbol_key, digest, text, session, created_at, COALESCE(confirmed_at, 0), kind, tags, source_commit FROM agent_notes WHERE symbol_key >= ? AND symbol_key < ? ORDER BY symbol_key, created_at, id
   SEARCH agent_notes USING INDEX idx_agent_notes_symbol (symbol_key>? AND symbol_key<?)
 
 ### registry.(*Registry).readChunkedFiles

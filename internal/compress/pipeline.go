@@ -129,9 +129,11 @@ var (
 	// the two-character forms.
 	ansi = relazy.New("\x1b\\[[0-?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b\n]*(?:\x07|\x1b\\\\)?|\x1b[PX^_][^\x1b\n]*(?:\x1b\\\\)?|\x1b[ -/]*[0-~]")
 
-	passing = relazy.New(`^\s*(?:--- PASS: |✓ |✔ |√ )|^\S+::\S+ PASSED\b|^test \S.* \.\.\. ok$`)
+	passing = relazy.New(`^\s*(?:--- PASS: |✓ |✔ |√ )|^\S+::\S+ PASSED\b|^test \S.* \.\.\. ok$|` +
+		`^\[INFO\] Tests run: \d+, Failures: 0, Errors: 0, Skipped: \d+, Time elapsed: .* in \S+$`)
 	chatter = relazy.New(`^\s*=== (?:RUN|PAUSE|CONT|NAME)\b|^go: (?:downloading|finding|extracting) |^\?\s+\S+\s+\[no test files\]|` +
-		`^\s*(?:Downloading|Downloaded|Fetching|Resolving|Receiving objects|Counting objects|Compressing objects|Unpacking objects|Resolving deltas)\b.*(?:\d+%|\d+ ?[kMG]i?B)|^npm (?:http|timing|sill|verb) `)
+		`^\s*(?:Downloading|Downloaded|Fetching|Resolving|Receiving objects|Counting objects|Compressing objects|Unpacking objects|Resolving deltas)\b.*(?:\d+%|\d+ ?[kMG]i?B)|^npm (?:http|timing|sill|verb) |` +
+		`^(?:\[INFO\] )?(?:Downloading|Downloaded) from \S+: |^\[INFO\] Running \S+$`)
 	skipped = relazy.New(`^\s*--- SKIP: |^\S+::\S+ SKIPPED\b`)
 	// progress is a line that is only a spinner, or only a bar with how far it
 	// is. A line with words beside the figure says something and is kept.

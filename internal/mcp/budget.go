@@ -13,7 +13,7 @@ import (
 // AN AGENT THAT KNOWS WHAT IT CAN SPEND SHOULD BE ABLE TO SAY SO.
 //
 // Every answer ends with an estimate of its own size, and the reading actions
-// that return ranked rows (search, callers, callees, impact, context) take
+// that return rows (budgetActions) take
 // budget=<tokens>. The rows are cut from the tail of the ranking the action
 // already produced, one whole row at a time. The header (the summary, the trust
 // notes, the provenance) is never cut: it is what tells the reader how far to
@@ -26,7 +26,14 @@ import (
 var budgetActions = map[string]bool{
 	"search": true, "callers": true, "callees": true, "impact": true,
 	"context": true, "task": true, "task_context": true,
+	"symbol": true, "definition": true, "read_symbol": true, "explore": true, "inspect": true,
+	"references": true, "refs": true, "memory_search": true, "batch": true,
 }
+
+// budgetActionNames is the actions a budget is read by, as an answer that
+// refuses one names them.
+const budgetActionNames = "search, symbol, read_symbol, explore, callers, callees, references, impact, context, " +
+	"memory_search, batch, pack, handoff or changes"
 
 // budget is the one front-door name for "most tokens this answer may use".
 // Three actions read the same budget without going through budgetActions: pack
@@ -47,6 +54,34 @@ func answerBudget(args frontdoorArgs) int {
 		return args.Budget
 	}
 	return args.MaxTokens
+}
+
+// shrinkToBudget gives up detail about the answer's one row until the answer
+// fits: its source, for its signature, for its name and place alone. Half a
+// body is worse than none: it reads as the whole of a shorter one, and an edit
+// made from it deletes the rest. It reports whether anything was given up.
+func (r *Response) shrinkToBudget(tokens int, signature string) bool {
+	if tokens <= 0 || len(r.Items) != 1 {
+		return false
+	}
+	limit := tokens*bytesPerTokenEstimate - etagLineReserve
+	full := len(r.RenderText())
+	if full <= limit {
+		return false
+	}
+	r.wholeExcerpt = false
+	r.markTruncated(fmt.Sprintf("budget of %d tokens reached", tokens))
+	note := len(r.Notes)
+	r.Notes = append(r.Notes, "")
+	for _, sh := range []struct{ excerpt, what string }{{signature, "its signature"}, {"", "its place"}} {
+		r.Items[0].Excerpt = sh.excerpt
+		r.Notes[note] = fmt.Sprintf("INCOMPLETE: only %s is shown to fit budget=%d; the whole takes about %d tokens.",
+			sh.what, tokens, EstimateTokens(int64(full+etagLineReserve)))
+		if len(r.RenderText()) <= limit {
+			break
+		}
+	}
+	return true
 }
 
 type budgetKey struct{}

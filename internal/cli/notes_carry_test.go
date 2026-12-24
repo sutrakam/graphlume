@@ -38,7 +38,7 @@ func addNoteOnSave(t *testing.T, path, text string) {
 		if _, err := reg.BackfillStableKeys(ctx, run.ID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := reg.AddAgentNote(ctx, run.ID, hits[0].ID, text, "s1"); err != nil {
+		if _, err := reg.AddAgentNote(ctx, run.ID, registry.NewNote{SymbolID: hits[0].ID, Text: text, Session: "s1"}); err != nil {
 			t.Fatal(err)
 		}
 		key, digest, err := reg.NoteIdentity(ctx, run.ID, hits[0].ID)

@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -61,7 +63,7 @@ func checkIndexMigration(t *testing.T, migration, index, planQuery, wantInPlan s
 		t.Errorf("the read does not plan on %s:\n%s", wantInPlan, p)
 	}
 
-	if losses, err := DownLosses(ctx, db.Writer(), step-1); err != nil || len(losses) != 0 {
+	if losses, err := lossesOf(ctx, db, step); err != nil || len(losses) != 0 {
 		t.Errorf("DownLosses over %s = %v, %v; want none: an index holds no data", migration, losses, err)
 	}
 	if _, err := MigrateDown(ctx, db.Writer(), step-1); err != nil {
@@ -70,4 +72,11 @@ func checkIndexMigration(t *testing.T, migration, index, planQuery, wantInPlan s
 	if hasIndex() {
 		t.Errorf("%s survived the down step", index)
 	}
+}
+
+// lossesOf is what the down step of one migration says it loses: DownLosses
+// back over it names the later migrations' losses too.
+func lossesOf(ctx context.Context, db *DB, step int) ([]string, error) {
+	all, err := DownLosses(ctx, db.Writer(), step-1)
+	return slices.DeleteFunc(all, func(l string) bool { return !strings.HasPrefix(l, fmt.Sprintf("%04d_", step)) }), err
 }

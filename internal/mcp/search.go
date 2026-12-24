@@ -39,6 +39,13 @@ const (
 	searchSemantic = "semantic"
 )
 
+// A search in plain words whose words fewer than FewFiles files hold together
+// also ranks definitions by them, and lists at most BehaviorItems.
+const (
+	FewFiles      = 5
+	BehaviorItems = 10
+)
+
 // defaultSearchItems is how many files search returns unless asked.
 const defaultSearchItems = 20
 
@@ -333,7 +340,23 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 		resp.Notes = append(resp.Notes, clipNote)
 	}
 	addRewrittenNote(resp, rewritten)
-	if len(matches) == 0 {
+	byWords := 0
+	if win.offset == 0 && len(matches) < FewFiles && devctx.WantsBehavior(args.Query) {
+		found, err := devctx.SearchBehavior(ctx, s.deps.Registry, runID, args.Query, min(limit, BehaviorItems), win.keeper(ctx, s, runID))
+		if err != nil {
+			return searchFailure(args.Query, err)
+		}
+		for _, m := range found {
+			resp.Items = append(resp.Items, Item{Kind: m.Kind, Name: m.Name, FQN: m.FQN, Path: m.FilePath, Line: m.StartLine, Why: m.Why()})
+		}
+		if byWords = len(found); byWords > 0 {
+			resp.itemCap = max(resp.itemCap, len(resp.Items))
+			resp.Summary += fmt.Sprintf(" %d definition(s) match some of its words.", byWords)
+			resp.Notes = append(resp.Notes, "Few files hold every word, so the definitions are ranked by the words "+
+				"their name, comment and body share with the query, and by the calls between them. They are leads, not proof.")
+		}
+	}
+	if len(matches) == 0 && byWords == 0 {
 		resp.Notes = append(resp.Notes,
 			"No matches. Search covers indexed files only; generated and oversized files are skipped, "+
 				"and so is every file in a language the index has no parser for. "+
@@ -432,6 +455,17 @@ func (w searchWindow) fetch(limit int) int {
 		return searchFanIn
 	}
 	return w.offset + limit + 1
+}
+
+// keeper is the window's file filter for a search that filters as it ranks;
+// nil when the window takes every file.
+func (w searchWindow) keeper(ctx context.Context, s *Server, runID int64) func(string) bool {
+	if w.within == "" && w.lang == "" {
+		return nil
+	}
+	return func(path string) bool {
+		return len(filterWindow(ctx, s, runID, w, []string{path}, func(p string) string { return p })) == 1
+	}
 }
 
 // filterWindow keeps the items whose path is under within and whose file is
