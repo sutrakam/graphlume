@@ -651,6 +651,9 @@ type callScratch struct {
 	rows     int
 	// replaced is what the answer left out in favour of a shorter stand-in.
 	replaced replacedCount
+	// target is the definition the call asked about, set by selectSymbol and
+	// taken by the next answer.
+	target *answerTarget
 }
 
 // noteReplaced adds rendered bytes the answer being built leaves out. A

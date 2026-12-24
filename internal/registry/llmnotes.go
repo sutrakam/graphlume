@@ -67,11 +67,11 @@ func (r *Registry) AddLLMNote(ctx context.Context, n LLMNote) (LLMNote, error) {
 	case n.SymbolKey == "":
 		return LLMNote{}, errors.New("llm note: symbol key must not be empty")
 	case n.Kind != LLMNoteSummary && n.Kind != LLMNoteRemark:
-		return LLMNote{}, fmt.Errorf("llm note: kind %q is not %s or %s", n.Kind, LLMNoteSummary, LLMNoteRemark)
+		return LLMNote{}, fmt.Errorf("%w: kind %q is not %s or %s", ErrNoteRefused, n.Kind, LLMNoteSummary, LLMNoteRemark)
 	case n.Text == "" || len([]rune(n.Text)) > MaxLLMNoteLen:
-		return LLMNote{}, fmt.Errorf("llm note: text must be 1..%d characters", MaxLLMNoteLen)
+		return LLMNote{}, fmt.Errorf("%w: text must be 1..%d characters", ErrNoteRefused, MaxLLMNoteLen)
 	case len([]rune(n.Model)) > MaxLLMModelLen:
-		return LLMNote{}, fmt.Errorf("llm note: model name is longer than %d characters", MaxLLMModelLen)
+		return LLMNote{}, fmt.Errorf("%w: model name is longer than %d characters", ErrNoteRefused, MaxLLMModelLen)
 	}
 	n.WrittenAt = r.now()
 	if _, err := r.db.ExecWrite(ctx,

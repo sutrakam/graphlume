@@ -420,6 +420,9 @@ func (s *Server) selectSymbol(ctx context.Context, req *sdk.CallToolRequest, q s
 		sc, r, _ := s.missingSymbol(ctx, req, runID, status, name)
 		return selection{}, sc, r
 	}
+	if sc := scratchFrom(ctx); sc != nil {
+		sc.target = &answerTarget{path: cands[0].FilePath, name: cands[0].Name, id: cands[0].ID}
+	}
 	return selection{
 		RunID: runID, Status: status, Target: cands[0],
 		Total: total, How: strings.Join(how, " and "),

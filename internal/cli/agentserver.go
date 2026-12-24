@@ -184,6 +184,13 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 		Indexer:          serveIndexer(opts, cfg.RepoRoot),
 		OpenRevision:     g.openRevisionFor(cfg),
 	}
+	if !cfg.ReadOnly {
+		// The one way a session writes to the index: the notes, through a
+		// handle opened for the write and closed after it.
+		deps.WriteNotes = func(ctx context.Context, fn func(*registry.Registry) error) error {
+			return withWritableNotes(ctx, dbPath, fn)
+		}
+	}
 	// Semantic search, when the user consented and the model is cached. The
 	// server only reads it: no tool can enable it or fetch a model.
 	deps.Semantic = g.semanticRuntime().searcher(deps.Registry)

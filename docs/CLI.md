@@ -5993,6 +5993,27 @@ A changed file in a language with no structural queries (anything but Go, Python
 
 Exits `1` (`2` under `--exit-codes legacy`) if any blocking finding (`AST001_ASSERTION_EROSION`, `AST002_TEST_WEAKENING`, `AST003_SILENT_ERROR_SWALLOWING`, or `AST005_BOUNDARY_VIOLATION`) is detected.
 
+### `note`
+
+Keeps short notes about a symbol or a file for the next agent or person: a gotcha, a decision and its reason, how a bug was fixed. A note is `current` until the code it is about changes, then `stale`; it is current again if the change is undone, or when you confirm it. A note about code that is gone is `orphaned`. Nothing leaves this machine.
+
+```bash
+graphlume note add internal/pay/settle.go::Settle --type gotcha --tag retries "retries twice, so callers must be idempotent"
+graphlume note add internal/pay/settle.go --type decision "one file on purpose: the ledger lock spans it"
+graphlume note search idempotent retries --within internal/pay
+graphlume note show 12
+graphlume note confirm internal/pay/settle.go::Settle
+```
+
+| Subcommand / Flag | Effect |
+|---|---|
+| `add <file[::symbol]> <text>` | write a note. `--type` is `note` (default), `gotcha`, `decision`, `bugfix` or `pattern`; `--tag WORD` can be repeated |
+| `search [words]` | notes that match any word, in their text, tags or the code's name, best first, with notes that are not current ranked lower; without words, the newest. `--type`, `--within PATH`, `--limit N` (default `10`) |
+| `show <number>` | one note |
+| `confirm <file::symbol>` | mark every note about the symbol current for its code as it is now |
+
+Agents find the same notes with the `memory_search` action, and an answer about code that has notes says so. A rebuild keeps them.
+
 ### `invariant`
 
 Manages human-approved architectural invariants anchored to stable graph keys (`repo`, `module`, `file`, or `file::symbol`). Approved invariants are delivered just-in-time in MCP tool responses (ordered by severity `block` → `warn` → `info`, capped at 5 items / 1.5 KB).

@@ -448,6 +448,11 @@ func toolDescriptions() map[string]string {
 			"in place of reading the file. When several definitions share the name, pass path and line. A symbol too " +
 			"long for one answer is kept, and the answer names the sandbox_id to read the rest with.",
 
+		"memory_search": "Find what earlier agents noted about this code: gotchas, decisions, bug fixes and patterns, each tied to " +
+			"a symbol or a file and marked stale once that code changed. query takes words (without it, the newest notes); " +
+			"within narrows to a directory or file and kind to one type (note, gotcha, decision, bugfix, pattern). Rows carry the " +
+			"start of each note; pass one's number as name for all of it. A note is what an agent wrote, not proved by the index.",
+
 		"sandbox_query": "Read part of an output that was kept because it was too long to show: a command's log or a cut " +
 			"answer. sandbox_id names it; without one the kept outputs are listed. kind is summary (default), head, tail, " +
 			"lines (limit lines from line), grep (lines matching the regular expression in query) or json (the value at " +

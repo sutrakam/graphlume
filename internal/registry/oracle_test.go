@@ -190,7 +190,8 @@ func TestOracleCoversEveryTable(t *testing.T) {
 	}
 	for _, name := range tables {
 		if covered[name] || oracleIgnoredTables[name] != "" ||
-			strings.HasPrefix(name, "files_fts_") || strings.HasPrefix(name, "defs_fts_") {
+			strings.HasPrefix(name, "files_fts_") || strings.HasPrefix(name, "defs_fts_") ||
+			strings.HasPrefix(name, "agent_notes_fts_") {
 			continue
 		}
 		t.Errorf("table %s is in the schema but in no oracle section and not in oracleIgnoredTables: classify it", name)

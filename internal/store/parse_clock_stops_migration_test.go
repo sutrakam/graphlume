@@ -45,7 +45,7 @@ func TestParseClockStopsMigration(t *testing.T) {
 		t.Error("two rows for one path")
 	}
 
-	if losses, err := DownLosses(ctx, db.Writer(), step-1); err != nil || len(losses) != 0 {
+	if losses, err := lossesOf(ctx, db, step); err != nil || len(losses) != 0 {
 		t.Errorf("DownLosses over 0047 = %v, %v; want none: a refresh counts the stops again", losses, err)
 	}
 	if _, err := MigrateDown(ctx, db.Writer(), step-1); err != nil {

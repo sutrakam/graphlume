@@ -291,6 +291,12 @@ type Response struct {
 	// file's skeleton to its first import.
 	wholeExcerpt bool
 
+	// memoryHint is the note attachMemoryHint added. The etag covers it, so an
+	// answer is sent again once a note about its subject is written.
+	memoryHint string
+	// noMemoryHint is set by an answer that is itself about a note.
+	noMemoryHint bool
+
 	// pendingClause names the files of this answer that an incremental pass
 	// has not applied yet; lead puts it in the first line. See pendingNote.
 	pendingClause string

@@ -116,6 +116,13 @@ type Deps struct {
 	// person at this machine sets it.
 	KeepOutputs bool
 
+	// WriteNotes runs fn with a registry that may write the notes people and
+	// agents keep in the index. A server's own Registry is opened read-only, so
+	// that no answer can change what it answers from; the note and annotate
+	// actions write through this and nothing else does. Nil writes through
+	// Registry, for a server whose store is writable.
+	WriteNotes func(ctx context.Context, fn func(*registry.Registry) error) error
+
 	// RepoID is the id this repository is served under on a server of
 	// several (serve --all: /r/<id>, the `project` argument). Audit lines and
 	// metrics name the repository by it; empty, they use the base name of
@@ -1288,7 +1295,9 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 	}
 	r.unseenClause = s.unseenClause(ctx, r)
 	s.stampContentHashes(ctx, r)
-	s.attachInvariants(ctx, r)
+	target := takeTarget(ctx, r, s.deps.PathScope)
+	s.attachInvariants(ctx, r, target)
+	s.attachMemoryHint(ctx, r, target)
 	// The tool's own summary, kept so the lead can be recomputed in front of
 	// it. What the lead says depends on what Bound cuts, and what Bound cuts
 	// depends on how long the summary is.

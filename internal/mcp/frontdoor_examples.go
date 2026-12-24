@@ -56,6 +56,7 @@ var frontdoorExamples = []frontdoorExample{
 	{"flow_verdict", map[string]any{"name": "main", "query": "Exec"}},
 	{"traceback", map[string]any{"content": "<trace>"}},
 	{"mentions", map[string]any{"name": "Run"}},
+	{"memory_search", map[string]any{"query": "retry"}},
 	{"history", map[string]any{"name": "Run"}},
 	{"projects", nil},
 	{"estate", map[string]any{"name": "Run"}},

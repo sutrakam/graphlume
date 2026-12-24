@@ -71,6 +71,9 @@ func computeEtag(version string, args frontdoorArgs, r *Response) string {
 		h.Write([]byte{0})
 		h.Write(lex)
 	}
+	if r != nil && r.memoryHint != "" {
+		fmt.Fprintf(h, "\x00%s", r.memoryHint)
+	}
 	return hex.EncodeToString(h.Sum(nil)[:12])
 }
 
@@ -111,6 +114,9 @@ func contentEtag(action string, args frontdoorArgs, r *Response) string {
 		} else {
 			h.Write([]byte(it.Excerpt))
 		}
+	}
+	if r.memoryHint != "" {
+		fmt.Fprintf(h, "\x00%s", r.memoryHint)
 	}
 	return hex.EncodeToString(h.Sum(nil)[:12])
 }
