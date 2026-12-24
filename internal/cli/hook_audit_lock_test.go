@@ -193,6 +193,7 @@ func TestInitClaudeMatchersAreExactToolNames(t *testing.T) {
 		"mcp__graphlume__graphlume", "mcp__graphlume__search", "mcp__graphlumex__search", "mcp__other__graphlume", "WebFetch", "Task"}
 	want := map[string][]string{
 		"PreToolUse graphlume hook pre-tool":   {"Bash", "Read", "Grep", "Glob", "Write"},
+		"PreToolUse graphlume hook caller":     {"mcp__graphlume__graphlume", "mcp__graphlume__search"},
 		"PostToolUse graphlume hook post-tool": {"Read", "Write", "Edit", "MultiEdit", "mcp__graphlume__graphlume", "mcp__graphlume__search"},
 		"PostToolUse graphlume hook freshness": {"Bash"},
 	}

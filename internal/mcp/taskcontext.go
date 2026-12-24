@@ -667,6 +667,9 @@ func observedKey(h map[int64]float64) string {
 	return strconv.FormatUint(f.Sum64(), 16)
 }
 
+// maxExcludedNames is how many candidates one exclusion note names.
+const maxExcludedNames = 5
+
 // exclusionNotes states why each candidate was left out of a pack. One left
 // out for a reason of its own gets its own note. Those left out for relevance
 // alone share one cut-off and one sentence, so two or more of them are one
@@ -678,7 +681,7 @@ func observedKey(h map[int64]float64) string {
 // the token budget): one note states the reason and names each candidate, in
 // the order they were excluded, with its score where the reason gave one. A
 // name that occurs twice in such a note is followed by its file, since "app"
-// six times names nothing.
+// six times names nothing. Past maxExcludedNames the rest are counted.
 func exclusionNotes(excluded []devctx.Exclusion) []string {
 	var notes []string
 	var low []devctx.Exclusion
@@ -717,6 +720,10 @@ func exclusionNotes(excluded []devctx.Exclusion) []string {
 		}
 		parts := make([]string, 0, len(g.members))
 		for i, ex := range g.members {
+			if i == maxExcludedNames && len(g.members) > maxExcludedNames+1 {
+				parts = append(parts, fmt.Sprintf("and %d more", len(g.members)-i))
+				break
+			}
 			part := ex.Name
 			if seen[ex.Name] > 1 && ex.Path != "" {
 				part += " in " + ex.Path

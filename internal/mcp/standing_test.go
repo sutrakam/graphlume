@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/sutrakam/graphlume/internal/config"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 var standingLine = regexp.MustCompile(`(?m)^(provenance: |next_step: |changed since index: |note: these notes from earlier answers|~\d+ tokens ).*\n`)
@@ -202,5 +204,36 @@ func TestMostTag(t *testing.T) {
 	}
 	if m := mostTag(rows("high", "high", "high", "high", "low")); m != "" {
 		t.Errorf("mostTag of four = %q", m)
+	}
+}
+
+// A helper agent shares its parent's connection and none of its context: what
+// the parent was sent is sent to the helper too, and each is then spared its
+// own repeats. A batch passes on who asked.
+func TestAHelperAgentIsSentWhatItsParentWas(t *testing.T) {
+	parallelTest(t)
+	changed := []string{"other/a.go"}
+	fs := staleServer(t, &changed, func(d *Deps) {
+		d.CallerOf = func(callID string) string {
+			agent, _, _ := strings.Cut(callID, "/")
+			return agent
+		}
+	})
+	ask := func(callID, tool string, args map[string]any) string {
+		t.Helper()
+		res, err := fs.sess.CallTool(context.Background(), &sdk.CallToolParams{Name: tool, Arguments: args, Meta: sdk.Meta{callIDMeta: callID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resultText(res)
+	}
+	leaf := map[string]any{"name": "leaf"}
+	const standing, held = "changed since index: 1 file: other/a.go\n", "the same 1 file as"
+	for _, c := range []struct{ call, want string }{
+		{"/1", standing}, {"/2", held}, {"helper/1", standing}, {"helper/2", held}, {"other/1", standing}, {"/3", held}, {"helper/3", held},
+	} {
+		if got := ask(c.call, "explore", leaf); !strings.Contains(got, c.want) {
+			t.Errorf("call %q lacks %q:\n%s", c.call, c.want, got)
+		}
 	}
 }

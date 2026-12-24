@@ -1399,6 +1399,7 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 				}
 				checks := claudeChecks(cmd.Context(), g, home, exec.LookPath)
 				checks = append(checks, hookChecks(cmd.Context(), home, g.Config().RepoRoot, exec.LookPath)...)
+				checks = append(checks, instructionChecks(g.Config().RepoRoot)...)
 				return renderDoctor(cmd, g, checks, nil, strict)
 			}
 			if locks {
@@ -1587,6 +1588,7 @@ func doctorChecks(cmd *cobra.Command, g *Global, opts doctorOptions) ([]check, *
 	if home, err := os.UserHomeDir(); err == nil {
 		checks = append(checks, hookChecks(ctx, home, cfg.RepoRoot, exec.LookPath)...)
 	}
+	checks = append(checks, instructionChecks(cfg.RepoRoot)...)
 	checks = append(checks, gitHooksDoctorChecks(cfg.RepoRoot)...)
 	checks = append(checks, shortNameCheck(ctx))
 	if note := indexer.HostPlatformProofNote(); note != "" {

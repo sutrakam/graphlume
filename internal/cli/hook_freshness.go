@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sutrakam/graphlume/internal/gitexec"
+	"github.com/sutrakam/graphlume/internal/hookledger"
 	"github.com/sutrakam/graphlume/internal/hookrouter"
 )
 
@@ -24,7 +25,9 @@ At the start of a session, and after a Bash 'git commit', 'git merge' or
 'git rebase', it prints one line when the index was built at a commit that is
 behind HEAD or is not in HEAD's history, and nothing otherwise. It only reads
 the index's recorded commit and asks Git about it: it never starts an index,
-resolve or watch, and writes nothing. It always exits 0.`,
+resolve or watch. After a compaction or /clear it also drops the record of what
+the session's Reads returned, so the next Read of a file is sent in full. It
+always exits 0.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if out := freshnessAnswer(cmd.Context(), g, cmd.InOrStdin(), indexedRevision); len(out) > 0 {
@@ -38,6 +41,8 @@ resolve or watch, and writes nothing. It always exits 0.`,
 // freshnessEvent is the part of a SessionStart or PostToolUse event used.
 type freshnessEvent struct {
 	Event     string         `json:"hook_event_name"`
+	SessionID string         `json:"session_id"`
+	Source    string         `json:"source"`
 	CWD       string         `json:"cwd"`
 	ToolName  string         `json:"tool_name"`
 	ToolInput map[string]any `json:"tool_input"`
@@ -115,6 +120,9 @@ func freshnessAnswer(ctx context.Context, g *Global, stdin io.Reader, rev func(c
 	root := hookRoot(g, in.CWD)
 	if root == "" {
 		return nil
+	}
+	if in.Event == "SessionStart" && (in.Source == "compact" || in.Source == "clear") && in.SessionID != "" {
+		hookledger.ForgetShown(ctx, root, in.SessionID)
 	}
 	line := freshnessLine(ctx, root, rev(ctx, root))
 	if line == "" {

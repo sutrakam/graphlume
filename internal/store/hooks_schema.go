@@ -17,7 +17,7 @@ import (
 // v2 adds hook_focus and hook_reads (the PostToolUse recorder). v3 adds
 // hook_searches (the enrich mode's reminder schedule). v4 adds
 // telemetry_events (what the MCP answers that spare a read were worth).
-const HooksSchemaVersion = 4
+const HooksSchemaVersion = 5
 
 // HooksSchemaDDL defines the schema of .graphlume/hooks.db.
 //
@@ -103,6 +103,22 @@ CREATE TABLE IF NOT EXISTS telemetry_events (
     shown_bytes INTEGER NOT NULL CHECK (shown_bytes >= 0)
 );
 CREATE INDEX IF NOT EXISTS idx_telemetry_events_ts ON telemetry_events(ts);
+
+-- v5. The part of a file one large Read returned: the offset and limit asked
+-- for (0: not given) and the SHA-256 of the lines, so the same Read of
+-- unchanged lines need not send them again. path_hash as in hook_reads.
+CREATE TABLE IF NOT EXISTS hook_shown (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id   TEXT    NOT NULL DEFAULT '',
+    ts           INTEGER NOT NULL,
+    path_hash    TEXT    NOT NULL CHECK (length(path_hash) = 64),
+    first        INTEGER NOT NULL CHECK (first >= 0),
+    lines        INTEGER NOT NULL CHECK (lines >= 0),
+    content_hash TEXT    NOT NULL CHECK (length(content_hash) = 64),
+    bytes        INTEGER NOT NULL CHECK (bytes >= 0)
+);
+CREATE INDEX IF NOT EXISTS idx_hook_shown ON hook_shown(session_id, path_hash, id);
+CREATE INDEX IF NOT EXISTS idx_hook_shown_ts ON hook_shown(ts);
 `
 
 // OpenHooksDB opens or creates hooks.db. The schema is written only when the

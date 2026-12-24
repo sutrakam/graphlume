@@ -219,6 +219,7 @@ func hookRegistered(home, root string) bool {
 func hookChecks(ctx context.Context, home, root string, lookPath func(string) (string, error)) []check {
 	var ours, others, session []string
 	var unreadable string
+	caller := false
 	onPath, sessionOnPath := true, true
 	for _, path := range claudeSettings(home, root) {
 		data, err := claudeconfig.ReadFile(path)
@@ -248,6 +249,8 @@ func hookChecks(ctx context.Context, home, root string, lookPath func(string) (s
 		}
 		for _, h := range hooks {
 			switch {
+			case h.OursCaller():
+				caller = true
 			case h.Ours():
 				ours = append(ours, path)
 				if strings.HasPrefix(h.Command, "graphlume ") {
@@ -293,6 +296,10 @@ func hookChecks(ctx context.Context, home, root string, lookPath func(string) (s
 		reg.Impact, reg.Remedy = "each registration with a different command runs on every call", "keep one"
 	}
 	out = append(append(out, reg), sessionChecks...)
+	if !caller {
+		out = append(out, check{Name: "Claude helper agents", Status: "ok",
+			Detail: "the hooks are from an earlier version, so a helper agent may be pointed to text only its parent was sent; 'graphlume init --claude' adds the hook that tells them apart"})
+	}
 
 	if len(others) > 0 {
 		sort.Strings(others)
