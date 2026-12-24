@@ -136,3 +136,24 @@ func TestGuardReportsFormsAndRemovals(t *testing.T) {
 		t.Errorf("findings: %v", got)
 	}
 }
+
+// TestGuardSecretsInRenamesAndEnvFiles: a file that only moved adds nothing,
+// and a staged .env is not passed over.
+func TestGuardSecretsInRenamesAndEnvFiles(t *testing.T) {
+	parallelTest(t)
+	root := t.TempDir()
+	conf := "KEY = 'AKIA" + "Q3EGRTLXP7ZWM5NV'\nHOST = 'a'\nPORT = 1\nNAME = 'b'\n"
+	writeFiles(t, root, map[string]string{"conf.py": conf})
+	gitRepo(t, root, nil)
+	must(t, os.MkdirAll(filepath.Join(root, "sub"), 0o750))
+	gitRun(t, root, "mv", "conf.py", "sub/conf.py")
+	if rep := guardJSON(t, root, "--staged"); len(rep.Findings) != 0 {
+		t.Errorf("a renamed file: %+v", rep.Findings)
+	}
+	writeFiles(t, root, map[string]string{".env": "DB_PASSWORD=q8Zr!t2LmX9\n", ".env.example": "DB_PASSWORD=changeme\n"})
+	gitRun(t, root, "add", "-f", ".env", ".env.example")
+	rep := guardJSON(t, root, "--staged")
+	if rep.BlockCount != 1 || len(rep.Findings) != 1 || rep.Findings[0].FilePath != ".env" || strings.Contains(rep.Findings[0].Message, "q8Zr") || len(rep.Skipped) != 0 {
+		t.Errorf("a staged .env: %+v", rep)
+	}
+}

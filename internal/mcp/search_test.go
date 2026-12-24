@@ -343,3 +343,28 @@ func TestSearchWithinLangOffset(t *testing.T) {
 		t.Errorf("negative offset accepted:\n%s", neg)
 	}
 }
+
+// TestPlainWordsKeepToTheLimit: definitions fill what the files leave of the
+// limit, and are not listed when more files match than were asked for.
+func TestPlainWordsKeepToTheLimit(t *testing.T) {
+	parallelTest(t)
+	sess := newTestServer(t, func(ctx context.Context, reg *registry.Registry, runID int64) {
+		w, _ := reg.NewWriter(ctx, runID)
+		for i := range 8 {
+			f := model.File{Path: fmt.Sprintf("src/f%d.go", i), Language: "go", ContentHash: "h", ParseStatus: "ok"}
+			id, err := w.AddFile(ctx, &f)
+			if err != nil {
+				panic(err)
+			}
+			_ = w.IndexFileText(ctx, id, f.Path, "get the file from the store\n")
+		}
+		_ = w.Flush(ctx)
+		_ = w.Close()
+	})
+	for _, limit := range []int{1, 2, 3} {
+		out, _ := answer(t, sess, "search", map[string]any{"query": "get the file", "limit": limit})
+		if rowCount(out) != limit || strings.Contains(out, "Few files hold") {
+			t.Errorf("limit %d: %d rows:\n%s", limit, rowCount(out), out)
+		}
+	}
+}

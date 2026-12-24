@@ -93,9 +93,12 @@ func (e *Engine) bothFacts(ctx context.Context, lang, path string, baseContent, 
 const maxSecretScanBytes = 2 << 20
 
 // CheckSecrets flags credentials on lines the change adds (AST006), with the
-// detector that keeps them out of the index. It names the line and the kind of
-// credential, never the value. A test file's are a warning: most are made up.
-func CheckSecrets(path string, baseContent, headContent []byte) []Finding {
+// detector that keeps them out of the index. That detector masks too much
+// rather than too little, so only a value in an issuer's own format blocks; one
+// that is known by the name beside it (a password, a token) is a warning, as
+// everything in a test file is. A finding names the line and the kind of
+// credential, never the value.
+func CheckSecrets(path string, baseContent, headContent []byte, isTest bool) []Finding {
 	if len(headContent) > maxSecretScanBytes || strings.ContainsRune(string(headContent[:min(len(headContent), 8000)]), 0) {
 		return nil
 	}
@@ -109,25 +112,90 @@ func CheckSecrets(path string, baseContent, headContent []byte) []Finding {
 		had[strings.TrimSpace(line)]++
 	}
 	lines := strings.Split(head, "\n")
-	severity := SeverityBlock
-	if isTestFilePath(path) {
-		severity = SeverityWarn
-	}
 	var out []Finding
-	seen := map[int]bool{}
+	at := map[int]int{} // line to its finding, -1 for a line that was there
 	for _, f := range found {
-		if f.Line < 1 || f.Line > len(lines) || seen[f.Line] {
+		if f.Line < 1 || f.Line > len(lines) || documentedExample(f, lines[f.Line-1]) {
 			continue
 		}
-		seen[f.Line] = true
+		severity := SeverityWarn
+		if issuerFormat(f.Category) && !isTest {
+			severity = SeverityBlock
+		}
+		if n, seen := at[f.Line]; seen {
+			if n >= 0 && severity == SeverityBlock && out[n].Severity != SeverityBlock {
+				out[n].Severity, out[n].Message = severity, secretMessage(f)
+			}
+			continue
+		}
 		if text := strings.TrimSpace(lines[f.Line-1]); had[text] > 0 {
 			had[text]--
+			at[f.Line] = -1
 			continue
 		}
+		at[f.Line] = len(out)
 		out = append(out, Finding{
-			RuleID: RuleSecretAdded, Severity: severity, FilePath: filepath.ToSlash(path), Line: f.Line,
-			Message: fmt.Sprintf("the change adds what looks like a credential (%s); keep it out of the repository", f.Category),
+			RuleID: RuleSecretAdded, Severity: severity, FilePath: filepath.ToSlash(path), Line: f.Line, Message: secretMessage(f),
 		})
 	}
 	return out
+}
+
+func secretMessage(f security.Finding) string {
+	return fmt.Sprintf("the change adds what looks like a credential (%s); keep it out of the repository", f.Category)
+}
+
+// issuerFormat reports a credential recognised by its own form, not by the
+// name it is assigned to.
+func issuerFormat(c security.Category) bool {
+	switch c {
+	case security.CategoryPassword, security.CategoryAPIKey, security.CategoryToken, security.CategorySecret,
+		security.CategoryHighEntropy, security.CategoryConnectionString, security.CategoryJWT, security.CategorySensitiveFile:
+		return false
+	}
+	return true
+}
+
+// documentedExample reports a key AWS publishes to be used in examples; both
+// halves of the pair hold the word.
+func documentedExample(f security.Finding, line string) bool {
+	if f.Category != security.CategoryAWSAccessKey && f.Category != security.CategoryAWSSecretKey {
+		return false
+	}
+	start := min(max(f.Col, 0), len(line))
+	return strings.Contains(line[start:min(start+f.Length, len(line))], "EXAMPLE")
+}
+
+// CheckSecretFile is the check of a file whose name says it holds credentials
+// (.env, a private key). One the change adds is reported for its name, and
+// blocks when a credential is found in it; in one that was there, what counts
+// is a credential the change adds. An example of such a file is meant to be
+// committed, so only a value in an issuer's format counts in it.
+func CheckSecretFile(path string, baseContent, headContent []byte, added, isTest bool) []Finding {
+	found := CheckSecrets(path, baseContent, headContent, isTest)
+	if exampleFile(path) {
+		return slices.DeleteFunc(found, func(f Finding) bool { return f.Severity != SeverityBlock })
+	}
+	if len(found) == 0 && !added {
+		return nil
+	}
+	f := Finding{RuleID: RuleSecretAdded, Severity: SeverityWarn, FilePath: filepath.ToSlash(path), Line: 1,
+		Message: "the change adds a file of a kind that holds credentials; keep it out of the repository"}
+	if len(found) > 0 {
+		f.Line, f.Message = found[0].Line, "the change puts a credential in a file kept for them; keep it out of the repository"
+		if !isTest {
+			f.Severity = SeverityBlock
+		}
+	}
+	return []Finding{f}
+}
+
+func exampleFile(path string) bool {
+	base := strings.ToLower(filepath.Base(filepath.ToSlash(path)))
+	for _, w := range []string{"example", "sample", "template", "dist"} {
+		if strings.HasSuffix(base, "."+w) || strings.Contains(base, "."+w+".") {
+			return true
+		}
+	}
+	return false
 }

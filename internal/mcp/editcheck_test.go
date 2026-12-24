@@ -19,7 +19,6 @@ func TestEditorsRefusePlaceholdersAndBrokenCode(t *testing.T) {
 	}{
 		"edit placeholder":    {editArgs{Action: "edit_symbol", Name: "Add", Content: "\t// ... existing code ...\n\treturn a + b"}, "placeholder"},
 		"replace placeholder": {editArgs{Action: "replace_body", Name: "Add", Content: "\t// rest of the function unchanged\n\treturn a"}, "placeholder"},
-		"insert placeholder":  {editArgs{Action: "insert_after", Name: "Add", Content: "func Sub(a, b int) int {\n\t// TODO: implement\n\treturn 0\n}"}, "placeholder"},
 		"batch placeholder": {editArgs{Action: "batch_edit", Edits: []batchEditItem{
 			{Name: "Add", Content: "\treturn b + a"}, {Name: "Multiply", Content: "\t// ...\n\treturn a"}}}, "placeholder"},
 		"replace broken": {editArgs{Action: "replace_body", Name: "Add", Content: "\treturn a + (b"}, "syntax_error"},
@@ -47,7 +46,7 @@ func TestPlaceholderLines(t *testing.T) {
 	for _, l := range []string{
 		"// ...", "\t// ... existing code ...", "# ... rest of function ...", "/* ... */", "  # existing code here",
 		"// rest of the code unchanged", "<!-- existing code ... -->", "-- ... remaining columns", "// … unchanged",
-		"// TODO: implement this", "// your code here", "# implementation goes here", "{/* ... rest of JSX ... */}",
+		"// your code here", "# implementation goes here", "{/* ... rest of JSX ... */}",
 	} {
 		if len(placeholders(l)) != 1 {
 			t.Errorf("%q is not taken for a placeholder", l)
@@ -58,6 +57,7 @@ func TestPlaceholderLines(t *testing.T) {
 		"...", "    ...", "#!/bin/sh", "// Same as above, but for writes.", "// previous implementation used a map...",
 		"// TODO: implement backoff once the client supports it", "*p = existing", "// existing code paths call this twice",
 		"// e.g. a, b, ...", "// Existing callers pass nil.",
+		"// TODO: implement", "# existing logic", "# remaining logic", "// original implementation", " *   ...",
 	} {
 		if got := placeholders(l); len(got) != 0 {
 			t.Errorf("%q is taken for a placeholder", l)
@@ -93,5 +93,20 @@ func TestEditNamesTheSymbolItRead(t *testing.T) {
 	res, _, err := srv.graphlumeEdit(ctx, nil, editArgs{Action: "edit_symbol", Name: "Add", Content: "\treturn b + a", Hash: hash})
 	if err != nil || res.IsError {
 		t.Fatalf("the right hash was refused: %v\n%s", err, resultText(res))
+	}
+}
+
+// TestInsertingDeletesNothing: insert_after takes any comment, since no code
+// is replaced by it.
+func TestInsertingDeletesNothing(t *testing.T) {
+	parallelTest(t)
+	srv, file := editFixture(t, &countingRefresher{})
+	res, _, err := srv.graphlumeEdit(context.Background(), nil, editArgs{Action: "insert_after", Name: "Add",
+		Content: "// TODO: implement\n// ...\nfunc Sub(a, b int) int {\n\treturn a - b\n}"})
+	if err != nil || res == nil || res.IsError {
+		t.Fatalf("%v\n%s", err, resultText(res))
+	}
+	if got, _ := os.ReadFile(file); !strings.Contains(string(got), "return a - b") {
+		t.Errorf("nothing was inserted:\n%s", got)
 	}
 }

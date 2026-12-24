@@ -192,7 +192,9 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 		}
 	}
 	if opts.KeepOutputs && !cfg.ReadOnly {
-		deps.Spared = func(ctx context.Context, a devmcp.SparedAnswer) { _ = recordSpared(ctx, cfg.RepoRoot, a) }
+		w := &sparedWriter{root: cfg.RepoRoot}
+		deps.Spared = w.add
+		closers = append(closers, w.wait)
 	}
 	// Semantic search, when the user consented and the model is cached. The
 	// server only reads it: no tool can enable it or fetch a model.

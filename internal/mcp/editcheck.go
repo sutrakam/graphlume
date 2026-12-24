@@ -13,11 +13,10 @@ import (
 // refusal answers a call that is turned down.
 type refusal func() (*sdk.CallToolResult, *Response, error)
 
-// checkEdited refuses an edited file that holds a placeholder the original
-// did not, or that has more syntax errors than it. Every symbol editor calls
-// it on the bytes it is about to write, a dry run included, so a preview
-// never shows an edit that would be refused.
-func checkEdited(ctx context.Context, path string, before, after []byte) refusal {
+// checkReplaced refuses an edited file that holds a placeholder the original
+// did not: the editors that replace code would delete the code it stands for.
+// Then it is checkEdited.
+func checkReplaced(ctx context.Context, path string, before, after []byte) refusal {
 	if line := newPlaceholder(string(before), string(after)); line != "" {
 		return func() (*sdk.CallToolResult, *Response, error) {
 			return failEcho("placeholder",
@@ -25,6 +24,13 @@ func checkEdited(ctx context.Context, path string, before, after []byte) refusal
 				"the edit holds a placeholder comment"+errEvidenceTail, line)
 		}
 	}
+	return checkEdited(ctx, path, before, after)
+}
+
+// checkEdited refuses an edited file that has more syntax errors than the
+// original. Every symbol editor calls it on the bytes it is about to write, a
+// dry run included, so a preview never shows an edit that would be refused.
+func checkEdited(ctx context.Context, path string, before, after []byte) refusal {
 	// A file that was already broken may be edited while the edit adds no error.
 	count, line, ok := syntaxErrorCount(ctx, path, after)
 	if !ok || count == 0 {
@@ -41,8 +47,9 @@ func checkEdited(ctx context.Context, path string, before, after []byte) refusal
 }
 
 // commentLine is a line that is a comment and nothing else, in the forms
-// indexed languages use; its group is the comment's text.
-var commentLine = regexp.MustCompile(`^\s*(?://+|#+|--+|;+|%+|/\*+|<!--|\{/\*+|\*|"""|''')\s*(.*?)\s*(?:\*+/\}?|-->|"""|''')?\s*$`)
+// indexed languages use; its group is the comment's text. A line inside a
+// block comment is left out: an ellipsis there is prose or an example.
+var commentLine = regexp.MustCompile(`^\s*(?://+|#+|--+|;+|%+|/\*+|<!--|\{/\*+|"""|''')\s*(.*?)\s*(?:\*+/\}?|-->|"""|''')?\s*$`)
 
 // elision is comment text that stands for code left out. An ellipsis alone, or
 // one beside words for the code that was there; or those words by themselves.
@@ -51,10 +58,9 @@ var elision = regexp.MustCompile(`(?i)^(?:` +
 	`|(?:\.{3,}|…)\s*(?:(?:the|your|all|other)\s+)*(?:rest|remaining|remainder|existing|previous|original|same|unchanged|other|more|keep)\b.*` +
 	`|(?:(?:the|your|all)\s+)*(?:rest|remaining|remainder|existing|original|unchanged)\b(?:\s+\w+){0,4}\s*(?:\.{3,}|…)` +
 	`|(?:the\s+)?(?:rest|remainder)\s+of\s+(?:the\s+)?(?:code|function|method|class|body|file|implementation|logic)(?:\s+(?:is|here|unchanged|stays|remains|as|before|the|same|continues))*` +
-	`|(?:existing|remaining|original|previous)\s+(?:code|body|implementation|logic)(?:\s+(?:here|unchanged|as before|stays|remains|goes here|continues))*` +
+	`|(?:existing|remaining|original|previous)\s+(?:code|body|implementation|logic)(?:\s+(?:here|unchanged|as before|stays|remains|goes here|continues))+` +
 	`|(?:todo:?\s*)?(?:your|add|insert)\s+(?:code|implementation|logic)\s+here` +
 	`|(?:todo:?\s*)?(?:implementation|code|logic|body)\s+goes\s+here` +
-	`|todo:?\s*implement(?:\s+(?:this|me|here|later|body|logic|function|method))*` +
 	`)\s*[.!]?$`)
 
 // newPlaceholder returns the first placeholder line of after that before does

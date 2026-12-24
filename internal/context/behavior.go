@@ -36,6 +36,9 @@ const (
 	behaviorMaxTerms = 12
 	// behaviorRead is how many text matches are read to be ranked.
 	behaviorRead = 200
+	// behaviorReadKept is how many are read when only some files count, so
+	// that those of a small folder are among them.
+	behaviorReadKept = 10000
 	// behaviorLines is the length a definition is not marked down for.
 	behaviorLines = 30
 )
@@ -84,7 +87,11 @@ func WantsBehavior(query string) bool {
 // first, at most limit of them. keep, when not nil, says which files count.
 func SearchBehavior(ctx context.Context, reg *registry.Registry, runID int64, query string, limit int, keep func(path string) bool) ([]BehaviorMatch, error) {
 	in := ParseTask(query)
-	text, err := behaviorText(ctx, reg, in)
+	read := behaviorRead
+	if keep != nil {
+		read = behaviorReadKept
+	}
+	text, err := behaviorText(ctx, reg, in, read)
 	if err != nil || len(text) == 0 {
 		return nil, err
 	}
@@ -102,6 +109,16 @@ func SearchBehavior(ctx context.Context, reg *registry.Registry, runID int64, qu
 	maps.DeleteFunc(syms, func(_ int64, s registry.SymbolHit) bool {
 		return (keep != nil && !keep(s.FilePath)) || (skipTests && capability.IsTestPath(s.FilePath))
 	})
+	if len(text) > behaviorRead {
+		// The best of the files that count, not those of them among the best.
+		kept := text[:0]
+		for _, h := range text {
+			if _, ok := syms[h.id]; ok && len(kept) < behaviorRead {
+				kept = append(kept, h)
+			}
+		}
+		text = kept
+	}
 	text = rankText(text, syms, in)
 	top := make([]int64, 0, behaviorHop)
 	rankOf := map[int64]int{}
@@ -225,7 +242,7 @@ type textHit struct {
 // bm25 over every row that holds any of the words costs tens of milliseconds,
 // nearly all of it on rows that hold one common word. Reading which rows hold
 // a word is cheap, so that is all the index is asked, and rankText orders them.
-func behaviorText(ctx context.Context, reg *registry.Registry, in Intent) ([]*textHit, error) {
+func behaviorText(ctx context.Context, reg *registry.Registry, in Intent, read int) ([]*textHit, error) {
 	type word struct {
 		text   string
 		weight float64
@@ -293,7 +310,7 @@ func behaviorText(ctx context.Context, reg *registry.Registry, in Intent) ([]*te
 		for _, id := range inSet[s.mask] {
 			out = append(out, &textHit{id: id, words: s.words, score: s.weight})
 		}
-		if len(out) >= behaviorRead {
+		if len(out) >= read {
 			break
 		}
 	}
@@ -304,7 +321,7 @@ func behaviorText(ctx context.Context, reg *registry.Registry, in Intent) ([]*te
 		}
 		return out[i].id < out[j].id
 	})
-	return out[:min(len(out), behaviorRead)], nil
+	return out[:min(len(out), read)], nil
 }
 
 // rankText orders the text matches by the words they hold, for more when the

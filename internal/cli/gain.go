@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"text/tabwriter"
 	"time"
 
@@ -100,6 +102,43 @@ func recordSpared(ctx context.Context, root string, a devmcp.SparedAnswer) error
 		e.PathKey, e.Raw = hookledger.PathKey(a.Path), hookledger.ReadReturn(a.FileBytes, a.FileLines)
 	}
 	return hookledger.RecordEvent(ctx, root, e)
+}
+
+// sparedWriter records savings beside the answers, not before them: the ledger
+// may be held by another process for seconds. Events are written one at a
+// time, and one more than maxSparedWaiting is dropped.
+type sparedWriter struct {
+	root    string
+	mu      sync.Mutex
+	wg      sync.WaitGroup
+	waiting atomic.Int32
+}
+
+const maxSparedWaiting = 256
+
+func (w *sparedWriter) add(ctx context.Context, a devmcp.SparedAnswer) {
+	if w.waiting.Add(1) > maxSparedWaiting {
+		w.waiting.Add(-1)
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	w.wg.Go(func() {
+		defer w.waiting.Add(-1)
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		_ = recordSpared(ctx, w.root, a)
+	})
+}
+
+// wait returns when every event is written, or after a few seconds: a server
+// that is stopping does not wait for a ledger that stays locked.
+func (w *sparedWriter) wait() {
+	done := make(chan struct{})
+	go func() { w.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(6 * time.Second):
+	}
 }
 
 // ledgerRows is the project's ledger since t; a project without one has none.

@@ -1381,6 +1381,9 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 
 	// After grading and before the dedup ledger: the caller's own budget cuts
 	// rows from the tail, and only what is kept may count as sent.
+	if r.settleWholes() {
+		r.Bound(s.limits)
+	}
 	limit := r.limit
 	if n := budgetFrom(ctx); n > 0 && (!limit.given || n < limit.tokens) {
 		limit.tokens, limit.arg, limit.given = n, "budget", true
@@ -1392,6 +1395,7 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 		if r.wasCut() {
 			base = r.cutSummary
 		}
+		r.settleWholes()
 		r.Summary = r.lead() + base
 	})
 

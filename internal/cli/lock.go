@@ -88,7 +88,7 @@ func realPath(p string) string {
 }
 
 func pathExists(p string) bool {
-	_, err := os.Lstat(p)
+	_, err := os.Lstat(p) //nolint:gosec // G703: asks whether the path the user named is there; nothing is read
 	return err == nil
 }
 

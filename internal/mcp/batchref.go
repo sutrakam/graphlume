@@ -65,6 +65,16 @@ func fillBatchRef(v any, aliases map[string]int, done []batchResult) (any, strin
 			out[i] = filled
 		}
 		return out, ""
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, e := range v {
+			filled, why := fillBatchRef(e, aliases, done)
+			if why != "" {
+				return nil, why
+			}
+			out[k] = filled
+		}
+		return out, ""
 	case string:
 		m := batchRef.FindStringSubmatch(v)
 		if m == nil {

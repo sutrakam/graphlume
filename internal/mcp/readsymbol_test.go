@@ -167,3 +167,39 @@ func TestSandboxQueryServesOnlyTheLocalUser(t *testing.T) {
 		t.Errorf("an id that names no kept output: %s", resultText(res))
 	}
 }
+
+// TestBatchReadsWholeOrSaysNot: a definition read inside a batch is there to
+// its last line with its hash, or it is said not to be and no hash vouches
+// for the lines left out.
+func TestBatchReadsWholeOrSaysNot(t *testing.T) {
+	parallelTest(t)
+	for lines, whole := range map[int]bool{100: true, 2000: false} {
+		src := longFunc(lines)
+		srv := readFixture(t, src, lines+5)
+		res, r, err := srv.graphlumeFrontdoor(context.Background(), nil, frontdoorArgs{Action: "batch", Items: []batchItem{
+			{Action: "read_symbol", Args: map[string]any{"name": "Add"}},
+			{Action: "symbol", Args: map[string]any{"name": "Add"}}}})
+		if err != nil || res.IsError {
+			t.Fatalf("%v\n%s", err, resultText(res))
+		}
+		text := resultText(res)
+		if n := len(text); n > DefaultLimits().MaxTotalBytes {
+			t.Errorf("%d lines: the answer is %d bytes", lines, n)
+		}
+		full := r.Items[0].Excerpt == symbolLines(src, 3, lines+5)
+		if hash := strings.Contains(text, "symbol_hash: "); full != whole || hash != whole || strings.Contains(text, "not whole") == whole {
+			t.Errorf("%d lines: whole %v, hash given %v:\n%s", lines, full, hash, clipRunes(text, 700))
+		}
+	}
+	// Two that fit alone and not together.
+	src := longFunc(450)
+	srv := readFixture(t, src, 455)
+	one := batchItem{Action: "read_symbol", Args: map[string]any{"name": "Add"}}
+	res, r, err := srv.graphlumeFrontdoor(context.Background(), nil, frontdoorArgs{Action: "batch", Items: []batchItem{one, one, one}})
+	if err != nil || res.IsError {
+		t.Fatalf("%v\n%s", err, resultText(res))
+	}
+	if strings.Contains(resultText(res), "symbol_hash: ") && !strings.Contains(r.Items[0].Excerpt, "step 449") {
+		t.Errorf("a cut definition keeps its hash:\n%s", clipRunes(resultText(res), 900))
+	}
+}

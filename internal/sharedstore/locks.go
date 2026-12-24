@@ -421,7 +421,7 @@ func LockAdvice(locks []Lock, n int) []string {
 		if i == n {
 			return append(out, fmt.Sprintf("%d more locks held in other worktrees cover this code.", len(locks)-n))
 		}
-		target := k.LockTarget.String()
+		target := k.String()
 		if strings.ContainsFunc(target, unicode.IsSpace) {
 			target = strconv.Quote(target)
 		}

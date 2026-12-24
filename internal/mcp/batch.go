@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -85,6 +86,11 @@ func (s *Server) runBatch(ctx context.Context, req *sdk.CallToolRequest, args fr
 			continue
 		}
 		subReq, sub, fail := s.batchSubCall(req, acts[i], itemArgs, i+1)
+		if fail != nil && !reflect.DeepEqual(itemArgs, it.Args) {
+			// The caller cannot know a row's type before it is read.
+			subs[i] = batchResult{action: acts[i], skipped: "a value it refers to does not fit the argument it was given for"}
+			continue
+		}
 		if fail != nil {
 			return fail()
 		}
@@ -252,6 +258,11 @@ func mergeBatch(subs []batchResult) *Response {
 				out.Notes = append(out.Notes, fmt.Sprintf(
 					"%s: more rows remain; pass cursor=%s in this item's args (or on its own call with the same arguments) to read on.",
 					tag, singleLine(r.NextCursor)))
+			}
+			if r.symbolHash != "" && !r.wasCut() && len(r.Items) == 1 {
+				r.Items[0].wholeHash = r.symbolHash
+				out.wholes = append(out.wholes, wholeRow{hash: r.symbolHash,
+					cut: fmt.Sprintf("%s: %s is not whole here: call read_symbol for it on its own, and do not replace its body from this text.", head, singleLine(r.Items[0].Name))})
 			}
 			for _, it := range r.Items {
 				it.Why = strings.TrimSpace(fmt.Sprintf("[%d] %s", i+1, it.Why))

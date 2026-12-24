@@ -295,6 +295,11 @@ type Response struct {
 	// summary says that all of the text is there.
 	cutSummary string
 
+	// symbolHash is the hash a read_symbol answer gave with a whole
+	// definition. wholes are those of a batch's items; see settleWholes.
+	symbolHash string
+	wholes     []wholeRow
+
 	// memoryHint is the note attachMemoryHint added. The etag covers it, so an
 	// answer is sent again once a note about its subject is written.
 	memoryHint string
@@ -760,6 +765,10 @@ func (r *Response) lead() string {
 
 // Item is one result with the provenance needed to judge it.
 type Item struct {
+	// wholeHash marks the row of a batch whose excerpt is a whole definition,
+	// by the hash its answer gave.
+	wholeHash string
+
 	Kind string `json:"kind"`
 	Name string `json:"name,omitempty"`
 	FQN  string `json:"fqn,omitempty"`
@@ -1001,6 +1010,12 @@ func (r *Response) Bound(l Limits) {
 	if r.maxBytes > 0 {
 		whole = r.maxBytes
 	}
+	wholes := 0
+	for i := range r.Items {
+		if r.Items[i].wholeHash != "" {
+			wholes++
+		}
+	}
 	for i := range r.Items {
 		// SECOND BARRIER. Indexing redacts before storing, so this should
 		// normally find nothing — which is exactly why it belongs here. The
@@ -1029,6 +1044,10 @@ func (r *Response) Bound(l Limits) {
 		if r.wholeExcerpt && whole > 0 {
 			el.MaxExcerptLines = 0
 			el.MaxExcerptBytes = max(l.MaxExcerptBytes, whole-wholeExcerptReserve)
+		}
+		if r.Items[i].wholeHash != "" && whole > 0 {
+			el.MaxExcerptLines = 0
+			el.MaxExcerptBytes = max(l.MaxExcerptBytes, (whole-wholeExcerptReserve)/wholes)
 		}
 		r.Items[i].Excerpt = boundExcerpt(r.Items[i].Excerpt, el)
 

@@ -90,20 +90,70 @@ func TestChangedFunctionsReadsTheFormsTheIndexStores(t *testing.T) {
 func TestCheckSecretsNamesOnlyAddedOnes(t *testing.T) {
 	key := "AKIA" + "Q3EGRTLXP7ZWM5NV"
 	old := "package p\n\nconst a = \"" + key + "\"\n"
-	if got := CheckSecrets("p/p.go", []byte(old), []byte("package p\n\nvar x int\n\nconst a = \""+key+"\"\n")); len(got) != 0 {
+	if got := CheckSecrets("p/p.go", []byte(old), []byte("package p\n\nvar x int\n\nconst a = \""+key+"\"\n"), false); len(got) != 0 {
 		t.Errorf("a credential that only moved is flagged: %+v", got)
 	}
-	got := CheckSecrets("p/p.go", []byte("package p\n"), []byte(old))
+	got := CheckSecrets("p/p.go", []byte("package p\n"), []byte(old), false)
 	if len(got) != 1 || got[0].RuleID != RuleSecretAdded || got[0].Severity != SeverityBlock || got[0].Line != 3 {
 		t.Fatalf("an added credential: %+v", got)
 	}
 	if strings.Contains(got[0].Message, key) {
 		t.Errorf("the finding repeats the credential: %s", got[0].Message)
 	}
-	if got := CheckSecrets("p/p_test.go", nil, []byte(old)); len(got) != 1 || got[0].Severity != SeverityWarn {
+	if got := CheckSecrets("p/p_test.go", nil, []byte(old), true); len(got) != 1 || got[0].Severity != SeverityWarn {
 		t.Errorf("a test file's credential: %+v", got)
 	}
-	if got := CheckSecrets("p/p.go", nil, []byte("package p\n\nfunc A() {}\n")); len(got) != 0 {
+	if got := CheckSecrets("p/p.go", nil, []byte("package p\n\nfunc A() {}\n"), false); len(got) != 0 {
 		t.Errorf("clean code is flagged: %+v", got)
+	}
+}
+
+// TestOrdinaryCodeIsNotBlocked: a line that only talks of passwords, tokens
+// and keys never stops a commit.
+func TestOrdinaryCodeIsNotBlocked(t *testing.T) {
+	for _, l := range []string{
+		`PASSWORD = os.environ["DB_PASSWORD"]`, `PASSWORD_FIELD = "password_confirmation"`, `password_hash = "sha256"`,
+		`url = f"https://{user}:{password}@{host}/x"`, `export const TOKEN_KEY = 'access_token'`,
+		`const PasswordResetTokenPrefix = "pwreset"`, `var passwordError = "password must be at least 12 characters"`,
+		`"password": "Enter your password"`, `API_KEY=your-api-key-here`, `aws_access_key_id = AKIA` + `IOSFODNN7EXAMPLE`,
+		`aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCY` + `EXAMPLEKEY`, `POSTGRES_PASSWORD: postgres`,
+	} {
+		for _, f := range CheckSecrets("app/x.txt", nil, []byte(l+"\n"), false) {
+			if f.Severity == SeverityBlock {
+				t.Errorf("%s blocks: %s", l, f.Message)
+			}
+		}
+	}
+	// Two on one line: the one that blocks is the one reported.
+	two := "password=hunter2hunter2 key=AKIA" + "Q3EGRTLXP7ZWM5NV\n"
+	if got := CheckSecrets("app/x.txt", nil, []byte(two), false); len(got) != 1 || got[0].Severity != SeverityBlock {
+		t.Errorf("a line with both: %+v", got)
+	}
+}
+
+func TestCheckSecretFile(t *testing.T) {
+	const real = "DB_PASSWORD=q8Zr!t2LmX9\n"
+	key := "AWS_ACCESS_KEY_ID=AKIA" + "Q3EGRTLXP7ZWM5NV\n"
+	for _, c := range []struct {
+		path, base, head string
+		added, test      bool
+		want             string
+	}{
+		{".env", "", real, true, false, SeverityBlock},
+		{".env", "", "PORT=80\n", true, false, SeverityWarn},
+		{"tests/.env", "", real, true, true, SeverityWarn},
+		{".env", "PORT=80\n", "PORT=81\n", false, false, ""},
+		{".env", "PORT=80\n", "PORT=80\n" + real, false, false, SeverityBlock},
+		{".env.example", "", "API_KEY=your-api-key-here\nDB_PASSWORD=changeme\n", true, false, ""},
+		{".env.example", "", key, true, false, SeverityBlock},
+	} {
+		got := CheckSecretFile(c.path, []byte(c.base), []byte(c.head), c.added, c.test)
+		sev := ""
+		if len(got) > 0 {
+			sev = got[0].Severity
+		}
+		if len(got) > 1 || sev != c.want {
+			t.Errorf("%s (added %v): %+v, want %q", c.path, c.added, got, c.want)
+		}
 	}
 }

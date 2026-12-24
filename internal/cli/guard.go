@@ -448,13 +448,24 @@ func collectGuardFindings(ctx context.Context, g *Global, base, head string, thr
 	var paths, all []string
 	var skipped []guardSkip
 	changed := make(map[string]map[string]bool, len(entries))
+	holdsSecrets, added := map[string]bool{}, map[string]bool{}
+	// was is where a renamed file was: its lines are not new.
+	was := map[string]string{}
+	asked := []string{}
 	for _, e := range entries {
 		if e.Deleted() {
 			continue
 		}
 		clean := filepath.ToSlash(e.Path)
-		if !security.IsSecretBearingPath(clean) {
-			all = append(all, clean)
+		all, asked = append(all, clean), append(asked, clean)
+		if e.X == 'R' && e.OrigPath != "" {
+			was[clean] = filepath.ToSlash(e.OrigPath)
+			asked = append(asked, was[clean])
+		}
+		if security.IsSecretBearingPath(clean) {
+			holdsSecrets[clean] = true
+			added[clean] = e.Untracked() || e.X == 'A' || e.X == 'C' || (was[clean] != "" && !security.IsSecretBearingPath(was[clean]))
+			continue
 		}
 		if diffguard.DetectLanguage(clean) == "" {
 			skipped = append(skipped, guardSkip{Path: clean, Reason: guardSkipUnsupported})
@@ -463,7 +474,7 @@ func collectGuardFindings(ctx context.Context, g *Global, base, head string, thr
 		paths = append(paths, clean)
 	}
 
-	baseBlobs, _ := acquiregit.BlobsAt(ctx, root, base, all)
+	baseBlobs, _ := acquiregit.BlobsAt(ctx, root, base, asked)
 	boundaryRules := boundaryRulesFromConfig(cfg)
 	eng := diffguard.NewEngine()
 	rootDir, err := os.OpenRoot(root)
@@ -509,8 +520,15 @@ func collectGuardFindings(ctx context.Context, g *Global, base, head string, thr
 			continue
 		}
 		baseBytes, res := baseBlobs[p], &results[i]
+		if from := was[p]; from != "" {
+			baseBytes = baseBlobs[from]
+		}
 		eg.Go(func() error {
-			res.findings = diffguard.CheckSecrets(p, baseBytes, headBytes)
+			if holdsSecrets[p] {
+				res.findings = diffguard.CheckSecretFile(p, baseBytes, headBytes, added[p], capability.IsTestPath(p))
+				return nil
+			}
+			res.findings = diffguard.CheckSecrets(p, baseBytes, headBytes, capability.IsTestPath(p))
 			if !parsed[p] {
 				return nil
 			}

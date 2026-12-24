@@ -305,7 +305,10 @@ func TestGainCommand(t *testing.T) {
 	if g.TotalSaved != 55000/4 || g.Wrap.Events != 1 || g.Read.Raw != 20000 || g.Days != 7 || g.MCP != nil {
 		t.Errorf("%+v", g)
 	}
-	must(t, recordSpared(ctx, root, devmcp.SparedAnswer{Path: "a.go", FileBytes: 8000, FileLines: 200, Shown: 400}))
+	// As a server records it: beside the answer, and written once it closes.
+	w := &sparedWriter{root: root}
+	w.add(ctx, devmcp.SparedAnswer{Path: "a.go", FileBytes: 8000, FileLines: 200, Shown: 400})
+	w.wait()
 	must(t, recordSpared(ctx, root, devmcp.SparedAnswer{Kept: true, Shown: 2000}))
 	must(t, recordSpared(ctx, root, devmcp.SparedAnswer{Kept: true, OfAnswer: true, Shown: 600}))
 	out, err = run(t, root, "--json", "gain")

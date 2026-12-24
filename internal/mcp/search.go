@@ -341,8 +341,8 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 	}
 	addRewrittenNote(resp, rewritten)
 	byWords := 0
-	if win.offset == 0 && len(matches) < FewFiles && devctx.WantsBehavior(args.Query) {
-		found, err := devctx.SearchBehavior(ctx, s.deps.Registry, runID, args.Query, min(limit, BehaviorItems), win.keeper(ctx, s, runID))
+	if room := limit - len(matches); win.offset == 0 && !more && room > 0 && len(matches) < FewFiles && devctx.WantsBehavior(args.Query) {
+		found, err := devctx.SearchBehavior(ctx, s.deps.Registry, runID, args.Query, min(room, BehaviorItems), win.keeper(ctx, s, runID))
 		if err != nil {
 			return searchFailure(args.Query, err)
 		}
@@ -350,7 +350,6 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 			resp.Items = append(resp.Items, Item{Kind: m.Kind, Name: m.Name, FQN: m.FQN, Path: m.FilePath, Line: m.StartLine, Why: m.Why()})
 		}
 		if byWords = len(found); byWords > 0 {
-			resp.itemCap = max(resp.itemCap, len(resp.Items))
 			resp.Summary += fmt.Sprintf(" %d definition(s) match some of its words.", byWords)
 			resp.Notes = append(resp.Notes, "Few files hold every word, so the definitions are ranked by the words "+
 				"their name, comment and body share with the query, and by the calls between them. They are leads, not proof.")
@@ -458,13 +457,22 @@ func (w searchWindow) fetch(limit int) int {
 }
 
 // keeper is the window's file filter for a search that filters as it ranks;
-// nil when the window takes every file.
+// nil when the window takes every file. What this server may not show does not
+// count either, so nothing in the answer tells that it is there.
 func (w searchWindow) keeper(ctx context.Context, s *Server, runID int64) func(string) bool {
-	if w.within == "" && w.lang == "" {
+	scope := s.deps.PathScope
+	if w.within == "" && w.lang == "" && len(scope) == 0 {
 		return nil
 	}
+	known := map[string]bool{}
 	return func(path string) bool {
-		return len(filterWindow(ctx, s, runID, w, []string{path}, func(p string) string { return p })) == 1
+		ok, seen := known[path]
+		if !seen {
+			ok = (len(scope) == 0 || inPathScope(scope, path)) &&
+				len(filterWindow(ctx, s, runID, w, []string{path}, func(p string) string { return p })) == 1
+			known[path] = ok
+		}
+		return ok
 	}
 }
 

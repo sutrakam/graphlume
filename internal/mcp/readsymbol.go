@@ -62,11 +62,13 @@ func (s *Server) readSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 		return failWith("range_error", "Re-index and call again.", "the index's line range for %s is outside %s", t.Name, t.FilePath)
 	}
 	shown := f.maskValues(body)
+	hash := symbolHash(view.View, t.StartLine, t.EndLine)
 	r := &Response{
+		symbolHash:    hash,
 		IndexRevision: sel.RunID,
 		IndexStatus:   sel.Status,
 		Summary: fmt.Sprintf("%s (%s) at %s:%d-%d, whole. symbol_hash: %s", t.Name, t.Kind, t.FilePath, t.StartLine, t.EndLine,
-			symbolHash(view.View, t.StartLine, t.EndLine)),
+			hash),
 		Items: []Item{{
 			Kind: t.Kind, Name: t.Name, FQN: t.FQN, Path: t.FilePath, Line: t.StartLine, EndLine: t.EndLine,
 			Confidence: t.Confidence, Source: t.Source, Why: "whole_symbol", Excerpt: shown, ContentHash: indexed.ContentHash,
@@ -86,6 +88,7 @@ func (s *Server) readSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 		r.Notes = append(r.Notes, "Values were masked in the source below, so it is not the file's exact text: do not write the masked lines back.")
 	}
 	if r.shrinkToBudget(budgetFrom(ctx), t.Signature) {
+		r.cutSummary, r.symbolHash = "", ""
 		r.Summary = fmt.Sprintf("%s (%s) at %s:%d-%d, not whole.", t.Name, t.Kind, t.FilePath, t.StartLine, t.EndLine)
 	}
 	res, out, err := s.reply(ctx, req, r)

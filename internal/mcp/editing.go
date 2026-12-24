@@ -97,7 +97,7 @@ func (s *Server) replaceSymbolBody(ctx context.Context, req *sdk.CallToolRequest
 	newText := spliceSymbolBody(originalText, target.FilePath, target.StartLine, target.EndLine, insertedText(args.NewBody), preserve)
 
 	newBytes := text.Bytes(newText)
-	if refused := checkEdited(ctx, target.FilePath, contentBytes, newBytes); refused != nil {
+	if refused := checkReplaced(ctx, target.FilePath, contentBytes, newBytes); refused != nil {
 		return refused()
 	}
 	diffPreview := generateUnifiedDiff(target.FilePath, string(contentBytes), string(newBytes))

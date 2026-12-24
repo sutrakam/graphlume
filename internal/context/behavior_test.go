@@ -108,6 +108,11 @@ func Refund(id string) error { return nil }
 	if err != nil || len(none) != 0 {
 		t.Errorf("a file filter was ignored: %v %v", none, err)
 	}
+	some, err := SearchBehavior(context.Background(), reg, run, "money back for a webhook", 10,
+		func(p string) bool { return p == "pay/refund.go" })
+	if err != nil || len(some) != 1 || some[0].Name != "Refund" {
+		t.Errorf("within one file: %v %v, want Refund", some, err)
+	}
 	tests, err := SearchBehavior(context.Background(), reg, run, "webhook signature test", 10, nil)
 	if err != nil || !slices.ContainsFunc(tests, func(m BehaviorMatch) bool { return m.Name == "TestVerify" }) {
 		t.Errorf("a phrase that asks for tests finds none: %v %v", tests, err)

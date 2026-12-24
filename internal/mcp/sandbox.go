@@ -48,6 +48,32 @@ func (r *Response) wasCut() bool {
 	return r.cutSummary != "" && len(r.Items) == 1 && strings.HasSuffix(r.Items[0].Excerpt, truncatedMark)
 }
 
+// wholeRow is one whole definition a batch answers with: its hash, and the
+// line that takes the place of the one that gave the hash if the row is cut.
+type wholeRow struct {
+	hash, cut string
+}
+
+// settleWholes takes back the hash of every whole definition of a batch that
+// was cut or dropped to fit, and says so. It reports whether it changed one.
+func (r *Response) settleWholes() bool {
+	changed := false
+	for i, w := range r.wholes {
+		if w.hash == "" || slices.ContainsFunc(r.Items, func(it Item) bool {
+			return it.wholeHash == w.hash && !strings.HasSuffix(it.Excerpt, truncatedMark)
+		}) {
+			continue
+		}
+		for n := range r.Notes {
+			if strings.Contains(r.Notes[n], "symbol_hash: "+w.hash) {
+				r.Notes[n], changed = w.cut, true
+			}
+		}
+		r.wholes[i].hash = ""
+	}
+	return changed
+}
+
 // keepCutText keeps whole, an answer's text before Bound, when Bound cut it,
 // and says in the answer how to read the rest. The id follows from the text,
 // so the same question gives the same answer byte for byte. A text that could

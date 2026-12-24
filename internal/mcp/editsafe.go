@@ -159,7 +159,7 @@ func (s *Server) applyEdits(ctx context.Context, req *sdk.CallToolRequest, items
 		text = string(view.Bytes(text))
 
 		// 3. The result must hold no placeholder and must parse.
-		if refused := checkEdited(ctx, path, raw, []byte(text)); refused != nil {
+		if refused := checkReplaced(ctx, path, raw, []byte(text)); refused != nil {
 			return refused()
 		}
 		results = append(results, fileResult{path: path, hash: hash, before: before, after: text})

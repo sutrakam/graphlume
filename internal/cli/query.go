@@ -478,16 +478,19 @@ discovery_mode=agent_expansion.`,
 			if len(expand) > 0 {
 				return searchExpanded(cmd, g, s, query, match, expand, limit)
 			}
-			matches, err := s.reg.SearchFiles(ctx, match, limit)
+			// Enough to tell a search few files answer from a short page.
+			matches, err := s.reg.SearchFiles(ctx, match, max(limit, devmcp.FewFiles))
 			if err != nil {
 				return fmt.Errorf("search: %w", err)
 			}
 			if matches == nil {
 				matches = []registry.FileMatch{}
 			}
+			few := len(matches) < devmcp.FewFiles
+			matches = matches[:min(len(matches), max(limit, 0))]
 			var defs []devctx.BehaviorMatch
-			if len(matches) < devmcp.FewFiles && devctx.WantsBehavior(query) {
-				if defs, err = devctx.SearchBehavior(ctx, s.reg, s.runID, query, min(limit, devmcp.BehaviorItems), nil); err != nil {
+			if room := limit - len(matches); few && room > 0 && devctx.WantsBehavior(query) {
+				if defs, err = devctx.SearchBehavior(ctx, s.reg, s.runID, query, min(room, devmcp.BehaviorItems), nil); err != nil {
 					return fmt.Errorf("search: %w", err)
 				}
 			}
