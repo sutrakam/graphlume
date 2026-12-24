@@ -430,3 +430,14 @@ func shapeTo(v any, depth int) string {
 	}
 	return "null"
 }
+
+// Failures counts the lines of text that report a failure.
+func Failures(text string) int {
+	n := 0
+	for line := range strings.Lines(text) {
+		if failure.MatchString(line) {
+			n++
+		}
+	}
+	return n
+}

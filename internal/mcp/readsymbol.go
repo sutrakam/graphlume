@@ -80,5 +80,8 @@ func (s *Server) readSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 	if red, _ := security.Redact(shown); red != body {
 		r.Notes = append(r.Notes, "Values were masked in the source below, so it is not the file's exact text: do not write the masked lines back.")
 	}
+	if r.shrinkToBudget(budgetFrom(ctx), t.Signature) {
+		r.Summary = fmt.Sprintf("%s (%s) at %s:%d-%d, not whole.", t.Name, t.Kind, t.FilePath, t.StartLine, t.EndLine)
+	}
 	return s.reply(ctx, req, r)
 }

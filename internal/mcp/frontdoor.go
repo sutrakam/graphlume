@@ -54,11 +54,11 @@ type frontdoorArgs struct {
 	Files   []string `json:"files,omitempty" jsonschema:"'pack': files to outline."`
 	Symbols []string `json:"symbols,omitempty" jsonschema:"'pack': symbols to include."`
 
-	Items []batchItem `json:"items,omitempty" jsonschema:"'batch': up to 8 read-only {action, args} items."`
+	Items []batchItem `json:"items,omitempty" jsonschema:"'batch': up to 8 read-only {action, args, as} items. An arg '$hits[0].name' is a field of a row the item named hits answered."`
 
 	At string `json:"at,omitempty" jsonschema:"Lookups and graph walks: answer at this commit or tag."`
 
-	Budget int `json:"budget,omitempty" jsonschema:"Most tokens the answer may use: search, callers, callees, impact, context, pack, handoff, changes."`
+	Budget int `json:"budget,omitempty" jsonschema:"Most tokens the answer may use, for actions that read code."`
 
 	View string `json:"view,omitempty" jsonschema:"'changes': review; context, pack: signatures (or outline) or bodies."`
 

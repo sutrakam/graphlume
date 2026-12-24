@@ -909,6 +909,20 @@ and aliases are not seen. If the wrapper itself is killed, what was printed unti
 then is left in `.graphlume/tee` (`*.partial`, for a day) once that directory
 exists, and before that in the system's temporary files.
 
+### `exec`
+
+`graphlume exec [--always-tee] [--keep-raw] [--max-tokens N] -- <command> [args...]` is
+[`hook wrap`](#hook-wrap) under a shorter name, for a person or for an agent that has no hook:
+
+```bash
+graphlume exec -- cargo test
+graphlume exec --max-tokens 400 -- golangci-lint run ./...
+```
+
+It exits with the command's code, needs no index and works outside a project. Test
+and build output of any tool is shortened; passing tests are dropped by name for Go,
+pytest, vitest, Cargo and Maven.
+
 ### `discover`
 
 `graphlume discover [--since 7d] [--repo .] [--json]` reads Claude Code's
@@ -5438,7 +5452,7 @@ worktree of one.
 
 | Flag | Effect |
 |---|---|
-| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~1,440 tokens), `minimal` (8 tools, ~3.2k tokens, the default), `standard` (21 tools, ~9.1k tokens), `full` (55 tools, 56 over stdio or with an estate, ~18.5k tokens) |
+| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~1,470 tokens), `minimal` (8 tools, ~3.2k tokens, the default), `standard` (21 tools, ~9.1k tokens), `full` (55 tools, 56 over stdio or with an estate, ~18.5k tokens) |
 
 | `--list-tools` | print the exposed tools and exit |
 | `--workspace <name\|dir>` | narrow the index the server keeps current to one monorepo workspace; see [Sparse workspaces](#sparse-workspaces) |

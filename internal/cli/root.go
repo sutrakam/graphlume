@@ -353,6 +353,7 @@ func newRoot(g *Global) *cobra.Command {
 		newReloadCmd(g),
 		newHooksCmd(g),
 		newHookCmd(g),
+		newExecCmd(g),
 		newDiscoverCmd(g),
 		newGainCmd(g),
 		newAutoIndexCmd(g),

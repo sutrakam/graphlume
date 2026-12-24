@@ -623,6 +623,22 @@ func serverOptions(allowed map[string]bool) *sdk.ServerOptions {
 		// Subscriptions are tracked by the SDK; the handlers accept all.
 		SubscribeHandler:   func(context.Context, *sdk.SubscribeRequest) error { return nil },
 		UnsubscribeHandler: func(context.Context, *sdk.UnsubscribeRequest) error { return nil },
+		SetCacheable:       cacheLists,
+	}
+}
+
+// listTTLMs is how long a client may keep the tools, prompts and resources a
+// server lists. They follow from the build and the profile, both read when the
+// server starts, so a client that reconnects needs no second copy; the bound
+// is for the restart that changes one of them.
+const listTTLMs = 5 * 60 * 1000
+
+// cacheLists lets a client keep the lists. Only its own user may: a scoped
+// token's server lists what that token may use.
+func cacheLists(_ context.Context, req sdk.Request, c *sdk.Cacheable) {
+	switch req.(type) {
+	case *sdk.ListToolsRequest, *sdk.ListPromptsRequest, *sdk.ListResourcesRequest, *sdk.ListResourceTemplatesRequest:
+		c.TTLMs, c.CacheScope = listTTLMs, "private"
 	}
 }
 

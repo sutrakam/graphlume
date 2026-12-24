@@ -48,7 +48,8 @@ func DefaultConfig() Config {
 	return Config{
 		MaxOutputTokens: 1200, ReadMinLines: 250, ReadGuard: true, ReadRewrite: RewriteOff, GrepGuard: true, HookMode: ModeDeny,
 		Wrap: []string{"go test", "go build", "go vet", "pytest", "ruff", "vitest", "npm test", "npm run",
-			"pnpm test", "tsc", "eslint", "git status", "git log", "make"},
+			"pnpm test", "tsc", "eslint", "git status", "git log", "make",
+			"cargo test", "cargo build", "cargo check", "cargo clippy", "golangci-lint run", "mvn test", "mvn verify"},
 		Exclude: []string{"graphlume", "rm ", "sudo ", "chmod ", "chown "},
 	}
 }

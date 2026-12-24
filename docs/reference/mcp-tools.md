@@ -29,7 +29,7 @@ mcp:
 
 | Profile | Tools |
 |---|---|
-| `compact` | 1: `graphlume` (front-door interface of about 1,440 tokens of schema; actions: explore, context, search, symbol, callers, callees, references, writers, impact, tests, diff, compress_diff, changes, implementations, overview, query, outline, skeleton, read_symbol, sandbox_query, memory_search, handoff, pack, endpoints, outbound, tables, blindspots, plan, rename, config, patch, paths, flow_verdict (FOUND, NO_FLOW or UNKNOWN, naming the coverage gaps), traceback (a pasted stack trace mapped to ranked suspects), mentions, history, flows (the ordered call steps from each entry point, grouped by community), gates (the conditions that decide whether a line runs) and flows_to (the assignments whose values may reach a line), shape_check (the fields a route's handler sends against the properties its consumers read), api_impact (a route's consumers), both from the program dependence graph `index --pdg` turns on, pattern (structural search with a code snippet; a rewrite comes back as a plan applied by `plan_token`), projects, and estate when an estate is configured) |
+| `compact` | 1: `graphlume` (front-door interface of about 1,470 tokens of schema; actions: explore, context, search, symbol, callers, callees, references, writers, impact, tests, diff, compress_diff, changes, implementations, overview, query, outline, skeleton, read_symbol, sandbox_query, memory_search, handoff, pack, endpoints, outbound, tables, blindspots, plan, rename, config, patch, paths, flow_verdict (FOUND, NO_FLOW or UNKNOWN, naming the coverage gaps), traceback (a pasted stack trace mapped to ranked suspects), mentions, history, flows (the ordered call steps from each entry point, grouped by community), gates (the conditions that decide whether a line runs) and flows_to (the assignments whose values may reach a line), shape_check (the fields a route's handler sends against the properties its consumers read), api_impact (a route's consumers), both from the program dependence graph `index --pdg` turns on, pattern (structural search with a code snippet; a rewrite comes back as a plan applied by `plan_token`), projects, and estate when an estate is configured) |
 | `minimal` (default) | 8: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 21: the 8 above and `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `compress_diff`, `plan`, `blindspots`, `changes`, `implementations` |
 | `full` | 56: the 21 above and `dependency`, `diff` (the old name of `compress_diff`, kept for one release), `patch`, `preview_edit`, `owners`, `callees`, `trace`, `deadcode`, `deprecated`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint`, `skeleton`, `precheck`, `scope`, `stacktrace`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events`, `upkeep`, `rundiff` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 55 without an estate |
@@ -1113,7 +1113,14 @@ structured result carries the complete capsule under `handoff` (`base_ref`,
 `head_ref`, `built_at_sha`, `index_stale`, `line_mapping`, `caveats`,
 `changed_symbols`, `changed_files`, `unindexed_changes`, `exact_callers`,
 `inferred_callers`, `recommended_tests`, `unresolved`, `truncated_counts`,
-`budget_tokens`, `estimated_tokens`, `stable_context`).
+`budget_tokens`, `estimated_tokens`, `stable_context`, and when there are any,
+`last_failure` and `agent_notes`).
+
+Two sections appear only when they have something to say: the newest command
+output kept in the last day, when it reports a failure (its `sandbox_id`, for
+[`sandbox_query`](#sandbox_query-front-door-action)), and the notes about the
+changed files with the newest others (their numbers, for
+[`memory_search`](#memory_search-front-door-action)). Neither is quoted.
 
 The capsule's text starts with its stable block, before the goal and the
 caveats: the changed files not to open in full (generated, vendored, lock or
@@ -1226,6 +1233,25 @@ An answer holds at most 8,000 bytes of the output, and a line over 400 bytes
 is shortened around the match, so one line of a megabyte is safe to search.
 Only a server for the person at this machine keeps and serves outputs: over
 HTTP, for a token holder and with `--read-only`, the action is refused.
+
+### References between batch items
+
+`batch` runs up to 8 read-only items in order, and a later item's argument can
+be a field of a row an earlier one answered with:
+
+```json
+{"action": "batch", "items": [
+  {"action": "search", "as": "hits", "args": {"query": "validate webhook signatures"}},
+  {"action": "callers", "args": {"name": "$hits[0].name", "path": "$hits[0].path"}}
+]}
+```
+
+A reference is the whole argument: `$`, the item's `as` or its number, an
+optional row (`[0]` when left out) and one of `name`, `path`, `line`, `fqn` or
+`kind`. When it stands for nothing (no such row, an item that failed or comes
+later) that item is not run and a note says why; the others are answered. A
+`$word` no item is named is left as text, so `$this.handler` can be searched
+for.
 
 ### `memory_search` (front-door action)
 
@@ -1734,7 +1760,7 @@ Every tool that takes a symbol accepts it as `name` or as `symbol`; when both ar
 
 `anchor_gone` is a recoverable condition, so it comes back as an ordinary answer with no rows and the way out in its notes, not as `isError`. `invalid_cursor` is a malformed argument and is a tool error (`isError` with the code in the text), as every malformed argument is, not a JSON-RPC error. 
 
-An answer is also limited in size, so a page can hold fewer rows than `limit`. The limit is 24 KB of rendered text, except where the call carries a token budget: `context`'s `max_tokens` (2000 when none is given), `changes`' `budget`, and `budget` on the `graphlume` tool's `search`, `callers`, `callees`, `impact` and `context`. Those hold the whole rendered answer to the budget × 4 bytes. The last rows are left for the next page; only the source of a first row that would not fit by itself is shortened. A page that could hold no row at all carries no cursor and names the budget to repeat the call with. A cursor may be followed with another `budget`. `page.returned` and `page.next_offset` say how many it holds. `search`, `deadcode`, `hotspots` and `owners` take `limit` with their own defaults and no `offset`; `structure` and `busfactor` page with an `offset` of their own and carry no cursor.
+An answer is also limited in size, so a page can hold fewer rows than `limit`. The limit is 24 KB of rendered text, except where the call carries a token budget: `context`'s `max_tokens` (2000 when none is given), `changes`' `budget`, and `budget` on the `graphlume` tool's `search`, `symbol`, `read_symbol`, `explore`, `callers`, `callees`, `references`, `impact`, `context`, `memory_search` and `batch`. Those hold the whole rendered answer to the budget × 4 bytes. The last rows are left for the next page; only the source of a first row that would not fit by itself is shortened. A page that could hold no row at all carries no cursor and names the budget to repeat the call with. A cursor may be followed with another `budget`. `page.returned` and `page.next_offset` say how many it holds. `search`, `deadcode`, `hotspots` and `owners` take `limit` with their own defaults and no `offset`; `structure` and `busfactor` page with an `offset` of their own and carry no cursor.
 
 ## What an answer will not state as fact
 

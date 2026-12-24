@@ -337,7 +337,7 @@ func TestDiscoverCommand(t *testing.T) {
 	}
 	noise := strings.Repeat("=== RUN   TestA\n--- PASS: TestA (0.00s)\n", 400)
 	writeFiles(t, home, map[string]string{".claude/projects/" + discover.Encode(root) + "/sess-1.jsonl": event("1", "Bash", map[string]any{"command": "go vet ./..."}, noise) +
-		"{corrupt\n" + event("2", "Bash", map[string]any{"command": "cargo test"}, noise) +
+		"{corrupt\n" + event("2", "Bash", map[string]any{"command": "cargo bench"}, noise) +
 		event("3", "Read", map[string]any{"file_path": big}, strings.Repeat("line of the file\n", 400)) +
 		event("4", "Grep", map[string]any{"pattern": "ChargeCard"}, strings.Repeat("x.go:1: ChargeCard\n", 200)) +
 		event("5", "Grep", map[string]any{"pattern": "ChargeCard"}, strings.Repeat("x.go:1: ChargeCard\n", 200))})
@@ -345,7 +345,7 @@ func TestDiscoverCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err, out)
 	}
-	for _, want := range []string{"1. Already Optimized via GraphLume Hooks\n   1 verified: 1 commands", "2. Missed Shell Compression Opportunities", `add "cargo test" to wrap_commands`,
+	for _, want := range []string{"1. Already Optimized via GraphLume Hooks\n   1 verified: 1 commands", "2. Missed Shell Compression Opportunities", `add "cargo bench" to wrap_commands`,
 		"3. Missed AST Navigation Opportunities", "billing/settle.go", "repeated grep", "ChargeCard", "1 lines could not be read"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("lacks %q:\n%s", want, out)

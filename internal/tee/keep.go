@@ -80,6 +80,9 @@ func Keep(project, text string, now time.Time) (string, error) {
 	return id, nil
 }
 
+// IsAnswer reports whether an id is one Keep minted, not a command's log.
+func IsAnswer(id string) bool { return answerID.MatchString(id) }
+
 // keptPath is the file an id names. An id is the name of a command's log,
 // with or without its directory and suffix, or one Keep minted; anything else
 // names nothing, so no id can reach another file.

@@ -102,7 +102,7 @@ Give the agent exactly what a task needs, and nothing it does not.
 | `pack` | The repository, or part of it, as one XML, Markdown or JSON prompt with secrets redacted |
 | `minimize-diff` | A unified diff compressed for an agent |
 | `lesson` | A local memory of what context missed, so ranking improves over time |
-| `serve --profile compact` | One front-door MCP tool of about 1,440 tokens instead of the full schema |
+| `serve --profile compact` | One front-door MCP tool of about 1,470 tokens instead of the full schema |
 | `init --claude` | A Claude Code hook that shortens noisy command output (the raw output of a failure is kept in `.graphlume/tee`) and answers a whole-file read or an identifier grep from the index; `gain` lists what the hook shortened and `discover` what it missed. Not part of `init --all` |
 | `statusline install` | Claude Code's status line shows the prompt cache: how long it stays warm, its hit ratio and context used |
 

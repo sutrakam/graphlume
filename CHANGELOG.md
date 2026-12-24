@@ -94,6 +94,11 @@ default* below.
 - `sandbox_query` (front-door action) reads part of an output that was too long to show, by the `sandbox_id` the answer or the wrapped command's output named: a summary, the head, the tail, a range of lines, a regular expression's matches or a value inside JSON. An answer that is one long text and had to be cut is now kept whole, credentials removed, under `.graphlume/tee/answers`. Local servers only.
 - `memory_search` (front-door action) and `graphlume note add|search|show|confirm` find and keep what was learned about the code. A note has a type (`gotcha`, `decision`, `bugfix`, `pattern`) and tags, can be about a whole file, and ranks lower while the code it is about has changed. An answer about code that has notes says so in one line.
 - `search` with a phrase in plain words that few files hold in full also lists the definitions that match some of the words, ranked by their name, comment and body and by the calls between them. It uses no model.
+- A `batch` item can use a field of a row an earlier item answered with: name the item with `as` and pass `$hits.name`, `$hits[2].path` or, by its number, `$1.line`. An item whose reference stands for nothing is not run; the others are.
+- `budget` is also read by `symbol`, `read_symbol`, `explore`, `references`, `memory_search` and `batch`. `read_symbol` shows a definition that does not fit as its signature, or its place, never in part.
+- `handoff` names the last command output that failed and the notes about the changed code.
+- `tools/list`, `prompts/list` and the resource lists carry a `ttlMs` of 5 minutes, so a client on MCP 2026-07-28 can keep them.
+- `graphlume exec -- <command>` is `graphlume hook wrap` under a name to type. Cargo, `golangci-lint` and Maven are wrapped by default, and Maven's passing tests and downloads are dropped.
 
 ### Agents and MCP
 - **`trace` does not grade a route through a reference as proven.** With the default kinds, a route with a hop that is not a call is `strong` at most and says how many hops are references; `kinds=["CALLS"]` asks for calls only.

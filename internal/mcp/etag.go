@@ -136,7 +136,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 	}
 	if act := strings.ToLower(strings.TrimSpace(args.Action)); args.Budget != 0 && !readsBudget(act) {
 		return failWith("invalid_argument",
-			"Omit budget, or use it with search, callers, callees, impact, context, pack, handoff or changes.",
+			"Omit budget, or use it with "+budgetActionNames+".",
 			"action %q reads no budget", act)
 	} else if budgetActions[act] {
 		ctx = withBudget(ctx, args.Budget)

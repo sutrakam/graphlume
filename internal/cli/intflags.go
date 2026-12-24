@@ -45,6 +45,7 @@ var intFlagMinimum = map[string]int{
 	"graphlume guard diff --threshold":     0,
 	"graphlume handoff --budget":           intFlagOwnRange,
 	"graphlume hook wrap --max-tokens":     0,
+	"graphlume exec --max-tokens":          0,
 	"graphlume hotspots --commits":         1,
 	"graphlume impact --depth":             0,
 	"graphlume impact --max-seeds":         0,

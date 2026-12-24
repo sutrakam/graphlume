@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -223,5 +224,23 @@ func TestWrapReadsNoShellStartupFile(t *testing.T) {
 		if out, code := wrap(t, root, args...); out != "hi\n" || code != 0 {
 			t.Errorf("%q: exit %d %q", args, code, out)
 		}
+	}
+}
+
+// TestExecIsHookWrap: graphlume exec prints what hook wrap prints, and exits
+// with the command's code, outside any project too.
+func TestExecIsHookWrap(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX commands")
+	}
+	dir := t.TempDir()
+	t.Chdir(dir)
+	args := []string{"--", "sh", "-c", `printf -- '--- PASS: TestA (0.00s)\nboom\n'; exit 5`}
+	want, _, wantCode := execute(dir, append([]string{"hook", "wrap"}, args...)...)
+	got, errOut, code := execute(dir, append([]string{"exec"}, args...)...)
+	log := regexp.MustCompile(`\.graphlume/tee/\S+`)
+	got, want = log.ReplaceAllString(got, "LOG"), log.ReplaceAllString(want, "LOG")
+	if code != 5 || code != wantCode || errOut != "" || got != want || !strings.Contains(got, "boom") || strings.Contains(got, "PASS: TestA") {
+		t.Errorf("exec: exit %d, stderr %q\n%s\nhook wrap: exit %d\n%s", code, errOut, got, wantCode, want)
 	}
 }

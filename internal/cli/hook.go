@@ -64,13 +64,18 @@ need nothing but this binary.`,
 		// opens the request ledger: this runs before every tool call. The root
 		// guard still applies, but a hook must never fail the user's call, so
 		// as root it does not refuse: it writes nothing (hookReadOnly).
-		PersistentPreRunE: func(c *cobra.Command, _ []string) error {
-			g.hookReadOnly = refuseRoot(effectiveUID(), os.Getenv("SUDO_USER"), g.AllowRoot, c.CommandPath()) != nil
-			return nil
-		},
+		PersistentPreRunE: hookRootGuard(g),
 	}
 	cmd.AddCommand(newHookPreToolCmd(g), newHookPostToolCmd(g), newHookWrapCmd(g), newHookFreshnessCmd(g))
 	return cmd
+}
+
+// hookRootGuard notes whether the command may write, and refuses nothing.
+func hookRootGuard(g *Global) func(*cobra.Command, []string) error {
+	return func(c *cobra.Command, _ []string) error {
+		g.hookReadOnly = refuseRoot(effectiveUID(), os.Getenv("SUDO_USER"), g.AllowRoot, c.CommandPath()) != nil
+		return nil
+	}
 }
 
 func newHookPreToolCmd(g *Global) *cobra.Command {

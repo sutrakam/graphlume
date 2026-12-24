@@ -33,7 +33,7 @@ func TestFrontdoorBudgetIsOneName(t *testing.T) {
 		t.Fatalf("budget did not reach handoff: %s", raw)
 	}
 
-	res = callTool(t, fs.sess, "graphlume", map[string]any{"action": "symbol", "name": "leaf", "budget": 500})
+	res = callTool(t, fs.sess, "graphlume", map[string]any{"action": "overview", "budget": 500})
 	if !res.IsError || !strings.Contains(resultText(res), "budget") {
 		t.Errorf("an action that reads no budget must refuse one, not ignore it:\n%s", resultText(res))
 	}
