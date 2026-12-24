@@ -43,6 +43,8 @@ type Options struct {
 	// memName names an in-memory database instead of a fresh name; the
 	// migrated template uses it so new memory stores can copy it.
 	memName string
+	// rolledBack: a dead transaction was undone and this is the second try.
+	rolledBack bool
 }
 
 // DB wraps a *sql.DB with GraphLume's connection policy applied.
@@ -318,6 +320,12 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 			var n int
 			if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master`).Scan(&n); err != nil {
 				_ = db.Close()
+				if opts.ReadOnly && needsRollback(err) && !opts.rolledBack {
+					if rerr := rollBackDeadTransaction(ctx, path); rerr == nil {
+						opts.rolledBack = true
+						return Open(ctx, opts)
+					}
+				}
 				if IsCorrupt(err) {
 					return nil, &ErrCorrupt{Path: path, Cause: err}
 				}
