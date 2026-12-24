@@ -165,6 +165,7 @@ var jsonKeySkipped = map[string]string{
 	"hook pre-tool":         "answers an agent's hook in the agent's own protocol, whose field names the agent fixes",
 	"hook post-tool":        "answers an agent's hook in the agent's own protocol, whose field names the agent fixes",
 	"hook freshness":        "answers an agent's hook in the agent's own protocol, whose field names the agent fixes",
+	"lock release":          "needs the id of a lock the walk took; TestLockAcrossWorktrees decodes its JSON, whose key is released",
 	"ps profile":            "needs a running GraphLume process to profile; TestPsProfileHeapWritten covers it, and its keys are pid, kind, path, project",
 	"traces import":         "needs a profile file of its own; TestImportPprofEdges covers it, and its keys are format, tier, calls, edges, unresolved",
 	"serve":                 "speaks MCP on standard input and output",

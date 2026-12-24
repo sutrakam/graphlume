@@ -53,7 +53,7 @@ func TestLockAcrossWorktrees(t *testing.T) {
 		t.Errorf("%v\n%s", err, out)
 	}
 
-	if out, err := run(t, root, "lock", "release", held[0].ID); err != nil || !strings.Contains(out, "released 1") {
+	if out, err := run(t, root, "--json", "lock", "release", held[0].ID); err != nil || !strings.Contains(out, `"released": 1`) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if out := postToolEdit(t, hookUntimed(), root, "Edit", charge); strings.Contains(out, "lock") {
