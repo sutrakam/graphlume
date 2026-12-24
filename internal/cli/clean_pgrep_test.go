@@ -110,15 +110,27 @@ func TestCleanSelfRemovesGLLink(t *testing.T) {
 	}
 }
 
+// TestStandInProcess is not a test: started by the one below, it stays alive
+// until it is killed.
+func TestStandInProcess(t *testing.T) {
+	if os.Getenv("GRAPHLUME_TEST_STAND_IN") == "" {
+		t.Skip("only runs as another test's process")
+	}
+	time.Sleep(30 * time.Second)
+}
+
 // A GraphLume process started as gl is stopped by clean; a program of some
 // other file that happens to be named gl is not.
 func TestShortNameProcessIsOursOnlyWhenSameFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no ps or /proc on Windows")
 	}
-	real, err := exec.LookPath("sleep")
+	// This test binary is the stand-in: a system tool can be one program that
+	// goes by the name it is started as (sleep on current Ubuntu) and exits
+	// when that name is gl.
+	real, err := os.Executable()
 	if err != nil {
-		t.Skip("no sleep")
+		t.Fatal(err)
 	}
 	if real, err = filepath.EvalSymlinks(real); err != nil {
 		t.Fatal(err)
@@ -127,7 +139,8 @@ func TestShortNameProcessIsOursOnlyWhenSameFile(t *testing.T) {
 	if err := os.Symlink(real, gl); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(gl, "30") //nolint:gosec // a stand-in process named gl
+	cmd := exec.Command(gl, "-test.run=^TestStandInProcess$") //nolint:gosec // a stand-in process named gl
+	cmd.Env = append(os.Environ(), "GRAPHLUME_TEST_STAND_IN=1")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

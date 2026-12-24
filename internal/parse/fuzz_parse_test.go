@@ -201,6 +201,7 @@ func FuzzParse(f *testing.F) {
 	reg := NewRegistry(WithParseCeiling(fuzzCeiling), WithMaxSourceBytes(fuzzMaxSource))
 	langs := fuzzLanguages(reg)
 	addFixtureSeeds(f, langs)
+	loaded := map[string]bool{}
 	f.Fuzz(func(t *testing.T, li uint16, src []byte) {
 		lang := langs[int(li)%len(langs)]
 		p := reg.ForLanguage(lang)
@@ -208,6 +209,12 @@ func FuzzParse(f *testing.F) {
 			t.Skip()
 		}
 		path := "src/Input." + lang
+		// The first parse of a language loads its grammar, which for the largest
+		// takes longer than the watchdog allows under the race detector.
+		if !loaded[lang] {
+			loaded[lang] = true
+			_, _ = p.Parse(context.Background(), path, []byte("x\n"))
+		}
 		run := func(text []byte) *Result {
 			before := RecoveredPanics.Load()
 			start := time.Now()
