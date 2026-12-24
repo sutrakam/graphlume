@@ -108,3 +108,31 @@ func TestPostToolEditNamesInvariants(t *testing.T) {
 		t.Errorf("the invariant is not named: %q", out)
 	}
 }
+
+// TestGuardReportsFormsAndRemovals: an arrow function that changed and a
+// function that was taken away are reported with their callers, and the one
+// left alone beside them is not.
+func TestGuardReportsFormsAndRemovals(t *testing.T) {
+	parallelTest(t)
+	root := t.TempDir()
+	const auth = "export const authorize = (u) => {\n  return u.ok;\n};\nexport function gone(u) {\n  return u.no;\n}\nexport function same(u) {\n  return u.id;\n}\n"
+	files := map[string]string{"src/auth.js": auth}
+	for _, n := range []string{"a", "b", "c"} {
+		files["src/"+n+".js"] = "import { authorize, gone, same } from './auth.js';\nexport function " + n + "(u) {\n  return authorize(u) && gone(u) && same(u);\n}\n"
+	}
+	writeFiles(t, root, files)
+	gitRepo(t, root, nil)
+	for _, args := range [][]string{{"init"}, {"index"}} {
+		if out, err := run(t, root, args...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	head := strings.Replace(auth, "return u.ok", "return true", 1)
+	head = strings.Replace(head, "export function gone(u) {\n  return u.no;\n}\n", "", 1)
+	must(t, os.WriteFile(filepath.Join(root, "src", "auth.js"), []byte(head), 0o600))
+	got := guardRules(guardJSON(t, root, "--threshold", "2"))
+	blast := diffguard.RuleUncoveredBlastRadius + " src/auth.js::"
+	if got[blast+"authorize"] != 1 || got[blast+"gone"] != 1 || got[blast+"same"] != 0 {
+		t.Errorf("findings: %v", got)
+	}
+}

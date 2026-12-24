@@ -43,6 +43,11 @@ func (r *Response) wholeText() string {
 	return r.Items[0].Excerpt
 }
 
+// wasCut reports an answer that would say its text is whole and no longer is.
+func (r *Response) wasCut() bool {
+	return r.cutSummary != "" && len(r.Items) == 1 && strings.HasSuffix(r.Items[0].Excerpt, truncatedMark)
+}
+
 // keepCutText keeps whole, an answer's text before Bound, when Bound cut it,
 // and says in the answer how to read the rest. The id follows from the text,
 // so the same question gives the same answer byte for byte. A text that could

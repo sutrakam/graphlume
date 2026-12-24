@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -45,6 +46,8 @@ const (
 	maxLockNote = 200
 	// maxLockPath bounds a target, in bytes.
 	maxLockPath = 1024
+	// maxLockSymbol bounds the symbol, in bytes.
+	maxLockSymbol = 256
 	// lockBusy is how long a write waits for another process's.
 	lockBusy = 5 * time.Second
 )
@@ -369,7 +372,18 @@ func LocksElsewhere(live []Lock, worktree string, paths []string) []Lock {
 	return out
 }
 
+// OutsidePath reports a path that is not one below the directory it is
+// relative to: an absolute one, on any system, or one that climbs out.
+func OutsidePath(p string) bool {
+	p = strings.ReplaceAll(strings.TrimSpace(p), `\`, "/")
+	drive := len(p) >= 2 && p[1] == ':' && (p[0]|0x20 >= 'a' && p[0]|0x20 <= 'z')
+	clean := path.Clean(p)
+	return path.IsAbs(p) || drive || clean == ".." || strings.HasPrefix(clean, "../")
+}
+
 // cleanTarget is t with a clean slash path relative to the repository's top.
+// Agents in other worktrees are shown both parts, so a symbol is one word and
+// neither may hold a credential.
 func cleanTarget(t LockTarget) (LockTarget, error) {
 	p := strings.ReplaceAll(strings.TrimSpace(t.Path), `\`, "/")
 	dir := strings.HasSuffix(p, "/")
@@ -377,13 +391,18 @@ func cleanTarget(t LockTarget) (LockTarget, error) {
 		return len(s) > maxLockPath || !utf8.ValidString(s) || strings.ContainsFunc(s, unicode.IsControl)
 	}
 	sym := strings.TrimSpace(t.Symbol)
-	if p == "" || bad(p) || bad(sym) || path.IsAbs(p) {
+	if p == "" || bad(p) || OutsidePath(p) {
 		return t, fmt.Errorf("%w: give a path inside the repository", ErrLockTarget)
+	}
+	if bad(sym) || len(sym) > maxLockSymbol || strings.ContainsFunc(sym, unicode.IsSpace) {
+		return t, fmt.Errorf("%w: name a symbol as the index does, one word of at most %d bytes, or lock its file", ErrLockTarget, maxLockSymbol)
+	}
+	for _, s := range []string{p, sym} {
+		if _, found := security.Redact(s); len(found) > 0 {
+			return t, fmt.Errorf("%w: the name looks like a credential", ErrLockTarget)
+		}
 	}
 	p = path.Clean(p)
-	if p == ".." || strings.HasPrefix(p, "../") {
-		return t, fmt.Errorf("%w: give a path inside the repository", ErrLockTarget)
-	}
 	if dir || p == "." {
 		if sym != "" {
 			return t, fmt.Errorf("%w: a symbol is in a file, not a directory", ErrLockTarget)
@@ -394,14 +413,19 @@ func cleanTarget(t LockTarget) (LockTarget, error) {
 }
 
 // LockAdvice says each lock in one line, the first n and a count of the rest.
-// The note is left out: it is another agent's text.
+// The note is left out: it is another agent's text. So is a path, which is
+// quoted when it holds a space and could be read as a sentence.
 func LockAdvice(locks []Lock, n int) []string {
 	var out []string
 	for i, k := range locks {
 		if i == n {
 			return append(out, fmt.Sprintf("%d more locks held in other worktrees cover this code.", len(locks)-n))
 		}
-		out = append(out, fmt.Sprintf("Locked elsewhere: an agent in worktree %s holds a lock on %s until %s.", k.Worktree, k.LockTarget, k.Expires.Format("15:04 MST")))
+		target := k.LockTarget.String()
+		if strings.ContainsFunc(target, unicode.IsSpace) {
+			target = strconv.Quote(target)
+		}
+		out = append(out, fmt.Sprintf("Locked elsewhere: an agent in worktree %s holds a lock on %s until %s.", k.Worktree, target, k.Expires.Format("15:04 MST")))
 	}
 	return out
 }

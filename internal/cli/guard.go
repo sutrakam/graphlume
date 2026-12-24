@@ -221,7 +221,8 @@ func boundaryRulesFromConfig(cfg config.Config) []diffguard.BoundaryRule {
 // indexChecks are the checks that read the index: which changed functions
 // many callers rest on with no linked test changed too, and which approved
 // invariants the change is under. changed maps each changed file to the
-// functions changed in it; nil means any of them may be. No index, or one that
+// functions of it, true for those that changed; one it does not name may have
+// changed, so nil means any of them. No index, or one that
 // cannot be read, gives no finding.
 func indexChecks(ctx context.Context, dbPath string, changed map[string]map[string]bool, threshold int) []diffguard.Finding {
 	if len(changed) == 0 || dbPath == "" {
@@ -241,6 +242,14 @@ func indexChecks(ctx context.Context, dbPath string, changed map[string]map[stri
 		return nil
 	}
 	return append(checkIndexBlastRadius(ctx, db, reg, run.ID, changed, threshold), checkInvariants(ctx, reg, changed)...)
+}
+
+// mayHaveChanged reports whether the change may touch a function the index
+// holds. One the comparison did not see, in a form it does not read, counts as
+// changed: a warning too many is better than one that is missing.
+func mayHaveChanged(names map[string]bool, name string) bool {
+	differs, seen := names[name]
+	return differs || !seen
 }
 
 // checkIndexBlastRadius is the uncovered blast-radius check (AST004).
@@ -278,7 +287,7 @@ func checkIndexBlastRadius(ctx context.Context, db *store.DB, reg *registry.Regi
 		var syms []symbol
 		for rows.Next() {
 			var s symbol
-			if rows.Scan(&s.id, &s.name, &s.line) == nil && (names == nil || names[s.name]) {
+			if rows.Scan(&s.id, &s.name, &s.line) == nil && mayHaveChanged(names, s.name) {
 				syms = append(syms, s)
 			}
 		}
@@ -368,8 +377,10 @@ func checkInvariants(ctx context.Context, reg *registry.Registry, changed map[st
 	seen := map[string]bool{}
 	for _, p := range paths {
 		keys := []string{""}
-		for name := range changed[p] {
-			keys = append(keys, p+"::"+name)
+		for name, differs := range changed[p] {
+			if differs {
+				keys = append(keys, p+"::"+name)
+			}
 		}
 		sort.Strings(keys)
 		for _, key := range keys {

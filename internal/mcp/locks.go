@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"strings"
 	"time"
 
@@ -40,7 +41,7 @@ func (s *Server) lockCode(ctx context.Context, req *sdk.CallToolRequest, args lo
 		if err != nil {
 			return failFrom(err, "read the locks: %v", err)
 		}
-		live = scope.Project(live)
+		live = s.showLocks(scope.Project(live))
 		resp.Summary = fmt.Sprintf("%s in this repository's worktrees.", pluralCount(len(live), "live lock"))
 		resp.Items = lockItems(live, scope.Worktree)
 		return s.reply(ctx, req, resp)
@@ -68,6 +69,9 @@ func (s *Server) lockCode(ctx context.Context, req *sdk.CallToolRequest, args lo
 
 	r := sharedstore.LockRequest{ID: id, Worktree: scope.Worktree, Note: args.Note}
 	if p := strings.TrimSpace(args.Path); p != "" {
+		if sharedstore.OutsidePath(p) {
+			return failWith("invalid_argument", "Pass the path as the index names it, relative to the project's root.", "path must be inside the project")
+		}
 		if !inPathScope(s.deps.PathScope, p) {
 			return failWith("permission_denied", "Lock a path this server serves.", "the path is outside this server's scope")
 		}
@@ -80,14 +84,13 @@ func (s *Server) lockCode(ctx context.Context, req *sdk.CallToolRequest, args lo
 		return lockFailure(err)
 	}
 	if len(conflicts) > 0 {
-		conflicts = scope.Project(conflicts)
+		conflicts = s.showLocks(scope.Project(conflicts))
 		resp.Summary = "Not locked: another agent holds a lock on this code. Work on something else, or wait until it is released or expires."
 		resp.Items = lockItems(conflicts, scope.Worktree)
 		return s.reply(ctx, req, resp)
 	}
-	held = scope.Project(held)
 	resp.Summary = fmt.Sprintf("Locked until %s. lock_id: %s", held[0].Expires.Format("15:04 MST"), held[0].ID)
-	resp.Items = lockItems(held, scope.Worktree)
+	resp.Items = lockItems(s.showLocks(scope.Project(held)), scope.Worktree)
 	resp.Notes = append(resp.Notes, "The lock is advice to the other agents and stops no edit. Pass lock_id to extend it or add a path, "+
 		"and kind 'release' with it when you are done.")
 	return s.reply(ctx, req, resp)
@@ -101,6 +104,27 @@ func lockFailure(err error) (*sdk.CallToolResult, *Response, error) {
 		return failEcho("invalid_argument", "The text under SOURCE EVIDENCE says what is wrong with the request.", "the lock was refused"+errEvidenceTail, err.Error())
 	}
 	return failFrom(err, "write the lock: %v", err)
+}
+
+// showLocks is what this server's client may see of locks: those on paths it
+// is served, and, unless the client is the person at this machine, a holder's
+// folder by its name and not by its place on the disk.
+func (s *Server) showLocks(locks []sharedstore.Lock) []sharedstore.Lock {
+	var out []sharedstore.Lock
+	own := ""
+	if !s.deps.KeepOutputs {
+		own = sharedstore.LockScopeOf(s.deps.Config.RepoRoot).Worktree
+	}
+	for _, k := range locks {
+		if len(s.deps.PathScope) > 0 && !inPathScope(s.deps.PathScope, k.Path) {
+			continue
+		}
+		if own != "" && k.Worktree != own {
+			k.Worktree = path.Base(strings.ReplaceAll(k.Worktree, `\`, "/"))
+		}
+		out = append(out, k)
+	}
+	return out
 }
 
 // lockItems lists locks. The holder's note is another agent's text, so it is
@@ -137,5 +161,5 @@ func (s *Server) noteLocks(ctx context.Context, resp *Response, paths []string) 
 	if err != nil || len(live) == 0 {
 		return
 	}
-	resp.Notes = append(resp.Notes, sharedstore.LockAdvice(scope.Project(sharedstore.LocksElsewhere(live, scope.Worktree, scope.Paths(paths))), maxLocksNoted)...)
+	resp.Notes = append(resp.Notes, sharedstore.LockAdvice(s.showLocks(scope.Project(sharedstore.LocksElsewhere(live, scope.Worktree, scope.Paths(paths)))), maxLocksNoted)...)
 }

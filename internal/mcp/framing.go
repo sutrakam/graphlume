@@ -291,6 +291,10 @@ type Response struct {
 	// file's skeleton to its first import.
 	wholeExcerpt bool
 
+	// cutSummary replaces Summary when Bound cuts a wholeExcerpt answer whose
+	// summary says that all of the text is there.
+	cutSummary string
+
 	// memoryHint is the note attachMemoryHint added. The etag covers it, so an
 	// answer is sent again once a note about its subject is written.
 	memoryHint string

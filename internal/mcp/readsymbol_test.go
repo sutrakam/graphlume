@@ -96,6 +96,9 @@ func TestCutAnswerIsKeptAndReadOn(t *testing.T) {
 	if len(told) != 1 || told[0] != (SparedAnswer{Path: "calc.go", FileBytes: int64(len(src)), FileLines: 2006, Shown: int64(len(r.Items[0].Excerpt))}) {
 		t.Errorf("the savings ledger was told %+v", told)
 	}
+	if strings.Contains(r.Summary, ", whole") || strings.Contains(text, "symbol_hash: ") || !strings.Contains(r.Summary, "not whole") {
+		t.Errorf("a cut answer says it is whole, or gives the hash that vouches for it: %s", r.Summary)
+	}
 	m := regexp.MustCompile(`sandbox_id: \\?"(ans-[0-9a-f]{16})\\?".*line: (\d+)`).FindStringSubmatch(text)
 	if m == nil {
 		t.Fatalf("the cut answer names no sandbox_id:\n%s", clipRunes(text, 900))

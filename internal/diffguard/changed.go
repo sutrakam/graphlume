@@ -12,10 +12,12 @@ import (
 	"github.com/sutrakam/graphlume/internal/security"
 )
 
-// ChangedFunctions names the functions and methods of a file whose text
-// differs between two versions of it, or that only the second has. The
-// methods of two types that share a name are one entry. ok is false for a
-// language the engine does not read.
+// ChangedFunctions names every function and method in either version of a
+// file, true for one whose text differs between them or that only one of them
+// has: a function taken away is a change to its callers. The methods of two
+// types that share a name are one entry. A name that is absent is a form the
+// engine does not read, so nothing is known of it. ok is false for a language
+// the engine does not read.
 func (e *Engine) ChangedFunctions(ctx context.Context, path string, baseContent, headContent []byte) (names map[string]bool, ok bool, err error) {
 	lang := DetectLanguage(path)
 	if lang == "" {
@@ -27,7 +29,10 @@ func (e *Engine) ChangedFunctions(ctx context.Context, path string, baseContent,
 	}
 	names = map[string]bool{}
 	for name, texts := range after.texts {
-		if !slices.Equal(texts, before.texts[name]) {
+		names[name] = !slices.Equal(texts, before.texts[name])
+	}
+	for name := range before.texts {
+		if _, ok := after.texts[name]; !ok {
 			names[name] = true
 		}
 	}

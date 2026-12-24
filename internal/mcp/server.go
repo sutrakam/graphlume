@@ -1347,6 +1347,10 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 	whole := r.wholeText()
 	r.Bound(s.limits)
 	s.keepCutText(r, whole)
+	if r.wasCut() {
+		base = r.cutSummary
+		r.Summary = base
+	}
 
 	// Grade AFTER bounding, then re-bound, because each depends on the other:
 	// a verdict computed before Bound describes results the agent never
@@ -1385,6 +1389,9 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 		r.gradeSelf()
 		r.reconcileEpistemic()
 		r.attachWeakConfidenceNote()
+		if r.wasCut() {
+			base = r.cutSummary
+		}
 		r.Summary = r.lead() + base
 	})
 

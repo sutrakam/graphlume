@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -21,7 +22,8 @@ func newLockCmd(g *Global) *cobra.Command {
 		Long: `Takes an advisory lock on files, directories or symbols, for the agents and
 people working in the repository's other worktrees. A lock stops nothing: an
 agent that edits, or asks what a change touches, is told that the code is
-locked, by which worktree and until when.
+locked, by which worktree and until when. A relative path is one from the
+folder you are in.
 
 A lock has an id, which extends or releases it, and expires by itself, so one
 left behind by an agent that died does not stay. Locks are kept on this
@@ -32,15 +34,21 @@ machine, in one file per repository under ~/.graphlume/stores/locks.`,
 }
 
 // lockTarget is the target a file, directory/ or file::symbol argument names,
-// as the locks of the repository name it.
-func lockTarget(root string, scope sharedstore.LockScope, arg string) (sharedstore.LockTarget, error) {
+// as the locks of the repository name it. A relative argument is one from cwd,
+// as for any command, when cwd is in the project; one that names nothing there
+// but something below the project's root is taken from the root.
+func lockTarget(root, cwd string, scope sharedstore.LockScope, arg string) (sharedstore.LockTarget, error) {
 	p, symbol, _ := strings.Cut(arg, "::")
 	dir := strings.HasSuffix(p, "/") || strings.HasSuffix(p, string(filepath.Separator))
 	rel := filepath.FromSlash(p)
 	if filepath.IsAbs(rel) {
 		var err error
-		if rel, err = filepath.Rel(root, rel); err != nil {
+		if rel, err = relBelow(root, rel); err != nil {
 			return sharedstore.LockTarget{}, exitUsage(fmt.Errorf("%s is outside %s", p, root))
+		}
+	} else if below, err := relBelow(root, cwd); err == nil && below != "." {
+		if here := filepath.Join(below, rel); pathExists(filepath.Join(root, here)) || !pathExists(filepath.Join(root, rel)) {
+			rel = here
 		}
 	}
 	p = filepath.ToSlash(filepath.Clean(rel))
@@ -51,6 +59,37 @@ func lockTarget(root string, scope sharedstore.LockScope, arg string) (sharedsto
 		p += "/"
 	}
 	return sharedstore.LockTarget{Path: scope.Prefix + p, Symbol: symbol}, nil
+}
+
+// relBelow is p relative to root, an error when p is not in it. Either may be
+// reached through a symlink.
+func relBelow(root, p string) (string, error) {
+	rel, err := filepath.Rel(root, p)
+	if err == nil && !sharedstore.OutsidePath(rel) {
+		return rel, nil
+	}
+	rel, err = filepath.Rel(realPath(root), realPath(p))
+	if err == nil && sharedstore.OutsidePath(rel) {
+		err = fmt.Errorf("%s is outside %s", p, root)
+	}
+	return rel, err
+}
+
+// realPath is p with the symlinks of its longest existing part resolved.
+func realPath(p string) string {
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		return real
+	}
+	dir := filepath.Dir(p)
+	if dir == p {
+		return p
+	}
+	return filepath.Join(realPath(dir), filepath.Base(p))
+}
+
+func pathExists(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
 }
 
 func newLockAcquireCmd(g *Global) *cobra.Command {
@@ -68,10 +107,17 @@ func newLockAcquireCmd(g *Global) *cobra.Command {
 				return exitUsage(errors.New("name what to lock, or pass --id to extend a lock"))
 			}
 			root := g.Config().RepoRoot
+			if abs, err := filepath.Abs(root); err == nil {
+				root = abs
+			}
+			cwd, err := os.Getwd()
+			if err != nil {
+				cwd = root
+			}
 			scope := sharedstore.LockScopeOf(root)
 			r := sharedstore.LockRequest{ID: id, Worktree: scope.Worktree, Note: note, TTL: ttl}
 			for _, a := range args {
-				t, err := lockTarget(root, scope, a)
+				t, err := lockTarget(root, cwd, scope, a)
 				if err != nil {
 					return err
 				}

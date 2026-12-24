@@ -65,3 +65,35 @@ func TestLockAcrossWorktrees(t *testing.T) {
 		}
 	}
 }
+
+// TestLockTargetFromASubfolder: a relative path is one from the folder the
+// command runs in, and names the same file as from the top.
+func TestLockTargetFromASubfolder(t *testing.T) {
+	parallelTest(t)
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{"pay/settle.go": "package pay\n", "top.go": "package x\n", "pay/in/x.go": "package in\n"})
+	pay := filepath.Join(root, "pay")
+	real, err := filepath.EvalSymlinks(pay)
+	must(t, err)
+	for _, c := range []struct{ cwd, arg, want string }{
+		{pay, "settle.go", "sub/pay/settle.go"},
+		{real, "settle.go::Settle", "sub/pay/settle.go::Settle"},
+		{pay, "in/", "sub/pay/in/"},
+		{pay, "../top.go", "sub/top.go"},
+		{pay, "pay/settle.go", "sub/pay/settle.go"}, // named from the root
+		{pay, "new.go", "sub/pay/new.go"},           // not written yet
+		{root, "pay/settle.go", "sub/pay/settle.go"},
+		{t.TempDir(), "pay/settle.go", "sub/pay/settle.go"},
+		{pay, filepath.Join(real, "settle.go"), "sub/pay/settle.go"},
+	} {
+		got, err := lockTarget(root, c.cwd, sharedstore.LockScope{Prefix: "sub/"}, c.arg)
+		if err != nil || got.String() != c.want {
+			t.Errorf("%s in %s: %s, %v; want %s", c.arg, c.cwd, got, err, c.want)
+		}
+	}
+	for _, arg := range []string{"../../x.go", filepath.Join(filepath.Dir(root), "x.go")} {
+		if got, err := lockTarget(root, pay, sharedstore.LockScope{}, arg); err == nil {
+			t.Errorf("%s is locked as %s", arg, got)
+		}
+	}
+}

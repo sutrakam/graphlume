@@ -2,6 +2,7 @@ package diffguard
 
 import (
 	"context"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -18,18 +19,69 @@ func TestChangedFunctions(t *testing.T) {
 		"one body":       {strings.Replace(base, "return 2", "return 20", 1), "B"},
 		"one of two M":   {strings.Replace(base, "return 4", "return 40", 1), "M"},
 		"added":          {base + "\nfunc C() {}\n", "C"},
-		"one is removed": {strings.Replace(base, "func A() int { return 1 }\n", "", 1), ""},
+		"one is removed": {strings.Replace(base, "func A() int { return 1 }\n", "", 1), "A"},
 	} {
 		got, ok, err := e.ChangedFunctions(context.Background(), "p/p.go", []byte(base), []byte(c.head))
 		if err != nil || !ok {
 			t.Fatalf("%s: %v %v", name, ok, err)
 		}
-		if (c.want == "" && len(got) != 0) || (c.want != "" && (len(got) != 1 || !got[c.want])) {
-			t.Errorf("%s: changed %v, want %q", name, got, c.want)
+		if g := changedNames(got); g != c.want {
+			t.Errorf("%s: changed %q, want %q", name, g, c.want)
 		}
 	}
 	if _, ok, err := e.ChangedFunctions(context.Background(), "notes.md", nil, []byte("x")); ok || err != nil {
 		t.Errorf("a file no grammar reads: %v %v", ok, err)
+	}
+}
+
+func changedNames(names map[string]bool) string {
+	var out []string
+	for n, differs := range names {
+		if differs {
+			out = append(out, n)
+		}
+	}
+	sort.Strings(out)
+	return strings.Join(out, " ")
+}
+
+// TestChangedFunctionsReadsTheFormsTheIndexStores: a function the index holds
+// in another form than a plain declaration is still seen to change, and an
+// unchanged one beside it is still seen not to.
+func TestChangedFunctionsReadsTheFormsTheIndexStores(t *testing.T) {
+	const js = "export const arrow = async (u) => {\n  return u.a;\n};\nconst expr = function (u) { return u.b; };\nvar old = function* (u) { yield u.c; };\nexport function* gen(u) { yield u.d; }\nclass K { m(u) { return u.e; } }\nexport const same = () => 1;\nexport const LIMIT = 5;\n"
+	const tsx = "class C {\n  @Guarded()\n  pay(): number { return 1; }\n  same(): number { return 2; }\n}\n"
+	const py = "@requires_auth\n@traced\ndef pay():\n    return 1\n\ndef same():\n    return 2\n"
+	const java = "class P { P(int a) { this.a = a; } void same() {} }\n"
+	for _, c := range []struct{ path, base, from, to, want string }{
+		{"a.js", js, "u.a", "true", "arrow"},
+		{"a.js", js, "u.b", "true", "expr"},
+		{"a.js", js, "u.c", "true", "old"},
+		{"a.js", js, "u.d", "true", "gen"},
+		{"a.js", js, "u.e", "true", "m"},
+		{"a.ts", js, "u.a", "true", "arrow"},
+		{"a.js", js, "LIMIT = 5", "LIMIT = 6", ""},
+		{"a.js", js, "export const arrow = async (u) => {\n  return u.a;\n};\n", "", "arrow"},
+		{"a.js", js, "const arrow", "const renamed", "arrow renamed"},
+		{"a.ts", tsx, "  @Guarded()\n", "", "pay"},
+		{"a.py", py, "@requires_auth\n", "", "pay"},
+		{"a.py", py, "return 1", "return 3", "pay"},
+		{"P.java", java, "= a;", "= 0;", "P"},
+	} {
+		if !strings.Contains(c.base, c.from) {
+			t.Fatalf("%s holds no %q", c.path, c.from)
+		}
+		got, ok, err := NewEngine().ChangedFunctions(context.Background(), c.path, []byte(c.base), []byte(strings.Replace(c.base, c.from, c.to, 1)))
+		if err != nil || !ok {
+			t.Fatalf("%s: %v %v", c.path, ok, err)
+		}
+		if g := changedNames(got); g != c.want {
+			t.Errorf("%s, %q to %q: changed %q, want %q", c.path, c.from, c.to, g, c.want)
+		}
+	}
+	got, _, err := NewEngine().ChangedFunctions(context.Background(), "a.js", []byte(js), nil)
+	if g := changedNames(got); err != nil || g != "arrow expr gen m old same" {
+		t.Errorf("an emptied file: %v %q", err, g)
 	}
 }
 

@@ -72,6 +72,10 @@ func (s *Server) readSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 			Confidence: t.Confidence, Source: t.Source, Why: "whole_symbol", Excerpt: shown, ContentHash: indexed.ContentHash,
 		}},
 		wholeExcerpt: true,
+		// No symbol_hash: an edit made with it would pass for one by an agent
+		// that read the lines it cannot see here.
+		cutSummary: fmt.Sprintf("%s (%s) at %s:%d-%d, not whole: it is too long for one answer. Do not replace its body from this text; edit the lines you mean (edit_symbol) or read the rest first.",
+			t.Name, t.Kind, t.FilePath, t.StartLine, t.EndLine),
 	}
 	if note := sel.note(q); note != "" {
 		r.Notes = append(r.Notes, note)

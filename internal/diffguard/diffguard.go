@@ -191,9 +191,25 @@ type importHit struct {
 	path string
 }
 
+// addText records the text of a function, its decorators included: taking
+// @requires_auth off one changes what it does.
+func (f *fileFacts) addText(name string, def *ts.Node, lang *ts.Language, src []byte) {
+	if name == "" {
+		return
+	}
+	start, end := def.StartByte(), def.EndByte()
+	if p := def.Parent(); p != nil && p.Type(lang) == "decorated_definition" {
+		start = p.StartByte()
+	}
+	for n := def.PrevSibling(); n != nil && n.Type(lang) == "decorator"; n = n.PrevSibling() {
+		start = n.StartByte()
+	}
+	f.texts[name] = append(f.texts[name], sha256.Sum256(src[start:end]))
+}
+
 func (e *Engine) analyze(ctx context.Context, lang, filePath string, src []byte) (*fileFacts, error) {
 	if len(src) == 0 {
-		return &fileFacts{funcs: map[string]*funcSpan{}}, nil
+		return &fileFacts{funcs: map[string]*funcSpan{}, texts: map[string][][sha256.Size]byte{}}, nil
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -218,7 +234,7 @@ func (e *Engine) analyze(ctx context.Context, lang, filePath string, src []byte)
 	var javaTestNext bool
 
 	for _, m := range matches {
-		var funcNode, nameNode *ts.Node
+		var funcNode, nameNode, changeNode, changeName *ts.Node
 		var annName string
 		for _, cap := range m.Captures {
 			switch cap.Name {
@@ -226,12 +242,19 @@ func (e *Engine) analyze(ctx context.Context, lang, filePath string, src []byte)
 				funcNode = cap.Node
 			case "func.name":
 				nameNode = cap.Node
+			case "change.def":
+				changeNode = cap.Node
+			case "change.name":
+				changeName = cap.Node
 			case "ann.name":
 				annName = strings.TrimSpace(cap.Node.Text(src))
 			}
 		}
 		if annName == "Test" || annName == "ParameterizedTest" {
 			javaTestNext = true
+		}
+		if changeNode != nil && changeName != nil {
+			facts.addText(strings.TrimSpace(changeName.Text(src)), changeNode, c.lang, src)
 		}
 		if funcNode != nil && nameNode != nil {
 			name := strings.TrimSpace(nameNode.Text(src))
@@ -246,7 +269,7 @@ func (e *Engine) analyze(ctx context.Context, lang, filePath string, src []byte)
 					isTest:    isTest,
 				}
 				facts.funcs[name] = fs
-				facts.texts[name] = append(facts.texts[name], sha256.Sum256(src[fs.startByte:fs.endByte]))
+				facts.addText(name, funcNode, c.lang, src)
 				spans = append(spans, fs)
 			}
 		}

@@ -6033,6 +6033,8 @@ graphlume lock acquire --id lock-4be1f0a29c33d871
 graphlume lock release lock-4be1f0a29c33d871
 ```
 
+A relative path is one from the folder you are in, as for any command.
+
 | Subcommand / Flag | Effect |
 |---|---|
 | `acquire <file, directory/ or file::symbol>...` | lock every target, or none when another lock covers one of them (exit `1`, with the locks in the way). `--ttl` is from `1m` to `24h` (default `30m`); `--note` says why, in at most 200 characters; `--id` extends a lock you hold and adds what you name to it |
