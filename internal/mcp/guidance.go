@@ -46,7 +46,7 @@ func instructionsFor(allowed map[string]bool) string {
 
 	var first []string
 	if allowed != nil && allowed["graphlume"] {
-		first = append(first, "use graphlume with action='context' to start a task, 'symbol' or 'search' for lookups, 'callers'/'callees' for relationships, or 'impact'/'tests' before editing")
+		first = append(first, "use graphlume with action='context' to start a task, 'explore' for a function's whole source, callers and tests in one call, 'symbol' or 'search' for lookups, 'callers'/'callees' for full lists, or 'impact'/'tests' before editing")
 	}
 	if has("context") {
 		first = append(first, "start a task with context")

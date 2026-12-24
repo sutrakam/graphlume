@@ -822,7 +822,7 @@ func impactItems(rep impact.Report) ([]Item, reachCounts) {
 		items = append(items, Item{
 			Kind: kindIndirect, Name: d.Name, Path: path, Line: line,
 			Confidence: string(d.Confidence),
-			Why:        fmt.Sprintf("reaches the target at depth %d (confidence is the weakest link on that path)", d.Depth),
+			Why:        fmt.Sprintf("reached at depth %d", d.Depth),
 		})
 		n.indirect++
 	}
@@ -1144,6 +1144,7 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 	}
 	plan := tests.MinimalCommands(runnable, tests.RootWorkspace(s.deps.Config.RepoRoot))
 	resp.TestPlan = &plan
+	resp.groupSites = true
 	resp.Notes = append(resp.Notes, runNotes(plan)...)
 	for _, s := range tests.SuggestMissingScenarios(rep.Target, rep) {
 		resp.Notes = append(resp.Notes, "Possible gap: "+s.Scenario+" — "+s.Why)

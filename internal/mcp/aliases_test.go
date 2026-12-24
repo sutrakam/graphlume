@@ -61,7 +61,7 @@ func TestSkeletonAliasesOutline(t *testing.T) {
 	if a.IsError || b.IsError {
 		t.Fatalf("outline: %s\nskeleton: %s", resultText(a), resultText(b))
 	}
-	if resultText(a) != resultText(b) {
+	if withoutStanding(resultText(a)) != withoutStanding(resultText(b)) {
 		t.Errorf("alias answers differently:\n%s\n---\n%s", resultText(a), resultText(b))
 	}
 	if d := toolDescriptions()["skeleton"]; !strings.Contains(d, "Alias of outline") {
@@ -70,7 +70,7 @@ func TestSkeletonAliasesOutline(t *testing.T) {
 	door := newFullServer(t, seedChain, withRepoRoot(root), withProfile(config.MCPCompact))
 	fd := callTool(t, door.sess, "graphlume", map[string]any{"action": "skeleton", "path": "pkg/ok.go"})
 	od := callTool(t, door.sess, "graphlume", map[string]any{"action": "outline", "path": "pkg/ok.go"})
-	if fd.IsError || resultText(fd) != resultText(od) {
+	if fd.IsError || withoutStanding(resultText(fd)) != withoutStanding(resultText(od)) {
 		t.Errorf("front door skeleton differs from outline:\n%s\n---\n%s", resultText(fd), resultText(od))
 	}
 }

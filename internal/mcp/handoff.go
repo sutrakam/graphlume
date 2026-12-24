@@ -477,6 +477,7 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 		Notes:         append([]string(nil), c.Caveats...),
 		Handoff:       &c,
 		document:      true,
+		repeatable:    true,
 		Provenance:    handoffProvenance(s.provenanceFor(ctx, runID)),
 	}
 	applySiblingAdvisory(resp, siblings(), c.touched)

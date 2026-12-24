@@ -458,7 +458,7 @@ func toolDescriptions() map[string]string {
 			"lines (limit lines from line), grep (lines matching the regular expression in query) or json (the value at " +
 			"the path in query, such as items[0].name; without query, the document's shape). Credentials were removed when it was kept.",
 
-		"explore": "Deep-dive on a symbol in one call: its definition with a bounded verbatim source excerpt, " +
+		"explore": "Deep-dive on a symbol in one call: its definition (whole when 80 lines or fewer), covering tests, " +
 			"upstream callers (each with a confidence tier: 'exact' is compiler-proven; 'high', 'medium', " +
 			"'low' are inferred), downstream callees, blast-radius impact reach and linked HTTP routes. " +
 			"An empty callers result is ambiguous and does not prove absence of callers; confirm with " +

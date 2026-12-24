@@ -189,6 +189,9 @@ func (d *DB) Close() error {
 	return err
 }
 
+// ErrEmptyFile is the cause of ErrCorrupt for a file with nothing in it.
+var ErrEmptyFile = errors.New("the file is empty")
+
 // Open opens (creating if needed) a store and applies connection pragmas.
 //
 // It does not migrate; call Migrate explicitly so callers decide when schema
@@ -215,7 +218,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 		// legitimately empty (the schema is written when it is created), so
 		// it is a truncated or interrupted one and is reported as corrupt.
 		if fi, err := os.Stat(path); err == nil && fi.Size() == 0 {
-			return nil, &ErrCorrupt{Path: path, Cause: errors.New("the file is empty")}
+			return nil, &ErrCorrupt{Path: path, Cause: ErrEmptyFile}
 		}
 	}
 

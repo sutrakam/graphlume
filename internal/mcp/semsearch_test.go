@@ -193,7 +193,7 @@ func TestSearchHybridDeterministicUnderRepeats(t *testing.T) {
 	first, _ := answer(t, fs.sess, "search", map[string]any{"query": "card artwork"})
 	for i := 0; i < 50; i++ {
 		again, _ := answer(t, fs.sess, "search", map[string]any{"query": "card artwork"})
-		if again != first {
+		if withoutStanding(again) != withoutStanding(first) {
 			t.Fatalf("run %d differs:\n%s\n---\n%s", i, first, again)
 		}
 	}

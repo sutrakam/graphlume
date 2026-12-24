@@ -122,7 +122,7 @@ func TestFindCommunitiesIsTheSameOnEveryCall(t *testing.T) {
 	fs := newFullServer(t, seedGroups(4, 3, model.ConfidenceHigh))
 	first := resultText(callTool(t, fs.sess, "communities", map[string]any{}))
 	for i := 0; i < 5; i++ {
-		if again := resultText(callTool(t, fs.sess, "communities", map[string]any{})); again != first {
+		if again := resultText(callTool(t, fs.sess, "communities", map[string]any{})); withoutStanding(again) != withoutStanding(first) {
 			t.Fatalf("call %d answered differently:\n%s\n---\n%s", i+2, again, first)
 		}
 	}

@@ -1391,6 +1391,9 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 	if dedup {
 		noteReplaced(ctx, replacedPointer, int64(s.dedup(req, r, fresh)))
 	}
+	if n := s.conversationLedger(req).deliverStanding(s.deps.Config.ProjectName, r, !fresh.Fresh); n > 0 {
+		noteReplaced(ctx, replacedPointer, int64(n))
+	}
 	// Last, so it counts the files named by the answer as sent.
 	s.noteCitations(ctx, req, r)
 	return &sdk.CallToolResult{

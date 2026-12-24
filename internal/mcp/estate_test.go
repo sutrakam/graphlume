@@ -237,7 +237,7 @@ func TestEstateLinksNameMembersAndNeverClaimExactAcrossThem(t *testing.T) {
 	}
 
 	again := resultText(callTool(t, fs.sess, "estate", map[string]any{"action": "links"}))
-	if strip(again) != strip(text) {
+	if withoutStanding(strip(again)) != withoutStanding(strip(text)) {
 		t.Errorf("two identical questions answered differently:\n%s\n---\n%s", text, again)
 	}
 }

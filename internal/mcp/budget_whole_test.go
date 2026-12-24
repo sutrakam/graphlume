@@ -181,7 +181,9 @@ func TestChangesBudgetBoundsTheWholeAnswer(t *testing.T) {
 			t.Fatalf("view=%q: the fixture gave %d rows", view, len(all))
 		}
 		sizes := map[int]int{}
-		checkBudget(t, "budget 200", resultText(callTool(t, fs.sess, "changes", args(200))), 200)
+		// In a conversation of its own, which holds none of the standing text.
+		alone := newFullServer(t, seedReview(60), withRepoRoot(root))
+		checkBudget(t, "budget 200", resultText(callTool(t, alone.sess, "changes", args(200))), 200)
 		for _, budget := range []int{800, 2000} {
 			got, pages := readAll(t, fs.sess, "changes", args(budget), budget)
 			sizes[budget] = pages
