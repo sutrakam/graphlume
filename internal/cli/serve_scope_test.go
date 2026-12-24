@@ -189,6 +189,9 @@ func TestScopeHidesOtherReposEverywhere(t *testing.T) {
 	// that does not exist. The ask itself names beta, so only what an answer
 	// adds to it counts: compare with a name that is not served at all.
 	for _, tool := range tools {
+		// A session is sent the freshness caveat once; ask first so that
+		// neither answer compared is the one that carries it.
+		toolText(t, cs, tool, map[string]any{"project": "gamma"})
 		got := toolText(t, cs, tool, map[string]any{"project": "beta"})
 		want := toolText(t, cs, tool, map[string]any{"project": "gamma"})
 		if strings.ReplaceAll(got, "beta", "gamma") != want {

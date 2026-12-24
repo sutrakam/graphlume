@@ -187,7 +187,7 @@ func TestBatchReferences(t *testing.T) {
 	direct := ask(item("symbol", "", map[string]any{"name": "leaf"}), item("callers", "", map[string]any{"name": "leaf"}))
 	for _, ref := range []string{"$found.name", "$found[0].name", "$1.name"} {
 		got := ask(item("symbol", "found", map[string]any{"name": "leaf"}), item("callers", "", map[string]any{"name": ref}))
-		if got != direct {
+		if withoutStanding(got) != withoutStanding(direct) {
 			t.Errorf("%s does not answer as the name itself does:\n%s\nwant:\n%s", ref, got, direct)
 		}
 	}

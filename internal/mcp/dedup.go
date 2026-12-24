@@ -178,6 +178,11 @@ type sessionLedger struct {
 	// stable is what of the stable block (StableContext) this conversation
 	// holds, per project.
 	stable map[string]*stableSent
+
+	// standing is the standing text (standing.go) this conversation was sent,
+	// with the answer that last carried it; answers counts every answer.
+	standing map[standingKey]int64
+	answers  int64
 }
 
 // stableSent is the stable block's lines a conversation was sent for one

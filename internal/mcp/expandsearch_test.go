@@ -132,11 +132,11 @@ func TestSearchExpandFusesInHybridDeterministically(t *testing.T) {
 			t.Errorf("hybrid with expand does not list %q:\n%s", want, first)
 		}
 	}
-	if again, _ := answer(t, fs.sess, "search", map[string]any{"query": "card", "expand": []string{"settle", "processor"}}); again != first {
+	if again, _ := answer(t, fs.sess, "search", map[string]any{"query": "card", "expand": []string{"settle", "processor"}}); withoutStanding(again) != withoutStanding(first) {
 		t.Fatalf("the order of the expand terms changed the answer:\n%s\n---\n%s", first, again)
 	}
 	for i := 0; i < 50; i++ {
-		if again, _ := answer(t, fs.sess, "search", args); again != first {
+		if again, _ := answer(t, fs.sess, "search", args); withoutStanding(again) != withoutStanding(first) {
 			t.Fatalf("run %d differs:\n%s\n---\n%s", i, first, again)
 		}
 	}
@@ -178,7 +178,7 @@ func TestContextAndPromptTakeExpand(t *testing.T) {
 	}
 	// The pack cache is keyed by the expand terms: the plain question is
 	// answered without them again.
-	if again, _ := answer(t, fs.sess, "context", map[string]any{"task": task, "min_confidence": "low"}); again != plain {
+	if again, _ := answer(t, fs.sess, "context", map[string]any{"task": task, "min_confidence": "low"}); withoutStanding(again) != withoutStanding(plain) {
 		t.Errorf("a cached pack with expand terms answered the question without them:\n%s", again)
 	}
 }
