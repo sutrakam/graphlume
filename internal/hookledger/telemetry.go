@@ -2,6 +2,7 @@ package hookledger
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -29,14 +30,19 @@ func (l *Ledger) AddEvent(ctx context.Context, e Event) error {
 	return err
 }
 
-// RecordEvent writes one event, or drops it as Record does.
-func RecordEvent(ctx context.Context, root string, e Event) {
-	l, err := Open(ctx, root)
+// eventBusy is how long an event waits for another process's write. A server
+// can wait where the hook, which holds up a tool call, cannot; a write takes a
+// few milliseconds, so agents that write at once all get their turn.
+const eventBusy = 5 * time.Second
+
+// RecordEvent writes one event. The caller may ignore the error: an event is
+// bookkeeping.
+func RecordEvent(ctx context.Context, root string, e Event) error {
+	l, err := openWait(ctx, root, eventBusy)
 	if err != nil {
-		return
+		return err
 	}
-	defer func() { _ = l.Close() }()
-	_ = l.AddEvent(ctx, e)
+	return errors.Join(l.AddEvent(ctx, e), l.Close())
 }
 
 // EventsSince returns the events at or after t, oldest first; none from a

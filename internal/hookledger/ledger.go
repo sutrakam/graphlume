@@ -113,7 +113,10 @@ func safe(root string) error {
 }
 
 // Open opens the ledger of the project at root, creating it if needed.
-func Open(ctx context.Context, root string) (*Ledger, error) {
+func Open(ctx context.Context, root string) (*Ledger, error) { return openWait(ctx, root, busy) }
+
+// openWait is Open with writes that wait up to wait for another process's.
+func openWait(ctx context.Context, root string, wait time.Duration) (*Ledger, error) {
 	if err := safe(root); err != nil {
 		return nil, err
 	}
@@ -123,7 +126,7 @@ func Open(ctx context.Context, root string) (*Ledger, error) {
 	if fi, err := os.Lstat(Path(root)); err == nil && fi.Size() == 0 && time.Since(fi.ModTime()) > time.Minute {
 		_ = os.Remove(Path(root))
 	}
-	db, err := store.OpenHooksDB(ctx, Path(root), busy)
+	db, err := store.OpenHooksDB(ctx, Path(root), wait)
 	if err != nil {
 		return nil, err
 	}

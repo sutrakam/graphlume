@@ -90,8 +90,8 @@ func ledgerEvents(ctx context.Context, root string, t time.Time) []hookledger.Ev
 	return events
 }
 
-// recordSpared puts one MCP answer's size in the ledger, best effort.
-func recordSpared(ctx context.Context, root string, a devmcp.SparedAnswer) {
+// recordSpared puts one MCP answer's size in the ledger.
+func recordSpared(ctx context.Context, root string, a devmcp.SparedAnswer) error {
 	e := hookledger.Event{Time: time.Now(), Source: hookledger.SourceReadSymbol, Shown: a.Shown}
 	switch {
 	case a.Kept && !a.OfAnswer:
@@ -99,7 +99,7 @@ func recordSpared(ctx context.Context, root string, a devmcp.SparedAnswer) {
 	case !a.Kept:
 		e.PathKey, e.Raw = hookledger.PathKey(a.Path), hookledger.ReadReturn(a.FileBytes, a.FileLines)
 	}
-	hookledger.RecordEvent(ctx, root, e)
+	return hookledger.RecordEvent(ctx, root, e)
 }
 
 // ledgerRows is the project's ledger since t; a project without one has none.

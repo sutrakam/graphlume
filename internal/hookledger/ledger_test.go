@@ -233,8 +233,11 @@ func TestEventsRoundTrip(t *testing.T) {
 	}
 	now := time.Unix(time.Now().Unix(), 0)
 	want := Event{Time: now, Source: SourceReadSymbol, PathKey: PathKey("a/b.go"), Raw: 9000, Shown: 400}
-	RecordEvent(ctx, root, want)
-	RecordEvent(ctx, root, Event{Time: now.AddDate(0, 0, -KeepDays-1), Source: SourceSandboxQuery, Shown: 7})
+	for _, e := range []Event{want, {Time: now.AddDate(0, 0, -KeepDays-1), Source: SourceSandboxQuery, Shown: 7}} {
+		if err := RecordEvent(ctx, root, e); err != nil {
+			t.Fatal(err)
+		}
+	}
 	l, err := Open(ctx, root)
 	if err != nil {
 		t.Fatal(err)
