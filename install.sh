@@ -453,6 +453,9 @@ if [ -n "$pack" ]; then
   echo "in a project, graphlume doctor --offline says what it can prove with no network"
 fi
 
+# SHELL is not set everywhere: a container or a CI job may leave it out.
+user_shell="${SHELL:-}"
+
 # offer_path_line: at a terminal, ask before appending the PATH line to the
 # rc file of the user's shell (zsh, bash or fish). The answer is read from
 # /dev/tty so it works under `curl ... | sh`, where stdin is the script. With
@@ -461,7 +464,7 @@ offer_path_line() {
   [ "$MODIFY_PATH" = 1 ] || return 0
   [ -t 1 ] || return 0
   (exec </dev/tty) 2>/dev/null || return 0
-  case "${SHELL##*/}" in
+  case "${user_shell##*/}" in
     zsh)  rc="${ZDOTDIR:-$HOME}/.zshrc"; line="export PATH=\"${INSTALL_DIR}:\$PATH\"" ;;
     bash) rc="${HOME}/.bashrc"; [ "$os" = "darwin" ] && rc="${HOME}/.bash_profile"
           line="export PATH=\"${INSTALL_DIR}:\$PATH\"" ;;
@@ -485,7 +488,7 @@ case ":${PATH}:" in
   *":${INSTALL_DIR}:"*) ;;
   *)
     echo ""; echo "note: ${INSTALL_DIR} is not on PATH. Add:"
-    case "${SHELL##*/}" in
+    case "${user_shell##*/}" in
       fish) echo "  fish_add_path \"${INSTALL_DIR}\"" ;;
       *) echo "  export PATH=\"${INSTALL_DIR}:\$PATH\"" ;;
     esac
