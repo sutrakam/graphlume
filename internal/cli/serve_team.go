@@ -350,14 +350,20 @@ func reloadTokensOn(ctx context.Context, ch <-chan os.Signal, g *Global, team *t
 	if audit == nil && base != nil {
 		audit = base.Audit()
 	}
-	seen := stampTokenFile(path)
+	// The first tick always reads the file and compares it with the tokens in
+	// use: a change made after they were loaded and before this loop started is
+	// already in the first stamp, which would otherwise hide it.
+	var seen tokenFileStamp
+	first := true
 	tick := time.NewTicker(tokenPollInterval)
 	defer tick.Stop()
 	for {
+		startup := false
 		select {
 		case <-ctx.Done():
 			return
 		case <-ch:
+			first = false
 			seen = stampTokenFile(path)
 		case <-tick.C:
 			cur := stampTokenFile(path)
@@ -365,12 +371,16 @@ func reloadTokensOn(ctx context.Context, ch <-chan os.Signal, g *Global, team *t
 				continue
 			}
 			seen = cur
+			startup, first = first, false
 		}
 		oldDigest := ""
 		if cur := team.cur.Load(); cur != nil && cur.tokens != nil {
 			oldDigest = cur.tokens.digest
 		}
 		tokens, warnings, err := loadTokensFile(path)
+		if startup && err == nil && tokens.digest == oldDigest {
+			continue
+		}
 		if err == nil {
 			err = team.load(ctx, base, tokens, info)
 		}

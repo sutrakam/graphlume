@@ -13,8 +13,14 @@ import (
 
 // TestTokenFileReloadedOnChange: with no reload signal at all (the Windows
 // case), a change to the tokens file's modification time is picked up by the
-// poll: the added token is accepted and the removed one refused.
+// poll: the added token is accepted and the removed one refused. So is a
+// change made after the tokens were loaded and before the polling starts.
 func TestTokenFileReloadedOnChange(t *testing.T) {
+	t.Run("while polling", func(t *testing.T) { testTokenFileReloaded(t, false) })
+	t.Run("before polling starts", func(t *testing.T) { testTokenFileReloaded(t, true) })
+}
+
+func testTokenFileReloaded(t *testing.T, changeFirst bool) {
 	root := queryFixture(t)
 	g := &Global{Project: root, Quiet: true}
 	cmd := NewRoot()
@@ -48,7 +54,11 @@ func TestTokenFileReloadedOnChange(t *testing.T) {
 	tokenPollInterval = 20 * time.Millisecond
 	defer func() { tokenPollInterval = prev }()
 	never := make(chan os.Signal)
-	go reloadTokensOn(ctx, never, g, team, base, nil, path, info)
+	poll := func() { go reloadTokensOn(ctx, never, g, team, base, nil, path, info) }
+	if !changeFirst {
+		poll()
+		time.Sleep(5 * tokenPollInterval) // past the first check
+	}
 
 	accepts := func(tok string) bool {
 		r := httptest.NewRequest("GET", "/", nil)
@@ -65,6 +75,9 @@ func TestTokenFileReloadedOnChange(t *testing.T) {
 	later := time.Now().Add(time.Minute)
 	if err := os.Chtimes(path, later, later); err != nil {
 		t.Fatal(err)
+	}
+	if changeFirst {
+		poll()
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for !accepts(newTok) {
