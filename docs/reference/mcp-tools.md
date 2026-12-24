@@ -58,7 +58,7 @@ The front door's `at` argument answers `symbol`, `search`, `callers`, `callees`,
 | `endpoints` | standard | `count_only`, `cursor`, `limit`, `method`, `offset`, `query`, `within` | List the HTTP endpoints this service exposes, with the handler that serves each one and where it is declared. |
 | `tables` | standard | `count_only`, `cursor`, `limit`, `offset`, `query`, `table`, `within` | Report which code reads and which code writes each database table, with per-table read/write counts. |
 | `config` | standard | `count_only`, `cursor`, `key`, `limit`, `offset`, `query`, `status` | Look up one configuration key by name: where it is declared and how many places read it, joined into a single mismatch check; without a key, list every key a page at a time. |
-| `outline` | standard | `path` (required) | Get a token-efficient structural outline of a source file by pruning implementation bodies while preserving all imports, types, interfaces, structs, function signatures, and docstrings. |
+| `outline` | standard | `path` (required) | Get a token-efficient structural outline of a source file by pruning implementation bodies while preserving all imports, types, interfaces, structs, function signatures, and the first line of each comment. |
 | `compress_diff` | standard | `diff` (required) | Compress unified git diffs into structured, token-efficient representations. |
 | `diff` | full | `diff` (required) | Alias of compress_diff, kept for one release so a client that learnt the old name keeps working: it compresses a unified git diff in the same way. |
 | `plan` | standard | `symbol` (required), `count_only`, `cursor`, `hub_degree_limit`, `limit`, `line`, `min_confidence`, `offset`, `path` | Generate an ordered change plan for a symbol: the direct callers the index bound, a risk level, the test files found to cover it, and the steps in order. |
@@ -454,11 +454,11 @@ With a key the answer is unchanged. Without one, each row is a `config_key` item
 
 ### `outline`
 
-Get a token-efficient structural outline of a source file by pruning implementation bodies while preserving all imports, types, interfaces, structs, function signatures, and docstrings. Use this instead of reading an entire large file when you only need to inspect declarations, API contracts, or symbol signatures. The answer reports the reduction it measured.
+Get a token-efficient structural outline of a source file by pruning implementation bodies while preserving all imports, types, interfaces, structs, function signatures, and the first line of each comment. Use this instead of reading an entire large file when you only need to inspect declarations, API contracts, or symbol signatures. The answer reports the reduction it measured.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `path` | string | yes | File path to outline (relative to repo root or absolute). Prunes implementation bodies to reduce token size while preserving all types, structs, interfaces, signatures, and docstrings. Files outside the repository and files under `.graphlume/` or `.git/` are refused. |
+| `path` | string | yes | File path to outline (relative to repo root or absolute). Prunes implementation bodies to reduce token size while preserving all types, structs, interfaces, signatures, and the first line of each comment. Files outside the repository and files under `.graphlume/` or `.git/` are refused. |
 
 ### `compress_diff`
 
@@ -1205,7 +1205,8 @@ out are listed in the notes.
 An alias of `outline`, kept for one release so a client that learnt the old name
 keeps working; it answers as `outline` does. Call `outline` in new code. The
 view is signature-only: implementation bodies are stripped, and
-types, signatures and doc comments are kept. The saving depends on how much of
+types, signatures and the first line of each comment are kept (`read_symbol` gives a
+definition with all of its comment). The saving depends on how much of
 the file is bodies, and every answer reports its own measured byte reduction.
 Measured on this project's own files: `internal/registry/registry.go` 53.2%,
 `internal/config/config.go` 58.0%, `internal/mcp/tools.go` 79.9%, the portal's

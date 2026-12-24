@@ -348,6 +348,9 @@ type fileContentIndex interface {
 // read answers a whole-file Read of a long indexed file with its outline. The
 // second value is what that kept out of the context (keptOut).
 func (r *Router) read(ctx context.Context, in Input, p, key string) (*Output, int64, bool) {
+	if out, kept := r.repeatedRead(ctx, in, p, key); out != nil {
+		return out, kept, false
+	}
 	if !r.Config.ReadGuard || given(in.ToolInput, "offset") || given(in.ToolInput, "limit") || given(in.ToolInput, "pages") || readWhole(p) {
 		return nil, 0, false
 	}

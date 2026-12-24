@@ -875,8 +875,7 @@ func (b *builder) choose(ctx context.Context) ([]Item, []Exclusion, []string) {
 		// were listed sat above a list of 12. A sample is useful; a sample
 		// described as the whole set is a false statement about the answer.
 		notes = append(notes, fmt.Sprintf(
-			"%s "+MarginalNoteText+" and were left out. The excluded "+
-				"list below is a sample of at most %d of them, not the full set.",
+			"%s "+MarginalNoteText+" and were left out; at most %d of them are named.",
 			plural(thin, "further candidate"), b.tuning.MaxExclusions))
 	}
 
@@ -1008,8 +1007,7 @@ func (b *builder) fit(ctx context.Context, ranked []*candidate, excluded *[]Excl
 	if dropped > 0 {
 		notes = append(notes, fmt.Sprintf(
 			"Truncated: %s did not fit the budget (at most %d items, %d files, ~%d tokens). "+
-				"At most %d of them appear in the excluded list below; narrow the task or "+
-				"raise the budget to see the rest.",
+				"At most %d of them are named; narrow the task or raise the budget to see the rest.",
 			plural(dropped, "further item"), b.budget.MaxSymbols, b.budget.MaxFiles,
 			b.budget.MaxTokensEstimate, b.tuning.MaxExclusions))
 	}

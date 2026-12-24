@@ -203,7 +203,7 @@ func Scan(ctx context.Context, o Options) (*Report, error) {
 		// A row with an exit code is a wrapped command's own, under a hash of
 		// its words; the routing decision is the one that names the call.
 		if r.ExitCode == nil && r.Route != hookledger.RoutePassthrough {
-			s.rewrote[[2]string{r.Session, r.Hash}] = r.Route
+			s.rewrote[[2]string{hookledger.MainSession(r.Session), r.Hash}] = r.Route
 		}
 		s.rep.Already.Saved += saved(r)
 	}

@@ -23,7 +23,9 @@ func newHookPostToolCmd(g *Global) *cobra.Command {
                      session, so the Read guard can point at the part of a
                      file the agent just asked about.
   Read               The size of what the Read returned is kept, so 'gain'
-                     can subtract the reads that followed an outline.
+                     can subtract the reads that followed an outline. Of a
+                     large one, a hash of the lines is kept too, so the
+                     same Read of unchanged lines is not sent twice.
   Edit, Write,       The edited file is parsed once and its definitions
   MultiEdit          compared with the ones the index recorded. A definition
                      whose parameter count or signature changed, or that is
@@ -97,7 +99,8 @@ func postTool(ctx context.Context, g *Global, stdin io.Reader, now time.Time) (a
 			return nil
 		}
 		hookledger.RecordRead(ctx, root, hookledger.ReadRow{Session: in.SessionID, Time: now,
-			Hash: hookledger.FileKey(cmpOr(in.CWD, root), p), Bytes: hookrouter.ReadResponseBytes(in.ToolResponse), Ranged: hookrouter.Ranged(in.ToolInput)})
+			Hash: hookledger.FileKey(cmpOr(in.CWD, root), p), Bytes: hookrouter.ReadResponseBytes(in.ToolResponse), Ranged: hookrouter.Ranged(in.ToolInput),
+			Part: hookrouter.ShownBy(root, in)})
 		return readCoverageAnswer(ctx, root, in)
 	}
 	return nil

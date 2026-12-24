@@ -165,8 +165,8 @@ func TestSetHookMCPReplacesTheCommandHook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(hooks) != 1 || !hooks[0].MCP || !hooks[0].Ours() || hooks[0].Matcher != HookMatcher {
-		t.Fatalf("hooks = %+v, want only the mcp hook", hooks)
+	if len(hooks) != 2 || !hooks[0].OursCaller() || !hooks[1].MCP || !hooks[1].Ours() || hooks[1].Matcher != HookMatcher {
+		t.Fatalf("hooks = %+v, want the mcp hook and the caller hook", hooks)
 	}
 	post, _ := PostToolHooks(out)
 	recorders := 0
@@ -197,8 +197,8 @@ func TestSetHookMCPReplacesTheCommandHook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hooks, _ = PreToolHooks(back); len(hooks) != 1 || hooks[0].MCP {
-		t.Errorf("switching back left %+v, want only the command hook", hooks)
+	if hooks, _ = PreToolHooks(back); len(hooks) != 2 || hooks[0].MCP || hooks[1].MCP {
+		t.Errorf("switching back left %+v, want only command hooks", hooks)
 	}
 	none, err := RemoveHook(out)
 	if err != nil {

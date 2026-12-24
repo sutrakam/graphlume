@@ -14,6 +14,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+
+	"github.com/sutrakam/graphlume/internal/hookledger"
 )
 
 // Event is the one hook event this package answers.
@@ -26,6 +28,8 @@ const MaxInput = 4 << 20
 // Input is what Claude Code sends a PreToolUse hook.
 type Input struct {
 	SessionID      string         `json:"session_id"`
+	AgentID        string         `json:"agent_id"` // set for a call of a helper agent
+	ToolUseID      string         `json:"tool_use_id"`
 	CWD            string         `json:"cwd"`
 	PermissionMode string         `json:"permission_mode"`
 	ToolName       string         `json:"tool_name"`
@@ -35,6 +39,10 @@ type Input struct {
 	// whole input with the one a hook returns, so no Bash command is rewritten
 	// from a partial one: its timeout and run_in_background would be dropped.
 	Partial bool `json:"-"`
+	// AgentUnknown marks an input that does not say which agent of the session
+	// is calling (the resident hook of an earlier install), so nothing may be
+	// said of what that agent has already read.
+	AgentUnknown bool `json:"-"`
 }
 
 // Output is what the hook answers; nothing is written for a passthrough.
@@ -51,13 +59,16 @@ type Specific struct {
 	Context  string         `json:"additionalContext,omitempty"`
 }
 
-// ReadInput reads one Input. Numbers keep the form they were written in, so
+// ReadInput reads one Input. SessionID comes back as the session's and the
+// agent's together (hookledger.ConversationID): a helper agent has a context
+// of its own, and what the main conversation read is not in it. Numbers keep the form they were written in, so
 // an input handed back is the input that came.
 func ReadInput(r io.Reader) (Input, error) {
 	var in Input
 	dec := json.NewDecoder(io.LimitReader(r, MaxInput))
 	dec.UseNumber()
 	err := dec.Decode(&in)
+	in.SessionID = hookledger.ConversationID(in.SessionID, in.AgentID)
 	return in, err
 }
 
@@ -122,6 +133,9 @@ type SessionLedger interface {
 	// WriteDenied: the interlock denied a Write of this path since the hook
 	// last narrowed a Read of it.
 	WriteDenied(ctx context.Context, session, hash string) bool
+	// Shown: what the session's last Read of this path with this offset and
+	// limit (0: not given) returned, as the SHA-256 of its lines and a size.
+	Shown(ctx context.Context, session, hash string, offset, limit int) (contentHash string, bytes int64, ok bool)
 }
 
 // narrow is a Read rewritten to lines start..end. Like rewrite it decides no

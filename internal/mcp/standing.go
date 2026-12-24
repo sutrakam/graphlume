@@ -185,7 +185,7 @@ func (r *Response) heldNotesLine() string {
 }
 
 // repeatMinBytes is the shortest note body worth replacing by a pointer.
-const repeatMinBytes = 100
+const repeatMinBytes = 60
 
 // withoutRepeat is note n, or its label alone when an earlier note of the
 // same answer already gave its body word for word: impact names one gap both

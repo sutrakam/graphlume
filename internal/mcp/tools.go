@@ -50,7 +50,7 @@ import (
 type emptyArgs struct{}
 
 type fileOutlineArgs struct {
-	Path string `json:"path" jsonschema:"File path to outline (relative to repo root or absolute). Prunes implementation bodies to reduce token size while preserving all types, structs, interfaces, signatures, and docstrings. Files outside the repository and files under .graphlume/ or .git/ are refused."`
+	Path string `json:"path" jsonschema:"File path to outline (relative to repo root or absolute). Prunes implementation bodies to reduce token size while preserving all types, structs, interfaces, signatures, and the first line of each comment. Files outside the repository and files under .graphlume/ or .git/ are refused."`
 }
 
 type minimizeDiffArgs struct {
@@ -581,7 +581,7 @@ func toolDescriptions() map[string]string {
 
 		"outline": "Get a token-efficient structural outline of a source file by pruning " +
 			"implementation bodies while preserving all imports, types, interfaces, structs, function " +
-			"signatures, and docstrings. Use this instead of reading an entire large file when you only " +
+			"signatures, and the first line of each comment. Use this instead of reading an entire large file when you only " +
 			"need to inspect declarations, API contracts, or symbol signatures. The answer reports the " +
 			"reduction it measured.",
 
@@ -1733,6 +1733,8 @@ func (s *Server) getFileOutline(ctx context.Context, req *sdk.CallToolRequest, a
 		return failFrom(err, "prune file %q: %v", args.Path, err)
 	}
 
+	pruned, cut := prune.ShortenComments(args.Path, pruned)
+
 	origLen := len(src)
 	prunedLen := len(pruned)
 	var savedPct float64
@@ -1758,6 +1760,9 @@ func (s *Server) getFileOutline(ctx context.Context, req *sdk.CallToolRequest, a
 			},
 		},
 		wholeExcerpt: true,
+	}
+	if cut > 0 {
+		resp.Notes = append(resp.Notes, fmt.Sprintf("%d comment(s) are cut to their first line (…); read_symbol gives a definition with all of its comment.", cut))
 	}
 	resp.captureReads = []string{config.CaptureFields}
 	return s.reply(ctx, req, resp)

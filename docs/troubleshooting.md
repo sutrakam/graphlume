@@ -1118,6 +1118,8 @@ the fix is described. A check that is `ok` needs nothing.
 | `hook permissions` | An allow rule covers every `graphlume hook wrap` command | Narrow the rule |
 | `hook ledger` | The hook's record cannot be written or read | Check the permissions of the `.graphlume` directory |
 | `other Bash hooks` | Another hook rewrites the same Bash commands | See [the hooks entry](#the-hook-never-fires-or-every-command-passes-through-unchanged) |
+| `Claude helper agents` | The hooks were written by an earlier version, so GraphLume cannot tell a helper agent's calls from its parent's | `graphlume init --claude` |
+| `instruction file` | `CLAUDE.md` (with its imports) or `AGENTS.md` is over 16 KB, and an agent is sent all of it with every request | Keep what every task needs and move the rest to files the agent opens when it needs them |
 | `git hooks` | The repository's git hooks are missing or out of date | `graphlume hooks install` |
 | `repo build consent` | Repository build consent was withdrawn or is stale | Run `graphlume init` at a terminal to answer again |
 | `status line` | The status line is not set up | `graphlume statusline install` |
