@@ -327,9 +327,14 @@ func TestEdgeAuditWritersDuringRotationKeepWholeLines(t *testing.T) {
 	rotated = append(rotated, final)
 
 	// copytruncate can lose the lines written between the copy and the
-	// truncate; it must never produce a torn line.
+	// truncate, and on Linux a copy taken during a write can end inside the line
+	// being written. No other line may be torn: not one that has its newline,
+	// and not the last one of the log once every writer is done.
 	whole, torn := 0, 0
-	for _, chunk := range rotated {
+	for i, chunk := range rotated {
+		if i < len(rotated)-1 {
+			chunk = chunk[:bytes.LastIndexByte(chunk, '\n')+1]
+		}
 		for _, line := range bytes.Split(chunk, []byte("\n")) {
 			if len(line) == 0 {
 				continue

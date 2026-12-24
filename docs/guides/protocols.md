@@ -359,8 +359,10 @@ beside `audit.jsonl`, so the names sort oldest first. Only files with that
 pattern are ever removed. By default nothing is: removing audit records is a
 choice you make by setting `max_backups` or `retention_days`.
 
-The system's tool still works alongside it. Both `copytruncate` and the default
-rename are safe, because the next line opens the path anew (created `0600`).
+The system's tool still works alongside it. Use its default rename: it loses
+nothing, because the next line opens the path anew (created `0600`). With
+`copytruncate`, lines written between the copy and the truncate are lost, and
+the last line of the copy can be incomplete.
 
 ```text
 /path/to/project/.graphlume/audit.jsonl {
