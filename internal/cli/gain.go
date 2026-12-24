@@ -38,11 +38,14 @@ out of that file, when the PostToolUse recorder is registered
 answer to a search that runs, so it keeps nothing out and its line is what it
 added; a row from a build that denied the search is an estimate of what the
 search would have printed, and nothing when the search followed. Each line
-says which. Tokens are bytes / 4. What sandbox_query read back of a kept output
+says which. What holds savings back, such as a missing index, is listed below
+them. Tokens are bytes / 4. What sandbox_query read back of a kept output
 comes off the total. The definitions read_symbol returned are set beside the files
 they are in, and GraphLume's MCP answers, when an audit log records them, are
 listed; neither is added: what an agent would otherwise have read is not known. The prompt cache is not here either: its figures are Claude Code's, and
 'graphlume statusline' shows them without storing them.
+
+The Savings page of 'graphlume ui' shows the same figures as they change.
 
   graphlume gain
   graphlume gain --days 30 --json`,
@@ -53,17 +56,14 @@ listed; neither is added: what an agent would otherwise have read is not known. 
 			}
 			root := g.Config().RepoRoot
 			since := time.Now().AddDate(0, 0, -days)
-			rows, err := ledgerRows(cmd.Context(), root, since)
+			rep, err := savingsOf(cmd.Context(), root, days, time.Now(), func() *discover.MCP { return mcpUsage(root, since) })
 			if err != nil {
 				return err
 			}
-			sum := discover.SumNet(rows, ledgerReads(cmd.Context(), root, since), days, since)
-			sum.AddEvents(ledgerEvents(cmd.Context(), root, since))
-			sum.MCP = mcpUsage(root, since)
 			if g.JSON {
-				return emitJSON(cmd.OutOrStdout(), sum)
+				return emitJSON(cmd.OutOrStdout(), rep)
 			}
-			return renderGain(cmd.OutOrStdout(), root, sum)
+			return renderGain(cmd.OutOrStdout(), root, rep)
 		},
 	}
 	cmd.Flags().IntVar(&days, "days", 7, "how many days back to count")
@@ -178,13 +178,10 @@ func mcpUsage(root string, since time.Time) *discover.MCP {
 	return m
 }
 
-func renderGain(out io.Writer, root string, s discover.Gain) error {
+func renderGain(out io.Writer, root string, s savingsReport) error {
 	_, _ = fmt.Fprintf(out, "GraphLume gain: %s, last %d days\n\n", root, s.Days)
 	if s.Wrap.Events+s.Read.Events+s.Grep.Events+s.Grep.SearchedAnyway == 0 {
 		_, _ = fmt.Fprintf(out, "Nothing saved yet: %s tool calls seen, all passed through.\n", humanCount(s.Decisions))
-		if s.Decisions == 0 {
-			_, _ = fmt.Fprintln(out, "Register the hook with: graphlume init --claude")
-		}
 	} else {
 		tw := tabwriter.NewWriter(out, 0, 8, 2, ' ', 0)
 		_, _ = fmt.Fprintln(tw, "SOURCE\tEVENTS\tBEFORE\tAFTER\tTOKENS SAVED\tBASIS")
@@ -215,6 +212,9 @@ func renderGain(out io.Writer, root string, s discover.Gain) error {
 	if s.MCP != nil {
 		_, _ = fmt.Fprintf(out, "MCP (not added): %s calls, %s of them skeletons, answered %s; the indexed files they named are %s in all, the most that could have been read instead.\n",
 			humanCount(s.MCP.Calls), humanCount(s.MCP.Skeletons), humanBytes(s.MCP.ResultBytes), humanBytes(s.MCP.NamedBytes))
+	}
+	for _, gap := range s.Gaps {
+		_, _ = fmt.Fprintf(out, "Held back: %s. %s\n", gap.What, gap.Do)
 	}
 	_, err := fmt.Fprintf(out, "Tokens are %s.\n", s.Estimate)
 	return err

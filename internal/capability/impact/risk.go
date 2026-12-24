@@ -588,8 +588,22 @@ func certainty(r Report) (string, string) {
 	if level == "high" {
 		level = "medium"
 	}
-	return level, reason + " Also: " + r.ValueUse.Lead() + ". A function passed as a value is invisible to the " +
+	return level, reason + alsoNamed + r.ValueUse.Lead() + ". A function passed as a value is invisible to the " +
 		"call graph, so the callers listed may be a fraction of the real ones, and certainty is not rated high."
+}
+
+// alsoNamed opens the part of a certainty reason that says which names occur
+// where no call is recorded.
+const alsoNamed = " Also: "
+
+// CertaintyShort is CertaintyReason without the names an answer that opens
+// with ValueUse.Lead has given already.
+func (r Report) CertaintyShort() string {
+	if !r.ValueUse.Any() {
+		return r.Risk.CertaintyReason
+	}
+	short, _, _ := strings.Cut(r.Risk.CertaintyReason, alsoNamed+r.ValueUse.Lead())
+	return short
 }
 
 func certaintyOfMix(r Report) (string, string) {

@@ -958,6 +958,12 @@ transcript holds. A line that is not JSON, or is over 16 MB, is skipped and
 counted. The report names programs, files and identifiers, never arguments,
 prompts or contents. Nothing is stored or sent.
 
+The last part says where the text came from: every Bash, Read and Grep result by
+how it was asked for (source files printed by a shell command, chains and
+pipes, single commands, Read, Grep), and how much of it the same agent had
+already been shown. The hook shortens single commands and Reads, so a project
+whose agents work through `cat`, `sed` and pipes saves little, and this shows it.
+
 ### `gain`
 
 `graphlume gain [--days 7] [--json]` adds up `.graphlume/hooks.db`. Wrapped
@@ -980,6 +986,12 @@ the machine, and a server started with `--read-only` records nothing. Each
 line carries its basis. A source can be negative: a short failure
 shown with its code is longer than it was. Rows are kept 90 days. GraphLume's MCP
 answers are listed, from `.graphlume/audit.jsonl`, and not added.
+
+`Held back` lines name what keeps the figure low in this project, each with what
+to do: no hook registered, no index, no PostToolUse recorder, another program's
+hook on the same commands, or nearly every call passing through unchanged. The
+**Savings** page of `graphlume ui` shows the same report every 5 seconds, every
+minute or on demand; it is served only by the hub, on this machine.
 
 ### `snapshot pack`, `snapshot pull`
 

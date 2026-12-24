@@ -673,6 +673,17 @@ table.locked-table thead th, .table-wrap thead th { height: 40px; min-height: 40
   text-transform: uppercase; letter-spacing: .04em; margin-top: 4px;
 }
 .metric-card .card-sub { font-size: 11px; color: var(--ink-2); margin-top: 6px; }
+.savings-controls { display: flex; flex-wrap: wrap; gap: 14px; align-items: end; margin: 14px 0; }
+.savings-controls label { display: grid; gap: 4px; font-size: 13px; color: var(--ink-2); }
+.savings-state { padding-bottom: 9px; }
+.savings-bars { display: flex; align-items: flex-end; gap: 3px; height: 120px; margin-top: 12px; border-bottom: 1px solid var(--line-strong); }
+.savings-day { flex: 1 1 0; min-width: 0; height: 100%; display: flex; align-items: flex-end; justify-content: center; }
+.savings-bar { display: block; width: 100%; max-width: 72px; background: var(--good); border-radius: 3px 3px 0 0; }
+.savings-bar.neg { background: var(--caution); }
+.savings-table table { table-layout: auto; }
+.savings-table td, .savings-table td * { white-space: normal; overflow: visible; }
+.savings-table td:nth-last-child(n+2):not(:first-child) { white-space: nowrap; }
+.savings-axis { max-width: none; display: flex; justify-content: space-between; margin-top: 4px; }
 .card-val.val-good { color: var(--good); }
 .card-val.val-caution { color: var(--caution); }
 .card-val.val-bad { color: var(--bad); }

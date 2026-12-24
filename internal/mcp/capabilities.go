@@ -561,7 +561,7 @@ func (s *Server) impactAnalysis(ctx stdctx.Context, req *sdk.CallToolRequest, ar
 	if rep.Risk.CertaintyReason != "" {
 		resp.Notes = append(resp.Notes,
 			fmt.Sprintf("Certainty %s (how far to trust the list, not how much could break) — %s.",
-				rep.Risk.Certainty, strings.TrimSuffix(rep.Risk.CertaintyReason, ".")))
+				rep.Risk.Certainty, strings.TrimSuffix(rep.CertaintyShort(), ".")))
 	}
 
 	// The unknowns are the most important part of an impact report. A caller

@@ -706,6 +706,13 @@ func (r *Router) Classify(cmd string) Class {
 	return cl
 }
 
+// Chained reports a command this package leaves alone for its form: more than
+// one program, a pipe, a redirection, a script. A cd in front does not count.
+func Chained(cmd string) bool {
+	_, ok := parse(cmd)
+	return !ok
+}
+
 // Identifier reports a pattern the Grep guard would look up.
 func Identifier(pattern string) bool { return identifier.MatchString(pattern) }
 

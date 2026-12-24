@@ -3149,6 +3149,141 @@ function mcpFeedView() {
   ];
 }
 
+/* Savings: what GraphLume kept out of the agents' context in this project,
+   from the ledger its Claude Code hook writes (`graphlume gain` prints the
+   same). The page asks again every few seconds while it is in front, so a
+   saving shows as it happens. Every figure keeps its basis beside it: what is
+   measured, what is an upper bound, and what GraphLume's own answers cost. */
+const SAVINGS_EVERY = [['5000', 'Live (every 5 s)'], ['60000', 'Every minute'], ['0', 'Paused']];
+const SAVINGS_DAYS = [['1', 'Last day'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days']];
+const SAVINGS_KEY = 'graphlume.savings.every';
+
+async function fetchSavings(days) {
+  const res = await fetch(`${API}/savings?days=${days}`, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+  if (!res.ok) {
+    let body = null;
+    try { body = await res.json(); } catch { /* keep the status */ }
+    const err = new Error((body && (typeof body.error === 'string' ? body.error : body.error && body.error.message)) || `The server answered ${res.status}.`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.json();
+}
+
+function savingsView(params) {
+  const heading = h('h1', { class: 'page-title', text: 'Savings' });
+  if (!hub.on) {
+    return [heading, nothing('Savings are shown by the hub',
+      'This page is served without a hub, which is what reads the savings ledger. Run this in the project and open it there, or print the figures in a terminal:',
+      copyable('graphlume ui'), copyable('graphlume gain'))];
+  }
+  const num = (n) => Number(n || 0).toLocaleString('en-US');
+  const size = (b) => (b < 1024 ? `${num(b)} B` : b < 1048576 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1048576).toFixed(1)} MB`);
+  const pick = (label, options, value) => h('label', null, label,
+    h('select', { class: 'mp-input' }, options.map(([v, t]) => h('option', { value: v, text: t, selected: v === value }))));
+  let every = '5000';
+  try { every = localStorage.getItem(SAVINGS_KEY) || every; } catch { /* the default will do */ }
+  if (!SAVINGS_EVERY.some(([v]) => v === every)) every = '5000';
+  const days = SAVINGS_DAYS.some(([v]) => v === params.days) ? params.days : '7';
+  const daysIn = pick('Period', SAVINGS_DAYS, days);
+  const everyIn = pick('Refresh', SAVINGS_EVERY, every);
+  const state = h('span', { class: 'sub savings-state', text: '' });
+  const body = h('div', null, loading('Reading the savings ledger'));
+  let timer = 0; let drawn = ''; let misses = 0; let asked = 0;
+
+  const tone = (n) => (n > 0 ? 'val-good' : n < 0 ? 'val-caution' : 'val-ink');
+
+  function chart(byDay, n) {
+    // One bar for each day of the period, also those nothing happened on.
+    const have = new Map((byDay || []).map((d) => [d.date, d.tokens_saved]));
+    const list = [];
+    for (let i = n - 1; i >= 0; i -= 1) {
+      const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - i);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      list.push([key, have.get(key) || 0]);
+    }
+    const most = Math.max(...list.map(([, v]) => Math.abs(v)), 1);
+    const said = list.filter(([, v]) => v).map(([d, v]) => `${d}: ${num(v)}`).join('; ') || 'none on any day';
+    return h('section', { class: 'section' }, h('h2', { text: 'Tokens saved per day' }),
+      h('div', { class: 'savings-bars', role: 'img', 'aria-label': `Tokens saved per day. ${said}.` }, list.map(([d, v]) => {
+        const bar = h('span', { class: `savings-bar${v < 0 ? ' neg' : ''}`, title: `${d}: ${num(v)} tokens` });
+        bar.style.height = v ? `${Math.max(3, Math.round(Math.abs(v) / most * 100))}%` : '0';
+        return h('span', { class: 'savings-day' }, bar);
+      })),
+      h('div', { class: 'savings-axis sub' }, h('span', { text: list[0][0] }), list.length > 1 && h('span', { text: list[list.length - 1][0] })));
+  }
+
+  function draw(r) {
+    const lines = [['Shortened commands', r.wrapped_commands], ['Reads answered with less', r.read_guard],
+      ['Answers added to searches', r.grep_guard], ['Kept output read back', r.kept_output_read_back]].filter(([, l]) => l && (l.events || l.searched_anyway));
+    const changed = (r.hook_decisions || 0) - (r.passed_through || 0);
+    const own = r.mcp ? Math.round(r.mcp.result_bytes / 4) : null;
+    const symbols = r.symbol_reads || {};
+    return [
+      h('div', { class: 'metric-cards' },
+        metric(num(r.today_tokens_saved), 'Tokens saved today', 'net, since midnight', tone(r.today_tokens_saved)),
+        metric(num(r.total_tokens_saved), r.days === 1 ? 'In the last day' : `In the last ${r.days} days`, `${size(r.total_raw_bytes)} became ${size(r.total_compressed_bytes)}`, tone(r.total_tokens_saved)),
+        metric(`${num(changed)} of ${num(r.hook_decisions)}`, 'Calls shortened or answered', 'the others ran as they were', 'val-ink'),
+        own === null ? metric('—', 'GraphLume\u2019s own answers', 'counted when the server keeps an audit log', 'val-ink')
+          : metric(num(own), 'GraphLume\u2019s own answers', `tokens in ${plural(r.mcp.calls, 'call')}: a cost, not taken off`, 'val-accent')),
+      (r.gaps || []).length > 0 && h('section', { class: 'section' }, h('h2', { text: 'What holds savings back' }),
+        h('ul', { class: 'rows' }, r.gaps.map((g) => h('li', { class: 'plain-row' },
+          h('span', { class: 't', text: `${g.what.charAt(0).toUpperCase()}${g.what.slice(1)}.` }), ' ', h('span', { class: 'sub', text: g.do }))))),
+      chart(r.by_day, r.days),
+      h('section', { class: 'section' }, h('h2', { text: 'Where it was saved' }),
+        lines.length ? h('div', { class: 'savings-table' }, simpleTable(['Source', 'Calls', 'Before', 'After', 'Tokens saved', 'How it is counted'], lines.map(([name, l]) => [
+          h('span', { class: 'name', text: name }), h('span', { text: num(l.events) }), h('span', { text: size(l.raw_bytes) }),
+          h('span', { text: size(l.compressed_bytes + (l.follow_up_read_bytes || 0)) }), h('span', { text: num(l.tokens_saved) }), h('span', { class: 'sub', text: l.basis })])))
+          : nothing('Nothing saved in this period', 'A shortened command or a Read answered from the index shows here a few seconds after it happens.'),
+        symbols.events > 0 && h('p', { class: 'sub', text: `Not added: ${plural(symbols.events, 'definition')} read by name in ${size(symbols.compressed_bytes)}, from files of ${size(symbols.raw_bytes)}. That is the most that could have been read instead.` })),
+      (r.recent || []).length > 0 && h('section', { class: 'section' }, h('h2', { text: 'Latest' }),
+        h('div', { class: 'savings-table' }, simpleTable(['When', 'What', 'Before', 'After', 'Tokens saved'], r.recent.map((c) => [
+          h('span', { text: new Date(c.time).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'medium' }) }), h('span', { text: `GraphLume ${c.what}` }),
+          h('span', { text: size(c.raw_bytes) }), h('span', { text: size(c.shown_bytes) }), h('span', { text: num(c.tokens_saved) })])))),
+      h('p', { class: 'sub', text: 'Tokens are bytes divided by 4, not a tokenizer\u2019s count, and are text kept out of the conversation, not a bill. The ledger is a file in this project; nothing is sent.' }),
+    ].flat().filter(Boolean);
+  }
+
+  function next() {
+    clearTimeout(timer);
+    const wait = Number(everyIn.querySelector('select').value);
+    if (wait && !document.hidden) timer = setTimeout(load, misses ? Math.min(wait * 2 ** misses, 60000) : wait);
+  }
+  function load() {
+    clearTimeout(timer);
+    if (asked && !body.isConnected) { document.removeEventListener('visibilitychange', seen); return; }
+    const mine = asked += 1;
+    fetchSavings(daysIn.querySelector('select').value).then((r) => {
+      if (mine !== asked || !body.isConnected) return;
+      misses = 0;
+      // Drawn only when something changed, so a selection or the reader's
+      // place in a table is not lost every few seconds.
+      const { as_of: _, ...rest } = r;
+      const now = JSON.stringify(rest);
+      if (now !== drawn) { drawn = now; body.replaceChildren(...draw(r)); }
+      state.textContent = `Updated ${new Date().toLocaleTimeString('en-US')}`;
+      next();
+    }, (err) => {
+      if (mine !== asked || !body.isConnected) return;
+      misses += 1;
+      if (drawn) state.textContent = 'The last update failed; the figures are from before it.';
+      else body.replaceChildren(failure('the savings', err, load));
+      next();
+    });
+  }
+  const seen = () => { if (!document.hidden) load(); };
+  document.addEventListener('visibilitychange', seen);
+  daysIn.addEventListener('change', load);
+  everyIn.addEventListener('change', () => {
+    try { localStorage.setItem(SAVINGS_KEY, everyIn.querySelector('select').value); } catch { /* kept for this visit */ }
+    load();
+  });
+  load();
+  return [heading,
+    h('p', { class: 'lede', text: 'What GraphLume kept out of your agents\u2019 context in this project, as it happens, and what is holding it back.' }),
+    h('div', { class: 'savings-controls' }, daysIn, everyIn, state), body];
+}
+
 function sqlQueryView() {
   const queryIn = h('input', {
     type: 'text',
@@ -3812,6 +3947,7 @@ function render() {
   else if (head === 'doctor') { nodes = doctorView(); section = 'doctor'; title = 'Index health'; }
   else if (head === 'health') { nodes = healthView(); section = 'health'; title = 'Hotspots & Churn'; }
   else if (head === 'invariants') { nodes = invariantsView(); section = 'invariants'; title = 'Invariants'; }
+  else if (head === 'savings') { nodes = savingsView(params); section = 'savings'; title = 'Savings'; }
   else if (head === 'feed') { nodes = mcpFeedView(); section = 'feed'; title = 'Tool Activity'; }
   else if (head === 'sql') { nodes = sqlQueryView(); section = 'sql'; title = 'SQL Query'; }
   else if (head === 'agents') { nodes = agentsView(); section = 'agents'; title = 'Agents & Setup'; }
@@ -3890,7 +4026,7 @@ const COMMANDS = [
   ['Path between two symbols', '#/path'], ['Explore routes and tables', '#/explore'], ['Estate: repositories read together', '#/estate'], ['Blast radius of a change (PR impact)', '#/impact'],
   ['Plan a change', '#/change'], ['HTTP endpoints', '#/endpoints'], ['Database tables', '#/tables'], ['Events and topics', '#/events'], ['Dependencies, advisories and licences', '#/deps'],
   ['Blind spots', '#/blindspots'], ['Policy and CI checks', '#/policy'], ['Settings: effective configuration', '#/settings'], ['Index health (doctor)', '#/doctor'], ['Health: hotspots and churn', '#/health'],
-  ['Tool activity feed', '#/feed'], ['SQL query', '#/sql'], ['Connect an agent', '#/agents'], ['Home', '#/home'],
+  ['Token savings', '#/savings'], ['Tool activity feed', '#/feed'], ['SQL query', '#/sql'], ['Connect an agent', '#/agents'], ['Home', '#/home'],
 ];
 const jump = { items: [], at: -1, seq: 0 };
 let jumpIds = 0;

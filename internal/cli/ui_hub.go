@@ -367,6 +367,7 @@ func portalRuntime(parent *Global) uihub.Builder {
 			Version: Version,
 			Profile: string(config.MCPFull),
 			Log:     pg.Log(),
+			Savings: newSavingsSource(pg.Config().RepoRoot).report,
 		})
 		// The answer cache Studio uses: on a large index overview, coverage
 		// and blindspots each take seconds, and every page asks for them.

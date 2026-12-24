@@ -109,6 +109,7 @@ attached repositories cost about what one does.
 | `#/deps?tab=` | Dependencies |
 | `#/policy?base=` | Policy & CI |
 | `#/blindspots`, `#/doctor`, `#/health` | Blindspots, Index Health, Hotspots and Churn |
+| `#/savings?days=` | Savings: tokens kept out of the agents' context, refreshed every 5 seconds, and what holds savings back (hub only) |
 | `#/feed`, `#/sql`, `#/agents` | Tool Activity, SQL Query, Agents and Setup |
 | `#/search?q=` | Search results |
 | `#/s/<name>?path=&tab=` | A symbol |

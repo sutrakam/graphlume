@@ -81,7 +81,14 @@ type Info struct {
 	// Log receives failures a client is not told the detail of; nil is
 	// slog.Default().
 	Log *slog.Logger
+	// Savings is what GraphLume kept out of the agents' context over the last
+	// days days. Nil serves no savings route: it reads a file on this machine
+	// and is meant for the person who owns it, not for a team server.
+	Savings func(ctx context.Context, days int) (any, error)
 }
+
+// maxSavingsDays is as far back as the ledger goes.
+const maxSavingsDays = 90
 
 // SchemaVersion is the schema_version of a call response.
 const SchemaVersion = 1
@@ -120,6 +127,9 @@ func Handler(inv Invoker, info Info) http.Handler {
 	mux.HandleFunc(BasePath+"/tools", h.tools)
 	mux.HandleFunc(BasePath+"/tools/", h.tool)
 	mux.HandleFunc(BasePath+"/openapi.json", h.openAPI)
+	if info.Savings != nil {
+		mux.HandleFunc(BasePath+"/savings", h.savings)
+	}
 	return mux
 }
 
@@ -148,6 +158,29 @@ func (h *handler) index(w http.ResponseWriter, r *http.Request) {
 			"openapi": base + "/openapi.json",
 		},
 	})
+}
+
+// savings answers GET /savings?days=7.
+func (h *handler) savings(w http.ResponseWriter, r *http.Request) {
+	if !allow(w, r, http.MethodGet) {
+		return
+	}
+	days := 7
+	if v := r.URL.Query().Get("days"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > maxSavingsDays {
+			writeError(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("days: want a number from 1 to %d", maxSavingsDays))
+			return
+		}
+		days = n
+	}
+	rep, err := h.info.Savings(r.Context(), days)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "the savings ledger could not be read; run graphlume doctor")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, rep)
 }
 
 func (h *handler) tools(w http.ResponseWriter, r *http.Request) {
