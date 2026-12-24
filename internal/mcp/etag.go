@@ -80,7 +80,7 @@ func computeEtag(version string, args frontdoorArgs, r *Response) string {
 // reindex does not invalidate it and an edit to a line it cites does.
 var contentEtagActions = map[string]bool{
 	"context": true, "task": true, "task_context": true, "pack": true, "changes": true,
-	"outline": true, "skeleton": true,
+	"outline": true, "skeleton": true, "read_symbol": true,
 }
 
 // contentEtag hashes the action, its arguments (without the etag the caller

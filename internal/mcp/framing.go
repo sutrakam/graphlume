@@ -1737,6 +1737,9 @@ func clip(s string, max int) string {
 	return NeverWorse(s, s[:cut]+ellipsis)
 }
 
+// truncatedMark ends an excerpt that was cut.
+const truncatedMark = "… (truncated)"
+
 // boundExcerpt trims an excerpt to the line and byte limits in l, marking
 // that it did.
 //
@@ -1754,7 +1757,7 @@ func boundExcerpt(s string, l Limits) string {
 	if l.MaxExcerptLines > 0 {
 		lines := strings.SplitN(s, "\n", l.MaxExcerptLines+1)
 		if len(lines) > l.MaxExcerptLines {
-			s = NeverWorse(s, strings.Join(lines[:l.MaxExcerptLines], "\n")+"\n… (truncated)")
+			s = NeverWorse(s, strings.Join(lines[:l.MaxExcerptLines], "\n")+"\n"+truncatedMark)
 		}
 	}
 	if l.MaxExcerptBytes > 0 && len(s) > l.MaxExcerptBytes {
@@ -1763,7 +1766,7 @@ func boundExcerpt(s string, l Limits) string {
 		for cut > 0 && !utf8Start(s[cut]) {
 			cut--
 		}
-		s = NeverWorse(s, s[:cut]+"… (truncated)")
+		s = NeverWorse(s, s[:cut]+truncatedMark)
 	}
 	return s
 }

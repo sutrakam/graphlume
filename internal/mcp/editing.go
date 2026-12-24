@@ -24,6 +24,9 @@ type replaceSymbolBodyArgs struct {
 	NewBody     string `json:"new_body" jsonschema:"The new replacement body implementation code."`
 	PreserveSig *bool  `json:"preserve_signature,omitempty" jsonschema:"If true (default), preserves function/method signature and docstring, replacing only the inner body. If false, replaces the entire symbol span."`
 	DryRun      bool   `json:"dry_run,omitempty" jsonschema:"If true, returns diff and preview without writing to disk."`
+
+	// symbolHash is the hash the caller read the symbol at; see checkSymbolHash.
+	symbolHash string
 }
 
 type insertAfterSymbolArgs struct {
@@ -32,6 +35,8 @@ type insertAfterSymbolArgs struct {
 	Line   int    `json:"line,omitempty" jsonschema:"1-indexed line number where definition begins."`
 	Code   string `json:"code" jsonschema:"The code to insert immediately after the symbol."`
 	DryRun bool   `json:"dry_run,omitempty" jsonschema:"If true, returns diff and preview without writing to disk."`
+
+	symbolHash string
 }
 
 type safeDeleteSymbolArgs struct {
@@ -40,6 +45,8 @@ type safeDeleteSymbolArgs struct {
 	Line   int    `json:"line,omitempty" jsonschema:"1-indexed line number where definition begins."`
 	Force  bool   `json:"force,omitempty" jsonschema:"If true, deletes even if callers or dependent relationships exist. If false (default), refuses deletion and reports dependencies."`
 	DryRun bool   `json:"dry_run,omitempty" jsonschema:"If true, returns diff and preview without writing to disk."`
+
+	symbolHash string
 }
 
 func (s *Server) replaceSymbolBody(ctx context.Context, req *sdk.CallToolRequest, args replaceSymbolBodyArgs) (*sdk.CallToolResult, *Response, error) {
@@ -83,9 +90,16 @@ func (s *Server) replaceSymbolBody(ctx context.Context, req *sdk.CallToolRequest
 		return failWith("range_error", "Symbol line boundaries are out of range for current file contents. Re-index and retry.", "line out of range")
 	}
 
+	if refused := checkSymbolHash(args.symbolHash, target.Name, originalText, target.StartLine, target.EndLine); refused != nil {
+		return refused()
+	}
+
 	newText := spliceSymbolBody(originalText, target.FilePath, target.StartLine, target.EndLine, insertedText(args.NewBody), preserve)
 
 	newBytes := text.Bytes(newText)
+	if refused := checkEdited(ctx, target.FilePath, contentBytes, newBytes); refused != nil {
+		return refused()
+	}
 	diffPreview := generateUnifiedDiff(target.FilePath, string(contentBytes), string(newBytes))
 
 	resp := &Response{
@@ -227,6 +241,9 @@ func (s *Server) insertAfterSymbol(ctx context.Context, req *sdk.CallToolRequest
 	if target.EndLine < 1 || target.EndLine > len(lines) {
 		return failWith("range_error", "Symbol line boundaries are out of range for current file contents. Re-index and retry.", "line out of range")
 	}
+	if refused := checkSymbolHash(args.symbolHash, target.Name, originalText, target.StartLine, target.EndLine); refused != nil {
+		return refused()
+	}
 	insertLine := target.EndLine
 
 	var newLines []string
@@ -236,6 +253,9 @@ func (s *Server) insertAfterSymbol(ctx context.Context, req *sdk.CallToolRequest
 	newText := strings.Join(newLines, "\n")
 
 	newBytes := text.Bytes(newText)
+	if refused := checkEdited(ctx, target.FilePath, contentBytes, newBytes); refused != nil {
+		return refused()
+	}
 	diffPreview := generateUnifiedDiff(target.FilePath, string(contentBytes), string(newBytes))
 
 	resp := &Response{
@@ -348,6 +368,10 @@ func (s *Server) safeDeleteSymbol(ctx context.Context, req *sdk.CallToolRequest,
 		return failWith("range_error", "Symbol line boundaries are out of range. Re-index and retry.", "line out of range")
 	}
 
+	if refused := checkSymbolHash(args.symbolHash, target.Name, originalText, target.StartLine, target.EndLine); refused != nil {
+		return refused()
+	}
+
 	var remainingLines []string
 	remainingLines = append(remainingLines, lines[:startIdx]...)
 	if endIdx+1 < len(lines) {
@@ -356,6 +380,9 @@ func (s *Server) safeDeleteSymbol(ctx context.Context, req *sdk.CallToolRequest,
 	newText := strings.Join(remainingLines, "\n")
 
 	newBytes := text.Bytes(newText)
+	if refused := checkEdited(ctx, target.FilePath, contentBytes, newBytes); refused != nil {
+		return refused()
+	}
 	diffPreview := generateUnifiedDiff(target.FilePath, string(contentBytes), string(newBytes))
 
 	resp := &Response{

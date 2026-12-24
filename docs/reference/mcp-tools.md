@@ -29,7 +29,7 @@ mcp:
 
 | Profile | Tools |
 |---|---|
-| `compact` | 1: `graphlume` (front-door interface of about 1,410 tokens of schema; actions: explore, context, search, symbol, callers, callees, references, writers, impact, tests, diff, compress_diff, changes, implementations, overview, query, outline, skeleton, handoff, pack, endpoints, outbound, tables, blindspots, plan, rename, config, patch, paths, flow_verdict (FOUND, NO_FLOW or UNKNOWN, naming the coverage gaps), traceback (a pasted stack trace mapped to ranked suspects), mentions, history, flows (the ordered call steps from each entry point, grouped by community), gates (the conditions that decide whether a line runs) and flows_to (the assignments whose values may reach a line), shape_check (the fields a route's handler sends against the properties its consumers read), api_impact (a route's consumers), both from the program dependence graph `index --pdg` turns on, pattern (structural search with a code snippet; a rewrite comes back as a plan applied by `plan_token`), projects, and estate when an estate is configured) |
+| `compact` | 1: `graphlume` (front-door interface of about 1,440 tokens of schema; actions: explore, context, search, symbol, callers, callees, references, writers, impact, tests, diff, compress_diff, changes, implementations, overview, query, outline, skeleton, read_symbol, sandbox_query, handoff, pack, endpoints, outbound, tables, blindspots, plan, rename, config, patch, paths, flow_verdict (FOUND, NO_FLOW or UNKNOWN, naming the coverage gaps), traceback (a pasted stack trace mapped to ranked suspects), mentions, history, flows (the ordered call steps from each entry point, grouped by community), gates (the conditions that decide whether a line runs) and flows_to (the assignments whose values may reach a line), shape_check (the fields a route's handler sends against the properties its consumers read), api_impact (a route's consumers), both from the program dependence graph `index --pdg` turns on, pattern (structural search with a code snippet; a rewrite comes back as a plan applied by `plan_token`), projects, and estate when an estate is configured) |
 | `minimal` (default) | 8: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 21: the 8 above and `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `compress_diff`, `plan`, `blindspots`, `changes`, `implementations` |
 | `full` | 56: the 21 above and `dependency`, `diff` (the old name of `compress_diff`, kept for one release), `patch`, `preview_edit`, `owners`, `callees`, `trace`, `deadcode`, `deprecated`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint`, `skeleton`, `precheck`, `scope`, `stacktrace`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events`, `upkeep`, `rundiff` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 55 without an estate |
@@ -48,7 +48,7 @@ The front door's `at` argument answers `symbol`, `search`, `callers`, `callees`,
 | `overview` | minimal (default) | none | Call this to ORIENT in a repository you do not know yet; to start a task, call context instead. |
 | `search` | minimal (default) | `query` (required), `expand`, `limit`, `offset`, `within`, `lang`, `mode`, `fields` | Full-text search across indexed source, and by meaning when semantic search is enabled. |
 | `symbol` | minimal (default) | `name` (required), `kind`, `min_confidence`, `offset`, `match`, `within`, `fields` | Locate a symbol's definition by name. |
-| `definition` | minimal (default) | `name` (required), `fresh`, `line`, `min_confidence`, `path` | Get a symbol's definition with a bounded source excerpt and its immediate relationships. |
+| `definition` | minimal (default) | `name` (required), `fresh`, `line`, `min_confidence`, `path`, `whole` | Get a symbol's definition with a bounded source excerpt and its immediate relationships. |
 | `references` | minimal (default) | `name` (required), `count_only`, `cursor`, `exclude_tests`, `limit`, `line`, `min_confidence`, `offset`, `path`, `within`, `fields` | Find where a symbol is used. |
 | `callers` | minimal (default) | `name` (required), `count_only`, `cursor`, `exclude_tests`, `limit`, `line`, `min_confidence`, `offset`, `path`, `within`, `fields` | Find the functions and methods that call a symbol — the callers, not merely the files mentioning it. |
 | `tests` | standard | `changed`, `count_only`, `cursor`, `files`, `hub_degree_limit`, `limit`, `line`, `max_depth`, `min_confidence`, `offset`, `path`, `symbol` | Find the tests covering a symbol, and which signal found each one — a proven call edge is far stronger evidence than a matching filename, and the response names which you got. |
@@ -248,7 +248,7 @@ Locate a symbol's definition by name. Faster and more precise than search when y
 
 ### `definition`
 
-Get a symbol's definition with a bounded source excerpt and its immediate relationships. Call this after symbol instead of reading the whole file. The excerpt may be truncated; the response says so when it is, so check that rather than assuming you have the full body.
+Get a symbol's definition with a bounded source excerpt and its immediate relationships. Call this after symbol instead of reading the whole file. A truncated excerpt says so; `whole: true` returns the full body.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -257,6 +257,15 @@ Get a symbol's definition with a bounded source excerpt and its immediate relati
 | `line` | integer | no | Line the definition starts on, to choose among overloads. |
 | `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius. |
 | `path` | string | no | File or directory of the definition, to choose between namesakes. |
+| `whole` | boolean | no | Every line of the definition, not an excerpt. |
+
+With `whole: true`, and as `action: read_symbol` on the front door, the answer
+is every line of the one definition named, read from the file on disk, and a
+`symbol_hash`. The file must hold the bytes the index read (`stale_index`
+otherwise), so the lines are never another symbol's. Pass the hash back as
+`symbol_hash` to an edit action and the edit is refused (`symbol_changed`) if
+the symbol was changed in between. A symbol longer than one answer (about 20
+KB) is cut, kept whole, and the answer names the `sandbox_id` to read on with.
 
 `symbol`, `definition`, `explore` and `context` also list the documents that
 name a definition, after it: an ADR as an item of kind `decision` (its title as
@@ -1193,6 +1202,28 @@ On the `compact` profile the `graphlume` front door runs it as
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | File to skeletonize, relative to the repository root. A path outside the repository (absolute, `..`, a drive or UNC path, or a symlink that leads out), a file under `.graphlume/` or `.git/` (tool state such as the audit log, not repository files), an environment, key or credential file, and a file over `index.max_file_bytes` are refused. |
+
+### `sandbox_query` (front-door action)
+
+Reads part of an output that was too long to show: the log of a command
+`graphlume hook wrap` ran, or an answer that was cut. What is kept is under
+`.graphlume/tee`, with credentials removed as it was written, for 7 days and
+the newest 50 of each kind. A `sandbox_id` is minted by GraphLume and works
+in any later session: a cut answer names its own, and a command's is the name
+of the log its output names. No session holds it, so nothing is lost when a
+server restarts.
+
+| Argument | Meaning |
+|---|---|
+| `sandbox_id` | Which output. Without it, the newest 20 are listed. |
+| `kind` | `summary` (default: size, both ends, and the lines that name a failure), `head`, `tail`, `lines`, `grep` or `json`. |
+| `query` | `grep`: an RE2 regular expression. `json`: a path such as `items[0].name`; without it, the document's shape. |
+| `line`, `limit` | `lines` and `grep` start at `line`; `limit` lines are shown (40 by default, at most 400). |
+
+An answer holds at most 8,000 bytes of the output, and a line over 400 bytes
+is shortened around the match, so one line of a megabyte is safe to search.
+Only a server for the person at this machine keeps and serves outputs: over
+HTTP, for a token holder and with `--read-only`, the action is refused.
 
 ### `precheck`
 

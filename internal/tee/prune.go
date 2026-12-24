@@ -27,6 +27,7 @@ func (s *store) prune(now time.Time) {
 	}
 	s.pruneDir(Dir, now)
 	s.pruneDir(RawDir, now)
+	s.pruneDir(AnswersDir, now)
 }
 
 // pruneDir applies the limits to one directory of logs.
@@ -56,7 +57,7 @@ func (s *store) pruneDir(dir string, now time.Time) {
 			if now.Sub(fi.ModTime()) > 24*time.Hour {
 				remove(e.Name())
 			}
-		case logName.MatchString(e.Name()):
+		case logName.MatchString(e.Name()), answerID.MatchString(strings.TrimSuffix(e.Name(), ".log")):
 			logs = append(logs, log{e.Name(), fi.ModTime()})
 		}
 	}

@@ -366,8 +366,9 @@ a failure and 0 otherwise, including when the answer is "nothing found".`,
 		}
 
 		srv, closeServer, err := openAgentServer(ctx, g, agentServerOptions{
-			Profile:   config.MCPProfile(*profile),
-			AuditPath: auditLog,
+			Profile:     config.MCPProfile(*profile),
+			AuditPath:   auditLog,
+			KeepOutputs: true,
 		})
 		if err != nil {
 			return err

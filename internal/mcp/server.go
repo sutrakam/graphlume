@@ -110,6 +110,12 @@ type Deps struct {
 	// current project only.
 	ListAllProjects bool
 
+	// KeepOutputs lets an answer too long to send whole be kept under
+	// .graphlume/tee, and what is kept there, the logs of the user's own
+	// commands included, be read with sandbox_query. Only a server for the
+	// person at this machine sets it.
+	KeepOutputs bool
+
 	// RepoID is the id this repository is served under on a server of
 	// several (serve --all: /r/<id>, the `project` argument). Audit lines and
 	// metrics name the repository by it; empty, they use the base name of
@@ -1309,7 +1315,9 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 		p.mint = s.cursorMinter(req)
 	}
 	r.attachWeakConfidenceNote()
+	whole := r.wholeText()
 	r.Bound(s.limits)
+	s.keepCutText(r, whole)
 
 	// Grade AFTER bounding, then re-bound, because each depends on the other:
 	// a verdict computed before Bound describes results the agent never

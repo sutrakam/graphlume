@@ -5,6 +5,16 @@ All notable changes to GraphLume are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `read_symbol` (front-door action) and `definition` with `whole: true` return every line of one definition, read from a file whose bytes are the ones the index read, with a `symbol_hash`. Every edit action takes it back as `symbol_hash` and refuses the edit (`symbol_changed`) when the symbol was changed in between.
+- `sandbox_query` (front-door action) reads part of an output that was too long to show, by the `sandbox_id` the answer or the wrapped command's output named: a summary, the head, the tail, a range of lines, a regular expression's matches or a value inside JSON. An answer that is one long text and had to be cut is now kept whole, credentials removed, under `.graphlume/tee/answers`. Local servers only.
+
+### Fixed
+- `replace_symbol_body`, `insert_after_symbol` and `safe_delete_symbol` wrote a file that no longer parsed; they now refuse it (`syntax_error`), as `edit_symbol` and `batch_edit` do.
+- Every symbol editor refuses new code that holds a comment standing for code left out (`// ... existing code ...`, `# rest of the function unchanged`, `// TODO: implement`), which used to delete the code it stood for (`placeholder`).
+
 ## [1.1.0] - 2026-12-24
 
 Everything since 1.0.0, in one release. GraphLume 1.1.0 follows requests

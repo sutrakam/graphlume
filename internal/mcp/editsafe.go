@@ -21,6 +21,7 @@ type batchEditItem struct {
 	Path    string `json:"path,omitempty" jsonschema:"File path to disambiguate the symbol."`
 	Line    int    `json:"line,omitempty" jsonschema:"1-based line the definition starts on."`
 	Content string `json:"content" jsonschema:"The symbol's new body."`
+	Hash    string `json:"symbol_hash,omitempty" jsonschema:"symbol_hash from read_symbol: refuse the edit if the symbol changed since."`
 }
 
 // plannedEdit is a batch item resolved to a symbol span in a file.
@@ -150,19 +151,16 @@ func (s *Server) applyEdits(ctx context.Context, req *sdk.CallToolRequest, items
 			if p.start < 1 || p.end > nLines || p.start > p.end {
 				return failWith("range_error", "Symbol line boundaries are out of range for current file contents. Re-index and retry.", "line out of range in %s", path)
 			}
+			if refused := checkSymbolHash(p.item.Hash, p.name, view.View, p.start, p.end); refused != nil {
+				return refused()
+			}
 			text = spliceSymbolBody(text, path, p.start, p.end, insertedText(p.item.Content), true)
 		}
 		text = string(view.Bytes(text))
 
-		// 3. The result must parse, unless the file was already broken and the
-		// edit adds no error.
-		if after, line, ok := syntaxErrorCount(ctx, path, []byte(text)); ok && after > 0 {
-			was, _, _ := syntaxErrorCount(ctx, path, raw)
-			if after > was {
-				return failWith("syntax_error",
-					"The edit would leave the file unparseable, so nothing was written. Fix the new body (balanced brackets, complete statements) and call again.",
-					"%s would not parse after the edit (first error near line %d)", path, line)
-			}
+		// 3. The result must hold no placeholder and must parse.
+		if refused := checkEdited(ctx, path, raw, []byte(text)); refused != nil {
+			return refused()
 		}
 		results = append(results, fileResult{path: path, hash: hash, before: before, after: text})
 	}

@@ -277,6 +277,7 @@ func newSharedServer(ctx context.Context, g *Global, opts agentServerOptions, po
 	// Every client is this user's own, as over stdio; but a session is one
 	// connection, not the process.
 	opts.ListAllProjects = true
+	opts.KeepOutputs = true
 	opts.SessionMode = devmcp.SessionModeSDK
 	s := &sharedServer{ctx: ctx, cancel: cancel, g: g, opts: opts, flags: flags, models: newSemanticModels(), log: g.Log(), idle: idle,
 		audits: map[string]*sharedAudit{}}

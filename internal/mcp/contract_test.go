@@ -14,6 +14,7 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	afs "github.com/sutrakam/graphlume/internal/acquire/fs"
 	"github.com/sutrakam/graphlume/internal/config"
 	"github.com/sutrakam/graphlume/internal/graph"
 	"github.com/sutrakam/graphlume/internal/registry"
@@ -124,6 +125,8 @@ const exemptProjectsIndex = "projects lists the global project registry, not any
 
 const exemptSkeletonNoIndex = "skeleton reads the file from the working tree, not from the index, and says so in " +
 	"its provenance (skeleton.go), so it answers without an index"
+
+const exemptSandboxNoIndex = "sandbox_query reads outputs kept under .graphlume/tee, not the index, and says so in its provenance (sandbox.go)"
 
 const exemptReportNoIndex = "a report tool runs a CLI command through the report runner, which opens the index " +
 	"itself and prints its own no-index message; the tool frames whatever the command printed"
@@ -236,6 +239,9 @@ func contractActionCases() map[string]contractCase {
 		"outline":         a("outline", map[string]any{"path": "pkg/service.go"}),
 		"skeleton": a("skeleton", map[string]any{"path": contractBigFile},
 			map[contractCheck]string{checkNoIndex: exemptSkeletonNoIndex}),
+		"read_symbol": a("read_symbol", map[string]any{"name": "Service"}),
+		"sandbox_query": a("sandbox_query", nil,
+			map[contractCheck]string{checkNoIndex: exemptSandboxNoIndex, checkPending: exemptSandboxNoIndex}),
 		"handoff":      a("handoff", map[string]any{"query": "rename Service"}),
 		"pack":         a("pack", map[string]any{"query": "change how Service handles a call", "symbols": []string{"Service"}}),
 		"endpoints":    a("endpoints", map[string]any{"limit": 500}),
@@ -296,6 +302,8 @@ const (
 	indexBuilding                      // the first run begun, not committed
 )
 
+const contractService = "package pkg\ntype Service struct{}\n"
+
 func seedContract(ctx context.Context, reg *registry.Registry, runID int64) {
 	seedWideService(ctx, reg, runID)
 	seedChain(ctx, reg, runID)
@@ -315,7 +323,7 @@ func writeContractRepo(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	write("pkg/service.go", "package pkg\ntype Service struct{}\n")
+	write("pkg/service.go", contractService)
 	for i := 0; i < 60; i++ {
 		name := fmt.Sprintf("Caller%02d", i)
 		var body strings.Builder
@@ -368,6 +376,11 @@ func contractServer(t *testing.T, state contractIndex, profile config.MCPProfile
 			t.Fatal(err)
 		}
 		seedContract(ctx, reg, run.ID)
+		// read_symbol serves only a file whose bytes are the ones indexed.
+		if _, err := db.ExecContext(ctx, "UPDATE files SET content_hash = ? WHERE path = 'pkg/service.go'",
+			afs.HashBytes([]byte(contractService))); err != nil {
+			t.Fatal(err)
+		}
 		if state == indexPending {
 			if err := reg.SetPendingChanges(ctx, run.ID, []registry.PendingChange{
 				{Path: "other/x.go", Kind: "modified"}, {Path: contractPendingPath, Kind: "modified"},
@@ -396,6 +409,7 @@ func contractServer(t *testing.T, state contractIndex, profile config.MCPProfile
 		Indexer:     func(context.Context, func(int, int)) error { return nil },
 		Reports:     contractReports{},
 		HookPreTool: func(context.Context, HookInput) []byte { return nil },
+		KeepOutputs: true,
 	})
 	if err != nil {
 		t.Fatal(err)

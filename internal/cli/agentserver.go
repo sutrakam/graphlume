@@ -70,6 +70,9 @@ type agentServerOptions struct {
 	// ListAllProjects is set for a local stdio server only; see
 	// mcp.Deps.ListAllProjects.
 	ListAllProjects bool
+	// KeepOutputs is set where the caller is the person at this machine; see
+	// mcp.Deps.KeepOutputs.
+	KeepOutputs bool
 	// RootsView, when set, makes the server list the project roots its client
 	// opened and take a `project` argument on every tool; see serve_roots.go.
 	RootsView *rootsView
@@ -171,6 +174,7 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 		MetaDir:    filepath.Dir(dbPath),
 
 		ListAllProjects:  opts.ListAllProjects,
+		KeepOutputs:      opts.KeepOutputs,
 		SessionMode:      opts.SessionMode,
 		StdioSession:     opts.StdioSession,
 		Limits:           opts.Limits,

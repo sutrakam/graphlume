@@ -40,6 +40,8 @@ var frontdoorExamples = []frontdoorExample{
 	{"query", map[string]any{"query": "SELECT name FROM symbols_v"}},
 	{"outline", map[string]any{"path": "main.go"}},
 	{"skeleton", map[string]any{"path": "main.go"}},
+	{"read_symbol", map[string]any{"name": "Run"}},
+	{"sandbox_query", nil},
 	{"handoff", map[string]any{"query": "finish refactor"}},
 	{"pack", map[string]any{"query": "fix login"}},
 	{"endpoints", map[string]any{"kind": "GET"}},
