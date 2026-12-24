@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"strings"
@@ -83,5 +84,7 @@ func (s *Server) readSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 	if r.shrinkToBudget(budgetFrom(ctx), t.Signature) {
 		r.Summary = fmt.Sprintf("%s (%s) at %s:%d-%d, not whole.", t.Name, t.Kind, t.FilePath, t.StartLine, t.EndLine)
 	}
-	return s.reply(ctx, req, r)
+	res, out, err := s.reply(ctx, req, r)
+	s.spared(ctx, out, SparedAnswer{Path: t.FilePath, FileBytes: int64(len(f.Src)), FileLines: bytes.Count(f.Src, []byte("\n")) + 1})
+	return res, out, err
 }

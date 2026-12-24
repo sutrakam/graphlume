@@ -36,9 +36,10 @@ out of that file, when the PostToolUse recorder is registered
 answer to a search that runs, so it keeps nothing out and its line is what it
 added; a row from a build that denied the search is an estimate of what the
 search would have printed, and nothing when the search followed. Each line
-says which. Tokens are bytes / 4. GraphLume's MCP answers, when an audit log
-records them, are listed but not added: what an agent would otherwise have read is
-not known. The prompt cache is not here either: its figures are Claude Code's, and
+says which. Tokens are bytes / 4. What sandbox_query read back of a kept output
+comes off the total. The definitions read_symbol returned are set beside the files
+they are in, and GraphLume's MCP answers, when an audit log records them, are
+listed; neither is added: what an agent would otherwise have read is not known. The prompt cache is not here either: its figures are Claude Code's, and
 'graphlume statusline' shows them without storing them.
 
   graphlume gain
@@ -55,6 +56,7 @@ not known. The prompt cache is not here either: its figures are Claude Code's, a
 				return err
 			}
 			sum := discover.SumNet(rows, ledgerReads(cmd.Context(), root, since), days, since)
+			sum.AddEvents(ledgerEvents(cmd.Context(), root, since))
 			sum.MCP = mcpUsage(root, since)
 			if g.JSON {
 				return emitJSON(cmd.OutOrStdout(), sum)
@@ -75,6 +77,29 @@ func ledgerReads(ctx context.Context, root string, t time.Time) []hookledger.Rea
 	defer func() { _ = l.Close() }()
 	reads, _ := l.ReadsSince(ctx, t)
 	return reads
+}
+
+// ledgerEvents is what the MCP server recorded since t; none without a ledger.
+func ledgerEvents(ctx context.Context, root string, t time.Time) []hookledger.Event {
+	l, err := hookledger.OpenReadOnly(ctx, root)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = l.Close() }()
+	events, _ := l.EventsSince(ctx, t)
+	return events
+}
+
+// recordSpared puts one MCP answer's size in the ledger, best effort.
+func recordSpared(ctx context.Context, root string, a devmcp.SparedAnswer) {
+	e := hookledger.Event{Time: time.Now(), Source: hookledger.SourceReadSymbol, Shown: a.Shown}
+	switch {
+	case a.Kept && !a.OfAnswer:
+		e.Source = hookledger.SourceSandboxQuery
+	case !a.Kept:
+		e.PathKey, e.Raw = hookledger.PathKey(a.Path), hookledger.ReadReturn(a.FileBytes, a.FileLines)
+	}
+	hookledger.RecordEvent(ctx, root, e)
 }
 
 // ledgerRows is the project's ledger since t; a project without one has none.
@@ -127,7 +152,10 @@ func renderGain(out io.Writer, root string, s discover.Gain) error {
 		for _, r := range []struct {
 			name string
 			l    discover.Line
-		}{{"wrapped commands", s.Wrap}, {"Read guard", s.Read}, {"Grep guard", s.Grep}} {
+		}{{"wrapped commands", s.Wrap}, {"Read guard", s.Read}, {"Grep guard", s.Grep}, {"kept output read back", s.ReadBack}} {
+			if r.l == s.ReadBack && r.l.Events == 0 {
+				continue
+			}
 			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.name, humanCount(r.l.Events), humanBytes(r.l.Raw), humanBytes(r.l.Compressed), humanCount(r.l.Saved), r.l.Basis)
 		}
 		_, _ = fmt.Fprintf(tw, "total\t\t%s\t%s\t%s\n", humanBytes(s.TotalRaw), humanBytes(s.TotalShown), humanCount(s.TotalSaved))
@@ -140,6 +168,10 @@ func renderGain(out io.Writer, root string, s discover.Gain) error {
 			_, _ = fmt.Fprintf(out, "%s Grep guard answers were followed by the same search as text: they are counted as shown, with nothing saved.\n",
 				humanCount(s.Grep.SearchedAnyway))
 		}
+	}
+	if s.Symbols.Events > 0 {
+		_, _ = fmt.Fprintf(out, "read_symbol (not added): %s answers of %s in all; the files they are in are %s, the most that could have been read instead.\n",
+			humanCount(s.Symbols.Events), humanBytes(s.Symbols.Compressed), humanBytes(s.Symbols.Raw))
 	}
 	if s.MCP != nil {
 		_, _ = fmt.Fprintf(out, "MCP (not added): %s calls, %s of them skeletons, answered %s; the indexed files they named are %s in all, the most that could have been read instead.\n",

@@ -129,7 +129,7 @@ func TestMissedCommandsAreFoundByFamily(t *testing.T) {
 	s.bash("cargo bench --workspace SECRET_ARG", noise(400))
 	s.bash("cd sub && RUST_LOG=SECRET_ENV cargo bench", noise(400))
 	s.bash("git diff HEAD SECRET_REF", strings.Repeat("+ a changed line of code\n", 900))
-	s.bash("cargo bench", "ok\n")                                 // small
+	s.bash("cargo bench", "ok\n")                                // small
 	s.bash("cat SECRET_FILE", strings.Repeat("line\n", 3000))    // its content is what was asked for
 	s.bash("go test ./... | tail -5", noise(400))                // compound: the hook leaves it alone
 	s.bash("npm run dev", noise(400))                            // runs until stopped

@@ -147,5 +147,7 @@ func (s *Server) sandboxQuery(ctx context.Context, req *sdk.CallToolRequest, arg
 		resp.Items = []Item{{Kind: "output", Name: id, Why: mode, Excerpt: strings.TrimSuffix(res.Text, "\n")}}
 	}
 	resp.wholeExcerpt = true
-	return s.reply(ctx, req, resp)
+	out, r, err := s.reply(ctx, req, resp)
+	s.spared(ctx, r, SparedAnswer{Kept: true, OfAnswer: tee.IsAnswer(id)})
+	return out, r, err
 }

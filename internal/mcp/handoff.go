@@ -480,6 +480,7 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 		Provenance:    handoffProvenance(s.provenanceFor(ctx, runID)),
 	}
 	applySiblingAdvisory(resp, siblings(), c.touched)
+	s.noteLocks(ctx, resp, c.touched)
 	// Last, so its notes lead: whether this caller looks stuck, and whether
 	// the change touches hotspots a person should review.
 	s.escalate(ctx, call, "handoff", resp, hotFiles)

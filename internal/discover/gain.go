@@ -46,13 +46,20 @@ type MCP struct {
 
 // Gain is the savings ledger of a project.
 type Gain struct {
-	Days       int    `json:"days"`
-	Since      string `json:"since"`
-	Wrap       Line   `json:"wrapped_commands"`
-	Failed     int64  `json:"wrapped_failures"`
-	Logs       int64  `json:"tee_logs"`
-	Read       Line   `json:"read_guard"`
-	Grep       Line   `json:"grep_guard"`
+	Days   int    `json:"days"`
+	Since  string `json:"since"`
+	Wrap   Line   `json:"wrapped_commands"`
+	Failed int64  `json:"wrapped_failures"`
+	Logs   int64  `json:"tee_logs"`
+	Read   Line   `json:"read_guard"`
+	Grep   Line   `json:"grep_guard"`
+	// ReadBack is what sandbox_query returned of the wrapped commands' kept
+	// logs: shown after all, so it counts against the total.
+	ReadBack Line `json:"kept_output_read_back"`
+	// Symbols is the definitions read_symbol returned in place of their
+	// files. It is not part of the total: whether the file would have been
+	// read whole is not known.
+	Symbols    Line   `json:"symbol_reads"`
 	Decisions  int64  `json:"hook_decisions"`
 	Passed     int64  `json:"passed_through"`
 	TotalRaw   int64  `json:"total_raw_bytes"`
@@ -243,4 +250,43 @@ func SumNet(rows []hookledger.Row, reads []hookledger.ReadRow, days int, since t
 	g.TotalShown += g.Read.FollowUp
 	g.TotalSaved = (g.TotalRaw - g.TotalShown) / 4
 	return g
+}
+
+// AddEvents puts the ledger's MCP events in the report. A kept log read back
+// was shown, so it comes off the total. A definition read by symbol is listed
+// and not added, against its file counted once a day: an agent that reads five
+// definitions of one file would have read that file once.
+func (g *Gain) AddEvents(events []hookledger.Event) {
+	g.ReadBack.Basis = "cost: what sandbox_query returned of wrapped commands' kept output"
+	g.Symbols.Basis = "upper bound, not added: each file read whole once a day in place of its definitions"
+	byDay := map[string]int{}
+	for i, d := range g.ByDay {
+		byDay[d.Date] = i
+	}
+	seen := map[string]bool{}
+	for _, e := range events {
+		day := e.Time.Local().Format("2006-01-02")
+		switch e.Source {
+		case hookledger.SourceSandboxQuery:
+			g.ReadBack.Events++
+			g.ReadBack.Compressed += e.Shown
+			if i, ok := byDay[day]; ok {
+				g.ByDay[i].Saved -= e.Shown / 4
+			}
+		case hookledger.SourceReadSymbol:
+			g.Symbols.Compressed += e.Shown
+			if e.PathKey == "" {
+				continue // the rest of an answer already counted
+			}
+			g.Symbols.Events++
+			if k := day + e.PathKey; !seen[k] {
+				seen[k] = true
+				g.Symbols.Raw += e.Raw
+			}
+		}
+	}
+	g.ReadBack.Saved = -g.ReadBack.Compressed / 4
+	g.Symbols.Saved = (g.Symbols.Raw - g.Symbols.Compressed) / 4
+	g.TotalShown += g.ReadBack.Compressed
+	g.TotalSaved = (g.TotalRaw - g.TotalShown) / 4
 }

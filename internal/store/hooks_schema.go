@@ -15,8 +15,9 @@ import (
 // be lost with the first two or travel with the last; and because the hook
 // writes while an index run holds index.db's write lock for seconds.
 // v2 adds hook_focus and hook_reads (the PostToolUse recorder). v3 adds
-// hook_searches (the enrich mode's reminder schedule).
-const HooksSchemaVersion = 3
+// hook_searches (the enrich mode's reminder schedule). v4 adds
+// telemetry_events (what the MCP answers that spare a read were worth).
+const HooksSchemaVersion = 4
 
 // HooksSchemaDDL defines the schema of .graphlume/hooks.db.
 //
@@ -87,6 +88,21 @@ CREATE TABLE IF NOT EXISTS hook_searches (
 );
 CREATE INDEX IF NOT EXISTS idx_hook_searches ON hook_searches(session_id, id);
 CREATE INDEX IF NOT EXISTS idx_hook_searches_ts ON hook_searches(ts);
+
+-- v4. One MCP answer whose size can be compared with something: a definition
+-- read by symbol (raw_bytes: the most a Read of its file returns) and a part
+-- of a kept output read back (raw_bytes: 0, the whole was counted when it was
+-- kept). path_hash is hookledger.PathKey of the file, or empty. Never a name or
+-- what was asked for.
+CREATE TABLE IF NOT EXISTS telemetry_events (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts          INTEGER NOT NULL,
+    source      TEXT    NOT NULL CHECK (source IN ('read_symbol', 'sandbox_query')),
+    path_hash   TEXT    NOT NULL DEFAULT '' CHECK (length(path_hash) IN (0, 64)),
+    raw_bytes   INTEGER NOT NULL CHECK (raw_bytes >= 0),
+    shown_bytes INTEGER NOT NULL CHECK (shown_bytes >= 0)
+);
+CREATE INDEX IF NOT EXISTS idx_telemetry_events_ts ON telemetry_events(ts);
 `
 
 // OpenHooksDB opens or creates hooks.db. The schema is written only when the

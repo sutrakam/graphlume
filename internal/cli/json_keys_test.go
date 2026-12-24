@@ -123,6 +123,7 @@ func jsonKeyWriteRuns(in jsonKeyInputs) []jsonKeyRun {
 	return []jsonKeyRun{
 		r("coverage import", "coverage", "import", in.lcov),
 		r("note add", "note", "add", "src/main/java/com/pay/service/TransactionService.java", "retries once"),
+		r("lock acquire", "lock", "acquire", "README.md"), r("lock list", "lock", "list"),
 		r("note search", "note", "search", "retries"), r("note show", "note", "show", "1"),
 		r("note confirm", "note", "confirm", "src/main/java/com/pay/service/TransactionService.java::updateStatus"),
 		r("invariant add", "invariant", "add", "--pending", "--title", "t", "--body", "b", "--target", "*"),

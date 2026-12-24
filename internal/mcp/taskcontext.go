@@ -361,6 +361,7 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 		}
 	}
 	applySiblingAdvisory(resp, siblings(), focus)
+	s.noteLocks(ctx, resp, focus)
 
 	// Exact only when every call of the names the pack cites was attributed.
 	var citedNames []string

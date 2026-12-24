@@ -21,7 +21,7 @@ func (r *Registry) FileDefinitions(ctx context.Context, runID, fileID int64) ([]
 		SELECT id, file_id, kind, name, fqn,
 		       start_line, start_col, end_line, end_col,
 		       COALESCE(signature,''), exported, confidence, source,
-		       param_count, COALESCE(sig_hash, 0)
+		       param_count, COALESCE(sig_hash, 0), COALESCE(body_hash, 0)
 		  FROM symbols
 		 WHERE index_run_id = ? AND file_id = ? AND kind <> 'file'
 		 ORDER BY start_line, end_line DESC, id`, runID, fileID)
@@ -37,7 +37,7 @@ func (r *Registry) FileDefinitions(ctx context.Context, runID, fileID int64) ([]
 		var exported int
 		if err := rows.Scan(&s.ID, &s.FileID, &kind, &s.Name, &s.FQN,
 			&s.Range.Start.Line, &s.Range.Start.Col, &s.Range.End.Line, &s.Range.End.Col,
-			&s.Signature, &exported, &conf, &src, &s.ParamCount, &s.SigHash); err != nil {
+			&s.Signature, &exported, &conf, &src, &s.ParamCount, &s.SigHash, &s.BodyHash); err != nil {
 			return nil, fmt.Errorf("registry: file definitions %d: scan: %w", fileID, err)
 		}
 		s.Kind = model.EntityKind(kind)

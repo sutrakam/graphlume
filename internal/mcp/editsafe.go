@@ -185,7 +185,7 @@ func (s *Server) applyEdits(ctx context.Context, req *sdk.CallToolRequest, items
 		})
 	}
 	if dryRun {
-		return s.reply(ctx, req, resp)
+		return s.replyEdit(ctx, req, resp)
 	}
 
 	// 4. Prepare every file, then commit them together; the editor restores
@@ -210,5 +210,5 @@ func (s *Server) applyEdits(ctx context.Context, req *sdk.CallToolRequest, items
 		return editCommitFailure(err, results[0].path)
 	}
 	s.invalidateIndex()
-	return s.reply(ctx, req, resp)
+	return s.replyEdit(ctx, req, resp)
 }

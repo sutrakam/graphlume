@@ -114,7 +114,7 @@ func (s *Server) replaceSymbolBody(ctx context.Context, req *sdk.CallToolRequest
 			Kind: target.Kind, Name: target.Name, Path: target.FilePath, Line: target.StartLine,
 			Why: "diff_preview", Excerpt: diffPreview,
 		})
-		return s.reply(ctx, req, resp)
+		return s.replyEdit(ctx, req, resp)
 	}
 
 	// Commit safely through internal/edit with lock, hash check, and rollback
@@ -139,7 +139,7 @@ func (s *Server) replaceSymbolBody(ctx context.Context, req *sdk.CallToolRequest
 		Kind: target.Kind, Name: target.Name, Path: target.FilePath, Line: target.StartLine,
 		Why: "replaced_body", Excerpt: diffPreview,
 	})
-	return s.reply(ctx, req, resp)
+	return s.replyEdit(ctx, req, resp)
 }
 
 // spliceSymbolBody returns originalText with the symbol on startLine..endLine
@@ -270,7 +270,7 @@ func (s *Server) insertAfterSymbol(ctx context.Context, req *sdk.CallToolRequest
 			Kind: target.Kind, Name: target.Name, Path: target.FilePath, Line: target.EndLine,
 			Why: "diff_preview", Excerpt: diffPreview,
 		})
-		return s.reply(ctx, req, resp)
+		return s.replyEdit(ctx, req, resp)
 	}
 
 	ed := edit.New(repoRoot)
@@ -294,7 +294,7 @@ func (s *Server) insertAfterSymbol(ctx context.Context, req *sdk.CallToolRequest
 		Kind: target.Kind, Name: target.Name, Path: target.FilePath, Line: target.EndLine,
 		Why: "inserted_code", Excerpt: diffPreview,
 	})
-	return s.reply(ctx, req, resp)
+	return s.replyEdit(ctx, req, resp)
 }
 
 func (s *Server) safeDeleteSymbol(ctx context.Context, req *sdk.CallToolRequest, args safeDeleteSymbolArgs) (*sdk.CallToolResult, *Response, error) {
@@ -397,7 +397,7 @@ func (s *Server) safeDeleteSymbol(ctx context.Context, req *sdk.CallToolRequest,
 			Kind: target.Kind, Name: target.Name, Path: target.FilePath, Line: target.StartLine,
 			Why: "diff_preview", Excerpt: diffPreview,
 		})
-		return s.reply(ctx, req, resp)
+		return s.replyEdit(ctx, req, resp)
 	}
 
 	ed := edit.New(repoRoot)
@@ -421,7 +421,7 @@ func (s *Server) safeDeleteSymbol(ctx context.Context, req *sdk.CallToolRequest,
 		Kind: target.Kind, Name: target.Name, Path: target.FilePath, Line: target.StartLine,
 		Why: "deleted_symbol", Excerpt: diffPreview,
 	})
-	return s.reply(ctx, req, resp)
+	return s.replyEdit(ctx, req, resp)
 }
 
 func findGoBodyOffsets(src string, startLine int) (openBrace, closeBrace int, ok bool) {
@@ -645,4 +645,15 @@ func (s *Server) editDeniedHint() string {
 			", and only editor or admin tokens may write. Pass dry_run=true to preview without writing, or ask the server's operator for an editor token."
 	}
 	return "editing disabled: write actions require --allow-edits on 'graphlume serve' or 'allow_edits: true' in user config. Pass dry_run=true to preview without writing."
+}
+
+// replyEdit is reply for an edit or its preview: it says first which of the
+// files another worktree's agent has locked.
+func (s *Server) replyEdit(ctx context.Context, req *sdk.CallToolRequest, r *Response) (*sdk.CallToolResult, *Response, error) {
+	paths := make([]string, len(r.Items))
+	for i, it := range r.Items {
+		paths[i] = it.Path
+	}
+	s.noteLocks(ctx, r, paths)
+	return s.reply(ctx, req, r)
 }

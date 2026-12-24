@@ -14,6 +14,7 @@ import (
 	"github.com/sutrakam/graphlume/internal/discover"
 	"github.com/sutrakam/graphlume/internal/hookledger"
 	"github.com/sutrakam/graphlume/internal/hookrouter"
+	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 )
 
 func TestInitClaude(t *testing.T) {
@@ -304,7 +305,20 @@ func TestGainCommand(t *testing.T) {
 	if g.TotalSaved != 55000/4 || g.Wrap.Events != 1 || g.Read.Raw != 20000 || g.Days != 7 || g.MCP != nil {
 		t.Errorf("%+v", g)
 	}
+	recordSpared(ctx, root, devmcp.SparedAnswer{Path: "a.go", FileBytes: 8000, FileLines: 200, Shown: 400})
+	recordSpared(ctx, root, devmcp.SparedAnswer{Kept: true, Shown: 2000})
+	recordSpared(ctx, root, devmcp.SparedAnswer{Kept: true, OfAnswer: true, Shown: 600})
+	out, err = run(t, root, "--json", "gain")
+	if err != nil || json.Unmarshal([]byte(out), &g) != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	if g.TotalSaved != 53000/4 || g.ReadBack.Compressed != 2000 || g.Symbols.Events != 1 || g.Symbols.Saved != 7000/4 {
+		t.Errorf("with the MCP answers: %+v", g)
+	}
 	out, err = run(t, root, "gain", "--days", "30")
+	if err != nil || !strings.Contains(out, "kept output read back") || !strings.Contains(out, "read_symbol (not added): 1 answers") {
+		t.Errorf("%v %s", err, out)
+	}
 	if err != nil || !strings.Contains(out, "wrapped commands") || !strings.Contains(out, "upper bound") {
 		t.Errorf("%v %s", err, out)
 	}

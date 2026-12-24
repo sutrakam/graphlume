@@ -9,14 +9,14 @@ import (
 // frontdoorWriteActions are the front-door actions that can change a file on
 // disk. They live in the graphlume_edit tool, never the front door: every
 // other tool reads. `serve --read-only` removes that tool.
-var frontdoorWriteActions = []string{"replace_body", "insert_after", "safe_delete", "edit_symbol", "batch_edit", "annotate", "note"}
+var frontdoorWriteActions = []string{"replace_body", "insert_after", "safe_delete", "edit_symbol", "batch_edit", "annotate", "note", "lock"}
 
 // isFrontdoorWriteAction reports whether a (normalised) action name is one of
 // the write actions, aliases included.
 func isFrontdoorWriteAction(action string) bool {
 	switch action {
 	case "replace_body", "replace_symbol_body", "insert_after", "insert_after_symbol",
-		"safe_delete", "safe_delete_symbol", "edit_symbol", "batch_edit", "annotate", "note":
+		"safe_delete", "safe_delete_symbol", "edit_symbol", "batch_edit", "annotate", "note", "lock":
 		return true
 	}
 	return false

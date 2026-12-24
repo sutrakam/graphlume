@@ -83,6 +83,8 @@ func TestCutAnswerIsKeptAndReadOn(t *testing.T) {
 	ctx := context.Background()
 	src := longFunc(2000)
 	srv := readFixture(t, src, 2005)
+	var told []SparedAnswer
+	srv.deps.Spared = func(_ context.Context, a SparedAnswer) { told = append(told, a) }
 	res, r, err := srv.graphlumeFrontdoor(ctx, nil, frontdoorArgs{Action: "read_symbol", Name: "Add"})
 	if err != nil || res.IsError {
 		t.Fatalf("%v\n%s", err, resultText(res))
@@ -90,6 +92,9 @@ func TestCutAnswerIsKeptAndReadOn(t *testing.T) {
 	text := resultText(res)
 	if n := len(text); n > DefaultLimits().MaxTotalBytes {
 		t.Errorf("the answer is %d bytes", n)
+	}
+	if len(told) != 1 || told[0] != (SparedAnswer{Path: "calc.go", FileBytes: int64(len(src)), FileLines: 2006, Shown: int64(len(r.Items[0].Excerpt))}) {
+		t.Errorf("the savings ledger was told %+v", told)
 	}
 	m := regexp.MustCompile(`sandbox_id: \\?"(ans-[0-9a-f]{16})\\?".*line: (\d+)`).FindStringSubmatch(text)
 	if m == nil {
@@ -119,6 +124,9 @@ func TestCutAnswerIsKeptAndReadOn(t *testing.T) {
 			break
 		}
 		_, _ = fmt.Sscan(next[1], &line)
+	}
+	if last := told[len(told)-1]; !last.Kept || !last.OfAnswer || last.Shown == 0 {
+		t.Errorf("reading on told the savings ledger %+v", last)
 	}
 	if got, want := strings.Join(seen, "\n"), symbolLines(src, 3, 2005); got != want {
 		t.Errorf("reading on gives %d lines, want the symbol's %d", len(seen), strings.Count(want, "\n")+1)

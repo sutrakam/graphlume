@@ -123,6 +123,10 @@ type Deps struct {
 	// Registry, for a server whose store is writable.
 	WriteNotes func(ctx context.Context, fn func(*registry.Registry) error) error
 
+	// Spared is told the size of an answer that stands for something larger,
+	// for the local savings ledger ('graphlume gain'). Nil keeps no count.
+	Spared func(ctx context.Context, a SparedAnswer)
+
 	// RepoID is the id this repository is served under on a server of
 	// several (serve --all: /r/<id>, the `project` argument). Audit lines and
 	// metrics name the repository by it; empty, they use the base name of

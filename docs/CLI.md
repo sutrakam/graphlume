@@ -863,10 +863,14 @@ input and always exits 0.
   ```
 
   It prints nothing when nothing may be broken, for a file the index does not
-  hold or did not parse cleanly, for a call site in a file changed since it was
-  indexed, on any error, and past its 1 s bound. It never blocks or changes the
+  hold, for one that did not parse cleanly, for a call site in a file changed
+  since it was indexed, on any error, and past its 1 s bound. It never blocks or changes the
   edit and never re-indexes. The comparison is with the indexed version, so
   edits made since the last index count too.
+
+  The same note names the approved [invariants](#invariant) about the file or a
+  definition the edit changed (up to 3), and the [locks](#lock) agents in other
+  worktrees hold on the file (up to 3).
 
 It keeps path hashes, line numbers, byte counts and the session id in
 `.graphlume/hooks.db`: never a path, a name or file contents; the edit check
@@ -951,7 +955,13 @@ so it keeps nothing out and its line is the size of what it added, as a cost. A
 row from an earlier build, which denied the search, is an estimate of what the
 search would have printed (the matching files, or the lines when it asked for
 them), and nothing when the same session followed it with the search as text
-(`searched_anyway`). Each line carries its basis. A source can be negative: a short failure
+(`searched_anyway`). What `sandbox_query` then read back of a wrapped command's kept output was
+shown after all, so it is a cost line. The definitions `read_symbol` returned
+are set beside the most that reading their files would have cost, each file
+once a day, and are not added. The server records those two as sizes, a label,
+a time and a hash of the path (`telemetry_events` in `hooks.db`); nothing leaves
+the machine, and a server started with `--read-only` records nothing. Each
+line carries its basis. A source can be negative: a short failure
 shown with its code is longer than it was. Rows are kept 90 days. GraphLume's MCP
 answers are listed, from `.graphlume/audit.jsonl`, and not added.
 
@@ -5989,10 +5999,11 @@ clock, so `--check` reports drift only when what the brief says has changed.
 
 ### `guard`
 
-Runs tree-sitter AST and call-graph structural anti-slop checks on working-tree changes (`guard diff`).
+Runs tree-sitter AST and call-graph structural anti-slop checks on working-tree changes (`guard diff`), or with `--staged` on what the next commit would hold, which suits a pre-commit hook.
 
 ```bash
 graphlume guard diff --base HEAD
+graphlume guard diff --staged
 graphlume guard diff --base HEAD --format json
 graphlume guard diff --base HEAD --format sarif
 ```
@@ -6001,11 +6012,34 @@ graphlume guard diff --base HEAD --format sarif
 |---|---|
 | `--base REV` | base git revision to compare against (default `HEAD`) |
 | `--format FMT` | output format: `text`, `json`, or `sarif` |
+| `--staged` | check the staged changes against `HEAD` instead of the working tree; what is not staged is not read |
 | `--threshold N` | caller in-degree threshold for `AST004_UNCOVERED_BLAST_RADIUS` warnings (default `5`) |
 
 A changed file in a language with no structural queries (anything but Go, Python, JavaScript, TypeScript and Java) is skipped, never failed: the text output ends with `skipped: unsupported language: <paths>`, and `--json` lists it under `skipped` with `"reason": "unsupported language"`.
 
-Exits `1` (`2` under `--exit-codes legacy`) if any blocking finding (`AST001_ASSERTION_EROSION`, `AST002_TEST_WEAKENING`, `AST003_SILENT_ERROR_SWALLOWING`, or `AST005_BOUNDARY_VIOLATION`) is detected.
+With an index, `AST004` is about the functions the change edited or added, not every function of a changed file, and is cleared by a change to a test linked to the function. `AST007_INVARIANT_IN_SCOPE` (a warning) names each approved [invariant](#invariant) about a changed file or an edited function. `AST006_SECRET_ADDED` is a value that looks like a credential on a line the change added, in a file of any language; it names the line and never the value, and is a warning in a test file.
+
+Exits `1` (`2` under `--exit-codes legacy`) if any blocking finding (`AST001_ASSERTION_EROSION`, `AST002_TEST_WEAKENING`, `AST003_SILENT_ERROR_SWALLOWING`, `AST005_BOUNDARY_VIOLATION`, or `AST006_SECRET_ADDED`) is detected.
+
+### `lock`
+
+Tells the agents and people in the repository's other worktrees what you are changing. A lock is advice and stops nothing: an edit of locked code, from Claude Code's own tools (through [`hook post-tool`](#hook-post-tool)) or through GraphLume's, and the `context`, `handoff` and `prompt` answers about it say which worktree holds the lock and until when.
+
+```bash
+graphlume lock acquire internal/pay/settle.go::Settle --note "changing the retry"
+graphlume lock acquire internal/pay/ --ttl 2h
+graphlume lock list
+graphlume lock acquire --id lock-4be1f0a29c33d871
+graphlume lock release lock-4be1f0a29c33d871
+```
+
+| Subcommand / Flag | Effect |
+|---|---|
+| `acquire <file, directory/ or file::symbol>...` | lock every target, or none when another lock covers one of them (exit `1`, with the locks in the way). `--ttl` is from `1m` to `24h` (default `30m`); `--note` says why, in at most 200 characters; `--id` extends a lock you hold and adds what you name to it |
+| `release <lock id>` | give the lock up |
+| `list` | the locks held now, in every worktree |
+
+Two symbols of one file can be locked apart. A lock expires by itself. Locks are kept on this machine, in one file per repository under `~/.graphlume/stores/locks`, shared by its worktrees and not by its other clones. An answer about locked code never repeats the note. Agents take locks with `graphlume_edit`'s `lock` action.
 
 ### `note`
 

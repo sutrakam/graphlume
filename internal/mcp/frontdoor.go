@@ -113,7 +113,9 @@ func (s *Server) registerFrontdoor(allowed map[string]bool) {
 				"catches up with the edit before the next answer. annotate stores a summary or remark you wrote about a symbol " +
 				"(content, kind, model); it changes no file, and the symbol answer shows it labelled llm, never as a proved fact. " +
 				"note stores what you learned about a symbol, or with path alone about a file (content, at most 500 characters; type, tags), " +
-				"for the next agent; answers about it say the note exists, and graphlume action='memory_search' finds it.",
+				"for the next agent; answers about it say the note exists, and graphlume action='memory_search' finds it. " +
+				"lock tells the agents in the repository's other worktrees what you are about to change (path, optional name, content: why): " +
+				"advice that expires in 30 minutes.",
 		}, s.graphlumeEdit)
 	}
 }
@@ -958,7 +960,7 @@ func diffFilePaths(diff string) []string {
 }
 
 type editArgs struct {
-	Action  string          `json:"action" jsonschema:"'replace_body', 'insert_after', 'safe_delete', 'edit_symbol', 'batch_edit', 'annotate' or 'note'."`
+	Action  string          `json:"action" jsonschema:"'replace_body', 'insert_after', 'safe_delete', 'edit_symbol', 'batch_edit', 'annotate', 'note' or 'lock'."`
 	Name    string          `json:"name,omitempty" jsonschema:"The symbol to edit."`
 	Query   string          `json:"query,omitempty" jsonschema:"Alias of name."`
 	Path    string          `json:"path,omitempty" jsonschema:"File path to disambiguate the symbol."`
@@ -967,10 +969,11 @@ type editArgs struct {
 	Edits   []batchEditItem `json:"edits,omitempty" jsonschema:"For 'batch_edit': the symbols to change, each {name, path, line, content}. Applied together or not at all."`
 	Hash    string          `json:"symbol_hash,omitempty" jsonschema:"symbol_hash from read_symbol: refuse the edit if the symbol changed since."`
 	DryRun  bool            `json:"dry_run,omitempty" jsonschema:"If true, returns the diff without modifying files on disk."`
-	Kind    string          `json:"kind,omitempty" jsonschema:"'annotate': 'summary' (default) or 'remark'. 'note': 'confirm' re-confirms the symbol's notes against its code now; 'list' shows the notes in path with their state (current, stale, orphaned, unverified)."`
+	Kind    string          `json:"kind,omitempty" jsonschema:"'annotate': 'summary' (default) or 'remark'. 'note': 'confirm' re-confirms the symbol's notes against its code now; 'list' shows the notes in path with their state (current, stale, orphaned, unverified). 'lock': 'release' or 'list'."`
 	Type    string          `json:"type,omitempty" jsonschema:"'note': what it records: note (default), gotcha, decision, bugfix or pattern."`
 	Tags    []string        `json:"tags,omitempty" jsonschema:"'note': up to 8 single words to find it by."`
 	Model   string          `json:"model,omitempty" jsonschema:"'annotate': the name of the model that wrote the content."`
+	LockID  string          `json:"lock_id,omitempty" jsonschema:"'lock': the id it answered with, to extend, add to or release that lock."`
 }
 
 // editActionName returns the primary name of a write action, or "".
@@ -990,6 +993,8 @@ func editActionName(action string) string {
 		return "annotate"
 	case "note":
 		return "note"
+	case "lock":
+		return "lock"
 	}
 	return ""
 }
@@ -1024,6 +1029,8 @@ func (s *Server) graphlumeEdit(ctx context.Context, req *sdk.CallToolRequest, ar
 		return s.annotateSymbol(ctx, req, annotateArgs{Name: name, Path: args.Path, Line: args.Line, Text: args.Content, Kind: args.Kind, Model: args.Model})
 	case "note":
 		return s.noteSymbol(ctx, req, noteArgs{Name: name, Path: args.Path, Line: args.Line, Text: args.Content, Kind: args.Kind, Type: args.Type, Tags: args.Tags})
+	case "lock":
+		return s.lockCode(ctx, req, lockArgs{Path: args.Path, Name: name, Note: args.Content, Kind: args.Kind, LockID: args.LockID})
 	}
-	return failWith("invalid_argument", "Pass action: 'replace_body', 'insert_after', 'safe_delete', 'edit_symbol', 'batch_edit', 'annotate' or 'note'.", "unknown action: %s", action)
+	return failWith("invalid_argument", "Pass action: 'replace_body', 'insert_after', 'safe_delete', 'edit_symbol', 'batch_edit', 'annotate', 'note' or 'lock'.", "unknown action: %s", action)
 }

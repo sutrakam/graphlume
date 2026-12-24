@@ -98,6 +98,9 @@ default* below.
 - `budget` is also read by `symbol`, `read_symbol`, `explore`, `references`, `memory_search` and `batch`. `read_symbol` shows a definition that does not fit as its signature, or its place, never in part.
 - `handoff` names the last command output that failed and the notes about the changed code.
 - `tools/list`, `prompts/list` and the resource lists carry a `ttlMs` of 5 minutes, so a client on MCP 2026-07-28 can keep them.
+- `graphlume lock acquire|release|list`, and the `lock` action of `graphlume_edit`, tell the agents in a repository's other worktrees which files or symbols are being changed. A lock is advice with an expiry: an edit, `context`, `handoff`, `prompt` or `impact` answer about locked code names the worktree that holds it.
+- `guard diff --staged` checks what the next commit would hold. `guard diff` also blocks on a credential the change adds (`AST006_SECRET_ADDED`, any language, the value never printed) and names the approved invariants about the edited functions (`AST007_INVARIANT_IN_SCOPE`); the post-edit hook names them too.
+- `graphlume gain` counts what `sandbox_query` read back of a wrapped command's output against the saving, and sets the definitions `read_symbol` returned beside the files they are in.
 - `graphlume exec -- <command>` is `graphlume hook wrap` under a name to type. Cargo, `golangci-lint` and Maven are wrapped by default, and Maven's passing tests and downloads are dropped.
 
 ### Agents and MCP
@@ -547,6 +550,7 @@ These change how the index is written or which edges are claimed, and each is of
 - `scripts/bench/calibrate` reproduces the tier table. `docs/how-to/moving-snapshots.md` shows how to move snapshots with S3, ORAS or GitLab artifacts.
 
 ### Fixed
+- `guard diff` reported the blast radius of every function in a changed file, edited or not, and loaded the whole symbol index to look for linked tests. It reports the functions the change edited or added: on this repository, with 5 changed files, 1 warning in place of 29 and 0.1 s in place of 8.6 s.
 - The `note` and `annotate` actions failed with "attempt to write a readonly database" on a server started by `graphlume serve`; they now write through their own short-lived handle.
 - Approved invariants were shown on answers about a file and left out of `callers`, `callees` and `impact` answers; they now follow the definition the answer is about.
 - `replace_symbol_body`, `insert_after_symbol` and `safe_delete_symbol` wrote a file that no longer parsed; they now refuse it (`syntax_error`), as `edit_symbol` and `batch_edit` do.
