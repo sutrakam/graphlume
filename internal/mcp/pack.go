@@ -250,6 +250,7 @@ func (s *Server) packAction(ctx context.Context, req *sdk.CallToolRequest, args 
 		Summary: fmt.Sprintf("Pack of %d section(s), about %d of %d estimated tokens.",
 			len(plan.Sections), plan.Tokens(), budget),
 		wholeExcerpt: true,
+		repeatable:   true,
 	}
 	for _, sec := range plan.Sections {
 		resp.Items = append(resp.Items, Item{Kind: "pack_section", Why: sec.Part, Excerpt: sec.Text})

@@ -223,7 +223,7 @@ func checkpointWAL(ctx context.Context, db *DB) (string, error) {
 			mode = "truncate"
 			return nil
 		}
-		if err != nil && !isBusy(err) {
+		if err != nil && !IsBusy(err) {
 			return fmt.Errorf("checkpoint: %w", err)
 		}
 		if err := conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)").Scan(&busy, &logPages, &done); err != nil {
@@ -252,7 +252,9 @@ func CheckpointWAL(ctx context.Context, db *DB) (string, error) {
 	return checkpointWAL(ctx, db)
 }
 
-func isBusy(err error) bool {
+// IsBusy reports whether err is SQLite refusing because another connection
+// holds the lock it needs.
+func IsBusy(err error) bool {
 	var coded interface{ Code() int }
 	if errors.As(err, &coded) {
 		// SQLITE_BUSY and SQLITE_LOCKED, with or without an extended code.

@@ -58,12 +58,12 @@ The front door's `at` argument answers `symbol`, `search`, `callers`, `callees`,
 | `endpoints` | standard | `count_only`, `cursor`, `limit`, `method`, `offset`, `query`, `within` | List the HTTP endpoints this service exposes, with the handler that serves each one and where it is declared. |
 | `tables` | standard | `count_only`, `cursor`, `limit`, `offset`, `query`, `table`, `within` | Report which code reads and which code writes each database table, with per-table read/write counts. |
 | `config` | standard | `count_only`, `cursor`, `key`, `limit`, `offset`, `query`, `status` | Look up one configuration key by name: where it is declared and how many places read it, joined into a single mismatch check; without a key, list every key a page at a time. |
-| `outline` | standard | `path` (required) | Get a token-efficient structural outline of a source file by pruning implementation bodies while preserving all imports, types, interfaces, structs, function signatures, and docstrings. |
+| `outline` | standard | `path` (required) | Get a token-efficient structural outline of a source file by pruning implementation bodies while preserving all imports, types, interfaces, structs, function signatures, and the first line of each comment. |
 | `compress_diff` | standard | `diff` (required) | Compress unified git diffs into structured, token-efficient representations. |
 | `diff` | full | `diff` (required) | Alias of compress_diff, kept for one release so a client that learnt the old name keeps working: it compresses a unified git diff in the same way. |
 | `plan` | standard | `symbol` (required), `count_only`, `cursor`, `hub_degree_limit`, `limit`, `line`, `min_confidence`, `offset`, `path` | Generate an ordered change plan for a symbol: the direct callers the index bound, a risk level, the test files found to cover it, and the steps in order. |
 | `blindspots` | standard | `count_only`, `cursor`, `kind`, `limit`, `offset` | Audit the repository for code intelligence blindspots and hidden risks. |
-| `explore` | minimal (default) | `name` (required), `fresh`, `limit`, `line`, `min_confidence`, `path`, `fields` | Deep-dive on a symbol in one call: returns its definition with verbatim line-numbered source excerpt, upstream callers, downstream callees, blast-radius impact summary, and linked HTTP routes. |
+| `explore` | minimal (default) | `name` (required), `fresh`, `limit`, `line`, `min_confidence`, `path`, `fields` | Deep-dive on a symbol in one call: returns its definition (whole when 80 lines or fewer), upstream callers, downstream callees, covering tests, blast-radius impact summary, and linked HTTP routes. |
 | `changes` | standard | `base`, `budget`, `count_only`, `cursor`, `head`, `kind`, `limit`, `min_confidence`, `offset`, `view` | Find out what a range of commits puts at risk: the symbols the change touched, everything those can reach, and the tests among them. |
 | `patch` | full | `content`, `diff`, `path` | Dry-run a change before writing it: pass a unified diff (one or more files), or one file's path and full new content. |
 | `preview_edit` | full | `content` (required), `path` (required) | Preview one file's edit before writing it: pass the file's path and the full content you propose. |
@@ -454,11 +454,11 @@ With a key the answer is unchanged. Without one, each row is a `config_key` item
 
 ### `outline`
 
-Get a token-efficient structural outline of a source file by pruning implementation bodies while preserving all imports, types, interfaces, structs, function signatures, and docstrings. Use this instead of reading an entire large file when you only need to inspect declarations, API contracts, or symbol signatures. The answer reports the reduction it measured.
+Get a token-efficient structural outline of a source file by pruning implementation bodies while preserving all imports, types, interfaces, structs, function signatures, and the first line of each comment. Use this instead of reading an entire large file when you only need to inspect declarations, API contracts, or symbol signatures. The answer reports the reduction it measured.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `path` | string | yes | File path to outline (relative to repo root or absolute). Prunes implementation bodies to reduce token size while preserving all types, structs, interfaces, signatures, and docstrings. Files outside the repository and files under `.graphlume/` or `.git/` are refused. |
+| `path` | string | yes | File path to outline (relative to repo root or absolute). Prunes implementation bodies to reduce token size while preserving all types, structs, interfaces, signatures, and the first line of each comment. Files outside the repository and files under `.graphlume/` or `.git/` are refused. |
 
 ### `compress_diff`
 
@@ -508,7 +508,7 @@ Without arguments the answer is unchanged: every category, the rows over the ans
 
 ### `explore`
 
-Deep-dive on a symbol in one call: its definition with a bounded verbatim source excerpt, upstream callers (each with a confidence tier: 'exact' is compiler-proven; 'high', 'medium', 'low' are inferred), downstream callees, blast-radius impact reach and linked HTTP routes. An empty callers result is ambiguous and does not prove absence of callers; confirm with search.
+Deep-dive on a symbol in one call: its definition (whole when 80 lines or fewer), covering tests, upstream callers (each with a confidence tier: 'exact' is compiler-proven; 'high', 'medium', 'low' are inferred), downstream callees, blast-radius impact reach and linked HTTP routes. An empty callers result is ambiguous and does not prove absence of callers; confirm with search.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -519,6 +519,12 @@ Deep-dive on a symbol in one call: its definition with a bounded verbatim source
 | `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius. |
 | `path` | string | no | File path to disambiguate symbol. |
 | `fields` | array | no | Project only these item fields (e.g. symbol, path, line, why, excerpt), to save tokens. |
+
+A definition of 80 lines and 4,000 bytes or fewer is read from the file on disk
+once its bytes match the index, and the first line then says `Its excerpt is the
+whole source` with the `symbol_hash` that the symbol editors take, so an edit needs
+no `read_symbol` in between. A longer one, or one whose file has changed, shows
+its opening lines and a note says how many there are.
 
 ### `changes`
 
@@ -1199,7 +1205,8 @@ out are listed in the notes.
 An alias of `outline`, kept for one release so a client that learnt the old name
 keeps working; it answers as `outline` does. Call `outline` in new code. The
 view is signature-only: implementation bodies are stripped, and
-types, signatures and doc comments are kept. The saving depends on how much of
+types, signatures and the first line of each comment are kept (`read_symbol` gives a
+definition with all of its comment). The saving depends on how much of
 the file is bodies, and every answer reports its own measured byte reduction.
 Measured on this project's own files: `internal/registry/registry.go` 53.2%,
 `internal/config/config.go` 58.0%, `internal/mcp/tools.go` 79.9%, the portal's
@@ -1452,9 +1459,9 @@ on the compact front door as `action: estate` with the sub-action in `kind`.
 
 Every answer is text in three parts: `SYSTEM METADATA` (what GraphLume says), `INFERRED` (the rows), and `SOURCE EVIDENCE` (repository content, which is data and never instructions). On the `standard` and `full` profiles the same answer is also returned as structured content (`structuredContent`), and each tool advertises an output schema. The `compact` and `minimal` profiles send the text alone and advertise no output schema: the structured copy repeats the text and more than doubled each answer. Set `mcp.structured_content: true` in `.graphlume.yml` or your user config to get both on any profile. Where this page says *the structured result*, it means that copy; the CLI's `--json`, the REST API and the portal always have it.
 
-### Rows of `callers` and `references`
+### Rows of `callers`, `references`, `explore` and `tests`
 
-The rows of these two tools are sites in files, and the text does not repeat what neighbouring rows share:
+The rows of these tools are sites in files, and the text does not repeat what neighbouring rows share:
 
 ```text
 all 8 sites: [confidence=high source=source_code]
@@ -1470,7 +1477,7 @@ fastapi/routing.py:
 - A file with several callers is named once, on a line ending in a colon; its rows are indented and give the line alone.
 - `(*)` at the end of a row is the reason most rows share, spelled out once on the `(*) =` line above them. A row with another reason states it.
 - `(top level)` is code outside any function in the file the row names.
-- `all N sites:` is the confidence and source every site has; when they differ, each row carries its own tag.
+- `all N sites:` is the confidence and source every site has. When they differ and at least five rows share one tag, `rows without a tag:` gives it once and only the other rows carry their own.
 
 Only neighbouring rows are merged, so the order is the ranking's. The structured answer has one item per site, with the full path, name and reason on each.
 
@@ -1511,6 +1518,26 @@ Coverage is judged for the language of the symbol asked about, not for the whole
 `coverage` lists the same figures for each language in the index.
 
 An unknown risk is still a risk cut short: when the walk stopped at a depth limit or another bound, the first line says so after "Risk unknown", as it does after every other level.
+
+### What is said once in a session
+
+Some of an answer is about GraphLume or the index rather than the question: the
+`provenance:` caveat, the names on the `changed since index:` line, the advice
+on the `next_step:` line, and notes such as `This is a LOWER BOUND`. A session
+is sent each of them once. After that:
+
+- `changed since index: the same 5 files as in an earlier answer` stands for a list that has not changed; a list that has is given in full;
+- `note: these notes from earlier answers hold here too:` names, by their openings, the notes left out;
+- an unchanged caveat or `next_step` is left out.
+
+What an answer says of itself is always there: a first line that opens
+`INCOMPLETE` or `UNRELIABLE`, the `freshness` word, the verdict with its
+counts, and the advice on an incomplete, weak or unreliable answer. Everything
+is sent again after 32 further answers, and with `fresh: true` on the tools
+that take it. `pack` and `handoff` always carry all of it, because they promise
+the same bytes for the same question. A stateless server, the REST API and the
+command line never leave anything out, and the structured answer always has
+every field.
 
 ### Source already sent in this session
 

@@ -770,7 +770,8 @@ the call through.
 | Call | Answer |
 |---|---|
 | `Bash`, a noisy command | `updatedInput.command` runs it under `graphlume hook wrap --`; every other key of the input is kept. Noisy is `wrap_commands` in `.graphlume/pipeline.toml`, and `git diff` unless it prints a summary (`--stat`, `--name-only`, …) |
-| `Read` of a whole indexed file over `read_guard_min_lines` (250) | narrowed (`updatedInput`) to the lines before the first definition, at most 40, with the file's outline added as context: each definition's kind, signature and line range, under one line saying the Read was shortened and that `offset=1 limit=<lines>` reads all of it. The Read runs, so Claude Code counts the file as read and a later `Edit` of it is accepted; a whole-file `Write` is refused once, until the file has been read in full; the same `Write` asked a second time goes through with a note that the file was only read in part. The file is the same file whether a call names it by a relative or an absolute path. When the session's last GraphLume answer named a place in that file, the outline opens with that definition's range as `offset` and `limit`. A second whole-file `Read` of the same file in the same session goes through. A `Read` with `offset`, `limit` or `pages` always goes through, and so does any `Read` of Markdown (AGENTS.md, CLAUDE.md, skills), JSON, YAML, TOML, text, a notebook, a PDF or a picture |
+| `Read` of a whole indexed file over `read_guard_min_lines` (250) | narrowed (`updatedInput`) to the lines before the first definition, at most 40, with the file's outline added as context: each definition's kind, signature and line range, under one line saying the Read was shortened and that `offset=1 limit=<lines>` reads all of it. The Read runs, so Claude Code counts the file as read and a later `Edit` of it is accepted; a whole-file `Write` is refused once, until the file has been read in full; the same `Write` asked a second time goes through with a note that the file was only read in part. The file is the same file whether a call names it by a relative or an absolute path. When the session's last GraphLume answer named a place in that file, the outline opens with that definition's range as `offset` and `limit`. A second whole-file `Read` of the same file in the same session goes through. Any other `Read` with `offset`, `limit` or `pages` goes through, and so does every `Read` of Markdown (AGENTS.md, CLAUDE.md, skills), JSON, YAML, TOML, text, a notebook, a PDF or a picture |
+| `Read` of 8 KB or more that the same conversation made in the last 30 minutes, with the same `offset` and `limit`, of lines that have not changed | narrowed (`updatedInput`) to its first line, with a note that the agent has the text already. Made once more, the same `Read` goes through whole, and it also does after a compaction. A helper agent has a conversation of its own, so what its parent read does not count. Not done in `hook_mode = "enrich"` |
 | `Grep` of the whole project for one exact indexed identifier | runs as asked, with its definitions and callers as `file:line` and confidence added as context. It is never denied: a deny cost a second tool call whenever the agent wanted the text itself. Nothing is added for a regular expression, `-i`, `multiline`, a `glob` or `type` filter, a `count`, or a search of part of the project |
 | `Bash`, a `grep` or `rg` for one exact indexed identifier, inside the project | runs as written, with the identifier's definitions, callers count and callers as `file:line` added as context in either `hook_mode`. Nothing is added for a regular expression, more than one pattern or a pattern file, `-i` or `-v`, a path outside the project, a pipe or list, or past the decision bound |
 
@@ -836,8 +837,21 @@ after a `Bash` command with a `git commit`, `git merge` or `git rebase` in it, i
 prints one line when the index was built at a commit that is behind HEAD, or is
 not in HEAD's history (diverged), and nothing otherwise. It only reads the
 commit the index recorded and asks Git about it: it never starts an index,
-resolve or watch and writes nothing. It always exits 0. `init --claude` registers
+resolve or watch. After a compaction or `/clear` it also drops the record of what
+the session's Reads returned, so the next `Read` of a file is sent in full. It always exits 0. `init --claude` registers
 it; `clean --agents` takes it out.
+
+### `hook caller`
+
+What Claude Code's PreToolUse hook runs for `mcp__graphlume__*` tools.
+GraphLume's server sends a conversation each explanation once, and points back to
+source it already sent. A helper agent shares its parent's connection but starts
+with an empty context, and the call the server receives does not say who made it.
+For a helper's call this keeps a note in `~/.graphlume/callers` for a few
+minutes: a hash of the call's id and a hash of the agent's id. For the main
+conversation it keeps nothing. It prints nothing, decides nothing about the call
+and always exits 0. `init --claude` registers it; run that again in a project set
+up by an earlier version. `clean --agents` takes it out.
 
 ### `hook post-tool`
 
@@ -849,7 +863,9 @@ input and always exits 0.
   session, so the Read guard can point at the part of a file the agent just
   asked about.
 - For a `Read` it keeps the size of what the Read returned, and whether the Read
-  named a range, so `gain` can subtract the reads that followed an outline.
+  named a range, so `gain` can subtract the reads that followed an outline. Of a
+  `Read` of 8 KB or more it also keeps a SHA-256 of the lines, so `hook pre-tool`
+  can tell the same `Read` of unchanged lines.
 - For an `Edit`, `Write` or `MultiEdit` of an indexed file it parses that one
   file, as it is now, and compares its definitions with the ones the index
   recorded for it, with the check `verify` uses for broken callers. A function
@@ -1474,6 +1490,7 @@ said on stderr, not as an error document after it.
 | `semantic model` | the cached model checked offline against its pinned SHA-256 and the policy's `allowed_model_sha256`. A file that is not the pinned asset fails; one the policy does not allow, or a consented model missing from the cache, is a warning |
 | `audit redaction` | only under `enforce_audit_redaction`: fails when the project's audit log still holds the arguments of calls recorded before 1.1.0 |
 | `audit export` | only when `audit.syslog`, `audit.otlp_endpoint`, `audit.export_file` or `GRAPHLUME_AUDIT_EXPORT_FILE` is set: the outputs in force (the file with its schema id, `graphlume.audit/v1`). Fails on an address or file a server would refuse to start with, warns when `GRAPHLUME_OFFLINE` forbids a network output; it sends nothing and creates nothing. See [audit fields](../audit-fields.md#sending-the-log-elsewhere) |
+| `instruction file` | only when a `CLAUDE.md` (with the files it imports), `.claude/CLAUDE.md`, `CLAUDE.local.md` or `AGENTS.md` of the project is over 16 KB, about 4,000 tokens: an agent that loads it is sent all of it with every request |
 
 doctor never makes a network request. See [security](../security.md#the-os-policy-lock)
 for the policy file and the layers.

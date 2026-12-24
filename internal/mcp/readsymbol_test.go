@@ -203,3 +203,39 @@ func TestBatchReadsWholeOrSaysNot(t *testing.T) {
 		t.Errorf("a cut definition keeps its hash:\n%s", clipRunes(resultText(res), 900))
 	}
 }
+
+// explore shows a definition whole when it is short enough, with the hash an
+// edit takes, and says so when it shows only the opening.
+func TestExploreShowsAShortDefinitionWhole(t *testing.T) {
+	parallelTest(t)
+	ctx := context.Background()
+	src := longFunc(40)
+	srv := readFixture(t, src, 45)
+	res, r, err := srv.graphlumeFrontdoor(ctx, nil, frontdoorArgs{Action: "explore", Name: "Add"})
+	if err != nil || res.IsError {
+		t.Fatalf("explore: %v\n%s", err, resultText(res))
+	}
+	if want := symbolLines(src, 3, 45); r.Items[0].Excerpt != want {
+		t.Errorf("the body is not the symbol's text:\n%s", r.Items[0].Excerpt)
+	}
+	if !strings.Contains(r.Summary, "Its excerpt is the whole source, lines 3-45; symbol_hash: "+symbolHash(src, 3, 45)) {
+		t.Errorf("summary = %q", r.Summary)
+	}
+
+	// Without the file to read whole, the excerpt says that it is cut.
+	f := newDedupFixture(t)
+	f.index(t, dedupPath, ledgerBody("v1", 40), 1, 40, dedupSymbol)
+	cut := resultText(callTool(t, f.connect(t), "explore", map[string]any{"name": dedupSymbol}))
+	if strings.Contains(cut, "symbol_hash") || !strings.Contains(cut, "Only the opening of its 40 lines is shown. Call 'definition' with whole: true for all of them.") {
+		t.Errorf("a cut definition does not say so:\n%s", cut)
+	}
+
+	// A file that moved on since it was indexed is never called whole.
+	srv = readFixture(t, src, 45)
+	if err := os.WriteFile(srv.deps.Config.RepoRoot+"/calc.go", []byte(longFunc(41)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, r, _ = srv.graphlumeFrontdoor(ctx, nil, frontdoorArgs{Action: "explore", Name: "Add"}); strings.Contains(r.Summary, "whole") {
+		t.Errorf("a changed file's lines are called whole: %q", r.Summary)
+	}
+}

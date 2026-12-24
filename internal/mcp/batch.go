@@ -107,6 +107,8 @@ func (s *Server) runBatch(ctx context.Context, req *sdk.CallToolRequest, args fr
 			continue
 		}
 		res, r, err := s.frontdoorDispatch(subCtx, subReq, sub)
+		// The item's own freshness and advice are not carried into the batch.
+		s.forgetStanding(subReq, r)
 		subs[i] = batchResult{action: acts[i], res: res, resp: r, err: err}
 	}
 	return s.reply(ctx, req, mergeBatch(subs))

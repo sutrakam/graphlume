@@ -35,6 +35,11 @@ const (
 	FreshnessHookCommand = "graphlume hook freshness"
 	// FreshnessHookMatcher is anchored for the reason PostHookMatcher is.
 	FreshnessHookMatcher = "^Bash$"
+	// CallerHookCommand tells the server which calls a helper agent makes
+	// (graphlume hook caller): the call itself does not say.
+	CallerHookCommand = "graphlume hook caller"
+	// CallerHookMatcher is anchored for the reason PostHookMatcher is.
+	CallerHookMatcher = "^mcp__graphlume__.*$"
 	// HookMCPServer and HookMCPTool are what the mcp_tool form of the hook
 	// calls: the server init registers, and the tool serve adds for it.
 	HookMCPServer = "graphlume"
@@ -77,6 +82,9 @@ func (h Hook) OursSession() bool {
 // OursFreshness reports whether h runs GraphLume's freshness hook, as a
 // SessionStart or PostToolUse entry.
 func (h Hook) OursFreshness() bool { return h.runs("freshness") }
+
+// OursCaller reports whether h runs GraphLume's caller hook.
+func (h Hook) OursCaller() bool { return h.runs("caller") }
 
 func (h Hook) runs(sub string) bool {
 	f := strings.Fields(h.Command)
@@ -232,7 +240,7 @@ const HookMCPKeys = "2"
 // substitution from the hook input.
 func hookMCPEntry() string {
 	return fmt.Sprintf(`{"matcher": %q, "hooks": [{"type": "mcp_tool", "server": %q, "tool": %q, "input": {`+
-		`"tool_name": "${tool_name}", "cwd": "${cwd}", "session_id": "${session_id}", `+
+		`"tool_name": "${tool_name}", "cwd": "${cwd}", "session_id": "${session_id}", "agent_id": "${agent_id}", `+
 		`"file_path": "${tool_input.file_path}", "pattern": "${tool_input.pattern}", "path": "${tool_input.path}", `+
 		`"command": "${tool_input.command}", "offset": "${tool_input.offset}", "limit": "${tool_input.limit}", `+
 		`"pages": "${tool_input.pages}", "glob": "${tool_input.glob}", "type": "${tool_input.type}", `+
@@ -263,7 +271,20 @@ func SetHookMCP(data []byte) ([]byte, error) {
 	return addEntry(data, preTool, hookMCPEntry())
 }
 
-// SetHooksMCP is SetHookMCP then SetPostHook: what `init --claude --hook=mcp`
+// SetCallerHook returns data with the caller hook added to PreToolUse; a file
+// that already has it comes back as it is.
+func SetCallerHook(data []byte) ([]byte, error) {
+	have, err := PreToolHooks(data)
+	if err != nil {
+		return nil, err
+	}
+	if slices.ContainsFunc(have, Hook.OursCaller) {
+		return data, nil
+	}
+	return addEntry(data, preTool, hookEntry(CallerHookMatcher, CallerHookCommand))
+}
+
+// SetHooksMCP is SetHookMCP and the three command hooks: what `init --claude --hook=mcp`
 // writes.
 func SetHooksMCP(data []byte) ([]byte, error) {
 	data, err := SetHookMCP(data)
@@ -273,7 +294,10 @@ func SetHooksMCP(data []byte) ([]byte, error) {
 	if data, err = SetPostHook(data); err != nil {
 		return nil, err
 	}
-	return SetFreshnessHook(data)
+	if data, err = SetFreshnessHook(data); err != nil {
+		return nil, err
+	}
+	return SetCallerHook(data)
 }
 
 // SetPostHook returns data with GraphLume's PostToolUse recorder added after
@@ -324,7 +348,7 @@ func SetFreshnessHook(data []byte) ([]byte, error) {
 	return addEntry(data, postTool, hookEntry(FreshnessHookMatcher, FreshnessHookCommand))
 }
 
-// SetHooks is SetHook, SetPostHook and SetFreshnessHook: what `init --claude`
+// SetHooks is SetHook, SetPostHook, SetFreshnessHook and SetCallerHook: what `init --claude`
 // writes.
 func SetHooks(data []byte) ([]byte, error) {
 	data, err := SetHook(data)
@@ -334,7 +358,10 @@ func SetHooks(data []byte) ([]byte, error) {
 	if data, err = SetPostHook(data); err != nil {
 		return nil, err
 	}
-	return SetFreshnessHook(data)
+	if data, err = SetFreshnessHook(data); err != nil {
+		return nil, err
+	}
+	return SetCallerHook(data)
 }
 
 // addEntry appends entry to hooks.<event>, creating what is missing.
@@ -378,6 +405,9 @@ func addEntry(data []byte, event, entry string) ([]byte, error) {
 func RemoveHook(data []byte) ([]byte, error) {
 	data, err := removeOurs(data, preTool, PreToolHooks, Hook.Ours)
 	if err != nil {
+		return nil, err
+	}
+	if data, err = removeOurs(data, preTool, PreToolHooks, Hook.OursCaller); err != nil {
 		return nil, err
 	}
 	if data, err = removeOurs(data, postTool, PostToolHooks, Hook.OursPost); err != nil {

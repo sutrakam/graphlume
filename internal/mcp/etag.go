@@ -158,6 +158,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 	if contentEtagActions[action] {
 		tag := contentEtag(action, args, r)
 		if args.IfNoneMatch != "" && args.IfNoneMatch == tag {
+			s.forgetStanding(req, r)
 			nm := &Response{
 				Summary:       notModifiedSummary(tag, "the content the answer cites and the arguments are"),
 				IndexRevision: r.IndexRevision,
@@ -183,6 +184,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 	}
 	tag := computeEtag(version, args, r)
 	if args.IfNoneMatch != "" && args.IfNoneMatch == tag {
+		s.forgetStanding(req, r)
 		nm := &Response{
 			Summary:       notModifiedSummary(tag, "the index and the arguments are"),
 			IndexRevision: r.IndexRevision,

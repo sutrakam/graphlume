@@ -127,6 +127,13 @@ type Deps struct {
 	// for the local savings ledger ('graphlume gain'). Nil keeps no count.
 	Spared func(ctx context.Context, a SparedAnswer)
 
+	// CallerOf names the helper agent that made the tool call with this id, ""
+	// for the main conversation. Claude Code's helper agents share their
+	// parent's connection and nothing in a call says so; its hook does
+	// (graphlume hook caller). Nil takes every call for the main
+	// conversation's.
+	CallerOf func(callID string) string
+
 	// RepoID is the id this repository is served under on a server of
 	// several (serve --all: /r/<id>, the `project` argument). Audit lines and
 	// metrics name the repository by it; empty, they use the base name of
@@ -1402,6 +1409,9 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 	if dedup {
 		noteReplaced(ctx, replacedPointer, int64(s.dedup(req, r, fresh)))
 	}
+	if n := s.conversationLedger(req).deliverStanding(s.deps.Config.ProjectName, r, !fresh.Fresh); n > 0 {
+		noteReplaced(ctx, replacedPointer, int64(n))
+	}
 	// Last, so it counts the files named by the answer as sent.
 	s.noteCitations(ctx, req, r)
 	return &sdk.CallToolResult{
@@ -1470,7 +1480,24 @@ func (s *Server) conversationLedger(req *sdk.CallToolRequest) *sessionLedger {
 	if _, frontEnd := s.frontEnds.Load(ss); frontEnd {
 		return nil
 	}
-	return s.ledgers.forSession(ss)
+	return s.ledgers.forCaller(ss, s.callerOf(req))
+}
+
+// callIDMeta is where Claude Code gives a call's id, the tool_use_id its hooks
+// are given.
+const callIDMeta = "claudecode/toolUseId"
+
+// callerOf names the helper agent req comes from, "" for the main
+// conversation.
+func (s *Server) callerOf(req *sdk.CallToolRequest) string {
+	if s.deps.CallerOf == nil || req.Params == nil {
+		return ""
+	}
+	id, _ := req.Params.Meta[callIDMeta].(string)
+	if id == "" {
+		return ""
+	}
+	return s.deps.CallerOf(id)
 }
 
 // provenanceFor builds the Provenance envelope for a response reporting

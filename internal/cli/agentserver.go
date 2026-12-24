@@ -15,6 +15,7 @@ import (
 	estatecs "github.com/sutrakam/graphlume/internal/estate"
 	"github.com/sutrakam/graphlume/internal/graph"
 	"github.com/sutrakam/graphlume/internal/hashcache"
+	"github.com/sutrakam/graphlume/internal/hookledger"
 	"github.com/sutrakam/graphlume/internal/hookrouter"
 	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 	"github.com/sutrakam/graphlume/internal/multirepo"
@@ -183,6 +184,7 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 		RootRouter:       opts.RootRouter,
 		Indexer:          serveIndexer(opts, cfg.RepoRoot),
 		OpenRevision:     g.openRevisionFor(cfg),
+		CallerOf:         hookledger.Caller,
 	}
 	if !cfg.ReadOnly {
 		// The one way a session writes to the index: the notes, through a

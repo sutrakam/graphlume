@@ -38,6 +38,7 @@ type ReadRow struct {
 	Bytes     int64  // what the Read returned (approximate: the size of tool_response)
 	Ranged    bool   // offset, limit or pages was given
 	Rewritten bool   // the hook narrowed a whole-file Read to a range
+	Part      Part   // the part of the file it returned; no Hash when that is not known for certain
 }
 
 // What a whole-file Read by Claude Code can return, which bounds what the Read
@@ -142,7 +143,10 @@ func (l *Ledger) AddFocus(ctx context.Context, fs []Focus) error {
 func (l *Ledger) AddRead(ctx context.Context, r ReadRow) error {
 	_, err := l.db.ExecWrite(ctx, `INSERT INTO hook_reads (session_id, ts, path_hash, bytes, ranged, rewritten) VALUES (?, ?, ?, ?, ?, ?)`,
 		session(r.Session), r.Time.Unix(), r.Hash, max(r.Bytes, 0), bit(r.Ranged), bit(r.Rewritten))
-	return err
+	if err != nil || r.Part.Hash == "" {
+		return err
+	}
+	return l.addShown(ctx, r)
 }
 
 // LastFocus is the first place the session's newest answer named in the file,
@@ -174,13 +178,15 @@ func (l *Ledger) DeniedRead(ctx context.Context, sess, hash string, since time.T
 }
 
 // NarrowedUnread reports a Read of this path that the hook narrowed, with no
-// whole-file Read of it by the session afterwards.
+// whole-file Read of it by the session afterwards. A whole-file Read by a
+// helper agent of the session counts: a resident hook from an earlier install
+// cannot say which agent it narrowed for.
 func (l *Ledger) NarrowedUnread(ctx context.Context, sess, hash string) (bool, error) {
 	var n int
 	err := l.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM hook_reads w
 		WHERE w.session_id = ? AND w.path_hash = ? AND w.rewritten = 1
 		  AND NOT EXISTS (SELECT 1 FROM hook_reads f
-		                   WHERE f.session_id = w.session_id AND f.path_hash = w.path_hash
+		                   WHERE (f.session_id = w.session_id OR instr(f.session_id, w.session_id || '_sub_') = 1) AND f.path_hash = w.path_hash
 		                     AND f.ranged = 0 AND f.rewritten = 0 AND f.id > w.id))`,
 		session(sess), hash).Scan(&n)
 	if missingTable(err) {

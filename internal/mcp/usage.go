@@ -628,7 +628,7 @@ func (b *usageBook) peek(k usageKey) (*sessionUsage, int64) {
 
 // forget releases a session's counters. Called when an in-process front end
 // closes; a protocol session that ends without telling the server is released
-// by the bound in forSession instead.
+// by the bound in forCaller instead.
 func (b *usageBook) forget(ss *sdk.ServerSession) {
 	if b == nil || ss == nil {
 		return

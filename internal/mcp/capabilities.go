@@ -544,9 +544,8 @@ func (s *Server) impactAnalysis(ctx stdctx.Context, req *sdk.CallToolRequest, ar
 	}
 	if sites := directSites(rep); sites > len(rep.Direct) {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
-			"%d direct counts the SYMBOLS that call the target; they make %d call site(s) between them. "+
-				"callers lists every recorded call site at every confidence, including calls the target makes "+
-				"to itself, so its list can be longer than this count.", len(rep.Direct), sites))
+			"%d direct counts symbols; they make %d call site(s) between them. callers lists every recorded call site, "+
+				"the target's own included.", len(rep.Direct), sites))
 	}
 
 	// Show the risk score's inputs. A bare "Risk: HIGH" is unactionable — the
@@ -557,12 +556,11 @@ func (s *Server) impactAnalysis(ctx stdctx.Context, req *sdk.CallToolRequest, ar
 		resp.Notes = append(resp.Notes, "Risk = "+rep.Risk.Formula)
 	}
 	for _, f := range rep.Risk.Factors {
-		resp.Notes = append(resp.Notes, fmt.Sprintf("  %s (+%d): %s", f.Name, f.Points, f.Detail))
+		resp.Notes = append(resp.Notes, fmt.Sprintf("  %s (%+d): %s", f.Name, f.Points, factorDetail(f)))
 	}
 	if rep.Risk.CertaintyReason != "" {
 		resp.Notes = append(resp.Notes,
-			fmt.Sprintf("Certainty %s — %s. Certainty is a SEPARATE axis from risk: "+
-				"how much could break, and how much to trust that, are different questions.",
+			fmt.Sprintf("Certainty %s (how far to trust the list, not how much could break) — %s.",
 				rep.Risk.Certainty, strings.TrimSuffix(rep.Risk.CertaintyReason, ".")))
 	}
 
@@ -616,6 +614,25 @@ func (s *Server) impactEnumerate(ctx stdctx.Context, req *sdk.CallToolRequest, s
 		resp.Notes = append(resp.Notes, n)
 	}
 	return s.reply(ctx, req, resp)
+}
+
+// factorDetail is what a risk factor's row says: what was counted, without the
+// sentence on why it weighs what it does, which is the same in every answer.
+// That sentence stays in the structured report.
+func factorDetail(f impact.Factor) string {
+	switch f.Name {
+	case "direct_callers", "indirect_reach", "truncated_traversal":
+	case "observed_tests":
+		if f.Points >= 0 {
+			return f.Detail // why no test was found is about this symbol
+		}
+	default:
+		return f.Detail
+	}
+	if first, _, ok := strings.Cut(f.Detail, ". "); ok {
+		return first + "."
+	}
+	return f.Detail
 }
 
 // riskSentence renders a risk for a summary line.
@@ -822,7 +839,7 @@ func impactItems(rep impact.Report) ([]Item, reachCounts) {
 		items = append(items, Item{
 			Kind: kindIndirect, Name: d.Name, Path: path, Line: line,
 			Confidence: string(d.Confidence),
-			Why:        fmt.Sprintf("reaches the target at depth %d (confidence is the weakest link on that path)", d.Depth),
+			Why:        fmt.Sprintf("reached at depth %d", d.Depth),
 		})
 		n.indirect++
 	}
@@ -1060,8 +1077,7 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 		// through it are listed and are what to run. Listing the helpers too
 		// made the list three times longer than the tests it named.
 		resp.Notes = append(resp.Notes, fmt.Sprintf("%d helper function(s) in test files also reach %s and are "+
-			"not listed: a test runner does not run them, and every test that reaches %s through one is listed "+
-			"if it is within the depth.", helpers, rep.Target.Name, rep.Target.Name))
+			"not listed; the tests that use them are, within the depth.", helpers, rep.Target.Name))
 	}
 
 	items := make([]Item, 0, len(runnable))
@@ -1144,6 +1160,7 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 	}
 	plan := tests.MinimalCommands(runnable, tests.RootWorkspace(s.deps.Config.RepoRoot))
 	resp.TestPlan = &plan
+	resp.groupSites = true
 	resp.Notes = append(resp.Notes, runNotes(plan)...)
 	for _, s := range tests.SuggestMissingScenarios(rep.Target, rep) {
 		resp.Notes = append(resp.Notes, "Possible gap: "+s.Scenario+" — "+s.Why)

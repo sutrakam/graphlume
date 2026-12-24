@@ -131,6 +131,35 @@ func TestOrdinaryCodeIsNotBlocked(t *testing.T) {
 	}
 }
 
+// TestIssuedKeyInsideAnotherValueBlocks: an issuer's key counts as one when the
+// detector names the value by what is around it.
+func TestIssuedKeyInsideAnotherValueBlocks(t *testing.T) {
+	key := "ghp_" + "aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW3xY5"
+	for _, l := range []string{"url = https://x:" + key + "@github.com/a/b.git", `TOKEN="Bearer ` + key + `"`, `password: "` + key + `"`} {
+		got := CheckSecrets("app/x.txt", nil, []byte(l+"\n"), false)
+		if len(got) != 1 || got[0].Severity != SeverityBlock || strings.Contains(got[0].Message, key) {
+			t.Errorf("%s: %+v", l, got)
+		}
+		if got = CheckSecretFile(".env.example", nil, []byte(l+"\n"), true, false); len(got) != 1 {
+			t.Errorf(".env.example with %s: %+v", l, got)
+		}
+	}
+}
+
+// TestReplacedPrivateKeyIsNew: every private key has the same first line, so a
+// key is told from another by all of it.
+func TestReplacedPrivateKeyIsNew(t *testing.T) {
+	pem := func(c string) string {
+		return "-----BEGIN RSA PRIVATE " + "KEY-----\n" + strings.Repeat(strings.Repeat(c, 64)+"\n", 4) + "-----END RSA PRIVATE " + "KEY-----\n"
+	}
+	if got := CheckSecretFile("tls/server.pem", []byte(pem("A")), []byte(pem("B")), false, false); len(got) != 1 || got[0].Severity != SeverityBlock {
+		t.Errorf("a replaced key: %+v", got)
+	}
+	if got := CheckSecretFile("tls/server.pem", []byte(pem("A")), []byte("# moved\n"+pem("A")), false, false); len(got) != 0 {
+		t.Errorf("the same key, moved: %+v", got)
+	}
+}
+
 func TestCheckSecretFile(t *testing.T) {
 	const real = "DB_PASSWORD=q8Zr!t2LmX9\n"
 	key := "AWS_ACCESS_KEY_ID=AKIA" + "Q3EGRTLXP7ZWM5NV\n"

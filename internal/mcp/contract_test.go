@@ -574,8 +574,8 @@ func runContract(t *testing.T, cs contractSessions, tg contractTarget) {
 			}
 		}
 		if !exempt(checkProvenance) {
-			if !strings.Contains(metadataOf(text), "provenance: ") {
-				t.Errorf("[%s] no provenance line above the evidence:\n%s", checkProvenance, clipRunes(text, 600))
+			if m := metadataOf(text); !strings.Contains(m, "freshness: ") && !strings.Contains(m, "provenance: ") {
+				t.Errorf("[%s] no freshness or provenance line above the evidence:\n%s", checkProvenance, clipRunes(text, 600))
 			}
 			raw, _ := json.Marshal(res.StructuredContent)
 			if !strings.Contains(string(raw), `"provenance"`) && res.Meta["provenance"] == nil {

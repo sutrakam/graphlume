@@ -272,7 +272,7 @@ func TestOmittingHubDegreeLimitChangesNothing(t *testing.T) {
 			explicitZero["hub_degree_limit"] = 0
 			zero := resultText(callTool(t, sess, tc.tool, explicitZero))
 
-			if absent != zero {
+			if withoutStanding(absent) != withoutStanding(zero) {
 				t.Errorf("omitting hub_degree_limit differs from passing 0:\n--absent--\n%s\n--zero--\n%s",
 					absent, zero)
 			}
@@ -287,8 +287,8 @@ func TestOmittingHubDegreeLimitChangesNothing(t *testing.T) {
 	if pruned == unpruned {
 		t.Fatal("the fixture does not prune at all, so the comparison above proves nothing")
 	}
-	if len(pruned) >= len(unpruned) {
-		t.Errorf("pruned response is not smaller: %d vs %d bytes", len(pruned), len(unpruned))
+	if p, u := strings.Count(pruned, "\n- "), strings.Count(unpruned, "\n- "); p >= u {
+		t.Errorf("the pruned answer does not have fewer rows: %d vs %d", p, u)
 	}
 }
 

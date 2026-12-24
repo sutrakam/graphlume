@@ -107,30 +107,34 @@ func CheckSecrets(path string, baseContent, headContent []byte, isTest bool) []F
 	if len(found) == 0 {
 		return nil
 	}
+	// By the value and not by its line: a private key is many lines, and the
+	// first of them is the same in every key.
 	had := map[string]int{}
-	for line := range strings.Lines(string(baseContent)) {
-		had[strings.TrimSpace(line)]++
+	_, before := security.Redact(string(baseContent))
+	for _, v := range secretValues(string(baseContent), before) {
+		had[v]++
 	}
-	lines := strings.Split(head, "\n")
 	var out []Finding
-	at := map[int]int{} // line to its finding, -1 for a line that was there
-	for _, f := range found {
-		if f.Line < 1 || f.Line > len(lines) || documentedExample(f, lines[f.Line-1]) {
+	at := map[int]int{} // line to its finding
+	for i, v := range secretValues(head, found) {
+		f := found[i]
+		if had[v] > 0 {
+			had[v]--
 			continue
 		}
+		cat, issued := issuedCategory(f.Category, v)
+		if issued && documentedExample(cat, v) {
+			continue
+		}
+		f.Category = cat
 		severity := SeverityWarn
-		if issuerFormat(f.Category) && !isTest {
+		if issued && !isTest {
 			severity = SeverityBlock
 		}
 		if n, seen := at[f.Line]; seen {
-			if n >= 0 && severity == SeverityBlock && out[n].Severity != SeverityBlock {
+			if severity == SeverityBlock && out[n].Severity != SeverityBlock {
 				out[n].Severity, out[n].Message = severity, secretMessage(f)
 			}
-			continue
-		}
-		if text := strings.TrimSpace(lines[f.Line-1]); had[text] > 0 {
-			had[text]--
-			at[f.Line] = -1
 			continue
 		}
 		at[f.Line] = len(out)
@@ -139,6 +143,43 @@ func CheckSecrets(path string, baseContent, headContent []byte, isTest bool) []F
 		})
 	}
 	return out
+}
+
+// secretValues is the text of each finding of Redact(text), in order.
+func secretValues(text string, found []security.Finding) []string {
+	starts := []int{0}
+	for i := range len(text) {
+		if text[i] == '\n' {
+			starts = append(starts, i+1)
+		}
+	}
+	out := make([]string, len(found))
+	for i, f := range found {
+		if f.Line < 1 || f.Line > len(starts) {
+			continue
+		}
+		from := min(starts[f.Line-1]+max(f.Col, 0), len(text))
+		out[i] = text[from:min(from+f.Length, len(text))]
+	}
+	return out
+}
+
+// issuedCategory is the category of a found value, and whether an issuer's own
+// format is in it. The detector names a value by what surrounds it when it can
+// (a password in a URL, a bearer token), so the value is looked at again alone
+// and in its parts.
+func issuedCategory(c security.Category, value string) (security.Category, bool) {
+	if issuerFormat(c) {
+		return c, true
+	}
+	for _, part := range append(strings.FieldsFunc(value, func(r rune) bool { return strings.ContainsRune(" \t\r\n:@/?&=,;'\"", r) }), value) {
+		for _, f := range security.Detect(part) {
+			if issuerFormat(f.Category) {
+				return f.Category, true
+			}
+		}
+	}
+	return c, false
 }
 
 func secretMessage(f security.Finding) string {
@@ -158,12 +199,8 @@ func issuerFormat(c security.Category) bool {
 
 // documentedExample reports a key AWS publishes to be used in examples; both
 // halves of the pair hold the word.
-func documentedExample(f security.Finding, line string) bool {
-	if f.Category != security.CategoryAWSAccessKey && f.Category != security.CategoryAWSSecretKey {
-		return false
-	}
-	start := min(max(f.Col, 0), len(line))
-	return strings.Contains(line[start:min(start+f.Length, len(line))], "EXAMPLE")
+func documentedExample(c security.Category, value string) bool {
+	return (c == security.CategoryAWSAccessKey || c == security.CategoryAWSSecretKey) && strings.Contains(value, "EXAMPLE")
 }
 
 // CheckSecretFile is the check of a file whose name says it holds credentials

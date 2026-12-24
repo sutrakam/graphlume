@@ -36,7 +36,8 @@ func TestInitClaude(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	got := readText(t, filepath.Join(root, ".claude", "settings.json"))
-	want := strings.Replace(settings, "}]}\n    ]", "}]},\n      "+`{"matcher": "Bash|Read|Grep|Glob|Write", "hooks": [{"type": "command", "command": "graphlume hook pre-tool", "timeout": 5}]}`+"\n    ],\n    \"PostToolUse\": [{\"matcher\": \"^(Read|Edit|Write|MultiEdit|mcp__graphlume__.*)$\", \"hooks\": [{\"type\": \"command\", \"command\": \"graphlume hook post-tool\", \"timeout\": 5}]}, {\"matcher\": \"^Bash$\", \"hooks\": [{\"type\": \"command\", \"command\": \"graphlume hook freshness\", \"timeout\": 5}]}],\n    \"SessionStart\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"graphlume hook freshness\", \"timeout\": 5}]}]", 1)
+	want := strings.Replace(settings, "}]}\n    ]", "}]},\n      "+`{"matcher": "Bash|Read|Grep|Glob|Write", "hooks": [{"type": "command", "command": "graphlume hook pre-tool", "timeout": 5}]},
+      {"matcher": "^mcp__graphlume__.*$", "hooks": [{"type": "command", "command": "graphlume hook caller", "timeout": 5}]}`+"\n    ],\n    \"PostToolUse\": [{\"matcher\": \"^(Read|Edit|Write|MultiEdit|mcp__graphlume__.*)$\", \"hooks\": [{\"type\": \"command\", \"command\": \"graphlume hook post-tool\", \"timeout\": 5}]}, {\"matcher\": \"^Bash$\", \"hooks\": [{\"type\": \"command\", \"command\": \"graphlume hook freshness\", \"timeout\": 5}]}],\n    \"SessionStart\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"graphlume hook freshness\", \"timeout\": 5}]}]", 1)
 	if got != want {
 		t.Errorf("settings.json:\n%s", got)
 	}
@@ -436,7 +437,7 @@ func TestInitClaudeHookMCPInstallsTheMCPForm(t *testing.T) {
 		t.Fatal(err)
 	}
 	pre, err := claudeconfig.PreToolHooks(data)
-	if err != nil || len(pre) != 1 || !pre[0].MCP {
+	if err != nil || len(pre) != 2 || !pre[0].MCP || !pre[1].OursCaller() {
 		t.Fatalf("pre-tool hooks %+v %v", pre, err)
 	}
 	if !residentHookInstalled(root) {
@@ -447,7 +448,7 @@ func TestInitClaudeHookMCPInstallsTheMCPForm(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	data, _ = claudeconfig.ReadFile(filepath.Join(root, ".claude", "settings.json"))
-	if pre, _ = claudeconfig.PreToolHooks(data); len(pre) != 1 || pre[0].MCP {
+	if pre, _ = claudeconfig.PreToolHooks(data); len(pre) != 2 || pre[0].MCP || pre[1].MCP {
 		t.Errorf("after plain --claude: %+v", pre)
 	}
 	if out, err := run(t, root, "init", "--claude", "--hook=bogus"); err == nil {

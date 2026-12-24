@@ -10,6 +10,7 @@ import (
 
 	afs "github.com/sutrakam/graphlume/internal/acquire/fs"
 	"github.com/sutrakam/graphlume/internal/edit"
+	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/internal/security"
 )
 
@@ -19,6 +20,47 @@ type readSymbolArgs struct {
 	Path string
 	Line int
 }
+
+// exploreWholeLines and exploreWholeBytes bound the definition explore shows
+// whole. Most functions are inside them; a longer one is shown by its opening
+// lines, since explore is also asked for by callers who want the graph alone.
+const (
+	exploreWholeLines = 80
+	exploreWholeBytes = 4000
+)
+
+// wholeSource is every line of a definition that is short enough for explore
+// to show whole, with the hash the symbol editors check, so that reading a
+// function, seeing who calls it and editing it need no call in between. ok is
+// false when the definition is too long, or its file is not the one the index
+// read, or holds secrets: explore then shows the index's own excerpt.
+func (s *Server) wholeSource(ctx context.Context, runID int64, t registry.SymbolHit) (shown, hash string, masked, ok bool) {
+	if s.at != nil || t.StartLine < 1 || t.EndLine < t.StartLine || t.EndLine-t.StartLine >= exploreWholeLines {
+		return "", "", false, false
+	}
+	f, err := s.readRepoFile(t.FilePath)
+	if err != nil || f.isSecretBearing() {
+		return "", "", false, false
+	}
+	indexed, err := s.deps.Registry.FileByPath(ctx, runID, t.FilePath)
+	if err != nil || indexed == nil || indexed.ContentHash != afs.HashBytes(f.Src) {
+		return "", "", false, false
+	}
+	view, err := edit.NewText(f.Src)
+	if err != nil {
+		return "", "", false, false
+	}
+	body := symbolLines(view.View, t.StartLine, t.EndLine)
+	if body == "" || len(body) > exploreWholeBytes {
+		return "", "", false, false
+	}
+	shown = f.maskValues(body)
+	red, _ := security.Redact(shown)
+	return shown, symbolHash(view.View, t.StartLine, t.EndLine), red != body, true
+}
+
+// maskedSourceNote warns that shown source is not the file's exact text.
+const maskedSourceNote = "Values were masked in the source below, so it is not the file's exact text: do not write the masked lines back."
 
 // readSymbol answers with every line of one definition, read from the file on
 // disk once its bytes are known to be the ones the index read, so the index's
@@ -71,7 +113,7 @@ func (s *Server) readSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 			hash),
 		Items: []Item{{
 			Kind: t.Kind, Name: t.Name, FQN: t.FQN, Path: t.FilePath, Line: t.StartLine, EndLine: t.EndLine,
-			Confidence: t.Confidence, Source: t.Source, Why: "whole_symbol", Excerpt: shown, ContentHash: indexed.ContentHash,
+			Confidence: t.Confidence, Source: t.Source, Why: whyWholeSymbol, Excerpt: shown, ContentHash: indexed.ContentHash,
 		}},
 		wholeExcerpt: true,
 		// No symbol_hash: an edit made with it would pass for one by an agent
@@ -85,7 +127,7 @@ func (s *Server) readSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 	// Bound removes what Redact finds; either way the lines shown are not the
 	// file's, and a body rebuilt from them would write the mask to disk.
 	if red, _ := security.Redact(shown); red != body {
-		r.Notes = append(r.Notes, "Values were masked in the source below, so it is not the file's exact text: do not write the masked lines back.")
+		r.Notes = append(r.Notes, maskedSourceNote)
 	}
 	if r.shrinkToBudget(budgetFrom(ctx), t.Signature) {
 		r.cutSummary, r.symbolHash = "", ""

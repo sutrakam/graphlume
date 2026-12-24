@@ -92,7 +92,7 @@ func TestSingleConnWritableStoreBeginsImmediate(t *testing.T) {
 		_ = txB.Rollback()
 		t.Fatal("a second write transaction began while another held the write lock")
 	}
-	if !isBusy(err) {
+	if !IsBusy(err) {
 		t.Fatalf("want a busy error at BEGIN, got %v", err)
 	}
 }

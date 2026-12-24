@@ -66,7 +66,7 @@ need nothing but this binary.`,
 		// as root it does not refuse: it writes nothing (hookReadOnly).
 		PersistentPreRunE: hookRootGuard(g),
 	}
-	cmd.AddCommand(newHookPreToolCmd(g), newHookPostToolCmd(g), newHookWrapCmd(g), newHookFreshnessCmd(g))
+	cmd.AddCommand(newHookPreToolCmd(g), newHookPostToolCmd(g), newHookWrapCmd(g), newHookFreshnessCmd(g), newHookCallerCmd(g))
 	return cmd
 }
 
@@ -93,9 +93,11 @@ func newHookPreToolCmd(g *Global) *cobra.Command {
         written, with its definitions and callers added as context.
   Read  A whole-file Read of a long indexed file runs narrowed to its first
         lines, with its outline and line numbers added, so a later Edit of
-        the file is accepted. A Read with offset or limit, and a Read of
-        Markdown, JSON, YAML, a notebook, a PDF or a picture, always goes
-        through.
+        the file is accepted. A Read of 8 KB or more that this conversation
+        already made, of lines that have not changed, runs narrowed to its
+        first line with a note saying so; made again, it goes through. Any
+        other Read with offset or limit, and every Read of Markdown, JSON,
+        YAML, a notebook, a PDF or a picture, goes through.
   Grep  A search of the whole project for one exact indexed identifier runs
         as asked, with its definitions and callers added as context.
   Write A whole-file Write of a file this session read only through a
