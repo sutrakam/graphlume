@@ -12,6 +12,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -126,7 +127,7 @@ func openWait(ctx context.Context, root string, wait time.Duration) (*Ledger, er
 	if fi, err := os.Lstat(Path(root)); err == nil && fi.Size() == 0 && time.Since(fi.ModTime()) > time.Minute {
 		_ = os.Remove(Path(root))
 	}
-	db, err := store.OpenHooksDB(ctx, Path(root), wait)
+	db, err := openCreated(ctx, wait, func() (*store.DB, error) { return store.OpenHooksDB(ctx, Path(root), wait) })
 	if err != nil {
 		return nil, err
 	}
@@ -135,6 +136,34 @@ func openWait(ctx context.Context, root string, wait time.Duration) (*Ledger, er
 	// things happened (spool.go).
 	l.drain(ctx, root)
 	return l, nil
+}
+
+// createWait is how long an open waits for the first page of a ledger that
+// another process is creating. SQLite writes it within a few milliseconds.
+const createWait = 100 * time.Millisecond
+
+// openCreated is open, tried again while another process is creating the
+// file. Two agents that start together both open the ledger for the first
+// time, and the second could find the file the first had just made still
+// empty, and report it as corrupt, or be refused the switch to WAL, for which
+// SQLite does not wait. An empty file is given createWait at least; a busy one
+// only wait, which for the hook is short because it spools instead.
+func openCreated(ctx context.Context, wait time.Duration, open func() (*store.DB, error)) (*store.DB, error) {
+	for start := time.Now(); ; {
+		db, err := open()
+		spent := time.Since(start)
+		switch {
+		case errors.Is(err, store.ErrEmptyFile) && spent < max(wait, createWait):
+		case store.IsBusy(err) && spent < wait:
+		default:
+			return db, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(time.Millisecond):
+		}
+	}
 }
 
 // OpenReadOnly opens an existing ledger; a missing one is fs.ErrNotExist.
@@ -150,7 +179,7 @@ func OpenReadOnly(ctx context.Context, root string) (*Ledger, error) {
 			_ = l.Close()
 		}
 	}
-	db, err := store.OpenHooksDBReadOnly(ctx, Path(root))
+	db, err := openCreated(ctx, 0, func() (*store.DB, error) { return store.OpenHooksDBReadOnly(ctx, Path(root)) })
 	if err != nil {
 		return nil, err
 	}
