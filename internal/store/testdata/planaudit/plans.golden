@@ -699,6 +699,20 @@ SELECT DISTINCT f.language FROM symbols s INDEXED BY idx_symbols_name JOIN files
 SELECT DISTINCT file_id FROM symbol_references INDEXED BY idx_refs_run_receiver WHERE index_run_id = ? AND receiver <> '' AND receiver IN (?)
   SEARCH symbol_references USING INDEX idx_refs_run_receiver (index_run_id=? AND receiver=?)
   USE TEMP B-TREE FOR DISTINCT
+### registry.(*Registry).ids
+SELECT DISTINCT e.id FROM json_each(?1) c CROSS JOIN symbol_references r ON r.id = c.value CROSS JOIN edges e INDEXED BY idx_edges_evidence ON e.evidence_file_id = r.file_id AND e.evidence_line = r.start_line WHERE e.index_run_id = r.index_run_id AND e.source_id <> 1 AND e.dst_id = r.resolved_symbol_id AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('CALLS','INSTANTIATES')) AND NOT EXISTS ( SELECT 1 FROM symbol_references o WHERE o.file_id = r.file_id AND o.start_line = r.start_line AND o.id <> r.id AND o.index_run_id = r.index_run_id AND o.resolved_symbol_id = r.resolved_symbol_id AND o.id NOT IN (SELECT value FROM json_each(?1))) ORDER BY e.id
+  SCAN c VIRTUAL TABLE INDEX 1:
+  SEARCH r USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH o USING INDEX idx_refs_file_line (file_id=? AND start_line=?)
+  LIST SUBQUERY 2
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  CREATE BLOOM FILTER
+  SEARCH e USING INDEX idx_edges_evidence (evidence_file_id=? AND evidence_line=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CREATE BLOOM FILTER
+  USE TEMP B-TREE FOR DISTINCT
 ### registry.(*Registry).settleByCompilerIndex
 SELECT COUNT(*) FROM symbol_references sr INDEXED BY idx_refs_name_binding WHERE sr.index_run_id = ? AND sr.name = ? AND sr.resolution IN ('ambiguous','unresolved','pending') AND sr.resolution_source = ?
   SEARCH sr USING INDEX idx_refs_name_binding (index_run_id=? AND name=? AND resolution=?)

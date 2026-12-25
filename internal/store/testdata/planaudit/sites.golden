@@ -28,6 +28,7 @@ internal/registry/filecaller.go:244 idx_edges_src
 internal/registry/guided.go:115 idx_symbols_file_name
 internal/registry/hierarchy.go:52 idx_refs_name_binding
 internal/registry/languages.go:104 idx_symbols_name
+internal/registry/localcalls.go:64 idx_edges_evidence
 internal/registry/proofpending.go:131 idx_edges_compiler
 internal/registry/proofpending.go:147 idx_edges_dst
 internal/registry/proofpending.go:147 idx_edges_src
@@ -36,8 +37,8 @@ internal/registry/proofpending.go:41 idx_edges_dst
 internal/registry/questionsignals.go:29 idx_refs_name_binding
 internal/registry/questionsignals.go:58 idx_edges_dst
 internal/registry/questionsignals.go:58 idx_edges_src
-internal/registry/references.go:1727 idx_edges_evidence
-internal/registry/references.go:255 idx_refs_bound_sites
+internal/registry/references.go:1763 idx_edges_evidence
+internal/registry/references.go:274 idx_refs_bound_sites
 internal/registry/reresolve.go:343 idx_refs_run_receiver
 internal/registry/reresolve.go:352 idx_refs_run_receiver
 internal/registry/reresolve.go:661 idx_edges_evidence
