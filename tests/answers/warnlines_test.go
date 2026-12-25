@@ -234,6 +234,48 @@ func TestANameOnlyATextOnlyFileHoldsSaysUnknown(t *testing.T) {
 			t.Errorf("CLI %s greet succeeded:\n%s", q, cliOut)
 		}
 	}
+	// A lookup by name says it too, on both paths, as do the CLI commands that
+	// need a definition to start from.
+	out := must(t, root, "tool", "call", "symbol", "name=greet")
+	if first := toolFirstLine(out); !strings.HasPrefix(first, "UNKNOWN") || !strings.Contains(first, "tools.nu") {
+		t.Errorf("tool symbol greet: want an UNKNOWN first line naming tools.nu, got %q\n%s", first, out)
+	}
+	out = must(t, root, "tool", "call", "symbol", "name=greet", "kind=function")
+	if first := toolFirstLine(out); strings.HasPrefix(first, "UNKNOWN") || !strings.Contains(out, "tools.nu") {
+		t.Errorf("tool symbol greet kind=function: want tools.nu in a note, got %q\n%s", first, out)
+	}
+	for _, q := range []string{"symbol", "references", "callers", "callees", "explore"} {
+		cliOut, err := graphlume(t, root, q, "greet")
+		if err == nil {
+			t.Errorf("CLI %s greet succeeded:\n%s", q, cliOut)
+			continue
+		}
+		if said := cliOut + err.Error(); !strings.Contains(said, "tools.nu") {
+			t.Errorf("CLI %s greet does not name tools.nu:\n%s", q, said)
+		}
+	}
+	cliOut, _ := graphlume(t, root, "symbol", "greet", "--json")
+	if !strings.Contains(cliOut, `"text_only_files"`) || !strings.Contains(cliOut, "tools.nu") {
+		t.Errorf("CLI symbol greet --json does not list tools.nu:\n%s", cliOut)
+	}
+	// A name nothing holds is a plain miss.
+	cliOut, _ = graphlume(t, root, "symbol", "nowhere_at_all")
+	if strings.Contains(cliOut, "text only") {
+		t.Errorf("CLI symbol of a name no file holds:\n%s", cliOut)
+	}
+}
+
+// TestAnEmptySearchSaysWhichFilesItCannotSee: a file of a type nothing
+// recognises is not searched, and a search that finds nothing must say so.
+func TestAnEmptySearchSaysWhichFilesItCannotSee(t *testing.T) {
+	root := repo(t)
+	indexed(t, root)
+	if out := must(t, root, "search", "zqnowhere"); !strings.Contains(out, "does not recognise") {
+		t.Errorf("CLI search:\n%s", out)
+	}
+	if out := must(t, root, "tool", "call", "search", "query=zqnowhere"); !strings.Contains(out, "does not recognise") {
+		t.Errorf("tool search:\n%s", out)
+	}
 }
 
 // TestNoIndexIsRefusedAndCreatesNothing: asking a project with no index fails

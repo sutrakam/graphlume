@@ -410,6 +410,21 @@ const (
 	classYAML     // needs content to decide: Kubernetes, or an unrelated YAML file
 )
 
+// isDockerfile reports whether a lower-cased file name is a container build
+// file: Dockerfile, Containerfile, api.dockerfile, or a variant written after
+// a dot or a hyphen (Dockerfile.dev, Containerfile-prod).
+func isDockerfile(base string) bool {
+	for _, stem := range []string{"dockerfile", "containerfile"} {
+		if base == stem || strings.HasSuffix(base, "."+stem) {
+			return true
+		}
+		if rest, ok := strings.CutPrefix(base, stem); ok && len(rest) > 1 && (rest[0] == '.' || rest[0] == '-') {
+			return !isSourceExtension(base)
+		}
+	}
+	return false
+}
+
 func classify(path string) class {
 	p := strings.ToLower(strings.ReplaceAll(path, "\\", "/"))
 	base := p
@@ -421,9 +436,7 @@ func classify(path string) class {
 	}
 
 	switch {
-	case base == "dockerfile", base == "containerfile",
-		strings.HasSuffix(base, ".dockerfile"),
-		strings.HasPrefix(base, "dockerfile.") && !isSourceExtension(base):
+	case isDockerfile(base):
 		return classDockerfile
 	case strings.HasSuffix(base, ".tf"):
 		return classTerraform
@@ -695,7 +708,8 @@ func isSourceExtension(base string) bool {
 	case "go", "js", "ts", "tsx", "jsx", "py", "rb", "java", "kt", "kts",
 		"rs", "c", "h", "cc", "cpp", "hpp", "cs", "php", "swift", "scala",
 		"sh", "bash", "ps1", "sql", "md", "txt", "json", "yaml", "yml",
-		"toml", "xml", "html", "css", "lock", "sum", "mod", "test":
+		"toml", "xml", "html", "css", "lock", "sum", "mod", "test",
+		"gradle", "groovy", "properties", "dockerignore":
 		return true
 	}
 	return false

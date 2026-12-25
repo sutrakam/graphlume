@@ -11,13 +11,14 @@
 //
 //  1. the repository's own overrides (index.language_overrides in
 //     .graphlume.yml), last matching entry first;
-//  2. an exact file name or compound suffix the library knows (Makefile,
-//     CMakeLists.txt, .blade.php);
+//  2. a file name names.go or the library knows (Dockerfile.dev, Makefile,
+//     CMakeLists.txt), or a compound suffix (.blade.php);
 //  3. for an extension more than one language uses, the `#!` line and then the
 //     ordered content rules in rules.go, applied to the first HeadBytes of the
 //     file, and for `.h` what the neighbouring files are;
 //  4. the library's extension table;
-//  5. for a name that table does not know, the `#!` line.
+//  5. for a name that table does not know, the `#!` line;
+//  6. for a small text file none of those place, PlainText (plaintext.go).
 //
 // Three properties are deliberate.
 //
@@ -232,6 +233,9 @@ func resolveLanguage(name string) (string, bool) {
 	if e := grammarset.DetectLanguageByName(name); e != nil {
 		return e.Name, true
 	}
+	if strings.EqualFold(name, PlainText) {
+		return PlainText, true
+	}
 	// The library's alias table follows Linguist's display names and misses a
 	// few spellings people reach for first.
 	if g, ok := languageAliases[strings.ToLower(name)]; ok {
@@ -250,6 +254,8 @@ var languageAliases = map[string]string{
 	"plsql":         "sql",
 	"plpgsql":       "sql",
 	"tsql":          "sql",
+	"plaintext":     PlainText,
+	"plain text":    PlainText,
 }
 
 // NeedsContent reports whether Detect can use the head of this file.
@@ -261,11 +267,14 @@ func (d *Detector) NeedsContent(rel string) bool {
 	if _, ok := d.override(rel); ok {
 		return false
 	}
+	if namedLanguage(rel) != "" {
+		return false
+	}
 	ext := strings.ToLower(path.Ext(base))
 	if _, ruled := extensionRules()[ext]; ruled {
 		return true
 	}
-	// An unknown name: only a `#!` line can place it.
+	// An unknown name: only a `#!` line, or its being plain text, can place it.
 	return libraryName(base) == ""
 }
 
@@ -279,6 +288,10 @@ func (d *Detector) NeedsContent(rel string) bool {
 func (d *Detector) Detect(rel string, head []byte, neighbours func() Neighbours) Result {
 	if lang, ok := d.override(rel); ok {
 		return Result{Language: lang, Method: ByOverride}
+	}
+
+	if lang := namedLanguage(rel); lang != "" {
+		return Result{Language: lang, Method: ByFilename}
 	}
 
 	base := path.Base(rel)
@@ -311,6 +324,9 @@ func (d *Detector) Detect(rel string, head []byte, neighbours func() Neighbours)
 		}
 	}
 
+	if rule.otherwise != "" {
+		byName = rule.otherwise
+	}
 	if head == nil {
 		return rule.unsettled(byName)
 	}
@@ -345,6 +361,9 @@ func (d *Detector) Detect(rel string, head []byte, neighbours func() Neighbours)
 // FromName detects by file name alone: overrides, content and neighbours are
 // not consulted. For callers that have a path and nothing else.
 func FromName(name string) string {
+	if lang := namedLanguage(name); lang != "" {
+		return lang
+	}
 	return libraryName(path.Base(name))
 }
 
@@ -419,6 +438,21 @@ var extraExtensions = map[string]string{
 	".plsql": "sql",
 	".pgsql": "sql",
 	".vh":    "verilog",
+	// Ignore files, all in the .gitignore format, under any stem
+	// (Dockerfile.dockerignore, Go.gitignore).
+	".gitignore": "gitignore", ".dockerignore": "gitignore", ".containerignore": "gitignore",
+	".ignore": "gitignore", ".rgignore": "gitignore", ".npmignore": "gitignore",
+	".eslintignore": "gitignore", ".prettierignore": "gitignore", ".stylelintignore": "gitignore",
+	".helmignore": "gitignore", ".gcloudignore": "gitignore", ".vscodeignore": "gitignore",
+	".claudeignore": "gitignore", ".cursorignore": "gitignore",
+	".gitattributes": "gitattributes",
+	".containerfile": "dockerfile",
+	// systemd units, in the format of the .service file the library knows.
+	// .target, .path and .network are names other things use; see rules.go.
+	".timer": "desktop", ".socket": "desktop", ".mount": "desktop", ".automount": "desktop", ".slice": "desktop",
+	// Shader stages only GLSL uses these extensions for.
+	".rgen": "glsl", ".rchit": "glsl", ".rmiss": "glsl", ".rahit": "glsl", ".rint": "glsl", ".rcall": "glsl",
+	".tesc": "glsl", ".tese": "glsl", ".geom": "glsl", ".gsh": "glsl", ".fsh": "glsl",
 	// A Jupyter notebook's code is Python; the parser reads it through
 	// internal/notebook, which keeps every line where the notebook has it.
 	".ipynb": "python",

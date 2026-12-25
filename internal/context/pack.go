@@ -146,6 +146,12 @@ type Pack struct {
 	Items    []Item      `json:"items,omitempty"`
 	Excluded []Exclusion `json:"excluded,omitempty"`
 
+	// TextMatches are the files whose text holds a word of the task, best
+	// first, when the pack is empty: the work is somewhere, and only the
+	// evidence for a pack is missing. Nil when the pack has items or no file
+	// matched.
+	TextMatches []string `json:"text_matches,omitempty"`
+
 	// Notes carry coverage caveats: truncation, bounded traversals, areas the
 	// index does not cover. Never empty when something was cut.
 	Notes []string `json:"notes,omitempty"`

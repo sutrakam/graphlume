@@ -361,12 +361,16 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 	}
 	if len(matches) == 0 && byWords == 0 {
 		resp.Notes = append(resp.Notes,
-			"No matches. Search covers indexed files only; generated and oversized files are skipped, "+
-				"and so is every file in a language the index has no parser for. "+
+			"No matches. "+SearchCoverage+" "+
 				"Try a shorter term — identifiers are indexed by their parts.")
 	}
 	return s.reply(ctx, req, resp)
 }
+
+// SearchCoverage says, on a search that found nothing, which files it could not
+// have found anything in.
+const SearchCoverage = "Search covers indexed files only: generated and oversized files are skipped, " +
+	"and so is a file of a type GraphLume does not recognise, unless it is small plain text."
 
 // searchLexicalExpanded is the lexical answer fused with the expand terms.
 func (s *Server) searchLexicalExpanded(ctx context.Context, req *sdk.CallToolRequest, runID int64, status, query, match string,

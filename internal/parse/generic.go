@@ -298,6 +298,9 @@ func (r *registry) plainFor(language string) Parser {
 	if language == "" {
 		return nil
 	}
+	if language == langdetect.PlainText {
+		return textParser{limit: r.cfg.sourceLimit()}
+	}
 	entry := grammarset.DetectLanguageByName(language)
 	if entry == nil {
 		return nil

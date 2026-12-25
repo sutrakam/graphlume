@@ -224,6 +224,14 @@ func assemble(ctx context.Context, cache *catalogueCache, reg Registry, g Graph,
 	pack.Notes = append(pack.Notes, enforceTokenBudget(&pack, budget)...)
 
 	if len(pack.Items) == 0 {
+		pack.TextMatches = b.textMatches()
+	}
+	if len(pack.TextMatches) > 0 {
+		pack.Notes = append(pack.Notes, fmt.Sprintf(
+			"No definition in this index matched the task, but its words are in the text of %s. "+
+				"Text alone is too little evidence for a pack, so nothing is included: read %s, or use search.",
+			someOf(pack.TextMatches, maxTextMatchesNamed), themOrIt(len(pack.TextMatches))))
+	} else if len(pack.Items) == 0 {
 		pack.Notes = append(pack.Notes, fmt.Sprintf(
 			"Nothing in this index matched the task: no symbol name matched %s, and no file "+
 				"matched them textually, so there was nothing to expand from. Either this area "+
@@ -232,6 +240,49 @@ func assemble(ctx context.Context, cache *catalogueCache, reg Registry, g Graph,
 	}
 	pack.TokenEstimate = pack.EstimateTokens()
 	return pack, nil
+}
+
+// maxTextMatchesNamed is how many files an empty pack's note names.
+const maxTextMatchesNamed = 5
+
+// textMatches lists the files whose text holds a word of the task, the best
+// match first. Secret-bearing files are never named; choose counts them.
+func (b *builder) textMatches() []string {
+	best := map[string]*candidate{}
+	for _, c := range b.units {
+		if len(c.lexTerms) == 0 || c.path == "" || security.IsSecretBearingPath(c.path) {
+			continue
+		}
+		if was := best[c.path]; was == nil || c.lexical > was.lexical {
+			best[c.path] = c
+		}
+	}
+	files := make([]string, 0, len(best))
+	for p := range best {
+		files = append(files, p)
+	}
+	sort.Slice(files, func(i, j int) bool {
+		if a, c := best[files[i]].lexical, best[files[j]].lexical; a != c {
+			return a > c
+		}
+		return files[i] < files[j]
+	})
+	return files
+}
+
+// someOf names up to n of the files and counts the rest.
+func someOf(files []string, n int) string {
+	if len(files) <= n {
+		return strings.Join(files, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(files[:n], ", "), len(files)-n)
+}
+
+func themOrIt(n int) string {
+	if n == 1 {
+		return "it"
+	}
+	return "them"
 }
 
 // builder accumulates candidates across the retrieval stages.

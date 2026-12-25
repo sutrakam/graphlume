@@ -1,6 +1,7 @@
-724b7f8a7dadd2c49edbfde555606915c3a2fb37eeb9184d8bfa6a09b5c1fc27
+b1da06fc5777c1f67a3a18bbc2fb32cbf46816405595919383aae16a3f64bc73
 shared 15
-apex 2
+(none) 2
+apex 3
 arduino 1
 astro 5
 authzed 1
@@ -11,11 +12,11 @@ caddy 1
 cairo 2
 clojure 2
 cobol 1
-commonlisp 1
+commonlisp 2
 cpp 10
 crystal 3
 cuda 6
-d 4
+d 5
 dart 6
 disassembly 1
 elixir 5
@@ -33,13 +34,16 @@ haskell 5
 haxe 1
 hlsl 4
 html 1
+hyprlang 1
 java 6
 javascript 12
 jinja2 1
 jq 1
-json 1
+json 2
 julia 2
 kotlin 8
+linkerscript 1
+llvm 1
 lua 4
 markdown 1
 matlab 1
@@ -54,6 +58,7 @@ powershell 1
 properties 1
 python 9
 r 2
+rst 1
 ruby 5
 rust 8
 scala 7
@@ -68,7 +73,7 @@ thrift 1
 toml 1
 tsx 13
 typescript 14
-v 1
+v 2
 vue 5
 xml 1
 yaml 1

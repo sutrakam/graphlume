@@ -397,7 +397,7 @@ func (w *Walker) Detect(rel string, src []byte) langdetect.Result {
 	if head == nil {
 		head = []byte{}
 	}
-	return w.detector.Detect(rel, head, func() langdetect.Neighbours {
+	return w.detect(rel, head, int64(len(src)), func() langdetect.Neighbours {
 		var n langdetect.Neighbours
 		// Listed through the root, as the walk lists it: no component of rel
 		// can lead outside the repository, and a FIFO does not block.
@@ -417,6 +417,19 @@ func (w *Walker) Detect(rel string, src []byte) langdetect.Result {
 		observeNeighbours(&n, entries)
 		return n
 	})
+}
+
+// detect decides the language of a file from its head and size. A file the
+// repository marks as generated or vendored is not taken as plain text: with
+// no language, its text is the bulk nobody asks for.
+func (w *Walker) detect(rel string, head []byte, size int64, siblings func() langdetect.Neighbours) langdetect.Result {
+	r := w.detector.DetectSized(rel, head, size, siblings)
+	if r.Language == langdetect.PlainText && r.Method == langdetect.ByContent {
+		if generated, vendored := w.LinguistClass(rel); generated || vendored {
+			return w.detector.Detect(rel, head, siblings)
+		}
+	}
+	return r
 }
 
 // DetectUnread decides the language of a file whose content was not read, as
@@ -1041,7 +1054,7 @@ func (w *Walker) inspect(root *os.Root, rel string, entry iofs.DirEntry, sibling
 	}
 
 	if head != nil && !d.Skipped {
-		d.setDetection(w.detector.Detect(rel, *head, siblings))
+		d.setDetection(w.detect(rel, *head, d.SizeBytes, siblings))
 	} else {
 		d.setDetection(w.detector.Detect(rel, nil, siblings))
 	}

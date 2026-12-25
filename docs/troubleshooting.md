@@ -425,10 +425,14 @@ the user guide under "Hidden files and directories".
 
 Two more:
 
-- `no grammar for this file type` — the extension is not recognised by the
-  grammar registry. The file is recorded and not indexed. `status` counts it
-  under `Skipped` as `no_grammar`.
-- `text_only: no definition query for "markdown"; …` — the grammar exists but
+- `no grammar for this file type` — neither the name nor the content is
+  recognised, and the file is not small plain text: it is over 64 KiB, holds
+  data, is a lock file or a log, or is named like a credential. The file is
+  recorded and not indexed. `status` counts it under `Skipped` as `no_grammar`.
+  To search one, map it to `text` in `index.language_overrides`.
+- `text_only: plain text; …` — a small text file of no known language. Its text
+  is indexed for `search`.
+- `text_only: no definition query for "dockerfile"; …` — the grammar exists but
   ships no definition query, so no symbols can be extracted. The file's **text is
   indexed**: `graphlume search` finds a name that appears in it, `graphlume
   symbol` does not. 88 of the 202 grammars are in this group, mostly data and

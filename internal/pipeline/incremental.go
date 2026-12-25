@@ -211,7 +211,7 @@ func DiffWith(
 //
 // THE RULE: a file is reused when its content hash matches AND the extractor
 // version recorded on it equals extractver.ForFile(its language, its path)
-// for this build (extractver.Stale).
+// for this build (extractorStale).
 //
 // The hash answers "did the source change". The recorded version answers
 // "would this build extract the same rows from it". A file indexed before the
@@ -258,7 +258,7 @@ func diffAgainst(
 		if f.ContentHash == "" {
 			pf.unhashed = skipRecord{reason: f.ParseError, size: f.SizeBytes}
 		}
-		if extractver.Stale(f.ExtractorVersion, f.Language, f.Path) || model.ParseErrorDependsOnRun(f.ParseError) {
+		if extractorStale(&f) || model.ParseErrorDependsOnRun(f.ParseError) {
 			// Present, so neither added nor deleted, but never equal: this
 			// build's extractor for the language may read it differently, or
 			// the last parse was stopped by a limit that depends on the run
@@ -330,6 +330,17 @@ func diffAgainst(
 	// registry digest depends on.
 	sort.Slice(changes, func(i, j int) bool { return changes[i].Path < changes[j].Path })
 	return changes, nil
+}
+
+// extractorStale reports whether an indexed file must be read again because
+// this build's extractor is not the one that read it. A file the walk skipped
+// without naming a language (binary, over the size limit) was not read, and
+// its record says nothing an extractor could change.
+func extractorStale(f *model.File) bool {
+	if f.Language == "" && f.ContentHash == "" {
+		return false
+	}
+	return extractver.Stale(f.ExtractorVersion, f.Language, f.Path)
 }
 
 // placedElsewhere reports whether d, a file whose content is unchanged, was

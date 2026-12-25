@@ -920,7 +920,9 @@ func init() {
 		objc fsharp groovy apex hack crystal d fortran pascal ada cobol gleam elm purescript rescript
 		racket scheme commonlisp elisp fennel janet nim odin hare v mojo solidity move cairo circom
 		gdscript haxe matlab prolog raku tcl powershell squirrel teal vb vala cuda glsl hlsl wgsl
-		verilog vhdl agda arduino brightscript forth wolfram coq smalltalk`) {
+		verilog vhdl agda arduino brightscript forth wolfram coq smalltalk
+		nushell fish awk asm llvm wat uxntal firrtl tablegen rego ql tlaplus
+		smithy proto thrift capnp fidl facility`) {
 		codeLanguages[l] = true
 	}
 }
@@ -932,11 +934,12 @@ func scopeCategory(lang string) string {
 		return "Code"
 	}
 	switch l {
-	case "vue", "svelte", "html", "css", "scss", "less", "astro", "jinja", "twig", "erb":
+	case "vue", "svelte", "html", "css", "scss", "less", "astro", "jinja", "jinja2", "twig", "erb",
+		"embedded_template", "eex", "heex", "pug", "blade", "liquid", "templ", "angular":
 		return "UI / Templates"
 	case "sql", "csv", "tsv", "dump", "prisma", "graphql":
 		return "DB & Migrations"
-	case "markdown", "text", "asciidoc", "rst", "latex", "tex", "org":
+	case "markdown", "text", "asciidoc", "rst", "latex", "tex", "org", "vimdoc", "djot", "norg", "typst", "bibtex", "todotxt":
 		return "Docs & Text"
 	case "":
 		return "Other / Binary"

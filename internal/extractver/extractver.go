@@ -538,14 +538,25 @@ const Shared = "15"
 // or a struct in front are references.
 //
 // Raised once more for changes made together: cuda 6, d 4, fortran 3, starlark 2, squirrel 2, cairo 2.
+//
+// "" 2 (a file of no language; 1 is what a gettext catalogue, which has no
+// language either, is recorded with), hyprlang 1, llvm 1, commonlisp 1,
+// linkerscript 1, rst 1, apex 3, d 3, v 1, json 2: more files are given a
+// language, by name (Dockerfile.dev, go.work, requirements/base.txt,
+// .gitignore) or as plain text, and extensions several formats share are told
+// apart by content (langdetect). A file recorded under the old answer is read
+// once more.
+//
+// Raised once more for changes made together: commonlisp 2, v 2, d 5.
 var perLanguage = map[string]int{"gomod": 1, "go": 12, "java": 6, "python": 9, "typescript": 14, "c_sharp": 9, "tsx": 13,
-	"javascript": 12, "rust": 8, "cpp": 10, "cuda": 6, "hlsl": 4, "php": 5, "scala": 7, "crystal": 3, "apex": 2, "d": 4,
+	"javascript": 12, "rust": 8, "cpp": 10, "cuda": 6, "hlsl": 4, "php": 5, "scala": 7, "crystal": 3, "apex": 3, "d": 5,
 	"ruby": 5, "kotlin": 8, "c": 8, "lua": 4, "dart": 6, "elixir": 5, "haskell": 5, "objc": 10, "bash": 2, "zig": 2, "julia": 2,
 	"swift": 7, "vue": 5, "svelte": 5, "astro": 5, "fortran": 3, "fsharp": 2, "gdscript": 2, "graphql": 1, "matlab": 1,
 	"ocaml": 2, "powershell": 1, "perl": 2, "r": 2, "erlang": 1, "clojure": 2, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1,
-	"markdown": 1, "yaml": 1, "json": 1, "toml": 1, "properties": 1, "xml": 1, "gettext": 1, "cairo": 2, "cobol": 1, "authzed": 1,
-	"arduino": 1, "thrift": 1, "commonlisp": 1, "hack": 1, "mojo": 1, "scheme": 1, "squirrel": 2, "v": 1, "starlark": 2,
-	"jinja2": 1, "pascal": 1, "haxe": 1, "solidity": 1, "html": 1, "sql": 1, "glsl": 1}
+	"markdown": 1, "yaml": 1, "json": 2, "toml": 1, "properties": 1, "xml": 1, "gettext": 1, "cairo": 2, "cobol": 1, "authzed": 1,
+	"arduino": 1, "thrift": 1, "commonlisp": 2, "hack": 1, "mojo": 1, "scheme": 1, "squirrel": 2, "v": 2, "starlark": 2,
+	"jinja2": 1, "pascal": 1, "haxe": 1, "solidity": 1, "html": 1, "sql": 1, "glsl": 1, "": 2, "hyprlang": 1, "llvm": 1,
+	"linkerscript": 1, "rst": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {
@@ -565,13 +576,11 @@ func ForFile(language, path string) string {
 }
 
 // Stale reports whether a file recorded with version must be read again by
-// this build although its content is unchanged. A file of no language that
-// nothing reads by its format is never stale: what is recorded of it does
-// not depend on an extractor.
+// this build although its content is unchanged. A file of no language is
+// versioned as well: which files have one is decided by the build that read
+// it. The question is only for a file that was read; one the walk skipped
+// without reading (binary, over the size limit) has nothing to go stale.
 func Stale(version, language, path string) bool {
-	if language == "" && textFormat(path) == "" {
-		return false
-	}
 	return version != ForFile(language, path)
 }
 
@@ -599,7 +608,11 @@ func Describe() string {
 	var b strings.Builder
 	b.WriteString("shared " + Shared)
 	for _, k := range keys {
-		fmt.Fprintf(&b, "\n%s %d", k, perLanguage[k])
+		name := k
+		if name == "" {
+			name = "(none)"
+		}
+		fmt.Fprintf(&b, "\n%s %d", name, perLanguage[k])
 	}
 	return b.String()
 }
