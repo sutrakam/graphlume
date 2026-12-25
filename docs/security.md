@@ -967,7 +967,7 @@ older version, with text right against it is read as one piece of the value it
 is in: `hunter2-AKIA...-tail` is redacted whole.
 
 Where the format says that several words are one value (a block or a plain
-scalar in YAML, a line of an `.ini` or `.properties` file, an element's or an
+scalar in YAML, a line of an `.ini` file, an element's or an
 attribute's text, `d['password'] = '...'`, the literal right after
 `"db.password",`), all of it is redacted, every line and what stands beside a
 placeholder too. Nothing is judged line by line or word by word. One kind of
@@ -995,8 +995,9 @@ bare word after a flag in prose when it is letters only; the entries of a
 kustomize `secretGenerator`, and YAML arguments split over two list items;
 the items of a list (`passwords: [x]`, `- x`) and the values of a mapping
 (`credentials:` over `admin: x`) under a credential's name; several unquoted
-words where the format does not mark their end (prose, Markdown, code, TOML, a
-YAML `{password: a b c}`), of which at most the first is taken; a passphrase that
+words in prose, Markdown, code, TOML, a `.properties` file and a YAML
+`{password: a b c}`, of which at most the first is taken; a second literal after
+an unquoted value (`pwd=x "y"`); a passphrase that
 reads as a label (`your secret`); a letters-only word that follows a name in a
 list of arguments (`set("password", "battery")`) or is the text of a
 `<string name="password">`, as translations are; an unquoted password written
