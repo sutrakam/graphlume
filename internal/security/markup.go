@@ -63,9 +63,9 @@ func appendElements(out []span, text string) []span {
 const cdataOpen = "<![CDATA["
 
 // elementText is the credential text[vs:ve] holds, without the white space
-// and the CDATA mark around it. Text of several words is a label, but for isPhrase. labelled
-// is for an element that is named in an attribute, as translations are too
-// (<string name="password">Passwort</string>): the text then has to look like
+// and the CDATA mark around it. labelled
+// is for an element that translations are written in
+// (<string name="password">Passwort</string>): one word then has to look like
 // a credential.
 func elementText(text string, vs, ve int, name string, labelled bool) (span, bool) {
 	body := strings.TrimSpace(text[vs:ve])
@@ -74,7 +74,7 @@ func elementText(text string, vs, ve int, name string, labelled bool) (span, boo
 		body = strings.TrimSuffix(rest, "]]>")
 		vs += len(cdataOpen)
 	}
-	if body == "" || strings.ContainsAny(body, "\r\n<") || !holdsCredential(name, body) {
+	if body == "" || strings.ContainsAny(body, "\r\n<") || !holdsSecret(name, body) {
 		return span{}, false
 	}
 	if body[0] == '{' && body[len(body)-1] == '}' && !strings.ContainsAny(body, "=/+") {
@@ -83,7 +83,7 @@ func elementText(text string, vs, ve int, name string, labelled bool) (span, boo
 	if strings.ContainsAny(body, " \t") {
 		return span{start: vs, end: vs + len(body), structured: true}, true
 	}
-	if strings.ContainsAny(body, "()") || dottedIdentRE.MatchString(body) {
+	if strings.ContainsAny(body, "()") || isCodeName(body) {
 		return span{}, false
 	}
 	if labelled && (!credentialLiteral(strings.TrimRight(body, ":?!.*")) || !hasLetterAndDigit(body) && !isASCII(body)) {
@@ -91,6 +91,10 @@ func elementText(text string, vs, ve int, name string, labelled bool) (span, boo
 	}
 	return span{start: vs, end: vs + len(body), structured: true}, true
 }
+
+// isCodeName is a dotted name such as process.env.PASSWORD. With a digit in it
+// it could as well be a password with a dot.
+func isCodeName(s string) bool { return dottedIdentRE.MatchString(s) && !hasLetterAndDigit(s) }
 
 func isASCII(s string) bool {
 	for i := 0; i < len(s); i++ {
@@ -155,7 +159,7 @@ func appendMarkup(out []span, text string) []span {
 						last = body
 					}
 				case named != "":
-					out = appendElementText(out, text, textFrom, lt, named, true)
+					out = appendElementText(out, text, textFrom, lt, named, strings.EqualFold(tag, "string") || strings.EqualFold(tag, "item"))
 				case last != "" && (strings.EqualFold(tag, "value") || strings.EqualFold(tag, "string")):
 					out = appendElementText(out, text, textFrom, lt, last, false)
 					last = ""
@@ -179,7 +183,7 @@ func appendMarkup(out []span, text string) []span {
 		}
 		if tag, named = opened, name; name != "" && value.end > value.start &&
 			!strings.ContainsAny(text[value.start:value.end], "\r\n()") &&
-			!dottedIdentRE.MatchString(text[value.start:value.end]) && holdsCredential(name, text[value.start:value.end]) {
+			!isCodeName(text[value.start:value.end]) && holdsSecret(name, text[value.start:value.end]) {
 			value.cat = categoryForKey(name)
 			out = append(out, value)
 		}

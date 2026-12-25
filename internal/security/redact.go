@@ -218,6 +218,9 @@ func candidatesIn(text string, f format) []span {
 		text, joined = joinPlaceholders(text)
 	}
 	out := beyond(scan(text, f), joined)
+	if len(joined) > 0 || strings.Contains(text, redactPrefix) {
+		out = closePlaceholders(text, out)
+	}
 	if f.has(formatProperties) && len(out) > 0 {
 		if more := linesAfter(text, out); len(more) > 0 {
 			out = union(out, more)
@@ -242,6 +245,21 @@ func candidatesIn(text string, f format) []span {
 	slices.SortFunc(all, func(a, b span) int { return a.start - b.start })
 	wider := beyond(scan(overwrite(text, tokens), f), all)
 	return union(out, wider)
+}
+
+// closePlaceholders makes a span that ends inside a placeholder take in all of
+// it, so that no piece of one is left. The spans are in order.
+func closePlaceholders(text string, spans []span) []span {
+	s, e, ok := nextPlaceholder(text, 0)
+	for i := range spans {
+		for ok && e < spans[i].end {
+			s, e, ok = nextPlaceholder(text, e)
+		}
+		if ok && s < spans[i].end {
+			spans[i].end = e
+		}
+	}
+	return spans
 }
 
 // beyond drops the spans that hold nothing but what is in known, and makes the
@@ -484,6 +502,15 @@ func appendAssignments(out []span, text string, f format) []span {
 				i = next - 1
 				continue
 			}
+			if c == ':' && f.has(formatYAML) || f.has(formatIni) {
+				// The line is read only for the one name that opens it.
+				if cat, ok := secretName(key); ok && opensEntry(text, i+1) {
+					if out, next = settingValue(out, text, key, cat, i, sepEnd, f); next > i {
+						i = next - 1
+						continue
+					}
+				}
+			}
 		case c == ':' || sepEnd == i+1:
 			if key, ok = operatorName(text, i); ok {
 				literalOnly = !f.has(formatMake)
@@ -505,18 +532,8 @@ func appendAssignments(out []span, text string, f format) []span {
 		}
 
 		val := text[vs:ve]
-		if indexed && (!quoted || !holdsCredential(key, val)) {
+		if indexed && (!quoted || !holdsSecret(key, val)) {
 			continue
-		}
-		if !quoted && c == ':' && f.has(formatYAML) || !quoted && f.has(formatIni) {
-			// The line is read only for the one name that opens it.
-			if cat, ok := secretName(key); ok && opensEntry(text, i+1) {
-				if s, e := restOfSetting(text, vs, f); e > s {
-					out = appendAround(out, text, s, e, cat)
-					i = e - 1
-					continue
-				}
-			}
 		}
 		if literalOnly && !quoted && !(credentialLiteral(val) && hasLetterAndDigit(val) && strings.IndexByte(val, '(') < 0) {
 			continue
@@ -558,13 +575,6 @@ func appendAssignments(out []span, text string, f format) []span {
 		}
 		if cat == CategoryHighEntropy && inString && strings.IndexByte(strings.TrimRight(val, "="), '=') >= 0 {
 			continue // "Key=smallType/Elem=int32", a name with settings in it
-		}
-		if ok && !quoted && f.has(formatIni) && opensEntry(text, i+1) {
-			if e := restOfLine(text, ve); e > ve {
-				out = appendAround(out, text, vs, e, cat)
-				i = e - 1
-				continue
-			}
 		}
 		if ok {
 			out = append(out, span{start: vs, end: ve, cat: cat})
@@ -808,7 +818,7 @@ func appendShellDefaults(out []span, text string) []span {
 const maxLiteralScan = 64
 
 func namedLiteralsInLine(out []span, text string, ls, le int, f format) []span {
-	named, variable := false, false
+	named, single := false, false
 	var cat Category
 	seen := 0
 	for i := ls; i < le && seen < maxLiteralScan; i++ {
@@ -842,8 +852,9 @@ func namedLiteralsInLine(out []span, text string, ls, le int, f format) []span {
 			// the kind of a manifest, whose name follows
 		case isCredentialName(val):
 			named, cat = true, categoryForKey(val)
-			variable = val[0] == '$' // "$TOKEN" is a use of it: a message may follow
-		case named && (credentialLiteral(val) || isPhrase(val) && (follows(text[ls:i]) || !variable && holdsMixedWord(val))) && (!f.has(formatXML) || holdsValue(text[ls:i])):
+			_, single = secretName(val)
+			single = single && val[0] != '$' // "$TOKEN" is a use of it: a message may follow
+		case named && (credentialLiteral(val) || single && follows(text[ls:i]) && strings.ContainsAny(val, " \t0123456789") && holdsSecret("", val)) && (!f.has(formatXML) || holdsValue(text[ls:i])):
 			out = append(out, span{start: i + 1, end: j, cat: cat})
 		}
 		i = j

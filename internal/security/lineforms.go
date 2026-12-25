@@ -325,18 +325,6 @@ func appendLogicalValue(out []span, text, name string, cat Category, vs, le int,
 	if hasPlaceholder(val) {
 		// An earlier pass took part of it; the rest is still the value.
 		for _, p := range parts {
-			if standsInside(text[p.start:p.end]) {
-				continue
-			}
-			if at, end, ok := nextPlaceholder(text[:p.end], p.start); ok {
-				// Words around it that the earlier pass left on purpose.
-				if !spaces && isMessage(text[p.start:at]) {
-					p.start = at
-				}
-				if !spaces && isMessage(text[end:p.end]) {
-					p.end = end
-				}
-			}
 			out = appendAround(out, text, p.start, p.end, cat)
 		}
 		return out
@@ -348,7 +336,7 @@ func appendLogicalValue(out []span, text, name string, cat Category, vs, le int,
 			parts[len(parts)-1].end--
 		}
 	}
-	if !configValue(name, val) || !spaces && isMessage(val) && !isPhrase(val) {
+	if !holdsSecret(name, val) {
 		return out
 	}
 	for _, p := range parts {
@@ -357,31 +345,6 @@ func appendLogicalValue(out []span, text, name string, cat Category, vs, le int,
 		}
 	}
 	return out
-}
-
-// standsInside reports that a placeholder in val stands for a value inside it,
-// which was read by itself: a=b="x".
-func standsInside(val string) bool {
-	for from := 0; ; {
-		at, end, ok := nextPlaceholder(val, from)
-		if !ok {
-			return false
-		}
-		before := strings.TrimRight(val[from:at], "\"' \t")
-		if strings.HasSuffix(before, "=") || endsInName(before) || before == "Some" || before == "Just" {
-			return true
-		}
-		from = end
-	}
-}
-
-// endsInName reports that s ends in a credential's name and a colon.
-func endsInName(s string) bool {
-	if !strings.HasSuffix(s, ":") {
-		return false
-	}
-	key, ok := keyBefore(s, len(s)-1)
-	return ok && classifyKey(key) == keyStrong
 }
 
 // isMessage is text of several words with none among them that looks like a
@@ -606,14 +569,12 @@ func appendLeftovers(out []span, text string, f format) []span {
 		le, next := lineAt(text[:min(len(text), base+maxHeaderLen)], base)
 		i := skipBlanks(text, base, le)
 		if i > base && i < le && f.has(formatIni) && opensEntry(text, b) {
-			if e := restOfLine(text, base); e > base {
-				out = appendAround(out, text, i, e, cat)
-				continue
-			}
+			out = appendAround(out, text, i, le, cat)
+			continue
 		}
 		if i > base && i < le && !f.has(formatShell|formatDocker) {
 			// In a shell the next word is a command.
-			if s, e, _, quoted := literalAt(text, i, le, f); quoted && e < le && text[e] == text[s-1] && configValue("password", text[s:e]) && strings.IndexFunc(text[s:e], isWordRune) >= 0 {
+			if s, e, _, quoted := literalAt(text, i, le, f); quoted && e < le && text[e] == text[s-1] && configValue(string(cat), text[s:e]) && strings.IndexFunc(text[s:e], isWordRune) >= 0 {
 				out = append(out, span{start: s, end: e, cat: cat, structured: true})
 			}
 			continue
