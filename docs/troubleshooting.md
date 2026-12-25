@@ -1104,7 +1104,7 @@ the fix is described. A check that is `ok` needs nothing.
 | `audit export` | An audit export (`audit.export_file`, `audit.syslog` or OTLP) has an address or file a server would refuse, or offline mode blocks a network export | Fix the path or address it names (syslog takes `udp://`, `tcp://` or `unix:///abs/path`; `unix://` is not supported on Windows; the export file cannot be the audit log itself), or unset `GRAPHLUME_OFFLINE` for a network export. Exports are off unless configured |
 | `cache plugins` | Cache-warming plugins are enabled and send requests | Disable them if you do not want the requests |
 | `semantic model` | The cached semantic model does not match its pin | Remove the cached model and let it download again |
-| `tee ignore rules` | Raw logs of failed commands are not excluded from git | Add the file `doctor` names to the ignore list it names |
+| `tee ignore rules` | Logs of commands under `.graphlume/tee` are not excluded from git | Add the file `doctor` names to the ignore list it names |
 | `guidance` | The agent's memory file has no rule for GraphLume | `graphlume init --all` writes the rule |
 | `tool list` | The MCP tool list changes between runs | See [The client shows only some GraphLume tools](#the-client-shows-only-some-graphlume-tools-tool-cap) |
 | `mcp tools` | The profile exposes more tools than the client loads | See the tool cap entry in [Agents and MCP](#agents-and-mcp) |

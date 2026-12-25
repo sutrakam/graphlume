@@ -4436,7 +4436,7 @@ the call through.
 
 | Call | Answer |
 |---|---|
-| `Bash`, a noisy command | `updatedInput.command` runs it under `graphlume hook wrap --`; every other key of the input is kept. Noisy is `wrap_commands` in `.graphlume/pipeline.toml`, and `git diff` unless it prints a summary (`--stat`, `--name-only`, …) |
+| `Bash`, a noisy command | `updatedInput.command` runs it under `graphlume hook wrap --`; every other key of the input is kept. Noisy is `wrap_commands` in `.graphlume/pipeline.toml`, and `git diff` unless it prints a summary (`--stat`, `--name-only`, …). A program that only starts another is seen through: `python -m pytest`, `uv run pytest` and `poetry run pytest` are `pytest`, `npx jest` and `yarn jest` are `jest`, `./gradlew :app:test` is `gradle test`, `mvn -q test` is `mvn test`. A command that watches files (`vitest` without `run`, `--watch`), reads its standard input (`docker build -`) or prints a file (`git show HEAD:a.go`) is left alone |
 | `Read` of a whole indexed file over `read_guard_min_lines` (250) | narrowed (`updatedInput`) to the lines before the first definition, at most 40, with the file's outline added as context: each definition's kind, signature and line range, under one line saying the Read was shortened and that `offset=1 limit=<lines>` reads all of it. The Read runs, so Claude Code counts the file as read and a later `Edit` of it is accepted; a whole-file `Write` is refused once, until the file has been read in full; the same `Write` asked a second time goes through with a note that the file was only read in part. The file is the same file whether a call names it by a relative or an absolute path. When the session's last GraphLume answer named a place in that file, the outline opens with that definition's range as `offset` and `limit`. A second whole-file `Read` of the same file in the same session goes through. Any other `Read` with `offset`, `limit` or `pages` goes through, and so does every `Read` of Markdown (AGENTS.md, CLAUDE.md, skills), JSON, YAML, TOML, text, a notebook, a PDF or a picture |
 | `Read` of 8 KB or more that the same conversation made in the last 30 minutes, with the same `offset` and `limit`, of lines that have not changed | narrowed (`updatedInput`) to its first line, with a note that the agent has the text already. Made once more, the same `Read` goes through whole, and it also does after a compaction. A helper agent has a conversation of its own, so what its parent read does not count. Not done in `hook_mode = "enrich"` |
 | `Grep` of the whole project for one exact indexed identifier | runs as asked, with its definitions and callers as `file:line` and confidence added as context. It is never denied: a deny cost a second tool call whenever the agent wanted the text itself. Nothing is added for a regular expression, `-i`, `multiline`, a `glob` or `type` filter, a `count`, or a search of part of the project |
@@ -4487,7 +4487,8 @@ names to be unchanged.
 
 Whatever `pipeline.toml` says, which a checkout can bring, the hook never wraps a
 program that runs another (`timeout`, `env`, `xargs`, shells, `sudo`), removes or
-changes files, fetches, or shows a file: Claude Code checks those by name. Nor a
+changes files, fetches, or shows a file, and not behind a runner either
+(`uv run curl`): Claude Code checks those by name. Nor a
 `git` command after a `cd`, after an assignment, in a bare repository or with
 `--no-index` or `--output`, nor a command after an assignment a shell reads
 (`PATH`, `HOME`, `LD_*`, …).
@@ -4530,14 +4531,15 @@ input and always exits 0.
   session, so the Read guard can point at the part of a file the agent just
   asked about.
 - For a `Read` it keeps the size of what the Read returned, and whether the Read
-  named a range, so `gain` can subtract the reads that followed an outline. Of a
+  named a range, and a SHA-256 of the file as it was, so `gain` can subtract the
+  reads of the same text that followed an outline. Of a
   `Read` of 8 KB or more it also keeps a SHA-256 of the lines, so `hook pre-tool`
   can tell the same `Read` of unchanged lines.
 - For a `Bash` result, of any command, pipe or script, it leaves out the lines the
   same agent was already shown by a `Bash` command or a `Read` in the last 30
   minutes: blocks of 20 lines and 1 KB or more, exactly the same and in the same
   order. The first and last line of a block stay, with a note between them, so a
-  changed line is always shown. The same command run again is answered whole. A
+  changed line is always shown, and so is a line that tells of a failure. The same command run again is answered whole. A
   compaction or `/clear` clears what counts as shown. The hook needs Claude Code
   2.1.355 or later (an earlier one may ignore a changed result, so nothing is
   changed or counted), and does nothing with `repeat_guard_enabled = false` or
@@ -4578,29 +4580,35 @@ a command with `sh`, prints its output shortened, and exits with its code
 (128 and the signal, when one ended it). One quoted argument is a whole command
 line: `graphlume hook wrap -- 'make check | tee log'`.
 
-1. **Filter**: colour, spinners, progress bars, download lines, passing and skipped tests, runs of blank lines. What is dropped is counted at the end: `[not shown: 80 passing tests, 121 status lines]`.
+1. **Filter**: colour, spinners, progress bars, download lines, passing and skipped tests (TAP's `ok N` among them), runs of blank lines. What is dropped is counted at the end: `[not shown: 80 passing tests, 121 status lines]`.
 2. **Group**: neighbouring diagnostics under their file, each with the definition the index says it is in; an index of failing places first when there are several. Nothing else is moved.
 3. **Deduplicate**: identical neighbours, and identical log, warning and stack lines anywhere, become one `<line> [repeated Nx]`.
-4. **Budget**: `max_output_tokens` (bytes / 4), keeping the beginning, the lines that name an error and the end; each gap is counted: `[... N lines omitted ...]`.
+4. **Budget**: `max_output_tokens` (bytes / 4), keeping the beginning, the end, and from the middle up to 24 lines: first those that tell of a failure (`not ok 12`, `ValueError:`, `npm ERR!`, `CONFLICT`, `panicked at`, `3 errors`; not `0 errors` or a file called `error_test.go`), then those that may, then warnings. Each gap is counted, `[... N lines omitted ...]`, and failures that did not fit are too: `[N of the lines left out tell of a failure]`.
 
 Credentials become `[REDACTED_SECRET]` (a token of 20 characters or more with at
 least 4.75 bits of entropy that a key prefix, a JWT's shape or the text before it
 marks as one) or the index's own `[REDACTED:kind]`. Unbroken runs over 2 KB become
 `[COLLAPSED_BLOB: NKB]`. A `git diff`, `show` or `log` keeps every line up to the
-budget.
+budget, and past it names the files whose changes were left out:
+`[changes left out of 3 files: a.go, b.go, c.go]`.
 
-When the command fails, or with `--always-tee`, everything it printed is saved to
-`.graphlume/tee/<YYYYMMDD-HHMMSS>-<hash>.log` (mode 0600), with credentials
-redacted as it is written by the same redactor as the output shown; the code of
-the first failing definitions follows (3 at most, 35 lines together), and the
-last line names the log (by its full path when the command did not run in the
-project's root), opening with `shortened;` when lines were left out. `--keep-raw` also keeps an unredacted copy under
-`.graphlume/tee/raw/` for a person: the output never names it, and the Read
+When the command fails, when a part of its output is not shown, or with
+`--always-tee`, everything it printed is saved to
+`.graphlume/tee/<YYYYMMDD-HHMMSS>-<hash>.log` (`-ok.log` for a command that
+succeeded; mode 0600), with credentials
+redacted as it is written by the same redactor as the output shown. So a command
+need not be run a second time, which a build or a migration may not allow, to see
+what was left out. After a failure the code of the first failing definitions
+follows (3 at most, 35 lines together), and the last line names the log (by its full path when the command did not run in the
+project's root), opening with `shortened;` when lines were left out. `--keep-raw` also keeps an unredacted copy, of a
+failure or with `--always-tee`, under `.graphlume/tee/raw/` for a person: the output never names it, and the Read
 guard denies an agent's Read of anything under `.graphlume/tee/` except a log
-with nothing left for the redactor to find. Logs are kept 7 days, 50 at most. Output that cannot be saved is
-shown whole, as is a failure's outside a project, where nothing is created. A
-command that succeeds leaves no file; when lines were left out, the last line says
-how to keep all of them.
+with nothing left for the redactor to find. Logs are kept 7 days, 50 and 512 MB at most (the
+latest is kept whatever its size). Output that cannot be saved is shown whole and
+the last line says why, as it is outside a project, where nothing is created; of
+more than 4 MB only the beginning, the end and the failures between them are, and
+that line says the rest is lost. A command that succeeds and is shown whole
+leaves no file.
 
 `sh` reads no startup file, so a `.zshenv` cannot change what runs; shell functions
 and aliases are not seen. If the wrapper itself is killed, what was printed until
@@ -4645,12 +4653,15 @@ whose agents work through `cat`, `sed` and pipes saves little, and this shows it
 ### `gain`
 
 `graphlume gain [--days 7] [--json]` adds up `.graphlume/hooks.db`. Wrapped
-commands are measured (what they printed, what was shown). The Read guard's
+commands are measured: what they printed, up to the 30,000 bytes Claude Code shows
+of one output by default (of a longer one it shows a preview), and what was
+shown. The Read guard's
 figure is what the Read would have returned (at most a file's first 2,000 lines,
 and nothing of a file Claude Code refuses for its size) less the lines read and
 the outline; with the PostToolUse recorder registered it is net of what the
-session read of that file afterwards, up to what was kept out of that file, and
-an upper bound otherwise. The Grep guard adds its answer to a search that runs,
+session read of that file afterwards while it was unchanged, up to what was kept
+out of that file, and an upper bound otherwise. A Read after an edit is of new
+text, so it is not subtracted. The Grep guard adds its answer to a search that runs,
 so it keeps nothing out and its line is the size of what it added, as a cost. A
 row from an earlier build, which denied the search, is an estimate of what the
 search would have printed (the matching files, or the lines when it asked for
@@ -4666,7 +4677,8 @@ shown with its code is longer than it was. Rows are kept 90 days. GraphLume's MC
 answers are listed, from `.graphlume/audit.jsonl`, and not added.
 
 Shell output is counted less the lines the same agent already had. When the agent
-runs the command again and gets them after all, they come off the figure.
+runs the command again and gets them after all, they come off the figure. When the
+command was a wrapped one, the total counts what it printed once.
 
 `Held back` lines name what keeps the figure low in this project, each with what
 to do: no hook registered, no index, no PostToolUse recorder, another program's

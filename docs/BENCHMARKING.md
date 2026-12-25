@@ -1046,7 +1046,9 @@ machine: 563 transcripts of 7 days, n = 45,170 `Bash` results of 190 MB in all.
 
 These are bytes of tool output on one person's projects, not tokens a session
 used, and the transcripts were made without the hook: an agent that is given a
-note may act differently. It is not a paired agent result. `graphlume gain` shows
+note may act differently. It is not a paired agent result. They were measured before
+lines that tell of a failure were kept in every result, which leaves out somewhat
+less; the figures have not been taken again since. `graphlume gain` shows
 the figure for your own project.
 
 ## Pitfalls
