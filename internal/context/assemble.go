@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -1088,8 +1089,8 @@ func (b *builder) allocationNote(items []Item, chosen []*candidate, envelope int
 		AllocationNotePrefix+", not evenly: %s of %s carry an excerpt inside a "+
 			"~%d-character source budget, and %s named without it. An item marked \"%% of the "+
 			"strongest item's relevance\" fell below the cliff (%.0f%% of the strongest), where its "+
-			"bytes would cost more than they teach; one marked \"past this pack's source budget\" "+
-			"would have left every item under %d characters had it shared the budget. Items the task "+
+			"bytes would cost more than they teach; any other was past this pack's source budget: "+
+			"sharing it would have left every item under %d characters. Items the task "+
 			"names, and those one call away, show their signature instead; the paths and lines above "+
 			"fetch the rest.",
 		plural(carrying, "item"), plural(len(items), "item"), envelope,
@@ -1311,7 +1312,7 @@ func (b *builder) why(c *candidate) string {
 	// item that silently arrived without source.
 	switch {
 	case c.sigOnly && c.withheldShort != "":
-		parts = append(parts, "signature only; "+strings.TrimPrefix(c.withheldShort, "source withheld: "))
+		parts = append(parts, "signature only"+strings.TrimPrefix(c.withheldShort, "source withheld"))
 	case c.withheldShort != "":
 		// The full reason is stated once, in the allocation note: on a
 		// 25,000-file repository the same 230-character sentence was repeated
@@ -1321,10 +1322,25 @@ func (b *builder) why(c *candidate) string {
 		parts = append(parts, c.withheld)
 	}
 	if len(parts) == 0 {
-		return "included by relevance to the task"
+		return defaultWhy
 	}
 	return strings.Join(parts, "; ")
 }
+
+// sourceNote is what why ends with for an item whose source was withheld.
+var sourceNote = regexp.MustCompile(`(^|; )(signature only|source withheld)(: [^;]*)?$`)
+
+// WithoutSourceNote is an item's Why without its last words on whether its
+// source is shown: for an answer that shows no item's source.
+func WithoutSourceNote(why string) string {
+	if s := sourceNote.ReplaceAllString(why, ""); s != "" {
+		return s
+	}
+	return defaultWhy
+}
+
+// defaultWhy is the reason of an item with no other.
+const defaultWhy = "included by relevance to the task"
 
 // relevantMembers names the members worth mentioning, nearest to the task
 // first. Ordering by proximity rather than alphabetically is what puts

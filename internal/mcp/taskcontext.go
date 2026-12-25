@@ -231,6 +231,11 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 					ranged++
 				}
 			}
+			if viewMode == contextViewRanges {
+				// No row shows source here, so why this one would not is
+				// nothing to say on it.
+				it.Why = devctx.WithoutSourceNote(it.Why)
+			}
 			items[i] = it
 		}
 		pack.Items = items
@@ -354,6 +359,9 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	// right, instead of assuming the tool simply missed it.
 	resp.addDetail(exclusionNotes(pack.Excluded)...)
 	for _, n := range pack.Notes {
+		if viewMode == contextViewRanges && strings.HasPrefix(n, devctx.AllocationNotePrefix) {
+			continue // how source was shared out, in an answer that shows none
+		}
 		if explainsSelection(n) {
 			resp.addDetail(n)
 		} else {

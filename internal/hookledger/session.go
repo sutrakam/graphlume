@@ -303,3 +303,15 @@ func RecordGraph(ctx context.Context, root, sess string, t time.Time) {
 	defer func() { _ = l.Close() }()
 	_ = l.AddSearch(ctx, sess, t, SearchKindGraph)
 }
+
+// SearchAnswered is whether the hook added the index's answer to a search of
+// the session's after since. Times are kept to the second, so an answer in
+// since's own second does not count.
+func (l *Ledger) SearchAnswered(ctx context.Context, sess string, since time.Time) (bool, error) {
+	var yes bool
+	err := l.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM hook_rewrites
+		WHERE session_id = ? AND ts > ? AND exit_code IS NULL AND compressed_bytes > 0
+		  AND (route_target = ? OR (route_target = ? AND tool_name = 'Bash')))`,
+		session(sess), since.Unix(), RouteGrep, RoutePassthrough).Scan(&yes)
+	return yes, err
+}
