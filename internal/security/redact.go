@@ -228,6 +228,9 @@ func candidatesIn(text string, f format) []span {
 	// then read again with the token as an ordinary piece of it.
 	var tokens []span
 	for _, s := range out {
+		if s.cat == CategoryConnectionString && s.start > 0 && text[s.start-1] == ':' && s.end < len(text) && text[s.end] == '@' {
+			continue // the password of a URL, which ends there
+		}
 		if s.specific && isJoined(text, s.start, s.end) {
 			tokens = append(tokens, s)
 		}

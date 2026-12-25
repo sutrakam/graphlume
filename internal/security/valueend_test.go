@@ -295,3 +295,23 @@ func TestRedactFinishesAroundAPlaceholder(t *testing.T) {
 		}
 	}
 }
+
+// TestRedactTakesTheValueAroundAToken: a vendor's token recognised inside a
+// longer credential does not leave the rest of it.
+func TestRedactTakesTheValueAroundAToken(t *testing.T) {
+	key := "AKIA" + "IOSFODNN7EXAMPLE"
+	for _, f := range []string{
+		"db.password hunter2-%s-tail9\n", "password=hunter2:%s@tail9\n", "password: \"hunter2-%s-tail9\"\n",
+	} {
+		text := strings.Replace(f, "%s", key, 1)
+		for _, path := range []string{"a.properties", "a.txt"} {
+			if path == "a.txt" && strings.HasPrefix(f, "db.") {
+				continue
+			}
+			got, _ := RedactFile(path, text)
+			if strings.Contains(got, "hunter2") || strings.Contains(got, "tail9") || strings.Contains(got, key) {
+				t.Errorf("%s: %q gives %q", path, text, got)
+			}
+		}
+	}
+}
