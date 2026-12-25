@@ -97,11 +97,11 @@ func (l yamlLine) scalar(text string) (vs, ve int, block, quoted bool) {
 	case '*':
 		return i, i, false, false
 	case '"', '\'':
-		s, e, _, closed := literalAt(text, i, l.end)
+		e, closed := scalarEnd(text, i, l.end, formatYAML)
 		if closed {
-			return s, e, false, true
+			return i + 1, e, false, true
 		}
-		return i + 1, i + 1 + len(strings.TrimRight(text[i+1:l.end], " \t")), true, true
+		return i + 1, trimmedLine(text, i+1, l.end), true, true
 	}
 	e := l.end
 	for j := i + 1; j < e; j++ {
@@ -144,7 +144,7 @@ func appendManifests(out []span, text string, f format) []span {
 		for ls := 0; ls < len(text); {
 			le, next := lineAt(text, ls)
 			if n := strings.IndexByte(text[ls:le], '{'); n >= 0 && pair && manifestPair(text[ls:le]) {
-				out = appendObjects(out, text, ls+n, le, false)
+				out = appendObjects(out, text, ls+n, le, false, formatYAML)
 			}
 			ls = next
 		}
@@ -187,7 +187,7 @@ func secretManifest(out []span, text string, lines []yamlLine, at int) ([]span, 
 			continue
 		}
 		if l.valueAt < l.end && text[l.valueAt] == '{' {
-			out = appendObjects(out, text, l.valueAt, flowEnd(text, l.valueAt), true)
+			out = appendObjects(out, text, l.valueAt, flowEnd(text, l.valueAt), true, formatYAML)
 			continue
 		}
 		entries := -1
@@ -218,7 +218,10 @@ func secretManifest(out []span, text string, lines []yamlLine, at int) ([]span, 
 // looks like. A template's expression, and what an earlier pass left, stay.
 func appendManifestValue(out []span, text string, vs, ve int) []span {
 	val := strings.TrimRight(text[vs:ve], " \t")
-	if val == "" || strings.Contains(val, redactPrefix) || val[0] == '$' || strings.Contains(val, "${") || strings.Contains(val, "{{") {
+	if hasPlaceholder(val) {
+		return appendAround(out, text, vs, vs+len(val), CategorySecret)
+	}
+	if val == "" || isWhollyReference(val) {
 		return out
 	}
 	return append(out, span{start: vs, end: vs + len(val), cat: CategorySecret, structured: true})
@@ -310,8 +313,9 @@ type objectFrame struct {
 
 // appendObjects reads JSON, JSON5 and YAML flow maps in text[from:to] for the
 // two forms above. all redacts every value: a Secret's data written inline.
-// It is a tokenizer, not a parser: text cut anywhere still reads.
-func appendObjects(out []span, text string, from, to int, all bool) []span {
+// f says how a single quote is
+// escaped. It is a tokenizer, not a parser: text cut anywhere still reads.
+func appendObjects(out []span, text string, from, to int, all bool, f format) []span {
 	stack := []objectFrame{{}}
 	top := func() *objectFrame { return &stack[len(stack)-1] }
 	closeFrame := func() {
@@ -358,11 +362,11 @@ func appendObjects(out []span, text string, from, to int, all bool) []span {
 		switch {
 		case c == '[' && strings.HasPrefix(text[i:to], redactPrefix):
 			// What an earlier pass left where a bare value was.
-			if n := strings.IndexByte(text[i:to], ']'); n >= 0 {
-				i += n + 1
+			if end, _, ok := placeholderAt(text[:to], i); ok {
+				i = end
 				continue
 			}
-			i = to
+			i++
 			continue
 		case c == '{' || c == '[':
 			stack = append(stack, objectFrame{parentKey: top().key})
@@ -388,9 +392,14 @@ func appendObjects(out []span, text string, from, to int, all bool) []span {
 		s, quoted := span{start: i, end: i}, false
 		if c == '"' || c == '\'' {
 			j := i + 1
-			for j < to && text[j] != c && text[j] != '\n' {
-				if text[j] == '\\' {
+			for j < to && text[j] != '\n' {
+				if text[j] == '\\' && (c == '"' || !f.has(formatYAML)) {
 					j++
+				} else if text[j] == c {
+					if c != '\'' || j == i+1 || j+1 >= to || text[j+1] != c {
+						break
+					}
+					j++ // YAML's doubled quote
 				}
 				j++
 			}

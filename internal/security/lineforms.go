@@ -15,10 +15,16 @@ func appendAuthorization(out []span, text string, f format) []span {
 	if !containsAny(text, "uthorization", "UTHORIZATION") {
 		return out
 	}
+	var open quotes
+	ls := 0
 	for i := 0; i+len(name) < len(text); i++ {
+		if text[i] == '\n' {
+			ls = i + 1
+		}
 		if lowerASCII(text[i]) != 'a' || !strings.EqualFold(text[i:i+len(name)], name) {
 			continue
 		}
+		escaped := i > 1 && text[i-2] == '\\' // {\"Authorization\": ...} in a string
 		i += len(name)
 		le, _ := lineAt(text[:min(len(text), i+maxHeaderLen)], i)
 		j := i
@@ -52,11 +58,21 @@ func appendAuthorization(out []span, text string, f format) []span {
 			continue
 		}
 		ve := vs
-		for ve < le && strings.IndexByte("\"'`\\,;)<> \t", text[ve]) < 0 {
-			ve++
-		}
-		if f.has(formatHTTP) {
-			ve = vs + len(strings.TrimRight(text[vs:le], " \t")) // "Basic user password"
+		if q := open.to(text, ls, vs); f.has(formatHTTP) {
+			ve = trimmedLine(text, vs, len(text)) // "Basic user password"
+		} else if q != 0 && !escaped {
+			for ve < len(text) && text[ve] != q && text[ve] != '\n' {
+				if text[ve] == '\\' {
+					ve++
+				}
+				ve++
+			}
+			ve = trimmedLine(text, vs, min(ve, len(text)))
+		} else {
+			for ve < len(text) && !isSpaceByte(text[ve]) && (!escaped || text[ve] != '\\' && text[ve] != '"' && text[ve] != '\'') {
+				ve++
+			}
+			ve = vs + len(strings.TrimRight(text[vs:ve], "\"'`\\,;)}]>"))
 		}
 		val := text[vs:ve]
 		ok := len(val) >= 6 && hasLetterAndDigit(val)
@@ -64,15 +80,16 @@ func appendAuthorization(out []span, text string, f format) []span {
 			ok = len(val) >= minValueLen && !isMarker(val) && !nonSecretWords[strings.ToLower(val)]
 		}
 		if ok && acceptStandalone(val) {
-			out = append(out, span{start: vs, end: ve, cat: CategoryToken})
-			i = ve - 1
+			out = append(out, span{start: vs, end: ve, cat: CategoryToken, structured: true})
 		}
+		i = max(i, ve-1)
 	}
 	return out
 }
 
-// maxHeaderLen bounds what is read after a header's or a flag's name, so a
-// minified line full of them costs a bounded amount for each.
+// maxHeaderLen bounds how far after a header's or a flag's name its value may
+// begin, so a minified line full of them costs a bounded amount for each. The
+// value itself is read to its end.
 const maxHeaderLen = 4096
 
 func isAuthScheme(w string) bool {
@@ -86,6 +103,7 @@ func isAuthScheme(w string) bool {
 // appendFlags finds a credential given as the argument after its flag:
 // `--password hunter2`. `--password=hunter2` is an assignment.
 func appendFlags(out []span, text string, f format) []span {
+	var open quotes
 	ls := 0
 	for base := 0; ; {
 		p := strings.Index(text[base:], "--")
@@ -114,10 +132,14 @@ func appendFlags(out []span, text string, f format) []span {
 		if !ok {
 			continue
 		}
-		s, e, next, quoted := literalAt(text, vs, le)
+		q := open.to(text, ls, vs)
+		if q != 0 && text[vs] == q {
+			continue // the end of a string that ends in the flag
+		}
+		s, e, next, quoted := literalAt(text, vs, len(text), f)
 		val := text[s:e]
 		if !quoted {
-			if n := strings.IndexAny(val, "\"'`"); n >= 0 {
+			if n := strings.IndexByte(val, q); q != 0 && n >= 0 {
 				val = val[:n] // the quote around the command, in prose or a string
 			}
 			val = strings.TrimRight(val, ",;)}]\\")
@@ -139,8 +161,12 @@ func appendFlags(out []span, text string, f format) []span {
 // isOptionList is an argument that is settings of its own, as docker's
 // `--secret id=npm,src=.npmrc` takes.
 func isOptionList(val string) bool {
-	n := skipName(val, 0, len(val))
-	return n > 0 && n < len(val)-2 && val[n] == '=' && val[n+1] != '='
+	key, _, ok := strings.Cut(val, "=")
+	switch key {
+	case "id", "src", "source", "target", "type", "env", "mode", "uid", "gid", "file", "name":
+		return ok
+	}
+	return false
 }
 
 func opensComment(text string, ls, end int) bool {
@@ -196,21 +222,21 @@ func appendLineForms(out []span, text string, f format) []span {
 		}
 		if setenv {
 			n := len(out)
-			if out = setenvLine(out, text, i, le); len(out) > n {
+			if out = setenvLine(out, text, i, le, f); len(out) > n {
 				continue
 			}
 		}
 		if redis {
 			n := len(out)
-			if out = redisLine(out, text, i, le); len(out) > n {
+			if out = redisLine(out, text, i, le, f); len(out) > n {
 				continue
 			}
 		}
 		switch {
 		case f.has(formatIni):
-			out = nameValueLine(out, text, i, le)
+			out = nameValueLine(out, text, i, le, f)
 		case f.has(formatNode):
-			out = nodeLine(out, text, i, le)
+			out = nodeLine(out, text, i, le, f)
 		}
 	}
 	return out
@@ -261,15 +287,18 @@ func appendLogicalValue(out []span, text, name string, cat Category, vs, le int,
 	var whole strings.Builder
 	for {
 		e := vs + len(strings.TrimRight(text[vs:le], " \t"))
-		more := e > vs && text[e-1] == '\\'
+		more := continues(text[vs:le])
+		if spaces {
+			more = continues(text[vs:e])
+		}
 		if more {
-			e = vs + len(strings.TrimRight(text[vs:e-1], " \t"))
+			e = vs + len(strings.TrimRight(text[vs:strings.LastIndexByte(text[:e], '\\')], " \t"))
 		}
 		if e > vs {
 			whole.WriteString(text[vs:e])
 			parts = append(parts, span{start: vs, end: e, cat: cat, structured: true})
 		}
-		if !more || len(parts) > maxLiteralScan {
+		if !more {
 			break
 		}
 		ls := strings.IndexByte(text[le:], '\n')
@@ -283,6 +312,13 @@ func appendLogicalValue(out []span, text, name string, cat Category, vs, le int,
 		vs = skipBlanks(text, ls, le)
 	}
 	val := whole.String()
+	if hasPlaceholder(val) {
+		// An earlier pass took part of it; the rest is still the value.
+		for _, p := range parts {
+			out = appendAround(out, text, p.start, p.end, cat)
+		}
+		return out
+	}
 	if n := len(val); n > 1 && (val[0] == '"' || val[0] == '\'') && val[n-1] == val[0] {
 		val = val[1 : n-1]
 		if len(parts) > 0 {
@@ -290,7 +326,7 @@ func appendLogicalValue(out []span, text, name string, cat Category, vs, le int,
 			parts[len(parts)-1].end--
 		}
 	}
-	if !configValue(name, val) || !spaces && strings.ContainsAny(val, " \t") {
+	if !configValue(name, val) || !spaces && isMessage(val) {
 		return out
 	}
 	for _, p := range parts {
@@ -301,9 +337,29 @@ func appendLogicalValue(out []span, text, name string, cat Category, vs, le int,
 	return out
 }
 
+// isMessage is text of several words with none among them that looks like a
+// credential.
+func isMessage(val string) bool {
+	if !strings.ContainsAny(val, " \t") {
+		return false
+	}
+	for _, w := range strings.Fields(val) {
+		if credentialLiteral(w) && hasLetterAndDigit(w) {
+			return false
+		}
+	}
+	return true
+}
+
+// continues reports a line that a backslash joins to the next: an odd number
+// of them, since two are one that is escaped.
+func continues(line string) bool {
+	return (len(line)-len(strings.TrimRight(line, `\`)))%2 == 1
+}
+
 // setenvLine reads csh's and tmux's `setenv NAME value`, and tmux's long
 // spelling of it, with the flags tmux takes in between.
-func setenvLine(out []span, text string, i, le int) []span {
+func setenvLine(out []span, text string, i, le int, f format) []span {
 	e := skipWord(text, i, le)
 	if w := text[i:e]; w == "tmux" {
 		i = skipBlanks(text, e, le)
@@ -327,7 +383,7 @@ func setenvLine(out []span, text string, i, le int) []span {
 	if !ok || vs == e {
 		return out
 	}
-	s, e, _, _ := literalAt(text, vs, le)
+	s, e, _, _ := literalAt(text, vs, le, f)
 	if configValue(name, text[s:e]) {
 		out = append(out, span{start: s, end: e, cat: cat, structured: true})
 	}
@@ -337,14 +393,14 @@ func setenvLine(out []span, text string, i, le int) []span {
 // redisLine reads the passwords of a redis, valkey or sentinel configuration,
 // commented out or not: requirepass, masterauth, sentinel's auth-pass, and an
 // ACL user's >password.
-func redisLine(out []span, text string, i, le int) []span {
+func redisLine(out []span, text string, i, le int, f format) []span {
 	for i < le && (text[i] == '#' || text[i] == ' ') {
 		i++
 	}
 	var words [16]span
 	n := 0
 	for i < le && n < len(words) {
-		s, e, next, _ := literalAt(text, i, le)
+		s, e, next, _ := literalAt(text, i, le, f)
 		words[n] = span{start: s, end: e, cat: CategoryPassword, structured: true}
 		n++
 		i = skipBlanks(text, max(next, i+1), le)
@@ -375,7 +431,7 @@ func redisLine(out []span, text string, i, le int) []span {
 
 // nameValueLine reads an ini or conf line that is a name, white space and one
 // value: `password hunter2`, `password "hunter2";`.
-func nameValueLine(out []span, text string, i, le int) []span {
+func nameValueLine(out []span, text string, i, le int, f format) []span {
 	ne := skipName(text, i, le)
 	vs := skipBlanks(text, ne, le)
 	if vs == ne || vs == le || text[vs] == '=' || text[vs] == ':' {
@@ -386,7 +442,7 @@ func nameValueLine(out []span, text string, i, le int) []span {
 	if !ok {
 		return out
 	}
-	s, e, next, quoted := literalAt(text, vs, le)
+	s, e, next, quoted := literalAt(text, vs, le, f)
 	val := text[s:e]
 	if !quoted {
 		val = strings.TrimRight(val, ";")
@@ -404,13 +460,13 @@ func nameValueLine(out []span, text string, i, le int) []span {
 // nodeLine reads `password "hunter2"`, a node with a string argument in KDL
 // and a call without parentheses in Gradle, Groovy and Ruby. The name opens
 // the line or a block on it.
-func nodeLine(out []span, text string, i, le int) []span {
+func nodeLine(out []span, text string, i, le int, f format) []span {
 	for i < le {
 		ne := skipName(text, i, le)
 		vs := skipBlanks(text, ne, le)
 		if ne > i && vs > ne && vs < le && (text[vs] == '"' || text[vs] == '\'') {
 			name := text[i:ne]
-			s, e, next, quoted := literalAt(text, vs, le)
+			s, e, next, quoted := literalAt(text, vs, le, f)
 			if cat, ok := secretName(name); ok && quoted && configValue(name, text[s:e]) {
 				out = append(out, span{start: s, end: e, cat: cat, structured: true})
 			}
@@ -458,7 +514,7 @@ func appendProperties(out []span, text string) []span {
 		i := skipBlanks(text, ls, le)
 		ls = next
 		first := !joined
-		joined = le > i && text[le-1] == '\\' && (joined || text[i] != '#' && text[i] != '!')
+		joined = continues(text[i:le]) && (joined || text[i] != '#' && text[i] != '!')
 		if !first || i == le || text[i] == '#' || text[i] == '!' {
 			continue
 		}
@@ -488,13 +544,11 @@ func appendLeftovers(out []span, text string, f format) []span {
 			return out
 		}
 		p += base
-		base = p + len(redactPrefix)
-		n := strings.IndexByte(text[base:min(len(text), base+maxKeyLen)], ']')
-		if n < 0 {
+		end, cat, ok := placeholderAt(text, p)
+		if base = p + len(redactPrefix); !ok {
 			continue
 		}
-		cat := Category(text[base : base+n])
-		base += n + 1
+		base = end
 		b := p
 		for b > 0 && (text[b-1] == ' ' || text[b-1] == '\t') {
 			b--
@@ -506,28 +560,52 @@ func appendLeftovers(out []span, text string, f format) []span {
 		i := skipBlanks(text, base, le)
 		if i > base && i < le && !f.has(formatShell|formatDocker) {
 			// In a shell the next word is a command.
-			if s, e, _, quoted := literalAt(text, i, le); quoted && configValue("password", text[s:e]) {
+			if s, e, _, quoted := literalAt(text, i, le, f); quoted && configValue("password", text[s:e]) {
 				out = append(out, span{start: s, end: e, cat: cat, structured: true})
 			}
 			continue
 		}
-		if i < le || !f.has(formatProperties) {
+		if !f.has(formatProperties) || strings.Trim(text[i:le], `\`) != "" {
 			continue
 		}
-		for more := true; more && next < len(text); {
+		if len(text[i:le])%2 == 1 {
+			continue // still joined to the next line: appendProperties reads it
+		}
+		if i < le || next >= len(text) {
+			continue
+		}
+		// Whether the next line went with the value is no longer written
+		// anywhere; one that reads as an entry of its own did not.
+		for known := false; next < len(text); known = true {
 			ls := next
 			le, next = lineAt(text, ls)
 			s := skipBlanks(text, ls, le)
-			e := s + len(strings.TrimRight(text[s:le], " \t"))
-			if more = e > s && text[e-1] == '\\'; more {
-				e--
-			}
-			if s == ls || s == e || strings.ContainsAny(text[s:e], "=: \t") {
+			if s == le || !known && isPropertiesEntry(text[s:le]) {
 				break
 			}
-			out = append(out, span{start: s, end: e, cat: cat, structured: true})
+			more := continues(text[s:le])
+			e := s + len(strings.TrimRight(text[s:le], " \t"))
+			if more {
+				e--
+			}
+			if out = appendAround(out, text, s, e, cat); !more {
+				break
+			}
 		}
 	}
+}
+
+// isPropertiesEntry reports a line that is a comment, or a name with a value
+// of its own. Base64 ends in '=', and is neither.
+func isPropertiesEntry(line string) bool {
+	if line[0] == '#' || line[0] == '!' {
+		return true
+	}
+	n := skipName(line, 0, len(line))
+	if n == 0 || n == len(line) || strings.IndexByte("=: \t", line[n]) < 0 {
+		return false
+	}
+	return strings.Trim(line[n:], "=: \t\\") != ""
 }
 
 // appendRobot reads Robot Framework variables: a row of the Variables
@@ -672,8 +750,14 @@ func csvCell(text string, i int, sep byte) (vs, ve, end int) {
 			for end < len(text) && text[end] != sep && text[end] != '\n' && text[end] != '\r' {
 				end++
 			}
+			if strings.TrimSpace(text[j+1:end]) != "" {
+				j = end // the quote did not end the cell
+			}
 			return i + 1, j, end
 		}
+		// Never closed: the line is all that can be said to be in the cell.
+		end, _ = lineAt(text, i)
+		return i + 1, end, end
 	}
 	end = i
 	for end < len(text) && text[end] != sep && text[end] != '\n' && text[end] != '\r' {

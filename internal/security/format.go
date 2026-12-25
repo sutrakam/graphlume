@@ -28,6 +28,7 @@ const (
 	formatXML
 	formatYAML
 	formatJSON
+	formatSQL // a backslash in quotes is one
 )
 
 func (f format) has(g format) bool { return f&g != 0 }
@@ -48,6 +49,7 @@ var formatByExt = map[string]format{
 	".plist": formatXML, ".xaml": formatXML, ".resx": formatXML, ".pom": formatXML, ".nuspec": formatXML,
 	".html": formatXML, ".htm": formatXML, ".xhtml": formatXML, ".jsp": formatXML, ".wsdl": formatXML,
 	".yaml": formatYAML | formatShell, ".yml": formatYAML | formatShell,
+	".sql": formatSQL, ".psql": formatSQL, ".pgsql": formatSQL,
 	".json": formatJSON, ".jsonc": formatJSON, ".json5": formatJSON,
 }
 
@@ -235,20 +237,16 @@ func skipName(text string, i, end int) int {
 
 // literalAt reads the quoted string or the bare word at i, bounded by end.
 // next is where reading goes on after it.
-func literalAt(text string, i, end int) (vs, ve, next int, quoted bool) {
+func literalAt(text string, i, end int, f format) (vs, ve, next int, quoted bool) {
 	if i >= end {
 		return i, i, i, false
 	}
 	if q := text[i]; q == '"' || q == '\'' {
-		for j := i + 1; j < end; j++ {
-			switch text[j] {
-			case '\\':
-				j++
-			case q:
-				return i + 1, j, j + 1, true
-			}
+		j, closed := closingQuote(text, i, end, f)
+		if !closed {
+			j = trimmedLine(text, i+1, end)
 		}
-		i++ // unterminated: a cut line fails closed, as in valueAfter
+		return i + 1, j, min(j+1, end), true
 	}
 	ve = skipWord(text, i, end)
 	return i, ve, ve, false

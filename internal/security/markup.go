@@ -6,21 +6,28 @@ import "strings"
 // or the value attribute of an element that names one in an attribute, and
 // the value that follows a name in a pair of elements.
 
-// maxElementText bounds the text read between two tags, and maxTagLen a tag.
-const (
-	maxElementText = 4096
-	maxTagLen      = 4096
-)
+// maxTagLen bounds the text read for the end of a tag.
+const maxTagLen = 1 << 16
 
 // appendElements finds <password>hunter2</password> in text of any kind. It
 // starts from the closing tags, which are rare outside markup.
 func appendElements(out []span, text string) []span {
+	gt, lt := -1, -1 // the last '>' before p, and the last '<' before that
+	cdata := -1      // the last CDATA mark before p
 	for base := 0; ; {
 		p := strings.Index(text[base:], "</")
 		if p < 0 {
 			return out
 		}
 		p += base
+		if n := strings.LastIndexByte(text[base:p], '>'); n >= 0 {
+			gt = base + n
+			lt = strings.LastIndexByte(text[:gt], '<')
+		}
+		from := max(0, base-len(cdataOpen))
+		if n := strings.LastIndex(text[from:p], cdataOpen); n >= 0 {
+			cdata = from + n
+		}
 		base = p + 2
 		e := base
 		for e < len(text) && e-base < maxKeyLen && (isKeyByte(text[e]) || text[e] == ':') {
@@ -31,21 +38,19 @@ func appendElements(out []span, text string) []span {
 		if !ok {
 			continue
 		}
-		from := max(0, p-maxElementText)
-		gt := strings.LastIndexByte(text[from:p], '>')
 		if gt < 0 {
 			continue
 		}
-		vs := from + gt + 1
-		if strings.HasSuffix(text[from:p], "]]>") {
-			c := strings.LastIndex(text[from:p], cdataOpen)
-			if c <= 0 || text[from+c-1] != '>' {
+		open, vs := gt, gt+1
+		from = lt
+		if strings.HasSuffix(text[:p], "]]>") {
+			if cdata <= 0 || text[cdata-1] != '>' {
 				continue
 			}
-			gt, vs = c-1, from+c
+			open, vs = cdata-1, cdata
+			from = strings.LastIndexByte(text[:open], '<')
 		}
-		lt := strings.LastIndexByte(text[from:from+gt], '<')
-		if lt < 0 || !strings.HasPrefix(text[from+lt+1:from+gt+1], tag) {
+		if from < 0 || !strings.HasPrefix(text[from+1:open+1], tag) {
 			continue
 		}
 		if s, ok := elementText(text, vs, p, localName(tag), false); ok {
@@ -138,7 +143,7 @@ func appendMarkup(out []span, text string) []span {
 		}
 		i = end
 		if closing := text[lt+1] == '/'; closing {
-			if textFrom >= 0 && lt-textFrom <= maxElementText {
+			if textFrom >= 0 {
 				body := strings.TrimSpace(text[textFrom:lt])
 				switch {
 				case isPairName(tag) || strings.EqualFold(tag, "key"):
