@@ -98,6 +98,41 @@ func rustPlace(caller []string, mod []string, fromRoot bool) [][]string {
 	return out
 }
 
+// rustRelativePlace rewrites a module path that starts with `self` or `super`
+// as one from the crate root, for a `use` at the top level of the caller's
+// file, where the two are the file's own module and its parent. Nil for any
+// other path, and for one that climbs past the root.
+func rustRelativePlace(caller, mod []string) []string {
+	if len(mod) == 0 || mod[0] != "self" && mod[0] != "super" {
+		return nil
+	}
+	at := caller
+	if mod[0] == "self" {
+		mod = mod[1:]
+	}
+	for len(mod) > 0 && mod[0] == "super" {
+		if len(at) == 0 {
+			return nil
+		}
+		at, mod = at[:len(at)-1], mod[1:]
+	}
+	return append(append([]string{"crate"}, at...), mod...)
+}
+
+// rustOnlyOfCrate reports whether the caller's crate defines name at the top
+// of exactly one module. A `use crate::T;` whose path does not define T goes
+// through a re-export, and there is only that one definition it can reach.
+func (r *Resolver) rustOnlyOfCrate(c call, name string) bool {
+	root, _, ok := rustSrc(c.fr.Path)
+	n := 0
+	for _, s := range c.symbols[name] {
+		if isModuleLevel(s) && strings.HasPrefix(s.FilePath, root+"/") {
+			n++
+		}
+	}
+	return ok && n == 1
+}
+
 // rustFilesOf is the set of files any of the places can be.
 func rustFilesOf(root string, places [][]string) map[string]bool {
 	files := map[string]bool{}
@@ -189,6 +224,12 @@ func (r *Resolver) rustImportedBare(c call, reach []registry.SymbolIndexEntry) (
 			return externalCall, true
 		}
 		found, placed := find(mod, name, reach)
+		if up := rustRelativePlace(caller, mod); up != nil && !e.scoped {
+			// `use super::f;` at the top of the file. Only what it finds
+			// counts: a module that re-exports f is left to the other rules,
+			// as such a path always was.
+			found, _ = find(up, name, reach)
+		}
 		if d, ok := bind(found, ruleImportedByName); ok {
 			return d, true
 		}

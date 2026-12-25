@@ -621,6 +621,15 @@ func (r *Resolver) ResolveFile(
 	if spec.QualifiedMembers {
 		imports.base = pathSegments(path.Dir(fr.Path))
 	}
+	facts := newFileFacts(fr)
+	// An import written in a function holds there only: each reference is read
+	// with the imports in scope where it is written (importview.go).
+	views := newFileViews(spec, fr, fileImports, imports, facts, func(rows []registry.Import) importSet {
+		s := buildImportSet(spec, rows)
+		s.from, s.layout, s.base = imports.from, imports.layout, imports.base
+		s.reached, s.implementers = imports.reached, imports.implementers
+		return s
+	})
 
 	// Ask for this file's names in ONE request, before resolving any of them.
 	// Per-reference lookups would be a query per reference, which is the design
@@ -651,7 +660,6 @@ func (r *Resolver) ResolveFile(
 		r.hideCandidates(spec, fr, routes, symbols)
 	}
 
-	facts := newFileFacts(fr)
 	edges := make([]model.Edge, 0, len(fr.Refs))
 	outcomes := make([]registry.RefOutcome, 0, len(fr.Refs))
 
@@ -839,6 +847,8 @@ func (r *Resolver) ResolveFile(
 	// the guided second look (guided.go) can run the very same rules again over a
 	// different candidate set.
 	resolveRef := func(ref registry.Reference) {
+		view := views.at(ref)
+		fr, imports, facts := view.fr, view.imports, view.facts
 
 		// A call the compiler proved leaves the repository has no repository
 		// target, whatever shares its name (external_sites).
@@ -862,6 +872,16 @@ func (r *Resolver) ResolveFile(
 		// are not filtered before the tiers" above for the two guards that
 		// tried, and what they cost.
 		cands := symbols[ref.Name]
+
+		// The parser may have read which definition of this file the name means,
+		// one nested in the function or block around it (nested.go).
+		if ref.Nested || ref.NestedOwner {
+			if best, ok := nestedDefinition(fr, ref, cands); ok && best.confidence.AtLeast(r.opts.MinConfidence) {
+				bind(ref, best)
+				return
+			}
+			ref.ValueLine, ref.ValueCol = 0, 0
+		}
 
 		// A test function's parameter names the fixture it asks for: no call
 		// exists, and none of the rules below apply (pytestfixture.go).
@@ -943,6 +963,16 @@ func (r *Resolver) ResolveFile(
 		// bind a function call to a macro_rules! of the same name.
 		if edgeKind == model.EdgeCalls && !isMacroInvocation(ref.Kind) {
 			cands = withoutMacros(cands)
+		}
+
+		// A name an import of the enclosing function binds is not the one the
+		// file defines at its top. A Rust path may lead back to this very file
+		// (`use super::f`), so callBare follows it first instead.
+		if edgeKind == model.EdgeCalls && ref.Receiver == "" && imports.inner[ref.Name] && spec.Name != "rust" {
+			cands = withoutFileLevel(fr.FileID, cands)
+		}
+		if ref.Outside {
+			cands = withoutNested(fr.FileID, cands)
 		}
 
 		// A type written as a field's, a parameter's or a variable's type
@@ -2013,6 +2043,11 @@ type importSet struct {
 	// local may hold a function or any other value, and only a bare call of
 	// it is bound through it (luaFieldCall).
 	luaFields map[string]luaField
+
+	// inner holds the names bound by the imports of a function or block the
+	// reference is written in. Such a name is nearer than anything the file
+	// defines at its top. See importview.go.
+	inner map[string]bool
 }
 
 // luaField is one Lua local taken from a required module's table.
@@ -2062,6 +2097,10 @@ type importEntry struct {
 	// import tier ignores it, as it always did; the rules that know the
 	// referencing file use it to anchor the path. See importSet.locate.
 	relative int
+
+	// scoped is true for an import that holds in a part of the file only
+	// (registry.Import.Scopes).
+	scoped bool
 }
 
 // leadingDots counts the dots a relative import path begins with. A path that
@@ -2150,7 +2189,7 @@ func buildImportSet(spec LanguageSpec, imports []registry.Import) importSet {
 		if p == "" {
 			continue
 		}
-		e := importEntry{alias: imp.Alias, segments: importSegments(spec, p), relative: leadingDots(imp.Path), raw: imp.Path}
+		e := importEntry{alias: imp.Alias, segments: importSegments(spec, p), relative: leadingDots(imp.Path), raw: imp.Path, scoped: len(imp.Scopes) > 0}
 		if len(e.segments) == 0 {
 			continue
 		}

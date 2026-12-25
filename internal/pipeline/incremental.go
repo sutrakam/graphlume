@@ -1899,7 +1899,7 @@ func writeIncrementalAnalysis(
 func registryImports(facts FileFacts) []registry.Import {
 	imports := make([]registry.Import, 0, len(facts.Imports))
 	for _, imp := range facts.Imports {
-		imports = append(imports, registry.Import{Path: imp.Path, Alias: imp.Alias, Line: imp.Range.Start.Line})
+		imports = append(imports, registry.Import{Path: imp.Path, Alias: imp.Alias, Line: imp.Range.Start.Line, Scopes: imp.Scopes})
 	}
 	return imports
 }
@@ -1933,6 +1933,9 @@ func writeIncrementalReferences(
 			ReceiverGeneric: ref.ReceiverGeneric,
 			Header:          ref.Header,
 			TypeArgs:        ref.TypeArgs,
+			Nested:          ref.Nested,
+			NestedOwner:     ref.NestedOwner,
+			Outside:         ref.Outside,
 		})
 	}
 	// The full path writes a doc file's backticked mentions as "documents"

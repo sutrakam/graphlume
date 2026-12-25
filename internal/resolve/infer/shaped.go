@@ -1174,6 +1174,14 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 	if d, ok := r.importedBare(c, reach); ok {
 		return r.bareExtensionByName(c, d, stats)
 	}
+	if c.imports.inner[c.ref.Name] && !anyLocalScope(local) {
+		// `use other::fmt;` in the function the call is written in: nearer
+		// than the file's own fmt.
+		if d, ok := r.rustImportedBare(c, reach); ok &&
+			(d.verdict != verdictUnresolved || !r.rustOnlyOfCrate(c, c.ref.Name)) {
+			return d
+		}
+	}
 	if c.rubyArgumentlessHook() {
 		// `before do ... end`: the test framework's hook, run against the
 		// example group. A `def before` of the file belongs to some class
@@ -2051,8 +2059,9 @@ func (r *Resolver) callSelf(c call, stats *Stats) decision {
 		// An ES5 constructor is a type whose methods are assigned to its
 		// prototype: `this.describe()` written in `function Shape` reaches
 		// `Shape.prototype.describe`, which is indexed as a member of Shape.
-		if c.spec.Calls.Imports == ImportsNameModules && c.scope != "" && !strings.Contains(c.scope, ".") {
-			ctor := typeRef{name: c.scope, fileID: c.fr.FileID, filePath: c.fr.Path, qual: c.scope, strong: true}
+		if name := lastQualSegment(c.scope); c.spec.Calls.Imports == ImportsNameModules && c.scope != "" &&
+			(name == c.scope || strings.HasSuffix(c.scope, localsInfix+name)) {
+			ctor := typeRef{name: name, fileID: c.fr.FileID, filePath: c.fr.Path, qual: c.scope, strong: true}
 			if d, found := c.bindMember(ctor, ruleEnclosingType); found {
 				return d
 			}

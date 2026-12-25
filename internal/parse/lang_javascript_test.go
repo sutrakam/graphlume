@@ -59,7 +59,8 @@ function wrapper() { app.late = function () {}; Gadget.prototype.spin = function
 	}
 }
 
-// TestCommonJSImportBindings pins the rows a top-level `require` produces.
+// TestCommonJSImportBindings pins the rows a `require` produces: one written in
+// a function binds its name there and not in the whole file.
 func TestCommonJSImportBindings(t *testing.T) {
 	src := `'use strict';
 var parse = require('./parse');
@@ -72,9 +73,12 @@ function f() { var inner = require('./inner'); }
 	got := map[string]bool{}
 	for _, imp := range res.Imports {
 		got[imp.Path+"|"+imp.Alias] = true
+		if inFunction := imp.Alias == "inner"; inFunction != (len(imp.Scopes) > 0) {
+			t.Errorf("import row %s|%s holds in %v; only inner is bound in a function", imp.Path, imp.Alias, imp.Scopes)
+		}
 	}
 	for _, want := range []string{
-		"./parse|parse", "./parse|",
+		"./inner|inner", "./parse|parse", "./parse|",
 		"./lib|.a", "./lib|.c=b", "./lib|",
 		"./q|.q=y", "./q|",
 		"./inner|",
@@ -83,7 +87,7 @@ function f() { var inner = require('./inner'); }
 			t.Errorf("missing import row %q; have %v", want, got)
 		}
 	}
-	for _, unwanted := range []string{"./inner|inner", "./inner|.inner", "./lib|.b", "./lib|b"} {
+	for _, unwanted := range []string{"./inner|.inner", "./lib|.b", "./lib|b"} {
 		if got[unwanted] {
 			t.Errorf("unexpected import row %q", unwanted)
 		}

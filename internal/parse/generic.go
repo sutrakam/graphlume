@@ -955,6 +955,7 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 		// so a language that rewrites its paths (langreg.go) rewrites these too.
 		// No language that has bindings and a rewrite had both before Solidity.
 		res.Imports = mergeMemberImports(res.Imports, fixBindings(by.entry.Name, path, by.importedBindings(tree, src)))
+		res.Imports = mergeMemberImports(res.Imports, by.nestedRequires(shapes, src))
 	}
 
 	// A language that needs a fact about a definition that no query can state
@@ -1046,6 +1047,14 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 	// objectDropped remembers where a call's object has already been dropped;
 	// see the reference case below.
 	var objectDropped map[pySite]bool
+
+	// nested and links join a reference to the definition of its name nested in
+	// the function or block it is written in; see linkNested.
+	var links []nestedLink
+	var nested map[uint32]nestedDefinition
+	if shapes != nil && len(shapes.links) > 0 {
+		nested = make(map[uint32]nestedDefinition, len(tags))
+	}
 
 	// docLines is src split by line, built when the first definition needs it.
 	var docLines [][]byte
@@ -1143,7 +1152,11 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 				}
 			}
 			if fixed && fix.owner != "" {
-				sym.FQN = model.DefaultFQN(path, fix.owner+"."+sym.Name)
+				within := ""
+				if shapes != nil {
+					within = shapes.within[tag.NameRange.StartByte]
+				}
+				sym.FQN = model.DefaultFQN(path, within+fix.owner+"."+sym.Name)
 			}
 			bodyEnd := int(tag.Range.EndByte)
 			if fixed && !hosted[i] && fix.endLine > 0 {
@@ -1152,6 +1165,9 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 			}
 			if hasSignature(sym.Kind) {
 				definitionHashes(src, &sym, int(tag.Range.StartByte), int(tag.NameRange.StartByte), bodyEnd)
+			}
+			if nested != nil {
+				nested[tag.NameRange.StartByte] = nestedDefinition{at: sym.Range.Start, kind: sym.Kind}
 			}
 			if tag.Kind == macroDefinitionTag {
 				// A macro_rules! is a function by kind and a macro by name:
@@ -1299,9 +1315,18 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 			if labels := swiftLabels.called[tag.NameRange.StartByte]; labels != "" && isCallTag(tag.Kind) {
 				r.TypeArgs = labels
 			}
+			if shapes != nil {
+				if l, ok := shapes.links[tag.NameRange.StartByte]; ok {
+					r.Outside = l.outside
+					if l.def != 0 || l.owner != 0 {
+						links = append(links, nestedLink{ref: len(res.References), localLink: l})
+					}
+				}
+			}
 			res.References = append(res.References, r)
 		}
 	}
+	linkNested(res.References, links, nested)
 
 	res.References = append(res.References, delegations...)
 	if pytest != nil {
@@ -2324,6 +2349,7 @@ func (p *genericParser) extractImports(tree *ts.Tree, src []byte) []Import {
 						Start: model.Position{Line: int(n.StartPoint().Row) + 1, Col: int(n.StartPoint().Column)},
 						End:   model.Position{Line: int(n.EndPoint().Row) + 1, Col: int(n.EndPoint().Column)},
 					}
+					imp.Scopes = importScope(p.entry.Name, p.lang, n)
 				}
 			case "alias":
 				imp.Alias = text
@@ -2377,16 +2403,17 @@ func mergeMemberImports(imports, members []Import) []Import {
 		return imports
 	}
 	type key struct{ path, alias string }
-	seen := make(map[key]struct{}, len(imports)+len(members))
-	for _, imp := range imports {
-		seen[key{imp.Path, imp.Alias}] = struct{}{}
+	seen := make(map[key]int, len(imports)+len(members))
+	for i, imp := range imports {
+		seen[key{imp.Path, imp.Alias}] = i
 	}
 	for _, m := range members {
 		k := key{m.Path, m.Alias}
-		if _, dup := seen[k]; dup {
+		if at, dup := seen[k]; dup {
+			imports[at].Scopes = joinScopes(imports[at].Scopes, m.Scopes)
 			continue
 		}
-		seen[k] = struct{}{}
+		seen[k] = len(imports)
 		imports = append(imports, m)
 	}
 	sort.SliceStable(imports, func(i, j int) bool {
@@ -2415,19 +2442,38 @@ func unquote(s string) string {
 // dedupeImports collapses duplicates produced by overlapping patterns (e.g. the
 // Go aliased and unaliased import_spec rules both matching one line), keeping
 // whichever entry carries an alias.
+//
+// Rows of one path that hold in different parts of the file are different
+// statements, not one matched twice: each is kept under its own alias, and
+// two under one alias are one row that holds in both places.
 func dedupeImports(in []Import) []Import {
 	if len(in) < 2 {
 		return in
 	}
 	out := in[:0]
+	first := 0 // where the rows of the current path begin in out
 	for i, imp := range in {
-		if i > 0 && imp.Path == out[len(out)-1].Path {
-			if out[len(out)-1].Alias == "" && imp.Alias != "" {
-				out[len(out)-1] = imp
-			}
+		if i == 0 || imp.Path != out[len(out)-1].Path {
+			first = len(out)
+			out = append(out, imp)
 			continue
 		}
-		out = append(out, imp)
+		merged := false
+		for j := first; j < len(out) && !merged; j++ {
+			switch have := &out[j]; {
+			case sameScopes(have.Scopes, imp.Scopes):
+				if have.Alias == "" && imp.Alias != "" {
+					*have = imp
+				}
+				merged = true
+			case have.Alias == imp.Alias:
+				have.Scopes = joinScopes(have.Scopes, imp.Scopes)
+				merged = true
+			}
+		}
+		if !merged {
+			out = append(out, imp)
+		}
 	}
 	return out
 }

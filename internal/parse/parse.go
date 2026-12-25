@@ -138,6 +138,14 @@ type Reference struct {
 	// (model.SwiftCallLabels).
 	TypeArgs string
 
+	// Nested is true when the name means a definition nested in a function or a
+	// block around the reference, and Value is then the Range.Start of that
+	// definition. NestedOwner is true when the type the call is made on is such
+	// a definition, and Value is where that type starts. Outside is true when
+	// the file nests definitions of this name in functions or blocks and the
+	// reference is in none of them, so it reaches none of them. See locals.go.
+	Nested, NestedOwner, Outside bool
+
 	Range model.Range
 }
 
@@ -162,6 +170,11 @@ type Import struct {
 	// it (@clause): Dart's `show` and `hide` combinators are read from it. A
 	// language's import fix reads it; it is never persisted itself.
 	Clause string
+
+	// Scopes is the parts of the file the import holds in, for one written in
+	// a function, a block or a module's body; empty for the whole file. See
+	// import_scopes.go.
+	Scopes []model.Range
 
 	Range model.Range
 }

@@ -474,11 +474,24 @@ const Shared = "15"
 // so a trailing closure chooses the overload that can take one. An init, a
 // deinit and a subscript are named under their type (`Foo.init`). A selector
 // `@objc(pay:note:)` states above a declaration is in front of its signature.
-var perLanguage = map[string]int{"gomod": 1, "go": 10, "java": 5, "python": 8, "typescript": 12, "c_sharp": 8, "tsx": 11,
-	"javascript": 10, "rust": 6, "cpp": 8, "cuda": 3, "hlsl": 3, "php": 4, "scala": 5, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
-	"kotlin": 7, "c": 7, "lua": 3, "dart": 4, "elixir": 4, "haskell": 5, "objc": 10, "bash": 2, "zig": 1, "julia": 2, "swift": 6,
-	"vue": 3, "svelte": 3, "astro": 3, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "matlab": 1, "ocaml": 1,
-	"powershell": 1, "perl": 2, "r": 1, "erlang": 1, "clojure": 1, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1, "markdown": 1,
+//
+// python 9, rust 7, elixir 5, lua 4, ocaml 2, javascript 11: an import written
+// in a function, a block or a module's body records the part of the file it
+// holds in, and a name destructured from one `require` is bound whatever the
+// number of names (parse/import_scopes.go, parse/import_bindings.go).
+//
+// go 11, rust 7, c 8, cpp 9, typescript 13, tsx 12, javascript 11, scala 6,
+// r 2, lua 4, dart 5, and vue 4, svelte 4, astro 4 for the scripts they hold: a
+// call of a name that a loop, a catch clause, a pattern, a closure or a local
+// declaration binds at that point is recorded as a call of a local value; one
+// of a definition nested in the function around it is joined to that
+// definition; and definitions in functions with no name are named apart when
+// one file has several of them (parse/locals.go).
+var perLanguage = map[string]int{"gomod": 1, "go": 11, "java": 5, "python": 9, "typescript": 13, "c_sharp": 8, "tsx": 12,
+	"javascript": 11, "rust": 7, "cpp": 9, "cuda": 3, "hlsl": 3, "php": 4, "scala": 6, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
+	"kotlin": 7, "c": 8, "lua": 4, "dart": 5, "elixir": 5, "haskell": 5, "objc": 10, "bash": 2, "zig": 1, "julia": 2, "swift": 6,
+	"vue": 4, "svelte": 4, "astro": 4, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "matlab": 1, "ocaml": 2,
+	"powershell": 1, "perl": 2, "r": 2, "erlang": 1, "clojure": 1, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1, "markdown": 1,
 	"yaml": 1, "json": 1, "toml": 1, "properties": 1, "xml": 1, "gettext": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
