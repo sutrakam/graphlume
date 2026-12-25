@@ -204,6 +204,10 @@ type parserConfig struct {
 	// iterationLimit, when positive, replaces the parser's source-derived
 	// iteration limit. Zero keeps the library default.
 	iterationLimit int
+
+	// reading, when positive, replaces the time the passes over a parsed tree
+	// may take. See readingBudget.
+	reading time.Duration
 }
 
 // WithParseCeiling overrides the wall-clock safety net. A value <= 0 restores
@@ -921,6 +925,8 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 		tree.Release()
 		return nil, cerr
 	}
+	reading, stopReading := p.cfg.startReading(ctx, tree.RootNode(), by.entry.Name, len(src))
+	defer stopReading()
 	if adjust := tagAdjusters[by.entry.Name]; adjust != nil {
 		tags = adjust(src, tags)
 	}
@@ -950,7 +956,7 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 	typeParams := typeParameterNames(tree.RootNode(), by.lang, src, by.entry.Name)
 	if py == nil {
 		shapes = by.analyzeShapes(tree, src, tags)
-		by.applyStatedTypes(ctx, tree, src, tags, shapes)
+		by.applyStatedTypes(reading, tree, src, tags, shapes)
 		// The names an import binds are written with the path the statement wrote,
 		// so a language that rewrites its paths (langreg.go) rewrites these too.
 		// No language that has bindings and a rewrite had both before Solidity.
@@ -1001,6 +1007,13 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 	// several clauses. See clausemerge.go.
 	clauseKeys := by.clauseArities(tree, src, tags)
 
+	if reading.Err() != nil && ctx.Err() == nil {
+		stopReading()
+		tree.Release()
+		readingStopped(res, p.cfg.readingBudget(by.entry.Name, len(src)))
+		return res, nil
+	}
+
 	// The verdict on the parse itself, also read from the tree.
 	p.describeParse(res, tree, stop, src)
 	if res.Status == StatusOK && (res.BranchesBlanked > 0 || res.ConstructsMasked > 0) {
@@ -1025,6 +1038,7 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 	// library's pool for the next parse rather than leaving it to the
 	// collector; everything kept from the tree above is plain values (tags,
 	// strings, positions), none of them a node, so nothing reads it after.
+	stopReading()
 	tree.Release()
 	tree = nil
 	_ = tree

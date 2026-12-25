@@ -170,7 +170,7 @@ var (
 // dPrivate reports whether a definition is private to its module: it carries the
 // `private` attribute itself, or follows a `private:` section marker in the
 // same body and no later `public:` (or other) one.
-func dPrivate(def *ts.Node, lang *ts.Language, src []byte) bool {
+func dPrivate(byRange *descIndex, def *ts.Node, lang *ts.Language, src []byte) bool {
 	for _, kid := range def.Children() {
 		if c := kid; c != nil && c.Type(lang) == "private" {
 			return true
@@ -183,14 +183,27 @@ func dPrivate(def *ts.Node, lang *ts.Language, src []byte) bool {
 	if parent == nil {
 		return false
 	}
-	private := false
-	for _, c := range parent.Children() {
-		if c == nil || c == def {
-			break
+	members, ok := byRange.private[parent]
+	if !ok {
+		// The markers of a body are read once for all its members.
+		members = map[*ts.Node]bool{}
+		private := false
+		for _, c := range parent.Children() {
+			switch {
+			case c == nil:
+			case c.Type(lang) == "attribute_declaration":
+				if private {
+					members[c] = true
+				}
+				private = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(c.Text(src)), ":")) == "private"
+			case private:
+				members[c] = true
+			}
 		}
-		if c.Type(lang) == "attribute_declaration" {
-			private = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(c.Text(src)), ":")) == "private"
+		if byRange.private == nil {
+			byRange.private = map[*ts.Node]map[*ts.Node]bool{}
 		}
+		byRange.private[parent] = members
 	}
-	return private
+	return members[def]
 }

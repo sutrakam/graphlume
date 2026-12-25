@@ -22,10 +22,19 @@ import (
 type descIndex struct {
 	root *ts.Node
 	kids map[*ts.Node][]*ts.Node
+
+	// clock is the time left to read the tree (readclock.go). Past it no node
+	// is found, which ends the caller's loop over its tags.
+	clock *readClock
+
+	// bound holds, per MATLAB workspace, the names it binds (lang_matlab.go),
+	// and private, per D body, its private members (lang_d.go).
+	bound   map[*ts.Node]map[string]bool
+	private map[*ts.Node]map[*ts.Node]bool
 }
 
 func newDescIndex(root *ts.Node) *descIndex {
-	return &descIndex{root: root, kids: map[*ts.Node][]*ts.Node{}}
+	return &descIndex{root: root, kids: map[*ts.Node][]*ts.Node{}, clock: readClockOf(root)}
 }
 
 func (d *descIndex) children(n *ts.Node) []*ts.Node {
@@ -42,7 +51,7 @@ func (d *descIndex) children(n *ts.Node) []*ts.Node {
 // it does. The rules for each child are the library's, applied from the first
 // child that ends at or after end (siblings end in order).
 func (d *descIndex) named(start, end uint32) *ts.Node {
-	if d == nil || d.root == nil || end < start {
+	if d == nil || d.root == nil || end < start || d.clock.out() {
 		return nil
 	}
 	node, last := d.root, d.root

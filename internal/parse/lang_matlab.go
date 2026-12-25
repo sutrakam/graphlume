@@ -117,47 +117,64 @@ func matlabBinds(byRange *descIndex, lang *ts.Language, src []byte, at, end uint
 			}
 		}
 	}
-	return matlabBindsIn(scope, lang, src, name)
+	names, ok := byRange.bound[scope]
+	if !ok {
+		names = map[string]bool{}
+		matlabBoundIn(scope, lang, src, names)
+		if byRange.bound == nil {
+			byRange.bound = map[*ts.Node]map[string]bool{}
+		}
+		byRange.bound[scope] = names
+	}
+	return names[name]
 }
 
-func matlabBindsIn(n *ts.Node, lang *ts.Language, src []byte, name string) bool {
+// matlabBoundIn collects the names the workspace of n binds. It is read once for
+// each function, however many calls the function makes.
+func matlabBoundIn(n *ts.Node, lang *ts.Language, src []byte, names map[string]bool) {
 	if n == nil {
-		return false
+		return
 	}
 	switch n.Type(lang) {
 	case "function_output", "function_arguments", "global_operator", "persistent_operator":
-		if namesBoundIn(n, lang, src, name, "identifier") {
-			return true
-		}
+		identifiersIn(n, lang, src, names)
 	case "iterator":
-		if c := firstChildOfType(n, lang, "identifier"); c != nil && c.Text(src) == name {
-			return true
+		if c := firstChildOfType(n, lang, "identifier"); c != nil {
+			names[c.Text(src)] = true
 		}
 	case "assignment":
 		if left := n.Child(0); left != nil {
 			switch left.Type(lang) {
 			case "identifier":
-				if left.Text(src) == name {
-					return true
-				}
+				names[left.Text(src)] = true
 			case "function_call":
 				// `y(i) = v`: y is indexed, and so is a variable.
-				if c := firstChildOfType(left, lang, "identifier"); c != nil && c.Text(src) == name {
-					return true
+				if c := firstChildOfType(left, lang, "identifier"); c != nil {
+					names[c.Text(src)] = true
 				}
 			case "multioutput_variable":
-				if namesBoundIn(left, lang, src, name, "identifier") {
-					return true
-				}
+				identifiersIn(left, lang, src, names)
 			}
 		}
 	}
-	for _, kid := range n.Children() {
+	for _, c := range n.Children() {
 		// A nested function has a workspace of its own and is read when a call
 		// inside it asks.
-		if c := kid; c != nil && c.Type(lang) != "function_definition" && matlabBindsIn(c, lang, src, name) {
-			return true
+		if c != nil && c.Type(lang) != "function_definition" {
+			matlabBoundIn(c, lang, src, names)
 		}
 	}
-	return false
+}
+
+// identifiersIn collects every identifier in a node.
+func identifiersIn(n *ts.Node, lang *ts.Language, src []byte, names map[string]bool) {
+	if n == nil {
+		return
+	}
+	if n.Type(lang) == "identifier" {
+		names[n.Text(src)] = true
+	}
+	for _, c := range n.Children() {
+		identifiersIn(c, lang, src, names)
+	}
 }

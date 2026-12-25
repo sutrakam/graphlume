@@ -268,6 +268,9 @@ type shWalker struct {
 
 	// anonymous is true when some scope is a function with no name (shScope.fn).
 	anonymous bool
+
+	// clock is the time left to read the tree. See readclock.go.
+	clock *readClock
 }
 
 type shFlags uint8
@@ -344,6 +347,7 @@ func (p *genericParser) analyzeShapes(tree *ts.Tree, src []byte, tags []ts.Tag) 
 		declared: make(map[uint32]struct{}, 64),
 		fields:   make(map[string]map[string]shBinding, 8),
 		flags:    make(map[ts.Symbol]shFlags, 64),
+		clock:    readClockOf(tree.RootNode()),
 	}
 	for _, tag := range tags {
 		w.want[tag.NameRange.StartByte] = struct{}{}
@@ -379,6 +383,9 @@ func (p *genericParser) analyzeShapes(tree *ts.Tree, src []byte, tags []ts.Tag) 
 
 	byRange := newDescIndex(tree.RootNode())
 	for _, tag := range tags {
+		if w.clock.out() {
+			return facts
+		}
 		at := tag.NameRange.StartByte
 		switch {
 		case isCallTag(tag.Kind):
@@ -1183,7 +1190,7 @@ func classifyNodeType(language, typ string) shFlags {
 // for an anonymous function that is the value of a named declaration, so
 // `const run = () => {...}` scopes what it defines under `run`.
 func (w *shWalker) visit(n *ts.Node, scope, depth int, hint string, hintStart uint32, hasHint bool) {
-	if n == nil || depth > shapeMaxDepth {
+	if n == nil || depth > shapeMaxDepth || w.clock.out() {
 		return
 	}
 	if n.NamedChildCount() == 0 {
