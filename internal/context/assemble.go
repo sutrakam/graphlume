@@ -1147,7 +1147,7 @@ func (b *builder) addExcerpts(ctx context.Context, items []Item, chosen []*candi
 		if excerpt == "" {
 			continue
 		}
-		clean, _ := security.Redact(excerpt)
+		clean, _ := security.RedactExcerpt(c.path, excerpt)
 		items[i].Excerpt = clean
 		remaining -= itemLines(items[i])
 	}
@@ -1480,7 +1480,7 @@ func (b *builder) addSignatures(ctx context.Context, items []Item, chosen []*can
 			// for, on one line, where the signature says only how to call it.
 			sig += "\n// " + doc
 		}
-		clean, _ := security.Redact(sig)
+		clean, _ := security.RedactExcerpt(c.path, sig)
 		items[i].Excerpt = clean
 		c.sigOnly = true
 		items[i].Why = b.why(c) // written before excerpts; then says "signature only"

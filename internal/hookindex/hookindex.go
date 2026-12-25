@@ -187,8 +187,7 @@ func (x *Index) fileFromContent(ctx context.Context, rel string, f *model.File, 
 	out := &File{Path: rel, Bytes: len(src), Lines: CountLines(src)}
 	for _, d := range defs {
 		if code(d.Kind) && d.Range.Start.Line > 0 {
-			sig, _ := security.MaskValues(rel, d.Signature)
-			sig, _ = security.Redact(sig)
+			sig, _ := security.RedactExcerpt(rel, d.Signature)
 			out.Symbols = append(out.Symbols, Symbol{Name: d.Name, Kind: string(d.Kind), Signature: sig,
 				Path: rel, Start: d.Range.Start.Line, End: d.Range.End.Line, Confidence: string(d.Confidence)})
 		}

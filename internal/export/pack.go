@@ -115,7 +115,7 @@ func StreamPack(ctx context.Context, reg *regpkg.Registry, runID int64, opts Pac
 				}
 			}
 			if opts.Redact {
-				clean, findings := security.Redact(content)
+				clean, findings := security.RedactExcerpt(f.Path, content)
 				content = clean
 				totalRedacted += len(findings)
 			}
@@ -179,7 +179,7 @@ func StreamPack(ctx context.Context, reg *regpkg.Registry, runID int64, opts Pac
 				}
 			}
 			if opts.Redact {
-				clean, findings := security.Redact(content)
+				clean, findings := security.RedactExcerpt(f.Path, content)
 				content = clean
 				totalRedacted += len(findings)
 			}
@@ -239,7 +239,7 @@ func StreamPack(ctx context.Context, reg *regpkg.Registry, runID int64, opts Pac
 				}
 			}
 			if opts.Redact {
-				clean, findings := security.Redact(content)
+				clean, findings := security.RedactExcerpt(f.Path, content)
 				content = clean
 				totalRedacted += len(findings)
 			}

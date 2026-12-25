@@ -161,13 +161,15 @@ func (f repoFile) isSecretBearing() bool {
 		(f.ResolvedRel != "" && security.IsSecretBearingPath(f.ResolvedRel))
 }
 
-// maskValues masks the value literals of text served from this file
-// (security.MaskValues). Both names are tried, so a link named notes.txt that
-// leads to a .tf file is masked as Terraform.
-func (f repoFile) maskValues(text string) string {
-	out, _ := security.MaskValues(f.Rel, text)
+// redacted is text of this file as the index would hold it: values masked and
+// credentials replaced, by what the file's format says of them. It has the
+// file's lines, so a definition's range cuts the same definition from it.
+// Redacting the piece instead would miss a credential whose context is
+// outside it: a Secret's entry without the line that says it is one.
+func (f repoFile) redacted(text string) string {
+	out, _ := security.RedactExcerpt(f.Rel, text)
 	if f.ResolvedRel != "" && f.ResolvedRel != f.Rel {
-		out, _ = security.MaskValues(f.ResolvedRel, out)
+		out, _ = security.RedactExcerpt(f.ResolvedRel, out)
 	}
 	return out
 }

@@ -11,7 +11,6 @@ import (
 	afs "github.com/sutrakam/graphlume/internal/acquire/fs"
 	"github.com/sutrakam/graphlume/internal/edit"
 	"github.com/sutrakam/graphlume/internal/registry"
-	"github.com/sutrakam/graphlume/internal/security"
 )
 
 type readSymbolArgs struct {
@@ -54,9 +53,8 @@ func (s *Server) wholeSource(ctx context.Context, runID int64, t registry.Symbol
 	if body == "" || len(body) > exploreWholeBytes {
 		return "", "", false, false
 	}
-	shown = f.maskValues(body)
-	red, _ := security.Redact(shown)
-	return shown, symbolHash(view.View, t.StartLine, t.EndLine), red != body, true
+	shown = symbolLines(f.redacted(view.View), t.StartLine, t.EndLine)
+	return shown, symbolHash(view.View, t.StartLine, t.EndLine), shown != body, true
 }
 
 // maskedSourceNote warns that shown source is not the file's exact text.
@@ -103,7 +101,7 @@ func (s *Server) readSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 	if body == "" {
 		return failWith("range_error", "Re-index and call again.", "the index's line range for %s is outside %s", t.Name, t.FilePath)
 	}
-	shown := f.maskValues(body)
+	shown := symbolLines(f.redacted(view.View), t.StartLine, t.EndLine)
 	hash := symbolHash(view.View, t.StartLine, t.EndLine)
 	r := &Response{
 		symbolHash:    hash,
@@ -124,9 +122,9 @@ func (s *Server) readSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 	if note := sel.note(q); note != "" {
 		r.Notes = append(r.Notes, note)
 	}
-	// Bound removes what Redact finds; either way the lines shown are not the
-	// file's, and a body rebuilt from them would write the mask to disk.
-	if red, _ := security.Redact(shown); red != body {
+	// The lines shown are then not the file's, and a body rebuilt from them
+	// would write the mask to disk.
+	if shown != body {
 		r.Notes = append(r.Notes, maskedSourceNote)
 	}
 	if r.shrinkToBudget(budgetFrom(ctx), t.Signature) {

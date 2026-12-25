@@ -50,9 +50,7 @@ func RedactCut(text string, n int) string {
 			break
 		}
 		b.WriteString(text[prev:s.start])
-		b.WriteString(redactPrefix)
-		b.WriteString(string(s.cat))
-		b.WriteByte(']')
+		s.writePlaceholder(&b, text)
 		prev = s.end
 	}
 	if prev < n {

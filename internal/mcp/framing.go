@@ -1052,7 +1052,7 @@ func (r *Response) Bound(l Limits) {
 			r.Notes = appendOnce(r.Notes,
 				"Environment, key and credential files are never excerpted; only their location is shown.")
 		}
-		if red, findings := security.Redact(r.Items[i].Excerpt); len(findings) > 0 {
+		if red, findings := security.RedactExcerpt(r.Items[i].Path, r.Items[i].Excerpt); len(findings) > 0 {
 			r.Items[i].Excerpt = red
 			r.Notes = appendOnce(r.Notes,
 				"Credentials were removed from the excerpts below. Their locations are "+

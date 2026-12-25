@@ -103,14 +103,14 @@ func CheckSecrets(path string, baseContent, headContent []byte, isTest bool) []F
 		return nil
 	}
 	head := string(headContent)
-	_, found := security.Redact(head)
+	found := security.DetectIn(path, head)
 	if len(found) == 0 {
 		return nil
 	}
 	// By the value and not by its line: a private key is many lines, and the
 	// first of them is the same in every key.
 	had := map[string]int{}
-	_, before := security.Redact(string(baseContent))
+	before := security.DetectIn(path, string(baseContent))
 	for _, v := range secretValues(string(baseContent), before) {
 		had[v]++
 	}
