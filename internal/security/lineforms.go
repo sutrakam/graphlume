@@ -325,9 +325,9 @@ func appendLogicalValue(out []span, text, name string, cat Category, vs, le int,
 	if hasPlaceholder(val) {
 		// An earlier pass took part of it; the rest is still the value.
 		for _, p := range parts {
-			i := strings.LastIndex(text[p.start:p.end], redactPrefix)
-			if i > 0 && strings.HasSuffix(strings.TrimRight(text[p.start:p.start+i], "\"' "), "=") {
-				continue // the value of a setting inside this one: a=b="x"
+			i := strings.Index(text[p.start:p.end], redactPrefix)
+			if i > 0 && strings.Trim(text[p.start:p.start+i], "\"'") != "" {
+				continue // it stands for something inside the value: a=b="x"
 			}
 			if i >= 0 && !spaces {
 				if end, _, ok := placeholderAt(text[:p.end], p.start+i); ok && isMessage(text[end:p.end]) {

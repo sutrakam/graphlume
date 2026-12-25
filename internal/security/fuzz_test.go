@@ -145,7 +145,7 @@ func FuzzRedactFile(f *testing.F) {
 		"kind: Secret\ndata:\n  a: [REDACTED:x]\n  b: |\n    c\n", "- name: token\n  value: !x &y abcd1 # z",
 		"kind: Secret\ndata: {a: [b, {c: d}], e: \"f", `{"kind":"Secret","data":{"a":"b","c":[1,2]}}`,
 		`{"name":"token","value":"abcd12"}`, "token += \"abc12\"", "token: a | b = Some(\"abc12\")",
-		"Authorization: Basic a b c", "token = [REDACTED:generic-token] \"abc12\"", "token=[REDACTED:generic-token]\n  abc12\\\n  d", "--token abc123 --password \"x", "--token AAA!AA 0", "pwd=AAA0 \"0001", "token:0=\"AAAA0", "password = AAA!AA 0",
+		"Authorization: Basic a b c", "token = [REDACTED:generic-token] \"abc12\"", "token=[REDACTED:generic-token]\n  abc12\\\n  d", "--token abc123 --password \"x", "--token AAA!AA 0", "token=Some \"AAAA0", "pwd=AAA0 \"0001", "token:0=\"AAAA0", "password = AAA!AA 0",
 	} {
 		f.Add(s)
 	}
