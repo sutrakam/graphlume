@@ -378,10 +378,18 @@ func (s *DependencySummaries) FilePairs(ctx context.Context, kinds []string, flo
 // EdgesWrittenIn's query: ?1 the run, ?2 the paths, ?3 the source files and
 // ?4 the kinds, each list as JSON. The evidence is compared in slash form;
 // where the separator is a backslash, edgesWrittenInBackslashSQL turns it
-// into one first, and where it is a slash the column is compared as it is,
-// so idx_edges_evidence serves the comparison.
+// into one first, over every edge of the run. Where it is a slash the paths
+// are the files' own, so the edges are found by the file's id, or by path for
+// those that keep one: edges_v computes the column and no index holds it.
 const (
-	edgesWrittenInSQL          = `SELECT ` + edgesWrittenInCols + ` WHERE e.index_run_id = ?1 AND e.evidence_file` + edgesWrittenInTail
+	edgesWrittenInSQL = `SELECT ` + edgesWrittenInCols + ` WHERE e.index_run_id = ?1 AND e.id IN (
+	             SELECT w.id FROM json_each(?2) p
+	              CROSS JOIN files f ON f.index_run_id = ?1 AND f.path = p.value
+	              CROSS JOIN edges w ON w.evidence_file_id = f.id
+	             UNION ALL
+	             SELECT w.id FROM json_each(?2) p
+	              CROSS JOIN edges w ON w.evidence_path = p.value AND w.index_run_id = ?1 AND w.evidence_file_id IS NULL)
+	         AND e.evidence_file` + edgesWrittenInTail
 	edgesWrittenInBackslashSQL = `SELECT ` + edgesWrittenInCols + ` WHERE e.index_run_id = ?1 AND replace(e.evidence_file, '\', '/')` + edgesWrittenInTail
 	edgesWrittenInCols         = `e.src_id, e.dst_id, e.kind, e.confidence, e.evidence_file, e.evidence_line,
 	             ss.kind = 'file', ss.file_id, ss.start_line, ds.file_id
