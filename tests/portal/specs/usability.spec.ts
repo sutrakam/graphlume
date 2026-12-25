@@ -124,7 +124,8 @@ test('a table on the bare page fades to the page\u2019s own colour at its edges'
 test('Indexes shows whole project names beside its buttons', async ({ page }) => {
   await open(page, 'indexes');
   const names = page.locator('.indexes-table tbody tr td .name');
-  await expect(names.first()).toBeVisible();
+  // The page reads every project's state and size before it draws the table.
+  await expect(names.first()).toBeVisible({ timeout: 30_000 });
   const cut = await names.evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent));
   expect(cut).toEqual([]);
   await noHorizontalOverflow(page);

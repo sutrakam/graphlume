@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -391,6 +392,48 @@ func TestFirstSentence(t *testing.T) {
 	} {
 		if got := firstSentence(in); got != want {
 			t.Errorf("firstSentence(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The owner's own routes exist only where the server was given them, and a
+// report's own reason reaches the page.
+func TestCommandsAndReportsAreServedOnlyWhenGiven(t *testing.T) {
+	bare := serve(t, newFake())
+	for _, path := range []string{"/commands", "/reports/languages"} {
+		if resp, _ := do(t, http.MethodGet, bare.URL+BasePath+path, ""); resp.StatusCode != http.StatusNotFound {
+			t.Errorf("%s = %d on a server without it, want 404", path, resp.StatusCode)
+		}
+	}
+
+	srv := httptest.NewServer(Handler(newFake(), Info{
+		Commands: func() any { return map[string]any{"commands": []string{"index"}} },
+		Report: func(_ context.Context, name string, q url.Values) (any, error) {
+			switch {
+			case name != "notes":
+				return nil, ErrNoReport
+			case q.Get("q") == "bad":
+				return nil, errors.New("that cannot be read")
+			}
+			return map[string]any{"q": q.Get("q")}, nil
+		},
+	}))
+	defer srv.Close()
+	for _, c := range []struct {
+		method, path string
+		status       int
+		body         string
+	}{
+		{http.MethodGet, "/commands", http.StatusOK, `"index"`},
+		{http.MethodGet, "/reports/notes?q=pay", http.StatusOK, `"pay"`},
+		{http.MethodGet, "/reports/notes?q=bad", http.StatusUnprocessableEntity, "that cannot be read"},
+		{http.MethodGet, "/reports/other", http.StatusNotFound, "unknown_report"},
+		{http.MethodPost, "/reports/notes", http.StatusMethodNotAllowed, ""},
+		{http.MethodPost, "/commands", http.StatusMethodNotAllowed, ""},
+	} {
+		resp, body := do(t, c.method, srv.URL+BasePath+c.path, "")
+		if resp.StatusCode != c.status || !strings.Contains(body, c.body) {
+			t.Errorf("%s %s = %d %s; want %d with %q", c.method, c.path, resp.StatusCode, body, c.status, c.body)
 		}
 	}
 }

@@ -1,10 +1,12 @@
 /*
   GraphLume portal.
 
-  THE PAGE HAS NO DATA ROUTES OF ITS OWN. Everything it shows is the answer to
-  a tool call on /api/v1/tools/{name}: the same tools, arguments and answers an
-  agent gets. A page and an agent therefore cannot disagree, and the "ask your
-  agent the same thing" command beside each answer is the call that produced it.
+  THE PAGE HAS NO DATA ROUTES OF ITS OWN for anything a tool answers. It shows
+  the answer to a tool call on /api/v1/tools/{name}: the same tools, arguments
+  and answers an agent gets. A page and an agent therefore cannot disagree, and
+  the "ask your agent the same thing" command beside each answer is the call
+  that produced it. What no tool answers (savings, settings, and the reports
+  and commands in pages.js) comes from the command of the same name, read-only.
 
   One consequence shapes the code: every tool returns the same envelope
   ({summary, items, notes, truncated}), so one renderer draws every answer and
@@ -15,6 +17,7 @@
 */
 
 import { mapView } from './map.js';
+import { extraPages } from './pages.js';
 
 /* Relative on purpose: the hub serves this page at /p/<id>/ for each attached
    index, and the same files must ask that index. The hub's own routes are
@@ -397,7 +400,7 @@ function caveatFor(level, why) {
 
 /* Notes that say what an answer cannot see come first: they change how far
    the rows above can be trusted, and everything else is detail. */
-const isLimit = (n) => /NOT VISIBLE|LOWER BOUND|COVERAGE|INCOMPLETE FOR|PROBABLY NOT|not proof|cannot see|could not be determined|unresolved|truncat|left out|not ranked|excluded|not listed|static (read|scan)|\bonly\b/i.test(n);
+const isLimit = (n) => /^Cut short:|NOT VISIBLE|LOWER BOUND|COVERAGE|INCOMPLETE FOR|PROBABLY NOT|not proof|cannot see|could not be determined|unresolved|truncat|left out|not ranked|excluded|not listed|static (read|scan)|\bonly\b/i.test(n);
 
 function limitsNote(answer) {
   const notes = [...(answer.notes || [])];
@@ -1187,6 +1190,8 @@ function pending(promise, what, draw, retry) {
 const withAside = (main, ...notes) => h('div', { class: 'with-aside' }, h('div', null, main), h('aside', null, notes));
 const note = (title, ...kids) => h('div', { class: 'note' }, h('h3', { text: title }),
   kids.filter(Boolean).map((k) => (k.nodeType ? k : h('p', { text: k }))));
+// nounFor is a list's plural noun, or its singular when the list holds one.
+const nounFor = (n, nouns) => (Number(n) !== 1 ? nouns : nouns.replace(/ies$/, 'y').replace(/(ch|sh|x|ss)es$/, '$1').replace(/([^s])s$/, '$1'));
 const plural = (n, one, many = one + 's') => `${Number(n).toLocaleString('en-US')} ${Number(n) === 1 ? one : many}`;
 const count = (answer, rows) => `${rows.length}${answer.truncated ? '+' : ''}`;
 
@@ -1216,7 +1221,7 @@ function clientPaged(rows, noun, draw) {
   const show = (n) => {
     shown = Math.min(rows.length, n);
     slot.replaceChildren(draw(rows.slice(0, shown)));
-    count.textContent = `Showing ${shown.toLocaleString('en-US')} of ${rows.length.toLocaleString('en-US')} ${noun}`;
+    count.textContent = `Showing ${shown.toLocaleString('en-US')} of ${rows.length.toLocaleString('en-US')} ${nounFor(rows.length, noun)}`;
     more.hidden = shown >= rows.length;
   };
   more.addEventListener('click', () => show(shown + MORE_ROWS));
@@ -2049,7 +2054,7 @@ function briefSection(task) {
           ? [h('h3', { class: 'brief-h', text: 'Run these tests first' }), itemsTable(tests, { relationship: false, why: 'What they test' })]
           : h('p', { class: 'sub', text: 'No test was found for the entry points. That is unresolved, not absent: the index may not bind the calls that reach them.' }),
         skip.length > 0 && [h('h3', { class: 'brief-h', text: 'Do not open these in full' }),
-          h('p', { class: 'sub page-count', text: `Showing ${skip.length} of ${skipTotal} files` }),
+          h('p', { class: 'sub page-count', text: `Showing ${skip.length} of ${skipTotal} ${nounFor(skipTotal, 'files')}` }),
           h('ul', { class: 'rows' }, skip.map((s) => h('li', { class: 'plain-row' }, h('span', { class: 'where', text: s }))))],
         (st.hotspots || []).length > 0 && [h('h3', { class: 'brief-h', text: 'Hotspots among them' }),
           h('ul', { class: 'rows' }, st.hotspots.map((s) => h('li', { class: 'plain-row' }, h('span', { class: 'why', text: s }))))]);
@@ -2358,7 +2363,7 @@ function pagedInventory({ tool, noun, controls, filterArgs, head, row, onAnswer,
       const page = a.page || {};
       const total = typeof page.total === 'number' ? page.total : typeof a.total === 'number' ? a.total : shown;
       next = page.next_offset || (!a.page && a.truncated && shown < total ? (a.offset || 0) + items.length : 0);
-      count.textContent = `Showing ${shown.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} ${noun}`;
+      count.textContent = `Showing ${shown.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} ${nounFor(total, noun)}`;
       more.hidden = !next;
       more.disabled = false;
       if (fresh) box.replaceChildren(count, table, more);
@@ -3810,7 +3815,7 @@ function indexesView() {
     const ps = hub.projects;
     if (!ps.length) {
       box.replaceChildren(nothing('No indexes yet',
-        'Register a repository by running graphlume init and graphlume index in it; it then appears here.'));
+        'Register a repository by running graphlume init --index in it; it then appears here.'));
       return;
     }
     const button = (p) => {
@@ -3971,9 +3976,10 @@ function render() {
   else if (head === 'f' && tail) { nodes = fileView({ ...params, path: tail }); section = ''; title = tail; }
   else if (head === 'r' && tail) { nodes = routeView({ ...params, signature: tail }); section = ''; title = tail; }
   else if (head === 't' && tail) { nodes = tableView({ ...params, name: tail }); section = ''; title = `${tail} (table)`; }
-  else if (head === 'search' && params.q) { nodes = searchView(params); section = ''; title = `Results for ${params.q}`; }
+  else if (head === 'search' && params.q) { nodes = params.in === 'all' ? PAGES.allProjectsView(params) : PAGES.withSwitch(searchView(params), PAGES.scopeSwitch(params.q, false)); section = ''; title = `Results for ${params.q}`; }
   else if (head === 'map') { nodes = mapView(params, MAP_DEPS); section = 'map'; title = 'Visual Graph'; }
-  else if (head === 'path') { nodes = pathView(params); section = 'path'; title = 'Path Explorer'; }
+  else if (head === 'path') { nodes = PAGES.withSwitch(pathView(params), PAGES.pathSwitch('#/path')); section = 'path'; title = 'Path Explorer'; }
+  else if (head === 'trace') { nodes = PAGES.traceView(); section = 'path'; title = 'Stack Trace'; }
   else if (head === 'explore') { nodes = exploreView(); section = 'explore'; title = 'Deep Explorer'; }
   else if (head === 'impact') { nodes = prImpactView(params); section = 'impact'; title = 'PR Blast Radius'; }
   else if (head === 'change') { nodes = changeView(params); section = 'change'; title = 'Refactor Planner'; }
@@ -3982,7 +3988,8 @@ function render() {
   else if (head === 'events') { nodes = eventsInventoryView(); section = 'events'; title = 'Event Bus & Topics'; }
   else if (head === 'config') { nodes = configInfraView(params); section = 'config'; title = 'Config & Infra'; }
   else if (head === 'blindspots') { nodes = blindspotsView(); section = 'blindspots'; title = 'Blindspots'; }
-  else if (head === 'doctor') { nodes = doctorView(); section = 'doctor'; title = 'Index health'; }
+  else if (head === 'doctor') { nodes = PAGES.withSwitch(doctorView(), PAGES.healthSwitch('#/doctor')); section = 'doctor'; title = 'Index health'; }
+  else if (head === 'languages') { nodes = PAGES.languagesView(); section = 'doctor'; title = 'Languages'; }
   else if (head === 'health') { nodes = healthView(); section = 'health'; title = 'Hotspots & Churn'; }
   else if (head === 'invariants') { nodes = invariantsView(); section = 'invariants'; title = 'Invariants'; }
   else if (head === 'savings') { nodes = savingsView(params); section = 'savings'; title = 'Savings'; }
@@ -3991,6 +3998,9 @@ function render() {
   else if (head === 'agents') { nodes = agentsView(); section = 'agents'; title = 'Agents & Setup'; }
   else if (head === 'indexes') { nodes = indexesView(); section = 'indexes'; title = 'Indexes'; }
   else if (head === 'policy') { nodes = policyView(params); section = 'policy'; title = 'Policy & CI'; }
+  else if (head === 'contracts') { nodes = PAGES.contractsView(params); section = 'contracts'; title = 'Contracts'; }
+  else if (head === 'notes') { nodes = PAGES.notesView(params); section = 'notes'; title = 'Notes'; }
+  else if (head === 'commands') { nodes = PAGES.commandsView(params); section = 'commands'; title = 'Commands'; }
   else if (head === 'settings') { nodes = settingsView(); section = 'settings'; title = 'Settings'; }
   else if (head === 'estate') { nodes = estateView(params); section = 'estate'; title = 'Estate'; }
   else if (head === 'deps') { nodes = depsView(params); section = 'deps'; title = 'Dependencies'; }
@@ -4064,10 +4074,10 @@ const COMMANDS = [
   ['Map: clusters of the largest parts', '#/map?v=cluster'], ['Map: call sequence across services', '#/map?v=sequence'],
   ['Map: impact rings of a symbol', '#/map?v=impact'], ['Map: dependency matrix', '#/map?v=matrix'], ['Map: risk treemap', '#/map?v=risk'],
   ['Map: call flow lanes', '#/map?v=flow'], ['Map: communities', '#/map?v=communities'],
-  ['Path between two symbols', '#/path'], ['Explore routes and tables', '#/explore'], ['Estate: repositories read together', '#/estate'], ['Blast radius of a change (PR impact)', '#/impact'],
-  ['Plan a change', '#/change'], ['HTTP endpoints', '#/endpoints'], ['Database tables', '#/tables'], ['Events and topics', '#/events'], ['Dependencies, advisories and licences', '#/deps'],
-  ['Blind spots', '#/blindspots'], ['Policy and CI checks', '#/policy'], ['Settings: effective configuration', '#/settings'], ['Index health (doctor)', '#/doctor'], ['Health: hotspots and churn', '#/health'],
-  ['Token savings', '#/savings'], ['Tool activity feed', '#/feed'], ['SQL query', '#/sql'], ['Connect an agent', '#/agents'], ['Home', '#/home'],
+  ['Path between two symbols', '#/path'], ['Stack trace: find the code of a crash', '#/trace'], ['Explore routes and tables', '#/explore'], ['Estate: repositories read together', '#/estate'], ['Blast radius of a change (PR impact)', '#/impact'],
+  ['Plan a change', '#/change'], ['Contracts: breaking changes since a revision', '#/contracts'], ['Deprecated code and who still calls it', '#/contracts?tab=deprecated'], ['HTTP endpoints', '#/endpoints'], ['Database tables', '#/tables'], ['Events and topics', '#/events'], ['Config keys and infrastructure', '#/config'], ['Dependencies, advisories and licences', '#/deps'],
+  ['Blind spots', '#/blindspots'], ['Policy and CI checks', '#/policy'], ['Invariants: approved and pending rules', '#/invariants'], ['Settings: effective configuration', '#/settings'], ['Index health (doctor)', '#/doctor'], ['Languages: accuracy and compiler indexers', '#/languages'], ['Health: hotspots and churn', '#/health'],
+  ['Token savings', '#/savings'], ['Tool activity feed', '#/feed'], ['SQL query', '#/sql'], ['Connect an agent', '#/agents'], ['Notes, lessons and decisions', '#/notes'], ['Indexes on this machine: add, remove, clean', '#/indexes'], ['Commands: what each one does', '#/commands'], ['Home', '#/home'],
 ];
 const jump = { items: [], at: -1, seq: 0 };
 let jumpIds = 0;
@@ -4104,7 +4114,8 @@ async function fillJump() {
         ...v.items.slice(0, 4).map((i) => jumpRow(kindWord(i.kind) || 'symbol', i.name || v.name, i.path ? `${i.path}:${i.line || ''}` : '', hrefFor(i, i.path) || symbolHref(i.name || v.name, i.path, { line: i.line ? String(i.line) : '' }))))));
     }
     if (t.length) groups.push(jumpGroup('Mentioned in', ...t.map((i) => jumpRow('file', i.path || i.name, i.why || '', fileHref(i.path || i.name)))));
-    groups.push(jumpGroup('Search', jumpRow('search', `All results for “${q}”`, 'Enter', `#/search?q=${encodeURIComponent(q)}`)));
+    groups.push(jumpGroup('Search', jumpRow('search', `All results for “${q}”`, 'Enter', `#/search?q=${encodeURIComponent(q)}`),
+      hub.projects.filter((p) => p.attached).length > 1 && jumpRow('search', `“${q}” in every attached project`, '', `#/search?q=${encodeURIComponent(q)}&in=all`)));
   }
   if (cmds.length) groups.push(jumpGroup('Go to', ...cmds));
   box.replaceChildren(...groups);
@@ -4270,6 +4281,10 @@ function drawProofPill(p) {
 }
 
 $('#keys-btn').addEventListener('click', () => showKeys());
+
+/* The parts pages.js draws with. */
+const PAGES = extraPages({ h, API, HUB, hub, ask, call, pending, nothing, copyable, answerBlock, emptyState, limitsNote,
+  clientPaged, metric, plural, tabbed, withQuery, whereCell, hrefFor, symbolHref, fileHref, projectHref, kindWord });
 
 const MAP_DEPS = { h, call, ask, toast, tierMark, TIERS, commandFor, copyable, symbolHref, fileHref, kindWord, pathHref };
 

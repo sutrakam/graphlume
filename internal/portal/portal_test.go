@@ -238,6 +238,23 @@ func TestEveryAddressThePageLinksToIsRouted(t *testing.T) {
 	}
 }
 
+// The guide names every page the sidebar leads to, by its address.
+func TestTheGuideNamesEveryPageOfTheSidebar(t *testing.T) {
+	guide, err := os.ReadFile(filepath.Join("..", "..", "docs", "guides", "portal-guide.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := regexp.MustCompile(`data-section="([a-z]+)"`).FindAllStringSubmatch(asset(t, "index.html"), -1)
+	if len(pages) < 10 {
+		t.Fatalf("found only %d sidebar links; index.html has changed and this test must follow it", len(pages))
+	}
+	for _, m := range pages {
+		if address := "#/" + m[1]; m[1] != "home" && !strings.Contains(string(guide), "`"+address) {
+			t.Errorf("docs/guides/portal-guide.md does not list %s", address)
+		}
+	}
+}
+
 // The page has no data routes of its own, so every figure on it is a tool's
 // answer. A tool the page calls by a name the server does not register would
 // draw as a failure on a live page and nowhere else; this reads the names the

@@ -239,7 +239,7 @@ Agents get the same view with `graphlume serve --profile full --estate graphlume
 </tr>
 </table>
 
-The portal also has pages for routes, tables, events, dependencies, policy, blind spots and agent activity. It is read-only over your code and answers only on this machine. Tour: [portal guide](docs/guides/portal-guide.md).
+The portal also has pages for routes, tables, events, dependencies, contract changes, languages, notes, policy, blind spots and agent activity, and one that says what each command does. It is read-only over your code and answers only on this machine. Tour: [portal guide](docs/guides/portal-guide.md).
 
 ### Use it wherever you work
 

@@ -600,6 +600,22 @@ a.tag:hover { background: var(--accent-soft); border-color: var(--accent); }
 
 /* Too narrow for every part of the bar in one row: what the page repeats
    (its title, the product's name) goes first, and the project's name gives way. */
+/* The switch between two pages, under the heading they share. */
+.page-switch { margin-top: 16px; max-width: 100%; }
+.sub + .page-switch, .page-switch + .sub { margin-top: 12px; }
+.table-wrap + .note { margin-top: 18px; }
+.plain-list { list-style: none; margin: 0; padding: 0; }
+.note-text { display: block; min-width: 30ch; max-width: 70ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wide-text { width: 100%; box-sizing: border-box; margin-top: 16px; padding: 12px 14px; font: 12.5px/1.5 var(--mono); color: var(--ink); background: var(--sheet); border: 1px solid var(--line-strong); border-radius: 10px; resize: vertical; }
+.cmd-row { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 6px 24px; padding: 14px 0; align-items: start; }
+.cmd-row > .cmd { margin-top: 0; }
+.cmd-row details { margin-top: 6px; }
+td summary { white-space: nowrap; }
+.cmd-row summary, td summary { cursor: pointer; font-size: 13px; color: var(--accent); }
+.sub-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 8px 0 0; font-size: 13px; color: var(--ink-2); }
+.sub-list dt { font-family: var(--mono); color: var(--ink); }
+.sub-list dd { margin: 0; }
+
 @media (max-width: 1160px) {
   .brand-name, .crumb-sep, .top-crumb { display: none; }
   .hub-select, .project-chip { min-width: 0; flex: 0 1 20ch; }
@@ -643,7 +659,7 @@ a.tag:hover { background: var(--accent-soft); border-color: var(--accent); }
   .keys dl { grid-template-columns: minmax(0, 1fr); }
   .mp-crumbs > * { grid-column: 1; grid-row: auto; }
   .mp-q, .mp-path, .mp-calls { white-space: normal; overflow-wrap: anywhere; }
-  .with-aside { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .with-aside, .cmd-row { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .legend li { grid-template-columns: 26px 1fr; }
   .legend .use { grid-column: 2; }
 }
@@ -711,6 +727,14 @@ table.locked-table thead th, .table-wrap thead th { height: 40px; min-height: 40
 .savings-day { flex: 1 1 0; min-width: 0; height: 100%; display: flex; align-items: flex-end; justify-content: center; }
 .savings-bar { display: block; width: 100%; max-width: 72px; background: var(--good); border-radius: 3px 3px 0 0; }
 .savings-bar.neg { background: var(--caution); }
+/* A table of sentences: the text wraps, and the first column is as wide as its names. */
+.table-wrap .text-table { table-layout: auto; }
+.table-wrap .text-table tbody tr, .table-wrap .text-table tbody td { height: auto; max-height: none; }
+.table-wrap .text-table td { white-space: normal; overflow: visible; vertical-align: top; padding: 12px 24px 12px 0; }
+.table-wrap .text-table td a, .table-wrap .text-table td span { white-space: normal; overflow: visible; }
+.table-wrap .text-table td .whole, .table-wrap .text-table td:first-child .name { white-space: nowrap; }
+.table-wrap .text-table .where-cell { min-width: 16ch; }
+.table-wrap .text-table td:last-child:has(details) { width: 45%; }
 .savings-table table { table-layout: auto; }
 .savings-table td, .savings-table td * { white-space: normal; overflow: visible; }
 .savings-table td:nth-last-child(n+2):not(:first-child) { white-space: nowrap; }
