@@ -7,9 +7,11 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sutrakam/graphlume/internal/acquire/fs"
 	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/tee"
 )
 
 // readFixture serves content as calc.go, in which Add spans lines 3 to end,
@@ -237,5 +239,39 @@ func TestExploreShowsAShortDefinitionWhole(t *testing.T) {
 	}
 	if _, r, _ = srv.graphlumeFrontdoor(ctx, nil, frontdoorArgs{Action: "explore", Name: "Add"}); strings.Contains(r.Summary, "whole") {
 		t.Errorf("a changed file's lines are called whole: %q", r.Summary)
+	}
+}
+
+// A query says what to look for, so without a kind it is searched for; a kind
+// that takes no query says it did not use one.
+func TestSandboxQuerySearchesForAQuery(t *testing.T) {
+	parallelTest(t)
+	ctx := context.Background()
+	srv := readFixture(t, longFunc(2000), 2005)
+	id, err := tee.Keep(srv.deps.Config.RepoRoot, "ok 1\nnot ok 2 - want: 401\nok 3\n", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := func(a frontdoorArgs) (*Response, string) {
+		t.Helper()
+		a.Action = "sandbox_query"
+		res, r, err := srv.graphlumeFrontdoor(ctx, nil, a)
+		if err != nil || res.IsError {
+			t.Fatalf("%+v: %v\n%s", a, err, resultText(res))
+		}
+		return r, resultText(res)
+	}
+	r, text := ask(frontdoorArgs{SandboxID: id, Query: "want: 401"})
+	if !strings.HasPrefix(r.Summary, "1 of 3 lines match.") || !strings.Contains(r.Items[0].Excerpt, "not ok 2") || strings.Contains(r.Items[0].Excerpt, "ok 3") {
+		t.Errorf("a query without a kind was not searched for:\n%s", text)
+	}
+	if r, text := ask(frontdoorArgs{SandboxID: id}); !strings.HasPrefix(r.Summary, "summary of ") || strings.Contains(text, "query was not used") {
+		t.Errorf("without a query the summary is not given:\n%s", text)
+	}
+	if r, text := ask(frontdoorArgs{SandboxID: id, Kind: "head", Query: "want"}); !strings.HasPrefix(r.Summary, "head of ") || !strings.Contains(text, "query was not used") {
+		t.Errorf("kind=head drops the query without a word:\n%s", text)
+	}
+	if _, text := ask(frontdoorArgs{Query: "want"}); !strings.Contains(text, id) || !strings.Contains(text, "query was not used") {
+		t.Errorf("the list of outputs drops the query without a word:\n%s", text)
 	}
 }

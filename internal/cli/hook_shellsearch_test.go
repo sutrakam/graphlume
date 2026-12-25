@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -83,5 +84,40 @@ func TestPreToolShellSearchPastItsBound(t *testing.T) {
 		hookTimes{input: time.Minute, wall: time.Minute, decide: time.Nanosecond, record: time.Minute})
 	if got := shellSearchAnswer(t, ctx, root, "rg ChargeCard"); got != "" {
 		t.Fatalf("a decision past its bound added context:\n%s", got)
+	}
+}
+
+// The explanation of an answer to a search is given once, to each agent of the
+// session, and again after a compaction.
+func TestPreToolSearchAnswerIsExplainedOnce(t *testing.T) {
+	parallelTest(t)
+	root := hookProject(t)
+	explained := func(agent, tool string, input map[string]any) bool {
+		t.Helper()
+		event, err := json.Marshal(map[string]any{"session_id": "sess-1", "agent_id": agent, "cwd": root, "hook_event_name": "PreToolUse",
+			"permission_mode": "default", "tool_name": tool, "tool_input": input})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, errOut, err := runHookContext(t, hookUntimed(), root, bytes.NewReader(event), "hook", "pre-tool")
+		if err != nil || errOut != "" || !strings.Contains(out, "ChargeCard is an indexed definition") {
+			t.Fatalf("%s: not answered: %v %q %s", tool, err, errOut, out)
+		}
+		return strings.Contains(out, "only 'exact' is compiler-proven")
+	}
+	rg, grep := map[string]any{"command": "rg ChargeCard"}, map[string]any{"pattern": "ChargeCard"}
+	if !explained("", "Bash", rg) || explained("", "Bash", rg) || explained("", "Grep", grep) {
+		t.Error("the main conversation is not told exactly once")
+	}
+	if !explained("helper", "Grep", grep) || explained("helper", "Bash", rg) {
+		t.Error("a helper agent is not told exactly once")
+	}
+	freshnessAnswer(context.Background(), &Global{}, strings.NewReader(`{"hook_event_name":"SessionStart","source":"compact","session_id":"sess-1","cwd":`+strconv.Quote(root)+`}`),
+		func(context.Context, string) string { return "" })
+	if !explained("", "Bash", rg) {
+		t.Error("after a compaction the explanation is left out")
+	}
+	if explained("helper", "Bash", rg) {
+		t.Error("the helper, which was not compacted, is told again")
 	}
 }

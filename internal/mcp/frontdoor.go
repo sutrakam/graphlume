@@ -898,7 +898,7 @@ func (s *Server) describeFrontdoorAction(ctx context.Context, req *sdk.CallToolR
 			items = append(items, Item{
 				Kind: "action",
 				Name: a,
-				Why:  descs[a],
+				Why:  s.describedFor(descs[a]),
 			})
 		}
 		return s.reply(ctx, req, &Response{
@@ -922,12 +922,12 @@ func (s *Server) describeFrontdoorAction(ctx context.Context, req *sdk.CallToolR
 	}
 	exJSON, _ := json.Marshal(exArgs)
 	return s.reply(ctx, req, &Response{
-		Summary: fmt.Sprintf("Action %q: %s", target, descs[target]),
+		Summary: fmt.Sprintf("Action %q: %s", target, s.describedFor(descs[target])),
 		Items: []Item{{
 			Kind:    "action",
 			Name:    target,
 			Why:     fmt.Sprintf("example args: %s", string(exJSON)),
-			Excerpt: descs[target],
+			Excerpt: s.describedFor(descs[target]),
 		}},
 		wholeExcerpt: true,
 	})

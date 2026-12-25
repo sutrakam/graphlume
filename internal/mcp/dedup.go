@@ -183,6 +183,9 @@ type sessionLedger struct {
 	// with the answer that last carried it; answers counts every answer.
 	standing map[standingKey]int64
 	answers  int64
+
+	// forgotten is the mark of the last compaction this ledger was told of.
+	forgotten string
 }
 
 // stableSent is the stable block's lines a conversation was sent for one
@@ -258,6 +261,24 @@ func (l *sessionLedger) deliverStable(project string, r *Response, mayWithhold b
 
 func newSessionLedger() *sessionLedger {
 	return &sessionLedger{seen: make(map[rangeKey]servedRange)}
+}
+
+// forget drops what the conversation was sent when mark, the one its calls
+// carry since its last compaction, is new to this ledger. No mark is no news:
+// the note that carries it is best effort.
+func (l *sessionLedger) forget(mark string) {
+	if l == nil || mark == "" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if mark == l.forgotten {
+		return
+	}
+	l.forgotten = mark
+	l.evicted += int64(len(l.seen))
+	l.seen = make(map[rangeKey]servedRange)
+	l.order, l.projects, l.stable, l.standing = nil, nil, nil, nil
 }
 
 // stats reports the counters. For tests and for future telemetry; the numbers

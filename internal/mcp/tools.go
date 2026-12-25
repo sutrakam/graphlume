@@ -454,9 +454,9 @@ func toolDescriptions() map[string]string {
 			"start of each note; pass one's number as name for all of it. A note is what an agent wrote, not proved by the index.",
 
 		"sandbox_query": "Read part of an output that was kept because it was too long to show: a command's log or a cut " +
-			"answer. sandbox_id names it; without one the kept outputs are listed. kind is summary (default), head, tail, " +
+			"answer. sandbox_id names it; without one the kept outputs are listed. kind is summary (the default; grep when query is given), head, tail, " +
 			"lines (limit lines from line), grep (lines matching the regular expression in query) or json (the value at " +
-			"the path in query, such as items[0].name; without query, the document's shape). Credentials were removed when it was kept.",
+			"the path in query, such as packages[0].name; without query, the document's shape). Credentials were removed when it was kept.",
 
 		"explore": "Deep-dive on a symbol in one call: its definition (whole when 80 lines or fewer), covering tests, " +
 			"upstream callers (each with a confidence tier: 'exact' is compiler-proven; 'high', 'medium', " +
@@ -1039,7 +1039,7 @@ func (s *Server) getProjectOverview(ctx context.Context, req *sdk.CallToolReques
 			recovered))
 	}
 	resp.Rules = &RuleDocuments{DenyList: s.denyList(ctx), Policy: s.policyRules()}
-	resp.Notes = append(resp.Notes, ruleNotes(resp.Rules)...)
+	resp.Notes = append(resp.Notes, s.ruleNotes(resp.Rules)...)
 	return s.reply(ctx, req, resp)
 }
 

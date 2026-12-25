@@ -58,6 +58,13 @@ type SearchCounter interface {
 	SearchesSinceGraph(ctx context.Context, session string) int
 }
 
+// SearchExplainer is the optional part of a SessionLedger that knows whether
+// an answer to a search already told the session what such an answer is, and
+// the session still has it.
+type SearchExplainer interface {
+	SearchExplained(ctx context.Context, session string) bool
+}
+
 // nudgeAt reports the searches after which the agent is reminded: the 3rd,
 // 6th, 12th, 24th and so on.
 func nudgeAt(n int) bool {

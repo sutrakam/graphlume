@@ -91,6 +91,20 @@ func (h *hookSessionLedger) Shown(ctx context.Context, session, hash string, off
 	return contentHash, bytes, ok
 }
 
+// SearchExplained is whether the session was given the index's answer to a
+// search since its context was last compacted.
+func (h *hookSessionLedger) SearchExplained(ctx context.Context, session string) (yes bool) {
+	h.with(ctx, func(l *hookledger.Ledger) {
+		since := time.Now().Add(-hookledger.SessionWindow)
+		if at := hookledger.ForgotAt(session); at.After(since) {
+			since = at
+		}
+		ok, err := l.SearchAnswered(ctx, session, since)
+		yes = err == nil && ok
+	})
+	return yes
+}
+
 // SearchesSinceGraph is how many searches the session made since its last
 // GraphLume call; 0 when it is not known.
 func (h *hookSessionLedger) SearchesSinceGraph(ctx context.Context, session string) (n int) {

@@ -107,6 +107,11 @@ func (s *Server) sandboxQuery(ctx context.Context, req *sdk.CallToolRequest, arg
 	if mode != "" && !slices.Contains(sandbox.Modes, mode) {
 		return failWith("invalid_argument", "Pass kind as one of: "+strings.Join(sandbox.Modes, ", ")+".", "unknown kind %q", mode)
 	}
+	id := strings.TrimSpace(args.ID)
+	query := strings.TrimSpace(args.Pattern) != ""
+	if mode == "" && query && id != "" {
+		mode = sandbox.ModeGrep
+	}
 	root := s.deps.Config.RepoRoot
 	// What is kept is not the index's, but the run is named so the provenance
 	// line describes the index there is.
@@ -120,7 +125,10 @@ func (s *Server) sandboxQuery(ctx context.Context, req *sdk.CallToolRequest, arg
 	}
 	resp := &Response{IndexRevision: runID, IndexStatus: status, Provenance: prov}
 
-	id := strings.TrimSpace(args.ID)
+	if query && (id == "" || (mode != sandbox.ModeGrep && mode != sandbox.ModeJSON)) {
+		resp.Notes = append(resp.Notes, "query was not used: it is searched for in one kept output, named by sandbox_id, with kind=grep, or is the path for kind=json.")
+	}
+
 	if id == "" {
 		kept, err := tee.ListKept(root)
 		if err != nil {

@@ -1233,8 +1233,8 @@ server restarts.
 | Argument | Meaning |
 |---|---|
 | `sandbox_id` | Which output. Without it, the newest 20 are listed. |
-| `kind` | `summary` (default: size, both ends, and the lines that name a failure), `head`, `tail`, `lines`, `grep` or `json`. |
-| `query` | `grep`: an RE2 regular expression. `json`: a path such as `items[0].name`; without it, the document's shape. |
+| `kind` | `summary` (default without a `query`: size, both ends, and the lines that name a failure), `head`, `tail`, `lines`, `grep` (default with a `query`) or `json`. |
+| `query` | `grep`: an RE2 regular expression. `json`: a path such as `packages[0].name`; without it, the document's shape. Any other `kind` does not use it, and says so. |
 | `line`, `limit` | `lines` and `grep` start at `line`; `limit` lines are shown (40 by default, at most 400). |
 
 An answer holds at most 8,000 bytes of the output, and a line over 400 bytes
@@ -1547,7 +1547,10 @@ session already received, it is replaced by `source withheld: lines A-B of this
 file were already served in this session ...`, and a note says how many were
 withheld. Nothing is withheld unless it saves more than the note costs. If the
 agent no longer holds the earlier copy, for example after its conversation was
-compacted, the same call with `fresh: true` serves everything in full.
+compacted, the same call with `fresh: true` serves everything in full. In
+Claude Code with GraphLume's hooks registered (`init --claude`) that is not
+needed: the server is told when a conversation was compacted, cleared or
+resumed, and sends it everything again.
 
 The stable block of a `context` answer is treated the same way, line by
 line: a `do_not_read` or hotspot line this session was already sent, at the
@@ -1788,7 +1791,7 @@ Every tool that takes a symbol accepts it as `name` or as `symbol`; when both ar
 
 `anchor_gone` is a recoverable condition, so it comes back as an ordinary answer with no rows and the way out in its notes, not as `isError`. `invalid_cursor` is a malformed argument and is a tool error (`isError` with the code in the text), as every malformed argument is, not a JSON-RPC error. 
 
-An answer is also limited in size, so a page can hold fewer rows than `limit`. The limit is 24 KB of rendered text, except where the call carries a token budget: `context`'s `max_tokens` (2000 when none is given), `changes`' `budget`, and `budget` on the `graphlume` tool's `search`, `symbol`, `read_symbol`, `explore`, `callers`, `callees`, `references`, `impact`, `context`, `memory_search` and `batch`. Those hold the whole rendered answer to the budget × 4 bytes. The last rows are left for the next page; only the source of a first row that would not fit by itself is shortened. A page that could hold no row at all carries no cursor and names the budget to repeat the call with. A cursor may be followed with another `budget`. `page.returned` and `page.next_offset` say how many it holds. `search`, `deadcode`, `hotspots` and `owners` take `limit` with their own defaults and no `offset`; `structure` and `busfactor` page with an `offset` of their own and carry no cursor.
+An answer is also limited in size, so a page can hold fewer rows than `limit`. The limit is 24 KB of rendered text, except where the call carries a token budget: `context`'s `max_tokens` (2000 when none is given), `changes`' `budget`, and `budget` on the `graphlume` tool's `search`, `symbol`, `read_symbol`, `explore`, `callers`, `callees`, `references`, `impact`, `context`, `memory_search` and `batch`. Those hold the whole rendered answer to the budget × 4 bytes. The last rows are left for the next page; only the source of a first row that would not fit by itself is shortened. When a `budget` does not hold every row, long notes are folded into one line, `Cut short to fit budget=N: ...`, with the opening of each, before rows are cut. A page that could hold no row at all carries no cursor and names the budget to repeat the call with. A cursor may be followed with another `budget`. `page.returned` and `page.next_offset` say how many it holds. `search`, `deadcode`, `hotspots` and `owners` take `limit` with their own defaults and no `offset`; `structure` and `busfactor` page with an `offset` of their own and carry no cursor.
 
 ## What an answer will not state as fact
 
@@ -1848,6 +1851,7 @@ client may cache them.
 
 A client without resource support gets the same two documents from
 `overview`, which every profile exposes (on `compact`, `action: overview`):
-its structured result carries them under `rules.deny_list` and
-`rules.policy`, and two notes give the counts and the configured rule types.
+two notes give the counts and the configured rule types and name the two
+resources. Where structured results are sent, `rules.deny_list` and
+`rules.policy` carry the documents whole.
 Conventions are not offered.

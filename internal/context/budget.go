@@ -237,7 +237,7 @@ func allocateBodies(cands []*candidate, th Thresholds, envelope int) []int {
 		n--
 	}
 	for _, i := range idx[n:] {
-		cands[i].withheldShort = "source withheld: past this pack's source budget"
+		cands[i].withheldShort = "source withheld" // the allocation note says why, once
 		cands[i].withheld = fmt.Sprintf(
 			"source withheld: this pack's ~%d-character source budget stretched to the %s "+
 				"above it, and splitting it further would leave every item under %d characters, "+

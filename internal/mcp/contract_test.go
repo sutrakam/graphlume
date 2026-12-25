@@ -361,7 +361,7 @@ const contractBigFile = "pkg/generated.go"
 
 // contractServer builds a server with every optional dependency over an index
 // in the given state.
-func contractServer(t *testing.T, state contractIndex, profile config.MCPProfile) *sdk.ClientSession {
+func contractServer(t *testing.T, state contractIndex, profile config.MCPProfile, change ...func(*config.Config)) *sdk.ClientSession {
 	t.Helper()
 	ctx := context.Background()
 	db, err := store.OpenMemory(ctx)
@@ -402,6 +402,9 @@ func contractServer(t *testing.T, state contractIndex, profile config.MCPProfile
 	cfg.RepoRoot = writeContractRepo(t)
 	cfg.MCPProfile = profile
 	cfg.MCPStructuredContent = true // the contract checks read the envelope
+	for _, f := range change {
+		f(&cfg)
+	}
 	srv, err := New(Deps{
 		Registry:    reg,
 		Graph:       graph.New(db),

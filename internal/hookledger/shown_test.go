@@ -56,14 +56,15 @@ func TestCaller(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	now := time.Now()
-	NoteCaller("call-1", "", now)
+	NoteCaller("call-1", "s", "", now)
 	if entries, _ := os.ReadDir(filepath.Join(home, ".graphlume", callerDir)); len(entries) != 0 {
 		t.Errorf("the main conversation left %d notes", len(entries))
 	}
-	NoteCaller("call-1", "helper-a", now)
-	NoteCaller("call-2", "helper-b", now)
-	a, b := Caller("call-1"), Caller("call-2")
-	if a != AgentKey("helper-a") || b != AgentKey("helper-b") || a == b || Caller("call-3") != "" || Caller("") != "" {
+	NoteCaller("call-1", "s", "helper-a", now)
+	NoteCaller("call-2", "s", "helper-b", now)
+	agent := func(callID string) string { a, _ := Caller(callID); return a }
+	a, b := agent("call-1"), agent("call-2")
+	if a != AgentKey("helper-a") || b != AgentKey("helper-b") || a == b || agent("call-3") != "" || agent("") != "" {
 		t.Errorf("callers %q and %q", a, b)
 	}
 	dir := filepath.Join(home, ".graphlume", callerDir)
@@ -77,8 +78,8 @@ func TestCaller(t *testing.T) {
 			t.Errorf("%s holds %q, %v", e.Name(), text, err)
 		}
 	}
-	NoteCaller("call-4", "helper-a", now.Add(callerKeep+time.Minute))
-	if Caller("call-1") != "" || Caller("call-4") != a {
+	NoteCaller("call-4", "s", "helper-a", now.Add(callerKeep+time.Minute))
+	if agent("call-1") != "" || agent("call-4") != a {
 		t.Error("old notes stay, or the new one does not")
 	}
 }

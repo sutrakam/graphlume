@@ -56,7 +56,7 @@ var ErrQuery = errors.New("invalid query")
 // Query is one question.
 type Query struct {
 	Mode    string
-	Pattern string // grep: an RE2 expression; json: a path such as items[0].name
+	Pattern string // grep: an RE2 expression; json: a path such as packages[0].name
 	Line    int    // lines, grep: the 1-based line to start from
 	Count   int    // how many lines, DefaultLines when 0
 }

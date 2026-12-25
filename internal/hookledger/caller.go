@@ -18,7 +18,7 @@ import (
 //
 // The notes are kept for the user, not in a project, because a server can
 // answer for a project other than the one the call was made in. A note holds
-// a hash and nothing else.
+// a hash of the agent's id, a mark (forget.go), or both, and nothing else.
 const (
 	callerDir = "callers"
 	// callerKeep is how long a note can be of use: a call reaches the server
@@ -28,6 +28,8 @@ const (
 	callerIDLen = 16
 	// agentMark sets the agent apart from the session in a session key.
 	agentMark = "_sub_"
+	// noteSep sets the mark apart from the agent in a note.
+	noteSep = "|"
 )
 
 // ConversationID is the session id the ledger keeps for a call: the session's
@@ -49,61 +51,87 @@ func MainSession(id string) string {
 // AgentKey names an agent without its id.
 func AgentKey(agentID string) string { return Hash("agent\x00" + agentID)[:callerIDLen] }
 
-func callersDir() (string, bool) {
+// stateDir is the folder name of the user's own state directory.
+func stateDir(name string) (string, bool) {
 	home, err := os.UserHomeDir()
 	if err != nil || !filepath.IsAbs(home) {
 		return "", false
 	}
-	return filepath.Join(home, ".graphlume", callerDir), true
+	return filepath.Join(home, ".graphlume", name), true
 }
 
-// NoteCaller notes that the helper agent agentID makes the call callID. Best
-// effort: without the note the server takes the call for the main
-// conversation's.
-func NoteCaller(callID, agentID string, now time.Time) {
-	dir, ok := callersDir()
-	if !ok || callID == "" || agentID == "" {
+// NoteCaller notes what the call callID does not say of itself: the helper
+// agent agentID that makes it, if one does, and the last time its conversation
+// lost what it had been sent (Forgot), if it ever did. A call with neither
+// leaves no note. Best effort: without the note the server takes the call for
+// the main conversation's, with all it was sent.
+func NoteCaller(callID, conversation, agentID string, now time.Time) {
+	dir, ok := stateDir(callerDir)
+	if !ok || callID == "" {
+		return
+	}
+	note := ""
+	if agentID != "" {
+		note = AgentKey(agentID)
+	}
+	if mark := Forgot(conversation); mark != "" {
+		note += noteSep + mark
+	}
+	if note == "" {
 		return
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return
 	}
-	pruneCallers(dir, now)
+	pruneOlder(dir, now, callerKeep)
 	f, err := os.OpenFile(filepath.Join(dir, Hash(callID)), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: a hash under the user's own state directory
 	if err != nil {
 		return
 	}
-	_, _ = f.WriteString(AgentKey(agentID))
+	_, _ = f.WriteString(note)
 	_ = f.Close()
 }
 
-// Caller is the AgentKey of the helper agent that made the call callID, empty
-// for the main conversation and for a call no hook noted.
-func Caller(callID string) string {
-	dir, ok := callersDir()
+// Caller is what the note of the call callID says: the AgentKey of the helper
+// agent that made it, empty for the main conversation, and its conversation's
+// mark (Forgot). Both are empty for a call no hook noted.
+func Caller(callID string) (agent, forgot string) {
+	dir, ok := stateDir(callerDir)
 	if !ok || callID == "" {
-		return ""
+		return "", ""
 	}
-	p := filepath.Join(dir, Hash(callID))
+	agent, forgot, _ = strings.Cut(readNote(filepath.Join(dir, Hash(callID)), callerIDLen+len(noteSep)+forgetLen), noteSep)
+	if len(agent) != callerIDLen {
+		agent = ""
+	}
+	if len(forgot) != forgetLen {
+		forgot = ""
+	}
+	return agent, forgot
+}
+
+// readNote is the text of a note of at most limit bytes, empty when there is
+// none or it is anything else.
+func readNote(p string, limit int) string {
 	fi, err := os.Lstat(p)
-	if err != nil || !fi.Mode().IsRegular() || fi.Size() != callerIDLen {
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > int64(limit) {
 		return ""
 	}
-	b, err := os.ReadFile(p) //nolint:gosec // G304: as in NoteCaller
+	b, err := os.ReadFile(p) //nolint:gosec // G304: a hash under the user's own state directory
 	if err != nil {
 		return ""
 	}
 	return string(b)
 }
 
-// pruneCallers removes the notes of calls long over.
-func pruneCallers(dir string, now time.Time) {
+// pruneOlder removes the notes in dir made longer than keep ago.
+func pruneOlder(dir string, now time.Time, keep time.Duration) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
 	for _, e := range entries {
-		if fi, err := e.Info(); err == nil && fi.Mode().IsRegular() && now.Sub(fi.ModTime()) > callerKeep {
+		if fi, err := e.Info(); err == nil && fi.Mode().IsRegular() && now.Sub(fi.ModTime()) > keep {
 			_ = os.Remove(filepath.Join(dir, e.Name()))
 		}
 	}
