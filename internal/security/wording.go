@@ -69,13 +69,159 @@ func hideValue(out []span, text, key string, cat Category, sep int, parts []span
 	}
 	if !isNoSecret(key, whole.String()) {
 		for _, p := range parts {
-			out = appendAround(out, text, p.start, p.end, cat)
+			out = appendPieces(out, text, p, cat)
 		}
 	}
 	if len(out) == n {
 		return out, sep + 1
 	}
 	return out, parts[len(parts)-1].end
+}
+
+// appendPieces adds p without the placeholders in it. The signs a value starts
+// with belong to it; those between two placeholders do not.
+func appendPieces(out []span, text string, p span, cat Category) []span {
+	if s, _, ok := nextPlaceholder(text[:p.end], p.start); !ok {
+		return append(out, span{start: p.start, end: p.end, cat: cat, structured: true})
+	} else if strings.IndexFunc(text[p.start:s], isWordRune) >= 0 {
+		out = append(out, span{start: p.start, end: s, cat: cat, structured: true})
+		p.start = s
+	}
+	return appendAround(out, text, p.start, p.end, cat)
+}
+
+// appendWholeValues adds the values that end where their format says, beside
+// what appendAssignments takes.
+func appendWholeValues(out []span, text string, f format) []span {
+	for i := 0; i < len(text); i++ {
+		if text[i] != ':' && text[i] != '=' {
+			continue
+		}
+		sepEnd := i + 1
+		if text[i] == ':' && sepEnd < len(text) && text[sepEnd] == '=' {
+			sepEnd++
+		}
+		after := i
+		key, ok := keyBefore(text, i)
+		if ok {
+			ok = classifyKey(key) == keyStrong
+		} else if key, ok = indexedName(text, i); ok && text[i] == '=' {
+			out = appendLiteral(out, text, key, sepEnd, f)
+			continue
+		} else if key, ok = nameAbove(text, i); ok && text[i] == ':' && f.has(formatJSON) {
+			out = appendLiteral(out, text, key, sepEnd, f)
+			continue
+		} else {
+			continue
+		}
+		if !ok {
+			continue
+		}
+		if out, after = valueBelow(out, text, key, i, sepEnd, f); after == i && (text[i] == ':' && f.has(formatYAML) || f.has(formatIni)) && opensEntry(text, i+1) {
+			// The line is read only for the one name that opens it.
+			if cat, ok := secretName(key); ok {
+				out, after = settingValue(out, text, key, cat, i, sepEnd, f)
+			}
+		}
+		i = max(i, after-1)
+	}
+	return out
+}
+
+// appendLiteral adds the quoted literal at i, the value of key.
+func appendLiteral(out []span, text, key string, i int, f format) []span {
+	cat, ok := secretName(key)
+	if !ok {
+		return out
+	}
+	le, _ := lineAt(text, i)
+	if i = openingQuote(text, skipBlanks(text, i, le), le); i < 0 {
+		return out
+	}
+	s, e, _, _ := literalAt(text, i, len(text), f)
+	if !holdsSecret(key, text[s:e]) {
+		return out
+	}
+	return append(out, span{start: s, end: e, cat: cat, structured: true})
+}
+
+// isArgument reports that val is the value of name in a list of arguments. One
+// word with a digit in it is, wherever it stands. Several words are when next
+// says that they come right after the name: further along they are a message
+// or, as in String("token", "", "the token to use"), a help text.
+func isArgument(name, val string, next bool) bool {
+	if _, ok := secretName(name); !ok || name[0] == '$' {
+		return false // "$TOKEN" is a use of it
+	}
+	if strings.ContainsAny(val, " \t") {
+		return next && holdsSecret(name, val)
+	}
+	return strings.ContainsAny(val, "0123456789") && configValue(name, val)
+}
+
+// appendArguments adds the literals after a credential's name in a list of
+// arguments, on one line.
+func appendArguments(out []span, text string) []span {
+	name, nameEnd, seen := "", 0, 0
+	for i := 0; i < len(text); i++ {
+		switch text[i] {
+		case '\n':
+			seen = 0
+			fallthrough
+		case ')', '}', ';':
+			name = "" // the list ends
+			continue
+		}
+		q := text[i]
+		if q != '"' && q != '\'' && q != '`' {
+			continue
+		}
+		j := i + 1
+		for j < len(text) && text[j] != q && text[j] != '\n' {
+			if text[j] == '\\' {
+				j++
+			}
+			j++
+		}
+		if j >= len(text) || text[j] == '\n' || seen == maxLiteralScan {
+			// Never closed, or a line with no end of them: on to the next.
+			if n := strings.IndexByte(text[i:], '\n'); n >= 0 {
+				i += n - 1
+				continue
+			}
+			return out
+		}
+		seen++
+		switch val := text[i+1 : j]; {
+		case isCredentialName(val):
+			name, nameEnd = val, j+1
+		case name != "" && isArgument(name, val, strings.Trim(text[nameEnd:min(i, nameEnd+maxTypeLen)], " \t") == ","):
+			out = append(out, span{start: i + 1, end: j, cat: categoryForKey(name)})
+		}
+		i = j
+	}
+	return out
+}
+
+// scanWhole finds the values that end where their format says, and those that
+// stand away from their name.
+func scanWhole(text string, f format) []span {
+	var out []span
+	if strings.Contains(text, "://") {
+		out = appendURLPasswords(out, text)
+	}
+	if strings.ContainsAny(text, ":=") {
+		out = appendWholeValues(out, text, f)
+	}
+	out = appendStatements(out, text, f)
+	if !f.has(formatXML | formatJSON | formatYAML) {
+		out = appendArguments(out, text)
+	}
+	out = appendElements(out, text, true)
+	if f.has(formatXML) {
+		out = appendMarkup(out, text, true)
+	}
+	return fold(out, text)
 }
 
 // valueLines are the lines of a YAML value from i on, where the value or its
@@ -135,7 +281,7 @@ func settingValue(out []span, text, key string, cat Category, sep, i int, f form
 		return out, sep
 	}
 	if val := text[parts[0].start:parts[0].end]; len(parts) == 1 && !tagged && !strings.ContainsAny(val, " \t") &&
-		(isCodeName(val) || !dottedIdentRE.MatchString(val)) {
+		(isCodeName(val, true) || !dottedIdentRE.MatchString(val)) {
 		return out, sep
 	}
 	return hideValue(out, text, key, cat, sep, parts)

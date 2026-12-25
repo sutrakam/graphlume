@@ -212,20 +212,22 @@ func (s span) rank() int {
 
 func candidates(text string) []span { return candidatesIn(text, formatUnknown) }
 
+// candidatesIn unites what the rules for one value find with the values that
+// end where their format says (wording.go, statements.go). The second only
+// adds: neither changes what the other hides.
 func candidatesIn(text string, f format) []span {
+	if f == formatUnknown {
+		f = sniffFormat(text)
+	}
+	return union(candidatesOf(text, f, scan), candidatesOf(text, f, scanWhole))
+}
+
+func candidatesOf(text string, f format, scan func(string, format) []span) []span {
 	var joined []span
 	if strings.Contains(text, redactPrefix) {
 		text, joined = joinPlaceholders(text)
 	}
 	out := beyond(scan(text, f), joined)
-	if len(joined) > 0 || strings.Contains(text, redactPrefix) {
-		out = closePlaceholders(text, out)
-	}
-	if !f.has(formatShell|formatDocker) && len(out) > 0 {
-		if more := literalsAfter(text, out, f); len(more) > 0 {
-			out = union(out, more)
-		}
-	}
 	if f.has(formatProperties) && len(out) > 0 {
 		if more := linesAfter(text, out); len(more) > 0 {
 			out = union(out, more)
@@ -250,21 +252,6 @@ func candidatesIn(text string, f format) []span {
 	slices.SortFunc(all, func(a, b span) int { return a.start - b.start })
 	wider := beyond(scan(overwrite(text, tokens), f), all)
 	return union(out, wider)
-}
-
-// closePlaceholders makes a span that ends inside a placeholder take in all of
-// it, so that no piece of one is left. The spans are in order.
-func closePlaceholders(text string, spans []span) []span {
-	s, e, ok := nextPlaceholder(text, 0)
-	for i := range spans {
-		for ok && e < spans[i].end {
-			s, e, ok = nextPlaceholder(text, e)
-		}
-		if ok && s < spans[i].end {
-			spans[i].end = e
-		}
-	}
-	return spans
 }
 
 // beyond drops the spans that hold nothing but what is in known, and makes the
@@ -296,6 +283,9 @@ func beyond(spans, known []span) []span {
 // union is the spans of both, in order, with those that overlap made one that
 // is called what the widest of them is.
 func union(a, b []span) []span {
+	if len(b) == 0 {
+		return a
+	}
 	all := append(slices.Clone(a), b...)
 	slices.SortStableFunc(all, func(x, y span) int { return x.start - y.start })
 	out := all[:0]
@@ -313,21 +303,21 @@ func union(a, b []span) []span {
 	return out
 }
 
+// sniffFormat reads the format of text with no path. A manifest or a settings
+// file printed by a command says what it is by how it opens.
+func sniffFormat(text string) format {
+	switch t := strings.TrimLeft(text, " \t\r\n"); {
+	case t == "":
+	case t[0] == '{' || t[0] == '[':
+		return formatUnknown | formatJSON
+	case t[0] == '<':
+		return formatUnknown | formatXML
+	}
+	return formatUnknown
+}
+
 func scan(text string, f format) []span {
 	sig := prescan(text)
-	if f == formatUnknown {
-		// A manifest or a settings file printed by a command says what it is
-		// by how it opens.
-		switch t := strings.TrimLeft(text, " \t\r\n"); {
-		case t == "":
-			return nil
-		case t[0] == '{' || t[0] == '[':
-			f |= formatJSON
-		case t[0] == '<':
-			f |= formatXML
-		}
-	}
-
 	var out []span
 	for i := range detectors {
 		d := &detectors[i]
@@ -345,9 +335,6 @@ func scan(text string, f format) []span {
 			}
 		}
 	}
-	if sig.at {
-		out = appendURLPasswords(out, text)
-	}
 	if sig.assign {
 		out = appendAssignments(out, text, f)
 	}
@@ -362,11 +349,10 @@ func scan(text string, f format) []span {
 	}
 	out = appendAuthorization(out, text, f)
 	out = appendFlags(out, text, f)
-	out = appendStatements(out, text, f)
-	out = appendElements(out, text)
+	out = appendElements(out, text, false)
 	out = appendLineForms(out, text, f)
 	if f.has(formatXML) {
-		out = appendMarkup(out, text)
+		out = appendMarkup(out, text, false)
 	}
 	if f.has(formatYAML | formatUnknown) {
 		out = appendManifests(out, text, f)
@@ -374,6 +360,11 @@ func scan(text string, f format) []span {
 	if f.has(formatJSON) && (manifestPair(text) || manifestSecret(text)) {
 		out = appendObjects(out, text, 0, len(text), false, formatJSON)
 	}
+	return fold(out, text)
+}
+
+// fold puts the candidates in order and joins those that overlap.
+func fold(out []span, text string) []span {
 	if len(out) < 2 {
 		return out
 	}
@@ -495,38 +486,19 @@ func appendAssignments(out []span, text string, f format) []span {
 			continue // `password::`, read at its last colon
 		}
 		literalOnly := false // the operator or the type asks for a quoted value
-		indexed := false     // d["password"] = "x", where a label is as likely
 		key, ok := keyBefore(text, i)
 		switch {
 		case ok && classifyKey(key) != keyNone:
 			if c == ':' && text[i-1] == ':' {
 				literalOnly = true
 			}
-			var next int
-			if out, next = valueBelow(out, text, key, i, sepEnd, f); next > i {
-				i = next - 1
-				continue
-			}
-			if c == ':' && f.has(formatYAML) || f.has(formatIni) {
-				// The line is read only for the one name that opens it.
-				if cat, ok := secretName(key); ok && opensEntry(text, i+1) {
-					if out, next = settingValue(out, text, key, cat, i, sepEnd, f); next > i {
-						i = next - 1
-						continue
-					}
-				}
-			}
 		case c == ':' || sepEnd == i+1:
 			if key, ok = operatorName(text, i); ok {
 				literalOnly = !f.has(formatMake)
-			} else if key, ok = declaredName(text, i, sepEnd); ok {
-				literalOnly = true
-			} else if key, ok = indexedName(text, i); ok && c == '=' {
-				literalOnly, indexed = true, true
-			} else if key, ok = nameAbove(text, i); ok && c == ':' && f.has(formatJSON) && classifyKey(key) == keyStrong {
-				literalOnly = true
-			} else {
+			} else if key, ok = declaredName(text, i, sepEnd); !ok {
 				continue
+			} else {
+				literalOnly = true
 			}
 		default:
 			continue
@@ -537,9 +509,6 @@ func appendAssignments(out []span, text string, f format) []span {
 		}
 
 		val := text[vs:ve]
-		if indexed && (!quoted || !holdsSecret(key, val)) {
-			continue
-		}
 		if literalOnly && !quoted && !(credentialLiteral(val) && hasLetterAndDigit(val) && strings.IndexByte(val, '(') < 0) {
 			continue
 		}
@@ -823,9 +792,9 @@ func appendShellDefaults(out []span, text string) []span {
 const maxLiteralScan = 64
 
 func namedLiteralsInLine(out []span, text string, ls, le int, f format) []span {
-	named, single := false, false
+	named := false
 	var cat Category
-	seen, nameAt := 0, 0
+	seen := 0
 	for i := ls; i < le && seen < maxLiteralScan; i++ {
 		q := text[i]
 		if q == '}' && f.has(formatJSON|formatYAML) {
@@ -857,27 +826,12 @@ func namedLiteralsInLine(out []span, text string, ls, le int, f format) []span {
 			// the kind of a manifest, whose name follows
 		case isCredentialName(val):
 			named, cat = true, categoryForKey(val)
-			nameAt = seen
-			_, single = secretName(val)
-			single = single && val[0] != '$' // "$TOKEN" is a use of it: a message may follow
-		case named && (credentialLiteral(val) || single && seen == nameAt+1 && follows(text[ls:i]) && strings.ContainsAny(val, " \t0123456789") && holdsSecret("", val)) && (!f.has(formatXML) || holdsValue(text[ls:i])):
+		case named && credentialLiteral(val) && (!f.has(formatXML) || holdsValue(text[ls:i])):
 			out = append(out, span{start: i + 1, end: j, cat: cat})
 		}
 		i = j
 	}
 	return out
-}
-
-// follows reports that a literal opened after before is the argument, or the
-// value, right after the last one. A phrase of plain words further along is a
-// message.
-func follows(before string) bool {
-	before = strings.TrimRight(before, " \t")
-	if before == "" || before[len(before)-1] != ',' {
-		return false
-	}
-	before = strings.TrimRight(before[:len(before)-1], " \t")
-	return before != "" && strings.IndexByte("\"'`", before[len(before)-1]) >= 0
 }
 
 // holdsValue reports whether a literal in markup, opened after before, may be

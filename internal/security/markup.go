@@ -11,7 +11,7 @@ const maxTagLen = 1 << 16
 
 // appendElements finds <password>hunter2</password> in text of any kind. It
 // starts from the closing tags, which are rare outside markup.
-func appendElements(out []span, text string) []span {
+func appendElements(out []span, text string, whole bool) []span {
 	gt, lt := -1, -1 // the last '>' before p, and the last '<' before that
 	cdata := -1      // the last CDATA mark before p
 	for base := 0; ; {
@@ -53,7 +53,7 @@ func appendElements(out []span, text string) []span {
 		if from < 0 || !strings.HasPrefix(text[from+1:open+1], tag) {
 			continue
 		}
-		if s, ok := elementText(text, vs, p, localName(tag), false); ok {
+		if s, ok := elementText(text, vs, p, localName(tag), false, whole); ok {
 			s.cat = cat
 			out = append(out, s)
 		}
@@ -63,38 +63,40 @@ func appendElements(out []span, text string) []span {
 const cdataOpen = "<![CDATA["
 
 // elementText is the credential text[vs:ve] holds, without the white space
-// and the CDATA mark around it. labelled
-// is for an element that translations are written in
-// (<string name="password">Passwort</string>): one word then has to look like
-// a credential.
-func elementText(text string, vs, ve int, name string, labelled bool) (span, bool) {
+// and the CDATA mark around it. Text of several words is a label. labelled
+// is for an element that is named in an attribute, as translations are too
+// (<string name="password">Passwort</string>): the text then has to look like
+// a credential. whole is for the rules of scanWhole: text of several words
+// is a credential too, and labelled is only said of the elements that
+// translations are written in.
+func elementText(text string, vs, ve int, name string, labelled, whole bool) (span, bool) {
 	body := strings.TrimSpace(text[vs:ve])
 	vs += strings.Index(text[vs:ve], body)
 	if rest, ok := strings.CutPrefix(body, cdataOpen); ok {
 		body = strings.TrimSuffix(rest, "]]>")
 		vs += len(cdataOpen)
 	}
-	if body == "" || strings.ContainsAny(body, "\r\n<") || !holdsSecret(name, body) {
+	several := strings.ContainsAny(body, " \t")
+	if body == "" || strings.ContainsAny(body, "\r\n<") || several && !whole || !holdsSecret(name, body) {
 		return span{}, false
 	}
 	if body[0] == '{' && body[len(body)-1] == '}' && !strings.ContainsAny(body, "=/+") {
 		return span{}, false // {password}: a component's expression
 	}
-	if strings.ContainsAny(body, " \t") {
-		return span{start: vs, end: vs + len(body), structured: true}, true
-	}
-	if strings.ContainsAny(body, "()") || isCodeName(body) {
+	if !several && (strings.ContainsAny(body, "()") || isCodeName(body, whole)) {
 		return span{}, false
 	}
-	if labelled && (!credentialLiteral(strings.TrimRight(body, ":?!.*")) || !hasLetterAndDigit(body) && !isASCII(body)) {
+	if labelled && !several && (!credentialLiteral(strings.TrimRight(body, ":?!.*")) || !hasLetterAndDigit(body) && !isASCII(body)) {
 		return span{}, false
 	}
 	return span{start: vs, end: vs + len(body), structured: true}, true
 }
 
-// isCodeName is a dotted name such as process.env.PASSWORD. With a digit in it
-// it could as well be a password with a dot.
-func isCodeName(s string) bool { return dottedIdentRE.MatchString(s) && !hasLetterAndDigit(s) }
+// isCodeName is a dotted name such as process.env.PASSWORD. For scanWhole
+// one with a digit in it is not: it could be a password with a dot.
+func isCodeName(s string, whole bool) bool {
+	return dottedIdentRE.MatchString(s) && !(whole && hasLetterAndDigit(s))
+}
 
 func isASCII(s string) bool {
 	for i := 0; i < len(s); i++ {
@@ -116,7 +118,7 @@ func localName(tag string) string {
 //	<add key="ApiToken" value="x"/>
 //	<property><name>db.password</name><value>x</value></property>
 //	<key>Password</key><string>x</string>
-func appendMarkup(out []span, text string) []span {
+func appendMarkup(out []span, text string, whole bool) []span {
 	var named string // the credential the open element's attribute names
 	var last string  // the credential the last <name> or <key> element named
 	var tag string
@@ -159,9 +161,9 @@ func appendMarkup(out []span, text string) []span {
 						last = body
 					}
 				case named != "":
-					out = appendElementText(out, text, textFrom, lt, named, strings.EqualFold(tag, "string") || strings.EqualFold(tag, "item"))
+					out = appendElementText(out, text, textFrom, lt, named, !whole || strings.EqualFold(tag, "string") || strings.EqualFold(tag, "item"), whole)
 				case last != "" && (strings.EqualFold(tag, "value") || strings.EqualFold(tag, "string")):
-					out = appendElementText(out, text, textFrom, lt, last, false)
+					out = appendElementText(out, text, textFrom, lt, last, false, whole)
 					last = ""
 				}
 			}
@@ -182,8 +184,8 @@ func appendMarkup(out []span, text string) []span {
 			name = named
 		}
 		if tag, named = opened, name; name != "" && value.end > value.start &&
-			!strings.ContainsAny(text[value.start:value.end], "\r\n()") &&
-			!isCodeName(text[value.start:value.end]) && holdsSecret(name, text[value.start:value.end]) {
+			!strings.ContainsAny(text[value.start:value.end], "\r\n()") && (whole || !strings.ContainsAny(text[value.start:value.end], " \t")) &&
+			!isCodeName(text[value.start:value.end], whole) && holdsSecret(name, text[value.start:value.end]) {
 			value.cat = categoryForKey(name)
 			out = append(out, value)
 		}
@@ -195,8 +197,8 @@ func appendMarkup(out []span, text string) []span {
 	return out
 }
 
-func appendElementText(out []span, text string, vs, ve int, name string, labelled bool) []span {
-	if s, ok := elementText(text, vs, ve, name, labelled); ok {
+func appendElementText(out []span, text string, vs, ve int, name string, labelled, whole bool) []span {
+	if s, ok := elementText(text, vs, ve, name, labelled, whole); ok {
 		s.cat = categoryForKey(name)
 		out = append(out, s)
 	}

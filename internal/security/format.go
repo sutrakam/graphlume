@@ -105,7 +105,7 @@ var measureWords = wordSet(
 	"issuer", "store", "hint", "label", "placeholder", "title", "message", "error", "help", "description",
 	"regex", "pattern", "rule", "rules", "strength", "ref", "source", "scope", "scopes", "audience", "mode",
 	"class", "selector", "budget", "usage", "rate", "interval", "period", "stdin", "prompt",
-	"authentication", "encryption", "tokens", "dialog", "command", "process", "cmd", "env", "var", "variable", "generator", "service", "validator")
+	"authentication", "encryption", "tokens", "dialog", "command", "cmd", "env", "var", "variable", "generator", "service", "validator")
 
 var qualifierWords = wordSet(
 	"max", "min", "num", "number", "count", "total", "use", "uses", "has", "is", "enable", "disable", "require",

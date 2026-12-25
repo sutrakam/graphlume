@@ -325,10 +325,17 @@ func appendLogicalValue(out []span, text, name string, cat Category, vs, le int,
 	if hasPlaceholder(val) {
 		// An earlier pass took part of it; the rest is still the value.
 		for _, p := range parts {
-			// A name in the value whose own value was taken: password:[...]
-			if n := skipName(text, p.start, p.end); n < p.end-1 && (text[n] == ':' || text[n] == '=') && isCredentialName(text[p.start:n]) {
-				if _, _, ok := placeholderAt(text, skipAny(text, n+1, p.end, "\"' \t")); ok {
-					p.start = n + 1
+			if at, end, ok := nextPlaceholder(text[:p.end], p.start); ok {
+				before := strings.TrimRight(text[p.start:at], "\"' \t")
+				if strings.HasSuffix(before, "=") || before == "Some" || before == "Just" {
+					continue // it stands for a value inside this one: a=b="x"
+				}
+				// Words around it that the earlier pass left on purpose.
+				if !spaces && isMessage(text[p.start:at]) {
+					p.start = at
+				}
+				if !spaces && isMessage(text[end:p.end]) {
+					p.end = end
 				}
 			}
 			out = appendAround(out, text, p.start, p.end, cat)
@@ -342,7 +349,7 @@ func appendLogicalValue(out []span, text, name string, cat Category, vs, le int,
 			parts[len(parts)-1].end--
 		}
 	}
-	if isNoSecret(name, val) || len(parts) < 2 && !holdsSecret(name, val) {
+	if !configValue(name, val) || !spaces && isMessage(val) {
 		return out
 	}
 	for _, p := range parts {
@@ -549,31 +556,6 @@ func appendProperties(out []span, text string) []span {
 	return out
 }
 
-// literalsAfter finds the literal that follows an unquoted value on its line
-// (`pwd=x "y"`), for each span that is one. In a shell it is another argument.
-func literalsAfter(text string, spans []span, f format) []span {
-	var out []span
-	for _, s := range spans {
-		b := strings.TrimRight(text[:s.start], " \t")
-		if b == "" || b[len(b)-1] != '=' && b[len(b)-1] != ':' {
-			continue
-		}
-		le, _ := lineAt(text[:min(len(text), s.end+maxHeaderLen)], s.end)
-		if i := skipBlanks(text, s.end, le); i > s.end && i < le {
-			out = appendNextLiteral(out, text, i, le, s.cat, f)
-		}
-	}
-	return out
-}
-
-func appendNextLiteral(out []span, text string, i, le int, cat Category, f format) []span {
-	s, e, _, quoted := literalAt(text, i, le, f)
-	if quoted && e < le && text[e] == text[s-1] && configValue(string(cat), text[s:e]) && strings.IndexFunc(text[s:e], isWordRune) >= 0 {
-		out = append(out, span{start: s, end: e, cat: cat, structured: true})
-	}
-	return out
-}
-
 // appendLeftovers finds what earlier rules left of a value they took the first
 // part of, and with it the sign that there was more: the literal in
 // `token = Some "x"`, stored as `token = [REDACTED:generic-token] "x"`, and
@@ -599,13 +581,11 @@ func appendLeftovers(out []span, text string, f format) []span {
 		}
 		le, next := lineAt(text[:min(len(text), base+maxHeaderLen)], base)
 		i := skipBlanks(text, base, le)
-		if i > base && i < le && f.has(formatIni) && opensEntry(text, b) {
-			out = appendAround(out, text, i, le, cat)
-			continue
-		}
 		if i > base && i < le && !f.has(formatShell|formatDocker) {
 			// In a shell the next word is a command.
-			out = appendNextLiteral(out, text, i, le, cat, f)
+			if s, e, _, quoted := literalAt(text, i, le, f); quoted && e < le && text[e] == text[s-1] && configValue("password", text[s:e]) && strings.IndexFunc(text[s:e], isWordRune) >= 0 {
+				out = append(out, span{start: s, end: e, cat: cat, structured: true})
+			}
 			continue
 		}
 		if !f.has(formatProperties) || strings.Trim(text[i:le], `\`) != "" {

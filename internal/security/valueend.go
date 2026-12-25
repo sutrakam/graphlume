@@ -489,15 +489,6 @@ func joinPlaceholders(text string) (filled string, joined []span) {
 			break
 		}
 		at = e
-		if s > 0 && text[s-1] == ':' && e < len(text) && text[e] == '@' && strings.HasPrefix(text[s:], redactPrefix+string(CategoryConnectionString)) {
-			rest := text[e+1 : min(len(text), e+maxHeaderLen)]
-			if n := strings.IndexFunc(rest, func(r rune) bool { return r == '"' || r == '\'' || r < 0x80 && isSpaceByte(byte(r)) }); n >= 0 {
-				rest = rest[:n]
-			}
-			if strings.IndexByte(rest, '@') < 0 {
-				continue // all of a URL's password
-			}
-		}
 		if isJoined(text, s, e) {
 			joined = append(joined, span{start: s, end: e})
 		}
@@ -537,22 +528,14 @@ func hasPlaceholder(val string) bool {
 }
 
 // appendAround adds text[s:e] without the placeholders in it: what an earlier
-// pass left of a value that is known to be one. What stands between two
-// placeholders loses the signs before its first letter; the value's own
-// first signs belong to it.
+// pass left of a value that is known to be one.
 func appendAround(out []span, text string, s, e int, cat Category) []span {
-	first := s
 	add := func(s, e int) {
-		w := s
-		for ; w < e && !isWordByte(text[w]); w++ {
+		for ; s < e && !isWordByte(text[s]); s++ {
 		}
-		if w == e {
-			return
+		if s < e {
+			out = append(out, span{start: s, end: e, cat: cat, structured: true})
 		}
-		if s > first {
-			s = w
-		}
-		out = append(out, span{start: s, end: e, cat: cat, structured: true})
 	}
 	for {
 		p, end, ok := nextPlaceholder(text[:e], s)

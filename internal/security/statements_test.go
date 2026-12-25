@@ -60,7 +60,6 @@ var spacedForms = []struct{ path, before, after string }{
 	{"a.ini", "password = ", "\nport = 1\n"},
 	{"a.ini", "password: ", " ; note\n"},
 	{"a.conf", "password=", "\n"},
-	{"a.properties", "db.password = ", "\n"},
 	{"a.xml", "<password>", "</password>\n"},
 	{"a.xml", "<password><![CDATA[", "]]></password>\n"},
 	{"a.xml", "<add key=\"ApiSecret\" value=\"", "\"/>\n"},

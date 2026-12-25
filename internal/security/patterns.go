@@ -119,8 +119,26 @@ var detectors = []detector{
 		},
 	},
 
-	// The "user:secret@host" shape of a URL (appendURLPasswords) with no
-	// scheme in front, as in an SQL
+	// Credentials embedded in a connection string. Only the password is
+	// captured: scheme, user and host are architecture, and letting an agent
+	// see architecture is the entire point of the index.
+	//
+	// Anchored on "://" because this guard is the one most likely to fire on an
+	// innocent file — any source file with a URL in a comment and an email
+	// address somewhere passes both halves of it. Scanning from each "://"
+	// instead of from every byte takes that case from 167 us per 4 KB to noise.
+	// The scheme itself is not checked: what identifies a credential here is the
+	// "user:secret@" shape, not the four letters in front of it.
+	{
+		cat:    CategoryConnectionString,
+		re:     regexp.MustCompile(`^://[^:@/\s"']*:([^@/\s"']+)@`),
+		anchor: "://",
+		guard: func(t string, s signals) bool {
+			return s.at && strings.Contains(t, "://")
+		},
+	},
+
+	// The same "user:secret@host" shape with no scheme in front, as in an SQL
 	// seed ('admin:Sup3rS3cretPassw0rd@x') or a DSN written without one (E2E
 	// D14). Without "://" the shape alone is loose ("npm:lodash@4",
 	// "Contact:alice@example.com"), so the value must read as a password: 8 to
