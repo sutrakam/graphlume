@@ -614,8 +614,12 @@ function homeView() {
     const li = h('li', { class: 'plain-row busy', text: waiting });
     ask(tool).then((a) => {
       li.className = '';
+      // A failed answer has nothing to count; the words about how an answer
+      // was shortened are for an agent, so the figure is read after them.
+      if (a.failed) throw new Error(toolFailure(a));
+      const found = foundLine(a);
       li.replaceChildren(h('a', { class: 'row-link', href },
-        h('span', { class: 't', text: title(a.summary || '') || a.summary }),
+        h('span', { class: 't', text: title(found) || found }),
         h('span', { class: 's', text: detail })));
     }).catch(() => {
       li.className = 'plain-row';
@@ -634,7 +638,7 @@ function homeView() {
     }, 'Every answer here is only as complete as this. The rest are listed as what the index could not see.'),
     statusRow('blindspots', '#/blindspots', 'Looking for what the index could not see', (t) => {
       const m = /^(\d+)/.exec(t);
-      return m && `${count(m[1])} things the index could not see`;
+      return m && `${plural(m[1], 'thing')} the index could not see`;
     }, 'Mostly calls into libraries. Each kind is listed with what fixes it.'));
 
   // A language whose references are mostly unbound answers callers and
@@ -1005,7 +1009,7 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
     const floor = level === 'incomplete' || level === 'low';
     const atLeast = floor ? 'at least ' : '';
     const parts = ['Used directly by ', h('b', { text: `${atLeast}${direct} symbol${direct === '1' ? '' : 's'}` }),
-      '. A change can reach ', h('b', { text: `${atLeast}${Number(direct) + Number(indirect)} symbols` })];
+      '. A change can reach ', h('b', { text: `${atLeast}${plural(Number(direct) + Number(indirect), 'symbol')}` })];
     const n = tests.status === 'fulfilled' ? ((tests.value.page || {}).total ?? (tests.value.items || []).length) : 0;
     if (n) parts.push(', and ', h('b', { text: `${n}${tests.value.truncated ? '+' : ''} test${n === 1 ? '' : 's'}` }), ' reach it');
     parts.push(risk === 'unknown' ? '. Its risk could not be judged.' : `. Risk is ${risk}${orHigher ? ' or higher' : ''}.`);
@@ -2093,13 +2097,15 @@ function healthView() {
   ];
 }
 
+const defaultProfile = (p) => (p && (p.tools || []).length ? ` The default profile (${p.name}) exposes ${p.tools.length}: ${p.tools.join(', ')}.` : '');
+
 function agentsView() {
   const table = h('div', null, loading('Reading the tool list'));
   fetch(`${API}/tools`, { headers: { Accept: 'application/json' } }).then((r) => r.json()).then((body) => {
     const tools = body.tools || [];
     const max = Math.max(...tools.map((t) => t.estimated_tokens), 1);
     table.replaceChildren(
-      h('p', { class: 'sub', text: `${tools.length} tools, about ${body.total_estimated_tokens.toLocaleString('en-US')} tokens of description per request when all are exposed. The default profile exposes seven.` }),
+      h('p', { class: 'sub', text: `${plural(tools.length, 'tool')}, about ${body.total_estimated_tokens.toLocaleString('en-US')} tokens of description per request when all are exposed.${defaultProfile(body.default_profile)}` }),
       h('div', { class: 'table-wrap' }, h('table', { class: 'locked-table' },
         h('colgroup', null,
           h('col', { class: 'col-20' }),
@@ -2317,7 +2323,15 @@ function prImpactView({ base = '', head = '' } = {}) {
    for the next rows by offset. A page never shows part of a list as if it
    were all of it. */
 const MORE_ROWS = 200;
-function pagedInventory({ tool, noun, controls, filterArgs, head, row, onAnswer }) {
+function pagedInventory({ tool, noun, controls, filterArgs, head, row, onAnswer, kept }) {
+  // A control named for the address (data-param) starts from what the address
+  // says and is written back to it when the reader changes it.
+  const named = kept ? controls.filter((c) => c.dataset.param) : [];
+  for (const c of named) {
+    c.value = kept.params[c.dataset.param] || '';
+    if (c.tagName === 'SELECT' && c.selectedIndex < 0) c.selectedIndex = 0;
+  }
+  const remember = () => { if (kept && box.isConnected) keepInAddress(kept.route, { ...kept.params, ...Object.fromEntries(named.map((c) => [c.dataset.param, c.value.trim()])) }); };
   const tbody = h('tbody');
   const count = h('p', { class: 'sub page-count', role: 'status', 'aria-live': 'polite' });
   const more = h('button', { class: 'btn quiet page-more', type: 'button', hidden: true }, `Load ${MORE_ROWS} more`);
@@ -2354,10 +2368,10 @@ function pagedInventory({ tool, noun, controls, filterArgs, head, row, onAnswer 
   }
   more.addEventListener('click', () => load(false));
   let wait = 0;
-  const refilter = () => { clearTimeout(wait); wait = setTimeout(() => load(true), 250); };
+  const refilter = () => { clearTimeout(wait); wait = setTimeout(() => { remember(); load(true); }, 250); };
   for (const c of controls) c.addEventListener(c.tagName === 'SELECT' ? 'change' : 'input', refilter);
   load(true);
-  return [h('form', { class: 'inv-filter', role: 'search', onsubmit: (e) => { e.preventDefault(); load(true); } }, controls), box];
+  return [h('form', { class: 'inv-filter', role: 'search', onsubmit: (e) => { e.preventDefault(); remember(); load(true); } }, controls), box];
 }
 
 /* The names of the tools this project's server registers, asked once per page
@@ -2706,16 +2720,17 @@ function rulesBody(a) {
     p.source && h('p', { class: 'sub', text: `Read from ${p.source}.` }));
 }
 
-function endpointsView() {
-  const method = h('select', { 'aria-label': 'Method', class: 'inv-method' },
+function endpointsView(params) {
+  const method = h('select', { 'data-param': 'method', 'aria-label': 'Method', class: 'inv-method' },
     ['', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => h('option', { value: m, text: m || 'Any method' })));
-  const text = h('input', { type: 'search', class: 'mp-input', 'aria-label': 'Filter routes by path or handler', placeholder: 'Filter by path or handler, e.g. /payments' });
+  const text = h('input', { type: 'search', class: 'mp-input', 'data-param': 'q', 'aria-label': 'Filter routes by path or handler', placeholder: 'Filter by path or handler, e.g. /payments' });
   return [
     h('h1', { class: 'page-title', text: 'HTTP Endpoints & API Surface' }),
     h('p', { class: 'lede', text: 'Every HTTP route the index found, with the function that answers it and where it is declared.' }),
     pagedInventory({
       tool: 'endpoints',
       noun: 'routes',
+      kept: { route: 'endpoints', params },
       controls: [method, text],
       filterArgs: () => ({ ...(method.value ? { method: method.value } : {}), ...(text.value.trim() ? { query: text.value.trim() } : {}) }),
       head: [
@@ -2737,14 +2752,15 @@ function endpointsView() {
   ];
 }
 
-function tablesInventoryView() {
-  const text = h('input', { type: 'search', class: 'mp-input', 'aria-label': 'Filter tables by name', placeholder: 'Filter by table name, e.g. payments' });
+function tablesInventoryView(params) {
+  const text = h('input', { type: 'search', class: 'mp-input', 'data-param': 'q', 'aria-label': 'Filter tables by name', placeholder: 'Filter by table name, e.g. payments' });
   return [
     h('h1', { class: 'page-title', text: 'Database Tables & Storage Surface' }),
     h('p', { class: 'lede', text: 'Relational tables, document collections, and storage stores accessed by repository queries and mutations.' }),
     pagedInventory({
       tool: 'tables',
       noun: 'tables',
+      kept: { route: 'tables', params },
       controls: [text],
       filterArgs: () => (text.value.trim() ? { query: text.value.trim() } : {}),
       head: [
@@ -2989,7 +3005,7 @@ function proofBox(first) {
   };
   const draw = (p) => {
     const can = hub.on && hub.enrich && hub.current && !p.running;
-    box.replaceChildren(proofProgress(p),
+    box.replaceChildren(...[proofProgress(p),
       can && h('button', { type: 'button', class: 'top-action-btn', text: 'Raise accuracy', onclick: async (e) => {
         e.target.disabled = true; e.target.textContent = 'Starting…';
         try {
@@ -2999,7 +3015,7 @@ function proofBox(first) {
         } catch (err) { e.target.disabled = false; e.target.textContent = 'Raise accuracy'; toast(err.message); }
       } }),
       can && h('p', { class: 'why', text: 'Runs the compiler indexers installed for this project in the background; what they prove becomes exact.' }),
-      (p.interrupted || p.phase === 'failed') && copyable('graphlume resolve'));
+      (p.interrupted || p.phase === 'failed') && copyable('graphlume resolve')].filter(Boolean));
   };
   draw(first);
   again();
@@ -3098,7 +3114,11 @@ function mcpFeedView() {
     h('div', { class: 'card-sub', text: sub }));
   return [
     h('h1', { class: 'page-title', text: 'Tool Activity' }),
-    h('p', { class: 'lede', text: 'Every tool call this server has answered since it started, from any caller: counts, time, answer sizes and failures, read from the server itself.' }),
+    h('p', { class: 'lede', text: hub.on
+      ? 'The questions this portal has asked about this project since its server started: how many, how long they took, how large the answers were and what failed.'
+      : 'The questions asked of this server since it started, by this portal and by anything else connected to it: how many, how long they took, how large the answers were and what failed.' }),
+    hub.on && h('p', { class: 'sub' }, 'Agents ask through servers of their own, so their calls are not counted here. ',
+      h('a', { href: '#/savings', text: 'Savings' }), ' shows them when their server keeps an audit log (', h('code', { text: 'graphlume serve --audit-log' }), ').'),
     pending(stats, 'the session stats', (a) => {
       if (a.failed) return emptyState(a);
       const st = a.session_stats || {};
@@ -3136,13 +3156,13 @@ function mcpFeedView() {
               ))
             )
           ))
-        : nothing('No tool calls yet', 'Calls appear here as soon as an agent, the CLI or this portal asks a question.');
+        : nothing('No tool calls yet', 'A call appears here as soon as a page of this portal asks a question.');
       return h('div', null,
         h('div', { class: 'metric-cards' },
           card(String(st.calls || 0), 'Tool calls', `since ${st.since || 'start'}`, 'val-ink'),
-          card(String(st.failures || 0), 'Failures', 'Calls that could not be answered', (st.failures || 0) > 0 ? 'val-caution' : 'val-good'),
+          card(String(st.failures || 0), 'Failures', st.cancelled ? `not counting ${plural(st.cancelled, 'call')} cancelled when a page was left` : 'calls that could not be answered', (st.failures || 0) > 0 ? 'val-caution' : 'val-good'),
           card(String(st.estimated_result_tokens || 0), 'Answer tokens (est.)', 'bytes / 4, no tokenizer', 'val-accent'),
-          card(String(defs.estimated_tokens_per_request || 0), 'Schema tokens per request', `${defs.tools || 0} tools, ${defs.profile || ''} profile`, 'val-ink')),
+          card(String(defs.estimated_tokens_per_request || 0), 'Schema tokens per request', `${plural(defs.tools || 0, 'tool')}, ${defs.profile || ''} profile`, 'val-ink')),
         h('div', { class: 'with-aside' }, body,
           h('aside', null, limitsNote(a), askNote(a))));
     })
@@ -3273,7 +3293,7 @@ function savingsView(params) {
   }
   const seen = () => { if (!document.hidden) load(); };
   document.addEventListener('visibilitychange', seen);
-  daysIn.addEventListener('change', load);
+  daysIn.addEventListener('change', () => { keepInAddress('savings', { days: daysIn.querySelector('select').value }); load(); });
   everyIn.addEventListener('change', () => {
     try { localStorage.setItem(SAVINGS_KEY, everyIn.querySelector('select').value); } catch { /* kept for this visit */ }
     load();
@@ -3416,11 +3436,11 @@ function invariantsView() {
 }
 
 const KEY_STATES = { undeclared: ['read, declared nowhere', 'sev-bad'], unread: ['declared, never read', 'sev-caution'], declared: ['declared and read', 'sev-good'] };
-function configInfraView() {
-  const state = h('select', { 'aria-label': 'Key state', class: 'inv-method' },
+function configInfraView(params) {
+  const state = h('select', { 'data-param': 'state', 'aria-label': 'Key state', class: 'inv-method' },
     [['', 'Every key'], ['undeclared', 'Read but declared nowhere'], ['unread', 'Declared, never read'], ['declared', 'Declared and read']]
       .map(([v, t]) => h('option', { value: v, text: t })));
-  const text = h('input', { type: 'search', class: 'mp-input', 'aria-label': 'Filter keys by name', placeholder: 'Filter by key name, e.g. DATABASE' });
+  const text = h('input', { type: 'search', class: 'mp-input', 'data-param': 'q', 'aria-label': 'Filter keys by name', placeholder: 'Filter by key name, e.g. DATABASE' });
   const cards = h('div', { class: 'metric-cards' });
   return [
     h('h1', { class: 'page-title', text: 'Configuration Keys & Infrastructure' }),
@@ -3428,7 +3448,7 @@ function configInfraView() {
     cards,
     h('section', { class: 'section' }, h('h2', { text: 'Configuration & Environment Keys' }),
       pagedInventory({
-        tool: 'config', noun: 'keys', controls: [state, text],
+        tool: 'config', noun: 'keys', controls: [state, text], kept: { route: 'config', params },
         filterArgs: () => ({ ...(state.value ? { status: state.value } : {}), ...(text.value.trim() ? { query: text.value.trim() } : {}) }),
         onAnswer: (a) => {
           const m = /(\d+) configuration key\(s\): (\d+) read but declared nowhere, (\d+) declared and never read, (\d+) declared and read/.exec(a.summary || '');
@@ -3823,8 +3843,8 @@ function indexesView() {
       if (!r) return h('td', { text: '—' });
       if (r.refused) return h('td', null, h('span', { class: 'muted', title: r.refused, text: 'not cleanable' }));
       const n = (r.present || []).length;
-      const size = r.index_bytes ? ` · ${(r.index_bytes / 1048576).toFixed(r.index_bytes > 10485760 ? 0 : 1)} MB` : '';
-      return h('td', null, h('span', { title: (r.present || []).join(', ') || 'nothing', text: n ? `${n} part${n === 1 ? '' : 's'}${size}` : 'nothing' }));
+      const size = r.index_bytes ? `${(r.index_bytes / 1048576).toFixed(r.index_bytes > 10485760 ? 0 : 1)} MB` : '';
+      return h('td', null, h('span', { title: (r.present || []).join(', ') || 'nothing', text: n ? plural(n, 'part') : 'nothing' }), n > 0 && size && h('span', { class: 'fresh', text: size }));
     };
     const pick = (p) => h('td', { class: 'pick' }, h('input', { type: 'checkbox', 'data-id': p.id, 'aria-label': `Select ${p.name} for cleanup`, checked: clean.sel.has(p.id), onchange: (e) => {
       if (e.target.checked) clean.sel.add(p.id); else clean.sel.delete(p.id);
@@ -3834,22 +3854,26 @@ function indexesView() {
       clean.sel = new Set([p.id]); clean.plan = null; clean.result = null; draw(); renderPanel();
       panelBox.scrollIntoView({ block: 'nearest' }); const first = panelBox.querySelector('input,button'); if (first) first.focus();
     } });
+    // The id is what a terminal command takes. It is the name, unless two
+    // projects share one; then the column is worth its width.
+    const ids = ps.some((p) => p.id !== p.name);
     const row = (p) => h('tr', null,
       clean.on && pick(p),
-      h('td', null, p.attached && p.status === 'indexed'
+      // The path sits under the name, cut from its start: two projects of one
+      // name differ at the end of theirs.
+      h('td', { class: 'c-name' }, p.attached && p.status === 'indexed'
         ? h('a', { class: 'name', href: projectHref(p.id), text: p.name })
-        : h('span', { class: 'name', text: p.name })),
-      h('td', null, h('code', { text: p.id })),
-      h('td', null, h('span', { class: `hub-status s-${p.status.replace(/\s+/g, '-')}`, text: p.status })),
-      h('td', { text: (p.last_indexed_at ? new Date(p.last_indexed_at).toLocaleString() : '—') +
-        (p.head_matches === false ? ' (HEAD has moved)' : '') }),
-      h('td', { text: (p.languages || []).join(', ') || '—' }),
-      h('td', { class: 'fresh', text: p.status !== 'indexed' ? '—' : [
-        p.head_matches === false ? 'HEAD moved' : null,
-        p.pending_updates ? 'updates pending' : null,
-        p.watcher_running ? 'watcher running' : 'no watcher'].filter(Boolean).join(' · ') }),
+        : h('span', { class: 'name', text: p.name }),
+      h('span', { class: 'idx-path', title: p.path || '' }, h('bdi', { text: p.path || '—' }))),
+      ids && h('td', null, h('code', { class: 'name', text: p.id })),
+      h('td', null, h('span', { class: `hub-status s-${p.status.replace(/\s+/g, '-')}`, text: p.status }),
+        p.status === 'indexed' && h('span', { class: 'fresh', text: [
+          p.head_matches === false ? 'HEAD moved' : null,
+          p.pending_updates ? 'updates pending' : null,
+          p.watcher_running ? 'watcher running' : 'no watcher'].filter(Boolean).join(' · ') })),
+      h('td', { text: p.last_indexed_at ? new Date(p.last_indexed_at).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' }) : '—' }),
+      h('td', { title: (p.languages || []).join(', '), text: (p.languages || []).join(', ') || '—' }),
       clean.on && holds(p),
-      h('td', null, h('span', { class: 'why', text: p.path || '—' })),
       h('td', null, h('div', { class: 'row-actions' }, button(p), cleanBtn(p))));
     const attached = ps.filter((p) => p.attached);
     const available = ps.filter((p) => !p.attached);
@@ -3860,9 +3884,9 @@ function indexesView() {
           for (const box of e.target.closest('table').querySelectorAll('tbody input[data-id]')) box.checked = e.target.checked;
           clean.plan = null; clean.result = null; renderPanel();
         } })),
-        [['Name', 'c-name'], ['ID', 'c-id'], ['Status', 'c-status'], ['Last indexed', 'c-when'], ['Languages', 'c-lang'], ['Freshness', 'c-fresh']].map(([t, c]) => h('th', { class: c, text: t })),
+        [['Name', 'c-name'], ...(ids ? [['ID', 'c-id']] : []), ['Status', 'c-status'], ['Last indexed', 'c-when'], ['Languages', 'c-lang']].map(([t, c]) => h('th', { class: c, text: t })),
         clean.on && h('th', { class: 'c-holds', text: 'Holds' }),
-        h('th', { class: 'c-path', text: 'Path' }), h('th', { class: 'c-act' }))),
+        h('th', { class: 'c-act' }, h('span', { class: 'vh', text: 'Actions' })))),
       h('tbody', null, rows.map(row))));
     box.replaceChildren(
       h('section', { class: 'section' }, h('h2', { text: `Attached (${attached.length})` }),
@@ -3888,6 +3912,21 @@ function indexesView() {
 
 // ---------------------------------------------------------------- router
 
+/* A name can hold a percent sign that starts no escape ("100%"), typed into
+   the address or pasted from a file. It is then read as written. */
+function decoded(text) {
+  try { return decodeURIComponent(text); } catch { return text; }
+}
+
+/* What a reader chose on a page (a filter, a period) is kept in the address,
+   so Back, a reload and a copied link show the same thing. It replaces the
+   entry in the history: a filter is not a page of its own. */
+function keepInAddress(route, values) {
+  const kept = Object.fromEntries(Object.entries(values).filter(([, v]) => v));
+  const query = new URLSearchParams(kept).toString();
+  history.replaceState(history.state, '', `#/${route}${query ? `?${query}` : ''}`);
+}
+
 function parseHash() {
   let raw = location.hash.replace(/^#\/?/, '') || 'home';
   let pathPart = raw;
@@ -3900,14 +3939,13 @@ function parseHash() {
   }
   const params = Object.fromEntries(new URLSearchParams(query));
   const [head, ...rest] = pathPart.split('/');
-  return { head, tail: decodeURIComponent(rest.join('/')), params };
+  return { head, tail: decoded(rest.join('/')), params };
 }
 
 /* An address that names no page says so and offers real ones, rather than
    quietly showing Home as if the link had worked. */
 function unknownRouteView() {
-  let at = location.hash;
-  try { at = decodeURIComponent(at); } catch (_) { /* keep it as typed */ }
+  const at = decoded(location.hash);
   const link = (href, text) => h('li', null, h('a', { href, text }));
   return [nothing(`No page at ${at}`,
     'This address does not match any page in the portal. It may be mistyped, or from a newer or older version.',
@@ -3939,10 +3977,10 @@ function render() {
   else if (head === 'explore') { nodes = exploreView(); section = 'explore'; title = 'Deep Explorer'; }
   else if (head === 'impact') { nodes = prImpactView(params); section = 'impact'; title = 'PR Blast Radius'; }
   else if (head === 'change') { nodes = changeView(params); section = 'change'; title = 'Refactor Planner'; }
-  else if (head === 'endpoints') { nodes = endpointsView(); section = 'endpoints'; title = 'HTTP Endpoints'; }
-  else if (head === 'tables') { nodes = tablesInventoryView(); section = 'tables'; title = 'Database Tables'; }
+  else if (head === 'endpoints') { nodes = endpointsView(params); section = 'endpoints'; title = 'HTTP Endpoints'; }
+  else if (head === 'tables') { nodes = tablesInventoryView(params); section = 'tables'; title = 'Database Tables'; }
   else if (head === 'events') { nodes = eventsInventoryView(); section = 'events'; title = 'Event Bus & Topics'; }
-  else if (head === 'config') { nodes = configInfraView(); section = 'config'; title = 'Config & Infra'; }
+  else if (head === 'config') { nodes = configInfraView(params); section = 'config'; title = 'Config & Infra'; }
   else if (head === 'blindspots') { nodes = blindspotsView(); section = 'blindspots'; title = 'Blindspots'; }
   else if (head === 'doctor') { nodes = doctorView(); section = 'doctor'; title = 'Index health'; }
   else if (head === 'health') { nodes = healthView(); section = 'health'; title = 'Hotspots & Churn'; }
@@ -3969,6 +4007,9 @@ function render() {
     // The map's rail shows a short label; the full name is the tooltip there.
     if (head === 'map') a.title = a.querySelector('.n').textContent; else a.removeAttribute('title');
   }
+  // On a phone the sections are one row that scrolls: keep the open one in it.
+  const side = $('.side'); const cur = side.querySelector('a[aria-current]');
+  if (cur && side.scrollWidth > side.clientWidth) side.scrollLeft = cur.offsetLeft - (side.clientWidth - cur.offsetWidth) / 2;
   const topCrumb = $('#top-crumb');
   if (topCrumb) topCrumb.textContent = section ? title.charAt(0).toUpperCase() + title.slice(1) : title;
   // A symbol's name is shown as written; only section names are capitalised.
@@ -4564,6 +4605,10 @@ if (termForm) termForm.addEventListener('submit', (e) => {
   runTerminalCmd(cmd);
   if (inp) inp.value = '';
 });
+
+/* The address's hash is the page's route, so the skip link moves the focus
+   itself rather than following its #view. */
+$('.skip').addEventListener('click', (e) => { e.preventDefault(); view().focus(); });
 
 /* The hub first: a page opened at the hub's root, or for an index that is no
    longer attached, has nothing to ask and opens on the Indexes view. */

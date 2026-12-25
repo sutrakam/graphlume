@@ -311,7 +311,14 @@ func TestThePageCallsOnlyToolsTheServerRegisters(t *testing.T) {
 // one theme was designed for.
 func TestEveryColourIsADefinedToken(t *testing.T) {
 	css := asset(t, "app.css")
-	defined := map[string]bool{"display": true, "body": true, "mono": true, "dock-h": true} // the three type stacks, and the console dock's height (a length, set by app.js)
+	// The three type stacks, the console dock's height (a length, set by
+	// app.js) and --behind, which is always one of the tokens below.
+	defined := map[string]bool{"display": true, "body": true, "mono": true, "dock-h": true, "behind": true}
+	for _, m := range regexp.MustCompile(`--behind:\s*([^;]+);`).FindAllStringSubmatch(css, -1) {
+		if m[1] != "var(--ground)" && m[1] != "var(--sheet)" {
+			t.Errorf("--behind is %s; it names the ground or the sheet a table lies on", m[1])
+		}
+	}
 	for name := range themes(t)[0] {
 		defined[name] = true
 	}
@@ -410,6 +417,7 @@ func TestThemesMeetContrast(t *testing.T) {
 		{"ink-2", "well", 4.5, "secondary text in a well"},
 		{"ink-3", "sheet", 4.5, "quiet text on a sheet"},
 		{"ink-3", "ground", 4.5, "quiet text on the page"},
+		{"ink-2", "accent-soft", 4.5, "the current section's caption"},
 		{"accent", "sheet", 4.5, "a link on a sheet"},
 		{"accent", "ground", 4.5, "a link on the page"},
 		{"accent", "accent-soft", 4.5, "the current section's label"},

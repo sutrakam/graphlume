@@ -196,10 +196,14 @@ func (h *handler) tools(w http.ResponseWriter, r *http.Request) {
 	for _, t := range tools {
 		total += t.EstimatedTokens
 	}
+	// What a server started without choosing a profile exposes, so a page can
+	// say it beside the profile served here.
+	name, exposed := mcp.DefaultProfileTools()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"profile":                h.info.Profile,
 		"tools":                  tools,
 		"total_estimated_tokens": total,
+		"default_profile":        map[string]any{"name": name, "tools": exposed},
 	})
 }
 

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sutrakam/graphlume/internal/config"
 	"github.com/sutrakam/graphlume/internal/mcp"
 )
 
@@ -141,9 +142,18 @@ func TestToolsListsEveryToolWithItsCost(t *testing.T) {
 	got := decode[struct {
 		Tools []mcp.ToolInfo `json:"tools"`
 		Total int            `json:"total_estimated_tokens"`
+
+		Default struct {
+			Name  string   `json:"name"`
+			Tools []string `json:"tools"`
+		} `json:"default_profile"`
 	}](t, body)
 	if len(got.Tools) != 2 || got.Total != 70 {
 		t.Errorf("tools %d, total %d; want 2 and 70", len(got.Tools), got.Total)
+	}
+	// The Agents page says how small the default is; it reads the figure here.
+	if got.Default.Name != string(config.DefaultProfile) || len(got.Default.Tools) != mcp.ProfileToolCount(config.DefaultProfile) {
+		t.Errorf("default profile = %+v, want %s with %d tools", got.Default, config.DefaultProfile, mcp.ProfileToolCount(config.DefaultProfile))
 	}
 }
 
