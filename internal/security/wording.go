@@ -27,7 +27,7 @@ func isLabelText(val string) bool {
 	common, words := 0, 0
 	for _, w := range strings.FieldsFunc(val, func(r rune) bool { return r < 0x80 && (isSpaceByte(byte(r)) || strings.ContainsRune("/,;", r)) }) {
 		w = strings.ToLower(strings.Trim(w, ".:!?()\"'`*…"))
-		if w == "" || allDigits(w) || isTechnical(w) || strings.Trim(w, "-—–&+=") == "" {
+		if w == "" || allDigits(w) && len(w) <= 3 || isTechnical(w) || strings.Trim(w, "-—–&+=") == "" {
 			continue
 		}
 		if strings.IndexFunc(w, func(r rune) bool {
@@ -221,8 +221,8 @@ func isStructure(val string) bool {
 
 // blockBelow redacts the block scalar that starts at ls and belongs to key.
 // Lines that are settings of their own give up their values. The others are
-// one value, whatever its lines are: all of them go, or none when it is a
-// label.
+// one value, whatever its lines are: all of them go, unless together they are a
+// label. Then a line that is a credential by itself still goes.
 func blockBelow(out []span, text, key string, cat Category, sep, ls int, f format) (spans []span, after int) {
 	col := columnOf(text, sep, key)
 	_, last := edgeWords(key)
@@ -238,11 +238,17 @@ func blockBelow(out []span, text, key string, cat Category, sep, ls int, f forma
 			e := i + len(strings.TrimRight(text[i:le], " \t"))
 			val := text[i:e]
 			if vs, ok := entryValue(val); several && ok {
+				v := span{start: i + vs, end: e, cat: cat, structured: true}
 				if !hasPlaceholder(val) {
-					v := span{start: i + vs, end: e, cat: cat, structured: true}
 					values = appendEntryValue(values, text, v, key, val)
+				} else if holdsMixedWord(withoutPlaceholders(val[vs:])) {
+					values = appendAround(values, text, v.start, v.end, cat)
 				}
-			} else if !hasPlaceholder(val) && !isTemplate(val) && !isWhollyReference(val) && strings.Trim(val, "{}[](),") != "" {
+			} else if hasPlaceholder(val) {
+				if holdsMixedWord(withoutPlaceholders(val)) {
+					values = appendAround(values, text, i, e, cat) // what an earlier pass left
+				}
+			} else if !isTemplate(val) && !isWhollyReference(val) && strings.Trim(val, "{}[](),") != "" {
 				lines = append(lines, span{start: i, end: e, cat: cat, structured: true})
 				if whole.Len() > 0 {
 					whole.WriteByte(' ')
@@ -255,8 +261,14 @@ func blockBelow(out []span, text, key string, cat Category, sep, ls int, f forma
 		}
 		ls = next
 	}
-	if holdsCredential(key, whole.String()) {
-		values = append(values, lines...)
+	all := holdsCredential(key, whole.String())
+	label := isLabelText(whole.String())
+	for _, l := range lines {
+		// A line that is no credential, such as an address, does not keep the
+		// others visible.
+		if val := text[l.start:l.end]; all || holdsCredential(key, val) && (!label || holdsMixedWord(val)) {
+			values = append(values, l)
+		}
 	}
 	if len(values) == 0 {
 		return out, sep
