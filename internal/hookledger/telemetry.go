@@ -31,10 +31,10 @@ type Event struct {
 // AddEvent writes one event.
 func (l *Ledger) AddEvent(ctx context.Context, e Event) error {
 	if e.Source == SourceRepeat {
-		_, err := l.db.ExecWrite(ctx, `INSERT INTO hook_repeats (ts, raw_bytes, shown_bytes) VALUES (?, ?, ?)`, e.Time.Unix(), max(e.Raw, 0), max(e.Shown, 0))
+		_, err := l.exec(ctx, `INSERT INTO hook_repeats (ts, raw_bytes, shown_bytes) VALUES (?, ?, ?)`, e.Time.Unix(), max(e.Raw, 0), max(e.Shown, 0))
 		return err
 	}
-	_, err := l.db.ExecWrite(ctx, `INSERT INTO telemetry_events (ts, source, path_hash, raw_bytes, shown_bytes) VALUES (?, ?, ?, ?, ?)`,
+	_, err := l.exec(ctx, `INSERT INTO telemetry_events (ts, source, path_hash, raw_bytes, shown_bytes) VALUES (?, ?, ?, ?, ?)`,
 		e.Time.Unix(), e.Source, e.PathKey, max(e.Raw, 0), max(e.Shown, 0))
 	return err
 }

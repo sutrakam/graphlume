@@ -124,24 +124,23 @@ func bit(b bool) int {
 
 // AddFocus writes the places one answer named, at most maxFocus.
 func (l *Ledger) AddFocus(ctx context.Context, fs []Focus) error {
-	for i, f := range fs {
-		if i == maxFocus {
-			break
+	return l.inTx(ctx, func(l *Ledger) error {
+		for _, f := range fs[:min(len(fs), maxFocus)] {
+			if f.Line <= 0 || len(f.PathKey) != 64 {
+				continue
+			}
+			if _, err := l.exec(ctx, `INSERT INTO hook_focus (session_id, ts, path_hash, line) VALUES (?, ?, ?, ?)`,
+				session(f.Session), f.Time.Unix(), f.PathKey, f.Line); err != nil {
+				return err
+			}
 		}
-		if f.Line <= 0 || len(f.PathKey) != 64 {
-			continue
-		}
-		if _, err := l.db.ExecWrite(ctx, `INSERT INTO hook_focus (session_id, ts, path_hash, line) VALUES (?, ?, ?, ?)`,
-			session(f.Session), f.Time.Unix(), f.PathKey, f.Line); err != nil {
-			return err
-		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // AddRead writes one read row.
 func (l *Ledger) AddRead(ctx context.Context, r ReadRow) error {
-	_, err := l.db.ExecWrite(ctx, `INSERT INTO hook_reads (session_id, ts, path_hash, bytes, ranged, rewritten) VALUES (?, ?, ?, ?, ?, ?)`,
+	_, err := l.exec(ctx, `INSERT INTO hook_reads (session_id, ts, path_hash, bytes, ranged, rewritten) VALUES (?, ?, ?, ?, ?, ?)`,
 		session(r.Session), r.Time.Unix(), r.Hash, max(r.Bytes, 0), bit(r.Ranged), bit(r.Rewritten))
 	if err != nil || r.Part.Hash == "" {
 		return err
@@ -275,7 +274,7 @@ const (
 
 // AddSearch writes one search or one GraphLume call of a session.
 func (l *Ledger) AddSearch(ctx context.Context, sess string, t time.Time, kind string) error {
-	_, err := l.db.ExecWrite(ctx, `INSERT INTO hook_searches (session_id, ts, kind) VALUES (?, ?, ?)`,
+	_, err := l.exec(ctx, `INSERT INTO hook_searches (session_id, ts, kind) VALUES (?, ?, ?)`,
 		session(sess), t.Unix(), kind)
 	return err
 }

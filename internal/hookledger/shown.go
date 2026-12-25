@@ -20,7 +20,7 @@ type Part struct {
 
 // addShown keeps the part of the file that r returned.
 func (l *Ledger) addShown(ctx context.Context, r ReadRow) error {
-	_, err := l.db.ExecWrite(ctx, `INSERT INTO hook_shown (session_id, ts, path_hash, first, lines, content_hash, bytes) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+	_, err := l.exec(ctx, `INSERT INTO hook_shown (session_id, ts, path_hash, first, lines, content_hash, bytes) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		session(r.Session), r.Time.Unix(), r.Hash, r.Part.Offset, r.Part.Limit, r.Part.Hash, max(r.Bytes, 0))
 	return err
 }
@@ -50,5 +50,5 @@ func ForgetShown(ctx context.Context, root, sess string) {
 		return
 	}
 	defer func() { _ = l.Close() }()
-	_, _ = l.db.ExecWrite(ctx, `DELETE FROM hook_shown WHERE session_id = ?`, session(sess))
+	_, _ = l.exec(ctx, `DELETE FROM hook_shown WHERE session_id = ?`, session(sess))
 }
