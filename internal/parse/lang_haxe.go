@@ -1,5 +1,11 @@
 package parse
 
+import (
+	ts "github.com/odvcencio/gotreesitter"
+
+	"github.com/sutrakam/graphlume/pkg/model"
+)
+
 // Haxe. What the index holds, see fixtures/langs/haxe/expected.tsv and
 // KNOWN_GAPS.md.
 //
@@ -20,9 +26,52 @@ package parse
 //   - a var in a class or interface body is a field (static or not, final or
 //     not);
 //   - enum constructors, local variables and function arguments are not
-//     definitions.
+//     definitions;
+//   - a constructor and the methods of an abstract are qualified by their type as
+//     every other method is (haxeOwners).
 func init() {
 	registerDefinitions("haxe", haxeDefinitions, true)
+	definitionRefiners["haxe"] = haxeOwners
+}
+
+// haxeOwners qualifies the methods whose type the tree does not state by a field:
+// `new`, which has no name node, by the class around it, and a function in the
+// body of an abstract, which is a block of its own after the declaration, by the
+// type declared last before it.
+func haxeOwners(root *ts.Node, lang *ts.Language, filePath string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
+	fixes := ownersBy(map[string]string{"class_declaration": "identifier", "interface_declaration": "identifier"},
+		model.KindClass, model.KindInterface, model.KindFunction, model.KindField, model.KindTypeAlias)(root, lang, filePath, src, tags)
+	if fixes == nil {
+		fixes = map[uint32]definitionFix{}
+	}
+	byRange := newDescIndex(root)
+	// inside reports whether a node is in a declaration the grammar reads whole.
+	inside := func(n *ts.Node) bool {
+		for ; n != nil; n = n.Parent() {
+			if t := n.Type(lang); t == "class_declaration" || t == "interface_declaration" {
+				return true
+			}
+		}
+		return false
+	}
+	for _, method := range tags {
+		at := method.NameRange.StartByte
+		if method.Kind != "definition.method" || fixes[at].owner != "" ||
+			inside(byRange.named(at, method.NameRange.EndByte)) {
+			continue
+		}
+		owner := -1
+		for i, tag := range tags {
+			if k := kindFromTag(tag.Kind); (k == model.KindClass || k == model.KindInterface) && tag.NameRange.StartByte < at &&
+				(owner < 0 || tag.NameRange.StartByte > tags[owner].NameRange.StartByte) {
+				owner = i
+			}
+		}
+		if owner >= 0 && !inside(byRange.named(tags[owner].NameRange.StartByte, tags[owner].NameRange.EndByte)) {
+			fixes[at] = definitionFix{owner: tags[owner].Name}
+		}
+	}
+	return fixes
 }
 
 const haxeDefinitions = `
