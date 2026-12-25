@@ -646,6 +646,7 @@ These change how the index is written or which edges are claimed, and each is of
 - An in-place replace of unchanged bytes keeps the file's stored text instead of tokenising it again; members found by qualified name are matched in one pass; statements run once per row (edge deletion, reclaim, in-place replacement, vector drops) are prepared once; the definition backfill names its files with `json_each` instead of a built `IN` list.
 - `GRAPHLUME_SCALE_TIER=large` runs the scale tests at 300,000 symbols and 50,000 files, with time budgets for the walk, an incremental refresh after ten edits, loading the in-memory graph and path searches. It is opt-in and not run in CI.
 - **A branch switch no longer reads every edge of the run for each guessed call.** The step that drops the calls a compiler proved false compared a computed column, which no index holds: in a repository of 4,900 files with compiler proof it took 850 of the CPU seconds of a switch across 60 commits. It now reads each file's edges by the file, with the same result. `policy check` finds the edges written in the changed files the same way.
+- `context` runs its text query over the definitions once. The list of candidate ids was handed to the text index, which ran the whole query again for each id.
 
 ### Known limitations
 - `precheck` has no language server: it checks Go syntax and reports every other language as unverified.

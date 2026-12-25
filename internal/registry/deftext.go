@@ -644,6 +644,14 @@ func deleteDefinitionRows(ctx context.Context, tx *sql.Tx, runID int64, path str
 	return nil
 }
 
+// definitionsMatchingSQL finds the definitions a text query matches among a
+// list of ids. The + keeps the ids away from the text index, which would run
+// the text query again for each of them; this way it runs once and the ids
+// filter what it returns.
+func definitionsMatchingSQL(ids string) string {
+	return `SELECT rowid FROM defs_fts WHERE defs_fts MATCH ? AND +rowid IN (` + ids + `)`
+}
+
 // DefinitionsMatching returns which of ids a full-text query matches. It is
 // how a caller learns which words each definition of a ranked result
 // contains, without a ranked query per word over the whole index.
@@ -661,8 +669,7 @@ func (r *Registry) DefinitionsMatching(ctx context.Context, query string, ids []
 		b.WriteByte('?')
 		args = append(args, id)
 	}
-	rows, err := r.db.QueryContext(ctx,
-		`SELECT rowid FROM defs_fts WHERE defs_fts MATCH ? AND rowid IN (`+b.String()+`)`, args...)
+	rows, err := r.db.QueryContext(ctx, definitionsMatchingSQL(b.String()), args...)
 	if err != nil {
 		return nil, fmt.Errorf("registry: definitions matching: %w", err)
 	}
