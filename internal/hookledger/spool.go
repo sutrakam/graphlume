@@ -95,7 +95,12 @@ func lockSpool(root string, wait time.Duration) (*lockfile.Lock, error) {
 // opens no database. Like Record it is best effort: without a .graphlume
 // directory, with the lock held too long or on any other failure the row is
 // dropped.
-func Spool(root string, r Row) bool {
+func Spool(root string, r Row) bool { return SpoolWithin(root, r, spoolWait) }
+
+// SpoolWithin is Spool, waiting up to wait for a move to let go of the lock. A
+// command that has run and been answered can wait longer than a decision that
+// holds up a call.
+func SpoolWithin(root string, r Row, wait time.Duration) bool {
 	if fi, err := os.Lstat(filepath.Dir(SpoolPath(root))); err != nil || !fi.IsDir() {
 		return false
 	}
@@ -110,7 +115,7 @@ func Spool(root string, r Row) bool {
 	if err != nil || len(line) >= maxSpoolLine {
 		return false
 	}
-	lock, err := lockSpool(root, spoolWait)
+	lock, err := lockSpool(root, wait)
 	if err != nil {
 		return false
 	}
@@ -128,6 +133,13 @@ func Spool(root string, r Row) bool {
 func spoolPending(root string) bool {
 	fi, err := os.Lstat(SpoolPath(root))
 	return err == nil && fi.Mode().IsRegular() && fi.Size() > 0
+}
+
+// SpoolFilling reports a spool that has gone long without a reader, and that
+// somebody should open the ledger to empty before it takes no more.
+func SpoolFilling(root string) bool {
+	fi, err := os.Lstat(SpoolPath(root))
+	return err == nil && fi.Size() > maxSpoolBytes/8
 }
 
 // drain moves the spooled rows into the ledger, oldest first, and empties

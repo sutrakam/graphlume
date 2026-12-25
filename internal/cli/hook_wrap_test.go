@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/sutrakam/graphlume/internal/hookledger"
+	"github.com/sutrakam/graphlume/internal/lockfile"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // wrap runs `hook wrap` in dir and returns what it printed and its exit code.
@@ -68,6 +70,37 @@ func TestWrapFailureEndToEnd(t *testing.T) {
 	}
 	if b, err := os.ReadFile(filepath.Join(root, r.TeePath)); err != nil || int64(len(b)) != r.Raw || !strings.HasPrefix(string(b), "=== RUN") {
 		t.Errorf("%v %q", err, b)
+	}
+}
+
+// A run is counted although the ledger takes no write when it ends: another
+// process holds it, or the machine is too busy to open it in time.
+func TestWrapIsCountedWhileTheLedgerIsBusy(t *testing.T) {
+	root := isolate(t)
+	must(t, os.Mkdir(filepath.Join(root, IndexDir), 0o700))
+	ctx := context.Background()
+	db, err := store.OpenHooksDB(ctx, hookledger.Path(root), time.Second)
+	must(t, err)
+	tx, err := db.BeginWrite(ctx)
+	must(t, err)
+	if out, code := wrap(t, root, "--", "echo", "hi"); code != 0 || out != "hi\n" {
+		t.Errorf("exit %d: %q", code, out)
+	}
+	must(t, tx.Rollback())
+	must(t, db.Close())
+	// And while another process is moving earlier rows out of the spool.
+	lock, err := lockfile.TryLock(hookledger.SpoolPath(root))
+	must(t, err)
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		_ = lock.Unlock()
+	}()
+	_, _ = wrap(t, root, "--", "echo", "hi")
+	l, err := hookledger.OpenReadOnly(ctx, root)
+	must(t, err)
+	defer l.Close()
+	if rows, err := l.Since(ctx, time.Unix(0, 0)); err != nil || len(rows) != 2 {
+		t.Errorf("%d rows, %v; want both runs", len(rows), err)
 	}
 }
 

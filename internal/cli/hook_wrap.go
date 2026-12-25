@@ -158,30 +158,30 @@ func sameDir(a, b string) bool {
 	return errA == nil && errB == nil && os.SameFile(x, y)
 }
 
+// spoolRecord is how long a run that is over waits to be counted. The row is
+// one line added to a file; the wait is for another process that is emptying it.
+const spoolRecord = 2 * time.Second
+
 // recordWrap adds the run to the ledger of a project that has a .graphlume
-// directory; a run never creates one to keep a count in.
+// directory; a run never creates one to keep a count in. The row goes to the
+// ledger's spool and not to its database, which a busy machine may take longer
+// to open than a command should be held up for.
 func recordWrap(root, line string, res tee.Result, shown int64) {
 	if fi, err := os.Stat(filepath.Join(root, IndexDir)); root == "" || err != nil || !fi.IsDir() {
 		return
 	}
-	recDone := make(chan struct{})
-	go func() {
-		defer close(recDone)
-		ctx, cancel := context.WithTimeout(context.Background(), hookRecord)
-		defer cancel()
-		now := time.Now()
-		l, err := hookledger.Open(ctx, root)
-		if err != nil {
-			return
-		}
-		defer func() { _ = l.Close() }()
-		_ = l.Add(ctx, hookledger.Row{Session: os.Getenv(hookSessionEnv), Time: now, Tool: "Bash", Hash: hookledger.Hash(line),
-			Route: hookledger.RouteWrap, Raw: res.RawBytes, Compressed: shown, ExitCode: &res.ExitCode, TeePath: res.Log})
+	now := time.Now()
+	hookledger.SpoolWithin(root, hookledger.Row{Session: os.Getenv(hookSessionEnv), Time: now, Tool: "Bash", Hash: hookledger.Hash(line),
+		Route: hookledger.RouteWrap, Raw: res.RawBytes, Compressed: shown, ExitCode: &res.ExitCode, TeePath: res.Log}, spoolRecord)
+	if !hookledger.SpoolFilling(root) {
+		return
+	}
+	// Nobody has read the ledger for long: empty the spool while there is room.
+	ctx, cancel := context.WithTimeout(context.Background(), hookRecord)
+	defer cancel()
+	if l, err := hookledger.Open(ctx, root); err == nil {
 		_ = l.Prune(ctx, now)
-	}()
-	select {
-	case <-recDone:
-	case <-time.After(hookRecord):
+		_ = l.Close()
 	}
 }
 

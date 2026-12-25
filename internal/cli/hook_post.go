@@ -112,7 +112,7 @@ func postTool(ctx context.Context, g *Global, stdin io.Reader, now time.Time) (a
 		}
 		hookledger.RecordRead(ctx, root, hookledger.ReadRow{Session: in.SessionID, Time: now,
 			Hash: hookledger.FileKey(cmpOr(in.CWD, root), p), Bytes: hookrouter.ReadResponseBytes(in.ToolResponse), Ranged: hookrouter.Ranged(in.ToolInput),
-			Part: hookrouter.ShownBy(root, in)})
+			Part: hookrouter.ShownBy(root, in), FileHash: hookrouter.FileHash(root, in)})
 		return readCoverageAnswer(ctx, root, in)
 	case in.ToolName == "Bash":
 		return repeatAnswer(ctx, root, in, now)

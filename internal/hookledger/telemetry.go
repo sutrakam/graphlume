@@ -3,6 +3,7 @@ package hookledger
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 )
@@ -26,12 +27,15 @@ type Event struct {
 	PathKey string // PathKey of the file, "" when there is none
 	Raw     int64
 	Shown   int64
+	// Wrapped marks a repeat in the output of a command that ran under 'hook
+	// wrap': Raw is then what the wrapper printed, which its row has already.
+	Wrapped bool
 }
 
 // AddEvent writes one event.
 func (l *Ledger) AddEvent(ctx context.Context, e Event) error {
 	if e.Source == SourceRepeat {
-		_, err := l.db.ExecWrite(ctx, `INSERT INTO hook_repeats (ts, raw_bytes, shown_bytes) VALUES (?, ?, ?)`, e.Time.Unix(), max(e.Raw, 0), max(e.Shown, 0))
+		_, err := l.db.ExecWrite(ctx, `INSERT INTO hook_repeats (ts, raw_bytes, shown_bytes, wrapped) VALUES (?, ?, ?, ?)`, e.Time.Unix(), max(e.Raw, 0), max(e.Shown, 0), bit(e.Wrapped))
 		return err
 	}
 	_, err := l.db.ExecWrite(ctx, `INSERT INTO telemetry_events (ts, source, path_hash, raw_bytes, shown_bytes) VALUES (?, ?, ?, ?, ?)`,
@@ -67,11 +71,15 @@ func NoteEvent(ctx context.Context, root string, e Event) {
 // EventsSince returns the events at or after t, oldest first; none from a
 // ledger an earlier build wrote.
 func (l *Ledger) EventsSince(ctx context.Context, t time.Time) ([]Event, error) {
-	out, err := l.eventsOf(ctx, `SELECT ts, source, path_hash, raw_bytes, shown_bytes FROM telemetry_events WHERE ts >= ? ORDER BY ts, id`, t)
+	out, err := l.eventsOf(ctx, `SELECT ts, source, path_hash, raw_bytes, shown_bytes, 0 FROM telemetry_events WHERE ts >= ? ORDER BY ts, id`, t)
 	if err != nil {
 		return nil, err
 	}
-	repeats, err := l.eventsOf(ctx, `SELECT ts, '`+SourceRepeat+`', '', raw_bytes, shown_bytes FROM hook_repeats WHERE ts >= ? ORDER BY ts, id`, t)
+	const repeated = `SELECT ts, '` + SourceRepeat + `', '', raw_bytes, shown_bytes, %s FROM hook_repeats WHERE ts >= ? ORDER BY ts, id`
+	repeats, err := l.eventsOf(ctx, fmt.Sprintf(repeated, "wrapped"), t)
+	if missingColumn(err) {
+		repeats, err = l.eventsOf(ctx, fmt.Sprintf(repeated, "0"), t)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +101,7 @@ func (l *Ledger) eventsOf(ctx context.Context, query string, t time.Time) ([]Eve
 	for rows.Next() {
 		var e Event
 		var ts int64
-		if err := rows.Scan(&ts, &e.Source, &e.PathKey, &e.Raw, &e.Shown); err != nil {
+		if err := rows.Scan(&ts, &e.Source, &e.PathKey, &e.Raw, &e.Shown, &e.Wrapped); err != nil {
 			return nil, err
 		}
 		e.Time = time.Unix(ts, 0)

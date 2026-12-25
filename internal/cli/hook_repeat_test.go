@@ -97,6 +97,20 @@ func TestRepeatedShellOutputIsLeftOut(t *testing.T) {
 	if r.Repeats.Events != 1 || r.Repeats.Raw != int64(len(text)) || r.Repeats.Compressed != int64(len(shown)+len(text)) || r.TotalSaved != r.Repeats.Saved || len(r.Recent) != 2 {
 		t.Errorf("%+v\n%+v", r.Repeats, r.Recent)
 	}
+	// The same through the wrapper, whose own row has what was printed.
+	bash("w", "graphlume hook wrap -- make a", nil)
+	bash("w", "graphlume hook wrap -- make b", nil)
+	bash("w", "make c", nil)
+	events := ledgerEvents(context.Background(), root, time.Unix(0, 0))
+	if n := len(events); n != 4 || !events[2].Wrapped || events[3].Wrapped {
+		t.Errorf("%+v", events)
+	}
+	// A Read keeps which text the file had.
+	must(t, os.WriteFile(filepath.Join(root, "a.go"), []byte(text), 0o600))
+	call("s", "Read", map[string]any{"file_path": "a.go"}, map[string]any{"type": "text", "file": map[string]any{"content": text}})
+	if reads := ledgerReads(context.Background(), root, time.Unix(0, 0)); len(reads) != 2 || reads[0].FileHash != "" || reads[1].FileHash != hookledger.Hash(text) {
+		t.Errorf("%+v", reads)
+	}
 	if h, _ := os.ReadFile(hookledger.Path(root)); strings.Contains(string(h), "step(") {
 		t.Error("the ledger holds output")
 	}
