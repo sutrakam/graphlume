@@ -322,6 +322,9 @@ func scan(text string, f format) []span {
 			}
 		}
 	}
+	if sig.at {
+		out = appendURLPasswords(out, text)
+	}
 	if sig.assign {
 		out = appendAssignments(out, text, f)
 	}
@@ -336,6 +339,7 @@ func scan(text string, f format) []span {
 	}
 	out = appendAuthorization(out, text, f)
 	out = appendFlags(out, text, f)
+	out = appendStatements(out, text, f)
 	out = appendElements(out, text)
 	out = appendLineForms(out, text, f)
 	if f.has(formatXML) {
@@ -468,19 +472,29 @@ func appendAssignments(out []span, text string, f format) []span {
 			continue // `password::`, read at its last colon
 		}
 		literalOnly := false // the operator or the type asks for a quoted value
+		indexed := false     // d["password"] = "x", where a label is as likely
 		key, ok := keyBefore(text, i)
 		switch {
 		case ok && classifyKey(key) != keyNone:
 			if c == ':' && text[i-1] == ':' {
 				literalOnly = true
 			}
+			var next int
+			if out, next = valueBelow(out, text, key, i, sepEnd, f); next > i {
+				i = next - 1
+				continue
+			}
 		case c == ':' || sepEnd == i+1:
 			if key, ok = operatorName(text, i); ok {
 				literalOnly = !f.has(formatMake)
-			} else if key, ok = declaredName(text, i, sepEnd); !ok {
-				continue
-			} else {
+			} else if key, ok = declaredName(text, i, sepEnd); ok {
 				literalOnly = true
+			} else if key, ok = indexedName(text, i); ok && c == '=' {
+				literalOnly, indexed = true, true
+			} else if key, ok = nameAbove(text, i); ok && c == ':' && f.has(formatJSON) && classifyKey(key) == keyStrong {
+				literalOnly = true
+			} else {
+				continue
 			}
 		default:
 			continue
@@ -491,6 +505,18 @@ func appendAssignments(out []span, text string, f format) []span {
 		}
 
 		val := text[vs:ve]
+		if indexed && (!quoted || !holdsCredential(key, val)) {
+			continue
+		}
+		if !quoted && c == ':' && f.has(formatYAML) || !quoted && f.has(formatIni) {
+			if e := restOfSetting(text, vs, f); e > vs && opensEntry(text, i+1) {
+				if cat, ok := secretName(key); ok {
+					out = append(out, span{start: vs, end: e, cat: cat, structured: true})
+					i = e - 1
+					continue
+				}
+			}
+		}
 		if literalOnly && !quoted && !(credentialLiteral(val) && hasLetterAndDigit(val) && strings.IndexByte(val, '(') < 0) {
 			continue
 		}
@@ -531,6 +557,9 @@ func appendAssignments(out []span, text string, f format) []span {
 		}
 		if cat == CategoryHighEntropy && inString && strings.IndexByte(strings.TrimRight(val, "="), '=') >= 0 {
 			continue // "Key=smallType/Elem=int32", a name with settings in it
+		}
+		if ok && !quoted && f.has(formatIni) && opensEntry(text, i+1) {
+			ve = restOfLine(text, ve)
 		}
 		if ok {
 			out = append(out, span{start: vs, end: ve, cat: cat})
@@ -808,12 +837,23 @@ func namedLiteralsInLine(out []span, text string, ls, le int, f format) []span {
 			// the kind of a manifest, whose name follows
 		case isCredentialName(val):
 			named, cat = true, categoryForKey(val)
-		case named && credentialLiteral(val) && (!f.has(formatXML) || holdsValue(text[ls:i])):
+		case named && (credentialLiteral(val) || isPhrase(val) && follows(text[ls:i])) && (!f.has(formatXML) || holdsValue(text[ls:i])):
 			out = append(out, span{start: i + 1, end: j, cat: cat})
 		}
 		i = j
 	}
 	return out
+}
+
+// follows reports that a literal opened after before is the argument, or the
+// value, right after the last one: a phrase further along is a message.
+func follows(before string) bool {
+	before = strings.TrimRight(before, " \t")
+	if before == "" || before[len(before)-1] != ',' {
+		return false
+	}
+	before = strings.TrimRight(before[:len(before)-1], " \t")
+	return before != "" && strings.IndexByte("\"'`", before[len(before)-1]) >= 0
 }
 
 // holdsValue reports whether a literal in markup, opened after before, may be

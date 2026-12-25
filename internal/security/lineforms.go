@@ -349,7 +349,7 @@ func appendLogicalValue(out []span, text, name string, cat Category, vs, le int,
 			parts[len(parts)-1].end--
 		}
 	}
-	if !configValue(name, val) || !spaces && isMessage(val) {
+	if !configValue(name, val) || !spaces && isMessage(val) && !isPhrase(val) {
 		return out
 	}
 	for _, p := range parts {
@@ -581,6 +581,12 @@ func appendLeftovers(out []span, text string, f format) []span {
 		}
 		le, next := lineAt(text[:min(len(text), base+maxHeaderLen)], base)
 		i := skipBlanks(text, base, le)
+		if i > base && i < le && f.has(formatIni) && opensEntry(text, b) {
+			if e := restOfLine(text, base); e > base {
+				out = append(out, span{start: i, end: e, cat: cat, structured: true})
+				continue
+			}
+		}
 		if i > base && i < le && !f.has(formatShell|formatDocker) {
 			// In a shell the next word is a command.
 			if s, e, _, quoted := literalAt(text, i, le, f); quoted && e < le && text[e] == text[s-1] && configValue("password", text[s:e]) && strings.IndexFunc(text[s:e], isWordRune) >= 0 {
