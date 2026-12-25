@@ -80,8 +80,9 @@ func repeatAnswer(ctx context.Context, root string, in hookrouter.PostInput, now
 		shown, saved = m.Fold(command, res.Stdout, now)
 		return true
 	})
+	wrapped := hookrouter.RunsWrapper(command)
 	if saved < 0 {
-		hookledger.NoteEvent(ctx, root, hookledger.Event{Time: now, Source: hookledger.SourceRepeat, Shown: int64(-saved)})
+		hookledger.NoteEvent(ctx, root, hookledger.Event{Time: now, Source: hookledger.SourceRepeat, Shown: int64(-saved), Wrapped: wrapped})
 	}
 	if saved <= 0 {
 		return nil
@@ -99,6 +100,6 @@ func repeatAnswer(ctx context.Context, root string, in hookrouter.PostInput, now
 	if err != nil {
 		return nil
 	}
-	hookledger.NoteEvent(ctx, root, hookledger.Event{Time: now, Source: hookledger.SourceRepeat, Raw: int64(len(res.Stdout)), Shown: int64(len(shown))})
+	hookledger.NoteEvent(ctx, root, hookledger.Event{Time: now, Source: hookledger.SourceRepeat, Raw: int64(len(res.Stdout)), Shown: int64(len(shown)), Wrapped: wrapped})
 	return out
 }

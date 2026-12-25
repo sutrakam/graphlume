@@ -73,6 +73,36 @@ func TestFoldShowsWhatMightNotBeInFrontOfTheAgent(t *testing.T) {
 	}
 }
 
+// A test that fails the same way twice says so both times.
+func TestFoldNeverHidesAFailure(t *testing.T) {
+	fail := "    pay_test.go:88: --- FAIL: TestPay/refund want 200 got 500\n"
+	near := "ValueError: bad value\n"
+	text := code(0, 40) + fail + code(40, 40) + near + code(80, 5) + "WARNING: slow\n"
+	m := New()
+	m.Shown(text, t0)
+	got, n := m.Fold("make b", text, t0)
+	for _, want := range []string{fail, near, "WARNING: slow", "left out 39 lines here", "step(82,"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q is missing from\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "step(20,") || strings.Contains(got, "step(60,") || strings.Count(got, fail) != 1 || n != len(text)-len(got) || n <= 0 {
+		t.Errorf("saved %d:\n%s", n, got)
+	}
+}
+
+// Short outputs are not remembered, so where the lines were is not known more
+// closely than that they were shown.
+func TestFoldDoesNotSayWhichOutput(t *testing.T) {
+	m := New()
+	_, _ = m.Fold("make one", code(0, 30), t0)
+	_, _ = m.Fold("git status", "clean\n", t0)
+	got, n := m.Fold("make two", code(0, 30), t0)
+	if n <= 0 || strings.Contains(got, "just before") || !strings.Contains(got, "are in an earlier output in this conversation") {
+		t.Errorf("saved %d:\n%s", n, got)
+	}
+}
+
 func TestMemoryIsKeptForEachAgentAndHoldsNoText(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

@@ -341,7 +341,9 @@ func TestSumMatchesTheRows(t *testing.T) {
 	if g.Wrap.Events != 2 || g.Wrap.Raw != 10103 || g.Wrap.Compressed != 2502 || g.Failed != 1 || g.Logs != 1 || g.Read.Events != 1 || g.Grep.Events != 1 || g.Decisions != 5 || g.Passed != 1 {
 		t.Errorf("%+v", g)
 	}
-	if len(g.ByDay) != 2 || g.ByDay[0].Date != "2026-12-01" || g.ByDay[0].Events != 3 || g.ByDay[1].Saved != -100 {
+	// -402 bytes on the second day, rounded so that the days add up to the total.
+	if len(g.ByDay) != 2 || g.ByDay[0].Date != "2026-12-01" || g.ByDay[0].Events != 3 || g.ByDay[1].Saved != -101 ||
+		g.ByDay[0].Saved+g.ByDay[1].Saved != g.TotalSaved {
 		t.Errorf("%+v", g.ByDay)
 	}
 	if g := Sum(nil, 7, day); g.TotalSaved != 0 || g.ByDay == nil {

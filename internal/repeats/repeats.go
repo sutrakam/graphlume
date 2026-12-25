@@ -4,7 +4,8 @@
 // A block is left out only when at least MinLines lines in a row, and MinBytes
 // bytes, are exactly the lines of one earlier result, in the same order. A
 // changed, missing or moved line ends the block and is shown, so what is
-// new in a result is never hidden.
+// new in a result is never hidden. A line that tells of a failure ends one too
+// and is shown each time: a test that fails again is news.
 package repeats
 
 import (
@@ -14,6 +15,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/sutrakam/graphlume/internal/compress"
 )
 
 const (
@@ -120,12 +123,13 @@ func (m *Memory) Fold(command, text string, now time.Time) (string, int) {
 	var b strings.Builder
 	at := 0
 	for _, r := range runs {
-		// The first and the last line stay, to say which block it is.
+		// The first and the last line stay, to say which block it is. Two
+		// blocks that meet at a failure share its line.
 		for _, l := range lines[at : r.from+1] {
 			b.WriteString(l + "\n")
 		}
-		fmt.Fprintf(&b, "[GraphLume left out %d lines here: the same lines, unchanged, are in %s. Run the same command again to get them.]\n",
-			r.n-2, ago(r.back))
+		fmt.Fprintf(&b, "[GraphLume left out %d lines here: the same lines, unchanged, are in an earlier output in this conversation. Run the same command again to get them.]\n",
+			r.n-2)
 		m.add(hs[at:r.from+1], now)
 		at = r.from + r.n - 1
 	}
@@ -138,14 +142,7 @@ func (m *Memory) Fold(command, text string, now time.Time) (string, int) {
 	return out, len(text) - len(out)
 }
 
-func ago(back int) string {
-	if back <= 1 {
-		return "the output just before this one"
-	}
-	return "an earlier output in this conversation"
-}
-
-type run struct{ from, n, back int }
+type run struct{ from, n int }
 
 // find is the blocks of lines already shown, first to last, none overlapping.
 func (m *Memory) find(lines []string, hs []uint64, now time.Time) []run {
@@ -169,7 +166,7 @@ func (m *Memory) find(lines []string, hs []uint64, now time.Time) []run {
 	var out []run
 	steps := 0
 	for i := 0; i+MinLines <= len(hs) && steps < maxSteps; {
-		best, back := 0, 0
+		best := 0
 		if len(strings.TrimSpace(lines[i])) >= minStart {
 			for _, p := range at[hs[i]] {
 				had := m.blocks[p.block].lines[p.line:]
@@ -178,17 +175,32 @@ func (m *Memory) find(lines []string, hs []uint64, now time.Time) []run {
 					n++
 				}
 				steps += n + 1
-				if n > best {
-					best, back = n, len(m.blocks)-p.block
-				}
+				best = max(best, n)
 			}
 		}
 		if best >= MinLines && size(lines[i:i+best]) >= MinBytes {
-			out = append(out, run{i, best, back})
+			out = append(out, aroundFailures(lines, i, best)...)
 			i += best
 			continue
 		}
 		i++
+	}
+	return out
+}
+
+// aroundFailures is the block of n lines at from, divided at each line that
+// tells of a failure, without the parts then too small to leave out.
+func aroundFailures(lines []string, from, n int) []run {
+	var out []run
+	last := from + n - 1
+	for start, i := from, from+1; i <= last; i++ {
+		if i < last && !compress.Failing(lines[i]) {
+			continue
+		}
+		if k := i - start + 1; k >= MinLines && size(lines[start:i+1]) >= MinBytes {
+			out = append(out, run{start, k})
+		}
+		start = i
 	}
 	return out
 }

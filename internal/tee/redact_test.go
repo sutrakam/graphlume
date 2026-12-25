@@ -85,8 +85,12 @@ func TestKeepRawNotMentionedToAgent(t *testing.T) {
 			t.Errorf("the shown output mentions %q", s)
 		}
 	}
-	// --keep-raw keeps nothing for a command that succeeds without --always-tee.
-	if r := tryRun(t, root, "cat leak.txt", func(o *Options) { o.KeepRaw = true }); r.RawLog != "" || r.Log != "" {
+	// --keep-raw keeps no unredacted copy for a command that succeeds without
+	// --always-tee, although its log is kept because a part was not shown.
+	if r := tryRun(t, root, "cat leak.txt", func(o *Options) { o.KeepRaw = true }); r.RawLog != "" || r.Log == "" {
 		t.Errorf("%+v", r)
+	}
+	if e, _ := os.ReadDir(filepath.Join(root, filepath.FromSlash(RawDir))); len(e) != 1 {
+		t.Errorf("raw copies: %v", e)
 	}
 }

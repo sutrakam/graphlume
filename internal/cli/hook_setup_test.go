@@ -303,7 +303,8 @@ func TestGainCommand(t *testing.T) {
 	if err != nil || json.Unmarshal([]byte(out), &g) != nil {
 		t.Fatalf("%v %s", err, out)
 	}
-	if g.TotalSaved != 55000/4 || g.Wrap.Events != 1 || g.Read.Raw != 20000 || g.Days != 7 || g.MCP != nil {
+	// The command's 40,000 bytes count up to what Claude Code would have shown.
+	if g.TotalSaved != (hookledger.WrapMaxBytes+15000)/4 || g.Wrap.Events != 1 || g.Read.Raw != 20000 || g.Days != 7 || g.MCP != nil {
 		t.Errorf("%+v", g)
 	}
 	// As a server records it: beside the answer, and written once it closes.
@@ -316,7 +317,7 @@ func TestGainCommand(t *testing.T) {
 	if err != nil || json.Unmarshal([]byte(out), &g) != nil {
 		t.Fatalf("%v %s", err, out)
 	}
-	if g.TotalSaved != 53000/4 || g.ReadBack.Compressed != 2000 || g.Symbols.Events != 1 || g.Symbols.Saved != 7000/4 {
+	if g.TotalSaved != (hookledger.WrapMaxBytes+13000)/4 || g.ReadBack.Compressed != 2000 || g.Symbols.Events != 1 || g.Symbols.Saved != 7000/4 {
 		t.Errorf("with the MCP answers: %+v", g)
 	}
 	out, err = run(t, root, "gain", "--days", "30")

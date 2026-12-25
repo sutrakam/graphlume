@@ -90,7 +90,7 @@ func recentSaved(rows []hookledger.Row, events []hookledger.Event) []savedCall {
 	for _, r := range rows {
 		switch {
 		case r.ExitCode != nil:
-			add(r.Time, "shortened a command's output", r.Raw, r.Compressed)
+			add(r.Time, "shortened a command's output", hookledger.WrapReturn(r.Raw), hookledger.WrapReturn(r.Compressed))
 		case r.Route == hookledger.RouteRead:
 			add(r.Time, "answered a Read with less than the file", min(max(r.Raw, 0), hookledger.ReadMaxBytes), r.Compressed)
 		case r.Route == hookledger.RouteGrep:

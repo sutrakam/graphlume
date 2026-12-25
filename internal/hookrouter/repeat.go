@@ -71,18 +71,37 @@ func ShownBy(root string, in PostInput) hookledger.Part {
 	if json.Unmarshal(in.ToolResponse, &res) != nil || len(res.File.Content) < repeatMinBytes {
 		return hookledger.Part{}
 	}
-	if !filepath.IsAbs(p) {
-		base := in.CWD
-		if base == "" {
-			base = root
-		}
-		p = filepath.Join(base, p)
-	}
-	text, _, _ := readLines(containedSource(root, p), offset, limit)
+	text, _, _ := readLines(containedSource(root, in.abs(root, p)), offset, limit)
 	if text == "" || text != trimLines(res.File.Content) {
 		return hookledger.Part{}
 	}
 	return hookledger.Part{Offset: offset, Limit: limit, Hash: hookledger.Hash(text)}
+}
+
+// FileHash is the SHA-256 of the file a Read was of, as it is now, for the
+// ledger to tell a second Read of the same text from one after an edit. It is
+// "" for a file containedSource does not give.
+func FileHash(root string, in PostInput) string {
+	p, _ := in.ToolInput["file_path"].(string)
+	if p == "" {
+		return ""
+	}
+	src := containedSource(root, in.abs(root, p))
+	if src == nil {
+		return ""
+	}
+	return hookledger.Hash(string(src))
+}
+
+// abs is p from the directory the call was made in.
+func (in PostInput) abs(root, p string) string {
+	if filepath.IsAbs(p) {
+		return p
+	}
+	if in.CWD != "" {
+		root = in.CWD
+	}
+	return filepath.Join(root, p)
 }
 
 // containedSource is the contents of a project's file, nil for one outside

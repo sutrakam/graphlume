@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,6 +40,9 @@ type ReadRow struct {
 	Ranged    bool   // offset, limit or pages was given
 	Rewritten bool   // the hook narrowed a whole-file Read to a range
 	Part      Part   // the part of the file it returned; no Hash when that is not known for certain
+	// FileHash is the SHA-256 of the whole file as it was then, "" when it is
+	// not known. It tells a Read of the same text from one after an edit.
+	FileHash string
 }
 
 // What a whole-file Read by Claude Code can return, which bounds what the Read
@@ -50,6 +54,14 @@ const (
 	ReadMaxFile  = 256 << 10
 	ReadMaxBytes = 25000 * 4
 )
+
+// WrapMaxBytes is the most Claude Code shows of one command's output by
+// default. Of a longer one it shows a preview and names a file.
+const WrapMaxBytes = 30000
+
+// WrapReturn is what an agent would have been shown of a command's output of
+// size bytes: all of it, up to WrapMaxBytes.
+func WrapReturn(size int64) int64 { return min(max(size, 0), WrapMaxBytes) }
 
 // ReadReturn is the bytes a whole-file Read of a file of size bytes in lines
 // lines would have returned: all of it, its first ReadMaxLines lines (taken
@@ -115,6 +127,12 @@ func missingTable(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "no such table")
 }
 
+// missingColumn reports the error of a query on a ledger an earlier build
+// wrote and this one has only read.
+func missingColumn(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "no such column")
+}
+
 func bit(b bool) int {
 	if b {
 		return 1
@@ -141,8 +159,8 @@ func (l *Ledger) AddFocus(ctx context.Context, fs []Focus) error {
 
 // AddRead writes one read row.
 func (l *Ledger) AddRead(ctx context.Context, r ReadRow) error {
-	_, err := l.db.ExecWrite(ctx, `INSERT INTO hook_reads (session_id, ts, path_hash, bytes, ranged, rewritten) VALUES (?, ?, ?, ?, ?, ?)`,
-		session(r.Session), r.Time.Unix(), r.Hash, max(r.Bytes, 0), bit(r.Ranged), bit(r.Rewritten))
+	_, err := l.db.ExecWrite(ctx, `INSERT INTO hook_reads (session_id, ts, path_hash, bytes, ranged, rewritten, file_hash) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		session(r.Session), r.Time.Unix(), r.Hash, max(r.Bytes, 0), bit(r.Ranged), bit(r.Rewritten), r.FileHash)
 	if err != nil || r.Part.Hash == "" {
 		return err
 	}
@@ -220,8 +238,11 @@ func (l *Ledger) WriteDenied(ctx context.Context, sess, hash string) (bool, erro
 
 // ReadsSince are the read rows at or after t, oldest first.
 func (l *Ledger) ReadsSince(ctx context.Context, t time.Time) ([]ReadRow, error) {
-	rows, err := l.db.QueryContext(ctx, `SELECT session_id, ts, path_hash, bytes, ranged, rewritten
-		FROM hook_reads WHERE ts >= ? ORDER BY ts, id`, t.Unix())
+	const query = `SELECT session_id, ts, path_hash, bytes, ranged, rewritten, %s FROM hook_reads WHERE ts >= ? ORDER BY ts, id`
+	rows, err := l.db.QueryContext(ctx, fmt.Sprintf(query, "file_hash"), t.Unix())
+	if missingColumn(err) {
+		rows, err = l.db.QueryContext(ctx, fmt.Sprintf(query, "''"), t.Unix())
+	}
 	if missingTable(err) {
 		return nil, nil
 	}
@@ -234,7 +255,7 @@ func (l *Ledger) ReadsSince(ctx context.Context, t time.Time) ([]ReadRow, error)
 		var r ReadRow
 		var ts int64
 		var ranged, rewritten int
-		if err := rows.Scan(&r.Session, &ts, &r.Hash, &r.Bytes, &ranged, &rewritten); err != nil {
+		if err := rows.Scan(&r.Session, &ts, &r.Hash, &r.Bytes, &ranged, &rewritten, &r.FileHash); err != nil {
 			return nil, err
 		}
 		r.Time, r.Ranged, r.Rewritten = time.Unix(ts, 0), ranged == 1, rewritten == 1

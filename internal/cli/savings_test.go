@@ -63,7 +63,8 @@ func TestSavingsSayWhatHoldsThemBack(t *testing.T) {
 	if gapCodes(got) != "other_hook mostly_passed" {
 		t.Errorf("all set up: %+v", got.Gaps)
 	}
-	if len(got.Recent) != 1 || got.Recent[0].Saved != 9000 || got.TotalSaved != 9000 || got.ByDay[len(got.ByDay)-1].Saved != 9000 {
+	const saved = (hookledger.WrapMaxBytes - 4000) / 4 // of 40,000 bytes, those Claude Code would have shown
+	if len(got.Recent) != 1 || got.Recent[0].Saved != saved || got.TotalSaved != saved || got.ByDay[len(got.ByDay)-1].Saved != saved {
 		t.Errorf("recent %+v, total %d", got.Recent, got.TotalSaved)
 	}
 	out, err := run(t, root, "gain")

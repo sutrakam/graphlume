@@ -133,7 +133,10 @@ func ReadKept(project, id string) (string, error) {
 	return string(raw), nil
 }
 
-// ListKept returns what can be read back, newest first.
+// ListKept returns what can be read back, newest first. A success's log, kept
+// only because it was not shown whole, is not in the list, whose reader looks
+// for the last command that failed; ReadKept returns it by the name that the
+// command's output gave.
 func ListKept(project string) ([]Kept, error) {
 	dir := openDir(project)
 	defer dir.close()
@@ -156,7 +159,7 @@ func ListKept(project string) ([]Kept, error) {
 		}
 		for _, e := range entries {
 			id := strings.TrimSuffix(e.Name(), ".log")
-			if id == e.Name() || (d == Dir && !logName.MatchString(e.Name())) || (d == AnswersDir && !answerID.MatchString(id)) {
+			if id == e.Name() || strings.HasSuffix(id, passedMark) || (d == Dir && !logName.MatchString(e.Name())) || (d == AnswersDir && !answerID.MatchString(id)) {
 				continue
 			}
 			if fi, err := e.Info(); err == nil && fi.Mode().IsRegular() {
