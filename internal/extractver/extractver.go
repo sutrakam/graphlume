@@ -487,12 +487,26 @@ const Shared = "15"
 // of a definition nested in the function around it is joined to that
 // definition; and definitions in functions with no name are named apart when
 // one file has several of them (parse/locals.go).
+//
+// d 3, fortran 2, cuda 4, starlark 1, squirrel 1, cairo 1: a call of a name a
+// parameter or local declaration binds is recorded as a call of a local value
+// (parse/locals_more.go). D's nested functions are qualified by the function
+// around them, and a Fortran `use` records its renamed names and the unit it
+// holds in, and a submodule what it extends (parse/lang_fortran.go).
+//
+// zig 2: what a function-local or returned struct holds is qualified by the
+// function, and a name taken from an imported file is an import of it.
+//
+// glsl 1, hlsl 4: a function records its parameter count and a call its
+// argument count (parse/arity_langs.go); HLSL calls written with a namespace
+// or a struct in front are references.
 var perLanguage = map[string]int{"gomod": 1, "go": 11, "java": 5, "python": 9, "typescript": 13, "c_sharp": 8, "tsx": 12,
-	"javascript": 11, "rust": 7, "cpp": 9, "cuda": 3, "hlsl": 3, "php": 4, "scala": 6, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
-	"kotlin": 7, "c": 8, "lua": 4, "dart": 5, "elixir": 5, "haskell": 5, "objc": 10, "bash": 2, "zig": 1, "julia": 2, "swift": 6,
-	"vue": 4, "svelte": 4, "astro": 4, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "matlab": 1, "ocaml": 2,
+	"javascript": 11, "rust": 7, "cpp": 9, "cuda": 4, "hlsl": 4, "php": 4, "scala": 6, "crystal": 2, "apex": 2, "d": 3, "ruby": 4,
+	"kotlin": 7, "c": 8, "lua": 4, "dart": 5, "elixir": 5, "haskell": 5, "objc": 10, "bash": 2, "zig": 2, "julia": 2, "swift": 6,
+	"vue": 4, "svelte": 4, "astro": 4, "fortran": 2, "fsharp": 1, "gdscript": 1, "graphql": 1, "matlab": 1, "ocaml": 2,
 	"powershell": 1, "perl": 2, "r": 2, "erlang": 1, "clojure": 1, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1, "markdown": 1,
-	"yaml": 1, "json": 1, "toml": 1, "properties": 1, "xml": 1, "gettext": 1}
+	"yaml": 1, "json": 1, "toml": 1, "properties": 1, "xml": 1, "gettext": 1,
+	"starlark": 1, "squirrel": 1, "cairo": 1, "glsl": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {

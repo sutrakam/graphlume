@@ -1,4 +1,4 @@
-c07a447471ddd85465d54a87bd34172c91a98df7f055292f659fd3fff768be04
+aed452e72f3dbfc5aa2b2100d256fab0f18065a00e38cc11e035bbd2ab124b92
 shared 15
 apex 2
 astro 4
@@ -6,24 +6,26 @@ bash 2
 c 8
 c_sharp 8
 caddy 1
+cairo 1
 clojure 1
 cpp 9
 crystal 2
-cuda 3
-d 2
+cuda 4
+d 3
 dart 5
 disassembly 1
 elixir 5
 erlang 1
-fortran 1
+fortran 2
 fsharp 1
 gdscript 1
 gettext 1
+glsl 1
 go 11
 gomod 1
 graphql 1
 haskell 5
-hlsl 3
+hlsl 4
 java 5
 javascript 11
 jq 1
@@ -45,6 +47,8 @@ r 2
 ruby 4
 rust 7
 scala 6
+squirrel 1
+starlark 1
 svelte 4
 swift 6
 toml 1
@@ -53,4 +57,4 @@ typescript 13
 vue 4
 xml 1
 yaml 1
-zig 1
+zig 2
