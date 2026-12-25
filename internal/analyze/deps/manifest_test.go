@@ -304,3 +304,19 @@ func firstModuleLine(t *testing.T, src []byte) string {
 	t.Fatal("no module line in go.mod")
 	return ""
 }
+
+// A manifest read twice lists its dependencies in one order: what the index
+// keeps of the file is hashed to tell whether it changed.
+func TestPackageJSONDependenciesHaveOneOrder(t *testing.T) {
+	src := []byte(`{"dependencies":{"e":"1","b":"1","d":"1","a":"1","c":"1"},"devDependencies":{"z":"1","x":"1","y":"1"}}`)
+	for range 20 {
+		_, deps := parsePackageJSON(src)
+		var got string
+		for _, d := range deps {
+			got += d.Name
+		}
+		if got != "abcdexyz" {
+			t.Fatalf("dependencies in the order %q", got)
+		}
+	}
+}

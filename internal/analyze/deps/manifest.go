@@ -28,7 +28,9 @@ package deps
 
 import (
 	"encoding/json"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -255,12 +257,12 @@ func parsePackageJSON(src []byte) (name string, deps []Dependency) {
 	// reads as "declared and never used", which is a finding about a package
 	// that does not exist.
 	add := func(m map[string]string, scope Scope, indirect bool) {
-		for n, v := range m {
+		for _, n := range slices.Sorted(maps.Keys(m)) {
 			if strings.TrimSpace(n) == "" {
 				continue
 			}
 			deps = append(deps, Dependency{
-				Name: n, Version: v, Ecosystem: EcosystemNPM, Scope: scope,
+				Name: n, Version: m[n], Ecosystem: EcosystemNPM, Scope: scope,
 				Indirect: indirect, Line: jsonLineOf(string(src), n),
 			})
 		}
