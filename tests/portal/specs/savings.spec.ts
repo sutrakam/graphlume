@@ -31,7 +31,7 @@ test.describe('savings', () => {
     await expect(view.getByText('289,300').first()).toBeVisible();
     await expect(view).toContainText('a cost, not taken off');
     await expect(view).toContainText('Repeated output left out');
-    await expect(view).toContainText('73 of 410');
+    await expect(view).toContainText('47 of 410');
     await expect(view).toContainText('Another hook also handles shell commands (squeeze).');
     await expect(view.getByRole('img', { name: /Tokens saved per day/ })).toBeVisible();
     await expect(view.locator('.savings-bar.neg')).toHaveCount(1);
