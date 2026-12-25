@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -177,7 +178,8 @@ func openWait(ctx context.Context, root string, wait time.Duration) (*Ledger, er
 }
 
 // createWait is how long an open waits for the first page of a ledger that
-// another process is creating. SQLite writes it within a few milliseconds.
+// another process is creating in place, as an earlier build does (see
+// store.OpenHooksDB). SQLite writes it within a few milliseconds.
 const createWait = 100 * time.Millisecond
 
 // openCreated is open, tried again while another process is creating the
@@ -204,7 +206,8 @@ func openCreated(ctx context.Context, wait time.Duration, open func() (*store.DB
 	}
 }
 
-// OpenReadOnly opens an existing ledger; a missing one is fs.ErrNotExist.
+// OpenReadOnly opens an existing ledger; a missing one is fs.ErrNotExist, and
+// so is one that holds nothing yet, not even its tables.
 func OpenReadOnly(ctx context.Context, root string) (*Ledger, error) {
 	if err := safe(root); err != nil {
 		return nil, err
@@ -218,6 +221,9 @@ func OpenReadOnly(ctx context.Context, root string) (*Ledger, error) {
 		}
 	}
 	db, err := openCreated(ctx, 0, func() (*store.DB, error) { return store.OpenHooksDBReadOnly(ctx, Path(root)) })
+	if errors.Is(err, store.ErrEmptyFile) {
+		return nil, fmt.Errorf("%w: %w", fs.ErrNotExist, err)
+	}
 	if err != nil {
 		return nil, err
 	}
