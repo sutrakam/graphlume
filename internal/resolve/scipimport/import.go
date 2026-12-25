@@ -769,6 +769,9 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 	// one of them as an endpoint is the index's guess at what the compiler
 	// meant, and is stored as such (provenOnlyIfDirect).
 	byName := map[string]struct{}{}
+	// Of those, the members joined to a member of another type (ownerDiffers):
+	// no inheritance relation is about them.
+	strangers := map[string]struct{}{}
 	checked := map[string]bool{}
 	// Restore only: the definitions of documents that are no longer fresh, which
 	// are the targets whose incoming edges may have been deleted.
@@ -847,6 +850,12 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 			fqnToID[s.FQN] = id
 			if !how.Direct() {
 				byName[s.FQN] = struct{}{}
+				for _, sp := range tb.spans[f.Path] {
+					if sp.ID == id && ownerDiffers(s.FQN, sp.FQN) {
+						strangers[s.FQN] = struct{}{}
+						break
+					}
+				}
 			}
 			// Only an exact line join of a fresh document is a fact worth
 			// keeping; the by-name fallback is a guess.
@@ -976,6 +985,17 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 				mode.proof.site(f.Path, site, siteTarget{matched: matched, defined: defined, defPath: d.path, kind: d.kind})
 			}
 		}
+		if len(strangers) > 0 {
+			stands := f.Relations[:0]
+			for _, r := range f.Relations {
+				_, src := strangers[r.SrcFQN]
+				_, dst := strangers[r.DstFQN]
+				if r.Kind != model.EdgeImplements || !src && !dst {
+					stands = append(stands, r)
+				}
+			}
+			f.Relations = stands
+		}
 		edges, from, unresolved, err := f.RelationEdges(lookup)
 		if err != nil {
 			return fmt.Errorf("resolve edges for %s: %w", f.Path, err)
@@ -1083,6 +1103,9 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 			// After promotion, which decides what is a call, and before anything
 			// reads an edge's source.
 			if err := imp.placeSources(ctx, tb, f.Path, edges, twins, &res); err != nil {
+				return err
+			}
+			if edges, err = imp.settleSupertypes(ctx, tb, f.Path, edges); err != nil {
 				return err
 			}
 		} else {
