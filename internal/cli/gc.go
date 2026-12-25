@@ -11,6 +11,7 @@ import (
 
 	"github.com/sutrakam/graphlume/internal/lease"
 	"github.com/sutrakam/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/sharedstore"
 )
 
 // writerLeaseFile is the lease file internal/lease keeps in an index's
@@ -53,10 +54,15 @@ func leaseHeld(dir string) (string, bool) {
 	return "its index's writer lease is held by another process", true
 }
 
-// collectGarbage decides, and with apply removes, what gc reclaims.
-func collectGarbage(ctx context.Context, home string, now time.Time, olderThan time.Duration, apply bool) gcReport {
+// collectGarbage decides, and with apply removes, what gc reclaims. stores adds
+// the shared stores no registered project on disk uses.
+func collectGarbage(ctx context.Context, home string, now time.Time, olderThan time.Duration, stores, apply bool) gcReport {
 	rep := gcReport{Applied: apply, Remove: []gcEntry{}, Skipped: []gcEntry{}}
-	for _, it := range storageInventory(home, now) {
+	items := storageInventory(home, now)
+	if stores {
+		items = append(items, unusedStores(home)...)
+	}
+	for _, it := range items {
 		if !it.Reclaim {
 			continue
 		}
@@ -93,6 +99,10 @@ func removeStorageItem(ctx context.Context, home string, it storageItem) error {
 				return fmt.Errorf("remove %s: %w", p, err)
 			}
 		}
+	case catSharedStore:
+		if err := sharedstore.RemoveDir(it.Path); err != nil {
+			return fmt.Errorf("remove %s: %w", it.Path, err)
+		}
 	default:
 		if err := os.RemoveAll(it.Path); err != nil {
 			return fmt.Errorf("remove %s: %w", it.Path, err)
@@ -105,12 +115,16 @@ func describeGCEntry(e gcEntry) string {
 	if e.Category == catDeadRegistry {
 		return "registry entry for " + e.Path + " (the directory is gone)"
 	}
+	if e.Category == catSharedStore {
+		return e.Path + ", used by no registered project on disk"
+	}
 	return e.Path
 }
 
 func newGCCmd(g *Global) *cobra.Command {
 	var (
 		apply     bool
+		stores    bool
 		olderThan time.Duration
 	)
 	cmd := &cobra.Command{
@@ -123,11 +137,17 @@ whose project directory is gone. Nothing is removed without --apply.
 
 An item that belongs to an index whose writer lease is held (a serve or
 watch process is running on it) is left and listed as skipped. Parse caches,
-toolchains and shared stores are only counted (see du), never removed here.`,
+the Go export cache and toolchains are only counted (see du), never removed
+here.
+
+--stores also takes the shared stores that no registered project on disk uses,
+each with its parse cache and any index kept in it, notes included. A project
+on a disk that is not mounted now counts as gone, so look at the list first:
+an index can be built again, notes cannot.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			home, _ := os.UserHomeDir()
-			rep := collectGarbage(cmd.Context(), home, time.Now(), olderThan, apply)
+			rep := collectGarbage(cmd.Context(), home, time.Now(), olderThan, stores, apply)
 			w := cmd.OutOrStdout()
 			if g.JSON {
 				if err := emitJSON(w, rep); err != nil {
@@ -147,13 +167,17 @@ toolchains and shared stores are only counted (see du), never removed here.`,
 				for _, msg := range rep.Errors {
 					_, _ = fmt.Fprintf(w, "Error: %s\n", msg)
 				}
+				again := "gc --apply"
+				if stores {
+					again = "gc --stores --apply"
+				}
 				switch {
 				case len(rep.Remove) == 0:
 					_, _ = fmt.Fprintln(w, "Nothing to remove.")
 				case apply:
 					_, _ = fmt.Fprintf(w, "Freed %s.\n", humanBytes(rep.Bytes))
 				default:
-					_, _ = fmt.Fprintf(w, "%s would be freed. This was a dry run: run gc --apply to remove these.\n", humanBytes(rep.Bytes))
+					_, _ = fmt.Fprintf(w, "%s would be freed. This was a dry run: run %s to remove these.\n", humanBytes(rep.Bytes), again)
 				}
 			}
 			if len(rep.Errors) > 0 {
@@ -163,6 +187,7 @@ toolchains and shared stores are only counted (see du), never removed here.`,
 		},
 	}
 	cmd.Flags().BoolVar(&apply, "apply", false, "remove the items; without it gc only lists them")
+	cmd.Flags().BoolVar(&stores, "stores", false, "also the shared stores no registered project on disk uses")
 	cmd.Flags().DurationVar(&olderThan, "older-than", 0, "only items unchanged for at least this long (e.g. 72h)")
 	return cmd
 }
