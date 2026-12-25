@@ -1773,7 +1773,7 @@ const overturnedEdgesSQL = `
 	       SELECT 1 FROM symbol_references o
 	        WHERE o.index_run_id = r.index_run_id AND o.file_id = r.file_id
 	          AND o.start_line = r.start_line AND o.start_col = r.start_col
-	          AND o.id <> r.id AND o.resolved_symbol_id = b.old
+	          AND o.id <> r.id AND +o.resolved_symbol_id = b.old
 	          AND o.id NOT IN (SELECT rid FROM temp.compiler_bound))`
 
 // withdrawOverturned records and deletes the edges overturnedEdgesSQL selects.

@@ -3,6 +3,7 @@ package hookledger
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -48,5 +49,51 @@ func TestAnEmptyLedgerIsReportedAfterAWait(t *testing.T) {
 	cancel()
 	if _, err := OpenReadOnly(ctx, root); err == nil {
 		t.Error("opened an empty ledger")
+	}
+}
+
+// A ledger whose creator stopped before its schema was written, and an empty
+// file, hold nothing: a reader is told there is no ledger, as in a project
+// that never had one, and the next write makes it whole.
+func TestALedgerWithNoSchemaReadsAsNone(t *testing.T) {
+	ctx := context.Background()
+	for name, make := range map[string]func(path string) error{
+		"empty file": func(path string) error { return os.WriteFile(path, nil, 0o600) },
+		"no schema": func(path string) error {
+			db, err := store.Open(ctx, store.Options{Path: path, SingleConn: true})
+			if err != nil {
+				return err
+			}
+			return db.Close()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.MkdirAll(filepath.Dir(Path(root)), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := make(Path(root)); err != nil {
+				t.Fatal(err)
+			}
+			if l, err := OpenReadOnly(ctx, root); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("a reader got %v, %v; want no ledger", l, err)
+			}
+			// The empty file is another process's until it is a minute old.
+			old := time.Now().Add(-time.Hour)
+			if err := os.Chtimes(Path(root), old, old); err != nil {
+				t.Fatal(err)
+			}
+			if err := RecordEvent(ctx, root, Event{Time: time.Now(), Source: SourceReadSymbol, Raw: 9, Shown: 1}); err != nil {
+				t.Fatal(err)
+			}
+			l, err := OpenReadOnly(ctx, root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = l.Close() }()
+			if got, err := l.EventsSince(ctx, time.Now().Add(-time.Hour)); err != nil || len(got) != 1 {
+				t.Errorf("events %v, %v; want the one written", got, err)
+			}
+		})
 	}
 }

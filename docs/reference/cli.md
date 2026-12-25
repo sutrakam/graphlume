@@ -5955,22 +5955,30 @@ to remove.
 **Answers:** how much disk does GraphLume use outside the project indexes, and
 what can go? `du` sizes, by category: `temp` (temporary directories indexing
 made), `set-aside` (index copies moved aside as damaged or untrusted),
-`parse-cache`, `compiler-cache`, `toolchains` (provisioned indexers),
+`parse-cache`, `compiler-cache`, `go-export-cache` (checked Go dependencies),
+`toolchains` (provisioned indexers),
 `shared-store` (committed indexes, without the parse cache) and
 `dead-registry` (registry entries whose project directory is gone). Each line
-also says how much of it `gc` would reclaim. With `--json` it prints
-`{"categories": [{"name", "entries", "bytes", "reclaimable_bytes"}], "total_bytes", "reclaimable_bytes"}`.
+also says how much of it `gc` would reclaim, and a last line counts the shared
+stores that no registered project on disk uses. With `--json` it prints
+`{"categories": [{"name", "entries", "bytes", "reclaimable_bytes"}], "total_bytes", "reclaimable_bytes", "unused_stores", "unused_store_bytes"}`.
 
 `gc` lists what no registered project uses: temporary directories whose
 process is gone, set-aside copies, compiler caches of repositories no longer
 registered, and dead registry entries. It is a dry run unless `--apply` is
 given. An item whose index's writer lease is held (a `serve` or `watch` is
-running on it) is left and listed as skipped. Parse caches, toolchains and
-shared stores are counted by `du` but never removed by `gc`.
+running on it) is left and listed as skipped. Parse caches, the Go export
+cache and toolchains are counted by `du` but never removed by `gc`.
+
+`gc --stores` also lists the shared stores that no registered project on disk
+uses, and `gc --stores --apply` removes them, each with its parse cache and any
+index kept in it, notes included. A project on a disk that is not mounted now
+counts as gone, so read the list first.
 
 | Flag | Effect |
 |---|---|
 | `--apply` | remove the items; without it `gc` only lists them |
+| `--stores` | also the shared stores no registered project on disk uses |
 | `--older-than <duration>` | only items unchanged for at least this long, e.g. `72h` |
 
 With `--json`, `gc` prints `{"applied", "remove", "skipped", "bytes"}`.

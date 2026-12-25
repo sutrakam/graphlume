@@ -95,6 +95,28 @@ func (root RootWorkspace) ReadFile(rel string) ([]byte, bool) {
 	return b, err == nil
 }
 
+// readOnce is a Workspace that asks ws for each file once, absent files
+// included. It lasts for one plan, so a build file edited afterwards is read
+// again by the next.
+type readOnce struct {
+	ws   Workspace
+	read map[string]readResult
+}
+
+type readResult struct {
+	content []byte
+	ok      bool
+}
+
+func (o readOnce) ReadFile(rel string) ([]byte, bool) {
+	r, done := o.read[rel]
+	if !done {
+		r.content, r.ok = o.ws.ReadFile(rel)
+		o.read[rel] = r
+	}
+	return r.content, r.ok
+}
+
 // MinimalCommands writes the commands that run hits, strongest signal first.
 //
 // Only runnable tests are planned (see TestHit.Runnable): a helper in a test
@@ -123,6 +145,9 @@ func MinimalCommands(hits []TestHit, ws Workspace) TestPlan {
 		wholeFile bool
 	}
 	groups := map[string]*group{}
+	// Every test looks for its runner's build file from its own directory up
+	// to the root, and tests share those directories.
+	ws = readOnce{ws: ws, read: map[string]readResult{}}
 	var plan TestPlan
 	for _, h := range hits {
 		if !h.Runnable {

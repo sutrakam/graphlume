@@ -2,8 +2,12 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -152,6 +156,58 @@ CREATE INDEX IF NOT EXISTS idx_hook_repeats_ts ON hook_repeats(ts);
 // busy bounds how long a write waits for another process's: the hook passes a
 // few milliseconds, and drops its row rather than make a tool call wait.
 func OpenHooksDB(ctx context.Context, path string, busy time.Duration) (*DB, error) {
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		if err := createHooksDB(ctx, path, busy); err != nil {
+			return nil, err
+		}
+	}
+	return openHooksDB(ctx, path, busy)
+}
+
+// newHooksSuffix follows the ledger's name in the name of one being created.
+const newHooksSuffix = ".new-"
+
+// createHooksDB makes a hooks.db with its schema beside path and gives it that
+// name when it is whole. Created in place, it was a database with no tables
+// until the schema was in, and stayed one when the hook, which has a fraction
+// of a second, ran out of it on a busy machine.
+//
+// A link and not a rename: it fails when another process was first, whose
+// ledger may already hold rows. Where the file system has no links, the caller
+// creates the ledger in place.
+func createHooksDB(ctx context.Context, path string, busy time.Duration) error {
+	// What a creator that was killed left. A minute is far longer than any
+	// creation takes.
+	if left, err := filepath.Glob(path + newHooksSuffix + "*"); err == nil {
+		for _, p := range left {
+			if fi, err := os.Lstat(p); err == nil && time.Since(fi.ModTime()) > time.Minute {
+				_ = os.Remove(p)
+			}
+		}
+	}
+	tmp := path + newHooksSuffix + rand.Text()
+	defer func() {
+		for _, ext := range []string{"", "-wal", "-shm", "-journal"} {
+			_ = os.Remove(tmp + ext)
+		}
+	}()
+	db, err := openHooksDB(ctx, tmp, busy)
+	if err != nil {
+		return err
+	}
+	// Closing moves the schema from the log into the file, which is then all
+	// there is of it.
+	if err := db.Close(); err != nil {
+		return fmt.Errorf("create hooks db %s: %w", path, err)
+	}
+	if fi, err := os.Lstat(tmp + "-wal"); err == nil && fi.Size() > 0 {
+		return fmt.Errorf("create hooks db %s: its log was not written back", path)
+	}
+	_ = os.Link(tmp, path)
+	return nil
+}
+
+func openHooksDB(ctx context.Context, path string, busy time.Duration) (*DB, error) {
 	db, err := Open(ctx, Options{Path: path, BusyTimeout: busy, SingleConn: true})
 	if err != nil {
 		return nil, fmt.Errorf("open hooks db %s: %w", path, err)
@@ -236,7 +292,8 @@ func migrateHooks(ctx context.Context, db *DB) error {
 }
 
 // OpenHooksDBReadOnly opens an existing hooks.db. It never creates one: a
-// missing file is an error that wraps fs.ErrNotExist.
+// missing file is an error that wraps fs.ErrNotExist, and so is one with
+// nothing in it, which an earlier build could leave: there is no ledger yet.
 func OpenHooksDBReadOnly(ctx context.Context, path string) (*DB, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("open hooks db: %w", err)
@@ -252,7 +309,12 @@ func OpenHooksDBReadOnly(ctx context.Context, path string) (*DB, error) {
 	// v1 has hook_rewrites, which is all a reader needs; the v2 tables are
 	// read through queries that treat a missing table as "nothing recorded".
 	if err == nil && v < 1 {
-		err = fmt.Errorf("hooks.db has no readable schema (v%d)", v)
+		var n int
+		if err = db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master`).Scan(&n); err == nil {
+			if err = fmt.Errorf("hooks.db has no readable schema (v%d)", v); n == 0 {
+				err = fmt.Errorf("hooks.db has no schema yet: %w", fs.ErrNotExist)
+			}
+		}
 	}
 	if err != nil {
 		_ = db.Close()

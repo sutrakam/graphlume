@@ -96,7 +96,7 @@ func TestSessionQueriesOnALedgerWithoutTheTables(t *testing.T) {
 // and gains them when it is next opened to write.
 func TestColumnsAddedToAnEarlierLedger(t *testing.T) {
 	ctx, root := context.Background(), t.TempDir()
-	now := time.Unix(100, 0)
+	now := time.Now() // an older row is dropped on open
 	add := func() {
 		t.Helper()
 		l, err := Open(ctx, root)

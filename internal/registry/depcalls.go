@@ -29,7 +29,7 @@ type UnboundCall struct {
 const definitionEndsSQL = `
 	SELECT s.start_line, max(s.end_line)
 	  FROM files f
-	  CROSS JOIN symbols s INDEXED BY idx_symbols_file ON s.file_id = f.id
+	  CROSS JOIN symbols s INDEXED BY idx_symbols_file_name ON s.file_id = f.id
 	 WHERE f.index_run_id = ? AND f.path = ? AND s.index_run_id = ?
 	 GROUP BY s.start_line`
 

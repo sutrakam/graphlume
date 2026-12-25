@@ -23,7 +23,7 @@ func oldFileCallerPaths(t testing.TB, ctx context.Context, reg *Registry, runID 
 		       SELECT 1 FROM symbol_references sr
 		        WHERE sr.file_id = f.id AND sr.resolution = 'pending' AND sr.start_line > 0
 		          AND NOT EXISTS (
-		              SELECT 1 FROM symbols s INDEXED BY idx_symbols_file
+		              SELECT 1 FROM symbols s INDEXED BY idx_symbols_file_name
 		               WHERE s.file_id = f.id AND s.kind <> 'file'
 		                 AND s.start_line <= sr.start_line
 		                 AND MAX(s.end_line, s.start_line) >= sr.start_line))
