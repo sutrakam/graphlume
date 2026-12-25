@@ -1,6 +1,8 @@
 package parse
 
 import (
+	"sort"
+
 	ts "github.com/odvcencio/gotreesitter"
 
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -54,21 +56,25 @@ func haxeOwners(root *ts.Node, lang *ts.Language, filePath string, src []byte, t
 		}
 		return false
 	}
+	var types []ts.Tag // in the order of the file
+	for _, tag := range tags {
+		if k := kindFromTag(tag.Kind); k == model.KindClass || k == model.KindInterface {
+			types = append(types, tag)
+		}
+	}
+	sort.SliceStable(types, func(i, j int) bool { return types[i].NameRange.StartByte < types[j].NameRange.StartByte })
 	for _, method := range tags {
 		at := method.NameRange.StartByte
 		if method.Kind != "definition.method" || fixes[at].owner != "" ||
 			inside(byRange.named(at, method.NameRange.EndByte)) {
 			continue
 		}
-		owner := -1
-		for i, tag := range tags {
-			if k := kindFromTag(tag.Kind); (k == model.KindClass || k == model.KindInterface) && tag.NameRange.StartByte < at &&
-				(owner < 0 || tag.NameRange.StartByte > tags[owner].NameRange.StartByte) {
-				owner = i
-			}
+		before := sort.Search(len(types), func(i int) bool { return types[i].NameRange.StartByte >= at })
+		if before == 0 {
+			continue
 		}
-		if owner >= 0 && !inside(byRange.named(tags[owner].NameRange.StartByte, tags[owner].NameRange.EndByte)) {
-			fixes[at] = definitionFix{owner: tags[owner].Name}
+		if owner := types[before-1]; !inside(byRange.named(owner.NameRange.StartByte, owner.NameRange.EndByte)) {
+			fixes[at] = definitionFix{owner: owner.Name}
 		}
 	}
 	return fixes

@@ -56,6 +56,7 @@ func init() {
 // `const` or `immutable` a constant.
 func dConstants(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
 	var fixes map[uint32]definitionFix
+	constants := map[uint32]bool{} // by where the declaration starts
 	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if tag.Kind != "definition.variable" && tag.Kind != "definition.field" {
@@ -68,23 +69,36 @@ func dConstants(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []t
 		if decl == nil {
 			continue
 		}
-		for _, c := range decl.Children() {
-			if c == nil || c.Type(lang) != "type" && c.Type(lang) != "storage_class" || c.ChildCount() == 0 {
-				continue
+		// `const int a, b, c;` is one declaration of many names.
+		constant, known := constants[decl.StartByte()]
+		if !known {
+			constant = dConstant(decl, lang, src)
+			constants[decl.StartByte()] = constant
+		}
+		if constant {
+			if fixes == nil {
+				fixes = map[uint32]definitionFix{}
 			}
-			ctor := c.Child(0)
-			if ctor.Type(lang) != "type_ctor" {
-				continue
-			}
-			if q := ctor.Text(src); q == "const" || q == "immutable" {
-				if fixes == nil {
-					fixes = map[uint32]definitionFix{}
-				}
-				fixes[tag.NameRange.StartByte] = definitionFix{kind: "definition.constant"}
-			}
+			fixes[tag.NameRange.StartByte] = definitionFix{kind: "definition.constant"}
 		}
 	}
 	return fixes
+}
+
+// dConstant reports whether a declaration's type or storage class is `const` or
+// `immutable`.
+func dConstant(decl *ts.Node, lang *ts.Language, src []byte) bool {
+	for _, c := range decl.Children() {
+		if c == nil || c.Type(lang) != "type" && c.Type(lang) != "storage_class" || c.ChildCount() == 0 {
+			continue
+		}
+		if ctor := c.Child(0); ctor.Type(lang) == "type_ctor" {
+			if q := ctor.Text(src); q == "const" || q == "immutable" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 const dDefinitions = `

@@ -118,6 +118,16 @@ func refineArduino(root *ts.Node, lang *ts.Language, _ string, src []byte, tags 
 			}
 		}
 	}
+	// `int a, b, c;` is one declaration of many names: it is read once.
+	constants, objects := map[uint32]bool{}, map[uint32]bool{}
+	once := func(read map[uint32]bool, n *ts.Node, is func() bool) bool {
+		answer, known := read[n.StartByte()]
+		if !known {
+			answer = is()
+			read[n.StartByte()] = answer
+		}
+		return answer
+	}
 	for i, tag := range tags {
 		n := declaring[i]
 		if n == nil {
@@ -136,10 +146,10 @@ func refineArduino(root *ts.Node, lang *ts.Language, _ string, src []byte, tags 
 		case scope != "file":
 			fixes[at] = definitionFix{drop: true}
 		case tag.Kind == "definition.variable":
-			if arduinoConstant(n, lang, src) {
+			if once(constants, n, func() bool { return arduinoConstant(n, lang, src) }) {
 				fixes[at] = definitionFix{kind: "definition.constant"}
 			}
-		case !defined[tag.Name] && arduinoObject(n, lang, src, types):
+		case !defined[tag.Name] && once(objects, n, func() bool { return arduinoObject(n, lang, src, types) }):
 			fixes[at] = definitionFix{kind: "definition.variable"}
 		}
 	}
@@ -203,8 +213,10 @@ func arduinoObject(decl *ts.Node, lang *ts.Language, src []byte, types map[strin
 	if params.NamedChildCount() == 0 {
 		return false
 	}
-	for i := 0; i < params.NamedChildCount(); i++ {
-		p := params.NamedChild(i)
+	for _, p := range params.Children() {
+		if p == nil || !p.IsNamed() {
+			continue
+		}
 		if p.Type(lang) != "parameter_declaration" || p.ChildCount() != 1 || p.Child(0).Type(lang) != "type_identifier" {
 			return false
 		}

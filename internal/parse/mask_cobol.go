@@ -75,16 +75,14 @@ func cobolWithoutExec(src []byte) []byte {
 				copy(out[from:], "CONTINUE")
 			}
 			// Go on after the block, on the line it ends on.
-			at = to
-			if i := bytes.LastIndexByte(src[:to], '\n'); i >= 0 {
-				at = i + 1
+			if last := bytes.LastIndexByte(src[from:to], '\n'); last >= 0 {
+				at, eol = from+last+1, len(src)
+				if j := bytes.IndexByte(src[to:], '\n'); j >= 0 {
+					eol = to + j
+				}
+				next, line = eol+1, src[at:eol]
 			}
 			i = to - at
-			eol = len(src)
-			if j := bytes.IndexByte(src[at:], '\n'); j >= 0 {
-				eol = at + j
-			}
-			next, line = eol+1, src[at:eol]
 		}
 		at = next
 	}

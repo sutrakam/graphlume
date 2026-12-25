@@ -56,7 +56,8 @@ func cairoWithoutPub(src []byte) []byte {
 			return
 		}
 		if end < len(src) && src[end] == '(' {
-			if i := bytes.IndexAny(src[end:], ")\n"); i > 0 && src[end+i] == ')' {
+			// What stands in the brackets is `crate` or a short path.
+			if i := bytes.IndexAny(src[end:min(end+100, len(src))], ")\n"); i > 0 && src[end+i] == ')' {
 				end += i + 1
 			}
 		}

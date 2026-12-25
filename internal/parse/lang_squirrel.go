@@ -58,6 +58,9 @@ func squirrelReadable(src []byte) []byte {
 			for i < len(src) && (src[i] == ' ' || src[i] == '\t') {
 				i++
 			}
+			if i == end {
+				return // a name of that spelling
+			}
 			for ; i+1 < len(src) && (isIdentByte(src[i]) || src[i] == '.' && isIdentStart(src[i+1])); i++ {
 				if src[i] == '.' {
 					out[i] = '_'

@@ -3,8 +3,6 @@ package parse
 import (
 	"bytes"
 
-	"github.com/sutrakam/graphlume/internal/langdetect"
-
 	ts "github.com/odvcencio/gotreesitter"
 
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -55,14 +53,29 @@ type columnMap func(line, col int) int
 var lineRewriters = map[string]func(path string, src []byte) (out []byte, columns columnMap, ok bool){}
 
 // rewriteLines runs the language's rewriter over src as the parse will read
-// it, without its byte order mark and with its lone carriage returns made line
-// feeds.
-func rewriteLines(language, path string, src []byte) ([]byte, columnMap, bool) {
+// it, with its lone carriage returns made line feeds. A file over the size limit
+// is not parsed, so it is not rewritten either. A byte order mark is no column of
+// the source format: the rewriter does not see it, and it is put back after.
+func rewriteLines(language, path string, src []byte, limit int) ([]byte, columnMap, bool) {
 	rewrite := lineRewriters[language]
-	if rewrite == nil || len(src) == 0 {
+	if rewrite == nil || len(src) == 0 || len(src) > limit {
 		return nil, nil, false
 	}
-	return rewrite(path, normalizeLoneCR(langdetect.BlankBOM(src)))
+	text, marked := bytes.CutPrefix(src, utf8Mark)
+	out, columns, ok := rewrite(path, normalizeLoneCR(text))
+	if !ok || !marked {
+		return out, columns, ok
+	}
+	out = append(bytes.Clone(utf8Mark), out...)
+	if columns == nil {
+		return out, nil, true
+	}
+	return out, func(line, col int) int {
+		if line != 1 {
+			return columns(line, col)
+		}
+		return columns(line, max(col-len(utf8Mark), 0)) + len(utf8Mark)
+	}, true
 }
 
 // moveColumns replaces the columns of a result read from rewritten text.

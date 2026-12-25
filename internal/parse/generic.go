@@ -704,7 +704,7 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 			return res, nil
 		}
 	}
-	if out, columns, ok := rewriteLines(p.entry.Name, path, src); ok {
+	if out, columns, ok := rewriteLines(p.entry.Name, path, src, p.cfg.sourceLimit()); ok {
 		res, err := p.parseFileAsIs(ctx, path, out)
 		moveColumns(res, columns)
 		return res, err
@@ -937,6 +937,9 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 	}
 	if add := sourceTagAdders[by.entry.Name]; add != nil {
 		tags = add(tree.RootNode(), by.lang, origSrc, tags)
+	}
+	if read := textTagReaders[by.entry.Name]; read != nil {
+		tags = read(ctx, origSrc)
 	}
 	hosted := unmarkHostedTags(tags)
 	res.Imports = fixImports(by.entry.Name, path, by.extractImports(tree, src))

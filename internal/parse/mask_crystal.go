@@ -26,8 +26,15 @@ func crystalWithoutMacros(src []byte) []byte {
 		return src
 	}
 	out := bytes.Clone(src)
-	word := "" // the last word, on this line
-	for i := 0; i < len(src); {
+	word := ""    // the last word, on this line
+	line := 0     // where the line of i starts
+	text := -1    // and where its text does, once looked for
+	unended := -1 // the deepest indent known to have no `end` below
+	for i, seen := 0, 0; i < len(src); {
+		if last := bytes.LastIndexByte(src[seen:i], '\n'); last >= 0 {
+			line, text = seen+last+1, -1
+		}
+		seen = i
 		c := src[i]
 		switch {
 		case c == '\n':
@@ -74,14 +81,22 @@ func crystalWithoutMacros(src []byte) []byte {
 			if named := nextWord(src, i); named == "" || word == "lib" && (named[0] < 'A' || named[0] > 'Z') {
 				continue
 			}
-			line := bytes.LastIndexByte(src[:start], '\n') + 1
-			if before := strings.TrimSpace(string(src[line:start])); before != "" && before != "private" && before != "protected" {
+			if text < 0 {
+				text = line
+				for src[text] == ' ' || src[text] == '\t' || src[text] == '\r' {
+					text++
+				}
+			}
+			if before := bytes.TrimRight(src[text:start], " \t\r"); len(before) > 0 && string(before) != "private" && string(before) != "protected" {
 				continue
 			}
-			if end := crystalEnd(src, line, start); end > 0 {
-				blankKeepingLines(out[line:end])
-				i = end
+			end, indent := crystalEnd(src, line, start, unended)
+			if end < 0 {
+				unended = max(unended, indent)
+				continue
 			}
+			blankKeepingLines(out[line:end])
+			i = end
 		default:
 			i++
 		}
@@ -127,9 +142,10 @@ func crystalInterpolationEnd(src []byte, i int) int {
 // crystalEnd is the offset after the `end` that closes a block whose keyword is
 // at start of the line beginning at line: the one that ends the same line, or the
 // first on a line indented no deeper. The inside of a macro is not Crystal, so
-// its own keywords cannot be counted. -1 when there is none.
-func crystalEnd(src []byte, line, start int) int {
-	indent := 0
+// its own keywords cannot be counted. -1 when there is none, which is known
+// without a look at the lines below for an indent of unended or less. indent is
+// the block's own.
+func crystalEnd(src []byte, line, start, unended int) (end, indent int) {
 	for line+indent < start && (src[line+indent] == ' ' || src[line+indent] == '\t') {
 		indent++
 	}
@@ -141,17 +157,20 @@ func crystalEnd(src []byte, line, start int) int {
 		text := bytes.TrimRight(src[at:eol], " \t\r")
 		if first {
 			if n := len(text); n > 4 && string(text[n-3:]) == "end" && !isIdentByte(text[n-4]) {
-				return at + n
+				return at + n, indent
 			}
 		} else {
 			t := bytes.TrimLeft(text, " \t")
 			if depth := len(text) - len(t); depth <= indent && bytes.HasPrefix(t, []byte("end")) && (len(t) == 3 || !isIdentByte(t[3])) {
-				return at + depth + 3
+				return at + depth + 3, indent
 			}
+		}
+		if first && indent <= unended {
+			break
 		}
 		at = eol + 1
 	}
-	return -1
+	return -1, indent
 }
 
 // crystalWrittenNames drops what is named by an interpolation.

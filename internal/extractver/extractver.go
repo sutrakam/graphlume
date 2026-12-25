@@ -474,12 +474,23 @@ const Shared = "15"
 // so a trailing closure chooses the overload that can take one. An init, a
 // deinit and a subscript are named under their type (`Foo.init`). A selector
 // `@objc(pay:note:)` states above a declaration is in front of its signature.
+//
+// cairo 1, cobol 1, fortran 2, crystal 3, authzed 1, jinja2 1: forms the
+// grammar cannot read are put into ones it can, or read from the text, before
+// the definitions are taken (parse/mask_*.go, parse/lang_jinja2.go).
+// cuda 4, arduino 1, thrift 1, commonlisp 1, hack 1, mojo 1, scheme 1,
+// squirrel 1, v 1, starlark 1, d 3, pascal 1, haxe 1: members are named under
+// the type that holds them, and definitions the grammar's own query leaves out
+// are read (parse/lang_*.go of each).
+// gdscript 2: the script a `class_name X extends "..."` line names is an import.
 var perLanguage = map[string]int{"gomod": 1, "go": 10, "java": 5, "python": 8, "typescript": 12, "c_sharp": 8, "tsx": 11,
-	"javascript": 10, "rust": 6, "cpp": 8, "cuda": 3, "hlsl": 3, "php": 4, "scala": 5, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
+	"javascript": 10, "rust": 6, "cpp": 8, "cuda": 4, "hlsl": 3, "php": 4, "scala": 5, "crystal": 3, "apex": 2, "d": 3, "ruby": 4,
 	"kotlin": 7, "c": 7, "lua": 3, "dart": 4, "elixir": 4, "haskell": 5, "objc": 10, "bash": 2, "zig": 1, "julia": 2, "swift": 6,
-	"vue": 3, "svelte": 3, "astro": 3, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "matlab": 1, "ocaml": 1,
+	"vue": 3, "svelte": 3, "astro": 3, "fortran": 2, "fsharp": 1, "gdscript": 2, "graphql": 1, "matlab": 1, "ocaml": 1,
 	"powershell": 1, "perl": 2, "r": 1, "erlang": 1, "clojure": 1, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1, "markdown": 1,
-	"yaml": 1, "json": 1, "toml": 1, "properties": 1, "xml": 1, "gettext": 1}
+	"yaml": 1, "json": 1, "toml": 1, "properties": 1, "xml": 1, "gettext": 1,
+	"cairo": 1, "cobol": 1, "authzed": 1, "arduino": 1, "thrift": 1, "commonlisp": 1, "hack": 1, "mojo": 1, "scheme": 1,
+	"squirrel": 1, "v": 1, "starlark": 1, "jinja2": 1, "pascal": 1, "haxe": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {
