@@ -4678,7 +4678,9 @@ answers are listed, from `.graphlume/audit.jsonl`, and not added.
 
 Shell output is counted less the lines the same agent already had. When the agent
 runs the command again and gets them after all, they come off the figure. When the
-command was a wrapped one, the total counts what it printed once.
+command was a wrapped one, the total counts what it printed once, and the day one
+call. The days add up to the total: a day with nothing but a cost, such as a kept
+log read back, is listed with that cost.
 
 `Held back` lines name what keeps the figure low in this project, each with what
 to do: no hook registered, no index, no PostToolUse recorder, another program's

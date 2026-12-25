@@ -33,6 +33,8 @@ type Day struct {
 	Date   string `json:"date"`
 	Events int64  `json:"events"`
 	Saved  int64  `json:"tokens_saved"`
+
+	bytes int64 // what Saved is a quarter of
 }
 
 // MCP is what the project's audit log says about GraphLume's MCP answers. It
@@ -82,17 +84,6 @@ func Sum(rows []hookledger.Row, days int, since time.Time) Gain {
 		Grep:     Line{Basis: "the answer is added to a search that runs, so it kept nothing out and its size counts as shown; a row from when the search was denied is an estimate of what it would have printed, and nothing when the search followed"},
 		Estimate: "bytes / 4",
 	}
-	at := map[string]int{}
-	day := func(t time.Time) *Day {
-		d := t.Local().Format("2006-01-02")
-		i, ok := at[d]
-		if !ok {
-			i = len(g.ByDay)
-			at[d] = i
-			g.ByDay = append(g.ByDay, Day{Date: d})
-		}
-		return &g.ByDay[i]
-	}
 	searched := searchedAnyway(rows)
 	for i, r := range rows {
 		var l *Line
@@ -116,7 +107,7 @@ func Sum(rows []hookledger.Row, days int, since time.Time) Gain {
 					// nothing was kept out.
 					g.Grep.SearchedAnyway++
 					g.Grep.Compressed += r.Compressed
-					day(r.Time).Saved -= r.Compressed
+					g.day(r.Time).bytes -= r.Compressed
 					continue
 				}
 				l = &g.Grep
@@ -138,21 +129,45 @@ func Sum(rows []hookledger.Row, days int, since time.Time) Gain {
 		l.Events++
 		l.Raw += raw
 		l.Compressed += shown
-		d := day(r.Time)
+		d := g.day(r.Time)
 		d.Events++
-		d.Saved += raw - shown
+		d.bytes += raw - shown
 	}
 	for _, l := range []*Line{&g.Wrap, &g.Read, &g.Grep} {
 		l.Saved = (l.Raw - l.Compressed) / 4
 		g.TotalRaw += l.Raw
 		g.TotalShown += l.Compressed
 	}
-	for i := range g.ByDay {
-		g.ByDay[i].Saved /= 4
-	}
-	// From the bytes, so the total is not short by each line's rounding.
-	g.TotalSaved = (g.TotalRaw - g.TotalShown) / 4
+	g.settle()
 	return g
+}
+
+// day is the entry of t's day, made when nothing else happened on it: a day
+// can hold only a cost.
+func (g *Gain) day(t time.Time) *Day {
+	date := t.Local().Format("2006-01-02")
+	for i := range g.ByDay {
+		if g.ByDay[i].Date == date {
+			return &g.ByDay[i]
+		}
+	}
+	g.ByDay = append(g.ByDay, Day{Date: date})
+	return &g.ByDay[len(g.ByDay)-1]
+}
+
+// settle puts the days in order and works out the tokens of the total and of
+// each day. They come from the bytes, so the total is not short by each line's
+// rounding, and a day's are what it adds to the days before it, so the days
+// add up to the total.
+func (g *Gain) settle() {
+	sort.Slice(g.ByDay, func(i, j int) bool { return g.ByDay[i].Date < g.ByDay[j].Date })
+	var sum int64
+	for i := range g.ByDay {
+		d := &g.ByDay[i]
+		d.Saved = (sum+d.bytes)/4 - sum/4
+		sum += d.bytes
+	}
+	g.TotalSaved = (g.TotalRaw - g.TotalShown) / 4
 }
 
 // searchedAnyway marks the rows of a Grep the guard answered whose session
@@ -221,10 +236,6 @@ func SumNet(rows []hookledger.Row, reads []hookledger.ReadRow, days int, since t
 		}
 		left[k] += readRaw(r)
 	}
-	byDay := map[string]int{}
-	for i, d := range g.ByDay {
-		byDay[d.Date] = i
-	}
 	narrowed := map[key]bool{}            // the hook narrowed a Read that has not been seen to run
 	answered := map[key]map[string]bool{} // the file hashes the guard answered for
 	for _, rd := range reads {
@@ -260,14 +271,12 @@ func SumNet(rows []hookledger.Row, reads []hookledger.ReadRow, days int, since t
 		}
 		left[k] -= n
 		g.Read.FollowUp += n
-		if i, ok := byDay[rd.Time.Local().Format("2006-01-02")]; ok {
-			g.ByDay[i].Saved -= n / 4
-		}
+		g.day(rd.Time).bytes -= n
 	}
 	g.Read.Saved = (g.Read.Raw - g.Read.Compressed - g.Read.FollowUp) / 4
 	g.Read.Basis = "net: what the Read would have returned (at most its first 2,000 lines), less the lines read and the outline, less what the session read of that file afterwards while it was unchanged"
 	g.TotalShown += g.Read.FollowUp
-	g.TotalSaved = (g.TotalRaw - g.TotalShown) / 4
+	g.settle()
 	return g
 }
 
@@ -281,45 +290,34 @@ func (g *Gain) AddEvents(events []hookledger.Event) {
 	g.ReadBack.Basis = "cost: what sandbox_query returned of wrapped commands' kept output"
 	g.Repeats.Basis = "measured: what the commands printed, less the lines the same agent already had; what was shown again when a command was repeated comes off"
 	g.Symbols.Basis = "upper bound, not added: each file read whole once a day in place of its definitions"
-	byDay := map[string]int{}
-	for i, d := range g.ByDay {
-		byDay[d.Date] = i
-	}
 	seen := map[string]bool{}
 	var twice int64 // bytes of wrapped output that both rows would count
 	for _, e := range events {
-		day := e.Time.Local().Format("2006-01-02")
 		switch e.Source {
 		case hookledger.SourceSandboxQuery:
 			g.ReadBack.Events++
 			g.ReadBack.Compressed += e.Shown
-			if i, ok := byDay[day]; ok {
-				g.ByDay[i].Saved -= e.Shown / 4
-			}
+			g.day(e.Time).bytes -= e.Shown
 		case hookledger.SourceRepeat:
 			if e.Raw > 0 {
 				g.Repeats.Events++
 			}
 			g.Repeats.Raw += e.Raw
 			g.Repeats.Compressed += e.Shown
+			d := g.day(e.Time)
+			d.bytes += e.Raw - e.Shown
 			if e.Wrapped {
-				twice += max(e.Raw, e.Shown)
+				twice += max(e.Raw, e.Shown) // and the call is the wrapper's
+			} else {
+				d.Events++
 			}
-			i, ok := byDay[day]
-			if !ok {
-				i = len(g.ByDay)
-				byDay[day] = i
-				g.ByDay = append(g.ByDay, Day{Date: day})
-			}
-			g.ByDay[i].Events++
-			g.ByDay[i].Saved += (e.Raw - e.Shown) / 4
 		case hookledger.SourceReadSymbol:
 			g.Symbols.Compressed += e.Shown
 			if e.PathKey == "" {
 				continue // the rest of an answer already counted
 			}
 			g.Symbols.Events++
-			if k := day + e.PathKey; !seen[k] {
+			if k := e.Time.Local().Format("2006-01-02") + e.PathKey; !seen[k] {
 				seen[k] = true
 				g.Symbols.Raw += e.Raw
 			}
@@ -327,9 +325,8 @@ func (g *Gain) AddEvents(events []hookledger.Event) {
 	}
 	g.ReadBack.Saved = -g.ReadBack.Compressed / 4
 	g.Symbols.Saved = (g.Symbols.Raw - g.Symbols.Compressed) / 4
-	sort.Slice(g.ByDay, func(i, j int) bool { return g.ByDay[i].Date < g.ByDay[j].Date })
 	g.Repeats.Saved = (g.Repeats.Raw - g.Repeats.Compressed) / 4
 	g.TotalRaw += g.Repeats.Raw - twice
 	g.TotalShown += g.ReadBack.Compressed + g.Repeats.Compressed - twice
-	g.TotalSaved = (g.TotalRaw - g.TotalShown) / 4
+	g.settle()
 }
