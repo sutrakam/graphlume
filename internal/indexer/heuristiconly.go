@@ -21,10 +21,14 @@ import "sort"
 //     alternative (an LSIF dump from the toolchain's index store) needs a full
 //     Xcode or SwiftPM build and has no published, pinnable converter.
 //     Rejected.
+//   - scala: scip-java read it through sbt in earlier releases; v0.14.1, the
+//     one pinned, lists Java and Kotlin alone and has no sbt build tool
+//     (docs/getting-started.md at that tag, read 2026-12-26).
 var heuristicOnly = map[string]string{
 	"php":   "PHP",
 	"dart":  "Dart",
 	"swift": "Swift",
+	"scala": "Scala",
 }
 
 // HeuristicOnlyLanguages lists those languages, sorted.

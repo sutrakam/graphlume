@@ -87,7 +87,7 @@ func LanguageFamily(lang string) map[string]bool {
 	case "python":
 		return map[string]bool{"python": true}
 	case "java":
-		return map[string]bool{"java": true, "kotlin": true, "scala": true}
+		return map[string]bool{"java": true, "kotlin": true}
 	case "go":
 		return map[string]bool{"go": true}
 	case "cpp":

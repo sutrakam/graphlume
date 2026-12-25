@@ -363,13 +363,13 @@ GraphLume reads 202 languages in four tiers. In these, a compiler can prove the 
 | Go | the Go type checker built into GraphLume |
 | TypeScript, JavaScript, TSX, JSX, Vue, Svelte | `scip-typescript` |
 | Python | `scip-python` |
-| Java, Scala, Kotlin (Gradle builds only) | `scip-java` |
+| Java, Kotlin (Gradle builds only) | `scip-java` |
 | C, C++ | `scip-clang` (runs your build; asked first) |
 | C# | `scip-dotnet` (runs your build; asked first) |
 | Rust | `rust-analyzer` |
 | Ruby | `scip-ruby` |
 
-PHP, Swift and Dart have no compiler indexer, so their edges stay graded.
+PHP, Scala, Swift and Dart have no compiler indexer, so their edges stay graded.
 
 <details>
 <summary><b>The four language tiers</b></summary>

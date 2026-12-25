@@ -31,7 +31,7 @@ type languageReport struct {
 	// relationship in them is graded, never exact.
 	HeuristicOnly []string `json:"heuristic_only"`
 	// RepoBuildOnly lists languages whose compiler indexer runs the
-	// repository's own build (scip-java for Java, Kotlin and Scala): their
+	// repository's own build (scip-java for Java and Kotlin): their
 	// tier is the heuristic's, and exact edges need --allow-repo-build.
 	RepoBuildOnly []string `json:"repo_build_only"`
 	// WithDefinitions is how many languages can produce a definition at all.

@@ -1,12 +1,14 @@
 ---
-description: GraphLume indexes Java, Scala and Kotlin; scip-java proves edges exact after you allow the build, each with file:line evidence.
+description: GraphLume indexes Java and Kotlin; scip-java proves edges exact after you allow the build, each with file:line evidence.
 ---
 
-# Java, Scala and Kotlin code graph for AI coding agents
+# Java and Kotlin code graph for AI coding agents
 
 GraphLume is a local code knowledge graph and MCP server for AI coding agents.
-Java, Scala and Kotlin (Gradle builds only) reach `exact` through `scip-java`,
-which runs the repository's own Maven or Gradle build.
+Java and Kotlin (Gradle builds only) reach `exact` through `scip-java`, which
+runs the repository's own Maven, Gradle or Bazel build. The `scip-java` release
+GraphLume pins has no sbt support and does not index Scala, so an sbt build is
+not run and Scala relationships stay graded.
 
 ## Index a Java repository
 

@@ -43,7 +43,7 @@ var indexerLanguage = map[string]Language{
 	"typescript": LangTypeScript, "tsx": LangTypeScript, "javascript": LangTypeScript, "jsx": LangTypeScript,
 	"vue": LangTypeScript, "svelte": LangTypeScript,
 	"python": LangPython,
-	"java":   LangJava, "kotlin": LangJava, "scala": LangJava,
+	"java":   LangJava, "kotlin": LangJava,
 	"c": LangCPP, "cpp": LangCPP,
 	"rust":   LangRust,
 	"csharp": LangCSharp, "c_sharp": LangCSharp,

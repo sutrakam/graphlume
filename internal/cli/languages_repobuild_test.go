@@ -12,7 +12,7 @@ import (
 // The report now names the languages whose proof needs the build.
 func TestTheLanguageReportSaysWhichProofsNeedTheRepositorysBuild(t *testing.T) {
 	rep := buildLanguageReport()
-	for _, l := range []string{"java", "kotlin", "scala"} {
+	for _, l := range []string{"java", "kotlin"} {
 		if !slices.Contains(rep.RepoBuildOnly, l) {
 			t.Errorf("%s not listed as proved only by running the repository's build: %v", l, rep.RepoBuildOnly)
 		}

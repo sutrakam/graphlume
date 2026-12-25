@@ -1032,7 +1032,7 @@ All environment variables are optional:
 | Variable | Effect |
 |---|---|
 | `GRAPHLUME_CONFIG_HOME` | Where machine-wide configuration lives (default: the platform's config directory, or `XDG_CONFIG_HOME`) |
-| `GRAPHLUME_OFFLINE` | `1` (or `true`, `yes`, `on`) forbids every download: indexers, toolchains, the semantic model, `index pull`. `0` asks to allow them, which the OS policy file or a `restrictions:` block may still refuse |
+| `GRAPHLUME_OFFLINE` | `1` (or `true`, `yes`, `on`) forbids every download: indexers, toolchains, the semantic model, `index pull`. The builds `scip-java` and `scip-dotnet` run are told to work offline too, so their packages must have been fetched before. `0` asks to allow them, which the OS policy file or a `restrictions:` block may still refuse |
 | `GRAPHLUME_CA_FILE` | A PEM file of extra root certificates trusted for GraphLume's own downloads, on top of the system roots (a TLS-inspecting proxy's certificate). Node indexers get it as `NODE_EXTRA_CA_CERTS` unless that is already set. A file that cannot be read is an error, not a fallback |
 | `GRAPHLUME_MODEL_MIRROR` | A base URL to download the semantic model from, for a build without it built in: `<mirror>/<asset name>`. There is no default; release binaries carry the model. The pinned SHA-256 and size still apply |
 | `GRAPHLUME_TOOLCHAIN_DIR` | Where GraphLume installs compiler indexers and toolchains (default: under the user cache directory) |
