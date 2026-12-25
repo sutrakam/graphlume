@@ -99,6 +99,7 @@ func TestRedactStopsAtTheValue(t *testing.T) {
 		{"a.go", "msg := \"Password for \" + user + \": \"\n"},
 		{"a.js", "const password = `user=${user} pass=${pass}`;\n"},
 		{"a.yaml", "token_url: \"https://${HOST}/oauth/token\"\n"},
+		{"a.go", "secretFormat := \"table {{.ID}}\\t{{.Name}}\\t{{.CreatedAt}}\"\n"},
 		{"a.go", "f(withEnv(\"PWD=\"+dir, \"GOPROXY=off\"))\n"},
 		{"a.go", "get(\"token=\" + q, `{\"id\":1,\"method\":\"ping\"}`, nil)\n"},
 		{"a.go", "write(\"token=${API_TOKEN}\\n\" + rest)\n"},

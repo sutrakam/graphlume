@@ -219,13 +219,14 @@ func isReferenceTo(val string) bool {
 		rest, _, _ = strings.Cut(rest, q)
 	}
 	rest = strings.TrimSuffix(strings.TrimSuffix(rest, `\n`), `\r`)
+	rest = escapedBlanks.Replace(rest) // "{{.ID}}\t{{.Name}}"
 	if strings.Trim(rest, " \t:/@-_.,=&?+|\"'`;()[]") == "" || isAddress(rest) {
 		return true
 	}
 	if rest[0] == '/' && len(rest) < len(val) && val[0] != '/' {
 		return true // $HOME/.config/token
 	}
-	if strings.Contains(strings.TrimSpace(rest), " ") {
+	if strings.Contains(rest, " ") {
 		return isProse(rest)
 	}
 	for _, w := range strings.FieldsFunc(rest, func(r rune) bool { return !(r < 0x80 && isWordByte(byte(r))) || r == '_' }) {
@@ -235,6 +236,8 @@ func isReferenceTo(val string) bool {
 	}
 	return true
 }
+
+var escapedBlanks = strings.NewReplacer(`\t`, " ", `\n`, " ", `\r`, " ")
 
 // isProse is a message around references: words, settings without a value of
 // their own and addresses. "Password for ${USER}:", "user=${A} pass=${B}".

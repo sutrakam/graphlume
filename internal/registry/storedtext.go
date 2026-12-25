@@ -86,6 +86,11 @@ func storedFileTexts(ctx context.Context, q querier, rewrite func(path, text str
 // only be replaced, not updated), file_blobs holds the
 // new text, and when the index has definition rows, those of the file's
 // functions and methods are rebuilt from the new text.
+//
+// The same transaction negates the committed run's redactor version, as
+// RewriteStoredText does: what the rows held is still in the database file
+// until the caller has dropped it and calls ConfirmRedactorVersion. It also
+// moves the run's sequence, so that a reader drops answers it has cached.
 func (r *Registry) RewriteStoredFileText(ctx context.Context, changes []StoredFileText) error {
 	if len(changes) == 0 {
 		return nil
@@ -97,6 +102,10 @@ func (r *Registry) RewriteStoredFileText(ctx context.Context, changes []StoredFi
 	defer func() { _ = tx.Rollback() }()
 	if err := rewriteStoredFileTextTx(ctx, tx, changes, false); err != nil {
 		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE index_runs SET redactor_version = -ABS(redactor_version), mutation_seq = mutation_seq + 1 WHERE committed = 1`); err != nil {
+		return fmt.Errorf("registry: rewrite file text: record the clean-up: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("registry: rewrite file text: commit: %w", err)
@@ -239,7 +248,7 @@ func fileDefinitionSpans(ctx context.Context, tx *sql.Tx, fileID int64) ([]Defin
 
 // CommittedRedactorVersion returns the redaction rules version the committed
 // run's stored text was written under, or ErrNoCommittedRun. It is negative
-// while text RewriteStoredText replaced may still be in the file: the rows
+// while text that was replaced may still be in the file: the rows
 // are redacted, and what they held is on pages SQLite has only marked free.
 func (r *Registry) CommittedRedactorVersion(ctx context.Context) (int, error) {
 	v, err := committedRedactorVersion(ctx, r.db)

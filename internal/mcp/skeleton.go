@@ -85,7 +85,7 @@ func (s *Server) skeletonFromTree(ctx context.Context, call *sdk.CallToolRequest
 	item := Item{
 		Kind:    "skeleton",
 		Path:    res.FilePath,
-		Excerpt: f.maskValues(res.Content),
+		Excerpt: f.redacted(res.Content),
 		Why:     summary,
 	}
 

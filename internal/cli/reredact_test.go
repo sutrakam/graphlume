@@ -298,3 +298,40 @@ func TestInterruptedCleanUpIsFinished(t *testing.T) {
 		t.Fatalf("redactor_version = %d, want %d", v, security.RedactorVersion)
 	}
 }
+
+// TestInterruptedFixIsFinished: `doctor --secrets --fix` redacts the rows of an
+// index at the current version, and a reader keeps the old text in its log.
+// The index must not read as cleaned, and the next writable open cleans it.
+func TestInterruptedFixIsFinished(t *testing.T) {
+	parallelTest(t)
+	root, db := staleRedactionIndex(t)
+	ctx := context.Background()
+	if _, err := db.Writer().ExecContext(ctx, `UPDATE index_runs SET redactor_version = ? WHERE committed = 1`, security.RedactorVersion); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	reader, err := store.Open(ctx, store.Options{Path: filepath.Join(root, IndexDir, IndexFile), ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reader.Close() }()
+	rows, err := reader.QueryContext(ctx, `SELECT path FROM files`)
+	if err != nil || !rows.Next() {
+		t.Fatalf("setup: no file to read: %v", err)
+	}
+	out, err := run(t, root, "doctor", "--secrets", "--fix")
+	if err == nil {
+		t.Fatalf("the fix says it is complete while a reader holds the old text:\n%s", out)
+	}
+	if v := committedRedactorVersion(t, reader); v != -security.RedactorVersion {
+		t.Fatalf("redactor_version = %d with the clean-up unfinished, want %d", v, -security.RedactorVersion)
+	}
+	_ = rows.Close()
+	_ = reader.Close()
+	if out, err := run(t, root, "index"); err != nil {
+		t.Fatalf("index: %v\n%s", err, out)
+	}
+	if left := rawValues(t, root, []string{staleToken}); len(left) > 0 {
+		t.Fatalf("the index still holds %v", left)
+	}
+}
