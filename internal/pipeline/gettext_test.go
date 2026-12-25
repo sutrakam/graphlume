@@ -49,7 +49,7 @@ func TestGettextCatalogueIsOneLocaleSymbol(t *testing.T) {
 		"a.go":                            "package p\n\nfunc A() {}\n",
 		"locale/de/LC_MESSAGES/django.po": dePO,
 		"po/messages.pot":                 strings.ReplaceAll(dePO, "Hallo", ""),
-		"notes.zzq":                       "no language reads this\n",
+		"notes.zzq":                       "12.5 88.1 90.25\n",
 	})
 	for path, wantName := range map[string]string{
 		"locale/de/LC_MESSAGES/django.po": "de/LC_MESSAGES/django.po",

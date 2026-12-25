@@ -59,13 +59,13 @@ func TestWalkDetectsLanguageFromContent(t *testing.T) {
 		"fsharp/Sample.fs":       {"fsharp", langdetect.ByContent, ""},
 		"puppet/init.pp":         {"puppet", langdetect.ByContent, ""},
 		"hdl/mux.v":              {"verilog", langdetect.ByContent, ""},
-		"proofs/Imp.v":           {"", langdetect.ByContent, "coq"},
+		"proofs/Imp.v":           {langdetect.PlainText, langdetect.ByContent, "coq"},
 		"vlang/hello.v":          {"v", langdetect.ByContent, ""},
 		"bin/deploy":             {"bash", langdetect.ByShebang, ""},
 		"bin/report":             {"python", langdetect.ByShebang, ""},
 		"src/main.go":            {"go", langdetect.ByExtension, ""},
 		"notes/scratch.m":        {"matlab", langdetect.ByAmbiguousExtension, ""},
-		"README":                 {"", "", ""},
+		"README":                 {langdetect.PlainText, langdetect.ByContent, ""},
 		"web/app.component.html": {"html", langdetect.ByExtension, ""},
 	}
 	if len(found) != len(want) {

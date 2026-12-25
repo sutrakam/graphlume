@@ -474,12 +474,21 @@ const Shared = "15"
 // so a trailing closure chooses the overload that can take one. An init, a
 // deinit and a subscript are named under their type (`Foo.init`). A selector
 // `@objc(pay:note:)` states above a declaration is in front of its signature.
-var perLanguage = map[string]int{"gomod": 1, "go": 10, "java": 5, "python": 8, "typescript": 12, "c_sharp": 8, "tsx": 11,
-	"javascript": 10, "rust": 6, "cpp": 8, "cuda": 3, "hlsl": 3, "php": 4, "scala": 5, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
+//
+// "" 2 (a file of no language; 1 is what a gettext catalogue, which has no
+// language either, is recorded with), hyprlang 1, llvm 1, commonlisp 1,
+// linkerscript 1, rst 1, apex 3, d 3, v 1, json 2: more files are given a
+// language, by name (Dockerfile.dev, go.work, requirements/base.txt,
+// .gitignore) or as plain text, and extensions several formats share are told
+// apart by content (langdetect). A file recorded under the old answer is read
+// once more.
+var perLanguage = map[string]int{"": 2, "hyprlang": 1, "llvm": 1, "commonlisp": 1, "linkerscript": 1, "rst": 1, "v": 1,
+	"gomod": 1, "go": 10, "java": 5, "python": 8, "typescript": 12, "c_sharp": 8, "tsx": 11,
+	"javascript": 10, "rust": 6, "cpp": 8, "cuda": 3, "hlsl": 3, "php": 4, "scala": 5, "crystal": 2, "apex": 3, "d": 3, "ruby": 4,
 	"kotlin": 7, "c": 7, "lua": 3, "dart": 4, "elixir": 4, "haskell": 5, "objc": 10, "bash": 2, "zig": 1, "julia": 2, "swift": 6,
 	"vue": 3, "svelte": 3, "astro": 3, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "matlab": 1, "ocaml": 1,
 	"powershell": 1, "perl": 2, "r": 1, "erlang": 1, "clojure": 1, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1, "markdown": 1,
-	"yaml": 1, "json": 1, "toml": 1, "properties": 1, "xml": 1, "gettext": 1}
+	"yaml": 1, "json": 2, "toml": 1, "properties": 1, "xml": 1, "gettext": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {
@@ -499,13 +508,11 @@ func ForFile(language, path string) string {
 }
 
 // Stale reports whether a file recorded with version must be read again by
-// this build although its content is unchanged. A file of no language that
-// nothing reads by its format is never stale: what is recorded of it does
-// not depend on an extractor.
+// this build although its content is unchanged. A file of no language is
+// versioned as well: which files have one is decided by the build that read
+// it. The question is only for a file that was read; one the walk skipped
+// without reading (binary, over the size limit) has nothing to go stale.
 func Stale(version, language, path string) bool {
-	if language == "" && textFormat(path) == "" {
-		return false
-	}
 	return version != ForFile(language, path)
 }
 
@@ -533,7 +540,11 @@ func Describe() string {
 	var b strings.Builder
 	b.WriteString("shared " + Shared)
 	for _, k := range keys {
-		fmt.Fprintf(&b, "\n%s %d", k, perLanguage[k])
+		name := k
+		if name == "" {
+			name = "(none)"
+		}
+		fmt.Fprintf(&b, "\n%s %d", name, perLanguage[k])
 	}
 	return b.String()
 }
