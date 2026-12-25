@@ -1233,8 +1233,8 @@ server restarts.
 | Argument | Meaning |
 |---|---|
 | `sandbox_id` | Which output. Without it, the newest 20 are listed. |
-| `kind` | `summary` (default: size, both ends, and the lines that name a failure), `head`, `tail`, `lines`, `grep` or `json`. |
-| `query` | `grep`: an RE2 regular expression. `json`: a path such as `items[0].name`; without it, the document's shape. |
+| `kind` | `summary` (default without a `query`: size, both ends, and the lines that name a failure), `head`, `tail`, `lines`, `grep` (default with a `query`) or `json`. |
+| `query` | `grep`: an RE2 regular expression. `json`: a path such as `packages[0].name`; without it, the document's shape. Any other `kind` does not use it, and says so. |
 | `line`, `limit` | `lines` and `grep` start at `line`; `limit` lines are shown (40 by default, at most 400). |
 
 An answer holds at most 8,000 bytes of the output, and a line over 400 bytes
