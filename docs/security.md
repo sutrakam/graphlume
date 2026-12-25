@@ -960,7 +960,9 @@ more of a word right after it. A doubled quote, `'it'\''s'` in a shell and a
 quote escaped in a string of its own belong to the value. So some code or text
 after a credential can go with it. Whether something is a credential is decided
 by its first word as well as by all of it, so a URL or a `${HOST}` further along
-does not let one through.
+does not let one through. A vendor's token, or a placeholder written by an
+older version, with text right against it is read as one piece of the value it
+is in: `hunter2-AKIA...-tail` is redacted whole.
 
 A name that describes a credential instead of holding one (`TOKEN_LIMIT`,
 `--password-file`, `max_tokens`, `SecretArn`, a page's `NextToken`) is not read
@@ -980,9 +982,11 @@ kustomize `secretGenerator`, and YAML arguments split over two list items;
 several words as an unquoted value, of which only the first is taken; a
 password that is itself written like a variable (`$name`), or that is letters
 only and stands among other words beside a reference; what follows `</password>`
-on its line; and any name in a language other than English. An excerpt cut from a file is redacted
-as part of the whole file where the file is at hand, and by its own lines
-where it is not.
+on its line; a value after a separator no format uses (`token ::=> x`,
+`token ::|x`) or after a stray escaped quote and a bar (`` password=\`|x ``);
+and any name in a language other than English. An excerpt cut from a file is
+redacted as part of the whole file where the file is at hand, and by its own
+lines where it is not.
 
 The rule set has a version, `security.RedactorVersion` (now 3), bumped whenever
 a detector is added. Each index run records the version its stored text was

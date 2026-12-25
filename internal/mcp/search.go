@@ -12,6 +12,7 @@ import (
 
 	devctx "github.com/sutrakam/graphlume/internal/context"
 	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 type searchArgs struct {
@@ -325,6 +326,9 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 		// The lines that matched, from the text the index holds: what an
 		// agent would otherwise open the file to find.
 		if text, ok, err := s.deps.Registry.FileText(ctx, runID, m.Path); err == nil && ok {
+			// Redacted before the lines are cut from it: a Secret's entry is
+			// one because of a line that is not among them.
+			text, _ = security.RedactExcerpt(m.Path, text)
 			if hits := matchingLines(text, phrases, searchLinesPerFile); len(hits) > 0 {
 				it.Line = hits[0].line
 				it.Excerpt = linesExcerpt(hits)
