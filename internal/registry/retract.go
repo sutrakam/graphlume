@@ -160,13 +160,16 @@ func (r *Registry) RetractStaleProtected(ctx context.Context, runID int64, detai
 // Without it an incremental pass that withdraws a proof (an import that no
 // longer type-checks) left an edge and references that a full index of the
 // same tree does not have.
+//
+// `+r.resolved_symbol_id`: the references are found by their line, a few, and
+// not through the index of a symbol's references, which may be thousands.
 func restoreHeuristicSite(ctx context.Context, tx *sql.Tx, edgeID int64) error {
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE edges
 		   SET evidence_col = COALESCE((
 		           SELECT MIN(r.start_col) FROM symbol_references r
 		            WHERE r.index_run_id = edges.index_run_id AND r.file_id = edges.evidence_file_id
-		              AND r.start_line = edges.evidence_line AND r.resolved_symbol_id = edges.dst_id), evidence_col)
+		              AND r.start_line = edges.evidence_line AND +r.resolved_symbol_id = edges.dst_id), evidence_col)
 		 WHERE id = ?`, edgeID); err != nil {
 		return fmt.Errorf("registry: restore the column of edge %d: %w", edgeID, err)
 	}
@@ -179,7 +182,7 @@ func restoreHeuristicSite(ctx context.Context, tx *sql.Tx, edgeID int64) error {
 		       SELECT r.id FROM edges e
 		         JOIN symbol_references r
 		           ON r.index_run_id = e.index_run_id AND r.file_id = e.evidence_file_id
-		          AND r.start_line = e.evidence_line AND r.resolved_symbol_id = e.dst_id
+		          AND r.start_line = e.evidence_line AND +r.resolved_symbol_id = e.dst_id
 		        WHERE e.id = ?1)
 		   AND NOT EXISTS (
 		       SELECT 1 FROM edges c

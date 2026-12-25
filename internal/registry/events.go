@@ -34,7 +34,7 @@ type EventEndpoint struct {
 // meet at the same graph node. It returns how many duplicate symbols it removed,
 // so a caller can say why the run now holds fewer symbols than `index` counted.
 func (r *Registry) UnifyEventSymbols(ctx context.Context, runID int64) (int, error) {
-	// `+s.fqn`: ordered after the read, not by walking idx_symbols_fqn over
+	// `+s.fqn`: ordered after the read, not by walking the (run, fqn) index over
 	// every symbol of the run to save sorting the few events.
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT s.id, s.fqn

@@ -231,8 +231,8 @@ func TestFileStructureForUsesTheDestinationIndex(t *testing.T) {
 	if !strings.Contains(joined, "idx_edges_dst") {
 		t.Errorf("edges are not reached through idx_edges_dst:\n%s", joined)
 	}
-	if !strings.Contains(joined, "idx_symbols_file") {
-		t.Errorf("the file's symbols are not reached through idx_symbols_file:\n%s", joined)
+	if !strings.Contains(joined, "idx_symbols_file_name") {
+		t.Errorf("the file's symbols are not reached through idx_symbols_file_name:\n%s", joined)
 	}
 	for _, step := range plan {
 		if strings.HasPrefix(step, "SCAN") {

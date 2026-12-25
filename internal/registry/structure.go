@@ -76,7 +76,7 @@ var unreferencedKinds = []string{"function", "method", "class", "interface"}
 //
 // The symbols table itself is read NOT INDEXED, in primary-key order, for the
 // same kind of reason. Left to choose, the planner reached the run's symbols
-// through idx_symbols_fqn and then sorted them by id, so every PAGE probed
+// through the (run, fqn) index and then sorted them by id, so every PAGE probed
 // every remaining symbol in the run before LIMIT applied: the scan was
 // quadratic in the number of pages, and nothing showed it until a run held
 // more unreferenced definitions than one page. Read in key order, `s.id > ?`
@@ -247,7 +247,7 @@ func (r *Registry) UnreferencedSymbolsIn(ctx context.Context, runID, afterID int
 		       `+overridesProbe+`,
 		       `+consumesEventProbe+`
 		  FROM files f
-		 CROSS JOIN symbols s INDEXED BY idx_symbols_file ON s.file_id = f.id
+		 CROSS JOIN symbols s INDEXED BY idx_symbols_file_name ON s.file_id = f.id
 		 WHERE f.index_run_id = ?
 		   AND s.index_run_id = ?
 		   AND substr(f.path, 1, length(?)) = ?
@@ -469,7 +469,7 @@ func (r *Registry) FilePaths(ctx context.Context, runID int64) (map[int64]string
 // bound to.
 //
 // One pass over the run's symbols, in key order. There is no index on kind,
-// and the planner's own choice was to walk idx_symbols_fqn and fetch every
+// and the planner's own choice was to walk the (run, fqn) index and fetch every
 // row out of order to test it; the table read in order is the same rows for
 // less. The edge probe names its index for the reason unreferencedSQL gives.
 const unboundHandlersSQL = `
@@ -542,7 +542,7 @@ const structureChunk = 400
 // edge in the run once per file: correct, and on this repository's own
 // 19,000-edge index slow enough that `graphlume hotspots` did not return in two
 // minutes. The intended plan starts from the file's own symbols
-// (idx_symbols_file) and probes idx_edges_dst for each, so the cost follows the
+// (idx_symbols_file_name) and probes idx_edges_dst for each, so the cost follows the
 // file, not the repository. TestFileStructureForUsesTheDestinationIndex pins
 // it, because a plan is exactly the kind of thing that regresses silently.
 func fileStructureSQL(n int) string {
