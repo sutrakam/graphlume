@@ -55,6 +55,11 @@ func auditStoredSecrets(ctx context.Context, g *Global, fix bool) (secretsReport
 	if err := reg.RewriteStoredFileText(ctx, changes); err != nil {
 		return rep, fmt.Errorf("redact stored text: %w", err)
 	}
+	if len(changes) > 0 {
+		if err := dropReplacedText(ctx, db); err != nil {
+			return rep, errTextLeftBehind{err}
+		}
+	}
 	rep.Fixed = true
 	return rep, nil
 }
