@@ -521,10 +521,7 @@ func appendAssignments(out []span, text string, f format) []span {
 			ve = vs + len(val)
 		}
 
-		tail := text[ve:min(len(text), ve+maxTailLen)]
-		if n := strings.IndexByte(tail, '\n'); n >= 0 {
-			tail = tail[:n]
-		}
+		tail := text[ve:] // its first line is what counts
 		inString := false
 		if !quoted && strings.IndexByte(val, '(') < 0 {
 			inString = strings.IndexByte(val, '"') >= 0
@@ -1226,13 +1223,12 @@ func plausibleValue(key, val string, quoted, assigns bool, tail string) bool {
 	return tailIsQuiet(tail)
 }
 
-// maxTailLen bounds what is read after a value to tell prose from a comment.
-const maxTailLen = 256
-
+// tailIsQuiet reports that nothing but a comment follows a value on its line.
+// Only the first signs are read: a line can hold many values.
 func tailIsQuiet(tail string) bool {
 	t := strings.TrimLeft(tail, " \t,;)}]")
 	switch {
-	case t == "":
+	case t == "" || t[0] == '\n':
 		return true
 	case strings.HasPrefix(t, "#"), strings.HasPrefix(t, "//"), strings.HasPrefix(t, "/*"),
 		strings.HasPrefix(t, "--"), strings.HasPrefix(t, "<!--"):

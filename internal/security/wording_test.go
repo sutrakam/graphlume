@@ -61,6 +61,8 @@ var valueShapes = []struct{ path, text string }{
 	{"a.ini", "KEY = A # B\n"},
 	{"a.json", "{\n  \"KEY\": \"V\"\n}\n"},
 	{"a.json", "{\n  \"KEY\":\n    \"V\"\n}\n"},
+	{"a.rb", "{ 'KEY' =>\n    'V' }\n"},
+	{"a.php", "$c = ['KEY' =>\n    \"V\",\n];\n"},
 	{"a.xml", "<KEY>V</KEY>\n"},
 	{"a.xml", "<add key=\"KEY\" value=\"V\"/>\n"},
 	{"a.xml", "<property name=\"KEY\">V</property>\n"},
@@ -204,6 +206,19 @@ func TestRedactReadsWhatItLeaves(t *testing.T) {
 	} {
 		if got, _ := RedactFile(tc.path, tc.text); strings.Contains(got, "Zq7hunter2") {
 			t.Errorf("%s: %q became %q", tc.path, tc.text, got)
+		}
+	}
+}
+
+// TestRedactReadsPastALongBlank: how far away the comment after a value is
+// makes no difference.
+func TestRedactReadsPastALongBlank(t *testing.T) {
+	for _, mark := range []string{"#", "//", "/*", "--", "<!--", "\n"} {
+		for n := 250; n < 262; n++ {
+			text := "password: Zq7hunter2" + strings.Repeat(" ", n) + mark + " note\n"
+			if got, _ := RedactFile("a.md", text); strings.Contains(got, "Zq7hunter2") {
+				t.Fatalf("visible with %d blanks before %q", n, mark)
+			}
 		}
 	}
 }

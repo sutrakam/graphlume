@@ -98,7 +98,7 @@ func appendWholeValues(out []span, text string, f format) []span {
 			continue
 		}
 		sepEnd := i + 1
-		if text[i] == ':' && sepEnd < len(text) && text[sepEnd] == '=' {
+		if sepEnd < len(text) && (text[i] == ':' && text[sepEnd] == '=' || text[i] == '=' && text[sepEnd] == '>') {
 			sepEnd++
 		}
 		after := i

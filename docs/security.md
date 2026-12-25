@@ -997,7 +997,9 @@ the items of a list (`passwords: [x]`, `- x`) and the values of a mapping
 (`credentials:` over `admin: x`) under a credential's name; several unquoted
 words in prose, Markdown, code, TOML, a `.properties` file and a YAML
 `{password: a b c}`, of which at most the first is taken; a second literal after
-an unquoted value (`pwd=x "y"`); a passphrase that
+an unquoted value (`pwd=x "y"`); a value of several words, or of digits only,
+that follows a name in a JSON or YAML array (`["--password", "a b c"]`); a
+passphrase that
 reads as a label (`your secret`); a letters-only word that follows a name in a
 list of arguments (`set("password", "battery")`) or is the text of a
 `<string name="password">`, as translations are; an unquoted password written

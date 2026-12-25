@@ -251,7 +251,9 @@ func TestRedactReadsALongLineOnce(t *testing.T) {
 		{"a.yaml", "a: b: c: "}, {"a.yaml", "password: x "}, {"a.yaml", "token: a1 b: "}, {"a.ini", "password: a1 "}, {"a.ini", "token = b "},
 		{"a.yaml", "password: |  x "}, {"a.json", "\"password\" : "}, {"a.json", "\"token\", \"a b\" "}, {"a.py", "d['token'] = x "},
 		{"a.md", "@a"}, {"a.md", "://u:p/@a"}, {"a.md", "://u:p?"}, {"a.sql", "WITH PASSWORD '"}, {"a.sql", "IDENTIFIED BY "}, {"a.sql", "SET PASSWORD FOR b "},
-		{"a.yaml", "password: |\n  "}, {"a.yaml", "password:\n"}, {"a.yaml", "password: |\n   "}, {"a.ini", "password = [REDACTED:generic-password] x "},
+		{"a.yaml", "password: |\n  "}, {"a.yaml", "password:\n"}, {"a.yaml", "password: |\n   "},
+		{"a.go", "\"token\", \"a b\", "}, {"a.go", "\"token\", \"a1\", \"x\", "}, {"a.rb", "'token' => 'a b', "}, {"a.xml", "<token>a b</token>"},
+		{"a.xml", "<add key=\"token\" value=\"a b\"/>"}, {"a.json", "\"token\"\n:"}, {"a.md", "password: x                 "}, {"a.ini", "password = [REDACTED:generic-password] x "},
 	} {
 		const n = 2000
 		prefix := ""
