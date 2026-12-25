@@ -84,6 +84,11 @@ func globalOptions(dir string) []string {
 // such query. config reads and writes only config files.
 var objectOnly = map[string]bool{"rev-parse": true, "merge-base": true, "cat-file": true, "config": true}
 
+// indexListing are the options of ls-files that keep it to the index and the
+// ignore files. With only these it opens no tracked file; -m, --eol and the
+// others that look at one are left out, so they get the filter guard.
+var indexListing = map[string]bool{"-z": true, "-c": true, "--cached": true, "-i": true, "--ignored": true, "--exclude-standard": true}
+
 // readsHooksPath are the subcommands that may be asked where the hooks live
 // (rev-parse --git-path hooks, config core.hooksPath) and never run a hook,
 // so the override that disables hooks must not change their answer.
@@ -106,9 +111,10 @@ func subcommand(args []string) string {
 }
 
 // mayRunFilters reports whether git with args could run a filter driver: true
-// unless the subcommand is in objectOnly. cat-file counts only without
-// --filters or --textconv, the options that make it convert content as a
-// checkout would. When in doubt, true.
+// unless the subcommand is in objectOnly, or is ls-files with only the options
+// in indexListing. cat-file counts only without --filters or --textconv, the
+// options that make it convert content as a checkout would. When in doubt,
+// true.
 func mayRunFilters(args []string) bool {
 	i := 0
 	for i < len(args) && strings.HasPrefix(args[i], "-") {
@@ -117,7 +123,21 @@ func mayRunFilters(args []string) bool {
 		}
 		i++
 	}
-	if i >= len(args) || !objectOnly[args[i]] {
+	if i >= len(args) {
+		return true
+	}
+	if args[i] == "ls-files" {
+		for _, a := range args[i+1:] {
+			if a == "--" {
+				break // paths follow
+			}
+			if !indexListing[a] {
+				return true
+			}
+		}
+		return false
+	}
+	if !objectOnly[args[i]] {
 		return true
 	}
 	if args[i] == "cat-file" {
