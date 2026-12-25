@@ -592,7 +592,9 @@ func DefaultFQN(path, name string) string { return path + ":" + name }
 // migration 0001 documents for symbol_references.receiver_kind.
 // The empty string means the shape was not recorded.
 const (
-	// ReceiverBare is `f()`: the source wrote no receiver.
+	// ReceiverBare is `f()`: the source wrote no receiver. A Kotlin bare call
+	// written in a lambda that has a receiver of its own holds what that is as
+	// the reference's receiver: its type, LambdaReceiver or LambdaUnknown.
 	ReceiverBare = "bare"
 	// ReceiverName is `x.f()`: one identifier, as written.
 	ReceiverName = "name"
@@ -624,6 +626,15 @@ const (
 // OpaqueReceiver is the receiver text recorded with ReceiverExpr. Not a valid
 // identifier in any language, so it cannot collide with a real receiver.
 const OpaqueReceiver = "?"
+
+// LambdaReceiver is the receiver text of a bare call in a lambda that is run
+// on a value whose type is not stated (`with(x) { f() }`). LambdaUnknown is that
+// of one in a lambda passed to a function that may do the same. Neither is an
+// identifier in any language.
+const (
+	LambdaReceiver = "{this}"
+	LambdaUnknown  = "{}"
+)
 
 // The bits of symbol_references.flags (migration 0001).
 const (

@@ -10,8 +10,12 @@
   such as Vue's `:id="x"` or Angular's `[id]="x"` has a different attribute
   name and is not matched.
 - **Elements created by script.** `document.write('<div id="x">')` and
-  `getElementById("x")` are inside a `raw_text` node of the script element and
-  are not read; the JavaScript grammar sees them as strings.
+  `getElementById("x")` are strings to the JavaScript grammar and are not read.
+- **Inline scripts** are not read by this grammar. The indexer reads the body of
+  a `<script>` without a `src` as JavaScript and adds what it defines and calls
+  (`internal/parse/embedded.go`), and an `onclick="load()"` as a call of a
+  function the page defines. A script of another type (JSON, a template) and one
+  that holds template code (`{{ }}`, `{% %}`, `<% %>`) are left out.
 - **Ids in `<script>`, `<style>` and comments** are not seen (the grammar
   gives those bodies as raw text or comment).
 - **Duplicate ids** are each recorded; HTML forbids them but does not stop

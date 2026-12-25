@@ -41,7 +41,7 @@ import (
 //
 // A module and a namespace are declarations, not files, so each definition that
 // is not a member of a type is qualified by the namespaces and modules around it
-// (`Shop.Cart.total`, see fsharpOwners). The imports are `open` and
+// (`Shop.Cart.total`, see fsharpOwners), and a member by its type as well. The imports are `open` and
 // `module X = A.B`, read from the statement's text (fsharpImport).
 func init() {
 	scopes := []string{
@@ -148,9 +148,9 @@ const fsharpCalls = `
 `
 
 // fsharpOwners says which namespaces and modules every definition is in: their
-// names, outermost first, joined with dots. A member of a type keeps the type's
-// name as its qualifier (shape.go) and is left alone, and a module is qualified
-// by the ones around it and not by itself.
+// names, outermost first, joined with dots. A member of a type has the type's
+// name last (`Shop.Cart.Add`), and a module is qualified by the ones around it
+// and not by itself.
 func fsharpOwners(root *ts.Node, lang *ts.Language, src []byte, tags []ts.Tag) map[uint32]definitionFix {
 	var fixes map[uint32]definitionFix
 	byRange := newDescIndex(root)
@@ -161,15 +161,17 @@ func fsharpOwners(root *ts.Node, lang *ts.Language, src []byte, tags []ts.Tag) m
 		n := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		isModule := kindFromTag(tag.Kind) == model.KindPackage
 		var chain []string
-		member := false
 		for p := n; p != nil; p = p.Parent() {
 			var name *ts.Node
 			switch p.Type(lang) {
-			case "member_defn", "anon_type_defn", "interface_type_defn", "record_type_defn", "union_type_defn":
-				// Inside a type; a type's own name is the definition's name, not a
-				// scope, and only a member sits inside the type.
-				if p.Type(lang) == "member_defn" || (!isTypeName(tag.Kind) && p.Type(lang) != "member_defn") {
-					member = true
+			case "anon_type_defn", "interface_type_defn", "record_type_defn", "union_type_defn":
+				// A type's own name is the definition's name, not a scope.
+				if tn := firstChildOfType(p, lang, "type_name"); tn != nil && !isTypeName(tag.Kind) {
+					if name = firstChildOfType(tn, lang, "long_identifier"); name != nil {
+						name = firstChildOfType(name, lang, "identifier")
+					} else {
+						name = firstChildOfType(tn, lang, "identifier")
+					}
 				}
 			case "namespace":
 				name = p.ChildByFieldName("name", lang)
@@ -192,7 +194,7 @@ func fsharpOwners(root *ts.Node, lang *ts.Language, src []byte, tags []ts.Tag) m
 			}
 			chain = append([]string{name.Text(src)}, chain...)
 		}
-		if member || len(chain) == 0 {
+		if len(chain) == 0 {
 			continue
 		}
 		if fixes == nil {
@@ -361,4 +363,20 @@ func fsharpAndGroups(root *ts.Node, lang *ts.Language, tags []ts.Tag, fixes map[
 		fixes[t.NameRange.StartByte] = fix
 	}
 	return fixes
+}
+
+// fsharpSelfName is the name the member around a node gives its own object:
+// the x of `member x.Go() = x.Two()`. "" outside a member, and in a static one.
+func fsharpSelfName(n *ts.Node, lang *ts.Language, src []byte) string {
+	for ; n != nil; n = n.Parent() {
+		if n.Type(lang) != "method_or_prop_defn" {
+			continue
+		}
+		id := firstChildOfType(n, lang, "property_or_ident")
+		if id == nil || id.NamedChildCount() < 2 || id.NamedChild(0).Type(lang) != "identifier" {
+			return ""
+		}
+		return id.NamedChild(0).Text(src)
+	}
+	return ""
 }

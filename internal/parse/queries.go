@@ -102,6 +102,7 @@ var supplements = map[string]string{
 (record_declaration name: (identifier) @name) @definition.class
 (field_declaration declarator: (variable_declarator name: (identifier) @name)) @definition.field
 (constructor_declaration name: (identifier) @name) @definition.method
+(record_declaration body: (class_body (compact_constructor_declaration name: (identifier) @name) @definition.method))
 (annotation_type_declaration name: (identifier) @name) @definition.interface
 `,
 
@@ -711,7 +712,8 @@ var inheritanceQueries = map[string]string{
 	// The superclass is EXTENDS. A mixin is IMPLEMENTS, the relation Java gives
 	// an interface and Rust a trait: the module contributes methods without
 	// being the class's parent. `include` and `prepend` put the module in the
-	// instance ancestry. `extend` puts it in the CLASS's singleton ancestry
+	// instance ancestry, `prepend` ahead of the class itself, which its kind says:
+	// `super` in the class does not reach it. `extend` puts it in the CLASS's singleton ancestry
 	// (its methods become class methods), which this graph cannot tell apart,
 	// so a call to a method that only an extended module defines may bind to it
 	// from an instance method too; the resolver only ever consults ancestry for
@@ -728,8 +730,10 @@ var inheritanceQueries = map[string]string{
 	"ruby": `
 (superclass (constant) @name @reference.extends)
 (superclass (scope_resolution name: (constant) @name @reference.extends))
-(call !receiver method: (identifier) @_m arguments: (argument_list (constant) @name @reference.implementation) (#match? @_m "^(include|extend|prepend)$"))
-(call !receiver method: (identifier) @_m arguments: (argument_list (scope_resolution name: (constant) @name @reference.implementation)) (#match? @_m "^(include|extend|prepend)$"))
+(call !receiver method: (identifier) @_m arguments: (argument_list (constant) @name @reference.implementation) (#match? @_m "^(include|extend)$"))
+(call !receiver method: (identifier) @_m arguments: (argument_list (scope_resolution name: (constant) @name @reference.implementation)) (#match? @_m "^(include|extend)$"))
+(call !receiver method: (identifier) @_m arguments: (argument_list (constant) @name @reference.implementation.prepend) (#eq? @_m "prepend"))
+(call !receiver method: (identifier) @_m arguments: (argument_list (scope_resolution name: (constant) @name @reference.implementation.prepend)) (#eq? @_m "prepend"))
 `,
 
 	// PHP: `class A extends B implements C, D`, `interface I extends J, K`, and
@@ -750,6 +754,7 @@ var inheritanceQueries = map[string]string{
 	// Kotlin: the first supertype of `class A : B(), C` is written with a
 	// constructor call and is the superclass; the others are interfaces. A
 	// supertype may be qualified (`a.B`, last segment) or generic (`B<T>`).
+	// `class A(b: B) : B by b` implements B, whose members it hands to b.
 	// A type alias extends the type it stands for (`typealias RawOption =
 	// NullableOption<String, String>`): what is declared on the type is
 	// reached through the alias, as through a superclass.
@@ -758,6 +763,8 @@ var inheritanceQueries = map[string]string{
 (class_declaration (delegation_specifier (constructor_invocation (user_type (type_identifier) @name @reference.extends . (type_arguments)))))
 (class_declaration (delegation_specifier (user_type (type_identifier) @name @reference.implementation .)))
 (class_declaration (delegation_specifier (user_type (type_identifier) @name @reference.implementation . (type_arguments))))
+(class_declaration (delegation_specifier (explicit_delegation . (user_type (type_identifier) @name @reference.implementation .))))
+(class_declaration (delegation_specifier (explicit_delegation . (user_type (type_identifier) @name @reference.implementation . (type_arguments)))))
 (type_alias (user_type (type_identifier) @name @reference.extends .))
 (type_alias (user_type (type_identifier) @name @reference.extends . (type_arguments)))
 `,
@@ -907,14 +914,18 @@ var importQueries = map[string]string{
   (include_expression (string) @path)) @import
 `,
 
-	// C#: `using` directives, including the aliased form whose path is the
-	// right-hand qualified name rather than the whole clause.
+	// C#: `using` directives. The aliased form, `using Repo = Data.Sql.Repo;`,
+	// is the right-hand qualified name with the name on the left as its alias.
 	"c_sharp": `
 (using_directive
   (qualified_name) @path) @import
 
 (using_directive
-  (identifier) @path) @import
+  !name (identifier) @path) @import
+
+(using_directive
+  name: (identifier) @alias
+  (qualified_name) @path) @import
 `,
 
 	// Kotlin: an import directive, with the alias of `import a.B as C`. The

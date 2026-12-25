@@ -3,6 +3,8 @@ package parse
 import (
 	"strings"
 	"unicode"
+
+	ts "github.com/odvcencio/gotreesitter"
 )
 
 // Clojure. What the index holds, see fixtures/langs/clojure/expected.tsv.
@@ -84,6 +86,47 @@ const clojureCalls = `
 ((anon_fn_lit . (sym_lit (sym_ns) (sym_name) @name)) @reference.call
   (#not-match? @name "^[.]|[.]$|^%"))
 `
+
+// clojureMethodForms are the forms whose own list members declare a method or
+// implement one: `(save [this x])` in a defprotocol, `(save [this x] ...)` in a
+// defrecord. The name at the head of such a list is not called there.
+var clojureMethodForms = map[string]bool{
+	"defprotocol": true, "definterface": true, "defrecord": true, "deftype": true,
+	"extend-type": true, "extend-protocol": true, "reify": true, "proxy": true,
+}
+
+// clojureMethodHead reports whether a name heads a method written in one of
+// those forms, or a local function of a letfn.
+func clojureMethodHead(name *ts.Node, lang *ts.Language, src []byte) bool {
+	list := name
+	for i := 0; list != nil && i < 3 && list.Type(lang) != "list_lit"; i++ {
+		list = list.Parent()
+	}
+	if list == nil || list.Type(lang) != "list_lit" {
+		return false
+	}
+	form := list.Parent()
+	letfn := false
+	if form != nil && form.Type(lang) == "vec_lit" {
+		letfn = true
+		form = form.Parent()
+	}
+	if form == nil || form.Type(lang) != "list_lit" {
+		return false
+	}
+	head := firstChildOfType(form, lang, "sym_lit")
+	if head == nil || head.StartByte() >= list.StartByte() {
+		return false
+	}
+	word := head.Text(src)
+	if i := strings.LastIndexByte(word, '/'); i >= 0 {
+		word = word[i+1:]
+	}
+	if letfn {
+		return word == "letfn"
+	}
+	return clojureMethodForms[word]
+}
 
 func clojureDefinitions() string {
 	// Each pattern is written once against LIST and placed under both a

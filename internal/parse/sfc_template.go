@@ -127,6 +127,15 @@ func templateCalls(language string, src []byte, blocks [][]int, own map[string]b
 				if i < 0 {
 					continue
 				}
+				if string(t[:min(len(t), len("#snippet"))]) == "#snippet" {
+					// `{#snippet row(x = f())}` declares row; only what follows the
+					// name can call.
+					open := bytes.IndexByte(expr, '(')
+					if open < 0 {
+						continue
+					}
+					i = open
+				}
 				calls(expr[i:], es+i)
 				continue
 			}

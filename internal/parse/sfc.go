@@ -368,9 +368,8 @@ func adoptBlockStatus(res, sub *Result, shift blockShift) {
 		res.Err = errors.New(model.FormatParseError(res.Reason, detail))
 	case sub.Reason == model.ParseReasonSyntaxErrors:
 		res.Reason = sub.Reason
-		res.Err = errors.New(model.FormatParseError(res.Reason, fmt.Sprintf(
-			"%s and %s in the script, first at line %d; definitions inside the regions the parser could not read may be missing",
-			plural(res.ErrorNodes, "error node"), plural(res.MissingTokens, "missing token"), res.FirstErrorLine)))
+		res.Err = errors.New(model.FormatParseError(res.Reason,
+			syntaxErrorDetail(res.ErrorNodes, res.MissingTokens, res.FirstErrorLine, " in the script")))
 	default:
 		res.Reason = sub.Reason
 		res.Err = sub.Err

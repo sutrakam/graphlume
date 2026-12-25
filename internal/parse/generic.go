@@ -1049,6 +1049,7 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 
 	// docLines is src split by line, built when the first definition needs it.
 	var docLines [][]byte
+	var requalified []requalifiedOwner
 
 	// Groovy's grammar reads a method written with modifiers and no return type
 	// (`private helper(x) { x }`) and a constructor as a CALL, and the definition
@@ -1143,7 +1144,14 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 				}
 			}
 			if fixed && fix.owner != "" {
+				was := sym.FQN
+				if was == "" {
+					was = model.DefaultFQN(path, sym.Name)
+				}
 				sym.FQN = model.DefaultFQN(path, fix.owner+"."+sym.Name)
+				if was != sym.FQN {
+					requalified = append(requalified, requalifiedOwner{was, sym.FQN, sym.Range})
+				}
 			}
 			bodyEnd := int(tag.Range.EndByte)
 			if fixed && !hosted[i] && fix.endLine > 0 {
@@ -1307,6 +1315,7 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 	if pytest != nil {
 		res.References = append(res.References, pytest.refs...)
 	}
+	requalifyLocals(res.Symbols, requalified)
 	res.Symbols = mergeClauses(dedupeSymbols(res.Symbols), clauseKeys)
 	if len(res.Symbols) > 0 {
 		if docLines == nil {
@@ -1334,6 +1343,29 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 		return nil, cerr
 	}
 	return res, nil
+}
+
+// requalifiedOwner is a definition a refinement gave an owner to: what it was
+// called before, what it is called now, and where it is.
+type requalifiedOwner struct {
+	was, now string
+	at       model.Range
+}
+
+// requalifyLocals names what a definition holds after the definition's own new
+// name. The functions inside `const svc = { list() { const g = () => 1 } }` are
+// `svc.list.<locals>.g`, or a call of g written in svc.list would not see it.
+func requalifyLocals(symbols []model.Symbol, owners []requalifiedOwner) {
+	for _, o := range owners {
+		prefix := o.was + "." + pyLocals + "."
+		for i := range symbols {
+			s := &symbols[i]
+			if rest, ok := strings.CutPrefix(s.FQN, prefix); ok &&
+				s.Range.Start.Line >= o.at.Start.Line && s.Range.End.Line <= o.at.End.Line {
+				s.FQN = o.now + "." + pyLocals + "." + rest
+			}
+		}
+	}
 }
 
 // doneResult is what Parse returns when the first parse ended it: the
@@ -1895,15 +1927,43 @@ func (p *genericParser) describeParse(res *Result, tree *ts.Tree, stop stopInfo,
 	errNodes, missing, firstLine := countSyntaxErrors(root)
 	if errNodes == 0 && missing == 0 {
 		// HasError without a node to show for it. Reported as it is and not
-		// rounded down to "clean": the parser said the tree has an error.
-		firstLine = int(root.StartPoint().Row) + 1
+		// rounded down to "clean": the parser said the tree has an error. The
+		// innermost node that carries the flag is where.
+		firstLine = int(innermostError(root).StartPoint().Row) + 1
 	}
 	res.Status = StatusPartial
 	res.Reason = model.ParseReasonSyntaxErrors
 	res.ErrorNodes, res.MissingTokens, res.FirstErrorLine = errNodes, missing, firstLine
-	res.Err = errors.New(model.FormatParseError(res.Reason, fmt.Sprintf(
-		"%s and %s, first at line %d; definitions inside the regions the parser could not read may be missing%s",
-		plural(errNodes, "error node"), plural(missing, "missing token"), firstLine, res.maskNote())))
+	res.Err = errors.New(model.FormatParseError(res.Reason, syntaxErrorDetail(errNodes, missing, firstLine, "")+res.maskNote()))
+}
+
+// syntaxErrorDetail says what the parser could not read: how many error nodes
+// and missing tokens and where the first is. A tree can be flagged with
+// neither, and "0 error nodes and 0 missing tokens" would read as no error.
+func syntaxErrorDetail(errNodes, missing, line int, where string) string {
+	if errNodes == 0 && missing == 0 {
+		return fmt.Sprintf("the parser recovered from an error%s near line %d that it left no error node for; definitions there may be missing", where, line)
+	}
+	return fmt.Sprintf("%s and %s%s, first at line %d; definitions inside the regions the parser could not read may be missing",
+		plural(errNodes, "error node"), plural(missing, "missing token"), where, line)
+}
+
+// innermostError is the deepest node under root that the parser flagged.
+func innermostError(root *ts.Node) *ts.Node {
+	n := root
+	for {
+		var next *ts.Node
+		for _, c := range n.Children() {
+			if c != nil && c.HasError() {
+				next = c
+				break
+			}
+		}
+		if next == nil {
+			return n
+		}
+		n = next
+	}
 }
 
 // isBudget reports whether the stop was one of the limits that bound a parse,

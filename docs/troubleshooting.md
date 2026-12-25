@@ -520,6 +520,8 @@ gave up on kept running. See `budget_exceeded` above for what replaced it.
 input the grammar does not accept: `parse_status = 'partial'`, and the index is
 not degraded by it. An error node is text the parser could not fit into the
 grammar; a missing token is one it had to assume in order to continue.
+When it recovered without leaving either, the text says `the parser recovered
+from an error near line L that it left no error node for`.
 
 This is common in valid code. Grammars do not run the C preprocessor, so a macro
 call at file scope, a `#if` between the cases of a `switch` or a `#define` inside
