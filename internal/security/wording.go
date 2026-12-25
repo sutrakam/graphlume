@@ -101,6 +101,18 @@ func appendWholeValues(out []span, text string, f format) []span {
 		if sepEnd < len(text) && (text[i] == ':' && text[sepEnd] == '=' || text[i] == '=' && text[sepEnd] == '>') {
 			sepEnd++
 		}
+		// Most of these signs are code, and are left before a name is read.
+		v := skipBlanks(text, sepEnd, len(text))
+		below := v == len(text) || strings.IndexByte("\r\n|>#!&", text[v]) >= 0
+		if !below && !f.has(formatYAML|formatIni) {
+			b := i
+			for b > 0 && (text[b-1] == ' ' || text[b-1] == '\t') {
+				b--
+			}
+			if b == 0 || text[b-1] != ']' && !(text[b-1] == '\n' && f.has(formatJSON)) {
+				continue
+			}
+		}
 		after := i
 		key, ok := keyBefore(text, i)
 		if ok {
@@ -134,8 +146,7 @@ func appendLiteral(out []span, text, key string, i int, f format) []span {
 	if !ok {
 		return out
 	}
-	le, _ := lineAt(text, i)
-	if i = openingQuote(text, skipBlanks(text, i, le), le); i < 0 {
+	if i = openingQuote(text, skipBlanks(text, i, len(text)), len(text)); i < 0 {
 		return out
 	}
 	s, e, _, _ := literalAt(text, i, len(text), f)
@@ -160,47 +171,65 @@ func isArgument(name, val string, next bool) bool {
 }
 
 // appendArguments adds the literals after a credential's name in a list of
-// arguments, on one line.
+// arguments, on one line. It starts at the commas, which are few.
 func appendArguments(out []span, text string) []span {
-	name, nameEnd, seen := "", 0, 0
-	for i := 0; i < len(text); i++ {
-		switch text[i] {
-		case '\n':
-			seen = 0
-			fallthrough
-		case ')', '}', ';':
-			name = "" // the list ends
-			continue
-		}
-		q := text[i]
-		if q != '"' && q != '\'' && q != '`' {
-			continue
-		}
-		j := i + 1
-		for j < len(text) && text[j] != q && text[j] != '\n' {
-			if text[j] == '\\' {
-				j++
-			}
-			j++
-		}
-		if j >= len(text) || text[j] == '\n' || seen == maxLiteralScan {
-			// Never closed, or a line with no end of them: on to the next.
-			if n := strings.IndexByte(text[i:], '\n'); n >= 0 {
-				i += n - 1
-				continue
-			}
+	isQuote := func(c byte) bool { return c == '"' || c == '\'' || c == '`' }
+	for i := 0; ; {
+		n := strings.IndexByte(text[i:], ',')
+		if n < 0 {
 			return out
 		}
-		seen++
-		switch val := text[i+1 : j]; {
-		case isCredentialName(val):
-			name, nameEnd = val, j+1
-		case name != "" && isArgument(name, val, strings.Trim(text[nameEnd:min(i, nameEnd+maxTypeLen)], " \t") == ","):
-			out = append(out, span{start: i + 1, end: j, cat: categoryForKey(name)})
+		e := i + n - 1
+		for e > i && (text[e] == ' ' || text[e] == '\t') {
+			e--
 		}
-		i = j
+		i += n + 1
+		if e < 0 || !isQuote(text[e]) {
+			continue
+		}
+		s := e
+		for s > 0 && e-s <= maxKeyLen && isKeyByte(text[s-1]) {
+			s--
+		}
+		if s == 0 || text[s-1] != text[e] || !isCredentialName(text[s:e]) {
+			continue
+		}
+		out, i = appendAfterName(out, text, text[s:e], i)
 	}
-	return out
+}
+
+// appendAfterName reads the arguments from i on, until the list or its line
+// ends or another name starts.
+func appendAfterName(out []span, text, name string, i int) (spans []span, after int) {
+	for next := true; i < len(text); i++ {
+		switch c := text[i]; c {
+		case ' ', '\t', ',':
+			continue
+		case '\n', ')', '}', ';', ':', '=':
+			return out, i // with ':' or '=' the next literal has a name of its own
+		case '"', '\'', '`':
+			j := i + 1
+			for j < len(text) && text[j] != c && text[j] != '\n' {
+				if text[j] == '\\' {
+					j++
+				}
+				j++
+			}
+			if j >= len(text) || text[j] == '\n' {
+				return out, min(j, len(text)) // never closed
+			}
+			val := text[i+1 : j]
+			if isCredentialName(val) {
+				return out, j + 1
+			}
+			if isArgument(name, val, next) {
+				out = append(out, span{start: i + 1, end: j, cat: categoryForKey(name)})
+			}
+			i = j
+		}
+		next = false
+	}
+	return out, i
 }
 
 // scanWhole finds the values that end where their format says, and those that
@@ -217,7 +246,9 @@ func scanWhole(text string, f format) []span {
 	if !f.has(formatXML | formatJSON | formatYAML) {
 		out = appendArguments(out, text)
 	}
-	out = appendElements(out, text, true)
+	if strings.Contains(text, "</") {
+		out = appendElements(out, text, true)
+	}
 	if f.has(formatXML) {
 		out = appendMarkup(out, text, true)
 	}

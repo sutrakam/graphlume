@@ -180,6 +180,7 @@ func TestRedactKeepsALabel(t *testing.T) {
 		{"a.xml", "<password>Your password</password>\n"},
 		{"a.py", "d['password'] = 'Your password'\n"},
 		{"a.java", "p.put(\"password\", \"Enter your password\");\n"},
+		{"a.go", "c := T{Key: \"SECRET\", AccountID: \"012345678901\"}\n"},
 		{"a.go", "flag.String(\"token\", \"\", \"the text of the help, 2 lines\")\n"},
 		{"a.yaml", "password: |\n  ${DB_PASSWORD}\n"},
 		{"a.yaml", "password:\n  {{ .Values.password1 }}\n"},

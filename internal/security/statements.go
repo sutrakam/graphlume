@@ -164,11 +164,11 @@ func nextStatementWord(text string, from int) int {
 	for i := from; i+len("password") <= len(text); i++ {
 		switch text[i] {
 		case 'p', 'P':
-			if strings.EqualFold(text[i:i+len("password")], "password") {
+			if text[i+1]|0x20 == 'a' && strings.EqualFold(text[i:i+len("password")], "password") {
 				return i
 			}
 		case 'i', 'I':
-			if i+len("identified") <= len(text) && strings.EqualFold(text[i:i+len("identified")], "identified") {
+			if text[i+1]|0x20 == 'd' && i+len("identified") <= len(text) && strings.EqualFold(text[i:i+len("identified")], "identified") {
 				return i
 			}
 		}
