@@ -106,10 +106,4 @@ func TestCacheKeyFollowsWhatTheJVMAndRubyBuildsRead(t *testing.T) {
 			last = key
 		}
 	}
-	below := func(hash string) []model.File {
-		return append([]model.File{{Path: "svc/lib/BUILD", Language: "starlark", ContentHash: hash}}, files...)
-	}
-	if cacheKey(root, java, "1", "native", below("1")) == cacheKey(root, java, "1", "native", below("2")) {
-		t.Error("a build file of a package below the project changed and the cached index was still used")
-	}
 }

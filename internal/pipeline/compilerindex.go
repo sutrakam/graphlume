@@ -11,7 +11,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -303,6 +302,7 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 	}
 
 	var toRun []pending
+	manifests := memberFiles(files)
 	for _, s := range plan.Steps {
 		if opts.Language != "" && s.Project.Language != opts.Language {
 			continue
@@ -367,9 +367,10 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 			if cfg.IndexerVueMirrors == config.VueMirrorsShadow && s.Project.Language == indexer.LangTypeScript {
 				mode += "+vue-shadow"
 			}
-			key := cacheKey(opts.Root, s, cs.Version, mode, files)
+			members := memberInputLines(opts.Root, s.Project, manifests)
+			key := cacheKey(opts.Root, s, cs.Version, mode, files, members...)
 			cs.key = key
-			buildInputs := buildInputsDigest(opts.Root, filepath.Join(opts.Root, filepath.FromSlash(s.Project.Dir)))
+			buildInputs := buildInputsDigest(opts.Root, filepath.Join(opts.Root, filepath.FromSlash(s.Project.Dir)), members...)
 			buildCfg := buildConfigDigest(s, cs.Version, mode, buildInputs)
 			// Checked once: it hashes the index, and discards one whose
 			// bytes are not the ones its sidecar records.
@@ -1053,7 +1054,7 @@ const outsideRepository = "outside-repository"
 // changes. The stamp is the directory's modification time, which an install or
 // removal of a top-level package moves; a package changed in place does not,
 // which is the key's one known blind spot.
-func cacheKey(root string, s indexer.Step, version, runner string, files []model.File) string {
+func cacheKey(root string, s indexer.Step, version, runner string, files []model.File, members ...string) string {
 	h := sha256.New()
 	put := func(parts ...string) {
 		for _, p := range parts {
@@ -1081,9 +1082,7 @@ func cacheKey(root string, s indexer.Step, version, runner string, files []model
 		if prefix != "" && !strings.HasPrefix(f.Path, prefix) {
 			continue
 		}
-		// One Java build covers the modules and packages below it, each with
-		// a build file of its own.
-		if family[f.Language] || (s.Project.Language == indexer.LangJava && isBuildInput(path.Base(f.Path))) {
+		if family[f.Language] {
 			lines = append(lines, f.Path+"\x00"+f.ContentHash)
 		}
 	}
@@ -1096,6 +1095,7 @@ func cacheKey(root string, s indexer.Step, version, runner string, files []model
 	// node_modules and the multi-project build settings live at the root.
 	configs, depStamps := buildInputLines(root, projectDir)
 	inputs := append(configs, depStamps...)
+	inputs = append(inputs, members...)
 	sort.Strings(inputs)
 	put(inputs...)
 	return hex.EncodeToString(h.Sum(nil))
@@ -1164,9 +1164,11 @@ func buildInputLines(root, projectDir string) (configs, depStamps []string) {
 
 // buildInputsDigest is the digest of the build configuration alone: what a CI
 // machine and this one must agree on for a pulled index to stand for the local
-// tree. Dependency-directory times are left out; they never agree.
-func buildInputsDigest(root, projectDir string) string {
+// tree. Dependency-directory times are left out; they never agree. members are
+// the lines of memberInputLines for the project.
+func buildInputsDigest(root, projectDir string, members ...string) string {
 	configs, _ := buildInputLines(root, projectDir)
+	configs = append(configs, members...)
 	sort.Strings(configs)
 	h := sha256.New()
 	for _, c := range configs {

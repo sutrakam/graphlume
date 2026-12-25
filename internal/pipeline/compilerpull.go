@@ -97,6 +97,7 @@ func ImportPulled(ctx context.Context, reg *registry.Registry, runID int64, root
 	}
 	var out []PulledImport
 	marks := &scipimport.MarkScope{}
+	manifests := memberFiles(files)
 	for _, key := range pulledSidecars(root) {
 		if err := ctx.Err(); err != nil {
 			return out, err
@@ -126,7 +127,7 @@ func ImportPulled(ctx context.Context, reg *registry.Registry, runID int64, root
 			// recorded here, it is what adoptPulled verifies later.
 			_ = stampIndexDigest(key, sc, digest)
 		}
-		if sc.BuildInputs != "" && sc.BuildInputs != buildInputsDigest(root, filepath.Join(root, filepath.FromSlash(p.Dir))) {
+		if sc.BuildInputs != "" && sc.BuildInputs != buildInputsDigest(root, filepath.Join(root, filepath.FromSlash(p.Dir)), memberInputLines(root, p, manifests)...) {
 			pi.Code, pi.Detail = CodeConfigMismatch, "CI built this index from another build configuration (package.json, lock file, tsconfig, pom.xml ...) than this checkout has"
 			out = append(out, pi)
 			continue

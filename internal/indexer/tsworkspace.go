@@ -144,6 +144,13 @@ func findWorkspaceRoot(repoRoot, projectDir string) (root string, patterns []str
 	}
 }
 
+// WorkspaceRoot is the nearest directory from projectDir up to repoRoot (both
+// included) that declares an npm, pnpm or yarn workspace.
+func WorkspaceRoot(repoRoot, projectDir string) (string, bool) {
+	root, _, ok := findWorkspaceRoot(repoRoot, projectDir)
+	return root, ok
+}
+
 // isWithin reports whether p is base or lies beneath it, lexically.
 func isWithin(base, p string) bool {
 	rel, err := filepath.Rel(base, p)
