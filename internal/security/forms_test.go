@@ -179,6 +179,30 @@ func TestRedactLeavesCodeAlone(t *testing.T) {
 	}
 }
 
+// TestRedactFinishesOlderRedaction: text stored under earlier rules may hold
+// a placeholder that took only the first part of a value, and with it what
+// showed that the rest is one.
+func TestRedactFinishesOlderRedaction(t *testing.T) {
+	for _, tc := range []struct{ path, text, want string }{
+		{"d.dhall", "{ token = [REDACTED:generic-token] \"@1\" }\n", "{ token = [REDACTED:generic-token] \"[REDACTED:generic-token]\" }\n"},
+		{"r.ron", "token: [REDACTED:generic-token] '@1'\n", "token: [REDACTED:generic-token] '[REDACTED:generic-token]'\n"},
+		{"a.properties", "api.token=[REDACTED:generic-token]\n  @1\\\n  @2\nname=visible1\n",
+			"api.token=[REDACTED:generic-token]\n  [REDACTED:generic-token]\\\n  [REDACTED:generic-token]\nname=visible1\n"},
+		{"a.properties", "api.token=[REDACTED:generic-token]\n  name=visible1\n", "api.token=[REDACTED:generic-token]\n  name=visible1\n"},
+		{"d.sh", "DB_PASSWORD=[REDACTED:generic-password] \"$BIN\" \"/usr/bin/app1\"\n", "DB_PASSWORD=[REDACTED:generic-password] \"$BIN\" \"/usr/bin/app1\"\n"},
+		{"a.md", "It reads [REDACTED:generic-token] \"visible1\" there.\n", "It reads [REDACTED:generic-token] \"visible1\" there.\n"},
+	} {
+		text, _ := fill(tc.text)
+		got, _ := RedactFile(tc.path, text)
+		if got != tc.want {
+			t.Errorf("%s:\n%s\ngot\n%s\nwant\n%s", tc.path, text, got, tc.want)
+		}
+		if again, _ := RedactFile(tc.path, got); again != got {
+			t.Errorf("a second pass changed\n%s\nto\n%s", got, again)
+		}
+	}
+}
+
 // TestRedactedOverlapIsWhole: two rules that see different ends of one value
 // leave none of it.
 func TestRedactedOverlapIsWhole(t *testing.T) {
@@ -196,6 +220,8 @@ func TestRedactFormsAreLinear(t *testing.T) {
 	for name, c := range map[string]struct{ path, unit string }{
 		"flags on a line":   {"", "--password a "},
 		"headers on a line": {"", "authorization "},
+		"leftovers":         {"", "token = [REDACTED:generic-token] \"a "},
+		"leftover lines":    {"a.properties", "token=[REDACTED:generic-token]\n a\\\n"},
 		"closing tags":      {"a.xml", "</password>"},
 		"open tags":         {"a.xml", "<a \"'"},
 		"nested tags":       {"a.xml", "<password name=\"token\">"},

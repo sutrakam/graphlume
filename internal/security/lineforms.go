@@ -477,6 +477,59 @@ func appendProperties(out []span, text string) []span {
 	return out
 }
 
+// appendLeftovers finds what earlier rules left of a value they took the first
+// part of, and with it the sign that there was more: the literal in
+// `token = Some "x"`, stored as `token = [REDACTED:generic-token] "x"`, and
+// the line that continues a value in a properties file.
+func appendLeftovers(out []span, text string, f format) []span {
+	for base := 0; ; {
+		p := strings.Index(text[base:], redactPrefix)
+		if p < 0 {
+			return out
+		}
+		p += base
+		base = p + len(redactPrefix)
+		n := strings.IndexByte(text[base:min(len(text), base+maxKeyLen)], ']')
+		if n < 0 {
+			continue
+		}
+		cat := Category(text[base : base+n])
+		base += n + 1
+		b := p
+		for b > 0 && (text[b-1] == ' ' || text[b-1] == '\t') {
+			b--
+		}
+		if b == 0 || text[b-1] != '=' && text[b-1] != ':' {
+			continue
+		}
+		le, next := lineAt(text[:min(len(text), base+maxHeaderLen)], base)
+		i := skipBlanks(text, base, le)
+		if i > base && i < le && !f.has(formatShell|formatDocker) {
+			// In a shell the next word is a command.
+			if s, e, _, quoted := literalAt(text, i, le); quoted && configValue("password", text[s:e]) {
+				out = append(out, span{start: s, end: e, cat: cat, structured: true})
+			}
+			continue
+		}
+		if i < le || !f.has(formatProperties) {
+			continue
+		}
+		for more := true; more && next < len(text); {
+			ls := next
+			le, next = lineAt(text, ls)
+			s := skipBlanks(text, ls, le)
+			e := s + len(strings.TrimRight(text[s:le], " \t"))
+			if more = e > s && text[e-1] == '\\'; more {
+				e--
+			}
+			if s == ls || s == e || strings.ContainsAny(text[s:e], "=: \t") {
+				break
+			}
+			out = append(out, span{start: s, end: e, cat: cat, structured: true})
+		}
+	}
+}
+
 // appendRobot reads Robot Framework variables: a row of the Variables
 // section, and a VAR or Set Variable row anywhere. Cells are separated by a
 // tab or by two spaces; elsewhere the cell after a variable is a keyword.

@@ -252,6 +252,9 @@ func candidatesIn(text string, f format) []span {
 	if strings.Contains(text, "${") {
 		out = appendShellDefaults(out, text)
 	}
+	if strings.Contains(text, redactPrefix) {
+		out = appendLeftovers(out, text, f)
+	}
 	out = appendAuthorization(out, text, f)
 	out = appendFlags(out, text, f)
 	out = appendElements(out, text)
