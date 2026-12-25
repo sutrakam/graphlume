@@ -2,6 +2,7 @@ package scipimport
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,6 +29,8 @@ type wideCase struct {
 	callerSym, callerName string
 	callerLine, refLine   int32
 	refNeedle             string
+	// unset leaves the document's position encoding out.
+	unset bool
 }
 
 var tsCase = wideCase{
@@ -74,9 +77,13 @@ func (c wideCase) refCols() (int32, int) {
 func (c wideCase) doc() *scippb.Document {
 	last := int32(len(c.lines) - 1)
 	at, _ := c.refCols()
+	enc := scippb.PositionEncoding_UTF16CodeUnitOffsetFromLineStart
+	if c.unset {
+		enc = scippb.PositionEncoding_UnspecifiedPositionEncoding
+	}
 	return &scippb.Document{
 		RelativePath: c.path, Language: c.lang,
-		PositionEncoding: scippb.PositionEncoding_UTF16CodeUnitOffsetFromLineStart,
+		PositionEncoding: enc,
 		Symbols: []*scippb.SymbolInformation{
 			{Symbol: c.calleeSym, Kind: scippb.SymbolInformation_Function, DisplayName: c.calleeName},
 			{Symbol: c.callerSym, Kind: scippb.SymbolInformation_Function, DisplayName: c.callerName},
@@ -167,8 +174,12 @@ func (c wideCase) index(t *testing.T) (*registry.Registry, int64, map[string]int
 // non-ASCII text before the reference they differ, and the edge must carry
 // the byte column.
 func TestImportConvertsUTF16ColumnsFromTheStoredText(t *testing.T) {
-	for _, c := range []wideCase{tsCase, javaCase} {
-		t.Run(c.lang, func(t *testing.T) {
+	// scip-java and scip-dotnet leave the encoding out, and count as the others.
+	unsetJava, unsetDotnet := javaCase, javaCase
+	unsetJava.unset, unsetDotnet.unset = true, true
+	unsetDotnet.tool = "scip-dotnet"
+	for _, c := range []wideCase{tsCase, javaCase, unsetJava, unsetDotnet} {
+		t.Run(fmt.Sprintf("%s unset=%v", c.tool, c.unset), func(t *testing.T) {
 			reg, runID, ids := c.index(t)
 			res, err := NewImporter(reg, runID, scip.Options{RepoRoot: "/build/repo"}).
 				Import(context.Background(), c.scipFile(t))
