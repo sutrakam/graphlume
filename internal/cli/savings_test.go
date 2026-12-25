@@ -71,3 +71,25 @@ func TestSavingsSayWhatHoldsThemBack(t *testing.T) {
 		t.Errorf("%v\n%s", err, out)
 	}
 }
+
+// TestSavingsCountADayThatOnlyReadBack: on a day whose only entry is a read of
+// kept output, what that read cost is the day's figure, not a missing day.
+func TestSavingsCountADayThatOnlyReadBack(t *testing.T) {
+	isolateHome(t)
+	root := isolate(t)
+	ctx := context.Background()
+	now, code := time.Now(), 0
+	yesterday := now.AddDate(0, 0, -1)
+	hookledger.Record(ctx, root, hookledger.Row{Time: yesterday, Tool: "Bash", Hash: hookledger.Hash("a"), Route: hookledger.RouteWrap, Raw: 40000, Compressed: 4000, ExitCode: &code})
+	must(t, hookledger.RecordEvent(ctx, root, hookledger.Event{Time: now, Source: hookledger.SourceSandboxQuery, Shown: 8000}))
+	v, err := newSavingsSource(root).report(ctx, 7)
+	must(t, err)
+	got := v.(savingsReport)
+	var sum int64
+	for _, d := range got.ByDay {
+		sum += d.Saved
+	}
+	if got.Today != -2000 || sum != got.TotalSaved || got.TotalSaved != 7000 {
+		t.Errorf("today %d, days %+v add up to %d, total %d", got.Today, got.ByDay, sum, got.TotalSaved)
+	}
+}

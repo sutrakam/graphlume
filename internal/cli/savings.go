@@ -65,6 +65,7 @@ func savingsOf(ctx context.Context, root string, days int, now time.Time, mcp fu
 	events := ledgerEvents(ctx, root, since)
 	rep := savingsReport{Gain: discover.SumNet(rows, ledgerReads(ctx, root, since), days, since),
 		AsOf: now.UTC().Format(time.RFC3339), Recent: recentSaved(rows, events)}
+	rep.ByDay = withReadBackDays(rep.ByDay, events)
 	rep.AddEvents(events)
 	rep.MCP = mcp()
 	today := now.Local().Format("2006-01-02")
@@ -75,6 +76,18 @@ func savingsOf(ctx context.Context, root string, days int, now time.Time, mcp fu
 	}
 	rep.setGaps(root)
 	return rep, nil
+}
+
+// withReadBackDays adds the days that hold a read of kept output and no call, so
+// that what the read cost counts on its day as it does in the total.
+func withReadBackDays(days []discover.Day, events []hookledger.Event) []discover.Day {
+	for _, e := range events {
+		date := e.Time.Local().Format("2006-01-02")
+		if e.Source == hookledger.SourceSandboxQuery && !slices.ContainsFunc(days, func(d discover.Day) bool { return d.Date == date }) {
+			days = append(days, discover.Day{Date: date})
+		}
+	}
+	return days
 }
 
 // recentSaved is the newest calls that saved or spent something.
