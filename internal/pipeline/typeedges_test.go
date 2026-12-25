@@ -950,3 +950,18 @@ class B {
 		"CALLS: A.lambda -> A.java:Key.id", "CALLS: B.Run -> B.cs:Doc.Size",
 	}, []edgeSpec{"A.after -> A.java:Key.on", "A.lambda -> A.java:Key.on", "B.Run -> B.cs:Doc.Live"})
 }
+
+// TestViewTemplateIsNoPage: a component's template is bound by the pass that
+// knows its component; a page's own script calls the page's functions.
+func TestViewTemplateIsNoPage(t *testing.T) {
+	got := checkEdges(t, map[string]string{
+		"a.component.ts":   "import { Component } from '@angular/core';\n\n@Component({ selector: 'app-a', templateUrl: './a.component.html' })\nexport class AComponent {\n  save(): void {}\n}\n",
+		"a.component.html": "<button (click)=\"save()\">Save</button>\n",
+		"page.html":        "<button onclick=\"go()\">Go</button>\n<script>\nfunction go() { return 1; }\n</script>\n",
+	}, []edgeSpec{"CALLS: (top level) -> a.component.ts:AComponent.save", "CALLS: (top level) -> page.html:go"}, nil)
+	for _, e := range got {
+		if strings.HasSuffix(e.Dst, "AComponent.save") && !strings.HasPrefix(e.Reason, "template of") {
+			t.Errorf("%s -> %s was bound as a page's script: %s", e.Src, e.Dst, e.Reason)
+		}
+	}
+}

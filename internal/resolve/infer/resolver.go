@@ -580,7 +580,7 @@ func (r *Resolver) ResolveFile(
 	// Select this file's language strategy once. Every per-language question
 	// below reads a field of it rather than re-switching on the name, which is
 	// what stops the three switches this replaced from drifting apart again.
-	spec := r.specs.For(languageOfFile(fr))
+	spec := r.specs.forFile(fr)
 
 	// Index this file's imports once; every reference in the file consults them.
 	fileImports := fr.Imports
@@ -1538,7 +1538,7 @@ func (r *Resolver) AppendNames(dst []string, seen map[string]struct{}, fr regist
 		seen[name] = struct{}{}
 		dst = append(dst, name)
 	}
-	spec := r.specs.For(languageOfFile(fr))
+	spec := r.specs.forFile(fr)
 	if spec.Calls.ObjectsAreCallable && len(fr.Refs) > 0 {
 		// An object is called through its apply (object.go).
 		add("apply")

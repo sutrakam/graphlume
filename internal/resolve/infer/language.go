@@ -4,6 +4,9 @@ import (
 	"path"
 	"sort"
 	"strings"
+
+	"github.com/sutrakam/graphlume/internal/parse/templates"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // # LanguageSpec — the binding constraint, made declarative
@@ -1608,6 +1611,21 @@ func (s *Specs) For(language string) LanguageSpec {
 	spec := s.fallback
 	spec.Name = language
 	spec.Calls = callTraitsFor(language)
+	return spec
+}
+
+// forFile returns the spec a file's references resolve under. A view template
+// (an Angular component's markup, a Razor or Go template) is indexed as HTML,
+// but its expressions are evaluated against a class or a model and not against
+// the scripts of a page, so the rules for a page's scripts do not apply to it.
+func (s *Specs) forFile(fr registry.FileRefs) LanguageSpec {
+	language := languageOfFile(fr)
+	if language != "html" || !templates.Handles(fr.Path) {
+		return s.For(language)
+	}
+	spec := s.fallback
+	spec.Name = language
+	spec.Calls = CallTraits{Family: familyOf(language)}
 	return spec
 }
 
