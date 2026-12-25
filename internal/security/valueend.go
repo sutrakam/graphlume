@@ -537,14 +537,22 @@ func hasPlaceholder(val string) bool {
 }
 
 // appendAround adds text[s:e] without the placeholders in it: what an earlier
-// pass left of a value that is known to be one.
+// pass left of a value that is known to be one. What stands between two
+// placeholders loses the signs before its first letter; the value's own
+// first signs belong to it.
 func appendAround(out []span, text string, s, e int, cat Category) []span {
+	first := s
 	add := func(s, e int) {
-		for ; s < e && !isWordByte(text[s]); s++ {
+		w := s
+		for ; w < e && !isWordByte(text[w]); w++ {
 		}
-		if s < e {
-			out = append(out, span{start: s, end: e, cat: cat, structured: true})
+		if w == e {
+			return
 		}
+		if s > first {
+			s = w
+		}
+		out = append(out, span{start: s, end: e, cat: cat, structured: true})
 	}
 	for {
 		p, end, ok := nextPlaceholder(text[:e], s)

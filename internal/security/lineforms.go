@@ -325,11 +325,10 @@ func appendLogicalValue(out []span, text, name string, cat Category, vs, le int,
 	if hasPlaceholder(val) {
 		// An earlier pass took part of it; the rest is still the value.
 		for _, p := range parts {
+			if standsInside(text[p.start:p.end]) {
+				continue
+			}
 			if at, end, ok := nextPlaceholder(text[:p.end], p.start); ok {
-				before := strings.TrimRight(text[p.start:at], "\"' \t")
-				if strings.HasSuffix(before, "=") || strings.HasSuffix(before, ":") && before != text[p.start:at] || before == "Some" || before == "Just" {
-					continue // it stands for a value inside this one: a=b="x"
-				}
 				// Words around it that the earlier pass left on purpose.
 				if !spaces && isMessage(text[p.start:at]) {
 					p.start = at
@@ -358,6 +357,31 @@ func appendLogicalValue(out []span, text, name string, cat Category, vs, le int,
 		}
 	}
 	return out
+}
+
+// standsInside reports that a placeholder in val stands for a value inside it,
+// which was read by itself: a=b="x".
+func standsInside(val string) bool {
+	for from := 0; ; {
+		at, end, ok := nextPlaceholder(val, from)
+		if !ok {
+			return false
+		}
+		before := strings.TrimRight(val[from:at], "\"' \t")
+		if strings.HasSuffix(before, "=") || endsInName(before) || before == "Some" || before == "Just" {
+			return true
+		}
+		from = end
+	}
+}
+
+// endsInName reports that s ends in a credential's name and a colon.
+func endsInName(s string) bool {
+	if !strings.HasSuffix(s, ":") {
+		return false
+	}
+	key, ok := keyBefore(s, len(s)-1)
+	return ok && classifyKey(key) == keyStrong
 }
 
 // isMessage is text of several words with none among them that looks like a
@@ -583,7 +607,7 @@ func appendLeftovers(out []span, text string, f format) []span {
 		i := skipBlanks(text, base, le)
 		if i > base && i < le && f.has(formatIni) && opensEntry(text, b) {
 			if e := restOfLine(text, base); e > base {
-				out = append(out, span{start: i, end: e, cat: cat, structured: true})
+				out = appendAround(out, text, i, e, cat)
 				continue
 			}
 		}

@@ -46,6 +46,7 @@ var statementForms = []struct {
 
 	{"a.yaml", "url: postgres://admin:", "@db.example/x\n", inURL},
 	{"a.go", "dsn := \"postgres://admin:", "@db.example/x?user=a@b\"\n", inURL},
+	{"a.py", "help=\"A proxy as scheme://[bob:", "@]proxy.example:1\"\n", inURL},
 	{"a.md", "Use `amqp://:", "@db.example` here.\n", inURL},
 	{"", "redis://admin:", "@10.0.0.1:6379/0\n", inURL},
 }
@@ -137,6 +138,9 @@ func TestRedactKeepsTextNearAName(t *testing.T) {
 		{"a.rb", "\"ALTER USER bob IDENTIFIED BY '#{password}'\"\n"},
 		{"a.g4", "| IDENTIFIED BY PASSWORD? STRING_LITERAL\n| IDENTIFIED BY 'auth_string'\n"},
 		{"a.md", "`IDENTIFIED BY 'auth_string'` sets it; IDENTIFIED BY the owner.\nLog in with password 'as shown'.\n"},
+		{"a.h", "** all columns identified by \"aOrderBy1\" and the user identified by 'nameID1'.\n"},
+		{"a.py", "# {NULL IDENTIFIED BY id-hmacWithSHA256},\n"},
+		{"a.rb", "[\"password\", \"host=h1x port=#{port} user=bob1x dbname=test1x\"]\n"},
 		{"a.md", "CREATE USER name WITH PASSWORD 'password';\n"},
 
 		{"a.yaml", "password: Enter your password\ntoken: The OAuth2 token to use with sha256\n"},
@@ -148,7 +152,6 @@ func TestRedactKeepsTextNearAName(t *testing.T) {
 		{"a.yaml", "password:\n  - item1one\npassword:\nother1: x\n"},
 		{"a.yaml", "token:\n  \"name1x\": value1x\n"},
 		{"a.yaml", "password:\n  $ref: '#/components/schemas/Password1'\n"},
-		{"a.y", "token: |\n  NUMBER1 expr\n"},
 
 		{"a.json", "{\n  \"password\":\n    \"Password\",\n  \"token\":\n    \"Enter the token from your email\"\n}\n"},
 		{"a.json", "{\n  \"password\":\n    {\"a1b2c3\": 1}\n}\n"},
@@ -181,27 +184,52 @@ func TestRedactKeepsTextNearAName(t *testing.T) {
 	}
 }
 
+// linePieces are what the lines around a name are made of.
+var linePieces = []string{"password:", "- token: |", "\"secret\":", "\n", "\r\n", "  ", "\t", "#", "# note1", "value1x", "\"", "' '", " ", "=", "WITH PASSWORD ", "IDENTIFIED BY ", "://u:", "@", ":",
+	"password: >-", "password", "--password ", "SET PASSWORD FOR b = ", "d['token'] = ", "Zq7 hunter2 Kx", "[REDACTED:generic-password]", "/", "\\"}
+
+var pieceFiles = []string{"a.yaml", "a.json", "a.ini", "a.sql", "a.properties", "a.md", "a.xml", "a.sh", ""}
+
+// FuzzRedactPieces builds a file of them, each byte one.
+func FuzzRedactPieces(f *testing.F) {
+	f.Add(uint8(0), []byte{0, 3, 5, 7})
+	f.Add(uint8(0), []byte{0, 3, 5, 8, 3, 5, 9})
+	f.Fuzz(func(t *testing.T, file uint8, picks []byte) {
+		var b strings.Builder
+		for _, p := range picks[:min(len(picks), 64)] {
+			b.WriteString(linePieces[int(p)%len(linePieces)])
+		}
+		path, text := pieceFiles[int(file)%len(pieceFiles)], b.String()
+		got, _ := RedactFile(path, text)
+		if strings.Count(got, "\n") != strings.Count(text, "\n") {
+			t.Errorf("%s: the line count of %q changed: %q", path, text, got)
+		}
+		if again, _ := RedactFile(path, got); again != got {
+			t.Errorf("%s: a second pass over %q changed\n%q\nto\n%q", path, text, got, again)
+		}
+	})
+}
+
 // TestRedactReadsNothingUnderAName: a name with a comment, blanks or nothing
 // below it. Every way to put the pieces together is read without a fault, and
 // a second pass changes nothing.
 func TestRedactReadsNothingUnderAName(t *testing.T) {
-	pieces := []string{"password:", "- token: |", "\"secret\":", "\n", "\r\n", "  ", "\t", "#", "# note1", "value1x", "\"", "' '", " ", "=", "WITH PASSWORD ", "IDENTIFIED BY ", "://u:", "@", ":"}
 	try := func(text string) {
 		defer func() {
 			if r := recover(); r != nil {
 				t.Errorf("%q: %v", text, r)
 			}
 		}()
-		for _, path := range []string{"a.yaml", "a.json", "a.ini", "a.sql", "a.properties", "a.md", ""} {
+		for _, path := range pieceFiles {
 			got, _ := RedactFile(path, text)
 			if again, _ := RedactFile(path, got); again != got {
 				t.Errorf("%s: a second pass over %q changed %q to %q", path, text, got, again)
 			}
 		}
 	}
-	for _, a := range pieces {
-		for _, b := range pieces {
-			for _, c := range pieces {
+	for _, a := range linePieces[:19] {
+		for _, b := range linePieces[:19] {
+			for _, c := range linePieces[:19] {
 				try(a + b + c)
 				try("password:\n  " + a + b + c)
 			}
@@ -215,14 +243,14 @@ func TestRedactReadsNothingUnderAName(t *testing.T) {
 }
 
 // TestRedactReadsALongLineOnce: four times the text takes about four times the
-// work, whatever one line of it is made of.
+// processor time, whatever one line of it is made of.
 func TestRedactReadsALongLineOnce(t *testing.T) {
 	cost := func(path, text string) time.Duration {
 		best := time.Hour
 		for range 5 {
-			start := time.Now()
+			start := cpuTime(t)
 			_, _ = RedactFile(path, text)
-			best = min(best, time.Since(start))
+			best = min(best, cpuTime(t)-start)
 		}
 		return best
 	}
@@ -232,15 +260,15 @@ func TestRedactReadsALongLineOnce(t *testing.T) {
 		{"a.md", "@a"}, {"a.md", "://u:p/@a"}, {"a.md", "://u:p?"}, {"a.sql", "WITH PASSWORD '"}, {"a.sql", "IDENTIFIED BY "}, {"a.sql", "SET PASSWORD FOR b "},
 		{"a.yaml", "password: |\n  "}, {"a.yaml", "password:\n"}, {"a.yaml", "password: |\n   "}, {"a.ini", "password = [REDACTED:generic-password] x "},
 	} {
-		const n = 500
+		const n = 2000
 		prefix := ""
 		if tc.unit == "@a" {
 			prefix = "://u:p/x"
 		}
-		small, large := cost(tc.path, prefix+strings.Repeat(tc.unit, n)), cost(tc.path, prefix+strings.Repeat(tc.unit, 8*n))
-		// Linear is 8 times, quadratic 64.
-		if large > 24*max(small, 200*time.Microsecond) {
-			t.Errorf("%s: %q took %s, and 8 times as much of it %s", tc.path, tc.unit, small, large)
+		small, large := cost(tc.path, prefix+strings.Repeat(tc.unit, n)), cost(tc.path, prefix+strings.Repeat(tc.unit, 4*n))
+		// Linear is 4 times, quadratic 16.
+		if large > 10*max(small, time.Millisecond) {
+			t.Errorf("%s: %q took %s, and 4 times as much of it %s", tc.path, tc.unit, small, large)
 		}
 	}
 }

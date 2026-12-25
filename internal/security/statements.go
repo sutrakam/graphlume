@@ -17,7 +17,10 @@ func appendURLPasswords(out []span, text string) []span {
 		}
 		base += p + len("://")
 		vs := base
-		for vs < len(text) && strings.IndexByte(":@/\"'[", text[vs]) < 0 && !isSpaceByte(text[vs]) {
+		if isIPv6(text[vs:min(len(text), vs+maxTypeLen)]) {
+			continue
+		}
+		for vs < len(text) && strings.IndexByte(":@/\"'", text[vs]) < 0 && !isSpaceByte(text[vs]) {
 			vs++
 		}
 		if vs == len(text) || text[vs] != ':' {
@@ -53,7 +56,7 @@ func urlPasswordEnd(text string, vs, end int) int {
 	// when a host stands between the two: a name with a dot or a port. A bare
 	// word could as well be more of the password, and goes with it.
 	for i := authority; i+1 < end; i++ {
-		if text[i] != '@' || !isWordByte(text[i+1]) && strings.IndexByte("[${%", text[i+1]) < 0 {
+		if text[i] != '@' || !isWordByte(text[i+1]) && strings.IndexByte("[]${%", text[i+1]) < 0 {
 			continue
 		}
 		if ve < 0 {
@@ -71,6 +74,11 @@ func urlPasswordEnd(text string, vs, end int) int {
 		return vs
 	}
 	return vs + ve
+}
+
+// isIPv6 is an address in brackets, whose colons separate no user name.
+func isIPv6(s string) bool {
+	return s != "" && s[0] == '[' && strings.HasPrefix(strings.TrimLeft(s[1:], "0123456789abcdefABCDEF:.%"), "]")
 }
 
 func untilAny(s, chars string) string {
@@ -123,6 +131,10 @@ func appendStatements(out []span, text string, f format) []span {
 			}
 		case "identified":
 			vs = identifiedBy(text, e)
+			if vs >= 0 && !f.has(formatSQL) && !inStatement(text, i) &&
+				(text[i:e] != "IDENTIFIED" || openingQuote(text, vs, len(text)) < 0) {
+				continue // "the column identified by 'name'"
+			}
 		}
 		if vs < 0 {
 			continue
@@ -162,6 +174,14 @@ func nextStatementWord(text string, from int) int {
 		}
 	}
 	return -1
+}
+
+// inStatement reports that the text before i, on its line or a few above, opens
+// a statement about users.
+func inStatement(text string, i int) bool {
+	before := text[max(0, i-maxStatementLen):i]
+	return (containsFold(before, "create ") || containsFold(before, "alter ") || containsFold(before, "grant ")) &&
+		(containsFold(before, " user ") || containsFold(before, " role ") || containsFold(before, " to "))
 }
 
 // setsPassword reports that the word PASSWORD at i is a role's option. In an

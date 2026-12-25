@@ -511,8 +511,8 @@ func appendAssignments(out []span, text string, f format) []span {
 		if !quoted && c == ':' && f.has(formatYAML) || !quoted && f.has(formatIni) {
 			// The line is read only for the one name that opens it.
 			if cat, ok := secretName(key); ok && opensEntry(text, i+1) {
-				if e := restOfSetting(text, vs, f); e > vs {
-					out = append(out, span{start: vs, end: e, cat: cat, structured: true})
+				if s, e := restOfSetting(text, vs, f); e > s {
+					out = appendAround(out, text, s, e, cat)
 					i = e - 1
 					continue
 				}
@@ -560,7 +560,11 @@ func appendAssignments(out []span, text string, f format) []span {
 			continue // "Key=smallType/Elem=int32", a name with settings in it
 		}
 		if ok && !quoted && f.has(formatIni) && opensEntry(text, i+1) {
-			ve = restOfLine(text, ve)
+			if e := restOfLine(text, ve); e > ve {
+				out = appendAround(out, text, vs, e, cat)
+				i = e - 1
+				continue
+			}
 		}
 		if ok {
 			out = append(out, span{start: vs, end: ve, cat: cat})
@@ -804,7 +808,7 @@ func appendShellDefaults(out []span, text string) []span {
 const maxLiteralScan = 64
 
 func namedLiteralsInLine(out []span, text string, ls, le int, f format) []span {
-	named := false
+	named, variable := false, false
 	var cat Category
 	seen := 0
 	for i := ls; i < le && seen < maxLiteralScan; i++ {
@@ -838,7 +842,8 @@ func namedLiteralsInLine(out []span, text string, ls, le int, f format) []span {
 			// the kind of a manifest, whose name follows
 		case isCredentialName(val):
 			named, cat = true, categoryForKey(val)
-		case named && (credentialLiteral(val) || isPhrase(val) && follows(text[ls:i])) && (!f.has(formatXML) || holdsValue(text[ls:i])):
+			variable = val[0] == '$' // "$TOKEN" is a use of it: a message may follow
+		case named && (credentialLiteral(val) || isPhrase(val) && (follows(text[ls:i]) || !variable && holdsMixedWord(val))) && (!f.has(formatXML) || holdsValue(text[ls:i])):
 			out = append(out, span{start: i + 1, end: j, cat: cat})
 		}
 		i = j
@@ -847,7 +852,8 @@ func namedLiteralsInLine(out []span, text string, ls, le int, f format) []span {
 }
 
 // follows reports that a literal opened after before is the argument, or the
-// value, right after the last one: a phrase further along is a message.
+// value, right after the last one. A phrase of plain words further along is a
+// message.
 func follows(before string) bool {
 	before = strings.TrimRight(before, " \t")
 	if before == "" || before[len(before)-1] != ',' {
