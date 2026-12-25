@@ -48,9 +48,10 @@ const (
 func DefaultConfig() Config {
 	return Config{
 		MaxOutputTokens: 1200, ReadMinLines: 250, ReadGuard: true, ReadRewrite: RewriteOff, GrepGuard: true, RepeatGuard: true, HookMode: ModeDeny,
-		Wrap: []string{"go test", "go build", "go vet", "pytest", "ruff", "vitest", "npm test", "npm run",
-			"pnpm test", "tsc", "eslint", "git status", "git log", "make",
-			"cargo test", "cargo build", "cargo check", "cargo clippy", "golangci-lint run", "mvn test", "mvn verify"},
+		Wrap: []string{"go test", "go build", "go vet", "pytest", "ruff", "vitest", "jest", "npm test", "npm run",
+			"pnpm test", "yarn test", "bun test", "tsc", "eslint", "git status", "git log", "git show", "make",
+			"cargo test", "cargo nextest", "cargo build", "cargo check", "cargo clippy", "golangci-lint run", "mvn test", "mvn verify",
+			"gradle test", "gradle build", "gradle check", "dotnet test", "dotnet build", "rspec", "phpunit", "docker build", "docker buildx build"},
 		Exclude: []string{"graphlume", "rm ", "sudo ", "chmod ", "chown "},
 	}
 }
@@ -99,7 +100,10 @@ repeat_guard_enabled = %t
 # without a GraphLume call, and no call is denied for what the index knows.
 hook_mode = "%s"
 
-# Commands (by leading words) run under 'graphlume hook wrap'.
+# Commands (by leading words) run under 'graphlume hook wrap'. A program that
+# only starts another is seen through: "pytest" is also 'python -m pytest' and
+# 'uv run pytest', "jest" 'npx jest', "gradle test" './gradlew test'. One that
+# watches files, as 'vitest' does without 'run', is never wrapped.
 wrap_commands = %s
 
 # Commands never touched. An entry ending in a space matches that program only.
