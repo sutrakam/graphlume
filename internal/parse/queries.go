@@ -237,8 +237,10 @@ var supplements = map[string]string{
 ` + cppScopes,
 
 	// CUDA and HLSL are C++ grammars; their inferred queries find functions
-	// and types, and these add the scopes and aliases.
-	"cuda": cppScopes,
+	// and types, and these add the scopes and aliases. CUDA is also given the
+	// member functions defined outside their class and the calls C++ spells with a
+	// scope or template arguments (lang_cuda.go).
+	"cuda": cppScopes + cudaMembersAndCalls,
 	"hlsl": cppScopes,
 
 	"c_sharp": `
