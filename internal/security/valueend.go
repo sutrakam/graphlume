@@ -229,7 +229,20 @@ func isReferenceTo(val string) bool {
 	if strings.Contains(rest, " ") {
 		return isProse(rest)
 	}
-	for _, w := range strings.FieldsFunc(rest, func(r rune) bool { return !(r < 0x80 && isWordByte(byte(r))) || r == '_' }) {
+	for _, field := range strings.FieldsFunc(rest, func(r rune) bool { return r == '&' || r == ';' }) {
+		if name, ok := strings.CutSuffix(field, "="); ok && isLetters(name) {
+			continue // ?token=${TOKEN}&expires=${TIME}
+		}
+		if !isLabel(field) {
+			return false
+		}
+	}
+	return true
+}
+
+// isLabel is text of nothing but the names of schemes and credentials.
+func isLabel(s string) bool {
+	for _, w := range strings.FieldsFunc(s, func(r rune) bool { return !(r < 0x80 && isWordByte(byte(r))) || r == '_' }) {
 		if !isAuthScheme(w) && (!isLetters(w) || classifyKey(w) == keyNone) {
 			return false
 		}

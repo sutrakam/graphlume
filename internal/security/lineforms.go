@@ -325,6 +325,15 @@ func appendLogicalValue(out []span, text, name string, cat Category, vs, le int,
 	if hasPlaceholder(val) {
 		// An earlier pass took part of it; the rest is still the value.
 		for _, p := range parts {
+			i := strings.LastIndex(text[p.start:p.end], redactPrefix)
+			if i > 0 && strings.HasSuffix(strings.TrimRight(text[p.start:p.start+i], "\"' "), "=") {
+				continue // the value of a setting inside this one: a=b="x"
+			}
+			if i >= 0 && !spaces {
+				if end, _, ok := placeholderAt(text[:p.end], p.start+i); ok && isMessage(text[end:p.end]) {
+					p.end = end // words after it, which it left on purpose
+				}
+			}
 			out = appendAround(out, text, p.start, p.end, cat)
 		}
 		return out
@@ -570,7 +579,7 @@ func appendLeftovers(out []span, text string, f format) []span {
 		i := skipBlanks(text, base, le)
 		if i > base && i < le && !f.has(formatShell|formatDocker) {
 			// In a shell the next word is a command.
-			if s, e, _, quoted := literalAt(text, i, le, f); quoted && configValue("password", text[s:e]) && strings.IndexFunc(text[s:e], isWordRune) >= 0 {
+			if s, e, _, quoted := literalAt(text, i, le, f); quoted && e < le && text[e] == text[s-1] && configValue("password", text[s:e]) && strings.IndexFunc(text[s:e], isWordRune) >= 0 {
 				out = append(out, span{start: s, end: e, cat: cat, structured: true})
 			}
 			continue

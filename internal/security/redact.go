@@ -428,7 +428,9 @@ func appendAssignments(out []span, text string, f format) []span {
 		if n := strings.IndexByte(tail, '\n'); n >= 0 {
 			tail = tail[:n]
 		}
+		inString := false
 		if !quoted && strings.IndexByte(val, '(') < 0 {
+			inString = strings.IndexByte(val, '"') >= 0
 			val = strings.TrimRight(val, ",;)}]\"'`\\") // and the string around it
 			ve = vs + len(val)
 		}
@@ -447,6 +449,9 @@ func appendAssignments(out []span, text string, f format) []span {
 		cat, ok := classifyAssignment(key, val, quoted, assigns, tail)
 		if first := firstToken(val); !ok && first != val && hasLetterAndDigit(first) && credentialLiteral(first) {
 			cat, ok = classifyAssignment(key, first, quoted, assigns, tail)
+		}
+		if cat == CategoryHighEntropy && inString && strings.IndexByte(strings.TrimRight(val, "="), '=') >= 0 {
+			continue // "Key=smallType/Elem=int32", a name with settings in it
 		}
 		if ok {
 			out = append(out, span{start: vs, end: ve, cat: cat})
