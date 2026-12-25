@@ -150,7 +150,7 @@ func TestUIWithoutAnIndexNamesTheFix(t *testing.T) {
 	}
 	// There is no database to open at all here, so the guidance has to come
 	// from the command.
-	if !strings.Contains(err.Error(), "graphlume init") || !strings.Contains(err.Error(), "graphlume index") {
+	if !strings.Contains(err.Error(), "'graphlume init --index'") {
 		t.Errorf("error does not name the fix: %v", err)
 	}
 }

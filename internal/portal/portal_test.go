@@ -238,6 +238,23 @@ func TestEveryAddressThePageLinksToIsRouted(t *testing.T) {
 	}
 }
 
+// The guide names every page the sidebar leads to, by its address.
+func TestTheGuideNamesEveryPageOfTheSidebar(t *testing.T) {
+	guide, err := os.ReadFile(filepath.Join("..", "..", "docs", "guides", "portal-guide.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := regexp.MustCompile(`data-section="([a-z]+)"`).FindAllStringSubmatch(asset(t, "index.html"), -1)
+	if len(pages) < 10 {
+		t.Fatalf("found only %d sidebar links; index.html has changed and this test must follow it", len(pages))
+	}
+	for _, m := range pages {
+		if address := "#/" + m[1]; m[1] != "home" && !strings.Contains(string(guide), "`"+address) {
+			t.Errorf("docs/guides/portal-guide.md does not list %s", address)
+		}
+	}
+}
+
 // The page has no data routes of its own, so every figure on it is a tool's
 // answer. A tool the page calls by a name the server does not register would
 // draw as a failure on a live page and nowhere else; this reads the names the
@@ -311,7 +328,14 @@ func TestThePageCallsOnlyToolsTheServerRegisters(t *testing.T) {
 // one theme was designed for.
 func TestEveryColourIsADefinedToken(t *testing.T) {
 	css := asset(t, "app.css")
-	defined := map[string]bool{"display": true, "body": true, "mono": true, "dock-h": true} // the three type stacks, and the console dock's height (a length, set by app.js)
+	// The three type stacks, the console dock's height (a length, set by
+	// app.js) and --behind, which is always one of the tokens below.
+	defined := map[string]bool{"display": true, "body": true, "mono": true, "dock-h": true, "behind": true}
+	for _, m := range regexp.MustCompile(`--behind:\s*([^;]+);`).FindAllStringSubmatch(css, -1) {
+		if m[1] != "var(--ground)" && m[1] != "var(--sheet)" {
+			t.Errorf("--behind is %s; it names the ground or the sheet a table lies on", m[1])
+		}
+	}
 	for name := range themes(t)[0] {
 		defined[name] = true
 	}
@@ -410,6 +434,7 @@ func TestThemesMeetContrast(t *testing.T) {
 		{"ink-2", "well", 4.5, "secondary text in a well"},
 		{"ink-3", "sheet", 4.5, "quiet text on a sheet"},
 		{"ink-3", "ground", 4.5, "quiet text on the page"},
+		{"ink-2", "accent-soft", 4.5, "the current section's caption"},
 		{"accent", "sheet", 4.5, "a link on a sheet"},
 		{"accent", "ground", 4.5, "a link on the page"},
 		{"accent", "accent-soft", 4.5, "the current section's label"},

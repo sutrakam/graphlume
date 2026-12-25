@@ -758,6 +758,16 @@ func ProfileTools() (minimal, standard []string) {
 	return append([]string(nil), m...), append([]string(nil), st...)
 }
 
+// DefaultProfileTools names the profile used when nothing chooses one, and the
+// tools it exposes.
+func DefaultProfileTools() (name string, tools []string) {
+	minimal, standard := ProfileTools()
+	if config.DefaultProfile == config.MCPStandard {
+		return string(config.DefaultProfile), standard
+	}
+	return string(config.DefaultProfile), minimal
+}
+
 // ProfileToolCount is how many tools the profile exposes: the figure a client
 // with a tool limit is compared against. `full` counts every tool that can be
 // registered, the conditional ones included, so it is the most the client will

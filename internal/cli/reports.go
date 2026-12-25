@@ -23,6 +23,9 @@ type reportRunner struct {
 	// slots bounds how many reports run at once: each opens the index and may
 	// walk a diff, and a screen that asks for six at load must not start six.
 	slots chan struct{}
+	// allow is what this runner may run: a command, and the subcommands that
+	// make it read-only.
+	allow map[string][]string
 }
 
 // reportCommands are the commands a report may run, each with the subcommand
@@ -53,14 +56,14 @@ const maxReportBytes = 16 << 20
 const reportSlots = 2
 
 func newReportRunner(root string) *reportRunner {
-	return &reportRunner{root: root, slots: make(chan struct{}, reportSlots)}
+	return &reportRunner{root: root, slots: make(chan struct{}, reportSlots), allow: reportCommands}
 }
 
 var _ devmcp.ReportRunner = (*reportRunner)(nil)
 
 // Run implements mcp.ReportRunner.
 func (r *reportRunner) Run(ctx context.Context, args ...string) (devmcp.ReportOutput, error) {
-	if err := allowedReport(args); err != nil {
+	if err := allowedReport(r.allow, args); err != nil {
 		return devmcp.ReportOutput{}, err
 	}
 	select {
@@ -91,12 +94,12 @@ func (r *reportRunner) Run(ctx context.Context, args ...string) (devmcp.ReportOu
 	return devmcp.ReportOutput{}, errors.New(strings.TrimSpace(err.Error()))
 }
 
-// allowedReport checks the command words against reportCommands.
-func allowedReport(args []string) error {
+// allowedReport checks the command words against the ones a runner may run.
+func allowedReport(allow map[string][]string, args []string) error {
 	if len(args) == 0 {
 		return errors.New("no report command given")
 	}
-	subs, ok := reportCommands[args[0]]
+	subs, ok := allow[args[0]]
 	if !ok {
 		return fmt.Errorf("%q is not a report command", args[0])
 	}

@@ -235,7 +235,7 @@ a heuristic guess.
 
 QUICK START:
   {{name}} init --all     Initialize repository & connect all coding agents
-  {{name}} ui             Open interactive local web portal in browser (http://127.0.0.1:7777)
+  {{name}} ui             Serve the local web portal and print its address (--open opens it)
   {{name}} status         Inspect index health, entity counts, and language breakdown
   {{name}} blindspots     Detect code intelligence blindspots and hidden risks
   {{name}} doctor         Diagnose environment & verify graph integrity
@@ -795,10 +795,11 @@ func classed(class, err error) error {
 	return &classedError{class: class, err: err}
 }
 
-// errNoIndex is the error of a command run before 'graphlume init --all',
-// which creates the index and fills it.
+// errNoIndex is the error of a command run before there is an index. It names
+// the smallest step that makes one: init --index creates the index and fills
+// it, where --all would also connect every coding agent on the machine.
 func errNoIndex(dbPath string) error {
-	return classed(errNotIndexed, fmt.Errorf("no index at %s — run 'graphlume init --all' first", dbPath))
+	return classed(errNotIndexed, fmt.Errorf("no index at %s — run 'graphlume init --index' first", dbPath))
 }
 
 // jsonErrorCode is the code of err's --json error document: invalid_argument,

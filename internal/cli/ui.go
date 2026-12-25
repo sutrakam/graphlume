@@ -84,9 +84,9 @@ func newUICmd(g *Global) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "ui [port]",
-		Short: "Open the local, read-only portal over every attached index",
-		Long: `Opens this repository in the GraphLume portal, a local web application over
-the index.
+		Short: "Serve the local portal over every attached index, and print its address",
+		Long: `Serves this repository in the GraphLume portal, a local web application over
+the index, and prints its address. Add --open to open it in your browser too.
 
 ONE PORTAL FOR EVERY INDEX. The portal is a hub: one background process on one
 port (7777 by default) that serves every attached repository under
@@ -102,22 +102,22 @@ The hub opens an index only when it is viewed, keeps at most six open, and
 closes one unused for 15 minutes, so ten attached repositories cost about what
 one does.
 
-Five sections, built around what you came to find out: Home (ask a question,
-and the state of the index), Explore (routes, tables and layout), Change (plan
-a change safely), Health (hotspots, unused code, blind spots) and Agents
-(connect an agent, and what each tool costs). Every function, type, file,
-route and table has its own page: what uses it, what a change to it can reach,
-and the tests that cover it.
+Its pages are grouped by what you came to find out: the architecture, a change
+and its risk, the surface (routes, tables, events, dependencies), the health of
+the code and of the index, the agents, and this machine. Every function, type,
+file, route and table has its own page: what uses it, what a change to it can
+reach, and the tests that cover it.
 
 The portal asks the index the same questions an agent does, through the same
-tools: it has no data routes of its own, and every figure on every page is a
-call to the tool endpoint under /api/v1. A page and an agent cannot disagree.
+tools under /api/v1, so a page and an agent cannot disagree. What no agent asks
+(savings, settings, notes, languages, contract changes, this command list) it
+reads from the command of the same name.
 
-The portal is READ-ONLY over every index. It opens each index read-only and
-the tools it calls are read-only. Its writes, from the Indexes view and by
-registry ID only, are the hub's own list of attached repositories
-(~/.graphlume/hub.json), cleanup of a project's GraphLume files and starting
-enrichment. Reading a project and every write need the hub's per-start
+The portal is READ-ONLY over every index: it opens each one read-only, and the
+tools and commands it asks only read. What it can change, you start with a
+button: the hub's own list of attached repositories (~/.graphlume/hub.json),
+the cleanup of a project's GraphLume files, a run of the compiler indexers, and
+stopping the hub. Reading a project and every write need the hub's per-start
 token, which is in the URL this command prints (?hub_token=...) and is never
 returned by the hub. The hub trades it for an HttpOnly session cookie and
 takes it out of the address; --open passes a one-time login code instead, so
@@ -214,7 +214,7 @@ func printHubURL(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	errw := cmd.ErrOrStderr()
 	switch {
 	case !p.Indexed:
-		_, _ = fmt.Fprintf(errw, "This repository has no index yet, so the hub has nothing to show there: run 'graphlume init' and 'graphlume index', then 'graphlume ui'.\n")
+		_, _ = fmt.Fprintf(errw, "This repository has no index yet, so the hub has nothing to show there: run 'graphlume init --index', then 'graphlume ui'.\n")
 	case !p.Attached:
 		_, _ = fmt.Fprintf(errw, "This repository is not attached to the hub yet: 'graphlume ui' attaches it and starts the hub.\n")
 	}

@@ -184,7 +184,7 @@ func TestUIAttachRefusesAnUnindexedProject(t *testing.T) {
 	}
 	id := registered(t, dir, "hub-unindexed")
 	_, err := runUICommand(t, t.TempDir(), "attach", id)
-	if err == nil || !strings.Contains(err.Error(), "graphlume index") {
+	if err == nil || !strings.Contains(err.Error(), "'graphlume init --index'") {
 		t.Fatalf("err = %v, want the fix named", err)
 	}
 	if attachedIDs(t).IsAttached(id) {

@@ -505,7 +505,7 @@ const likeCol = (col, base) => `${col} LIKE ${likePrefix(base)} ESCAPE '\\'`;
 const clip = (s, n) => { s = String(s ?? ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 const where = (base) => base || 'the repository';
 const fileOf = (p) => String(p || '').split('/').pop();
-const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const plural = (n, w) => `${n} ${w}${Number(n) === 1 ? '' : 's'}`;
 const isData = (n) => n.kind === 'table';
 const isRoute = (n) => n.kind === 'endpoint';
 const shown = (n) => n.qn || n.name;
@@ -971,7 +971,7 @@ async function renderCluster(base, depth) {
     const above = i < j; const yA = above ? top : top + boxH; const lift = 30 + Math.abs(i - j) * 18;
     const yC = above ? yA - lift : yA + lift;
     out.push(svgH('path', { class: 'svg-edge edge-accent', d: `M ${ax} ${yA} C ${ax} ${yC}, ${bx} ${yC}, ${bx} ${yA}`, 'stroke-width': String(1 + 3 * (+b.n / maxN)), 'marker-end': 'url(#gl-cluster-arrow)' },
-      svgH('title', null, `${b.a} → ${b.b}: ${b.n} relationships`)));
+      svgH('title', null, `${b.a} → ${b.b}: ${plural(b.n, 'relationship')}`)));
     out.push(svgH('text', { x: (ax + bx) / 2, y: above ? yC + 10 : yC - 4, 'text-anchor': 'middle', fill: 'var(--ink-3)', 'font-size': '9', 'font-family': 'var(--mono)' }, String(b.n)));
   }
   parts.forEach((p, i) => {
@@ -980,7 +980,7 @@ async function renderCluster(base, depth) {
     out.push(svgH('rect', { x, y: top, width: boxW, height: boxH, rx: 14, fill: 'none', stroke: tone, 'stroke-width': '1.5', 'stroke-dasharray': '4 4' }));
     out.push(svgH('text', { x: x + 14, y: top + 24, fill: tone, 'font-size': '11', 'font-weight': '700', 'font-family': 'var(--mono)', class: 'svg-cluster-title', tabindex: '0', role: 'link', onclick: () => go({ v: 'cluster', at: p.k }), onkeydown: (ev) => { if (ev.key === 'Enter') go({ v: 'cluster', at: p.k }); } },
       clip(name.toUpperCase(), 26), svgH('title', null, `Open ${p.k}`)));
-    out.push(svgH('text', { x: x + 14, y: top + 40, fill: 'var(--ink-3)', 'font-size': '9', 'font-family': 'var(--mono)' }, `${p.files} files · ${p.syms} definitions`));
+    out.push(svgH('text', { x: x + 14, y: top + 40, fill: 'var(--ink-3)', 'font-size': '9', 'font-family': 'var(--mono)' }, `${plural(p.files, 'file')} · ${plural(p.syms, 'definition')}`));
     const list = members[i];
     if (!list.length) out.push(svgH('text', { x: x + 14, y: top + 70, fill: 'var(--ink-3)', 'font-size': '10' }, 'Nothing here is used at this confidence.'));
     list.forEach((m, k) => out.push(vecBox(asNode(m, { sub: `${m.n} uses · ${fileOf(m.path)}` }), x + 10, top + 50 + k * (memH + memGap), boxW - 20, memH, false)));
@@ -1232,7 +1232,7 @@ async function loadDirs(base) {
   const hidden = N.others ? N.others.children : 0;
   const inside = new Set(kids.map((r) => r.k));
   const nodes = kids.map((r) => node(r.k, {
-    kind: isDir(r.k) ? 'dir' : 'file', label: lastSeg(r.k, base), sub: `${isDir(r.k) ? `${r.files} files · ` : ''}${r.syms} definitions`,
+    kind: isDir(r.k) ? 'dir' : 'file', label: lastSeg(r.k, base), sub: `${isDir(r.k) ? `${plural(r.files, 'file')} · ` : ''}${plural(r.syms, 'definition')}`,
     syms: +r.syms, files: +r.files, drill: true,
   }));
   const agg = new Map(); const weight = new Map();
@@ -1251,9 +1251,10 @@ async function loadDirs(base) {
   // whose list is in the panel.
   const related = new Set(); for (const g of agg.values()) { related.add(g.a); related.add(g.b); }
   const lone = nodes.filter((n) => !related.has(n.id) && !n.boundary);
+  let folded = 0;
   if (lone.length > 12) {
     lone.sort((x, y) => (y.syms || 0) - (x.syms || 0));
-    const rest = lone.slice(11); const drop = new Set(rest.map((n) => n.id));
+    const rest = lone.slice(11); folded = rest.length; const drop = new Set(rest.map((n) => n.id));
     for (let i = nodes.length - 1; i >= 0; i--) if (drop.has(nodes[i].id)) nodes.splice(i, 1);
     nodes.push(node('more:', { kind: 'boundary', boundary: true, label: `+${rest.length} more`, sub: 'no relationship at this level', more: rest.map((n) => ({ key: n.id, syms: n.syms })) }));
   }
@@ -1266,7 +1267,8 @@ async function loadDirs(base) {
   const capped = E.capped;
   return {
     kind: 'map', orient: lay.orient, hdrs: loneHdr(lay.lone, 'No relationship at this level'), level: base ? 'dir' : 'root', nodes, edges, allEdges: all,
-    note: [hidden > 0 ? `${hidden} smaller children are not drawn; the ${MAX_CHILDREN} with most definitions are.` : '',
+    note: [hidden > 0 ? `${hidden} of the ${hidden + kids.length} parts here, the smallest, ${hidden === 1 ? 'is' : 'are'} not on this map.` : '',
+      folded > 0 ? `${folded} with no relationship at this level are in the box “+${folded} more”.` : '',
       weight.size > MAX_BOUNDARY ? `${weight.size - MAX_BOUNDARY} smaller outside parts are not drawn.` : '',
       all.length > edges.length ? `Drawing the ${edges.length} strongest of ${all.length} lines.` : '',
       lay.orient === 'GRID' ? 'Laid out callers first; hover or select a box to draw all of its lines.' : '',
@@ -1512,7 +1514,7 @@ async function loadFlow() {
   const maxD = Math.max(0, ...[...info.values()].map((i) => i.d));
   return {
     kind: 'flow', nodes, edges, lanes: laneDeco, width: 300 + maxD * colW, fixed: true,
-    note: `${t.viaRoute ? `Starting at ${t.viaRoute}, served by ${t.name}. ` : ''}${info.size - 1} definitions within ${S.depth} hops, laid out by the directory they live in.${r.capped ? ' Cut at 200 relationships.' : ''}`,
+    note: `${t.viaRoute ? `Starting at ${t.viaRoute}, served by ${t.name}. ` : ''}${plural(info.size - 1, 'definition')} within ${plural(S.depth, 'hop')}, laid out by the directory they live in.${r.capped ? ' Cut at 200 relationships.' : ''}`,
     empty: r.rows.length ? '' : `${t.name} calls nothing the index could bind at this confidence. That is not proof it calls nothing: calls into libraries have no definition here.`,
   };
 }
@@ -1535,7 +1537,7 @@ async function loadCommunities() {
   groups.forEach((g, gi) => {
     const col = colY.indexOf(Math.min(...colY)); const x = col * (cardW + gap), y = colY[col]; colY[col] += heights[gi] + gap;
     const size = /(\d+) files/.exec(g.why || ''); const cross = /(\d+) crossing/.exec(g.why || ''); const inside = /(\d+) relationship\(s\) inside/.exec(g.why || '');
-    hulls.push({ x, y, w: cardW, h: heights[gi], label: g.name, sub: `${size ? size[1] : g.members.length} files · ${inside ? inside[1] + ' inside · ' : ''}${cross ? cross[1] + ' crossing' : ''}`, why: g.why });
+    hulls.push({ x, y, w: cardW, h: heights[gi], label: g.name, sub: `${plural(size ? size[1] : g.members.length, 'file')} · ${inside ? inside[1] + ' inside · ' : ''}${cross ? cross[1] + ' crossing' : ''}`, why: g.why });
     g.members.forEach((m, i) => nodes.push(node(`m:${gi}:${m.path}`, { kind: 'file', label: m.name, sub: m.path, tx: x + cardW / 2, ty: y + headH + i * rowH + rowH / 2, w: cardW - 24, h: rowH - 8, comm: gi, key: m.path, why: m.why })));
   });
   return { kind: 'communities', nodes, edges: [], hulls, fixed: true, note: a.summary };
@@ -1587,7 +1589,7 @@ function layerScene(level, ctn, agg, portalOf, notes) {
   });
   const have = new Set(nodes.map((n) => n.id));
   const outside = [...agg.weight.entries()].filter(([k]) => !have.has(k)).sort((x, y) => y[1] - x[1]);
-  for (const [k, w] of outside.slice(0, MAX_BOUNDARY)) { const p = portalOf(k); nodes.push(node(k, { kind: 'boundary', label: p.label, sub: `portal · ${w} relationships · open it ↗`, boundary: true, drill: p.layer != null, layer: p.layer })); }
+  for (const [k, w] of outside.slice(0, MAX_BOUNDARY)) { const p = portalOf(k); nodes.push(node(k, { kind: 'boundary', label: p.label, sub: `portal · ${plural(w, 'relationship')} · open it ↗`, boundary: true, drill: p.layer != null, layer: p.layer })); }
   const shown = new Set(nodes.map((n) => n.id));
   const all = agg.edges.filter((g) => shown.has(g.a) && shown.has(g.b));
   const lay = layered(nodes, all);
@@ -1716,7 +1718,14 @@ function layered(all, edges) {
   const P = sTB > sLR * 1.08 ? TB : LR;
   nodes.forEach((n, i) => { [n.tx, n.ty] = P.get(i); });
   let lonebox = null;
-  if (lone.length) { const b = box(nodes); if (P === TB) gridOf(lone, b.x0, b.y1 + 90, b.x1 - b.x0); else gridOf(lone, b.x1 + 130, b.y0); lonebox = box(lone); }
+  if (lone.length) {
+    // Beside the graph or under it, whichever lets the whole level be drawn larger.
+    const b = box(nodes); const scale = () => { const a = box(all); return Math.min(cw / (a.x1 - a.x0), ch / (a.y1 - a.y0)); };
+    const under = () => gridOf(lone, b.x0, b.y1 + 90, b.x1 - b.x0);
+    under();
+    if (P === LR) { const k = scale(); gridOf(lone, b.x1 + 130, b.y0); if (scale() < k) under(); }
+    lonebox = box(lone);
+  }
   return { orient: P === TB ? 'TB' : 'LR', lone: lonebox };
 }
 /* gridOf packs nodes with no relationship at this level into a block, so a
@@ -1765,8 +1774,10 @@ let anim = null;
 function fit(animate) {
   const sc = S.scene; if (!sc) return; size();
   const b = bounds(sc); const W = S.vw, H = S.vh;
-  const k = clamp(Math.min((W - 56) / (b.x1 - b.x0 || 1), (H - 88) / (b.y1 - b.y0 || 1)), 0.18, 1.5);
-  const to = { k, x: W / 2 - (b.x0 + b.x1) / 2 * k, y: 52 + (H - 76) / 2 - (b.y0 + b.y1) / 2 * k };
+  // A level of boxes keeps clear of the zoom buttons on the right.
+  const side = sc.kind === 'map' && W > 480 ? 40 : 0;
+  const k = clamp(Math.min((W - 56 - side) / (b.x1 - b.x0 || 1), (H - 88) / (b.y1 - b.y0 || 1)), 0.18, 1.5);
+  const to = { k, x: (W - side) / 2 - (b.x0 + b.x1) / 2 * k, y: 52 + (H - 76) / 2 - (b.y0 + b.y1) / 2 * k };
   if (animate && S.camera) anim = { from: { ...S.camera }, to, t0: performance.now() }; else S.camera = to;
   sc.dirty = true;
 }
@@ -1827,6 +1838,17 @@ function activeEdges(sc) {
 }
 function rr(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
 const tcache = new Map();
+/* labelSize is the font size, in the drawing's own units, that is size at full
+   zoom and never less than MIN_LABEL pixels on the screen, as long as a box
+   that high still holds it. Whole and half units, so that a zoom does not
+   measure every name anew at every step. */
+const MIN_LABEL = 11;
+const labelSize = (size, k, high) => Math.max(size, Math.min(Math.round(MIN_LABEL / k * 2) / 2, high * 0.6));
+function fitPath(c, s, w) {
+  if (c.measureText(s).width <= w) return s;
+  let t = s; while (t.length > 1 && c.measureText('…' + t).width > w) t = t.slice(1);
+  return '…' + t;
+}
 function fitText(c, s, w) { s = String(s); const k = c.font + '|' + s + '|' + Math.round(w); if (tcache.has(k)) return tcache.get(k); let t = s; if (c.measureText(t).width > w) { while (t.length > 1 && c.measureText(t + '…').width > w) t = t.slice(0, -1); t += '…'; } if (tcache.size > 3000) tcache.clear(); tcache.set(k, t); return t; }
 const MONO = getComputedStyle(document.documentElement).getPropertyValue('--mono') || 'monospace';
 const BODY = getComputedStyle(document.documentElement).getPropertyValue('--body') || 'sans-serif';
@@ -1936,7 +1958,7 @@ function deco(c, sc) {
   if (sc.hdrs) {
     for (const hd of sc.hdrs) {
       c.strokeStyle = C['line-strong']; c.lineWidth = 1; rr(c, hd.x, hd.y, hd.w, hd.h, 4); c.stroke();
-      c.font = `650 11px ${MONO}`; c.fillStyle = C['ink-2']; c.textAlign = 'left'; if (hd.w > 40) c.fillText(fitText(c, hd.label, hd.w - 12), hd.x + 6, hd.y + 11);
+      c.font = `650 ${labelSize(11, S.camera.k, 40)}px ${MONO}`; c.fillStyle = C['ink-2']; c.textAlign = 'left'; if (hd.w > 40) c.fillText(fitText(c, hd.label, hd.w - 12), hd.x + 6, hd.y + 11);
     }
   }
 }
@@ -1977,13 +1999,16 @@ function drawNode(c, sc, n, dim) {
   c.save(); rr(c, x, y, n.w, n.h, 8); c.clip(); c.fillStyle = kindCol(n.kind); c.fillRect(x, y, 4, n.h); c.restore();
   if (cam.k < 0.3) { c.globalAlpha = 1; return; }
   c.textBaseline = 'middle'; c.textAlign = 'left';
-  const two = n.sub && cam.k > 0.45 && n.h >= 44;
-  c.font = `650 12.5px ${MONO}`; c.fillStyle = C.ink;
+  // Zoomed out, the name keeps the size it can be read at and the second line
+  // gives it its room; the panel beside the map holds what that line said.
+  const two = n.sub && n.h * cam.k >= 34 && n.h >= 44;
+  c.font = `650 ${two ? 12.5 : labelSize(12.5, cam.k, n.h)}px ${MONO}`; c.fillStyle = C.ink;
   const right = n.hop ? 30 : n.drill && !n.boundary ? 26 : 12;
-  const name = fitText(c, n.label, n.w - 16 - right);
+  // A path from outside this level is told apart by its end.
+  const name = n.boundary && n.label.includes('/') ? fitPath(c, n.label, n.w - 16 - right) : fitText(c, n.label, n.w - 16 - right);
   c.fillText(name, x + 14, two ? y + 18 : n.y);
   if (two) { c.font = `11px ${MONO}`; c.fillStyle = C['ink-3']; c.fillText(fitText(c, n.sub, n.w - 22), x + 14, y + n.h - 15); }
-  else if (n.sub && cam.k > 0.45) { const used = c.measureText(name).width + 12; c.font = `11px ${MONO}`; c.fillStyle = C['ink-3']; if (n.w - 28 - used > 30) c.fillText(fitText(c, n.sub, n.w - 28 - used), x + 14 + used, n.y); }
+  else if (n.sub && n.h < 44 && cam.k > 0.7) { const used = c.measureText(name).width + 12; c.font = `11px ${MONO}`; c.fillStyle = C['ink-3']; if (n.w - 28 - used > 30) c.fillText(fitText(c, n.sub, n.w - 28 - used), x + 14 + used, n.y); }
   if (n.hop) { c.font = `650 10px ${MONO}`; c.fillStyle = tierCol(n.weak); c.textAlign = 'right'; c.fillText(`${n.hop}`, x + n.w - 10, y + 15); }
   if (n.drill && !n.boundary && cam.k > 0.4) { c.font = `650 13px ${BODY}`; c.fillStyle = C.accent; c.textAlign = 'right'; c.fillText('›', x + n.w - 10, n.y); }
   const P = parts(n); const hp = S.hover && S.hover.n === n ? S.hover.part : null;
@@ -2633,10 +2658,11 @@ function drawStatus() {
   const lines = sc.edges.length === total ? `${total} line${total === 1 ? '' : 's'}` : `${sc.edges.length} of ${total} lines`;
   const floor = S.floor === 'low' ? 'all relationships' : S.floor === 'exact' ? 'proven only' : `at least ${D.TIERS[S.floor].label}`;
   ui.statusbar.replaceChildren(
-    D.h('span', { text: `${boxes} box${boxes === 1 ? '' : 'es'} · ${lines}` }),
-    D.h('span', { text: `showing ${floor}` }),
-    D.h('span', { text: `depth ${S.depth}` }),
-    D.h('span', { class: 'mp-zoomlbl', text: `zoom ${Math.round((S.camera ? S.camera.k : 1) * 100)}%` }),
-    S.lastMs != null ? D.h('span', { text: `last answer ${S.lastMs} ms` }) : '',
+    D.h('span', { class: 'mp-figures' },
+      D.h('span', { text: `${boxes} box${boxes === 1 ? '' : 'es'} · ${lines}` }),
+      D.h('span', { class: 'mp-zoomlbl', text: `zoom ${Math.round((S.camera ? S.camera.k : 1) * 100)}%` }),
+      D.h('span', { text: `showing ${floor}` }),
+      D.h('span', { text: `depth ${S.depth}` }),
+      S.lastMs != null ? D.h('span', { text: `last answer ${S.lastMs} ms` }) : ''),
     D.h('span', { class: 'mp-keys', text: 'Press ? for shortcuts' }));
 }

@@ -21,7 +21,7 @@ test('estate: callers of a member\'s symbol from the other repositories', async 
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/action=callers&symbol=payments-core%3AGateway.Charge/);
   await expect(page.locator('#view table tbody tr').filter({ hasText: 'checkout-api:PaymentService.Capture' })).toHaveCount(1);
-  await expect(page.locator('.page-count')).toHaveText(/^Showing \d+ of \d+ callers$/);
+  await expect(page.locator('.page-count')).toHaveText(/^Showing (1 of 1 caller|\d+ of \d+ callers)$/);
 });
 
 test.describe('estate: states', () => {

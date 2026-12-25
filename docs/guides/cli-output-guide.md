@@ -349,7 +349,7 @@ Accuracy mode:  auto
 MCP profile:    minimal
 Capabilities:   code
 
-Run 'graphlume init' to create the index.
+Run 'graphlume init --index' to create the index.
 ```
 
 **How to read it:**

@@ -878,7 +878,7 @@ The full key list is in the [CLI reference](CLI.md).
 graphlume ui
 ```
 
-The portal opens at `http://127.0.0.1:7777`: search, a page for every function, type, file, route and table, branch review, change planning, health reports and tool activity. It is read-only, has no login and listens only on loopback; `--port 0` picks a free port. Every answer shows the `graphlume tool call …` command that returns the same data, so anything you find there can be scripted or handed to an agent.
+The command prints the portal's address, `http://127.0.0.1:7777` (`--open` opens it in your browser too): search, a page for every function, type, file, route and table, branch review, change planning, contract changes, health reports, notes, tool activity and what every command does. It is read-only over your code and your indexes, has no login and listens only on loopback; `--port 0` picks a free port. Every answer shows the `graphlume tool call …` command that returns the same data, so anything you find there can be scripted or handed to an agent.
 
 See the [portal guide](guides/portal-guide.md).
 

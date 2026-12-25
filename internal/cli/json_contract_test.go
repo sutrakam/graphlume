@@ -356,7 +356,7 @@ func TestJSONErrorCodeClasses(t *testing.T) {
 			t.Errorf("%v: code %q, want %q", c.err, got, c.code)
 		}
 	}
-	if e := errNoIndex("/p"); e.Error() != "no index at /p — run 'graphlume init --all' first" {
+	if e := errNoIndex("/p"); e.Error() != "no index at /p — run 'graphlume init --index' first" {
 		t.Errorf("message changed: %q", e)
 	}
 }
@@ -603,12 +603,29 @@ func TestAmbiguousJSONSummaryMatchesTheAnswer(t *testing.T) {
 	}
 }
 
-// TestNoIndexAdviceSaysInitAll: the advice for a missing index names the
-// command that creates and fills it, not 'init' alone, which leaves it empty.
-func TestNoIndexAdviceSaysInitAll(t *testing.T) {
-	msg := errNoIndex("/p").Error()
-	if !strings.Contains(msg, "graphlume init --all") || strings.Contains(msg, "'graphlume init' first") {
-		t.Errorf("advice = %q, want it to say 'graphlume init --all'", msg)
+// TestNoIndexAdviceIsOneSmallStep: the advice for a missing index names the
+// command that creates and fills it. 'init' alone leaves it empty, and 'init
+// --all' also connects every agent on the machine, which nobody asked for by
+// looking up a symbol. Every command gives the same advice.
+func TestNoIndexAdviceIsOneSmallStep(t *testing.T) {
+	parallelTest(t)
+	root := isolate(t)
+	writeFiles(t, root, map[string]string{"main.go": "package main\n\nfunc main() {}\n"})
+	for _, args := range [][]string{{"symbol", "main"}, {"status"}, {"doctor"}} {
+		out, err := run(t, root, args...)
+		if err != nil {
+			out += err.Error()
+		}
+		if !strings.Contains(out, "'graphlume init --index'") || strings.Contains(out, "init --all") || strings.Contains(out, "'graphlume init'") {
+			t.Errorf("%v without an index does not advise 'graphlume init --index' alone:\n%s", args, out)
+		}
+	}
+	out, err := run(t, root, "init", "--index")
+	if err != nil {
+		t.Fatalf("the advised command failed: %v\n%s", err, out)
+	}
+	if out, err := run(t, root, "symbol", "main"); err != nil || !strings.Contains(out, "main.go") {
+		t.Errorf("after the advised command, symbol main = %v\n%s", err, out)
 	}
 }
 

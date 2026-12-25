@@ -5477,7 +5477,7 @@ exposing the index to a coding agent.
 | Started by | Behaviour |
 |---|---|
 | An MCP client, over a pipe (Claude Desktop, an editor, any agent) | Starts. Lists its tools. Every call is answered, not as an error, with the project directory and the commands to run in it (`graphlume init`, `graphlume index`, `graphlume resolve`) and `index_status: absent`. The server's `instructions` say the same at connect time. When the index exists, the same process answers from it. |
-| A person at a terminal (standard input is a terminal) | Exits 1 with `no index at ... run 'graphlume init --all' first` |
+| A person at a terminal (standard input is a terminal) | Exits 1 with `no index at ... run 'graphlume init --index' first` |
 | `--http` | Exits 1 with the same message |
 
 It does not index implicitly in any of the three, and writes nothing to the
@@ -5723,18 +5723,25 @@ reads the file again within 5 seconds of the change (at once on
 ### `ui`
 
 **Answers:** a local, read-only web portal over the index. One page for every
-function, type, file, route and table, and five sections to start from:
+function, type, file, route and table, and pages in six groups:
 
-- **Home** — the state of the index and how to read an answer.
-- **Explore** — the routes the code exposes and the tables it uses.
-- **Change** — review a branch, or plan a change to one thing.
-- **Health** — how complete the index is, hotspots, unused code and blind spots.
-- **Agents** — how to connect an agent, and what each tool costs in context.
+- **Architecture:** the visual graph, paths between two symbols, stack traces.
+- **Change and risk:** review a branch, plan a change to one thing, contract
+  changes and deprecated code.
+- **Surface inventory:** routes, tables, events, configuration, dependencies.
+- **Health and quality:** blind spots, how complete the index is per language,
+  hotspots, unused code, invariants and policy.
+- **Agents:** savings, activity, SQL, how to connect an agent, notes.
+- **This machine:** every index, the settings in force, and what each command
+  does.
+
+It prints the address; add `--open` to open it in your browser too.
 
 A symbol page has tabs for Callers, Calls, What could break, Tests and Type
-hierarchy; route and table pages follow the same pattern. Every figure is a
-call to the same tool endpoint under `/api/v1` that an agent uses, so a page
-and an agent cannot disagree. Each answer shows "What this answer cannot see"
+hierarchy; route and table pages follow the same pattern. A page asks the same
+tools under `/api/v1` that an agent does, so the two cannot disagree; what no
+agent asks (savings, settings, notes, languages, contract changes) comes from the
+command of the same name. Each answer shows "What this answer cannot see"
 and "Ask your agent the same thing", the exact `graphlume tool call ...`
 command that returns it. Confidence reads as a word: proven, very likely,
 uncertain or a guess. There is a Light and Dark theme toggle. See the
@@ -5785,8 +5792,8 @@ within seconds. Run `graphlume index` or keep `graphlume watch` running to
 refresh an index.
 
 The portal opens every index read-only. Its writes are the hub's attached
-list (the Indexes view's Add and Remove), cleanup and enrichment from the
-Indexes view. They need the token the hub makes at start, take a registry ID
+list (the Indexes view's Add and Remove), cleanup from the same view, a run of
+the compiler indexers from Index Health, and stopping the hub. They need the token the hub makes at start, take a registry ID
 (never a path), and pass the same loopback and same-origin checks as every
 other request. The token is in the URL `graphlume ui` prints (and `--open`
 opens) as `?hub_token=…`; with `--json`, `url` is the page and `login_url` the

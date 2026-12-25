@@ -2,11 +2,14 @@
 
 `graphlume ui` serves a local web portal over your GraphLume index. It is a
 reading tool. It shows what the index holds, how sure the index is about each
-fact, and what the index cannot see. It never edits your code or your index.
+fact, and what the index cannot see. It never edits your code. The few things it
+can change, each started by a button, are listed under
+[how it behaves](#how-the-portal-is-designed-to-behave).
 
 The portal asks the index the same questions an agent does, through the same
-tools. It has no data routes of its own. Every figure on every page is a call
-to the tool endpoint under `/api/v1`, so a page and an agent cannot disagree.
+tools under `/api/v1`, so a page and an agent cannot disagree. What no agent asks
+(savings, settings, notes, languages, contract changes and the command list) it
+reads from the command of the same name.
 
 Contents
 
@@ -15,11 +18,12 @@ Contents
 - [How to read an answer](#how-to-read-an-answer)
 - [Pages](#pages)
   - [Home](#home)
-  - [Architecture](#architecture): Visual Graph, Path Explorer, Deep Explorer, Estate
-  - [Change and risk](#change-and-risk): PR Blast Radius, Refactor Planner
-  - [Surface inventory](#surface-inventory): HTTP Endpoints, Database Tables, Event Bus and Topics, Dependencies
-  - [Health and quality](#health-and-quality): Blindspots, Index Health, Hotspots and Churn, Policy & CI
-  - [Agents](#agents): Tool Activity, SQL Query, Agents and Setup
+  - [Architecture](#architecture): Visual Graph, Path Explorer and Stack Trace, Deep Explorer, Estate
+  - [Change and risk](#change-and-risk): PR Blast Radius, Refactor Planner, Contracts
+  - [Surface inventory](#surface-inventory): HTTP Endpoints, Database Tables, Event Bus and Topics, Config and Infra, Dependencies
+  - [Health and quality](#health-and-quality): Blindspots, Index Health and Languages, Hotspots and Churn, Invariants, Policy & CI
+  - [Agents](#agents): Savings, Tool Activity, SQL Query, Agents and Setup, Notes
+  - [This machine](#this-machine): Indexes, Settings, Commands
   - [The console](#the-console)
   - [Search results](#search-results)
   - [A symbol](#a-symbol), [a file](#a-file), [a route](#a-route),
@@ -43,7 +47,7 @@ the compiler's type checker), which is what the Map and every caller list read.
 
 `graphlume ui` attaches the repository to the portal hub, starts the hub in
 the background if none is running, prints the repository's address and
-returns to your shell.
+returns to your shell. It opens no browser unless you add `--open`.
 
 ```text
 ◆ GRAPHLUME · Portal
@@ -60,7 +64,7 @@ no npm, no build step and no CDN, so it works offline.
 **Several repositories.** Run `graphlume ui` in another indexed repository,
 in any terminal, and it joins the same hub: one process, one port, each
 repository at its own `/p/<id>/` address. The selector beside the logo
-switches between them. **Indexes** (choose *Manage indexes…* in the selector)
+switches between them. **Indexes** (in the sidebar, or *Manage indexes…* in the selector)
 lists every repository GraphLume has registered on this machine, attached or
 not, with Add and Remove; adding or removing changes only which indexes the
 hub serves, never an index. From a terminal: `graphlume ui projects`,
@@ -92,8 +96,12 @@ attached repositories cost about what one does.
 - **Search and jump.** The search box finds functions, types, files, routes,
   tables and text, and lists the portal's own pages. Press `⌘K` (`Ctrl K`) or `/`
   to jump to it, the arrow keys to choose and Enter to open.
-- **Sidebar.** Nineteen pages in five groups: Architecture, Change and risk,
-  Surface inventory, Health and quality, and Agents.
+- **Sidebar.** The pages in six groups: Architecture, Change and risk, Surface
+  inventory, Health and quality, Agents, and This machine. Two entries hold two
+  pages each, with a switch under the heading: Path Explorer (two symbols, or a
+  stack trace) and Index Health (this index, or languages and compilers).
+- **On a phone.** Below 900 pixels the page comes first: the sections become one
+  row above it, and a wide table scrolls inside its own frame.
 - **Pages of their own.** Every function, type, file, route and table has a
   page, reached from search or from a link on another page.
 
@@ -103,16 +111,23 @@ attached repositories cost about what one does.
 | `#/map?v=&at=&sym=&path=&line=` | Visual Graph. `v` is the view; `at` is a directory (ending in `/`) or a file. |
 | `#/path?from=&to=&from_path=&to_path=` | Path Explorer |
 | `#/explore` | Deep Explorer |
+| `#/trace` | Stack Trace. The trace you paste is not in the address. |
 | `#/estate?action=&symbol=` | Estate |
 | `#/impact?base=&head=` | PR Blast Radius |
 | `#/change?base=&symbol=` | Refactor Planner |
-| `#/endpoints`, `#/tables`, `#/events` | HTTP Endpoints, Database Tables, Event Bus and Topics |
+| `#/contracts?tab=&base=` | Contracts: changes since a revision, and deprecated code |
+| `#/endpoints?q=&method=`, `#/tables?q=`, `#/events` | HTTP Endpoints, Database Tables, Event Bus and Topics |
+| `#/config` | Config and Infra |
 | `#/deps?tab=` | Dependencies |
 | `#/policy?base=` | Policy & CI |
 | `#/blindspots`, `#/doctor`, `#/health` | Blindspots, Index Health, Hotspots and Churn |
+| `#/languages` | Languages, and which compiler indexers are ready |
+| `#/invariants` | Invariants |
 | `#/savings?days=` | Savings: tokens kept out of the agents' context, refreshed every 5 seconds, and what holds savings back (hub only) |
 | `#/feed`, `#/sql`, `#/agents` | Tool Activity, SQL Query, Agents and Setup |
-| `#/search?q=` | Search results |
+| `#/notes?tab=&q=&type=` | Notes, lessons and decision records |
+| `#/indexes`, `#/settings`, `#/commands` | Indexes, Settings, Commands |
+| `#/search?q=&in=` | Search results; `in=all` searches every attached project |
 | `#/s/<name>?path=&tab=` | A symbol |
 | `#/f/<path>` | A file |
 | `#/r/<signature>` | A route |
@@ -198,6 +213,12 @@ shortest routes, hop by hop, each with its file, line and confidence. When a
 name matches several definitions, it lists them with their files and lines;
 open the page again with `from_path` (or `to_path`) in the address to choose one.
 
+**Stack Trace** is the other half of Path Explorer. Paste a Go panic, a Java or
+Kotlin exception, a Python traceback or a Node.js error, and each frame is tied
+to the file and function it came from, the likeliest suspect first. The trace
+stays in the page: it is not in the address or the browser's history. In a
+shell: `graphlume trace-lookup crash.txt`.
+
 **Deep Explorer** lists the routes the code exposes, with the function that
 answers each, and the tables it uses, with how many statements read and write
 each one. It reads every page of both lists, up to 4,000 rows, and says of how
@@ -223,6 +244,13 @@ branch or commit up to the current HEAD. **Plan a change to one thing** lists th
 edits in order (verify the baseline, modify the target, update each caller,
 verify the tests) and the tests to run first, each with how it reaches the target.
 
+**Contracts** has two tabs. **Changes** compares the exported functions, routes,
+messages and tables with a revision you name, and lists each change as breaking,
+risky or safe with the code that still depends on it (`graphlume compat`). The
+index must hold that revision too; when it does not, the page gives the commands
+that index it. **Deprecated** lists the definitions marked deprecated and the
+callers left to move.
+
 ### Surface inventory
 
 - **HTTP Endpoints.** Every route the index found: method, path, the function
@@ -232,6 +260,8 @@ verify the tests) and the tests to run first, each with how it reaches the targe
   repository. **Inspect** opens the table's page.
 - **Event Bus and Topics.** Every topic on Kafka, RabbitMQ, SQS, SNS, Pub/Sub or
   JMS, with the function, file and line of each producer and consumer.
+- **Config and Infra.** The configuration keys the code reads and where each is
+  declared, and the services and ports a deployment file declares.
 - **Dependencies.** Every package a manifest declares, with how many indexed
   files import it; advisories you supply, checked against them (nothing is
   downloaded); licences read from files on this machine; and the SBOM.
@@ -248,17 +278,27 @@ verify the tests) and the tests to run first, each with how it reaches the targe
   definitions. Document headings and a file's top-level code are in the
   `symbols` table too, so a count made with SQL is slightly larger. The environment checks (runtime, SQLite, the graph's invariants)
   need a shell: the page gives the `graphlume doctor --verify-index` command.
+- **Languages.** Reached from Index Health. For each language in this project,
+  how many references are connected; which compiler indexers are ready, how many
+  files each has proven and what would raise that; and what GraphLume can do for
+  every language it reads.
 - **Hotspots and Churn.** How complete the index is, files that are both large
   and changed often (this needs git history), definitions that look unused, and
   what the index could not see.
+- **Invariants.** The architectural rules a person approved, and the ones waiting
+  for an answer.
 - **Policy & CI.** The rules `.graphlume.yml` declares, checked as CI checks
   them against a base revision: the violations, which components call which and
   the calls a rule forbids, what each rule checks, and the SARIF command for CI.
 
 ### Agents
 
+- **Savings.** Tokens kept out of the agents' context, by day and by source, and
+  what holds savings back.
 - **Tool Activity.** Every tool call the portal's server has answered since it
-  started: calls, failures, average and slowest time, and answer sizes in
+  started. These are the portal's own questions: an agent asks through a server
+  of its own, and its calls are in that server's record. A call you left before
+  it was answered counts as cancelled, not failed. The page shows calls, failures, average and slowest time, and answer sizes in
   estimated tokens per tool, plus what the tool schema costs on every request.
 - **SQL Query.** A read-only SQL query against the index's tables (symbols,
   edges, files, runs), through the guarded `graph` tool. Columns that share a
@@ -267,6 +307,22 @@ verify the tests) and the tests to run first, each with how it reaches the targe
   machine (`graphlume install --rules`), agents that need a URL
   (`graphlume serve --http`), anything that calls HTTP, and a shell
   (`graphlume tool call`). Then what each tool costs in context.
+- **Notes.** Three tabs: the notes agents and people wrote about a symbol or a
+  file, with whether its code has changed since; the lessons finished tasks
+  recorded; and the architecture decision records in the repository. The page
+  reads them; `graphlume note` and `graphlume lesson` write them.
+
+### This machine
+
+- **Indexes.** Every repository GraphLume has registered on this machine: attach
+  or detach it, and clean its GraphLume files.
+- **Settings.** The configuration values in force for this project and which file
+  or variable set each one.
+- **Commands.** What every `graphlume` command does, from the command's own help.
+  The ones only a shell has come first, each with when to use it and a Copy
+  button; the others lead to the page that shows the same answer. Running
+  processes and logs are here as commands (`graphlume ps`, `graphlume logs`), not
+  as pages: a log can hold paths and messages from other projects.
 
 ### The console
 
@@ -285,6 +341,11 @@ routes and tables, names that start with what you typed (`write` finds
 `writeJSON`), and files whose text matches. A text match says the words
 appear. It is not a relationship. A search the index did not answer says so; it
 does not say that nothing was found.
+
+When the hub serves more than one project, **All projects** searches every
+attached one and merges the matches, closest first. Below them the page lists
+each project asked, how many matches it gave, and why any of them could not
+answer.
 
 ### A symbol
 
@@ -365,9 +426,13 @@ when you run the command, readable by you alone. See
 
 ## How the portal is designed to behave
 
-- **Read-only.** The portal opens the index read-only. The tools it calls are
-  read-only. It serves no route that writes. To refresh the index, run
-  `graphlume index` or keep `graphlume watch` running.
+- **Read-only over your code and your index.** The portal opens the index
+  read-only, and the tools and commands it asks only read. To refresh the index,
+  run `graphlume index` or keep `graphlume watch` running.
+- **What it can change.** Five things, each started by a button and each needing
+  the token in the address `graphlume ui` prints: attach a project, detach one,
+  clean a project's GraphLume files (after showing what will be removed), run the
+  compiler indexers (**Raise accuracy**), and stop the hub.
 - **Loopback only.** It binds to `127.0.0.1`. `--host` accepts a loopback
   address and nothing else. It refuses any request whose Host header is not a
   loopback name, so a page on the internet cannot point your browser at
@@ -375,8 +440,8 @@ when you run the command, readable by you alone. See
 - **Same origin only.** Cross-origin requests are refused.
 - **Strict Content-Security-Policy.** The page can load nothing from another
   origin. All assets are embedded in the binary.
-- **No data of its own.** Every figure comes from a tool call to `/api/v1`, the
-  same tools an MCP agent calls.
+- **No data of its own.** Every figure comes from `/api/v1`: a call to the tools
+  an MCP agent calls or, where no tool answers, the command of the same name.
 
 ---
 
