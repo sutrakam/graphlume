@@ -1851,6 +1851,7 @@ client may cache them.
 
 A client without resource support gets the same two documents from
 `overview`, which every profile exposes (on `compact`, `action: overview`):
-its structured result carries them under `rules.deny_list` and
-`rules.policy`, and two notes give the counts and the configured rule types.
+two notes give the counts and the configured rule types and name the two
+resources. Where structured results are sent, `rules.deny_list` and
+`rules.policy` carry the documents whole.
 Conventions are not offered.

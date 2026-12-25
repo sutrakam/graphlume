@@ -1039,7 +1039,7 @@ func (s *Server) getProjectOverview(ctx context.Context, req *sdk.CallToolReques
 			recovered))
 	}
 	resp.Rules = &RuleDocuments{DenyList: s.denyList(ctx), Policy: s.policyRules()}
-	resp.Notes = append(resp.Notes, ruleNotes(resp.Rules)...)
+	resp.Notes = append(resp.Notes, s.ruleNotes(resp.Rules)...)
 	return s.reply(ctx, req, resp)
 }
 

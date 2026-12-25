@@ -1161,7 +1161,7 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 	plan := tests.MinimalCommands(runnable, tests.RootWorkspace(s.deps.Config.RepoRoot))
 	resp.TestPlan = &plan
 	resp.groupSites = true
-	resp.Notes = append(resp.Notes, runNotes(plan)...)
+	resp.Notes = append(resp.Notes, s.runNotes(plan, true)...)
 	for _, s := range tests.SuggestMissingScenarios(rep.Target, rep) {
 		resp.Notes = append(resp.Notes, "Possible gap: "+s.Scenario+" — "+s.Why)
 	}
@@ -1175,22 +1175,38 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 }
 
 // maxRunCommandBytes is the longest run command a note carries whole. A
-// command naming each test grows with the tests; longer ones are shortened in
-// the note and carried whole in Response.TestPlan.
+// command naming each test grows with the tests; a longer one is shortened in
+// the note and carried whole in Response.TestPlan or, where the client gets the
+// text alone, replaced by one that runs more than those tests.
 const maxRunCommandBytes = 400
 
-// maxUnplannedNotes is how many "run by hand" notes an answer carries.
-const maxUnplannedNotes = 10
+// maxUnplannedNotes is how many "run by hand" notes an answer carries, and
+// maxUnplannedFiles how many files the last of them names for the rest.
+const (
+	maxUnplannedNotes = 10
+	maxUnplannedFiles = 10
+)
 
 // runNotes are the commands that run the tests listed, strongest signal
 // first. Each says which signal found its tests and at what confidence, so a
 // command over tests matched by filename is not mistaken for one over proven
-// callers.
-func runNotes(plan tests.TestPlan) []string {
+// callers. onAnswer is set when the answer carries the plan itself and a row
+// for each of its tests: only then can a note leave something to them.
+func (s *Server) runNotes(plan tests.TestPlan, onAnswer bool) []string {
+	inPlan := onAnswer && !s.textOnly()
 	var out []string
 	for i, c := range plan.Commands {
 		line := c.CommandLine()
-		if len(line) > maxRunCommandBytes {
+		switch {
+		case len(line) <= maxRunCommandBytes:
+		case !inPlan:
+			rows := ""
+			if onAnswer {
+				rows = ", and the rows name each"
+			}
+			line = fmt.Sprintf("%s (this also runs other tests beside them: a command for these alone takes %d bytes%s)",
+				c.Wider(maxRunCommandBytes), len(line), rows)
+		default:
 			line = fmt.Sprintf("%s (shortened from %d bytes: the whole command is test_plan.commands[%d] in the "+
 				"structured answer, and the rows name every test)", clip(line, maxRunCommandBytes), len(line), i)
 		}
@@ -1199,13 +1215,33 @@ func runNotes(plan tests.TestPlan) []string {
 	}
 	for i, u := range plan.Unplanned {
 		if i == maxUnplannedNotes {
-			out = append(out, fmt.Sprintf("%d more test(s) have no command and are run by hand; test_plan.unplanned lists them.",
-				len(plan.Unplanned)-maxUnplannedNotes))
+			rest := plan.Unplanned[i:]
+			where := "test_plan.unplanned lists them"
+			if !inPlan {
+				where = "they are in " + unplannedFiles(rest)
+			}
+			out = append(out, fmt.Sprintf("%d more test(s) have no command and are run by hand; %s.", len(rest), where))
 			break
 		}
 		out = append(out, fmt.Sprintf("Run %s (%s) by hand: %s.", u.Test, u.File, u.Reason))
 	}
 	return out
+}
+
+// unplannedFiles names the files of tests to run by hand, or as many as
+// maxUnplannedFiles of them.
+func unplannedFiles(rest []tests.Unplanned) string {
+	var files []string
+	for _, u := range rest {
+		if !slices.Contains(files, u.File) {
+			files = append(files, u.File)
+		}
+	}
+	more := ""
+	if n := len(files) - maxUnplannedFiles; n > 0 {
+		files, more = files[:maxUnplannedFiles], fmt.Sprintf(" and %d more file(s)", n)
+	}
+	return strings.Join(files, ", ") + more
 }
 
 func (s *Server) planChange(ctx stdctx.Context, req *sdk.CallToolRequest, args planArgs) (*sdk.CallToolResult, *Response, error) {

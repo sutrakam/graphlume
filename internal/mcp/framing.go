@@ -1674,7 +1674,7 @@ func renderRenamePlan(p *RenamePlan) string {
 		fmt.Fprintf(&b, "%s: %d site(s) — %s\n", label, len(edits), help)
 		for i, e := range edits {
 			if i == renameTextLines {
-				fmt.Fprintf(&b, "  … %d more; read rename_plan for the full list\n",
+				fmt.Fprintf(&b, "  … %d more; the rows below name the references, and a limit of 20 lists each page's sites here\n",
 					len(edits)-renameTextLines)
 				break
 			}

@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -20,6 +21,22 @@ import (
 // full profile and keeps them too.
 func (s *Server) textOnly() bool {
 	return s.deps.Config.MCPProfile.TextOnly() && !s.deps.Config.MCPStructuredContent
+}
+
+// describedFor is a description as this server's clients are given it: where
+// they get the text alone, without the sentences that say what the structured
+// result holds.
+func (s *Server) describedFor(desc string) string {
+	if !s.textOnly() || !strings.Contains(desc, "structured result") {
+		return desc
+	}
+	var kept strings.Builder
+	for _, sentence := range strings.SplitAfter(desc, ". ") {
+		if !strings.Contains(sentence, "structured result") {
+			kept.WriteString(sentence)
+		}
+	}
+	return strings.TrimSpace(kept.String())
 }
 
 // wireTransport reports whether a front end's answers go to an MCP client:

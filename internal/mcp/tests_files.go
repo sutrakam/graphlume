@@ -161,7 +161,7 @@ func (s *Server) findTestsForFiles(ctx stdctx.Context, req *sdk.CallToolRequest,
 	paginate(resp, page, items)
 	plan := tests.MinimalCommands(hits, tests.RootWorkspace(root))
 	resp.TestPlan = &plan
-	resp.Notes = append(resp.Notes, runNotes(plan)...)
+	resp.Notes = append(resp.Notes, s.runNotes(plan, true)...)
 	if truncated {
 		resp.markTruncated(fmt.Sprintf("only the first %d symbols of the files were walked", maxTestsFileSymbols))
 	}
