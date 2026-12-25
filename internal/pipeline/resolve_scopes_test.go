@@ -129,6 +129,33 @@ def last():
 			want: []string{"Feed.__init__ > message.py:Message", "Feed.close > message.py:Message.attach_part medium"},
 		},
 		{
+			// The type of self.out was read in setup, and means what the
+			// import there says: stream's Buffer, which the index does not
+			// hold, so a call on it is not one of an unrelated file's.
+			name: "python type of an attribute", in: "server.py",
+			files: map[string]string{
+				"stream.py": "from _stream import Buffer\n",
+				"pure.py":   "class Buffer:\n    def getvalue(self):\n        pass\n",
+				"disk.py":   "class Disk:\n    def sync(self):\n        pass\n",
+				"net.py":    "class Disk:\n    def sync(self):\n        pass\n",
+				"server.py": `class Handler:
+    def setup(self):
+        from stream import Buffer
+        from net import Disk
+        self.out = Buffer()
+        self.disk = Disk()
+
+    def finish(self):
+        self.out.getvalue()
+        self.disk.sync()
+`,
+			},
+			want: []string{
+				"Handler.setup > net.py:Disk", "Handler.finish > net.py:Disk.sync",
+				"Handler.setup > pure.py:Buffer low",
+			},
+		},
+		{
 			name: "rust super", in: "src/format/strftime.rs",
 			files: map[string]string{
 				"Cargo.toml":        "[package]\nname = \"x\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",

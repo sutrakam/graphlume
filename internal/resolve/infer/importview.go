@@ -25,6 +25,11 @@ import (
 // that would bind the very name the call is made on is left out: that name is
 // something else here.
 //
+// A call on an attribute (`self.out.write()`) is recorded with the type the
+// attribute was given, and that name was read where it was assigned, often in
+// another method. An import that binds the type's name there is kept, unless
+// one in scope binds it.
+//
 // Most files have no such import, and for them there is one view and no work.
 
 // fileView is a file as one reference sees it.
@@ -67,6 +72,10 @@ func (v *fileViews) at(ref registry.Reference) *fileView {
 	if v.spec.Name != "python" {
 		on = ""
 	}
+	typ := ""
+	if ref.ReceiverKind == model.ReceiverType {
+		typ, _, _ = strings.Cut(ref.Receiver, ".")
+	}
 	key := make([]byte, len(v.scoped))
 	for i, imp := range v.scoped {
 		key[i] = '0'
@@ -84,10 +93,19 @@ func (v *fileViews) at(ref registry.Reference) *fileView {
 			}
 		}
 	}
+	if typ != "" {
+		key = append(key, ':')
+		for _, imp := range v.scoped {
+			if boundName(v.spec, imp) == typ {
+				key = append(key, typ...)
+				break
+			}
+		}
+	}
 	if view, ok := v.byKey[string(key)]; ok {
 		return view
 	}
-	view := v.viewAt(here, on)
+	view := v.viewAt(here, on, typ)
 	if v.byKey == nil {
 		v.byKey = map[string]*fileView{}
 	}
@@ -103,17 +121,22 @@ func pythonNames(imp registry.Import, name string) bool {
 }
 
 // viewAt makes the view of a position; on is the name a Python call is made
-// on there, "" for any other reference.
-func (v *fileViews) viewAt(here model.Position, on string) *fileView {
+// on there, "" for any other reference, and typ the type its receiver was
+// given, "" when none is stated.
+func (v *fileViews) viewAt(here model.Position, on, typ string) *fileView {
 	// nearest is, for each name a row in scope binds, where the innermost
 	// scope that binds it begins. The zero position is the whole file.
 	nearest := map[string]model.Position{}
 	visible := make([]registry.Import, 0, len(v.rows))
 	begins := make([]model.Position, 0, len(v.rows))
 	var elsewhere []registry.Import // modules imported out of scope
+	var ofType []registry.Import    // what binds typ out of scope
 	for _, imp := range v.rows {
 		begin, ok := scopeAround(imp, here)
 		if !ok {
+			if typ != "" && boundName(v.spec, imp) == typ {
+				ofType = append(ofType, imp)
+			}
 			if on != "" && !strings.HasPrefix(imp.Alias, memberAliasPrefix) && !pythonNames(imp, on) {
 				imp.Alias = ""
 				elsewhere = append(elsewhere, imp)
@@ -140,6 +163,9 @@ func (v *fileViews) viewAt(here model.Position, on string) *fileView {
 		kept = append(kept, imp)
 	}
 	kept = append(kept, elsewhere...)
+	if _, bound := nearest[typ]; !bound {
+		kept = append(kept, ofType...)
+	}
 	fr := v.whole.fr
 	fr.Imports = kept
 	imports := v.build(kept)
