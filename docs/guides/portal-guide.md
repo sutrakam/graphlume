@@ -86,8 +86,9 @@ attached repositories cost about what one does.
   box, **Refresh** (reloads the index state; to update the index itself, run
   `graphlume index` or keep `graphlume watch` running), **Doctor** (shows the
   index state in the console), the index chip (revision, the commit it was built
-  from, and "HEAD moved" when the checkout has moved since), keyboard shortcuts
-  (`?`), the theme toggle and **Console**.
+  from, and "HEAD moved" when the checkout has moved since; without git, or when
+  HEAD cannot be read, it does not say either way), keyboard shortcuts (`?`), the
+  theme toggle and **Console**.
 - **Search and jump.** The search box finds functions, types, files, routes,
   tables and text, and lists the portal's own pages. Press `⌘K` (`Ctrl K`) or `/`
   to jump to it, the arrow keys to choose and Enter to open.
@@ -144,6 +145,15 @@ Beside each answer there are two boxes.
 Lists of relationships have an "Everything" and a "Very likely or better"
 switch, so you can hide the weaker rows.
 
+A page says "none" only when the whole question was answered:
+
+- **Could not be checked.** The tool failed, or a name fits several definitions
+  and the page could not tell which is meant. The reason stands beside it. A
+  failed section says so and offers Retry; a count that failed shows `?`.
+- **At least N**, or **N+**. The answer was cut short, or only some of the rows
+  were checked, so there may be more.
+- **—** in place of a figure. Nothing worked it out. It is not a zero.
+
 ---
 
 ## Pages
@@ -190,7 +200,8 @@ open the page again with `from_path` (or `to_path`) in the address to choose one
 
 **Deep Explorer** lists the routes the code exposes, with the function that
 answers each, and the tables it uses, with how many statements read and write
-each one. Every row leads to its own page.
+each one. It reads every page of both lists, up to 4,000 rows, and says of how
+many when there are more. Every row leads to its own page.
 
 **Estate** reads several repositories together when `estate:` in
 `.graphlume.yml` names an estate file: calls from one member into another,
@@ -202,8 +213,9 @@ was refused.
 
 **PR Blast Radius** reviews a commit range (default `HEAD~1..HEAD`; enter any
 branch or commit): how many symbols it changed, how much code depends on them,
-the tests that reach them and the highest risk, followed by every row with why
-it is listed. It ends with the `graphlume impact` and `graphlume report pr` commands
+the tests that reach them and the highest risk, followed by the rows with why
+each is listed. A range git cannot read (one commit, no git, an unknown branch)
+shows "—" and the reason instead of figures. It ends with the `graphlume impact` and `graphlume report pr` commands
 that puts the same analysis on a pull request.
 
 **Refactor Planner** has two forms. **Review a branch** reviews everything from a
@@ -228,10 +240,13 @@ verify the tests) and the tests to run first, each with how it reaches the targe
 
 - **Blindspots.** Where the index cannot see: calls it could not bind, critical
   code no test reaches, routes without a handler, tables nothing uses, config
-  read but never set, and files it could not parse, each with what fixes it.
+  read but never set, and files it could not parse, counted by kind, each with
+  its file and line, the whole reason and what fixes it.
 - **Index Health.** Files, symbols and relationships; the commit the index was
-  built from and whether HEAD has moved since; how complete its references are,
-  per language. The environment checks (runtime, SQLite, the graph's invariants)
+  built from and whether HEAD has moved since, has not, or cannot be known; how
+  complete its references are, per language. The symbols figure counts
+  definitions. Document headings and a file's top-level code are in the
+  `symbols` table too, so a count made with SQL is slightly larger. The environment checks (runtime, SQLite, the graph's invariants)
   need a shell: the page gives the `graphlume doctor --verify-index` command.
 - **Hotspots and Churn.** How complete the index is, files that are both large
   and changed often (this needs git history), definitions that look unused, and
@@ -246,7 +261,8 @@ verify the tests) and the tests to run first, each with how it reaches the targe
   started: calls, failures, average and slowest time, and answer sizes in
   estimated tokens per tool, plus what the tool schema costs on every request.
 - **SQL Query.** A read-only SQL query against the index's tables (symbols,
-  edges, files, runs), through the guarded `graph` tool.
+  edges, files, runs), through the guarded `graph` tool. Columns that share a
+  name each keep their own values.
 - **Agents and Setup.** Four ways in, each with a Copy button: agents on this
   machine (`graphlume install --rules`), agents that need a URL
   (`graphlume serve --http`), anything that calls HTTP, and a shell
@@ -265,8 +281,10 @@ through the same tools: `status`, `doctor`, `endpoints`, `tables`, `communities`
 
 
 The header search box opens `#/search?q=`. It lists matching definitions, files,
-routes and tables, and files whose text matches. A text match says the words
-appear. It is not a relationship.
+routes and tables, names that start with what you typed (`write` finds
+`writeJSON`), and files whose text matches. A text match says the words
+appear. It is not a relationship. A search the index did not answer says so; it
+does not say that nothing was found.
 
 ### A symbol
 
@@ -306,7 +324,8 @@ The file page links to "Plan a change to one definition".
 The sentence at the top names the function that answers the route, the tables
 it reaches and the tests that reach it. The tabs are What it calls, Tables it
 reaches and Tests. Settings the route reads and events it sends are not on this
-page. The page shows `graphlume config` and `graphlume events`, which print
+page. The page asks about the first 40 tables and offers to check them all; until
+then it says how many were checked. The page shows `graphlume config` and `graphlume events`, which print
 them for the whole repository.
 
 ### A table
@@ -315,6 +334,9 @@ them for the whole repository.
 The tabs are Written by, Read by, Routes that reach it and Declared in. Check
 what writes to a table first, then what reads it, before you change a column.
 A statement put together while the program runs may be missing from both lists.
+Routes that reach it asks 40 different questions of the index first (routes that
+share a handler are one question), shows its progress and offers to check them
+all.
 
 ---
 
@@ -371,6 +393,10 @@ codebase, so it is served on loopback addresses only (`127.0.0.1`, `::1` or
 `localhost`). To reach it from another machine, use an SSH tunnel to the
 loopback port, or serve the tools to agents with `graphlume serve --http`,
 which uses tokens.
+
+**"The hub does not know this page any more".** The hub was restarted, which ends
+every session. Run `graphlume ui --open` and press Retry: the page opens at the
+address you were reading.
 
 **A list is empty or short.** Read "What this answer cannot see" beside it. An
 empty list means nothing was found in the index, not that nothing exists. The

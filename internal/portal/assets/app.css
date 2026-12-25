@@ -656,6 +656,11 @@ table.locked-table thead th, .table-wrap thead th { height: 40px; min-height: 40
   vertical-align: middle;
 }
 
+/* A table whose reasons are read, not scanned: a row is as tall as its text. */
+.table-wrap.open-rows tbody tr, .table-wrap.open-rows tbody td { height: auto; max-height: none; }
+.table-wrap.open-rows tbody td { white-space: normal; vertical-align: top; padding-top: 8px; padding-bottom: 8px; }
+.table-wrap.open-rows td .why { display: block; white-space: normal; overflow: visible; max-width: none; }
+
 .metric-cards {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 14px; margin: 16px 0 24px;
