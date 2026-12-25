@@ -52,6 +52,9 @@ func init() {
 ((selector (unconditional_assignable_selector (identifier) @name @reference.call)) . (selector (argument_part)))
 ((selector (conditional_assignable_selector (identifier) @name @reference.call)) . (selector (argument_part)))
 ((unconditional_assignable_selector (identifier) @name @reference.call) . (selector (argument_part)))
+(cascade_section (cascade_selector (identifier) @name @reference.call) . (argument_part))
+(cascade_section (unconditional_assignable_selector (identifier) @name @reference.call) . (argument_part))
+(cascade_section (conditional_assignable_selector (identifier) @name @reference.call) . (argument_part))
 (new_expression (type_identifier) @name @reference.call)
 (const_object_expression (type_identifier) @name @reference.call)
 
@@ -216,8 +219,8 @@ func dartName(name string) string {
 // receiver is the run of identifiers and dots written before `.name`:
 // `store.save(x)` is on `store`, `this.recalc()` on `this`, `a.b.c(x)` on the
 // path `a.b`. What stands before the dot is anything else (a call's closing
-// parenthesis, an index, a `!`) is an expression with no name, and a cascade
-// (`a..f()`) is not a member call on the receiver's own type.
+// parenthesis, an index, a `!`) is an expression with no name. What a cascade
+// (`a..f()`) is made on is read from the tree (dartCascades).
 func dartCallShape(src []byte, at int) callShape {
 	opaque := callShape{kind: model.ReceiverExpr, receiver: model.OpaqueReceiver}
 	i := at

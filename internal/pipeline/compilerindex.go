@@ -168,6 +168,9 @@ type CompilerIndexOutcome struct {
 	// Folded is how many nested Python projects were not run on their own: the
 	// index of the project above them already reads every file beneath it.
 	Folded int
+	// Planned holds the languages a step was planned for. It is nil when no
+	// plan was made, and empty when the plan found no project.
+	Planned map[indexer.Language]bool
 	// Note explains an empty outcome: fast mode, no project found.
 	Note string
 	Err  error
@@ -241,6 +244,10 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 	if err != nil {
 		out.Err = fmt.Errorf("plan indexers: %w", err)
 		return out
+	}
+	out.Planned = map[indexer.Language]bool{}
+	for _, s := range plan.Steps {
+		out.Planned[s.Project.Language] = true
 	}
 	if len(plan.Steps) == 0 {
 		out.Note = plan.Note

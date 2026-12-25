@@ -496,14 +496,41 @@ const Shared = "15"
 // the type that holds them, and definitions the grammar's own query leaves out
 // are read (parse/lang_*.go of each).
 // gdscript 2: the script a `class_name X extends "..."` line names is an import.
-var perLanguage = map[string]int{"gomod": 1, "go": 11, "java": 5, "python": 9, "typescript": 13, "c_sharp": 8, "tsx": 12,
-	"javascript": 11, "rust": 7, "cpp": 9, "cuda": 4, "hlsl": 3, "php": 4, "scala": 6, "crystal": 3, "apex": 2, "d": 3, "ruby": 4,
-	"kotlin": 7, "c": 8, "lua": 4, "dart": 5, "elixir": 5, "haskell": 5, "objc": 10, "bash": 2, "zig": 1, "julia": 2, "swift": 6,
-	"vue": 4, "svelte": 4, "astro": 4, "fortran": 2, "fsharp": 1, "gdscript": 2, "graphql": 1, "matlab": 1, "ocaml": 2,
-	"powershell": 1, "perl": 2, "r": 2, "erlang": 1, "clojure": 1, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1, "markdown": 1,
+//
+// kotlin 8, go 11, typescript 13, tsx 12, rust 7, swift 7, scala 6: a type alias
+// carries the type it stands for (parse/returns.go). Kotlin also records a
+// delegated interface (`: Repo by i`) as a supertype, and the receiver of the
+// lambda a bare call is written in (parse/lang_kotlin_lambda.go).
+//
+// c_sharp 9: a `using` alias records its name; an indexer is a field named
+// `this[]`; a `foreach` states its variable's type.
+//
+// php 5: a call of a namespaced function carries the namespace it is written with.
+//
+// cpp 9, cuda 4: a pure virtual function is a method, and a range `for` states
+// its variable's type; a value typed by a template's parameter has no known
+// type. java 6: a record's compact constructor is a method, and an
+// enhanced `for`, `instanceof` and a type pattern state their variable's type.
+//
+// typescript 13, tsx 12, javascript 11: a method of a top-level object literal
+// belongs to the constant that holds it. vue 4, svelte 4, astro 4: the same in
+// their scripts, and a Svelte snippet's header is not a call.
+//
+// ruby 5: a prepended module is told apart from an included one. clojure 2: the
+// head of a method in a protocol, type or record is not a call. fsharp 2: a
+// member and an `interface ... with` belong to their type. dart 5: the calls of a
+// cascade. solidity 1: a constructor, `receive` and `fallback` belong to their
+// contract. html 1: a page's inline scripts. sql 1: Transact-SQL routines.
+//
+// Raised once more for changes made together: go 12, typescript 14, tsx 13, javascript 12, rust 8, cpp 10, cuda 5, scala 7, dart 6, vue 5, svelte 5, astro 5.
+var perLanguage = map[string]int{"gomod": 1, "go": 12, "java": 6, "python": 9, "typescript": 14, "c_sharp": 9, "tsx": 13,
+	"javascript": 12, "rust": 8, "cpp": 10, "cuda": 5, "hlsl": 3, "php": 5, "scala": 7, "crystal": 3, "apex": 2, "d": 3, "ruby": 5,
+	"kotlin": 8, "c": 8, "lua": 4, "dart": 6, "elixir": 5, "haskell": 5, "objc": 10, "bash": 2, "zig": 1, "julia": 2, "swift": 7,
+	"vue": 5, "svelte": 5, "astro": 5, "fortran": 2, "fsharp": 2, "gdscript": 2, "graphql": 1, "matlab": 1, "ocaml": 2,
+	"powershell": 1, "perl": 2, "r": 2, "erlang": 1, "clojure": 2, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1, "markdown": 1,
 	"yaml": 1, "json": 1, "toml": 1, "properties": 1, "xml": 1, "gettext": 1, "cairo": 1, "cobol": 1, "authzed": 1, "arduino": 1,
 	"thrift": 1, "commonlisp": 1, "hack": 1, "mojo": 1, "scheme": 1, "squirrel": 1, "v": 1, "starlark": 1, "jinja2": 1,
-	"pascal": 1, "haxe": 1}
+	"pascal": 1, "haxe": 1, "solidity": 1, "html": 1, "sql": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {

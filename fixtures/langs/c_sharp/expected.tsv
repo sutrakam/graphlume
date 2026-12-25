@@ -1,6 +1,6 @@
 # C#: classes, structs, records and enums (listed as classes), interfaces, methods, constructors (listed as methods, named after the class),
 # properties, events and fields (all listed as fields; a const and a static readonly field included). An enum member is constant and a delegate class (it declares a type).
-# Not definitions: an indexer (it has no name), a const or a variable declared in a method body,
+# An indexer is a field named `this[]`, as a property is one: its body holds calls. Not definitions: a const or a variable declared in a method body,
 # a namespace, block or file-scoped, is package; a user-defined operator is a method named by its symbol (`+`), and a
 # finalizer the method `~Money`; a conversion operator has no name of its own and is not listed (Scopes.cs, FileScoped.cs).
 # a return type (`ILogger Logger()` defines Logger and no method called ILogger), a call, `new X(...)`, an `if` or `return` in a body.
@@ -27,6 +27,7 @@ Sample.cs	31	method	Order
 Sample.cs	32	method	Order
 Sample.cs	34	method	Logger
 Sample.cs	35	method	Create
+Sample.cs	36	field	this[]
 Sample.cs	37	method	Equals
 Sample.cs	39	method	Run
 Sample.cs	49	class	Point

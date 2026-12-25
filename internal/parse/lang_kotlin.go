@@ -151,10 +151,14 @@ func (w *shWalker) kotlinField(n *ts.Node, name string) *ts.Node {
 }
 
 // genericsOf is the type parameters a scope declares, each to what bounds it:
-// Rust's traits (shape_rust_bounds.go) and Kotlin's upper bounds.
+// Rust's traits (shape_rust_bounds.go) and Kotlin's upper bounds. C++ states no
+// bound, so its template parameters are listed with none.
 func (w *shWalker) genericsOf(n *ts.Node) map[string]string {
 	if w.language == "kotlin" {
 		return w.kotlinGenericsOf(n)
+	}
+	if w.language == "cpp" || w.language == "cuda" {
+		return w.templateParamsOf(n)
 	}
 	return w.rustGenericsOf(n)
 }

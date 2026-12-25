@@ -39,7 +39,8 @@ type SummarySeed struct {
 	Name string `json:"name"`
 	FQN  string `json:"fqn,omitempty"`
 	Kind string `json:"kind"`
-	// Exported is stated only when false.
+	// Exported is stated only when false, and only where the index's flag is
+	// the language's own rule (capability.ExportedKnown).
 	Exported  *bool  `json:"exported,omitempty"`
 	Direct    int    `json:"direct"`
 	Indirect  int    `json:"indirect"`
@@ -63,7 +64,7 @@ func SummarySeedOf(sd Seed) SummarySeed {
 	} else {
 		s.Name, s.FQN = sd.Name, sd.FQN
 	}
-	if !sd.Exported {
+	if !sd.Exported && capability.ExportedKnown("", sd.FilePath) {
 		no := false
 		s.Exported = &no
 	}

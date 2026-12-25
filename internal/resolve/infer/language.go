@@ -4,6 +4,9 @@ import (
 	"path"
 	"sort"
 	"strings"
+
+	"github.com/sutrakam/graphlume/internal/parse/templates"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // # LanguageSpec — the binding constraint, made declarative
@@ -1029,6 +1032,24 @@ func NewSpecs() *Specs {
 		})
 	}
 
+	// A page's inline scripts are JavaScript that shares the page's globals with
+	// the scripts it links. A module cannot name the page's functions, so the
+	// relation is one way: the languages the page calls into are its call
+	// traits' Family (callTraitsFor), and Interop, which goes both ways, is not
+	// declared with any of them.
+	add(LanguageSpec{
+		Name:                "html",
+		Interop:             []string{"html"},
+		PackageIsDirectory:  false,
+		ImportPathNamesFile: true,
+		ProximityIsEvidence: true,
+		MemberSeparators:    sepDefault,
+		SelfNames:           commonSelfNames,
+		MinTypeNameLength:   3,
+		MaxCandidates:       MaxCandidates,
+		CallShapes:          CallBare | CallMethod | CallQualified | CallStatic,
+	})
+
 	// css is deliberately alone in its interop set. A stylesheet's @import
 	// names another stylesheet; it never names a function in another language.
 	// The edges that connect CSS to markup are string-keyed class references,
@@ -1590,6 +1611,21 @@ func (s *Specs) For(language string) LanguageSpec {
 	spec := s.fallback
 	spec.Name = language
 	spec.Calls = callTraitsFor(language)
+	return spec
+}
+
+// forFile returns the spec a file's references resolve under. A view template
+// (an Angular component's markup, a Razor or Go template) is indexed as HTML,
+// but its expressions are evaluated against a class or a model and not against
+// the scripts of a page, so the rules for a page's scripts do not apply to it.
+func (s *Specs) forFile(fr registry.FileRefs) LanguageSpec {
+	language := languageOfFile(fr)
+	if language != "html" || !templates.Handles(fr.Path) {
+		return s.For(language)
+	}
+	spec := s.fallback
+	spec.Name = language
+	spec.Calls = CallTraits{Family: familyOf(language)}
 	return spec
 }
 

@@ -120,7 +120,17 @@ func (r *Resolver) callModular(c call, _ *Stats) decision {
 	switch c.ref.ReceiverKind {
 	case model.ReceiverBare:
 		return r.callModularBare(c, dirs, home)
-	case model.ReceiverName, model.ReceiverPath, model.ReceiverScope, model.ReceiverSelf:
+	case model.ReceiverSelf:
+		if t, ok := c.enclosingType(); ok && c.spec.Name == "fsharp" {
+			// `member this.Go() = this.Two()`: a member of the type itself. One
+			// it inherits is not looked for.
+			if d, ok := c.bindMember(t, ruleEnclosingType); ok {
+				return d
+			}
+			return unresolvedCall
+		}
+		return r.callModularQualified(c, dirs, home)
+	case model.ReceiverName, model.ReceiverPath, model.ReceiverScope:
 		return r.callModularQualified(c, dirs, home)
 	case model.ReceiverSuper:
 		if c.spec.Name == "perl" {

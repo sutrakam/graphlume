@@ -245,6 +245,47 @@ func suggestedIndexers(ctx context.Context, reg *registry.Registry, runID int64,
 	return out
 }
 
+// withoutCompilerPass says which languages of the index no compiler read and
+// why, for the languages whose calls this index binds. A language a step was
+// planned for is left to that step's line, and one the user excluded in
+// accuracy.indexers.languages is left out. While the pass runs in the
+// background, or did not get as far as a plan, only a language with no indexer
+// at all can be spoken for.
+func withoutCompilerPass(ctx context.Context, reg *registry.Registry, runID int64, cfg config.Config, planned map[indexer.Language]bool) []indexer.Unread {
+	if cfg.Accuracy == config.AccuracyFast {
+		return []indexer.Unread{}
+	}
+	cov, err := reg.CompilerCoverage(ctx, runID, gotypes.Detail)
+	if err != nil {
+		return []indexer.Unread{}
+	}
+	var langs []indexer.LanguageFiles
+	for _, l := range cov {
+		if l.Checked == 0 && bindsReferences(l.Language) {
+			langs = append(langs, indexer.LanguageFiles{Language: l.Language, Files: l.Files})
+		}
+	}
+	if len(cfg.IndexerLanguages) > 0 {
+		planned = nil
+	}
+	return indexer.WithoutPass(langs, planned)
+}
+
+// renderWithoutCompilerPass prints one line per reason.
+func renderWithoutCompilerPass(out io.Writer, quiet bool, unread []indexer.Unread) {
+	if quiet {
+		return
+	}
+	for _, u := range unread {
+		names := make([]string, len(u.Languages))
+		for i, l := range u.Languages {
+			names[i] = verdictLanguage(l)
+		}
+		fmt.Fprintf(out, "  %-12s no compiler pass for %s (%s %s): %s\n",
+			"Compiler:", andList(names), FormatInt(u.Files), noun(u.Files, "file", "files"), u.Reason)
+	}
+}
+
 // renderSuggestedIndexers prints one line per suggestion. quiet suppresses it,
 // as it does every other line that is not an answer.
 func renderSuggestedIndexers(out io.Writer, quiet bool, sugg []indexer.Suggestion) {

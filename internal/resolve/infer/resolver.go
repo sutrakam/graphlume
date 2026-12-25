@@ -580,7 +580,7 @@ func (r *Resolver) ResolveFile(
 	// Select this file's language strategy once. Every per-language question
 	// below reads a field of it rather than re-switching on the name, which is
 	// what stops the three switches this replaced from drifting apart again.
-	spec := r.specs.For(languageOfFile(fr))
+	spec := r.specs.forFile(fr)
 
 	// Index this file's imports once; every reference in the file consults them.
 	fileImports := fr.Imports
@@ -767,6 +767,13 @@ func (r *Resolver) ResolveFile(
 			// a one-line class is not the last method on the line.
 			if id, found := headerOwner(fr.Symbols, ref.Line, ref.Col); found {
 				src, ok = id, true
+			}
+			if spec.Name == "fsharp" {
+				// `interface I with` is written after a type's members, and the
+				// member above it runs up to it.
+				if id, found := typeAround(fr.Symbols, ref.Line); found {
+					src, ok = id, true
+				}
 			}
 		}
 		if implementer != "" {
@@ -981,6 +988,12 @@ func (r *Resolver) ResolveFile(
 			cands = typeCandidates(cands)
 		}
 
+		// Swift: an extension adds to a type and is not one, so a conformance or
+		// a written type names the declaration.
+		if spec.Name == "swift" && edgeKind != model.EdgeCalls {
+			cands = withoutSwiftExtensions(cands)
+		}
+
 		// A type is not its own supertype. `class Flask(flask.Flask)` declares
 		// a Flask that extends ANOTHER Flask, and the name alone bound it to
 		// itself: the clause's qualifier is not captured, and the nearest
@@ -1018,6 +1031,30 @@ func (r *Resolver) ResolveFile(
 			// The marker has said what it had to; what follows reads the
 			// qualifier as a path.
 			ref.Receiver = strings.TrimPrefix(ref.Receiver, rootedQualifier)
+		}
+
+		// A type the file imports is the one the import names, before any tier
+		// weighs where its namesakes are (aliastype.go).
+		if edgeKind == model.EdgeExtends || edgeKind == model.EdgeImplements || isTypeUse(ref.Kind) {
+			cl := call{spec: spec, fr: fr, imports: imports, ref: ref, cands: cands, symbols: symbols, typesNamed: typesNamed, facts: facts}
+			if d, ok := r.typeByImport(cl); ok {
+				switch {
+				case d.verdict == verdictBound:
+					if len(cands) > spec.MaxCandidates {
+						// Counted as any reference the source narrowed is.
+						stats.CapExceeded++
+						stats.CapGuided++
+					}
+					bind(ref, d.best)
+				case isTypeUse(ref.Kind):
+					// Not a type of the repository: nothing to record, as for
+					// any library type.
+					outcomes = append(outcomes, registry.RefOutcome{RefID: ref.ID, Resolution: registry.ResolutionIgnored})
+				default:
+					unresolved(ref, d.verdict == verdictExternal)
+				}
+				return
+			}
 		}
 
 		// A call through a local value — a parameter, a loop variable — names no
@@ -1531,7 +1568,7 @@ func (r *Resolver) AppendNames(dst []string, seen map[string]struct{}, fr regist
 		seen[name] = struct{}{}
 		dst = append(dst, name)
 	}
-	spec := r.specs.For(languageOfFile(fr))
+	spec := r.specs.forFile(fr)
 	if spec.Calls.ObjectsAreCallable && len(fr.Refs) > 0 {
 		// An object is called through its apply (object.go).
 		add("apply")
@@ -2816,6 +2853,17 @@ func enclosingAt(symbols []registry.EnclosingSymbol, line, col int) (int64, bool
 	return registry.EnclosingAt(symbols, line, col)
 }
 
+// typeAround is the innermost type whose lines hold a line.
+func typeAround(symbols []registry.EnclosingSymbol, line int) (int64, bool) {
+	var id int64
+	for _, s := range symbols {
+		if s.StartLine <= line && line <= s.EndLine && (s.Kind == string(model.KindClass) || s.Kind == string(model.KindInterface)) {
+			id = s.ID
+		}
+	}
+	return id, id != 0
+}
+
 // headerOwner finds the symbol whose span contains a position, by line and
 // column: of those that do, the one that starts last. `class A extends B {
 // void m() {} void k() {} }` on one line holds A, m and k by line alone, and
@@ -3058,6 +3106,22 @@ func localClassFunction(fr registry.FileRefs, id int64) (int64, bool) {
 		outer = s.ID
 	}
 	return outer, outer != 0
+}
+
+// withoutSwiftExtensions drops the extension records among a type name's
+// candidates where a declaration of the type is there. With none (an extension
+// of a library type) they are kept.
+func withoutSwiftExtensions(cands []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
+	var kept []registry.SymbolIndexEntry
+	for _, c := range cands {
+		if !c.SwiftExtension {
+			kept = append(kept, c)
+		}
+	}
+	if len(kept) == 0 {
+		return cands
+	}
+	return kept
 }
 
 // swiftExtendedType finds the one declaration of the type a Swift extension

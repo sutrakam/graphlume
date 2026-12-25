@@ -374,6 +374,9 @@ func (p *genericParser) analyzeShapes(tree *ts.Tree, src []byte, tags []ts.Tag) 
 		}
 	}
 
+	if w.language == "dart" {
+		w.dartCascades(tree.RootNode(), facts)
+	}
 	w.visit(tree.RootNode(), 0, 0, "", 0, false)
 	w.indexCallRanges(tags, facts)
 
@@ -407,6 +410,19 @@ func (p *genericParser) analyzeShapes(tree *ts.Tree, src []byte, tags []ts.Tag) 
 			}
 			if typ, ok := w.zigLiterals[at]; ok {
 				facts.calls[at] = callShape{kind: model.ReceiverType, receiver: typ}
+			}
+			if w.language == "kotlin" && facts.calls[at].kind == model.ReceiverBare {
+				sh := facts.calls[at]
+				sh.receiver = w.kotlinLambdaReceiver(byRange.named(at, tag.NameRange.EndByte), w.scopeOf(at))
+				facts.calls[at] = sh
+			}
+			if w.language == "fsharp" && facts.calls[at].kind == model.ReceiverName &&
+				facts.calls[at].receiver == fsharpSelfName(byRange.named(at, tag.NameRange.EndByte), w.lang, src) {
+				facts.calls[at] = callShape{kind: model.ReceiverSelf, receiver: facts.calls[at].receiver}
+			}
+			if w.language == "clojure" && facts.calls[at].kind == model.ReceiverBare &&
+				clojureMethodHead(byRange.named(at, tag.NameRange.EndByte), w.lang, src) {
+				facts.calls[at] = callShape{notCall: true}
 			}
 			if shadowLanguages[p.entry.Name] && facts.calls[at].kind == model.ReceiverBare &&
 				shadowedByLocal(p.entry.Name, byRange, p.lang, src, at, tag.NameRange.EndByte, tag.Name) {
@@ -1129,6 +1145,9 @@ func classifyNodeType(language, typ string) shFlags {
 		// field or a variable declared elsewhere.
 		return shMaybeDecl
 	}
+	if writtenBindings[language][typ] {
+		return shMaybeDecl
+	}
 	if language == "objc" && typ == "method_parameter" {
 		// Its name says "method", which reads as a function; it is a declaration.
 		return shMaybeDecl
@@ -1209,6 +1228,11 @@ func (w *shWalker) visit(n *ts.Node, scope, depth int, hint string, hintStart ui
 	}
 
 	flags := w.flagsOf(n)
+	if typ := n.Type(w.lang); typedLoops[typ] && writtenBindings[w.language][typ] {
+		// The loop's variable holds in the loop. A nameless function scope
+		// takes no part in what a definition inside is called.
+		scope = w.push(shScope{parent: scope, kind: shFunc})
+	}
 	if w.language == "dart" && n.Type(w.lang) == "function_body" {
 		// Dart writes a function's signature and its body as siblings, so no
 		// node has a `body` field to open a scope. The body is one: what is
@@ -1248,6 +1272,7 @@ func (w *shWalker) visit(n *ts.Node, scope, depth int, hint string, hintStart ui
 			}
 			s.generics = w.genericsOf(n)
 			scope = w.push(s)
+			w.declareLambdaParameters(n, scope)
 		}
 	case flags&shMaybeDecl != 0:
 		w.declare(n, scope, flags&shIsField != 0)
@@ -1266,9 +1291,10 @@ func (w *shWalker) visit(n *ts.Node, scope, depth int, hint string, hintStart ui
 
 	for _, c := range n.Children() {
 		if c == nil || !c.IsNamed() {
-			if c != nil && w.language == "swift" {
-				// `init`, `deinit` and `subscript` are named by their keyword,
-				// a token: without this they were members of no type.
+			if c != nil && (w.language == "swift" || w.language == "solidity" || w.language == "c_sharp") {
+				// Swift's `init`, `deinit` and `subscript`, Solidity's
+				// `constructor` and a C# indexer's `this` are named by their
+				// keyword, a token: without this they were members of no type.
 				if _, wanted := w.want[c.StartByte()]; wanted {
 					if _, seen := w.scopeAt[c.StartByte()]; !seen {
 						w.scopeAt[c.StartByte()] = scope
@@ -1437,6 +1463,10 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 	}
 	if w.language == "dart" {
 		w.declareDart(n, scope)
+		return
+	}
+	if writtenBindings[w.language][n.Type(w.lang)] {
+		w.declareWritten(n, scope)
 		return
 	}
 	if w.language == "zig" && w.declareZig(n, scope) {
@@ -2253,6 +2283,10 @@ func (w *shWalker) typedShape(shape callShape, scope int, name string) callShape
 		case b.typ != "" && w.language == "kotlin" && w.genericBound(scope, b.typ) != "":
 			// `root: T` where the function declares `<T : Cmd>`: a Cmd.
 			return callShape{kind: model.ReceiverType, receiver: w.genericBound(scope, b.typ)}
+		case w.templateParam(scope, b.typ):
+			// `Impl impl_` in `template <class Impl>`: of no class that is known,
+			// and not of one named Impl.
+			return callShape{kind: model.ReceiverExpr, receiver: model.OpaqueReceiver}
 		case b.typ != "":
 			return callShape{kind: model.ReceiverType, receiver: b.typ, typeArgs: b.args}
 		case found:
@@ -2783,8 +2817,9 @@ func (w *shWalker) declareDartNames(n *ts.Node, scope int) {
 				// `var cart = Cart(store)`: a capitalised name called at once, with
 				// nothing chained after the argument list, constructs that type. The
 				// grammar spreads the call over siblings (the name, then a selector
-				// holding the arguments), so it is read from them.
-				if sel := c.NextSibling(); sel != nil && sel.Type(w.lang) == "selector" && sel.NextSibling() == nil &&
+				// holding the arguments), so it is read from them. A cascade after it
+				// (`Cart(store)..open()`) leaves the value what it was.
+				if sel := c.NextSibling(); sel != nil && sel.Type(w.lang) == "selector" && dartEndsValue(sel, w.lang) &&
 					isCapitalised(w.text(c)) && sel.NamedChildCount() > 0 && sel.NamedChild(0).Type(w.lang) == "argument_part" {
 					constructed = w.text(c)
 				} else if sel != nil && sel.Type(w.lang) == "selector" && sel.NextSibling() == nil &&

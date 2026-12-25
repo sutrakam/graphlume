@@ -167,6 +167,146 @@ func (r *Resolver) callPHPQualified(c call, stats *Stats) decision {
 	return r.inherit(c, t, false, unresolvedCall, stats)
 }
 
+// phpNamespaceAt is the namespace in force at a line of a file: that of the
+// block the line is in, or of the last `namespace A;` before it. "" is the
+// global one, which is also where a line outside every block is.
+func phpNamespaceAt(symbols []registry.EnclosingSymbol, line int) string {
+	ns := ""
+	for _, s := range symbols {
+		if s.Kind != string(model.KindPackage) || s.StartLine > line {
+			continue
+		}
+		if s.EndLine > s.StartLine && s.EndLine < line {
+			ns = ""
+			continue
+		}
+		ns = strings.Trim(s.Name, `\`)
+	}
+	return ns
+}
+
+// phpInNamespace drops the functions of the call's own file that are in
+// another namespace of it. A bare call reaches a function of the namespace it
+// is written in, and failing one, of the global namespace.
+func (c call) phpInNamespace(cands []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
+	at := phpNamespaceAt(c.fr.Symbols, c.ref.Line)
+	var here, global, rest []registry.SymbolIndexEntry
+	for _, s := range cands {
+		if s.FileID != c.fr.FileID || !isModuleLevel(s) || !isCallableKind(s.Kind) {
+			rest = append(rest, s)
+			continue
+		}
+		switch phpNamespaceAt(c.fr.Symbols, s.Line) {
+		case at:
+			here = append(here, s)
+		case "":
+			global = append(global, s)
+		}
+	}
+	if len(here) == 0 {
+		here = global
+	}
+	return append(here, rest...)
+}
+
+// phpFunction binds a bare call of a function the file imports: `use function
+// App\Text\slug;` and `slug()`, or `use function App\Text\slug as s;` and
+// `s()`. A `use` is recorded without the word `function`, so one whose last name is
+// capitalised, and names no function here, is a class and says nothing about
+// the call. ok is false when no import names the function.
+//
+// A function the call's own namespace declares in the same file comes first: a
+// file of several namespaces may import the name in another of them, and one
+// namespace cannot do both.
+func (r *Resolver) phpFunction(c call) (decision, bool) {
+	at := phpNamespaceAt(c.fr.Symbols, c.ref.Line)
+	for _, s := range c.cands {
+		if s.FileID == c.fr.FileID && isModuleLevel(s) && isCallableKind(s.Kind) && strings.EqualFold(phpNamespaceAt(c.fr.Symbols, s.Line), at) {
+			return decision{}, false
+		}
+	}
+	for _, e := range c.imports.imports {
+		name := lastRawSegment(e.raw)
+		local := e.alias
+		if local == "" {
+			local = name
+		}
+		if !strings.EqualFold(local, c.ref.Name) || !strings.Contains(e.raw, ".") {
+			continue
+		}
+		ns := strings.ReplaceAll(strings.TrimSuffix(e.raw, "."+name), ".", `\`)
+		if group := c.phpFunctionsOf(ns, name); len(group) > 0 {
+			return phpOneFunction(group, ruleImportedByName), true
+		}
+		if !capitalised(name) {
+			return unresolvedCall, true
+		}
+	}
+	return decision{}, false
+}
+
+// isPHPFunctionPath reports whether a call is of a function written with its
+// namespace: the parser records the namespace as a path (phpQualifiedShape),
+// and no other PHP receiver is one without an operator in it.
+func isPHPFunctionPath(ref registry.Reference) bool {
+	return ref.ReceiverKind == model.ReceiverPath && !isConstruction(ref.Kind) && !strings.ContainsAny(ref.Receiver, ".->:$")
+}
+
+// phpNamespacedFunction binds `\App\Text\slug()` and `Text\slug()`, a function
+// written with its namespace. PHP reads the name as it reads a class's
+// (phpQualifiedType), and looks nowhere else.
+func (r *Resolver) phpNamespacedFunction(c call) decision {
+	written := c.ref.Receiver
+	parts := strings.Split(strings.TrimPrefix(written, `\`), `\`)
+	switch {
+	case strings.HasPrefix(written, `\`):
+	case strings.EqualFold(parts[0], "namespace"):
+		parts = append(phpFileNamespace(c), parts[1:]...)
+	default:
+		if used, ok := phpUsed(c, parts[0]); ok {
+			parts = append(used, parts[1:]...)
+		} else {
+			parts = append(phpFileNamespace(c), parts...)
+		}
+	}
+	group := c.phpFunctionsOf(strings.Join(parts, `\`), c.ref.Name)
+	if len(group) == 0 {
+		return unresolvedCall
+	}
+	return phpOneFunction(group, ruleNamespace)
+}
+
+// phpFunctionsOf is the functions of a name in files that declare the
+// namespace.
+func (c call) phpFunctionsOf(namespace, name string) []registry.SymbolIndexEntry {
+	files := map[int64]bool{}
+	for _, s := range c.named(namespace) {
+		if s.Kind == string(model.KindPackage) && s.Language == "php" {
+			files[s.FileID] = true
+		}
+	}
+	var out []registry.SymbolIndexEntry
+	for _, s := range c.named(name) {
+		if s.Kind != string(model.KindFunction) || !isModuleLevel(s) || !files[s.FileID] {
+			continue
+		}
+		if s.FileID == c.fr.FileID && !strings.EqualFold(phpNamespaceAt(c.fr.Symbols, s.Line), namespace) {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// phpOneFunction binds to the one function of the group. Several are one name
+// declared under conditions, and nothing here says which is loaded.
+func phpOneFunction(group []registry.SymbolIndexEntry, rule string) decision {
+	if len(group) != 1 {
+		return ambiguousCall
+	}
+	return bound(candidate{group[0], model.ConfidenceHigh, rule})
+}
+
 // deferNamedAncestor parks a PHP call whose receiver is named after a class
 // that does not itself declare the member — `$request->getHeaderLine()`,
 // where Request takes getHeaderLine from a trait it uses — for the ancestry

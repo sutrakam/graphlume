@@ -100,3 +100,25 @@ func TestLanguagesWithoutReferencesAreNotJudged(t *testing.T) {
 		t.Errorf("unjudged = %d %v, want 1 [kotlin]", rep.SkippedUnjudged, rep.UnjudgedLangs)
 	}
 }
+
+// TestTestOnlyDoesNotAssumeExportStatus: a definition only the tests reach is
+// not skipped as exported on the first letter of its name, and says that its
+// export status is unknown, where the flag is not the language's rule.
+func TestTestOnlyDoesNotAssumeExportStatus(t *testing.T) {
+	java := confined(1, "Parser")
+	java.Language, java.FilePath, java.Exported = "java", "pkg/Parser.java", true
+	goUpper := confined(2, "Public")
+	goUpper.Exported = true
+	callers := &fakeCallers{
+		files: oneTestFile(),
+		rows:  []registry.ConfinedSymbol{java, goUpper},
+	}
+	rep := find(t, &fakeSource{}, Options{TestOnly: callers})
+	if got := testOnlyNames(rep); len(got) != 1 || got[0] != "Parser" {
+		t.Fatalf("test-only candidates = %v, want Parser alone", got)
+	}
+	reasons := rep.TestOnly.Candidates[0].Reasons
+	if len(reasons) < 2 || reasons[1] != ReasonExportUnknown {
+		t.Errorf("reasons = %v, want %s after the first", reasons, ReasonExportUnknown)
+	}
+}
