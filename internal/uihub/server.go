@@ -204,7 +204,7 @@ func (s *server) mutate(w http.ResponseWriter, r *http.Request, attach bool) {
 		return
 	}
 	if attach && p.Status != StatusIndexed {
-		writeErr(w, http.StatusConflict, fmt.Sprintf("%s is %s; run 'graphlume init' and 'graphlume index' in %s first", id, p.Status, p.Path),
+		writeErr(w, http.StatusConflict, fmt.Sprintf("%s is %s; run 'graphlume init --index' in %s first", id, p.Status, p.Path),
 			map[string]any{"project": id, "status": p.Status})
 		return
 	}

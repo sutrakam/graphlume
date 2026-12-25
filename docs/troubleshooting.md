@@ -201,12 +201,13 @@ GraphLume's hooks out.
 
 ## Getting started
 
-### `error: no index at /path/.graphlume/index.db — run 'graphlume init --all' first`
+### `error: no index at /path/.graphlume/index.db — run 'graphlume init --index' first`
 
 **Cause.** `resolve` and `watch` require the database file to exist. `index`
-creates it when it is missing; `init --all` creates it and sets up the rest.
+creates it when it is missing; `init --index` creates it with its configuration
+and fills it. (`init --all` does the same and connects every coding agent it finds.)
 `serve` reports the same condition with a slightly longer message,
-`no index at ... — run 'graphlume init --all' first`, when it
+`no index at ... — run 'graphlume init --index' first`, when it
 is run from a terminal or with `--http`.
 
 A `serve` that an MCP client launched (its standard input is a pipe) does not
@@ -218,7 +219,7 @@ connect time, and the same line is written to its log. Once the index exists
 the running server answers from it; there is nothing to restart. It never
 indexes on its own.
 
-**Fix.** `graphlume init`. If you expected an index to be there, check the path in
+**Fix.** `graphlume init --index`. If you expected an index to be there, check the path in
 the message — you are probably in a subdirectory, or the wrong repository. Use
 `--project /path/to/repo` to be explicit.
 

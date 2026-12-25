@@ -192,7 +192,7 @@ func statusRun(cmd *cobra.Command, g *Global, render func(*cobra.Command, *Globa
 		fi, err := os.Stat(dbPath)
 		if os.IsNotExist(err) {
 			st.IndexStatus = "absent"
-			return render(cmd, g, st, "Run 'graphlume init' to create the index.")
+			return render(cmd, g, st, "Run 'graphlume init --index' to create the index.")
 		} else if err != nil {
 			return err
 		}
@@ -1600,7 +1600,7 @@ func doctorChecks(cmd *cobra.Command, g *Global, opts doctorOptions) ([]check, *
 	dbPath := g.DBPath()
 	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
 		checks = append(checks, check{Name: "index", Status: "warn", Detail: "absent",
-			Remedy: "run 'graphlume init'"})
+			Remedy: "run 'graphlume init --index'"})
 	} else {
 		checks = append(checks, diskSpaceCheck(dbPath, freeDiskBytes))
 		if bad := indexHealthCheck(cmd, dbPath); bad != nil {
