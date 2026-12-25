@@ -6,6 +6,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // mavenOffline adds `-o` to the arguments Maven reads from .mvn/maven.config,
@@ -32,8 +34,12 @@ func mavenOffline(root, rel string) error {
 		return err
 	}
 	name := path.Join(at, ".mvn", "maven.config")
-	args, err := r.ReadFile(name)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	var args []byte
+	if _, err := r.Stat(name); err == nil {
+		if args, _, err = security.ReadFileContained(root, name, security.WithMaxBytes(maxBuildFileBytes)); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	if len(args) > 0 && args[len(args)-1] != '\n' {
