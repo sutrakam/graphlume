@@ -121,6 +121,8 @@ test.describe('project pages', () => {
     expect(await view.locator('h2').count()).toBeGreaterThan(1);
     await expect(view.locator('td a', { hasText: /\.\w+:\d+/ }).first()).toBeVisible();
     await expect(view).toContainText('Fix: ');
+    // The search stops at 50 of one kind: the box beside it may not say there are no gaps.
+    await expect(view).not.toContainText('reported no gaps');
   });
 
   test('a failed read is a failure on Index Health and Invariants, not a clean result', async ({ page }) => {

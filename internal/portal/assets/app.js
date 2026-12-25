@@ -3038,12 +3038,13 @@ function blindspotsView() {
       if (!items.length) return withAside(nothing('No blind spots were found', 'An empty list means none was found, never that none exists.'), limitsNote(a), askNote(a));
       // The tool stops looking after so many findings of one kind, and says so.
       const stop = Number((/stopped at (\d+) findings each/.exec(a.summary || '') || [])[1]) || 0;
+      const short = `search stops at ${stop} findings of one kind, so a kind that shows ${stop} may have more`;
       const kinds = new Map();
       for (const i of items) kinds.set(i.kind, [...(kinds.get(i.kind) || []), i]);
       const least = (n) => (stop && n >= stop ? `at least ${n}` : String(n));
       return withAside([
         h('p', { class: 'verdict' }, h('b', { text: `${stop ? 'At least ' : ''}${plural(a.total, 'blind spot')}` }), ` in ${plural(kinds.size, 'kind')}.`),
-        stop > 0 && h('p', { class: 'sub', text: `The search stops at ${stop} findings of one kind, so a kind that shows ${stop} may have more.` }),
+        stop > 0 && h('p', { class: 'sub', text: `The ${short}.` }),
         [...kinds].map(([kind, rows]) => h('section', { class: 'section', 'aria-label': BLINDSPOT_KINDS[kind] || kindWord(kind) },
           h('h2', { text: `${BLINDSPOT_KINDS[kind] || kindWord(kind)} · ${least(rows.length)}` }),
           clientPaged(rows, 'findings', (page) => h('div', { class: 'table-wrap open-rows' },
@@ -3054,7 +3055,7 @@ function blindspotsView() {
                 h('td', null, h('strong', null, breakableName(i.name || ''))),
                 h('td', null, i.path ? whereCell(i.path, i.line) : h('span', { class: 'muted', text: 'no single file' })),
                 h('td', null, blindspotReason(i.why)))))))))),
-      ], limitsNote(a), askNote(a));
+      ], limitsNote(stop && !a.truncated ? { ...a, truncated: true, truncated_reason: `the ${short}` } : a), askNote(a));
     })
   ];
 }
