@@ -2,7 +2,7 @@
 #  - a function definition or prototype at file or namespace scope is function; in a class body, with a qualified name (Sensor::read), or as a constructor, destructor (named with the ~) or operator, it is method;
 #  - class, struct, union and enum (also enum class) with a body are class; `typedef struct { } Name;` is class Name; other typedefs and `using Name = ...` are type_alias; namespace is package;
 #  - #define NAME is constant and #define NAME(args) is function;
-#  - a declaration at file or namespace scope (also inside #if / #else) is constant when its type says const or constexpr (a pointer to const too) and variable otherwise; arrays, pointers, `int a = 1, b = 2;` count; `Servo myServo;` is variable;
+#  - a declaration at file or namespace scope (also inside #if / #else) is constant when its type says const or constexpr (a pointer to const too) and variable otherwise; arrays, pointers, `int a = 1, b = 2;` count; `Servo myServo;` is variable, and so is an object built with names, `DHT dht(DHTPIN, DHTTYPE);`, unless one of them is a type or the function is defined in the file;
 #  - fields of a class, struct or union are field;
 #  - locals, parameters, enumerators and a forward declaration of a type (`class Led;`) are not definitions.
 sketch.ino	4	constant	LED_PIN
@@ -72,3 +72,21 @@ types.ino	63	function	maxOf
 types.ino	68	class	Buffer
 types.ino	70	method	push
 types.ino	71	field	items
+objects.ino	2	constant	DHTPIN
+objects.ino	3	constant	DHTTYPE
+objects.ino	5	variable	dht
+objects.ino	6	variable	led
+objects.ino	7	function	join
+objects.ino	8	function	build
+objects.ino	9	function	width
+objects.ino	10	function	spare
+objects.ino	12	class	Motor
+objects.ino	14	method	Motor
+objects.ino	15	method	on
+objects.ino	17	method	turbo
+objects.ino	18	field	gear
+objects.ino	22	method	Motor
+objects.ino	23	method	on
+objects.ino	24	function	spare
+objects.ino	29	variable	depth
+objects.ino	34	function	stop
