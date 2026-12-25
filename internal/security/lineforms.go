@@ -325,13 +325,17 @@ func appendLogicalValue(out []span, text, name string, cat Category, vs, le int,
 	if hasPlaceholder(val) {
 		// An earlier pass took part of it; the rest is still the value.
 		for _, p := range parts {
-			i := strings.Index(text[p.start:p.end], redactPrefix)
-			if i > 0 && strings.Trim(text[p.start:p.start+i], "\"'") != "" {
-				continue // it stands for something inside the value: a=b="x"
-			}
-			if i >= 0 && !spaces {
-				if end, _, ok := placeholderAt(text[:p.end], p.start+i); ok && isMessage(text[end:p.end]) {
-					p.end = end // words after it, which it left on purpose
+			if at, end, ok := nextPlaceholder(text[:p.end], p.start); ok {
+				before := strings.TrimRight(text[p.start:at], "\"' \t")
+				if strings.HasSuffix(before, "=") || before == "Some" || before == "Just" {
+					continue // it stands for a value inside this one: a=b="x"
+				}
+				// Words around it that the earlier pass left on purpose.
+				if !spaces && isMessage(text[p.start:at]) {
+					p.start = at
+				}
+				if !spaces && isMessage(text[end:p.end]) {
+					p.end = end
 				}
 			}
 			out = appendAround(out, text, p.start, p.end, cat)
@@ -593,25 +597,49 @@ func appendLeftovers(out []span, text string, f format) []span {
 		if i < le || next >= len(text) {
 			continue
 		}
-		// Whether the next line went with the value is no longer written
-		// anywhere; one that reads as an entry of its own did not.
-		for known := false; next < len(text); known = true {
-			ls := next
-			le, next = lineAt(text, ls)
-			s := skipBlanks(text, ls, le)
-			if s == le || !known && isPropertiesEntry(text[s:le]) {
-				break
-			}
-			more := continues(text[s:le])
-			e := s + len(strings.TrimRight(text[s:le], " \t"))
-			if more {
-				e--
-			}
-			if out = appendAround(out, text, s, e, cat); !more {
-				break
-			}
+		out = appendLinesAfter(out, text, next, cat)
+	}
+}
+
+// appendLinesAfter adds the line at next where it is no entry of its own, and
+// the lines it goes on over: what is left of a value whose first line is
+// already a placeholder. Whether that line was joined to it is no longer
+// written anywhere.
+func appendLinesAfter(out []span, text string, next int, cat Category) []span {
+	for known := false; next < len(text); known = true {
+		ls := next
+		var le int
+		le, next = lineAt(text, ls)
+		s := skipBlanks(text, ls, le)
+		if s == le || !known && isPropertiesEntry(text[s:le]) {
+			break
+		}
+		more := continues(text[s:le])
+		e := s + len(strings.TrimRight(text[s:le], " \t"))
+		if more {
+			e--
+		}
+		if out = appendAround(out, text, s, e, cat); !more {
+			break
 		}
 	}
+	return out
+}
+
+// linesAfter reads the line after each credential as it will be read once the
+// credential is a placeholder, so that a second pass finds nothing more.
+func linesAfter(text string, spans []span) []span {
+	var out []span
+	for _, s := range spans {
+		b := strings.TrimRight(text[:s.start], " \t")
+		if b == "" || b[len(b)-1] != '=' && b[len(b)-1] != ':' {
+			continue
+		}
+		if le, next := lineAt(text, s.end); strings.TrimSpace(text[s.end:le]) == "" && next > le {
+			out = appendLinesAfter(out, text, next, s.cat)
+		}
+	}
+	return out
 }
 
 // isPropertiesEntry reports a line that is a comment, or a name with a value

@@ -268,3 +268,30 @@ func FuzzRedactValue(f *testing.F) {
 		checkForm(t, v.path, v.before, v.after, v.enc, "a"+secret+"x7")
 	})
 }
+
+// TestRedactFinishesAroundAPlaceholder: older rules knew the vendor's token in
+// the middle of a value and not the form around it, so what they stored has a
+// placeholder with the rest of the value on either side.
+func TestRedactFinishesAroundAPlaceholder(t *testing.T) {
+	for _, f := range valueForms {
+		for _, tc := range [][2]string{{"hunter2-", "-tail9xy"}, {"", "-tail9xy"}, {"hunter2-", ""}} {
+			enc := f.enc
+			if enc == nil {
+				enc = func(s string) string { return s }
+			}
+			text := f.before + enc(tc[0]+"[REDACTED:aws-access-key]"+tc[1]) + f.after
+			got, _ := RedactFile(f.path, text)
+			for _, part := range []string{"hunter2", "tail9"} {
+				if strings.Contains(got, part) {
+					t.Errorf("%s: %q is visible\nin:  %q\nout: %q", f.path, part, text, got)
+				}
+			}
+			if again, _ := RedactFile(f.path, got); again != got {
+				t.Errorf("%s: a second pass changed\n%q\nto\n%q", f.path, got, again)
+			}
+			if a, b := strings.Count(text, "\n"), strings.Count(got, "\n"); a != b {
+				t.Errorf("%s: line count changed from %d to %d", f.path, a, b)
+			}
+		}
+	}
+}

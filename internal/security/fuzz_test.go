@@ -41,6 +41,7 @@ func FuzzRedact(f *testing.F) {
 		"pwd=0010 =0001",                       // a placeholder read as the next key
 		"[REDACTED:generic-password]=x",
 		"token:AeyJ00000000.A0000000.A", // a value that only partly redacts
+		"token=0001\n0",
 		"[REDACTED:", "[REDACTED:]", "]REDACTED[",
 
 		// Shapes chosen to be hostile rather than realistic.

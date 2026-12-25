@@ -462,18 +462,69 @@ func placeholderAt(text string, i int) (end int, cat Category, ok bool) {
 	return i, "", false
 }
 
+// nextPlaceholder is the first placeholder at or after from.
+func nextPlaceholder(text string, from int) (start, end int, ok bool) {
+	for {
+		n := strings.Index(text[from:], redactPrefix)
+		if n < 0 {
+			return 0, 0, false
+		}
+		from += n
+		if end, _, ok := placeholderAt(text, from); ok {
+			return from, end, true
+		}
+		from += len(redactPrefix)
+	}
+}
+
+// joinPlaceholders finds the placeholders that have text right against them:
+// a vendor's token was in the middle of a credential (hunter2-AKIA...-x1) in a
+// form the rules did not know then. In filled, letters and digits stand in
+// their place, as many bytes as they have, so that the credential reads as the
+// one value it is.
+func joinPlaceholders(text string) (filled string, joined []span) {
+	for at := 0; ; {
+		s, e, ok := nextPlaceholder(text, at)
+		if !ok {
+			break
+		}
+		at = e
+		if isJoined(text, s, e) {
+			joined = append(joined, span{start: s, end: e})
+		}
+	}
+	return overwrite(text, joined), joined
+}
+
+// isJoined reports whether text[s:e] is only a part of the value it is in.
+func isJoined(text string, s, e int) bool {
+	return s > 0 && joins(text[s-1]) && text[s-1] != ':' && text[s-1] != '=' || e < len(text) && joins(text[e])
+}
+
+// overwrite puts letters and digits over the spans.
+func overwrite(text string, spans []span) string {
+	if len(spans) == 0 {
+		return text
+	}
+	b := []byte(text)
+	for _, p := range spans {
+		for i := p.start; i < p.end; i++ {
+			b[i] = "xZ7"[(i-p.start)%3]
+		}
+	}
+	return string(b)
+}
+
+// joins is a byte that would be part of a value beside it. Quotes, brackets
+// and what separates values are not.
+func joins(c byte) bool {
+	return !isSpaceByte(c) && strings.IndexByte("\"'`\\,;()[]{}<>|", c) < 0
+}
+
 // hasPlaceholder reports whether val holds a placeholder.
 func hasPlaceholder(val string) bool {
-	for i := 0; ; {
-		n := strings.Index(val[i:], redactPrefix)
-		if n < 0 {
-			return false
-		}
-		if _, _, ok := placeholderAt(val, i+n); ok {
-			return true
-		}
-		i += n + len(redactPrefix)
-	}
+	_, _, ok := nextPlaceholder(val, 0)
+	return ok
 }
 
 // appendAround adds text[s:e] without the placeholders in it: what an earlier
@@ -486,19 +537,13 @@ func appendAround(out []span, text string, s, e int, cat Category) []span {
 			out = append(out, span{start: s, end: e, cat: cat, structured: true})
 		}
 	}
-	for i := s; ; {
-		n := strings.Index(text[i:e], redactPrefix)
-		if n < 0 {
+	for {
+		p, end, ok := nextPlaceholder(text[:e], s)
+		if !ok {
 			add(s, e)
 			return out
 		}
-		i += n
-		end, _, ok := placeholderAt(text[:e], i)
-		if !ok {
-			i += len(redactPrefix)
-			continue
-		}
-		add(s, i)
-		i, s = end, end
+		add(s, p)
+		s = end
 	}
 }

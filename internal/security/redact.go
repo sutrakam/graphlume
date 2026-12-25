@@ -3,6 +3,7 @@ package security
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -212,6 +213,81 @@ func (s span) rank() int {
 func candidates(text string) []span { return candidatesIn(text, formatUnknown) }
 
 func candidatesIn(text string, f format) []span {
+	var joined []span
+	if strings.Contains(text, redactPrefix) {
+		text, joined = joinPlaceholders(text)
+	}
+	out := beyond(scan(text, f), joined)
+	if f.has(formatProperties) && len(out) > 0 {
+		if more := linesAfter(text, out); len(more) > 0 {
+			out = union(out, more)
+		}
+	}
+
+	// A vendor's token can be a part of the value it stands in. The value is
+	// then read again with the token as an ordinary piece of it.
+	var tokens []span
+	for _, s := range out {
+		if s.specific && isJoined(text, s.start, s.end) {
+			tokens = append(tokens, s)
+		}
+	}
+	if len(tokens) == 0 {
+		return out
+	}
+	all := append(tokens, joined...)
+	slices.SortFunc(all, func(a, b span) int { return a.start - b.start })
+	wider := beyond(scan(overwrite(text, tokens), f), all)
+	return union(out, wider)
+}
+
+// beyond drops the spans that hold nothing but what is in known, and makes the
+// others take in the whole of each known span they touch. Both are in order.
+func beyond(spans, known []span) []span {
+	if len(known) == 0 {
+		return spans
+	}
+	kept := spans[:0]
+	k := 0
+	for _, s := range spans {
+		for k < len(known) && known[k].end <= s.start {
+			k++
+		}
+		if k < len(known) && known[k].start <= s.start {
+			if s.end <= known[k].end {
+				continue
+			}
+			s.start = known[k].start
+		}
+		for n := k; n < len(known) && known[n].start < s.end; n++ {
+			s.end = max(s.end, known[n].end)
+		}
+		kept = append(kept, s)
+	}
+	return kept
+}
+
+// union is the spans of both, in order, with those that overlap made one that
+// is called what the widest of them is.
+func union(a, b []span) []span {
+	all := append(slices.Clone(a), b...)
+	slices.SortStableFunc(all, func(x, y span) int { return x.start - y.start })
+	out := all[:0]
+	for _, s := range all {
+		if n := len(out); n > 0 && s.start < out[n-1].end {
+			last := &out[n-1]
+			if s.end-s.start > last.end-last.start {
+				last.cat, last.specific = s.cat, s.specific
+			}
+			last.end = max(last.end, s.end)
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func scan(text string, f format) []span {
 	sig := prescan(text)
 	if f == formatUnknown {
 		// A manifest or a settings file printed by a command says what it is

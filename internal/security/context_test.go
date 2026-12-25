@@ -94,6 +94,7 @@ func checkContext(t *testing.T, path string, form, prefix, suffix, wrap int, sec
 	got, _ := RedactFile(path, text+"\n")
 	// What is around it has some of the same escapes.
 	rest := strings.Replace(text, written, "\x00", 1)
+	written = strings.ReplaceAll(written, oldPlaceholder, "\x00")
 	for i := 0; i+6 <= len(written); i++ {
 		if part := written[i : i+6]; strings.Contains(got, part) && !strings.Contains(rest, part) {
 			t.Errorf("%s: %q of the value is visible\nin:  %.500q\nout: %.500q", path, part, text, got)
@@ -125,6 +126,9 @@ func TestRedactHidesInContext(t *testing.T) {
 								continue
 							}
 							checkContext(t, path, i, p, s, w, plainSecret(r))
+							if n%(3*every) == 0 {
+								checkContext(t, path, i, p, s, w, aroundPlaceholder(plainSecret(r)))
+							}
 							if n%(5*every) == 0 {
 								checkContext(t, path, i, p, s, w, awkwardSecret(r))
 							}
@@ -139,12 +143,26 @@ func TestRedactHidesInContext(t *testing.T) {
 	}
 }
 
+const oldPlaceholder = "[REDACTED:aws-access-key]"
+
+// aroundPlaceholder is the secret as older rules may have stored it, with a
+// vendor's token redacted in the middle of it.
+func aroundPlaceholder(secret string) string {
+	n := len(secret) / 2
+	return secret[:n] + "-" + oldPlaceholder + "-" + secret[n:]
+}
+
 func FuzzRedactContext(f *testing.F) {
 	f.Add(uint8(0), uint8(0), uint8(6), uint8(2), uint8(1), int64(1))
+	f.Add(uint8(3), uint8(2), uint8(0), uint8(0), uint8(0), int64(3))
 	f.Fuzz(func(t *testing.T, form, path, prefix, suffix, wrap uint8, seed int64) {
 		i := int(form) % len(inlineForms)
 		paths := inlineForms[i].paths
+		secret := awkwardSecret(rand.New(rand.NewSource(seed)))
+		if seed%3 == 0 {
+			secret = aroundPlaceholder(plainSecret(rand.New(rand.NewSource(seed))))
+		}
 		checkContext(t, paths[int(path)%len(paths)], i, int(prefix)%len(linePrefixes), int(suffix)%len(lineSuffixes),
-			int(wrap)%len(lineWraps), awkwardSecret(rand.New(rand.NewSource(seed))))
+			int(wrap)%len(lineWraps), secret)
 	})
 }
