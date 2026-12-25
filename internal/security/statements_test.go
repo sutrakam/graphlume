@@ -3,6 +3,7 @@ package security
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // statementForms are the places a value stands in away from its name: in an
@@ -22,10 +23,10 @@ var statementForms = []struct {
 	{"a.sql", "SET PASSWORD FOR 'bob'@'%' = PASSWORD(", ");\n", doubled},
 	{"a.sql", "SET PASSWORD FOR bob = ", ";\n", doubled},
 	{"a.sql", "CREATE USER bob IDENTIFIED BY ", ";\n", windowsQuoted},
-	{"a.go", "db.Exec(\"CREATE USER bob WITH PASSWORD '", "'\")\n", plain},
-	{"a.sh", "psql -c \"ALTER USER bob WITH ENCRYPTED PASSWORD '", "';\"\n", plain},
-	{"a.md", "    CREATE USER bob IDENTIFIED BY '", "';\n", plain},
-	{"", "mysql> ALTER USER bob IDENTIFIED BY '", "';\n", plain},
+	{"a.go", "db.Exec(\"CREATE USER bob WITH PASSWORD '", "'\")\n", sqlInString},
+	{"a.sh", "psql -c \"ALTER USER bob WITH ENCRYPTED PASSWORD '", "';\"\n", sqlInString},
+	{"a.md", "    CREATE USER bob IDENTIFIED BY '", "';\n", sqlInside},
+	{"", "mysql> ALTER USER bob IDENTIFIED BY '", "';\n", sqlInside},
 
 	{"a.yaml", "db:\n  password: >-\n    ", "\n  port: 1\n", plain},
 	{"a.yaml", "- password: |\n    ", "\n  port: 1\n", plain},
@@ -43,10 +44,10 @@ var statementForms = []struct {
 	{"a.js", "const apiToken =\n  ", ";\n", escaped('"')},
 	{"a.js", "x({ clientSecret:\n    ", ", port: 1 })\n", escaped('\'')},
 
-	{"a.yaml", "url: postgres://admin:", "@db.example/x\n", plain},
-	{"a.go", "dsn := \"postgres://admin:", "@db.example/x?user=a@b\"\n", plain},
-	{"a.md", "Use `amqp://:", "@db.example` here.\n", plain},
-	{"", "redis://admin:", "@10.0.0.1:6379/0\n", plain},
+	{"a.yaml", "url: postgres://admin:", "@db.example/x\n", inURL},
+	{"a.go", "dsn := \"postgres://admin:", "@db.example/x?user=a@b\"\n", inURL},
+	{"a.md", "Use `amqp://:", "@db.example` here.\n", inURL},
+	{"", "redis://admin:", "@10.0.0.1:6379/0\n", inURL},
 }
 
 // spacedForms hold a value of several words, whose end the format marks.
@@ -75,6 +76,18 @@ var spacedForms = []struct{ path, before, after string }{
 }
 
 func plain(s string) string { return s }
+
+func sqlInside(s string) string   { return strings.ReplaceAll(s, "'", "''") }
+func sqlInString(s string) string { return inside('"')(sqlInside(s)) }
+
+// inURL is a password that was encoded no more than its surroundings need.
+func inURL(s string) string {
+	return strings.NewReplacer(`"`, "%22", "'", "%27", `\`, "%5C").Replace(s)
+}
+
+// The tests of the values beside a name, awkward ones and those an earlier
+// version redacted in part, cover these too.
+func init() { valueForms = append(valueForms, statementForms...) }
 
 func checkWritten(t *testing.T, path, before, written, after string) {
 	t.Helper()
@@ -165,5 +178,69 @@ func TestRedactKeepsTextNearAName(t *testing.T) {
 	got, _ := RedactFile("a.go", "\"https://u:Zq7hunter2@npm.example/@scope1/pkg1@v1.2\"\n")
 	if want := "\"https://u:[REDACTED:connection-string]@npm.example/@scope1/pkg1@v1.2\"\n"; got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// TestRedactReadsNothingUnderAName: a name with a comment, blanks or nothing
+// below it. Every way to put the pieces together is read without a fault, and
+// a second pass changes nothing.
+func TestRedactReadsNothingUnderAName(t *testing.T) {
+	pieces := []string{"password:", "- token: |", "\"secret\":", "\n", "\r\n", "  ", "\t", "#", "# note1", "value1x", "\"", "' '", " ", "=", "WITH PASSWORD ", "IDENTIFIED BY ", "://u:", "@", ":"}
+	try := func(text string) {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Errorf("%q: %v", text, r)
+			}
+		}()
+		for _, path := range []string{"a.yaml", "a.json", "a.ini", "a.sql", "a.properties", "a.md", ""} {
+			got, _ := RedactFile(path, text)
+			if again, _ := RedactFile(path, got); again != got {
+				t.Errorf("%s: a second pass over %q changed %q to %q", path, text, got, again)
+			}
+		}
+	}
+	for _, a := range pieces {
+		for _, b := range pieces {
+			for _, c := range pieces {
+				try(a + b + c)
+				try("password:\n  " + a + b + c)
+			}
+		}
+	}
+	try("password:\n  # comment\n")
+	got, _ := RedactFile("a.yaml", "password:\n  # comment\n  Zq7hunter2Kx\n")
+	if want := "password:\n  # comment\n  [REDACTED:generic-password]\n"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// TestRedactReadsALongLineOnce: four times the text takes about four times the
+// work, whatever one line of it is made of.
+func TestRedactReadsALongLineOnce(t *testing.T) {
+	cost := func(path, text string) time.Duration {
+		best := time.Hour
+		for range 5 {
+			start := time.Now()
+			_, _ = RedactFile(path, text)
+			best = min(best, time.Since(start))
+		}
+		return best
+	}
+	for _, tc := range []struct{ path, unit string }{
+		{"a.yaml", "a: b: c: "}, {"a.yaml", "password: x "}, {"a.yaml", "token: a1 b: "}, {"a.ini", "password: a1 "}, {"a.ini", "token = b "},
+		{"a.yaml", "password: |  x "}, {"a.json", "\"password\" : "}, {"a.json", "\"token\", \"a b\" "}, {"a.py", "d['token'] = x "},
+		{"a.md", "@a"}, {"a.md", "://u:p/@a"}, {"a.md", "://u:p?"}, {"a.sql", "WITH PASSWORD '"}, {"a.sql", "IDENTIFIED BY "}, {"a.sql", "SET PASSWORD FOR b "},
+		{"a.yaml", "password: |\n  "}, {"a.yaml", "password:\n"}, {"a.yaml", "password: |\n   "}, {"a.ini", "password = [REDACTED:generic-password] x "},
+	} {
+		const n = 500
+		prefix := ""
+		if tc.unit == "@a" {
+			prefix = "://u:p/x"
+		}
+		small, large := cost(tc.path, prefix+strings.Repeat(tc.unit, n)), cost(tc.path, prefix+strings.Repeat(tc.unit, 8*n))
+		// Linear is 8 times, quadratic 64.
+		if large > 24*max(small, 200*time.Microsecond) {
+			t.Errorf("%s: %q took %s, and 8 times as much of it %s", tc.path, tc.unit, small, large)
+		}
 	}
 }

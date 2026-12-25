@@ -25,11 +25,8 @@ func appendURLPasswords(out []span, text string) []span {
 		}
 		vs++
 		end := vs
-		for end < len(text) && text[end] != '"' && text[end] != '\'' && !isSpaceByte(text[end]) {
+		for end < len(text) && text[end] != '"' && text[end] != '\'' && !isSpaceByte(text[end]) && !strings.HasPrefix(text[end:], "://") {
 			end++
-		}
-		if n := strings.Index(text[vs:end], "://"); n >= 0 {
-			end = vs + n
 		}
 		if ve := urlPasswordEnd(text, vs, end); ve > vs && acceptStandalone(text[vs:ve]) {
 			out = append(out, span{start: vs, end: ve, cat: CategoryConnectionString, specific: true})
@@ -91,6 +88,7 @@ func isPort(s string) bool {
 }
 
 func isVersion(s string) bool {
+	s = s[:min(len(s), maxKeyLen)]
 	if host := untilAny(s, ":/?#"); strings.Count(host, ".") == 3 && allDigits(strings.ReplaceAll(host, ".", "")) {
 		return false // an IPv4 address
 	}

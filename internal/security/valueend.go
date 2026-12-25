@@ -489,6 +489,15 @@ func joinPlaceholders(text string) (filled string, joined []span) {
 			break
 		}
 		at = e
+		if s > 0 && text[s-1] == ':' && e < len(text) && text[e] == '@' && strings.HasPrefix(text[s:], redactPrefix+string(CategoryConnectionString)) {
+			rest := text[e+1 : min(len(text), e+maxHeaderLen)]
+			if n := strings.IndexFunc(rest, func(r rune) bool { return r == '"' || r == '\'' || r < 0x80 && isSpaceByte(byte(r)) }); n >= 0 {
+				rest = rest[:n]
+			}
+			if strings.IndexByte(rest, '@') < 0 {
+				continue // all of a URL's password
+			}
+		}
 		if isJoined(text, s, e) {
 			joined = append(joined, span{start: s, end: e})
 		}

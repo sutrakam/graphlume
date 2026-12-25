@@ -59,9 +59,12 @@ var measures = wordSet("bit", "byte", "char", "character", "day", "hour", "hr", 
 // YAML scalar or a quoted literal on the next line. after is where reading
 // goes on.
 func valueBelow(out []span, text, key string, sep, sepEnd int, f format) (spans []span, after int) {
-	le, next := lineAt(text, sepEnd)
-	i := skipBlanks(text, sepEnd, le)
-	block := text[sep] == ':' && sepEnd == sep+1 && i > sepEnd && i < le && (text[i] == '|' || text[i] == '>')
+	i := skipBlanks(text, sepEnd, len(text))
+	if i < len(text) && strings.IndexByte("\r\n|>", text[i]) < 0 {
+		return out, sep // before the line's end is looked for: a line can hold many names
+	}
+	le, next := lineAt(text, i)
+	block := text[sep] == ':' && sepEnd == sep+1 && i > sepEnd && i < le
 	if block {
 		if i = skipAny(text, i+1, le, "+-0123456789"); i < le && !isSpaceByte(text[i]) {
 			return out, sep
@@ -78,16 +81,17 @@ func valueBelow(out []span, text, key string, sep, sepEnd int, f format) (spans 
 	if block {
 		return blockBelow(out, text, key, cat, sep, next, f)
 	}
-	// One empty line between the two is not unusual in generated JSON.
+	// Empty lines may stand between the two, and in YAML comments.
 	ls := next
-	le, next = lineAt(text, ls)
-	if i = skipBlanks(text, ls, le); i == le && next > le {
+	for {
+		le, next = lineAt(text, ls)
+		if i = skipBlanks(text, ls, le); i < le && !(text[i] == '#' && f.has(formatYAML)) {
+			break
+		}
+		if next == le {
+			return out, sep
+		}
 		ls = next
-		le, _ = lineAt(text, ls)
-		i = skipBlanks(text, ls, le)
-	}
-	if i == le {
-		return out, sep
 	}
 	if text[i] != '"' && text[i] != '\'' {
 		if !f.has(formatYAML) || text[sep] != ':' || i-ls <= columnOf(text, sep, key) {
@@ -95,16 +99,21 @@ func valueBelow(out []span, text, key string, sep, sepEnd int, f format) (spans 
 		}
 		e := trimComment(text, i, le, "#")
 		val := text[i:e]
-		if strings.IndexByte("-?{[&*!|>%@`$#", val[0]) >= 0 || strings.Contains(val, ": ") || val[len(val)-1] == ':' ||
+		if val == "" || strings.IndexByte("-?{[&*!|>%@`$#", val[0]) >= 0 || strings.Contains(val, ": ") || val[len(val)-1] == ':' ||
 			!holdsCredential(key, val) || !isPhrase(val) && !plausibleValue(key, val, false, true, "") {
 			return out, sep
 		}
 		return append(out, span{start: i, end: e, cat: cat, structured: true}), e
 	}
-	if n := strings.IndexByte(text[i+1:le], text[i]); n >= 0 {
-		if n = skipBlanks(text, i+n+2, le); n < le && text[n] == ':' {
-			return out, sep // a name of its own
+	n := i + 1
+	for n < le && text[n] != text[i] {
+		if text[n] == '\\' {
+			n++
 		}
+		n++
+	}
+	if n = skipBlanks(text, n+1, le); n < le && text[n] == ':' && (n+1 == le || isSpaceByte(text[n+1])) {
+		return out, sep // a name of its own
 	}
 	s, e, _, _ := literalAt(text, i, len(text), f)
 	if !holdsCredential(key, text[s:e]) {
@@ -132,7 +141,7 @@ func blockBelow(out []span, text, key string, cat Category, sep, ls int, f forma
 			val := text[i:e]
 			switch {
 			case hasPlaceholder(val), isWhollyReference(val), isTemplate(val):
-			case isEntry(val):
+			case isEntry(val, strings.HasSuffix(lowerLast(key), "s")):
 				assigned = true // a list of its own, read as assignments
 			default:
 				lines = append(lines, span{start: i, end: e, cat: cat, structured: true})
@@ -168,9 +177,15 @@ func blockBelow(out []span, text, key string, cat Category, sep, ls int, f forma
 	return append(out, lines...), lines[len(lines)-1].end
 }
 
-// isEntry is a line that is a setting: NAME=value, NAME: value or an option
-// list. Base64 ends in '=', and is not one.
-func isEntry(line string) bool {
+func lowerLast(key string) string {
+	_, last := edgeWords(key)
+	return last
+}
+
+// isEntry is a line that is a setting of its own: `name: value`, a bracket, and
+// under a name for several (`secrets: |`) NAME=value, which in a password's
+// block is a password with a '=' in it.
+func isEntry(line string, several bool) bool {
 	line = strings.TrimLeft(line, "\"'- ")
 	n := skipName(line, 0, len(line))
 	if n == 0 || n >= len(line) {
@@ -179,7 +194,7 @@ func isEntry(line string) bool {
 	if line[n] == ':' {
 		return n+1 == len(line) || line[n+1] == ' '
 	}
-	return line[n] == '=' && strings.Trim(line[n:], "=") != "" && !looksEncoded(line[:n])
+	return several && line[n] == '=' && strings.Trim(line[n:], "=") != ""
 }
 
 // holdsCredential holds a value to configValue, and one of several words to
@@ -242,7 +257,11 @@ func indexedName(text string, sep int) (string, bool) {
 	for j--; j > 0 && text[j-1] == ' '; {
 		j--
 	}
-	if j == 0 || text[j-1] != '"' && text[j-1] != '\'' {
+	end := j
+	for j > 0 && end-j < maxTypeLen && strings.IndexByte("\"'\\", text[j-1]) >= 0 {
+		j-- // more than one when the code is in a string of a shell's
+	}
+	if j == end {
 		return "", false
 	}
 	key, ok := keyBefore(text, j)

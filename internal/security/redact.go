@@ -509,8 +509,9 @@ func appendAssignments(out []span, text string, f format) []span {
 			continue
 		}
 		if !quoted && c == ':' && f.has(formatYAML) || !quoted && f.has(formatIni) {
-			if e := restOfSetting(text, vs, f); e > vs && opensEntry(text, i+1) {
-				if cat, ok := secretName(key); ok {
+			// The line is read only for the one name that opens it.
+			if cat, ok := secretName(key); ok && opensEntry(text, i+1) {
+				if e := restOfSetting(text, vs, f); e > vs {
 					out = append(out, span{start: vs, end: e, cat: cat, structured: true})
 					i = e - 1
 					continue
@@ -529,7 +530,7 @@ func appendAssignments(out []span, text string, f format) []span {
 			ve = vs + len(val)
 		}
 
-		tail := text[ve:]
+		tail := text[ve:min(len(text), ve+maxTailLen)]
 		if n := strings.IndexByte(tail, '\n'); n >= 0 {
 			tail = tail[:n]
 		}
@@ -1247,6 +1248,9 @@ func plausibleValue(key, val string, quoted, assigns bool, tail string) bool {
 	// characters" is documentation. A trailing comment is still a value.
 	return tailIsQuiet(tail)
 }
+
+// maxTailLen bounds what is read after a value to tell prose from a comment.
+const maxTailLen = 256
 
 func tailIsQuiet(tail string) bool {
 	t := strings.TrimLeft(tail, " \t,;)}]")

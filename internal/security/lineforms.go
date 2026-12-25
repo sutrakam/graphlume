@@ -327,7 +327,7 @@ func appendLogicalValue(out []span, text, name string, cat Category, vs, le int,
 		for _, p := range parts {
 			if at, end, ok := nextPlaceholder(text[:p.end], p.start); ok {
 				before := strings.TrimRight(text[p.start:at], "\"' \t")
-				if strings.HasSuffix(before, "=") || before == "Some" || before == "Just" {
+				if strings.HasSuffix(before, "=") || strings.HasSuffix(before, ":") && before != text[p.start:at] || before == "Some" || before == "Just" {
 					continue // it stands for a value inside this one: a=b="x"
 				}
 				// Words around it that the earlier pass left on purpose.
