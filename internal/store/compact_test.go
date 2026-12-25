@@ -120,6 +120,45 @@ func TestCompactBelowThresholdDoesNothing(t *testing.T) {
 	}
 }
 
+// A reclaim that runs out of time is carried on by the next one, though what
+// is left is by then under the thresholds, and is forgotten once done: new free
+// pages wait for the thresholds again.
+func TestCompactCarriesOnAnUnfinishedReclaim(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "idx.db")
+	db := openMigrated(t, path)
+	fillAndFree(t, db, 24)
+	free := func() int64 {
+		t.Helper()
+		fs, err := ReadFreeSpace(ctx, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fs.FreeBytes()
+	}
+	const tooFew, tooSmall = 1 << 40, 0.99 // thresholds this file never meets
+
+	// Time is up before the first chunk.
+	start := free()
+	if res, err := compact(ctx, db, 1<<20, 0.2, 0); err != nil || res.ReclaimedBytes != 0 || free() != start {
+		t.Fatalf("compact with no time = %+v, %v", res, err)
+	}
+	// The next run is another process.
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db = openMigrated(t, path)
+	res, err := compact(ctx, db, tooFew, tooSmall, time.Minute)
+	if err != nil || res.ReclaimedBytes != start || free() != 0 {
+		t.Fatalf("the next compact reclaimed %d of %d bytes, %v", res.ReclaimedBytes, start, err)
+	}
+
+	fillAndFree(t, db, 24)
+	if res, err := compact(ctx, db, tooFew, tooSmall, time.Minute); err != nil || res.ReclaimedBytes != 0 {
+		t.Fatalf("a finished reclaim is still carried on: %+v, %v", res, err)
+	}
+}
+
 func TestWorthReclaimingNeedsBothThresholds(t *testing.T) {
 	const page = 4096
 	mib := func(n int64) int64 { return n << 20 / page }

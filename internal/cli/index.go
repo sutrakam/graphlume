@@ -904,7 +904,7 @@ func renderIndexReport(cmd *cobra.Command, g *Global, r indexReport) error {
 // compares the next pass against what is stored and not against what it read
 // at start-up.
 //
-// A pass that changed files then gives free pages back to the file system
+// Every pass then gives free pages back to the file system
 // when there are enough of them (compactPolicy.after); the second result is
 // the bytes reclaimed.
 // atomicPassUnderLock is the atomic-pass setting (index.atomic_pass_files,
@@ -992,14 +992,12 @@ func refreshIndex(
 	if stats.Added+stats.Modified+stats.Deleted > 0 || sem.stale(ctx, reg, current.ID) {
 		sem.embed(ctx, reg, current.ID)
 	}
-	var reclaimed int64
 	// What an interrupted flip publish left behind drains here, a little at a
 	// time, so an update never waits on it.
 	_, _ = reg.ReclaimRetired(ctx, 2*time.Second)
-	if stats.Added+stats.Modified+stats.Deleted > 0 {
-		reclaimed = compact.after(ctx, reg)
-	}
-	return stats, reclaimed, nil
+	// Also after a pass that changed nothing: the drain above frees pages, and
+	// so did a write whose own reclaim ran out of time.
+	return stats, compact.after(ctx, reg), nil
 }
 
 // headRevision reads the commit HEAD names, or "" when this is not a repository.
