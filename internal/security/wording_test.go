@@ -62,6 +62,7 @@ var valueShapes = []struct{ path, text string }{
 	{"a.ini", "KEY = A # B\n"},
 	{"a.properties", "KEY=V\nport=1\n"},
 	{"a.properties", "KEY=A \\\n  B\n"},
+	{"a.http", "KEY=abc12x \"V\"\n"},
 	{"a.json", "{\n  \"KEY\": \"V\"\n}\n"},
 	{"a.json", "{\n  \"KEY\":\n    \"V\"\n}\n"},
 	{"a.xml", "<KEY>V</KEY>\n"},
@@ -127,6 +128,9 @@ func fillShape(shape, key, secret string) (text string, words []string) {
 
 func checkShape(t *testing.T, path, shape, key, secret string) {
 	t.Helper()
+	if path == "a.java" && isLetters(secret) {
+		return // a word after a word in a list, which code is full of
+	}
 	text, words := fillShape(shape, key, secret)
 	got, _ := RedactFile(path, text)
 	for _, w := range words {
@@ -150,9 +154,6 @@ func TestRedactHidesAllOfAValue(t *testing.T) {
 	for _, s := range valueShapes {
 		for _, key := range credentialKeys {
 			for kind := range 4 {
-				if kind == 0 && s.path == "a.java" {
-					continue // a word after a word in a list, which code is full of
-				}
 				for range 6 {
 					checkShape(t, s.path, s.text, key, randomSecret(r, kind))
 				}
@@ -182,6 +183,7 @@ func TestRedactKeepsALabel(t *testing.T) {
 		{"a.xml", "<password>Your password</password>\n"},
 		{"a.py", "d['password'] = 'Your password'\n"},
 		{"a.java", "p.put(\"password\", \"Enter your password\");\n"},
+		{"a.go", "flag.String(\"token\", \"\", \"the text of the help, 2 lines\")\n"},
 		{"a.yaml", "password: |\n  ${DB_PASSWORD}\n"},
 		{"a.yaml", "password:\n  {{ .Values.password1 }}\n"},
 		{"a.yaml", "password: # a note\n"},

@@ -158,16 +158,16 @@ func startsScalar(text string, i int) bool {
 
 // isCollection is the first line below a name when it opens a list or a
 // mapping: those have values of their own. The name in a mapping has no
-// ':', '=' or quotes in it.
+// ':', '=' or quotes in it, and blanks only in quotes.
 func isCollection(line string) bool {
 	if line == "-" || strings.HasPrefix(line, "- ") || strings.HasPrefix(line, "? ") {
 		return true
 	}
 	name, _, ok := strings.Cut(line+" ", ": ")
 	if n := len(name); n > 1 && (name[0] == '"' || name[0] == '\'') && name[n-1] == name[0] {
-		name = name[1 : n-1]
+		return ok && !strings.ContainsAny(name[1:n-1], "=:\"'")
 	}
-	return ok && !strings.ContainsAny(name, "=:\"'")
+	return ok && !strings.ContainsAny(name, "=:\"' \t")
 }
 
 // valueBelow finds the value of the name before the colon or the equals sign

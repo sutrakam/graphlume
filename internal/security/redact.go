@@ -221,6 +221,11 @@ func candidatesIn(text string, f format) []span {
 	if len(joined) > 0 || strings.Contains(text, redactPrefix) {
 		out = closePlaceholders(text, out)
 	}
+	if !f.has(formatShell|formatDocker) && len(out) > 0 {
+		if more := literalsAfter(text, out, f); len(more) > 0 {
+			out = union(out, more)
+		}
+	}
 	if f.has(formatProperties) && len(out) > 0 {
 		if more := linesAfter(text, out); len(more) > 0 {
 			out = union(out, more)
@@ -820,7 +825,7 @@ const maxLiteralScan = 64
 func namedLiteralsInLine(out []span, text string, ls, le int, f format) []span {
 	named, single := false, false
 	var cat Category
-	seen := 0
+	seen, nameAt := 0, 0
 	for i := ls; i < le && seen < maxLiteralScan; i++ {
 		q := text[i]
 		if q == '}' && f.has(formatJSON|formatYAML) {
@@ -852,9 +857,10 @@ func namedLiteralsInLine(out []span, text string, ls, le int, f format) []span {
 			// the kind of a manifest, whose name follows
 		case isCredentialName(val):
 			named, cat = true, categoryForKey(val)
+			nameAt = seen
 			_, single = secretName(val)
 			single = single && val[0] != '$' // "$TOKEN" is a use of it: a message may follow
-		case named && (credentialLiteral(val) || single && follows(text[ls:i]) && strings.ContainsAny(val, " \t0123456789") && holdsSecret("", val)) && (!f.has(formatXML) || holdsValue(text[ls:i])):
+		case named && (credentialLiteral(val) || single && seen == nameAt+1 && follows(text[ls:i]) && strings.ContainsAny(val, " \t0123456789") && holdsSecret("", val)) && (!f.has(formatXML) || holdsValue(text[ls:i])):
 			out = append(out, span{start: i + 1, end: j, cat: cat})
 		}
 		i = j

@@ -325,6 +325,12 @@ func appendLogicalValue(out []span, text, name string, cat Category, vs, le int,
 	if hasPlaceholder(val) {
 		// An earlier pass took part of it; the rest is still the value.
 		for _, p := range parts {
+			// A name in the value whose own value was taken: password:[...]
+			if n := skipName(text, p.start, p.end); n < p.end-1 && (text[n] == ':' || text[n] == '=') && isCredentialName(text[p.start:n]) {
+				if _, _, ok := placeholderAt(text, skipAny(text, n+1, p.end, "\"' \t")); ok {
+					p.start = n + 1
+				}
+			}
 			out = appendAround(out, text, p.start, p.end, cat)
 		}
 		return out
@@ -336,7 +342,7 @@ func appendLogicalValue(out []span, text, name string, cat Category, vs, le int,
 			parts[len(parts)-1].end--
 		}
 	}
-	if !holdsSecret(name, val) {
+	if isNoSecret(name, val) || len(parts) < 2 && !holdsSecret(name, val) {
 		return out
 	}
 	for _, p := range parts {
@@ -543,6 +549,31 @@ func appendProperties(out []span, text string) []span {
 	return out
 }
 
+// literalsAfter finds the literal that follows an unquoted value on its line
+// (`pwd=x "y"`), for each span that is one. In a shell it is another argument.
+func literalsAfter(text string, spans []span, f format) []span {
+	var out []span
+	for _, s := range spans {
+		b := strings.TrimRight(text[:s.start], " \t")
+		if b == "" || b[len(b)-1] != '=' && b[len(b)-1] != ':' {
+			continue
+		}
+		le, _ := lineAt(text[:min(len(text), s.end+maxHeaderLen)], s.end)
+		if i := skipBlanks(text, s.end, le); i > s.end && i < le {
+			out = appendNextLiteral(out, text, i, le, s.cat, f)
+		}
+	}
+	return out
+}
+
+func appendNextLiteral(out []span, text string, i, le int, cat Category, f format) []span {
+	s, e, _, quoted := literalAt(text, i, le, f)
+	if quoted && e < le && text[e] == text[s-1] && configValue(string(cat), text[s:e]) && strings.IndexFunc(text[s:e], isWordRune) >= 0 {
+		out = append(out, span{start: s, end: e, cat: cat, structured: true})
+	}
+	return out
+}
+
 // appendLeftovers finds what earlier rules left of a value they took the first
 // part of, and with it the sign that there was more: the literal in
 // `token = Some "x"`, stored as `token = [REDACTED:generic-token] "x"`, and
@@ -574,9 +605,7 @@ func appendLeftovers(out []span, text string, f format) []span {
 		}
 		if i > base && i < le && !f.has(formatShell|formatDocker) {
 			// In a shell the next word is a command.
-			if s, e, _, quoted := literalAt(text, i, le, f); quoted && e < le && text[e] == text[s-1] && configValue(string(cat), text[s:e]) && strings.IndexFunc(text[s:e], isWordRune) >= 0 {
-				out = append(out, span{start: s, end: e, cat: cat, structured: true})
-			}
+			out = appendNextLiteral(out, text, i, le, cat, f)
 			continue
 		}
 		if !f.has(formatProperties) || strings.Trim(text[i:le], `\`) != "" {
