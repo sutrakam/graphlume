@@ -1,6 +1,7 @@
 package discover
 
 import (
+	"sort"
 	"time"
 
 	"github.com/sutrakam/graphlume/internal/hookledger"
@@ -59,7 +60,9 @@ type Gain struct {
 	// Symbols is the definitions read_symbol returned in place of their
 	// files. It is not part of the total: whether the file would have been
 	// read whole is not known.
-	Symbols    Line   `json:"symbol_reads"`
+	Symbols Line `json:"symbol_reads"`
+	// Repeats is shell output less the lines the agent already had.
+	Repeats    Line   `json:"repeated_output"`
 	Decisions  int64  `json:"hook_decisions"`
 	Passed     int64  `json:"passed_through"`
 	TotalRaw   int64  `json:"total_raw_bytes"`
@@ -258,6 +261,7 @@ func SumNet(rows []hookledger.Row, reads []hookledger.ReadRow, days int, since t
 // definitions of one file would have read that file once.
 func (g *Gain) AddEvents(events []hookledger.Event) {
 	g.ReadBack.Basis = "cost: what sandbox_query returned of wrapped commands' kept output"
+	g.Repeats.Basis = "measured: what the commands printed, less the lines the same agent already had; what was shown again when a command was repeated comes off"
 	g.Symbols.Basis = "upper bound, not added: each file read whole once a day in place of its definitions"
 	byDay := map[string]int{}
 	for i, d := range g.ByDay {
@@ -273,6 +277,20 @@ func (g *Gain) AddEvents(events []hookledger.Event) {
 			if i, ok := byDay[day]; ok {
 				g.ByDay[i].Saved -= e.Shown / 4
 			}
+		case hookledger.SourceRepeat:
+			if e.Raw > 0 {
+				g.Repeats.Events++
+			}
+			g.Repeats.Raw += e.Raw
+			g.Repeats.Compressed += e.Shown
+			i, ok := byDay[day]
+			if !ok {
+				i = len(g.ByDay)
+				byDay[day] = i
+				g.ByDay = append(g.ByDay, Day{Date: day})
+			}
+			g.ByDay[i].Events++
+			g.ByDay[i].Saved += (e.Raw - e.Shown) / 4
 		case hookledger.SourceReadSymbol:
 			g.Symbols.Compressed += e.Shown
 			if e.PathKey == "" {
@@ -287,6 +305,9 @@ func (g *Gain) AddEvents(events []hookledger.Event) {
 	}
 	g.ReadBack.Saved = -g.ReadBack.Compressed / 4
 	g.Symbols.Saved = (g.Symbols.Raw - g.Symbols.Compressed) / 4
-	g.TotalShown += g.ReadBack.Compressed
+	sort.Slice(g.ByDay, func(i, j int) bool { return g.ByDay[i].Date < g.ByDay[j].Date })
+	g.Repeats.Saved = (g.Repeats.Raw - g.Repeats.Compressed) / 4
+	g.TotalRaw += g.Repeats.Raw
+	g.TotalShown += g.ReadBack.Compressed + g.Repeats.Compressed
 	g.TotalSaved = (g.TotalRaw - g.TotalShown) / 4
 }

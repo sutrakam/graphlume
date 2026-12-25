@@ -16,8 +16,9 @@ import (
 // writes while an index run holds index.db's write lock for seconds.
 // v2 adds hook_focus and hook_reads (the PostToolUse recorder). v3 adds
 // hook_searches (the enrich mode's reminder schedule). v4 adds
-// telemetry_events (what the MCP answers that spare a read were worth).
-const HooksSchemaVersion = 5
+// telemetry_events (what the MCP answers that spare a read were worth); v5
+// added hook_shown and v6 hook_repeats.
+const HooksSchemaVersion = 6
 
 // HooksSchemaDDL defines the schema of .graphlume/hooks.db.
 //
@@ -119,6 +120,17 @@ CREATE TABLE IF NOT EXISTS hook_shown (
 );
 CREATE INDEX IF NOT EXISTS idx_hook_shown ON hook_shown(session_id, path_hash, id);
 CREATE INDEX IF NOT EXISTS idx_hook_shown_ts ON hook_shown(ts);
+
+-- v6. One shell result whose repeated lines were left out: its size and what
+-- was passed on. raw_bytes is 0 for what was passed on again when the agent
+-- ran the command once more.
+CREATE TABLE IF NOT EXISTS hook_repeats (
+    id          INTEGER PRIMARY KEY,
+    ts          INTEGER NOT NULL,
+    raw_bytes   INTEGER NOT NULL,
+    shown_bytes INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_hook_repeats_ts ON hook_repeats(ts);
 `
 
 // OpenHooksDB opens or creates hooks.db. The schema is written only when the

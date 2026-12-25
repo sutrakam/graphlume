@@ -98,8 +98,13 @@ func recentSaved(rows []hookledger.Row, events []hookledger.Event) []savedCall {
 		}
 	}
 	for _, e := range events {
-		if e.Source == hookledger.SourceSandboxQuery {
+		switch {
+		case e.Source == hookledger.SourceSandboxQuery:
 			add(e.Time, "read kept output back", 0, e.Shown)
+		case e.Source == hookledger.SourceRepeat && e.Raw > 0:
+			add(e.Time, "left out output the agent already had", e.Raw, e.Shown)
+		case e.Source == hookledger.SourceRepeat:
+			add(e.Time, "showed output again when asked", 0, e.Shown)
 		}
 	}
 	slices.SortStableFunc(all, func(a, b at) int { return b.when.Compare(a.when) })
@@ -131,10 +136,14 @@ func (r *savingsReport) setGaps(root string) {
 	if !r.Hook {
 		return
 	}
-	post, others := hookNeighbours(home, root)
-	if !post {
+	post, bash, others := hookNeighbours(home, root)
+	switch {
+	case !post:
 		gap("no_recorder", "the hook that records what Reads return is not registered, so a repeated Read is not noticed and the Read figure is an upper bound",
 			"Run 'graphlume init --claude' again.")
+	case !bash:
+		gap("no_repeats", "the recorder is registered without shell commands, so output the agent already has is sent again",
+			"Run 'graphlume init --claude' again, then restart Claude Code.")
 	}
 	if len(others) > 0 {
 		gap("other_hook", "another hook also handles shell commands ("+strings.Join(others, ", ")+"); when two rewrite one command, which rewrite is used is not defined",
@@ -152,15 +161,18 @@ func (r *savingsReport) setGaps(root string) {
 var interpreters = map[string]bool{"sh": true, "bash": true, "zsh": true, "node": true, "python": true, "python3": true, "bun": true, "deno": true, "npx": true, "a command": true}
 
 // hookNeighbours reports whether the PostToolUse recorder is registered, and
-// names the other programs that handle Bash calls.
-func hookNeighbours(home, root string) (post bool, others []string) {
+// for Bash too, and names the other programs that handle Bash calls.
+func hookNeighbours(home, root string) (post, bash bool, others []string) {
 	for _, path := range claudeSettings(home, root) {
 		data, err := claudeconfig.ReadFile(path)
 		if err != nil {
 			continue
 		}
 		if hooks, err := claudeconfig.PostToolHooks(data); err == nil {
-			post = post || slices.ContainsFunc(hooks, claudeconfig.Hook.OursPost)
+			for _, h := range hooks {
+				post = post || h.OursPost()
+				bash = bash || h.OursPost() && h.Covers("Bash")
+			}
 		}
 		hooks, _ := claudeconfig.PreToolHooks(data)
 		for _, h := range hooks {
@@ -172,7 +184,7 @@ func hookNeighbours(home, root string) (post bool, others []string) {
 		}
 	}
 	slices.Sort(others)
-	return post, others
+	return post, bash, others
 }
 
 // savingsSource answers the Savings page, which asks every few seconds. The

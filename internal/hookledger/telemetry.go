@@ -3,6 +3,7 @@ package hookledger
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -10,9 +11,13 @@ import (
 const (
 	SourceReadSymbol   = "read_symbol"
 	SourceSandboxQuery = "sandbox_query"
+	// SourceRepeat is a shell result with the lines the agent already had
+	// left out: Raw is what the command printed, Shown what was passed on. A
+	// Raw of 0 is what was passed on again when the command was repeated.
+	SourceRepeat = "repeat"
 )
 
-// Event is one MCP answer that stands for something larger: a definition read
+// Event is one repeated shell result, or one MCP answer that stands for something larger: a definition read
 // by symbol (Raw is the most a Read of its file returns), or a part of a kept
 // output (Raw is 0: the whole was counted when it was kept).
 type Event struct {
@@ -25,6 +30,10 @@ type Event struct {
 
 // AddEvent writes one event.
 func (l *Ledger) AddEvent(ctx context.Context, e Event) error {
+	if e.Source == SourceRepeat {
+		_, err := l.db.ExecWrite(ctx, `INSERT INTO hook_repeats (ts, raw_bytes, shown_bytes) VALUES (?, ?, ?)`, e.Time.Unix(), max(e.Raw, 0), max(e.Shown, 0))
+		return err
+	}
 	_, err := l.db.ExecWrite(ctx, `INSERT INTO telemetry_events (ts, source, path_hash, raw_bytes, shown_bytes) VALUES (?, ?, ?, ?, ?)`,
 		e.Time.Unix(), e.Source, e.PathKey, max(e.Raw, 0), max(e.Shown, 0))
 	return err
@@ -45,10 +54,34 @@ func RecordEvent(ctx context.Context, root string, e Event) error {
 	return errors.Join(l.AddEvent(ctx, e), l.Close())
 }
 
+// NoteEvent is RecordEvent for the hook, which holds up a tool call: it waits
+// for another process's write no longer than Record does, and drops the event.
+func NoteEvent(ctx context.Context, root string, e Event) {
+	l, err := Open(ctx, root)
+	if err != nil {
+		return
+	}
+	_ = errors.Join(l.AddEvent(ctx, e), l.Close())
+}
+
 // EventsSince returns the events at or after t, oldest first; none from a
 // ledger an earlier build wrote.
 func (l *Ledger) EventsSince(ctx context.Context, t time.Time) ([]Event, error) {
-	rows, err := l.db.QueryContext(ctx, `SELECT ts, source, path_hash, raw_bytes, shown_bytes FROM telemetry_events WHERE ts >= ? ORDER BY ts, id`, t.Unix())
+	out, err := l.eventsOf(ctx, `SELECT ts, source, path_hash, raw_bytes, shown_bytes FROM telemetry_events WHERE ts >= ? ORDER BY ts, id`, t)
+	if err != nil {
+		return nil, err
+	}
+	repeats, err := l.eventsOf(ctx, `SELECT ts, '`+SourceRepeat+`', '', raw_bytes, shown_bytes FROM hook_repeats WHERE ts >= ? ORDER BY ts, id`, t)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, repeats...)
+	slices.SortStableFunc(out, func(a, b Event) int { return a.Time.Compare(b.Time) })
+	return out, nil
+}
+
+func (l *Ledger) eventsOf(ctx context.Context, query string, t time.Time) ([]Event, error) {
+	rows, err := l.db.QueryContext(ctx, query, t.Unix())
 	if err != nil {
 		if missingTable(err) {
 			return nil, nil

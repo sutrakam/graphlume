@@ -28,6 +28,7 @@ type Config struct {
 	ReadGuard       bool
 	ReadRewrite     string
 	GrepGuard       bool
+	RepeatGuard     bool
 	HookMode        string
 	Wrap            []string
 	Exclude         []string
@@ -46,7 +47,7 @@ const (
 // DefaultConfig is the configuration of a project that has no file.
 func DefaultConfig() Config {
 	return Config{
-		MaxOutputTokens: 1200, ReadMinLines: 250, ReadGuard: true, ReadRewrite: RewriteOff, GrepGuard: true, HookMode: ModeDeny,
+		MaxOutputTokens: 1200, ReadMinLines: 250, ReadGuard: true, ReadRewrite: RewriteOff, GrepGuard: true, RepeatGuard: true, HookMode: ModeDeny,
 		Wrap: []string{"go test", "go build", "go vet", "pytest", "ruff", "vitest", "npm test", "npm run",
 			"pnpm test", "tsc", "eslint", "git status", "git log", "make",
 			"cargo test", "cargo build", "cargo check", "cargo clippy", "golangci-lint run", "mvn test", "mvn verify"},
@@ -85,6 +86,11 @@ read_rewrite = "%s"
 # and callers from the index added to it.
 grep_guard_enabled = %t
 
+# Lines of a shell command's output that the same agent was already shown in the
+# last 30 minutes, 20 or more in a row and unchanged, are left out with a note.
+# The same command run again is answered whole.
+repeat_guard_enabled = %t
+
 # How a Read of a long indexed file is answered. "deny" (the default; the name
 # is older than what it does) runs the Read narrowed to its first lines, with
 # the outline. "enrich" runs it as asked and adds the outline, answers a Glob
@@ -98,7 +104,7 @@ wrap_commands = %s
 
 # Commands never touched. An entry ending in a space matches that program only.
 exclude_commands = %s
-`, c.MaxOutputTokens, c.ReadGuard, c.ReadMinLines, c.ReadRewrite, c.GrepGuard, c.HookMode, list(c.Wrap), list(c.Exclude))
+`, c.MaxOutputTokens, c.ReadGuard, c.ReadMinLines, c.ReadRewrite, c.GrepGuard, c.RepeatGuard, c.HookMode, list(c.Wrap), list(c.Exclude))
 }
 
 // LoadConfig reads the project's configuration; a missing file is the
@@ -184,6 +190,8 @@ func (c *Config) set(key string, val any) error {
 		return nil
 	case "grep_guard_enabled":
 		return boolean(&c.GrepGuard)
+	case "repeat_guard_enabled":
+		return boolean(&c.RepeatGuard)
 	case "hook_mode":
 		s, ok := val.(string)
 		if !ok || (s != ModeDeny && s != ModeEnrich) {

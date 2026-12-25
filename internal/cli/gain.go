@@ -36,7 +36,7 @@ net of what the session read of the same file afterwards, up to what was kept
 out of that file, when the PostToolUse recorder is registered
 ('init --claude'), and an upper bound otherwise. The Grep guard adds its
 answer to a search that runs, so it keeps nothing out and its line is what it
-added; a row from a build that denied the search is an estimate of what the
+added. Shell output is counted less the lines the same agent already had. A row from a build that denied the search is an estimate of what the
 search would have printed, and nothing when the search followed. Each line
 says which. What holds savings back, such as a missing index, is listed below
 them. Tokens are bytes / 4. What sandbox_query read back of a kept output
@@ -180,7 +180,7 @@ func mcpUsage(root string, since time.Time) *discover.MCP {
 
 func renderGain(out io.Writer, root string, s savingsReport) error {
 	_, _ = fmt.Fprintf(out, "GraphLume gain: %s, last %d days\n\n", root, s.Days)
-	if s.Wrap.Events+s.Read.Events+s.Grep.Events+s.Grep.SearchedAnyway == 0 {
+	if s.Wrap.Events+s.Read.Events+s.Grep.Events+s.Grep.SearchedAnyway+s.Repeats.Events == 0 {
 		_, _ = fmt.Fprintf(out, "Nothing saved yet: %s tool calls seen, all passed through.\n", humanCount(s.Decisions))
 	} else {
 		tw := tabwriter.NewWriter(out, 0, 8, 2, ' ', 0)
@@ -188,8 +188,8 @@ func renderGain(out io.Writer, root string, s savingsReport) error {
 		for _, r := range []struct {
 			name string
 			l    discover.Line
-		}{{"wrapped commands", s.Wrap}, {"Read guard", s.Read}, {"Grep guard", s.Grep}, {"kept output read back", s.ReadBack}} {
-			if r.l == s.ReadBack && r.l.Events == 0 {
+		}{{"wrapped commands", s.Wrap}, {"Read guard", s.Read}, {"Grep guard", s.Grep}, {"repeated output left out", s.Repeats}, {"kept output read back", s.ReadBack}} {
+			if (r.l == s.ReadBack || r.l == s.Repeats) && r.l.Events == 0 {
 				continue
 			}
 			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.name, humanCount(r.l.Events), humanBytes(r.l.Raw), humanBytes(r.l.Compressed), humanCount(r.l.Saved), r.l.Basis)

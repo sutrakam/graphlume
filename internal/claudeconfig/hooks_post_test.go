@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-const postEntry = `{"matcher": "^(Read|Edit|Write|MultiEdit|mcp__graphlume__.*)$", "hooks": [{"type": "command", "command": "graphlume hook post-tool", "timeout": 5}]}`
+const postEntry = `{"matcher": "^(Bash|Read|Edit|Write|MultiEdit|mcp__graphlume__.*)$", "hooks": [{"type": "command", "command": "graphlume hook post-tool", "timeout": 5}]}`
 
 func TestSetHooksAddsBoth(t *testing.T) {
 	got, err := SetHooks([]byte(`{}`))
@@ -47,7 +47,7 @@ func TestSetPostHookAddsEditsToAnOldInstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"hooks": {"PostToolUse": [{"matcher": "^(Read|mcp__graphlume__.*)$", "hooks": [{"type": "command", "command": "graphlume hook post-tool", "timeout": 5}]}, {"matcher": "^(Edit|Write|MultiEdit)$", "hooks": [{"type": "command", "command": "graphlume hook post-tool", "timeout": 5}]}]}}`
+	want := `{"hooks": {"PostToolUse": [{"matcher": "^(Read|mcp__graphlume__.*)$", "hooks": [{"type": "command", "command": "graphlume hook post-tool", "timeout": 5}]}, {"matcher": "^(Edit|Write|MultiEdit)$", "hooks": [{"type": "command", "command": "graphlume hook post-tool", "timeout": 5}]}, {"matcher": "^Bash$", "hooks": [{"type": "command", "command": "graphlume hook post-tool", "timeout": 5}]}]}}`
 	if string(got) != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}

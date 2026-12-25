@@ -2,6 +2,7 @@ package hookrouter
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -233,6 +234,8 @@ type PostOutput struct {
 type PostSpecific struct {
 	Event   string `json:"hookEventName"`
 	Context string `json:"additionalContext,omitempty"`
+	// Output replaces a built-in tool's result, in the shape the tool gave it.
+	Output json.RawMessage `json:"updatedToolOutput,omitempty"`
 }
 
 // Encode is o as one line of JSON.

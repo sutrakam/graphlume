@@ -25,10 +25,13 @@ const (
 	PostHookCommand = "graphlume hook post-tool"
 	// PostHookMatcher is a regular expression, anchored because Claude Code
 	// runs matchers unanchored: "Read" alone would also match mcp__x__ReadFile.
-	PostHookMatcher = "^(Read|Edit|Write|MultiEdit|mcp__graphlume__.*)$"
+	PostHookMatcher = "^(Bash|Read|Edit|Write|MultiEdit|mcp__graphlume__.*)$"
 	// PostEditMatcher is the entry an install from before the edit check
 	// gains for the edit tools alone.
 	PostEditMatcher = "^(Edit|Write|MultiEdit)$"
+	// PostBashMatcher is the entry an install from before repeated shell
+	// output was left out gains.
+	PostBashMatcher = "^Bash$"
 	// FreshnessHookCommand is the SessionStart hook, and the PostToolUse hook
 	// after a Bash git commit, merge or rebase, that add a line when the index
 	// is behind HEAD or has diverged from it. They never index.
@@ -301,28 +304,34 @@ func SetHooksMCP(data []byte) ([]byte, error) {
 }
 
 // SetPostHook returns data with GraphLume's PostToolUse recorder added after
-// every other. A file that already has one covering Edit comes back as it
-// is; one from before the edit check gains a second entry for the edit tools
-// alone, so nothing of the user's is rewritten.
+// every other. A file that already has one covering Edit and Bash comes back
+// as it is; an older one gains an entry for the tools it lacks, so nothing of
+// the user's is rewritten.
 func SetPostHook(data []byte) ([]byte, error) {
 	have, err := PostToolHooks(data)
 	if err != nil {
 		return nil, err
 	}
-	ours, edit := false, false
+	ours, edit, bash := false, false, false
 	for _, h := range have {
 		if h.OursPost() {
 			ours = true
 			edit = edit || h.Covers("Edit")
+			bash = bash || h.Covers("Bash")
 		}
 	}
-	switch {
-	case ours && edit:
-		return data, nil
-	case ours:
-		return addEntry(data, postTool, hookEntry(PostEditMatcher, PostHookCommand))
+	if !ours {
+		return addEntry(data, postTool, hookEntry(PostHookMatcher, PostHookCommand))
 	}
-	return addEntry(data, postTool, hookEntry(PostHookMatcher, PostHookCommand))
+	if !edit {
+		if data, err = addEntry(data, postTool, hookEntry(PostEditMatcher, PostHookCommand)); err != nil {
+			return nil, err
+		}
+	}
+	if !bash {
+		return addEntry(data, postTool, hookEntry(PostBashMatcher, PostHookCommand))
+	}
+	return data, nil
 }
 
 // SetFreshnessHook returns data with the freshness hook added to SessionStart

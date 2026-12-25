@@ -13,6 +13,7 @@ import (
 	"github.com/sutrakam/graphlume/internal/gitexec"
 	"github.com/sutrakam/graphlume/internal/hookledger"
 	"github.com/sutrakam/graphlume/internal/hookrouter"
+	"github.com/sutrakam/graphlume/internal/repeats"
 )
 
 func newHookFreshnessCmd(g *Global) *cobra.Command {
@@ -123,6 +124,7 @@ func freshnessAnswer(ctx context.Context, g *Global, stdin io.Reader, rev func(c
 	}
 	if in.Event == "SessionStart" && (in.Source == "compact" || in.Source == "clear") && in.SessionID != "" {
 		hookledger.ForgetShown(ctx, root, in.SessionID)
+		repeats.Forget(in.SessionID)
 	}
 	line := freshnessLine(ctx, root, rev(ctx, root))
 	if line == "" {

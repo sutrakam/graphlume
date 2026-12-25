@@ -115,6 +115,20 @@ func FocusHits(raw json.RawMessage) []Hit {
 	return out
 }
 
+// ReadText is the file text a Read's tool_response holds, "" for a picture and
+// for a shape this does not know.
+func ReadText(raw json.RawMessage) string {
+	var res struct {
+		File struct {
+			Content string `json:"content"`
+		} `json:"file"`
+	}
+	if json.Unmarshal(raw, &res) != nil {
+		return ""
+	}
+	return res.File.Content
+}
+
 // ReadResponseBytes is the size of the file text a Read's tool_response
 // holds: the content of its file object, or the response when it is one
 // string. The ledger counts a Read guard's saving in file bytes, so what a

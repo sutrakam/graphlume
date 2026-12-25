@@ -3637,7 +3637,9 @@ GraphLume: 2 callers of ChargeCard may now be broken (parameter count changed fr
 ```
 
 Nothing is added when nothing may be broken, and the hook never blocks or
-changes the edit. See [`hook post-tool`](CLI.md#hook-post-tool).
+changes the edit. The same hook leaves out of a shell command's output the lines
+the agent was already shown, 20 or more in a row and unchanged, and says so in
+their place; running the command again returns them. See [`hook post-tool`](CLI.md#hook-post-tool).
 
 ---
 
@@ -4503,7 +4505,7 @@ prints one line when the index was built at a commit that is behind HEAD, or is
 not in HEAD's history (diverged), and nothing otherwise. It only reads the
 commit the index recorded and asks Git about it: it never starts an index,
 resolve or watch. After a compaction or `/clear` it also drops the record of what
-the session's Reads returned, so the next `Read` of a file is sent in full. It always exits 0. `init --claude` registers
+the session was shown, so the next `Read` of a file is sent in full. It always exits 0. `init --claude` registers
 it; `clean --agents` takes it out.
 
 ### `hook caller`
@@ -4521,7 +4523,7 @@ up by an earlier version. `clean --agents` takes it out.
 ### `hook post-tool`
 
 What Claude Code's PostToolUse hook runs, for `mcp__graphlume__*` tools,
-`Read`, `Edit`, `Write` and `MultiEdit`. It reads the event as JSON on standard
+`Bash`, `Read`, `Edit`, `Write` and `MultiEdit`. It reads the event as JSON on standard
 input and always exits 0.
 
 - For a GraphLume answer it keeps the files and lines the answer named, per
@@ -4531,6 +4533,17 @@ input and always exits 0.
   named a range, so `gain` can subtract the reads that followed an outline. Of a
   `Read` of 8 KB or more it also keeps a SHA-256 of the lines, so `hook pre-tool`
   can tell the same `Read` of unchanged lines.
+- For a `Bash` result, of any command, pipe or script, it leaves out the lines the
+  same agent was already shown by a `Bash` command or a `Read` in the last 30
+  minutes: blocks of 20 lines and 1 KB or more, exactly the same and in the same
+  order. The first and last line of a block stay, with a note between them, so a
+  changed line is always shown. The same command run again is answered whole. A
+  compaction or `/clear` clears what counts as shown. The hook needs Claude Code
+  2.1.355 or later (an earlier one may ignore a changed result, so nothing is
+  changed or counted), and does nothing with `repeat_guard_enabled = false` or
+  `hook_mode = "enrich"`. A failed command, and an output too long for Claude Code
+  to show, are left as they are. What was shown is kept as salted hashes of its
+  lines in `~/.graphlume/shown`, for a day at most.
 - For an `Edit`, `Write` or `MultiEdit` of an indexed file it parses that one
   file, as it is now, and compares its definitions with the ones the index
   recorded for it, with the check `verify` uses for broken callers. A function
@@ -4651,6 +4664,9 @@ the machine, and a server started with `--read-only` records nothing. Each
 line carries its basis. A source can be negative: a short failure
 shown with its code is longer than it was. Rows are kept 90 days. GraphLume's MCP
 answers are listed, from `.graphlume/audit.jsonl`, and not added.
+
+Shell output is counted less the lines the same agent already had. When the agent
+runs the command again and gets them after all, they come off the figure.
 
 `Held back` lines name what keeps the figure low in this project, each with what
 to do: no hook registered, no index, no PostToolUse recorder, another program's

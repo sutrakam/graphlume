@@ -12,6 +12,7 @@ const REPORT = {
   days: 7, since: '', wrapped_commands: line(31, 900000, 120000, 'measured: what the command printed, and what was shown'),
   read_guard: { ...line(12, 480000, 60000, 'net: what the Read would have returned, less what was read'), follow_up_read_bytes: 40000, tokens_saved: 95000 },
   grep_guard: line(4, 0, 2800, 'the answer is added to a search that runs'), kept_output_read_back: line(0, 0, 0, ''),
+  repeated_output: line(26, 640000, 90000, 'measured: less the lines the same agent already had'),
   symbol_reads: line(9, 300000, 9000, 'upper bound'), hook_decisions: 410, passed_through: 363,
   total_raw_bytes: 1380000, total_compressed_bytes: 222800, total_tokens_saved: 289300, today_tokens_saved: 41200,
   by_day: [{ date: day(3), events: 8, tokens_saved: 90000 }, { date: day(2), events: 9, tokens_saved: -1200 }, { date: day(0), events: 30, tokens_saved: 41200 }],
@@ -29,6 +30,8 @@ test.describe('savings', () => {
     await expect(view.getByText('41,200').first()).toBeVisible();
     await expect(view.getByText('289,300').first()).toBeVisible();
     await expect(view).toContainText('a cost, not taken off');
+    await expect(view).toContainText('Repeated output left out');
+    await expect(view).toContainText('73 of 410');
     await expect(view).toContainText('Another hook also handles shell commands (squeeze).');
     await expect(view.getByRole('img', { name: /Tokens saved per day/ })).toBeVisible();
     await expect(view.locator('.savings-bar.neg')).toHaveCount(1);

@@ -3215,7 +3215,7 @@ function savingsView(params) {
 
   function draw(r) {
     const lines = [['Shortened commands', r.wrapped_commands], ['Reads answered with less', r.read_guard],
-      ['Answers added to searches', r.grep_guard], ['Kept output read back', r.kept_output_read_back]].filter(([, l]) => l && (l.events || l.searched_anyway));
+      ['Repeated output left out', r.repeated_output], ['Answers added to searches', r.grep_guard], ['Kept output read back', r.kept_output_read_back]].filter(([, l]) => l && (l.events || l.searched_anyway));
     const changed = (r.hook_decisions || 0) - (r.passed_through || 0);
     const own = r.mcp ? Math.round(r.mcp.result_bytes / 4) : null;
     const symbols = r.symbol_reads || {};
@@ -3223,7 +3223,7 @@ function savingsView(params) {
       h('div', { class: 'metric-cards' },
         metric(num(r.today_tokens_saved), 'Tokens saved today', 'net, since midnight', tone(r.today_tokens_saved)),
         metric(num(r.total_tokens_saved), r.days === 1 ? 'In the last day' : `In the last ${r.days} days`, `${size(r.total_raw_bytes)} became ${size(r.total_compressed_bytes)}`, tone(r.total_tokens_saved)),
-        metric(`${num(changed)} of ${num(r.hook_decisions)}`, 'Calls shortened or answered', 'the others ran as they were', 'val-ink'),
+        metric(`${num(changed + ((r.repeated_output || {}).events || 0))} of ${num(r.hook_decisions)}`, 'Calls shortened or answered', 'the others ran as they were', 'val-ink'),
         own === null ? metric('—', 'GraphLume\u2019s own answers', 'counted when the server keeps an audit log', 'val-ink')
           : metric(num(own), 'GraphLume\u2019s own answers', `tokens in ${plural(r.mcp.calls, 'call')}: a cost, not taken off`, 'val-accent')),
       (r.gaps || []).length > 0 && h('section', { class: 'section' }, h('h2', { text: 'What holds savings back' }),
