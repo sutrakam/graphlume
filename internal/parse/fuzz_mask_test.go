@@ -214,6 +214,10 @@ func FuzzSpanMasks(f *testing.F) {
 		"using x = foo();\nawait using y = bar();\n",
 		"abstract /* c */\nabstract class A\n",
 		"f() {\n  case $x in\n  a) ;;\n  esac\n}\n",
+		"program-id. p.\nprocedure division.\n  exec sql commit end-exec. *> c\n",
+		"      CALL S(A,\n     &  'b')\nC x\n",
+		"class A\n  macro m(x)\n    def {{x}}\n  end\n  {% if x %}\nend\n",
+		"caveat c(a ipaddress) { a1 == 'x\"' } // 'c\n",
 	} {
 		f.Add(uint8(0), []byte(s))
 	}
@@ -223,6 +227,9 @@ func FuzzSpanMasks(f *testing.F) {
 	}
 	for n := range sourceNormalizers {
 		names = append(names, "norm:"+n)
+	}
+	for n := range lineRewriters {
+		names = append(names, "lines:"+n)
 	}
 	sort.Strings(names)
 	f.Fuzz(func(t *testing.T, which uint8, src []byte) {
@@ -238,6 +245,26 @@ func FuzzSpanMasks(f *testing.F) {
 			}
 			if !bytes.Equal(in, src) {
 				t.Fatalf("%s changed its input", name)
+			}
+			return
+		}
+		if lang, ok := strings.CutPrefix(name, "lines:"); ok {
+			in := bytes.Clone(src)
+			out, columns, _ := lineRewriters[lang]("a.f", src)
+			if out != nil && bytes.Count(out, []byte("\n")) != bytes.Count(src, []byte("\n")) {
+				t.Fatalf("%s changed the number of lines", name)
+			}
+			if !bytes.Equal(in, src) {
+				t.Fatalf("%s changed its input", name)
+			}
+			lines := bytes.Split(src, []byte("\n"))
+			for i, line := range bytes.Split(out, []byte("\n")) {
+				if columns == nil || out == nil {
+					break
+				}
+				if c := columns(i+1, len(line)); c < 0 || c > len(lines[i]) {
+					t.Fatalf("%s: the end of line %d maps to column %d of %d", name, i+1, c, len(lines[i]))
+				}
 			}
 			return
 		}
