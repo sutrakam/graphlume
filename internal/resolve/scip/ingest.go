@@ -687,11 +687,15 @@ func (run *ingestRun) convert(d *scippb.Document, repoPath string, cols *columnM
 			if rng.End.Line == rng.Start.Line {
 				width = int(rng.End.Character - rng.Start.Character)
 			}
+			defLine := 0
+			if d := defs[sym]; local && d != nil {
+				defLine = int(d.name.Start.Line) + 1
+			}
 			facts.Sites = append(facts.Sites, Site{
 				Line: int(rng.Start.Line) + 1, Name: info.name,
 				DstFQN: qualifyFQN(repoPath, sym), Package: info.pkg,
 				Local: local, Col: int(rng.Start.Character), Len: width,
-				Declared: local && defs[sym] != nil,
+				Declared: defLine > 0, DefLine: defLine,
 			})
 		}
 		facts.Relations = append(facts.Relations, Relation{

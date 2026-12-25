@@ -191,6 +191,17 @@ func (o CompilerIndexOutcome) Imported() int {
 	return n
 }
 
+// overturned is the heuristic call edges the imports themselves removed: the
+// compiler resolved the very call an edge was written from to another
+// definition.
+func (o CompilerIndexOutcome) overturned() int {
+	n := 0
+	for _, s := range o.Steps {
+		n += int(s.Import.Resolutions.Overturned)
+	}
+	return n
+}
+
 // RunCompilerIndexers runs the compiler-backed indexers that are already
 // installed, imports every index they leave in the compiler cache (CompilerCacheDir), and records
 // which files they read.
@@ -713,7 +724,7 @@ imports:
 			opts.OnPhase("Applying what the compilers proved to the graph")
 		}
 		st, withdrawn, err := proof.Apply(ctx, reg, runID)
-		out.Proof, out.Withdrawn = st, withdrawn
+		out.Proof, out.Withdrawn = st, withdrawn+out.overturned()
 		if err != nil {
 			out.Err = err
 		} else if w, rb, cerr := reg.WithdrawContradictedCalls(ctx, runID); cerr != nil {

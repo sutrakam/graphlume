@@ -716,6 +716,9 @@ func (imp *Importer) loadTables(ctx context.Context, mode runMode) (*tables, err
 		tb.calls = scip.NewCallSiteSet(len(sites))
 		for _, cs := range sites {
 			tb.calls.AddAt(cs.Path, cs.Line, cs.Col, cs.Name, cs.Receiver)
+			if cs.Bare {
+				tb.calls.AddBare(cs.Path, cs.Line, cs.Col, cs.Name)
+			}
 			if cs.Header == model.HeaderNone {
 				continue
 			}

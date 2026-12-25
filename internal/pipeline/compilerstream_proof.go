@@ -193,7 +193,7 @@ func importStreamed(ctx context.Context, reg *registry.Registry, runID int64, op
 	// scoped passes withdrew is already gone; the counts add to theirs.
 	st, withdrawn, err := proof.Apply(ctx, reg, target)
 	out.Proof = st
-	out.Withdrawn += withdrawn
+	out.Withdrawn += withdrawn + out.overturned()
 	if err != nil {
 		out.Err = err
 	} else if w, rb, cerr := reg.WithdrawContradictedCalls(ctx, target); cerr != nil {
