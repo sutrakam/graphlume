@@ -165,7 +165,7 @@ func (s *Server) packAction(ctx context.Context, req *sdk.CallToolRequest, args 
 			continue
 		}
 		secs = append(secs, gctx.PackSection{Part: gctx.PackPartCited, Label: label,
-			Body: numberedLines(f.maskValues(string(f.Src)), c.Start, c.End)})
+			Body: numberedLines(f.redacted(string(f.Src)), c.Start, c.End)})
 	}
 
 	// Symbols: the named ones, then the identifiers of the task that are
@@ -240,7 +240,7 @@ func (s *Server) packAction(ctx context.Context, req *sdk.CallToolRequest, args 
 		if perr != nil {
 			continue
 		}
-		secs = append(secs, gctx.PackSection{Part: gctx.PackPartDeclarations, Label: p, Body: f.maskValues(string(pruned))})
+		secs = append(secs, gctx.PackSection{Part: gctx.PackPartDeclarations, Label: p, Body: f.redacted(string(pruned))})
 	}
 
 	plan := gctx.PlanPack(secs, budget)

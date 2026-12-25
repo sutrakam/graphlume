@@ -597,7 +597,7 @@ func (s *Server) changedSinceSent(ctx context.Context, req *sdk.CallToolRequest,
 		if err != nil {
 			continue
 		}
-		text, _ = security.Redact(text)
+		text, _ = security.RedactExcerpt(c.key.path, text)
 		text = boundExcerpt(text, s.limits)
 		if sha256.Sum256([]byte(c.key.path+"\x00"+text)) == c.fp {
 			same = append(same, c)
