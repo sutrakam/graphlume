@@ -46,12 +46,15 @@ repeated lines folded, credentials hidden, and the rest held to
 max_output_tokens (.graphlume/pipeline.toml) with the beginning, the errors and
 the end kept.
 
-When the command fails, everything it printed is saved under .graphlume/tee,
-credentials redacted as it is written, and the code of the first failing
-definitions follows. --keep-raw also keeps an unredacted copy under
-.graphlume/tee/raw for a person; the output printed never names it, and the
-hook denies an agent's Read of it. Logs are kept for 7 days, 50 at most. The
-exit code is the command's own.
+When the command fails, or a part of its output is not shown, everything it
+printed is saved under .graphlume/tee, credentials redacted as it is written,
+and the last line names the file, so the command need not be run again to see
+the rest. After a failure the code of the first failing definitions follows.
+Outside a project nothing can be saved, and the output is shown whole.
+--keep-raw also keeps an unredacted copy, of a failure or with --always-tee,
+under .graphlume/tee/raw for a person; the output printed never names it, and
+the hook denies an agent's Read of it. Logs are kept for 7 days, 50 and 512 MB
+at most. The exit code is the command's own.
 
   graphlume hook wrap -- go test ./...
   graphlume hook wrap --always-tee -- make check
@@ -69,8 +72,8 @@ exit code is the command's own.
 			return runHookWrap(cmd, g, args, alwaysTee, keepRaw, maxTokens)
 		},
 	}
-	cmd.Flags().BoolVar(&alwaysTee, "always-tee", false, "save the whole output even when the command succeeds")
-	cmd.Flags().BoolVar(&keepRaw, "keep-raw", false, "also keep an unredacted copy of a saved log under .graphlume/tee/raw")
+	cmd.Flags().BoolVar(&alwaysTee, "always-tee", false, "save the whole output even when the command succeeds and all of it is shown")
+	cmd.Flags().BoolVar(&keepRaw, "keep-raw", false, "also keep an unredacted copy of the log of a failure, or of one --always-tee saved, under .graphlume/tee/raw")
 	cmd.Flags().IntVar(&maxTokens, "max-tokens", 0, "most of the output to print, in tokens of 4 bytes (default: max_output_tokens)")
 	// Everything from the command on is the command's, with or without --.
 	cmd.Flags().SetInterspersed(false)
