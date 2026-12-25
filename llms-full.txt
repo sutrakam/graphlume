@@ -4505,7 +4505,10 @@ prints one line when the index was built at a commit that is behind HEAD, or is
 not in HEAD's history (diverged), and nothing otherwise. It only reads the
 commit the index recorded and asks Git about it: it never starts an index,
 resolve or watch. After a compaction or `/clear` it also drops the record of what
-the session was shown, so the next `Read` of a file is sent in full. It always exits 0. `init --claude` registers
+the session was shown, so the next `Read` of a file is sent in full, and leaves a
+mark in `~/.graphlume/forgets` (a hash of the session's id and a time, removed
+after 30 days). `hook caller` passes the mark on, so that GraphLume's server
+sends source and explanations again; a resumed session is marked too. It always exits 0. `init --claude` registers
 it; `clean --agents` takes it out.
 
 ### `hook caller`
@@ -4513,10 +4516,11 @@ it; `clean --agents` takes it out.
 What Claude Code's PreToolUse hook runs for `mcp__graphlume__*` tools.
 GraphLume's server sends a conversation each explanation once, and points back to
 source it already sent. A helper agent shares its parent's connection but starts
-with an empty context, and the call the server receives does not say who made it.
-For a helper's call this keeps a note in `~/.graphlume/callers` for a few
-minutes: a hash of the call's id and a hash of the agent's id. For the main
-conversation it keeps nothing. It prints nothing, decides nothing about the call
+with an empty context, and a conversation that was compacted or cleared has lost
+what it was sent; the call the server receives says neither. For a helper's call,
+and for a call of a conversation `hook freshness` marked, this keeps a note in
+`~/.graphlume/callers` for a few minutes: a hash of the call's id, with a hash of
+the agent's id or the time of the mark. For any other call it keeps nothing. It prints nothing, decides nothing about the call
 and always exits 0. `init --claude` registers it; run that again in a project set
 up by an earlier version. `clean --agents` takes it out.
 

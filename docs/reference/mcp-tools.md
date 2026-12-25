@@ -1547,7 +1547,10 @@ session already received, it is replaced by `source withheld: lines A-B of this
 file were already served in this session ...`, and a note says how many were
 withheld. Nothing is withheld unless it saves more than the note costs. If the
 agent no longer holds the earlier copy, for example after its conversation was
-compacted, the same call with `fresh: true` serves everything in full.
+compacted, the same call with `fresh: true` serves everything in full. In
+Claude Code with GraphLume's hooks registered (`init --claude`) that is not
+needed: the server is told when a conversation was compacted, cleared or
+resumed, and sends it everything again.
 
 The stable block of a `context` answer is treated the same way, line by
 line: a `do_not_read` or hotspot line this session was already sent, at the

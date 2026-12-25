@@ -278,12 +278,59 @@ func TestCallerHookNotesHelpersOnly(t *testing.T) {
 	noteCaller(&Global{}, event("Read", "helper", "t3"), time.Now())
 	noteCaller(&Global{hookReadOnly: true}, event("mcp__graphlume__explore", "helper", "t4"), time.Now())
 	noteCaller(&Global{}, strings.NewReader("not JSON"), time.Now())
-	if got := hookledger.Caller("t1"); got != hookledger.AgentKey("helper") {
-		t.Errorf("the helper's call is noted as %q", got)
+	if got, forgot := hookledger.Caller("t1"); got != hookledger.AgentKey("helper") || forgot != "" {
+		t.Errorf("the helper's call is noted as %q %q", got, forgot)
 	}
 	for _, id := range []string{"t2", "t3", "t4"} {
-		if got := hookledger.Caller(id); got != "" {
-			t.Errorf("call %s is noted as %q", id, got)
+		if got, forgot := hookledger.Caller(id); got != "" || forgot != "" {
+			t.Errorf("call %s is noted as %q %q", id, got, forgot)
 		}
+	}
+}
+
+// The SessionStart hook's word that a conversation was compacted reaches the
+// server with that conversation's next calls, and with no other's.
+func TestACompactionIsPassedOnWithTheSessionsCalls(t *testing.T) {
+	isolateHome(t)
+	calls := 0
+	forgot := func(session, agent string) string {
+		t.Helper()
+		calls++
+		id := "call" + strconv.Itoa(calls)
+		noteCaller(&Global{}, strings.NewReader(`{"session_id":"`+session+`","tool_name":"mcp__graphlume__explore","agent_id":"`+agent+`","tool_use_id":"`+id+`"}`), time.Now())
+		who, mark := hookledger.Caller(id)
+		if (who != "") != (agent != "") {
+			t.Errorf("session %s, agent %q: noted as %q", session, agent, who)
+		}
+		return mark
+	}
+	start := func(g *Global, source, session string) {
+		t.Helper()
+		// No project: the server the session talks to can serve another one.
+		freshnessAnswer(context.Background(), g, strings.NewReader(`{"hook_event_name":"SessionStart","source":"`+source+`","session_id":"`+session+`","cwd":`+strconv.Quote(t.TempDir())+`}`),
+			func(context.Context, string) string { return "" })
+	}
+	start(&Global{}, "startup", "s1")
+	start(&Global{hookReadOnly: true}, "compact", "s1")
+	if m := forgot("s1", ""); m != "" {
+		t.Errorf("a session that was not compacted has the mark %q", m)
+	}
+	last := ""
+	for _, source := range []string{"compact", "clear", "resume"} {
+		start(&Global{}, source, "s1")
+		m := forgot("s1", "")
+		if m == "" || m == last {
+			t.Errorf("after %s the mark is %q, was %q", source, m, last)
+		}
+		if again := forgot("s1", ""); again != m {
+			t.Errorf("after %s the next call has the mark %q, not %q", source, again, m)
+		}
+		last = m
+	}
+	if m := forgot("s2", ""); m != "" {
+		t.Errorf("another session has the mark %q", m)
+	}
+	if m := forgot("s1", "helper"); m != "" {
+		t.Errorf("a helper agent of the session, which was not compacted, has the mark %q", m)
 	}
 }

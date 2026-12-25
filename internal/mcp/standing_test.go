@@ -214,9 +214,9 @@ func TestAHelperAgentIsSentWhatItsParentWas(t *testing.T) {
 	parallelTest(t)
 	changed := []string{"other/a.go"}
 	fs := staleServer(t, &changed, func(d *Deps) {
-		d.CallerOf = func(callID string) string {
+		d.CallerOf = func(callID string) (string, string) {
 			agent, _, _ := strings.Cut(callID, "/")
-			return agent
+			return agent, ""
 		}
 	})
 	ask := func(callID, tool string, args map[string]any) string {
@@ -234,6 +234,68 @@ func TestAHelperAgentIsSentWhatItsParentWas(t *testing.T) {
 	} {
 		if got := ask(c.call, "explore", leaf); !strings.Contains(got, c.want) {
 			t.Errorf("call %q lacks %q:\n%s", c.call, c.want, got)
+		}
+	}
+}
+
+// A conversation that was compacted holds nothing it was sent before: the
+// first call that carries a new mark is sent everything again, and so is no
+// other agent's on the same connection.
+func TestACompactedConversationIsSentEverythingAgain(t *testing.T) {
+	parallelTest(t)
+	changed := []string{"other/a.go"}
+	fs := staleServer(t, &changed, func(d *Deps) {
+		// A call is named agent/mark/n.
+		d.CallerOf = func(callID string) (string, string) {
+			p := strings.Split(callID, "/")
+			return p[0], p[1]
+		}
+	})
+	ask := func(callID, tool string, args map[string]any) string {
+		t.Helper()
+		res, err := fs.sess.CallTool(context.Background(), &sdk.CallToolParams{Name: tool, Arguments: args, Meta: sdk.Meta{callIDMeta: callID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resultText(res)
+	}
+	const standing, held = "changed since index: 1 file: other/a.go\n", "the same 1 file as"
+	for _, c := range []struct{ call, want string }{
+		{"//1", standing}, {"//2", held}, {"helper//1", standing},
+		{"/m1/3", standing}, {"/m1/4", held}, // compacted, then told
+		{"helper//2", held},                  // the helper was not
+		{"/m2/5", standing}, {"/m2/6", held}, // compacted again
+		{"//7", held}, // a call whose note was lost says nothing new
+		{"/m2/8", held},
+		{"helper/m3/3", standing}, {"/m2/9", held},
+	} {
+		if got := ask(c.call, "explore", map[string]any{"name": "leaf"}); !strings.Contains(got, c.want) {
+			t.Errorf("call %q lacks %q:\n%s", c.call, c.want, got)
+		}
+	}
+}
+
+// Source withheld from a conversation that holds it is served whole once the
+// conversation was compacted.
+func TestACompactionBringsWithheldSourceBack(t *testing.T) {
+	parallelTest(t)
+	l := newSessionLedger()
+	answer := func() *Response {
+		return &Response{IndexRevision: 1, Items: []Item{{Kind: "function", Name: "F", Path: "a.go", Line: 1,
+			Excerpt: strings.Repeat("some line of source code, long enough to matter\n", 40)}}}
+	}
+	send := func(mark string) (withheld bool) {
+		l.forget(mark)
+		r := answer()
+		l.apply("p", r)
+		return r.Items[0].Elided != ""
+	}
+	for i, c := range []struct {
+		mark string
+		want bool
+	}{{"", false}, {"", true}, {"m1", false}, {"m1", true}, {"", true}, {"m2", false}, {"m2", true}} {
+		if got := send(c.mark); got != c.want {
+			t.Errorf("call %d with mark %q: withheld=%v, want %v", i, c.mark, got, c.want)
 		}
 	}
 }

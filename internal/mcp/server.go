@@ -128,11 +128,12 @@ type Deps struct {
 	Spared func(ctx context.Context, a SparedAnswer)
 
 	// CallerOf names the helper agent that made the tool call with this id, ""
-	// for the main conversation. Claude Code's helper agents share their
-	// parent's connection and nothing in a call says so; its hook does
-	// (graphlume hook caller). Nil takes every call for the main
-	// conversation's.
-	CallerOf func(callID string) string
+	// for the main conversation, and gives the mark its conversation has from
+	// its last compaction, "" for none. Claude Code's helper agents share their
+	// parent's connection, a compacted conversation keeps its own, and nothing
+	// in a call says so; its hooks do (graphlume hook caller). Nil takes every
+	// call for the main conversation's, with all it was sent.
+	CallerOf func(callID string) (agent, forgot string)
 
 	// RepoID is the id this repository is served under on a server of
 	// several (serve --all: /r/<id>, the `project` argument). Audit lines and
@@ -1480,22 +1481,24 @@ func (s *Server) conversationLedger(req *sdk.CallToolRequest) *sessionLedger {
 	if _, frontEnd := s.frontEnds.Load(ss); frontEnd {
 		return nil
 	}
-	return s.ledgers.forCaller(ss, s.callerOf(req))
+	agent, forgot := s.callerOf(req)
+	l := s.ledgers.forCaller(ss, agent)
+	l.forget(forgot)
+	return l
 }
 
 // callIDMeta is where Claude Code gives a call's id, the tool_use_id its hooks
 // are given.
 const callIDMeta = "claudecode/toolUseId"
 
-// callerOf names the helper agent req comes from, "" for the main
-// conversation.
-func (s *Server) callerOf(req *sdk.CallToolRequest) string {
+// callerOf is Deps.CallerOf for the call req, empty when the call has no id.
+func (s *Server) callerOf(req *sdk.CallToolRequest) (agent, forgot string) {
 	if s.deps.CallerOf == nil || req.Params == nil {
-		return ""
+		return "", ""
 	}
 	id, _ := req.Params.Meta[callIDMeta].(string)
 	if id == "" {
-		return ""
+		return "", ""
 	}
 	return s.deps.CallerOf(id)
 }
