@@ -1,0 +1,17 @@
+# Thrift definitions. Rule: struct, union, exception and enum are class; an enum's member is constant; service is interface and each of its functions a method; typedef is type_alias; const is constant. Fields, parameters, namespaces, includes and the service a service extends are not definitions.
+calc.thrift	5	type_alias	Timestamp
+calc.thrift	6	constant	MAX_TERMS
+calc.thrift	7	constant	LIMITS
+calc.thrift	9	class	Operation
+calc.thrift	10	constant	ADD
+calc.thrift	11	constant	SUBTRACT
+calc.thrift	12	constant	NEGATE
+calc.thrift	15	class	Work
+calc.thrift	20	class	Value
+calc.thrift	25	class	InvalidOperation
+calc.thrift	29	interface	Calculator
+calc.thrift	30	method	ping
+calc.thrift	31	method	calculate
+calc.thrift	32	method	reset
+calc.thrift	35	interface	Extended
+calc.thrift	36	method	evaluate
