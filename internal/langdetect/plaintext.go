@@ -28,7 +28,6 @@ const MaxPlainTextBytes = 64 << 10
 const (
 	maxTokenBytes     = 512
 	maxMeanTokenBytes = 32
-	bareTokenBytes    = 16
 )
 
 // bulkTextExts are extensions of text that a tool writes and nobody searches:
@@ -41,11 +40,38 @@ var bulkTextExts = map[string]bool{
 
 // secretWords mark a file name that says the content is a credential in some
 // format the redactor has no pattern for, such as a password alone on a line.
-// Added to security.IsSecretBearingPath, which knows the names tools use.
+// Added to security.IsSecretBearingPath, which knows the names tools use. A
+// name is compared without its separators, so api_key and api-key are apikey.
 var secretWords = []string{
-	"secret", "passw", "credential", "token", "vault", "apikey", "api_key", "api-key",
-	"private_key", "private-key", "privatekey", "_history",
+	"secret", "passw", "passphrase", "pwd", "credential", "creds", "token", "vault",
+	"apikey", "accesskey", "privatekey", "signingkey", "encryptionkey", "history",
 }
+
+// secretFolders are folder names under which a file is taken to hold a
+// credential whatever it is called. The whole name must match: token/ and
+// vaultclient/ are source folders.
+var secretFolders = map[string]bool{
+	"secret": true, "vault": true, "vaults": true, "private": true, "tokens": true, "keys": true,
+	"credential": true, "passwd": true, "passphrases": true, "apikeys": true, "privatekeys": true,
+}
+
+// secretFolderWords do the same as one word of a folder name: prod-secrets,
+// secrets.d, db_credentials.
+var secretFolderWords = map[string]bool{
+	"secrets": true, "credentials": true, "creds": true, "passwords": true,
+}
+
+// oneWordFiles are files whose single word is worth finding: a version, a
+// host name. Any other file of one word is what a stored secret looks like.
+var oneWordFiles = map[string]bool{
+	"version": true, "version.txt": true, "runtime.txt": true, "cname": true,
+	".nvmrc": true, ".node-version": true, ".python-version": true, ".ruby-version": true,
+	".java-version": true, ".go-version": true, ".terraform-version": true, ".bazelversion": true,
+}
+
+// maxOneWordBytes is the longest word a file of oneWordFiles may hold: longer
+// than a version, shorter than most tokens.
+const maxOneWordBytes = 32
 
 // DetectSized is Detect for a file of size bytes, with one more step: a small
 // file nothing recognised, whose head reads as text a person wrote, is
@@ -70,22 +96,58 @@ func isSmallText(rel string, head []byte, size int64) bool {
 	if bulkTextExts[path.Ext(base)] || strings.Contains(base, ".min.") {
 		return false
 	}
-	if security.IsSecretBearingPath(rel) {
+	if security.IsSecretBearingPath(rel) || namesSecret(rel) {
 		return false
 	}
+	head = bytes.TrimPrefix(head, utf8BOM)
+	if word := bytes.TrimSpace(head); isOneWord(word) {
+		return len(word) <= maxOneWordBytes && oneWordFiles[base] ||
+			strings.HasSuffix(path.Dir(rel), "META-INF/services") // a class name
+	}
+	return readsAsProse(head)
+}
+
+// nameSeparators are the bytes between the words of a file or folder name.
+var nameSeparators = strings.NewReplacer("-", "", "_", "", ".", "", " ", "")
+
+// namesSecret reports whether a file's name, or a folder it is in, says that it
+// holds a credential.
+func namesSecret(rel string) bool {
+	parts := strings.Split(strings.ToLower(rel), "/")
+	base := nameSeparators.Replace(parts[len(parts)-1])
 	for _, w := range secretWords {
 		if strings.Contains(base, w) {
+			return true
+		}
+	}
+	for _, dir := range parts[:len(parts)-1] {
+		if secretFolders[nameSeparators.Replace(dir)] {
+			return true
+		}
+		for _, w := range strings.FieldsFunc(dir, func(r rune) bool { return strings.ContainsRune("-_. ", r) }) {
+			if secretFolderWords[w] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isOneWord reports whether text is a single run of printable ASCII.
+func isOneWord(text []byte) bool {
+	for _, c := range text {
+		if c <= ' ' || c >= 0x7f {
 			return false
 		}
 	}
-	return readsAsProse(bytes.TrimPrefix(head, utf8BOM))
+	return len(text) > 0
 }
 
 // readsAsProse reports whether head is UTF-8 text whose words are worth
 // searching. Refused: control characters, more digits than letters (a table
 // of numbers, the path data of a drawing), one unbroken run too long to be a
-// word (minified code), long words on average (base64, a list of checksums),
-// and a file that is a single long word, which is what a key looks like.
+// word (minified code), and long words on average (base64, a list of
+// checksums).
 func readsAsProse(head []byte) bool {
 	var letters, digits, words, wordBytes, run, longest int
 	endWord := func() {
@@ -129,9 +191,6 @@ func readsAsProse(head []byte) bool {
 	}
 	endWord()
 	if letters == 0 || digits > letters || longest > maxTokenBytes {
-		return false
-	}
-	if words == 1 && wordBytes >= bareTokenBytes {
 		return false
 	}
 	return words == 0 || wordBytes/words <= maxMeanTokenBytes

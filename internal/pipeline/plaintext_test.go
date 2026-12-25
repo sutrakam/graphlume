@@ -38,6 +38,7 @@ func TestPlainTextIsSearchableAndRedacted(t *testing.T) {
 		"Procfile":            "web: serve --fullbuildproc\n",
 		"db_password.txt":     "fullbuildsecret words\n",
 		"secrets/readme.txt":  "fullbuildsecret words\n",
+		"vault/db.txt":        "fullbuildsecret words\n",
 		"requirements-ci.txt": "fullbuildreq==1.0\n",
 	})
 	h.write("docs/later.txt", note("updatedword"))

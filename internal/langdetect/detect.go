@@ -444,6 +444,7 @@ var extraExtensions = map[string]string{
 	".ignore": "gitignore", ".rgignore": "gitignore", ".npmignore": "gitignore",
 	".eslintignore": "gitignore", ".prettierignore": "gitignore", ".stylelintignore": "gitignore",
 	".helmignore": "gitignore", ".gcloudignore": "gitignore", ".vscodeignore": "gitignore",
+	".claudeignore": "gitignore", ".cursorignore": "gitignore",
 	".gitattributes": "gitattributes",
 	".containerfile": "dockerfile",
 	// systemd units, in the format of the .service file the library knows.

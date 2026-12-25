@@ -412,7 +412,7 @@ func TestWellKnownNamesAndUnambiguousExtensions(t *testing.T) {
 		"README":               {"", ""},
 		"data.unknownext":      {"", ""},
 		"assets/logo.png":      {"", ""},
-		"Dockerfile.dev":       {"", ""},
+		"Dockerfile.dev":       {"dockerfile", ByFilename},
 		"weird.name.with.dots": {"", ""},
 	} {
 		got := det.Detect(path, []byte("plain text\n"), nil)

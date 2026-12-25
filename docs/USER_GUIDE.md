@@ -1329,10 +1329,18 @@ this file type`:
   data of an icon), base64, one unbroken run of over 512 bytes;
 - a file the root `.gitattributes` marks `linguist-generated` or
   `linguist-vendored`;
-- any file whose name says it holds a credential (`.npmrc`, `id_rsa`,
-  `*.env*`, anything under `secrets/`, or a name with `password`, `token`,
-  `secret` or `vault` in it). What is indexed passes through the same redaction
-  as every other file.
+- any file whose name says it holds a credential: `.npmrc`, `id_rsa`, `*.env*`,
+  or a name with `password`, `passphrase`, `pwd`, `creds`, `credential`,
+  `token`, `secret`, `vault`, `history`, `api_key` or the like in it;
+- any file in a folder named `secrets`, `credentials`, `creds`, `passwords`
+  (also as one word of the name: `prod-secrets`), `vault`, `private`, `keys` or
+  `tokens`;
+- a file whose whole content is one word, which is what a stored secret looks
+  like, unless its name says otherwise (`VERSION`, `.nvmrc`, `CNAME`).
+
+What is indexed passes through the same redaction as every other file. These
+rules decide only what becomes plain text: a `Dockerfile.dev` or `.gitignore` in
+a `private/` folder is indexed.
 
 `"*.txt": none` in `index.language_overrides` turns it off for the files it
 matches, and `"docs/big-notes.txt": text` turns it on for a file the rules

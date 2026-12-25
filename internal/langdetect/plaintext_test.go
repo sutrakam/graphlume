@@ -2,6 +2,9 @@ package langdetect
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -31,7 +34,7 @@ func TestSmallTextFilesArePlainText(t *testing.T) {
 
 	refused := map[string]string{
 		"empty.txt":          "",
-		"yarn.lock":          prose,
+		"conan.lock":         prose,
 		"go.sum":             prose,
 		"app.min.xyz":        prose,
 		"de.po":              "msgid \"pay\"\nmsgstr \"zahlen\"\n",
@@ -45,11 +48,29 @@ func TestSmallTextFilesArePlainText(t *testing.T) {
 		"key.txt":            "hunter2hunter2hunter2\n",
 		".npmrc":             "registry=https://npm.example.com\n",
 		"config/secrets.txt": prose, "deploy/secrets/readme.txt": prose, ".env.example": "API_HOST=example\n",
-		"db_password.txt": prose, "api_token": prose, ".bash_history": prose, ".vault_pass": prose, "id_rsa": prose,
+		"db_password.txt": prose, "api_token": prose, ".vault_pass": prose, "id_rsa": prose,
 	}
 	for path, content := range refused {
 		if got := detect(path, content); got.Language != "" {
 			t.Errorf("%s = %+v, want no language", path, got)
+		}
+	}
+
+	// A folder named for secrets, and a file that is one word, whatever its name.
+	for _, path := range []string{
+		"vault/db.txt", ".vault/main", ".credentials/main", "credentials/prod", "deploy/prod-secrets/db", "secrets.d/db",
+		"ops/creds/db", "private/notes", "Secret/a.txt", "secrets/prod", "secrets/prod.example", "api-keys/main",
+		"passphrase.txt", "pwd.txt", "db-creds", "prod.api-key", "ACCESS_KEY", ".psql_history",
+	} {
+		if got := detect(path, prose); got.Language != "" {
+			t.Errorf("%s = %+v, want no language", path, got)
+		}
+	}
+	for path, word := range map[string]string{
+		"db.txt": "hunter\n", "config/prod": "correct-horse", "VERSION": "ghp" + strings.Repeat("aB3", 12) + "\n",
+	} {
+		if got := detect(path, word); got.Language != "" {
+			t.Errorf("%s holding one word = %+v, want no language", path, got)
 		}
 	}
 
@@ -65,6 +86,52 @@ func TestSmallTextFilesArePlainText(t *testing.T) {
 	// What no rule claimed keeps the name its content was recognised under.
 	if got := detect("theories/Imp.v", "Theorem t : True.\nProof. trivial. Qed.\n"); got.Recognised != "coq" {
 		t.Errorf("a recognised file lost its name: %+v", got)
+	}
+}
+
+// The secret rules keep out only what would be plain text: files in source
+// folders whose names merely resemble them, a version file, and any file whose
+// name states its language are read.
+func TestTheSecretRulesLeaveOtherFilesIn(t *testing.T) {
+	det := mustDetector(t)
+	for path, want := range map[string]struct{ content, language string }{
+		"tokenizer/NOTES":      {"how words are cut\n", PlainText},
+		"internal/token/NOTES": {"how words are cut\n", PlainText},
+		"vaultclient/LICENSE":  {"permission is hereby granted\n", PlainText},
+		"src/privateer/README": {"a sailing game\n", PlainText},
+		".nvmrc":               {"v22.11.0\n", PlainText},
+		"VERSION":              {"1.4.2\n", PlainText},
+		"src/main/resources/META-INF/services/com.example.Provider": {"com.example.impl.DefaultProvider\n", PlainText},
+		"build/Dockerfile.dev":  {"FROM scratch\n", "dockerfile"},
+		"web/.gitignore":        {"dist\n", "gitignore"},
+		"private/Dockerfile.ci": {"FROM scratch\n", "dockerfile"},
+		"private/.gitignore":    {"dist\n", "gitignore"},
+		"vault/main.go":         {"package vault\n", "go"},
+		"keys/constraints.txt":  {"flask==3.0.0\n", "requirements"},
+	} {
+		if got := det.DetectSized(path, []byte(want.content), int64(len(want.content)), nil); got.Language != want.language {
+			t.Errorf("%s = %+v, want %s", path, got, want.language)
+		}
+	}
+}
+
+// Every word the redactor takes as naming a credential in an assignment is one
+// that keeps a file so named out of the plain text.
+func TestSecretWordsCoverTheRedactors(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("..", "security", "redact.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, list, ok := strings.Cut(string(src), "var strongKeywords = []string{")
+	list, _, closed := strings.Cut(list, "}")
+	words := regexp.MustCompile(`"([^"]+)"`).FindAllStringSubmatch(list, -1)
+	if !ok || !closed || len(words) < 5 {
+		t.Fatal("the redactor's list of credential words is not where this test reads it")
+	}
+	for _, w := range words {
+		if !namesSecret("config/" + w[1]) {
+			t.Errorf("a file named %s would be plain text", w[1])
+		}
 	}
 }
 
