@@ -1,8 +1,10 @@
 package parse
 
 import (
-	"github.com/sutrakam/graphlume/internal/relazy"
+	"strconv"
 	"strings"
+
+	"github.com/sutrakam/graphlume/internal/relazy"
 
 	ts "github.com/odvcencio/gotreesitter"
 
@@ -213,15 +215,19 @@ func fortranUnitName(unit *ts.Node, lang *ts.Language, src []byte, typ string) *
 //
 //	use shapes                       shapes, import           every public name
 //	use shapes, only: area, circle   shapes, import:area,circle
-//	use shapes, only: a => b         (a name brought in under another is not listed)
-//	use shapes, loc => area          shapes, import           every public name, one renamed
+//	use shapes, only: a => b         shapes, import:a=>b      b, called a here
+//	use shapes, loc => area          shapes, hiding:area;import:loc=>area
+//	                                 every public name, area only as loc
 //	use, intrinsic :: iso_c_binding  no row: not a module of the repository
+//	submodule (shapes) impl          shapes, host:1           its names, private ones too
+//	submodule (shapes:impl) deep     impl, host:1 and shapes, host:2
 //
-// `use` of a name by another name binds nothing: a call is looked up by what the
-// source calls it.
+// A row holds in the program unit its statement is in (importScope).
 var (
 	fortranUse    = relazy.New(`(?is)^use\s*(,\s*((?:non_)?intrinsic)\s*)?(?:::)?\s*([a-z_][a-z0-9_]*)\s*(?:,\s*(.*))?$`)
 	fortranOnly   = relazy.New(`(?is)^only\s*:(.*)$`)
+	fortranRename = relazy.New(`(?i)^([a-z_][a-z0-9_]*)\s*=>\s*([a-z_][a-z0-9_]*)$`)
+	fortranHost   = relazy.New(`(?is)^submodule\s*\(\s*([a-z_][a-z0-9_]*)\s*(?::\s*([a-z_][a-z0-9_]*)\s*)?\)`)
 	fortranIdent  = relazy.New(`^[a-z_][a-z0-9_]*$`)
 	fortranRemark = relazy.New(`![^\n]*`)
 )
@@ -231,24 +237,48 @@ func fortranImport(_ string, imp Import) []Import {
 	// A continuation (`&` at the end of a line, and again at the start of the next).
 	text = strings.NewReplacer("&", " ", "\n", " ", "\r", " ").Replace(text)
 	text = strings.TrimSpace(text)
+	if m := fortranHost.FindStringSubmatch(text); m != nil {
+		var hosts []Import
+		for _, name := range []string{m[2], m[1]} {
+			if name != "" {
+				imp.Path, imp.Alias = strings.ToLower(name), ModuleHostPrefix+strconv.Itoa(len(hosts)+1)
+				hosts = append(hosts, imp)
+			}
+		}
+		return hosts
+	}
 	m := fortranUse.FindStringSubmatch(text)
 	if m == nil || strings.EqualFold(m[2], "intrinsic") {
 		return nil
 	}
 	module, rest := strings.ToLower(m[3]), strings.TrimSpace(m[4])
 	imp.Path, imp.Alias = module, ModuleImportAll
-	if only := fortranOnly.FindStringSubmatch(rest); only != nil {
-		var listed []string
-		for _, item := range strings.Split(only[1], ",") {
-			item = strings.ToLower(strings.TrimSpace(item))
-			if fortranIdent.MatchString(item) {
-				listed = append(listed, item)
-			}
+	list, only := rest, fortranOnly.FindStringSubmatch(rest)
+	if only != nil {
+		list = only[1]
+	}
+	var listed, renamed []string
+	for _, item := range strings.Split(list, ",") {
+		item = strings.TrimSpace(item)
+		if r := fortranRename.FindStringSubmatch(item); r != nil {
+			// The module's own name for it as written: it is looked up by it.
+			listed = append(listed, strings.ToLower(r[1])+ModuleRenameSeparator+r[2])
+			renamed = append(renamed, strings.ToLower(r[2]))
+			continue
 		}
+		item = strings.ToLower(item)
+		if only != nil && fortranIdent.MatchString(item) {
+			listed = append(listed, item)
+		}
+	}
+	switch {
+	case len(listed) > 0:
+		imp.Alias = ModuleImportPrefix + strings.Join(listed, ",")
+		if only == nil {
+			imp.Alias = ModuleHidingPrefix + strings.Join(renamed, ",") + ModuleDirectiveSeparator + imp.Alias
+		}
+	case only != nil:
 		imp.Alias = ""
-		if len(listed) > 0 {
-			imp.Alias = ModuleImportPrefix + strings.Join(listed, ",")
-		}
 	}
 	return []Import{imp}
 }

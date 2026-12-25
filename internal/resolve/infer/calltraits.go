@@ -567,9 +567,10 @@ var callTraitsByLanguage = map[string]CallTraits{
 	"c": {Measured: ruleTiers{Neighbour: model.ConfidenceLow}, OpenTypes: true, PreprocessedVariants: true},
 	// CUDA is C++ with kernels: the traits are C++'s (a `.cu` file includes a C++ header
 	// and calls through the same linker), and the runtime's own names are external.
-	"cuda":       {PreprocessedVariants: true, Measured: ruleTiers{NamedAfterType: model.ConfidenceHigh, Neighbour: model.ConfidenceLow}, CallConstructs: true, ImplicitSelf: true, Overloads: true, OpenTypes: true, ScopeNamesModule: true, ExternalRoots: []string{"std", "thrust", "cub", "cooperative_groups", "nvcuda", "cuda"}},
-	"glsl":       {},
-	"hlsl":       {},
+	"cuda": {PreprocessedVariants: true, Measured: ruleTiers{NamedAfterType: model.ConfidenceHigh, Neighbour: model.ConfidenceLow}, CallConstructs: true, ImplicitSelf: true, Overloads: true, OpenTypes: true, ScopeNamesModule: true, ExternalRoots: []string{"std", "thrust", "cub", "cooperative_groups", "nvcuda", "cuda"}},
+	// A shader function is overloaded by its parameters, as a C++ one is.
+	"glsl":       {Overloads: true},
+	"hlsl":       {Overloads: true},
 	"cmake":      {},
 	"matlab":     {CallConstructs: true, ExternalRoots: []string{"matlab", "containers", "java", "javax", "py", "System"}},
 	"fortran":    {CallConstructs: true, ExternalRoots: []string{"iso_fortran_env", "iso_c_binding", "omp_lib", "mpi", "ieee_arithmetic", "ieee_exceptions", "ieee_features"}},

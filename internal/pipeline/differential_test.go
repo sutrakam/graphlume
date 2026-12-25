@@ -145,6 +145,21 @@ var goDiff = diffLang{name: "go", base: goDiffBase, cases: []diffCase{
 	{name: "go-work", ops: []equivOp{writeOp("go.work", "go 1.22\n\nuse (\n\t.\n\t./lib\n)\n")}},
 }}
 
+var cmakeDiffBase = map[string]string{
+	"CMakeLists.txt":      "include(cmake/helpers.cmake)\nadd_subdirectory(src)\n",
+	"cmake/helpers.cmake": "function(add_part name)\nendfunction()\n",
+	"cmake/other.cmake":   "function(add_part name)\nendfunction()\n",
+	"src/CMakeLists.txt":  "add_part(core)\n",
+}
+
+// What the top-level file includes decides what a directory below it calls.
+var cmakeDiff = diffLang{name: "cmake", base: cmakeDiffBase, cases: []diffCase{
+	{name: "include-other", ops: []equivOp{writeOp("CMakeLists.txt", "include(cmake/other.cmake)\nadd_subdirectory(src)\n")}},
+	{name: "include-removed", ops: []equivOp{writeOp("CMakeLists.txt", "add_subdirectory(src)\n")}},
+	{name: "delete", ops: []equivOp{removeOp("CMakeLists.txt")}},
+	{name: "noop-save", touch: []string{"CMakeLists.txt", "src/CMakeLists.txt"}},
+}}
+
 var javaDiffBase = map[string]string{
 	"pom.xml":                         "<project></project>\n",
 	"src/main/java/com/x/Util.java":   "package com.x;\n\npublic class Util {\n    public static int help() { return 1; }\n}\n",
@@ -198,7 +213,7 @@ var phpDiff = diffLang{name: "php", base: phpDiffBase, cases: []diffCase{
 }}
 
 // diffLangs is every language the harness covers.
-var diffLangs = []diffLang{tsDiff, pyDiff, goDiff, javaDiff, rustDiff, phpDiff}
+var diffLangs = []diffLang{tsDiff, pyDiff, goDiff, javaDiff, rustDiff, phpDiff, cmakeDiff}
 
 // diffApply turns h's tree from base into the case's edited tree on disk, the
 // way an editor or git leaves it: a rename is a rename, a touch rewrites the

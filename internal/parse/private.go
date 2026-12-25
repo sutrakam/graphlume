@@ -133,7 +133,7 @@ func (p *genericParser) definitionFlags(tree *ts.Tree, src, orig []byte, tags []
 			}
 		} else if p.entry.Name == "php" && def.Type(p.lang) == "trait_declaration" {
 			flags |= model.SymbolFlagTrait
-		} else if p.privateMarker(def, name, src) {
+		} else if p.privateMarker(byRange, def, name, src) {
 			flags |= model.SymbolFlagPrivate
 		}
 		if p.entry.Name == "ruby" && rubySingleton(def, p.lang) {
@@ -153,7 +153,7 @@ func (p *genericParser) definitionFlags(tree *ts.Tree, src, orig []byte, tags []
 }
 
 // privateMarker reads the marker off one definition node.
-func (p *genericParser) privateMarker(def, name *ts.Node, src []byte) bool {
+func (p *genericParser) privateMarker(byRange *descIndex, def, name *ts.Node, src []byte) bool {
 	switch p.entry.Name {
 	case "java":
 		return childWords(def, p.lang, src, "modifiers")["private"]
@@ -226,7 +226,7 @@ func (p *genericParser) privateMarker(def, name *ts.Node, src []byte) bool {
 		}
 		return false
 	case "d":
-		return dPrivate(def, p.lang, src)
+		return dPrivate(byRange, def, p.lang, src)
 	case "lua":
 		return luaLocal(def.Text(src), name.Text(src))
 	}

@@ -38,6 +38,8 @@ const (
 	ModuleShowPrefix         = "show:"
 	ModuleInclude            = "include"
 	ModuleExport             = "export"
+	ModuleHostPrefix         = "host:"
+	ModuleRenameSeparator    = "=>"
 	ModuleDirectiveSeparator = ";"
 )
 

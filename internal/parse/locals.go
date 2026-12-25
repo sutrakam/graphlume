@@ -69,6 +69,7 @@ type localName struct {
 var localLanguages = map[string]bool{
 	"javascript": true, "typescript": true, "tsx": true, "go": true, "rust": true,
 	"c": true, "cpp": true, "scala": true, "r": true, "lua": true, "dart": true,
+	"cuda": true, "d": true, "fortran": true, "starlark": true, "squirrel": true, "cairo": true,
 }
 
 // localTracker collects the local declarations of one file while shape.go
@@ -92,6 +93,10 @@ type localTracker struct {
 	// requires are the nested JavaScript declarations that hold a require, each
 	// with the part of the file its names hold in.
 	requires []nestedRequire
+
+	// procedures holds, for each Fortran procedure name of the file, where the
+	// units that define it start. See fortranHidesProcedure.
+	procedures map[string][]uint32
 }
 
 type nestedRequire struct {
@@ -107,10 +112,18 @@ func newLocalTracker(w *shWalker, tags []ts.Tag) *localTracker {
 		if strings.HasPrefix(tag.Kind, "definition") {
 			t.defs[tag.NameRange.StartByte] = true
 		} else {
-			t.used[tag.Name] = true
+			t.used[t.key(tag.Name)] = true
 		}
 	}
 	return t
+}
+
+// key is the form a name is compared in. Fortran does not tell cases apart.
+func (t *localTracker) key(name string) string {
+	if t.w.language == "fortran" {
+		return strings.ToLower(name)
+	}
+	return name
 }
 
 // add records one declared name.
@@ -118,7 +131,7 @@ func (t *localTracker) add(name *ts.Node, from, to uint32, kind localKind) {
 	if name == nil || from >= to {
 		return
 	}
-	text := t.w.text(name)
+	text := t.key(t.w.text(name))
 	if !t.used[text] {
 		return
 	}
@@ -138,7 +151,7 @@ func (t *localTracker) lookup(name string, at uint32) (l localName, ok, known bo
 	if t == nil {
 		return localName{}, false, false
 	}
-	entries := t.names[name]
+	entries := t.names[t.key(name)]
 	for _, e := range entries {
 		if at < e.from || at >= e.to || at == e.at || e.kind == localPlain {
 			continue
@@ -179,7 +192,7 @@ func (t *localTracker) hidden(e localName, at uint32) bool {
 // declaredAt reports whether the tracker placed the declaration whose name is
 // written at a position.
 func (t *localTracker) declaredAt(name string, at uint32) bool {
-	for _, e := range t.names[name] {
+	for _, e := range t.names[t.key(name)] {
 		if e.at == at {
 			return true
 		}
@@ -196,7 +209,7 @@ func (t *localTracker) visit(n *ts.Node) {
 		t.visitGo(n)
 	case "rust":
 		t.visitRust(n)
-	case "c", "cpp":
+	case "c", "cpp", "cuda":
 		t.visitC(n)
 	case "scala":
 		t.visitScala(n)
@@ -206,6 +219,16 @@ func (t *localTracker) visit(n *ts.Node) {
 		t.visitLua(n)
 	case "dart":
 		t.visitDart(n)
+	case "d":
+		t.visitD(n)
+	case "fortran":
+		t.visitFortran(n)
+	case "starlark":
+		t.visitStarlark(n)
+	case "squirrel":
+		t.visitSquirrel(n)
+	case "cairo":
+		t.visitCairo(n)
 	}
 }
 
@@ -945,7 +968,7 @@ func (f *shapeFacts) link(at uint32, l localLink) {
 // defines reports whether a definition of the name is nested somewhere in the
 // file.
 func (t *localTracker) defines(name string) bool {
-	for _, e := range t.names[name] {
+	for _, e := range t.names[t.key(name)] {
 		if e.def {
 			return true
 		}

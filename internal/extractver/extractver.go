@@ -523,14 +523,29 @@ const Shared = "15"
 // contract. html 1: a page's inline scripts. sql 1: Transact-SQL routines.
 //
 // Raised once more for changes made together: go 12, typescript 14, tsx 13, javascript 12, rust 8, cpp 10, cuda 5, scala 7, dart 6, vue 5, svelte 5, astro 5.
+//
+// d 3, fortran 2, cuda 4, starlark 1, squirrel 1, cairo 1: a call of a name a
+// parameter or local declaration binds is recorded as a call of a local value
+// (parse/locals_more.go). D's nested functions are qualified by the function
+// around them, and a Fortran `use` records its renamed names and the unit it
+// holds in, and a submodule what it extends (parse/lang_fortran.go).
+//
+// zig 2: what a function-local or returned struct holds is qualified by the
+// function, and a name taken from an imported file is an import of it.
+//
+// glsl 1, hlsl 4: a function records its parameter count and a call its
+// argument count (parse/arity_langs.go); HLSL calls written with a namespace
+// or a struct in front are references.
+//
+// Raised once more for changes made together: cuda 6, d 4, fortran 3, starlark 2, squirrel 2, cairo 2.
 var perLanguage = map[string]int{"gomod": 1, "go": 12, "java": 6, "python": 9, "typescript": 14, "c_sharp": 9, "tsx": 13,
-	"javascript": 12, "rust": 8, "cpp": 10, "cuda": 5, "hlsl": 3, "php": 5, "scala": 7, "crystal": 3, "apex": 2, "d": 3, "ruby": 5,
-	"kotlin": 8, "c": 8, "lua": 4, "dart": 6, "elixir": 5, "haskell": 5, "objc": 10, "bash": 2, "zig": 1, "julia": 2, "swift": 7,
-	"vue": 5, "svelte": 5, "astro": 5, "fortran": 2, "fsharp": 2, "gdscript": 2, "graphql": 1, "matlab": 1, "ocaml": 2,
-	"powershell": 1, "perl": 2, "r": 2, "erlang": 1, "clojure": 2, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1, "markdown": 1,
-	"yaml": 1, "json": 1, "toml": 1, "properties": 1, "xml": 1, "gettext": 1, "cairo": 1, "cobol": 1, "authzed": 1, "arduino": 1,
-	"thrift": 1, "commonlisp": 1, "hack": 1, "mojo": 1, "scheme": 1, "squirrel": 1, "v": 1, "starlark": 1, "jinja2": 1,
-	"pascal": 1, "haxe": 1, "solidity": 1, "html": 1, "sql": 1}
+	"javascript": 12, "rust": 8, "cpp": 10, "cuda": 6, "hlsl": 4, "php": 5, "scala": 7, "crystal": 3, "apex": 2, "d": 4,
+	"ruby": 5, "kotlin": 8, "c": 8, "lua": 4, "dart": 6, "elixir": 5, "haskell": 5, "objc": 10, "bash": 2, "zig": 2, "julia": 2,
+	"swift": 7, "vue": 5, "svelte": 5, "astro": 5, "fortran": 3, "fsharp": 2, "gdscript": 2, "graphql": 1, "matlab": 1,
+	"ocaml": 2, "powershell": 1, "perl": 2, "r": 2, "erlang": 1, "clojure": 2, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1,
+	"markdown": 1, "yaml": 1, "json": 1, "toml": 1, "properties": 1, "xml": 1, "gettext": 1, "cairo": 2, "cobol": 1, "authzed": 1,
+	"arduino": 1, "thrift": 1, "commonlisp": 1, "hack": 1, "mojo": 1, "scheme": 1, "squirrel": 2, "v": 1, "starlark": 2,
+	"jinja2": 1, "pascal": 1, "haxe": 1, "solidity": 1, "html": 1, "sql": 1, "glsl": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {

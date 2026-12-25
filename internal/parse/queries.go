@@ -238,11 +238,15 @@ var supplements = map[string]string{
 ` + cppScopes,
 
 	// CUDA and HLSL are C++ grammars; their inferred queries find functions
-	// and types, and these add the scopes and aliases. CUDA is also given the
+	// and types, and these add the scopes and aliases, and for HLSL the calls
+	// written with a namespace or a struct in front (`Util::Half(x)`). CUDA is also given the
 	// member functions defined outside their class and the calls C++ spells with a
 	// scope or template arguments (lang_cuda.go).
 	"cuda": cppScopes + cudaMembersAndCalls,
-	"hlsl": cppScopes,
+	"hlsl": cppScopes + `
+(call_expression (qualified_identifier [(identifier) (template_function name: (identifier) @name)] @name .)) @reference.call
+(call_expression (qualified_identifier (qualified_identifier [(identifier) (template_function name: (identifier) @name)] @name .) .)) @reference.call
+`,
 
 	"c_sharp": `
 (class_declaration name: (identifier) @name) @definition.class
@@ -1229,6 +1233,7 @@ var importQueries = map[string]string{
 	// (lang_fortran.go) reads.
 	"fortran": `
 (use_statement) @path
+(submodule_statement) @path
 `,
 
 	// CMake: include(), add_subdirectory() and find_package() run another file's

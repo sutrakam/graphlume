@@ -296,6 +296,11 @@ type Resolver struct {
 	reachGraphs map[string]*reexportGraph
 	reachMemo   map[string][]string
 
+	// cmakeRows are the files each CMake file runs (loadCMakeRuns), and
+	// cmakeReach what a CMakeLists.txt runs, followed.
+	cmakeRows  map[string]*cmakeRunSet
+	cmakeReach map[string][]*cmakeRunSet
+
 	// esBarrels is every ECMAScript file's re-export rows, keyed by its path
 	// without extension, read on the first file that needs them. See esbarrel.go.
 	esBarrels       map[string]registry.FileDirectives
@@ -598,6 +603,9 @@ func (r *Resolver) ResolveFile(
 		// What a module re-exports, a script extends, or a directory's module blocks name
 		// (filemodules.go, gdscript.go, hcl.go).
 		r.loadReach(ctx, spec.Name)
+	}
+	if spec.Name == "cmake" {
+		r.loadCMakeRuns(ctx)
 	}
 	if spec.Name == "haskell" {
 		// What a module's export list passes on, and what the module imports
@@ -1614,7 +1622,7 @@ func (r *Resolver) AppendNames(dst []string, seen map[string]struct{}, fr regist
 	for _, imp := range fr.Imports {
 		if local, exported, ok := renamedAlias(imp.Alias); ok {
 			for _, ref := range fr.Refs {
-				if ref.Name == local {
+				if ref.Name == local || spec.Name == "zig" && lastSegment(ref.Receiver) == local {
 					add(exported)
 					break
 				}
