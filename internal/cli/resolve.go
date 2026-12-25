@@ -339,6 +339,7 @@ servers that evaluate project build files).`,
 			ciMode := cfg
 			ciMode.Accuracy = mode
 			sugg := withoutUnindexable(suggestedIndexers(ctx, reg, run.ID, ciMode), ciOut.Steps)
+			unread := withoutCompilerPass(ctx, reg, run.ID, ciMode, ciOut.Planned)
 
 			// Counted from the table, after every pass above has written to
 			// it, so the edge figures describe the graph a query will now
@@ -447,6 +448,7 @@ servers that evaluate project build files).`,
 					"go_types":           goTypesJSON(mode, goOut),
 					"compiler_indexers":  compilerIndexersJSON(mode, ciOut),
 					"suggested_indexers": sugg,
+					"no_compiler_pass":   unread,
 					"reclaimed_bytes":    reclaimed,
 					"duration_ms":        time.Since(start).Milliseconds(),
 				}
@@ -466,7 +468,7 @@ servers that evaluate project build files).`,
 					Access: access, Config: cfgUse, Infra: infra,
 					Mode: mode, SCIP: scipOut, LSP: lspOut, GoTypes: goOut,
 					Compilers: ciOut, ShowCompilers: !background,
-					Suggestions: sugg, Quiet: g.Quiet,
+					Unread: unread, Suggestions: sugg, Quiet: g.Quiet,
 				}.render(out, ui)
 			} else {
 				fmt.Fprintf(out, "Resolved %s (revision %d)\n", cfg.ProjectName, run.ID)
@@ -580,6 +582,7 @@ servers that evaluate project build files).`,
 				if !background {
 					renderCompilerIndexers(out, mode, ciOut)
 				}
+				renderWithoutCompilerPass(out, g.Quiet, unread)
 				renderSuggestedIndexers(out, g.Quiet, sugg)
 				fmt.Fprintf(out, "  Duration:    %s\n", roundForPeople(time.Since(start)))
 				writeReclaimed(out, "  ", reclaimed)

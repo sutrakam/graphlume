@@ -118,3 +118,32 @@ func runLoud(t *testing.T, projectRoot string, args ...string) (string, error) {
 	err := root.ExecuteContext(context.Background())
 	return out.String(), err
 }
+
+// TestResolveSaysWhyALanguageGotNoCompilerPass: a repository of PHP and of Java
+// with no build file resolved without a word about either: nothing said that no
+// indexer reads PHP, or that the Java one had no project to read.
+func TestResolveSaysWhyALanguageGotNoCompilerPass(t *testing.T) {
+	root := isolate(t)
+	writeFiles(t, root, map[string]string{
+		"a.php":  "<?php\nfunction f() { g(); }\nfunction g() {}\n",
+		"A.java": "class A { void f() { g(); } void g() {} }\n",
+	})
+	for _, args := range [][]string{{"init"}, {"index"}} {
+		if out, err := run(t, root, args...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	text, err := runLoud(t, root, "resolve", "--foreground")
+	if err != nil {
+		t.Fatalf("resolve: %v\n%s", err, text)
+	}
+	flat := collapse(text)
+	for _, want := range []string{
+		"no compiler pass for PHP (1 file): GraphLume has no compiler indexer for it",
+		"no compiler pass for Java (1 file): no project found for scip-java to read: it needs a Maven, Gradle, sbt or Bazel build file",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("resolve output lacks %q:\n%s", want, text)
+		}
+	}
+}

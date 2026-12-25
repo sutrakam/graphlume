@@ -46,6 +46,8 @@ type resolveSummary struct {
 	Compilers     pipeline.CompilerIndexOutcome
 	ShowCompilers bool
 
+	// Unread is the languages no compiler read, and why.
+	Unread      []indexer.Unread
 	Suggestions []indexer.Suggestion
 	Quiet       bool
 }
@@ -373,6 +375,7 @@ func (s resolveSummary) renderGroundTruth(out io.Writer, ui *UI) {
 	if s.ShowCompilers {
 		renderCompilerIndexers(&b, s.Mode, s.Compilers)
 	}
+	renderWithoutCompilerPass(&b, s.Quiet, s.Unread)
 	if b.Len() == 0 {
 		return
 	}

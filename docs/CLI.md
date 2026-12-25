@@ -1135,6 +1135,12 @@ tool's own install line for the rest). It installs nothing. It is not printed
 with `--quiet` or `--accuracy fast`, and the same entries are under
 `suggested_indexers` in `--json` output of both commands.
 
+A language no compiler pass can read is said too. `resolve` prints one line for
+the languages GraphLume has no indexer for (PHP, Swift and Dart among them), and
+one for a language whose indexer found no project to read, such as Java with no
+Maven, Gradle, sbt or Bazel build file. Their edges are graded `high` at most.
+The same entries are under `no_compiler_pass` in `--json`.
+
 An index is reused, and the tool not run again, while nothing it reads has
 changed. The key beside each file (`<project>.key` in that directory) is a digest of
 the indexer's name, version and runner; the content hash of every indexed source
