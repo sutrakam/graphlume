@@ -124,7 +124,25 @@ func stageSFCMirrors(root string, projects []indexer.Project, ext string) []stri
 // written under <project>/.graphlume/shadow at the component's relative
 // path, never beside the component. Returns every file written (the marker
 // included), for the ledger and for cleanup.
+//
+// Everything is written through an os.Root at the repository root: the shadow
+// directory's names are fixed, so a repository can carry a link at any of them,
+// and a link that leads out of the repository is not followed.
 func stageVueShadow(root string, projects []indexer.Project) []string {
+	repo, err := os.OpenRoot(root)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = repo.Close() }()
+	// create writes one new file; one that is already there is not ours to
+	// overwrite.
+	create := func(path string, content []byte) bool {
+		rel, err := filepath.Rel(root, path)
+		if err != nil || repo.MkdirAll(filepath.Dir(rel), 0o750) != nil {
+			return false
+		}
+		return writeExclusive(repo, filepath.ToSlash(rel), content)
+	}
 	var out []string
 	for _, p := range projects {
 		if p.Language != indexer.LangTypeScript {
@@ -161,17 +179,8 @@ func stageVueShadow(root string, projects []indexer.Project) []string {
 			}
 			relProj, _ := filepath.Rel(projDir, path)
 			mirror := filepath.Join(shadow, relProj+".ts")
-			if err := os.MkdirAll(filepath.Dir(mirror), 0o750); err != nil {
-				return nil //nolint:nilerr // skipped
-			}
-			w, err := os.OpenFile(mirror, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // GraphLume's shadow directory
-			if err != nil {
-				return nil //nolint:nilerr // exists: not ours to overwrite
-			}
-			_, werr := w.Write(tsSrc)
-			if cerr := w.Close(); werr != nil || cerr != nil {
-				_ = os.Remove(mirror) //nolint:gosec // the file this callback created
-				return nil            //nolint:nilerr // skipped
+			if !create(mirror, tsSrc) {
+				return nil
 			}
 			out = append(out, mirror)
 			wrote = true
@@ -179,7 +188,7 @@ func stageVueShadow(root string, projects []indexer.Project) []string {
 		})
 		if wrote {
 			marker := filepath.Join(shadow, indexer.VueShadowMarker)
-			if os.WriteFile(marker, nil, 0o600) == nil {
+			if create(marker, nil) {
 				out = append(out, marker)
 			}
 		}

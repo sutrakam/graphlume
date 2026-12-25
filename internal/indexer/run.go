@@ -294,16 +294,6 @@ func (e *Executor) Run(ctx context.Context, inst Installed, p Project, repoRoot,
 			WithField("exit_code", res.ExitCode)
 	}
 
-	if inst.Indexer == SCIPRuby {
-		// scip-ruby writes index.scip in its working directory (projectDir).
-		defaultPath := filepath.Join(projectDir, "index.scip")
-		if _, err := os.Stat(defaultPath); err == nil && defaultPath != indexPath {
-			if err := moveOrCopy(defaultPath, indexPath); err != nil {
-				return ex, errs.Wrap(errs.KindInternal, "indexer.Run", err)
-			}
-		}
-	}
-
 	info, statErr := os.Stat(indexPath)
 	if statErr != nil {
 		// Exit 0 and no output. Reporting success here would hand the caller a
@@ -537,10 +527,13 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 		}, nil
 
 	case SCIPRuby:
-		// scip-ruby indexes Ruby files starting from the project directory and outputs index.scip.
+		// Left to itself scip-ruby writes index.scip in the project, through
+		// whatever symbolic link the repository has there, so the output is
+		// always named. --no-config: sorbet/config is a file of arguments that
+		// belongs to the repository, and could name an output of its own.
 		return Command{
 			Path: inst.Path,
-			Args: []string{"--gem-metadata", slugFor(p) + "@0.0.1", "."},
+			Args: []string{"--no-config", "--index-file", indexPath, "--gem-metadata", slugFor(p) + "@0.0.1", "."},
 			Dir:  projectDir,
 			Env:  childenv.For("ruby", e.PassEnv),
 		}, nil
@@ -1776,7 +1769,7 @@ func failureHint(ix Indexer, diag string) string {
 	case ix == SCIPDotnet && strings.Contains(diag, "You must install or update .NET"):
 		return "scip-dotnet needs the .NET 10 runtime: install the .NET 10 SDK, then resolve again"
 	case ix == SCIPRuby && (strings.Contains(diag, "Failed to find .gemspec") || strings.Contains(diag, "gemspec")):
-		return "scip-ruby needs project metadata: add a .gemspec or sorbet/config to the project"
+		return "scip-ruby needs project metadata: add a .gemspec to the project"
 	case ix == SCIPRuby && (strings.Contains(diag, "bundle") || strings.Contains(diag, "Bundler") || strings.Contains(diag, "Gemfile")):
 		return "scip-ruby could not resolve dependencies: run bundle install if gems are missing, then resolve again"
 	case ix == SCIPTypeScript && strings.Contains(diag, ".svelte-kit/tsconfig.json"):
