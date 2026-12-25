@@ -51,6 +51,11 @@ func TestPortalReportsAnswerFromTheCommands(t *testing.T) {
 		t.Errorf("languages = %+v, %v", langs, err)
 	}
 
+	// Toolchain probes that hold every slot of theirs hold up nothing else.
+	for range reportSlots {
+		reports.probe.slots <- struct{}{}
+	}
+
 	var notes struct {
 		Notes []struct {
 			Kind string `json:"kind"`

@@ -19,6 +19,10 @@ import (
 // and its flags, and takes from the address nothing but the values.
 type portalReports struct {
 	run *reportRunner
+	// probe runs the one report that asks every toolchain for its version. That
+	// can take many seconds, and it has slots of its own so that the others
+	// never wait behind it.
+	probe *reportRunner
 }
 
 // portalReportCommands are the commands behind them, each with the subcommand
@@ -35,17 +39,17 @@ var portalReportCommands = map[string][]string{
 const portalNotes = 100
 
 func newPortalReports(root string) *portalReports {
-	run := newReportRunner(root)
-	run.allow = portalReportCommands
-	return &portalReports{run: run}
+	run, probe := newReportRunner(root), newReportRunner(root)
+	run.allow, probe.allow = portalReportCommands, portalReportCommands
+	return &portalReports{run: run, probe: probe}
 }
 
 func (p *portalReports) report(ctx context.Context, name string, args url.Values) (any, error) {
 	switch name {
 	case "languages":
-		return p.json(ctx, "languages", "--json")
+		return reportJSON(ctx, p.run, "languages", "--json")
 	case "indexers":
-		return p.json(ctx, "indexers", "list", "--json")
+		return reportJSON(ctx, p.probe, "indexers", "list", "--json")
 	case "notes":
 		return p.notes(ctx, args)
 	case "compat":
@@ -53,14 +57,14 @@ func (p *portalReports) report(ctx context.Context, name string, args url.Values
 		if base == "" {
 			return nil, errors.New("name the revision to compare against")
 		}
-		return p.json(ctx, "compat", "--json", "--base="+base)
+		return reportJSON(ctx, p.run, "compat", "--json", "--base="+base)
 	}
 	return nil, restapi.ErrNoReport
 }
 
-// json runs a command and hands back the JSON it printed.
-func (p *portalReports) json(ctx context.Context, args ...string) (json.RawMessage, error) {
-	out, err := p.run.Run(ctx, args...)
+// reportJSON runs a command and hands back the JSON it printed.
+func reportJSON(ctx context.Context, run *reportRunner, args ...string) (json.RawMessage, error) {
+	out, err := run.Run(ctx, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +85,7 @@ type portalNote struct {
 }
 
 func (p *portalReports) notes(ctx context.Context, q url.Values) (any, error) {
-	raw, err := p.json(ctx, "note", "search", "--json", fmt.Sprintf("--limit=%d", portalNotes),
+	raw, err := reportJSON(ctx, p.run, "note", "search", "--json", fmt.Sprintf("--limit=%d", portalNotes),
 		"--type="+q.Get("type"), "--within="+q.Get("within"), "--", q.Get("q"))
 	if err != nil {
 		return nil, err
