@@ -4,6 +4,8 @@ import (
 	"github.com/sutrakam/graphlume/internal/relazy"
 	"path"
 	"strings"
+
+	ts "github.com/odvcencio/gotreesitter"
 )
 
 // Crystal. What the index holds, see fixtures/langs/crystal/expected.tsv.
@@ -22,7 +24,14 @@ import (
 //   - `@items : T` in a class body is a field.
 //
 // Not definitions: `getter`, `property` and `setter` (macro calls that generate
-// methods), a macro, a lib or a fun, a local variable, a block parameter.
+// methods), a macro, a lib or a fun, a local variable, a block parameter, a `def`
+// inside another. Macros are taken out before the parse (mask_crystal.go).
+//
+// The runtime analyses each pattern against the grammar the first time a query
+// runs, and for this grammar a `def` pattern inside a container, or one that goes
+// through `self`, takes from half a second to two. So the query says only what a
+// `def` is, crystalSelfMethods adds the `def self.f` from the tree, and
+// crystalMembers reads from the tree which are methods.
 //
 // Types and modules are open and global by name (`class Cart` in two files is
 // one class), so a definition is qualified by the namespaces around it
@@ -43,9 +52,94 @@ func init() {
 		return name
 	})
 	registerImportFix("crystal", crystalImport)
-	definitionRefiners["crystal"] = ownersBy(map[string]string{
-		"class_def": "constant", "struct_def": "constant", "module_def": "constant", "enum_def": "constant",
-	})
+	registerReadable("crystal", crystalWithoutMacros)
+	tagAdjusters["crystal"] = crystalWrittenNames
+	treeTagAdders["crystal"] = crystalSelfMethods
+	definitionRefiners["crystal"] = crystalMembers
+}
+
+// crystalContainers are the types and modules a definition is a member of, and
+// the child of each that names it.
+var crystalContainers = map[string]string{
+	"class_def": "constant", "struct_def": "constant", "module_def": "constant", "enum_def": "constant",
+}
+
+// crystalSelfMethods adds the methods written `def self.name`.
+func crystalSelfMethods(root *ts.Node, lang *ts.Language, src []byte, tags []ts.Tag) []ts.Tag {
+	stack := []*ts.Node{root}
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		kids := n.Children()
+		if n.Type(lang) == "method_def" {
+			for i := 0; i+2 < len(kids); i++ {
+				if kids[i].Type(lang) == "def" {
+					continue
+				}
+				if name := kids[i+2]; kids[i].Type(lang) == "self" && kids[i+1].Type(lang) == "." && name.Type(lang) == "identifier" {
+					tags = append(tags, ts.Tag{Kind: "definition.function", Name: name.Text(src), Range: n.Range(), NameRange: name.Range()})
+				}
+				if kids[i].IsNamed() {
+					break
+				}
+			}
+		}
+		for _, k := range kids {
+			if k != nil && k.ChildCount() > 0 {
+				stack = append(stack, k)
+			}
+		}
+	}
+	return tags
+}
+
+// crystalMembers qualifies every definition by the types and modules around it,
+// makes a `def` in one a method, and drops a `def` and an `@x : T` that is
+// inside another `def`, and an `@x : T` that is in no class or struct.
+func crystalMembers(root *ts.Node, lang *ts.Language, filePath string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
+	fixes := ownersBy(crystalContainers)(root, lang, filePath, src, tags)
+	if fixes == nil {
+		fixes = map[uint32]definitionFix{}
+	}
+	byRange := newDescIndex(root)
+	for _, tag := range tags {
+		at := tag.NameRange.StartByte
+		fix := fixes[at]
+		if strings.Contains(fix.owner, "{") {
+			fixes[at] = definitionFix{drop: true}
+			continue
+		}
+		field := tag.Kind == "definition.field"
+		if !field && tag.Kind != "definition.function" {
+			continue
+		}
+		def := byRange.named(at, tag.NameRange.EndByte)
+		for def != nil && def.Type(lang) != "method_def" && def.Type(lang) != "type_declaration" {
+			def = def.Parent()
+		}
+		if def == nil {
+			continue
+		}
+		around := def.Parent()
+		in := ""
+		if around != nil {
+			in = around.Type(lang)
+		}
+		switch {
+		case field:
+			fix.drop = in != "class_def" && in != "struct_def"
+		case crystalContainers[in] != "":
+			fix.kind = "definition.method"
+		default:
+			for p := around; p != nil; p = p.Parent() {
+				if p.Type(lang) == "method_def" {
+					fix.drop = true
+				}
+			}
+		}
+		fixes[at] = fix
+	}
+	return fixes
 }
 
 const crystalDefinitions = `
@@ -57,19 +151,10 @@ const crystalDefinitions = `
 (alias "alias" . (constant) @name) @definition.type_alias
 (const_assign . (constant) @name) @definition.constant
 
-(source_file (method_def "def" . [(identifier) (operator)] @name) @definition.function)
-(source_file (method_def "def" . (self) . "." . (identifier) @name) @definition.function)
-(class_def (method_def "def" . [(identifier) (operator)] @name) @definition.method)
-(class_def (method_def "def" . (self) . "." . (identifier) @name) @definition.method)
-(struct_def (method_def "def" . [(identifier) (operator)] @name) @definition.method)
-(struct_def (method_def "def" . (self) . "." . (identifier) @name) @definition.method)
-(module_def (method_def "def" . [(identifier) (operator)] @name) @definition.method)
-(module_def (method_def "def" . (self) . "." . (identifier) @name) @definition.method)
-(enum_def (method_def "def" . [(identifier) (operator)] @name) @definition.method)
+(method_def "def" . (identifier) @name) @definition.function
+(method_def "def" . (operator) @name) @definition.function
 (abstract_method_def "def" . (identifier) @name) @definition.method
-
-(class_def (type_declaration . (instance_var) @name) @definition.field)
-(struct_def (type_declaration . (instance_var) @name) @definition.field)
+(type_declaration . (instance_var) @name) @definition.field
 `
 
 const crystalCalls = `

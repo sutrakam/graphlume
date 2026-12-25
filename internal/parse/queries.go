@@ -237,8 +237,10 @@ var supplements = map[string]string{
 ` + cppScopes,
 
 	// CUDA and HLSL are C++ grammars; their inferred queries find functions
-	// and types, and these add the scopes and aliases.
-	"cuda": cppScopes,
+	// and types, and these add the scopes and aliases. CUDA is also given the
+	// member functions defined outside their class and the calls C++ spells with a
+	// scope or template arguments (lang_cuda.go).
+	"cuda": cppScopes + cudaMembersAndCalls,
 	"hlsl": cppScopes,
 
 	"c_sharp": `
@@ -1169,6 +1171,7 @@ var importQueries = map[string]string{
 	// gdscriptImport (lang_gdscript.go) maps to the script it names.
 	"gdscript": `
 (source (extends_statement) @path)
+(source (class_name_statement (extends_statement) @path))
 (source (const_statement) @path)
 (source (variable_statement) @path)
 `,

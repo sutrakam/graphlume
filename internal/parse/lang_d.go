@@ -19,7 +19,8 @@ import (
 //     class, a struct, a union or an interface; a constructor is the method `this`;
 //   - a variable written at the top of the module is a variable (`auto x = 1;`,
 //     `int n;`) and one written in the body of an aggregate is a field. A `const`
-//     or `immutable` one is a constant. A local of a function is not a definition.
+//     or `immutable` one is a constant, and so is a manifest constant (`enum MAX =
+//     10;`). A local of a function is not a definition.
 //   - a template (`template Foo(T) { ... }`, and the template of a `mixin template
 //     Bar(T) { ... }`) is a module: a named scope its parameters instantiate
 //     (`Foo!int.x`), neither a type nor a function. Its members are qualified
@@ -44,11 +45,60 @@ func init() {
 	registerImportFix("d", dImport)
 	// The grammar names no field on a type declaration, so shape.go's walk finds no
 	// owner: a member is qualified by the aggregates around it here (`Cart.pub`).
-	definitionRefiners["d"] = ownersBy(map[string]string{
+	definitionRefiners["d"] = chainRefiners(ownersBy(map[string]string{
 		"class_declaration": "identifier", "struct_declaration": "identifier",
 		"union_declaration": "identifier", "interface_declaration": "identifier",
 		"template_declaration": "identifier",
-	})
+	}), dConstants)
+}
+
+// dConstants makes a variable or a field whose type or storage class says
+// `const` or `immutable` a constant.
+func dConstants(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
+	var fixes map[uint32]definitionFix
+	constants := map[uint32]bool{} // by where the declaration starts
+	byRange := newDescIndex(root)
+	for _, tag := range tags {
+		if tag.Kind != "definition.variable" && tag.Kind != "definition.field" {
+			continue
+		}
+		decl := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		for decl != nil && decl.Type(lang) != "variable_declaration" && decl.Type(lang) != "auto_declaration" {
+			decl = decl.Parent()
+		}
+		if decl == nil {
+			continue
+		}
+		// `const int a, b, c;` is one declaration of many names.
+		constant, known := constants[decl.StartByte()]
+		if !known {
+			constant = dConstant(decl, lang, src)
+			constants[decl.StartByte()] = constant
+		}
+		if constant {
+			if fixes == nil {
+				fixes = map[uint32]definitionFix{}
+			}
+			fixes[tag.NameRange.StartByte] = definitionFix{kind: "definition.constant"}
+		}
+	}
+	return fixes
+}
+
+// dConstant reports whether a declaration's type or storage class is `const` or
+// `immutable`.
+func dConstant(decl *ts.Node, lang *ts.Language, src []byte) bool {
+	for _, c := range decl.Children() {
+		if c == nil || c.Type(lang) != "type" && c.Type(lang) != "storage_class" || c.ChildCount() == 0 {
+			continue
+		}
+		if ctor := c.Child(0); ctor.Type(lang) == "type_ctor" {
+			if q := ctor.Text(src); q == "const" || q == "immutable" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 const dDefinitions = `
@@ -68,9 +118,15 @@ const dDefinitions = `
 (source_file (variable_declaration (declarator (identifier) @name)) @definition.variable)
 (source_file (auto_declaration (identifier) @name) @definition.variable)
 (aggregate_body (variable_declaration (declarator (identifier) @name)) @definition.field)
+(aggregate_body (auto_declaration (identifier) @name) @definition.field)
+
+(module_def (manifest_constant (manifest_declarator . (identifier) @name)) @definition.constant)
+(source_file (manifest_constant (manifest_declarator . (identifier) @name)) @definition.constant)
+(aggregate_body (manifest_constant (manifest_declarator . (identifier) @name)) @definition.constant)
 
 (template_declaration (identifier) @name) @definition.module
 (template_declaration (variable_declaration (declarator (identifier) @name)) @definition.variable)
+(template_declaration (manifest_constant (manifest_declarator . (identifier) @name)) @definition.constant)
 `
 
 // dCalls: from gotreesitter v0.59 a qualified call, `m.scale(2)`, `Cart.make()`

@@ -704,6 +704,11 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 			return res, nil
 		}
 	}
+	if out, columns, ok := rewriteLines(p.entry.Name, path, src, p.cfg.sourceLimit()); ok {
+		res, err := p.parseFileAsIs(ctx, path, out)
+		moveColumns(res, columns)
+		return res, err
+	}
 	return p.parseFileAsIs(ctx, path, src)
 }
 
@@ -735,9 +740,10 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 	// length, so offsets hold) before any grammar reads it.
 	src = langdetect.BlankBOM(src)
 	src = normalizeLoneCR(src)
+	written := src
 	if norm := sourceNormalizers[p.entry.Name]; norm != nil {
 		// A same-length rewrite of text the grammar cannot read, made before
-		// the first parse; see mask_fsharp.go.
+		// the first parse; see mask_fsharp.go and mask_written.go.
 		src = norm(src)
 	}
 	if p.initErr != nil {
@@ -921,11 +927,19 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 		tree.Release()
 		return nil, cerr
 	}
+	if readsWritten[by.entry.Name] && mp == nil {
+		// The tree stands; everything read by its offsets is the file's own text.
+		src, origSrc = written, written
+		restoreWritten(by.entry.Name, written, tags)
+	}
 	if adjust := tagAdjusters[by.entry.Name]; adjust != nil {
 		tags = adjust(src, tags)
 	}
 	if add := sourceTagAdders[by.entry.Name]; add != nil {
 		tags = add(tree.RootNode(), by.lang, origSrc, tags)
+	}
+	if read := textTagReaders[by.entry.Name]; read != nil {
+		tags = read(ctx, origSrc)
 	}
 	hosted := unmarkHostedTags(tags)
 	res.Imports = fixImports(by.entry.Name, path, by.extractImports(tree, src))

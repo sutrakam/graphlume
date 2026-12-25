@@ -1,0 +1,10 @@
+// A string in single quotes, one with a double quote in it, and what follows them.
+caveat only_on(day string) {
+    day == 'tuesday' || day == 'the "third" day' || day == "o'clock"
+}
+
+/* definition 'commented' {} */
+definition doc2 {
+    relation viewer1: user | user with only_on
+    permission view = viewer1
+}

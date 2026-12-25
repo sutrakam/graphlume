@@ -1,6 +1,5 @@
 # Authzed (SpiceDB schema): definition (class), caveat (function), and inside a definition each relation (field) and permission (method).
 # Not listed: subject types, caveat references and names used in permission expressions, which are uses.
-# numerals.zed is not listed: the grammar cannot parse a name with a number in it. See KNOWN_GAPS.md.
 sample.zed	2	class	user
 sample.zed	4	class	platform
 sample.zed	5	field	administrator
@@ -41,3 +40,11 @@ sample.zed	61	method	view
 network.zed	4	function	in_network
 network.zed	8	class	vpn
 network.zed	9	field	member
+numerals.zed	3	class	server1
+numerals.zed	4	method	read
+numerals.zed	7	class	after_it
+numerals.zed	8	method	write
+quotes.zed	2	function	only_on
+quotes.zed	7	class	doc2
+quotes.zed	8	field	viewer1
+quotes.zed	9	method	view

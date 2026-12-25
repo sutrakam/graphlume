@@ -5,3 +5,7 @@ page.html.j2	14	function	button
 page.html.j2	16	function	panel
 page.html.j2	22	function	content
 page.html.j2	28	function	footer
+article.html.j2	3	function	title
+article.html.j2	4	function	body
+article.html.j2	6	function	sidebar
+article.html.j2	10	function	last
