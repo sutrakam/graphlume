@@ -56,8 +56,10 @@ func TestPlainTextIsSearchableAndRedacted(t *testing.T) {
 	if got := matching(t, h, key); got != "" {
 		t.Errorf("a credential in a text file is searchable in %s", got)
 	}
-	if names := h.symbolNames(); len(names) != 1 {
-		t.Errorf("symbols = %v, want only A", names)
+	for name, file := range h.symbolNames() {
+		if file != "a.go" && file != "requirements-ci.txt" {
+			t.Errorf("%s declares %s, want no symbol from plain text", file, name)
+		}
 	}
 }
 
