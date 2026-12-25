@@ -346,6 +346,8 @@ type Server struct {
 	// facts memoises the store reads of the provenance and notes block per
 	// (run stamp, data_version); see provmemo.go.
 	facts factsMemo
+	// communities is the last file-community report.
+	communities communitiesMemo
 
 	// taint serialises taint analyses and keeps the last one.
 	taint taintCache

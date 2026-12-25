@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/sutrakam/graphlume/internal/capability/communities"
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -74,7 +76,7 @@ func (s *Server) findCommunities(ctx context.Context, req *sdk.CallToolRequest, 
 	}
 	asked = min(asked, s.limits.MaxItems)
 
-	rep, err := communities.Detect(ctx, s.deps.Registry, runID, communities.Options{
+	rep, err := s.communitiesReport(ctx, runID, communities.Options{
 		Limit: limit, Members: asked, PathPrefix: strings.TrimSpace(args.Path), MinConfidence: floor,
 	})
 	if err != nil {
@@ -96,7 +98,7 @@ func (s *Server) findCommunities(ctx context.Context, req *sdk.CallToolRequest, 
 		IndexRevision: runID,
 		IndexStatus:   status,
 		Summary:       communitiesSummary(rep),
-		Notes:         rep.Notes,
+		Notes:         slices.Clone(rep.Notes),
 	}
 	cut := false
 	for _, c := range rep.Communities {
@@ -145,6 +147,44 @@ func (s *Server) findCommunities(ctx context.Context, req *sdk.CallToolRequest, 
 		resp.markTruncated(rep.TruncatedReason)
 	}
 	return s.reply(ctx, req, resp)
+}
+
+// communitiesMemo keeps the last report: partitioning the file graph is about
+// a second of CPU on a repository of 5,000 files, and an agent asks for the
+// same map again as it moves between them.
+type communitiesMemo struct {
+	mu  sync.Mutex
+	key string
+	rep *communities.Report
+}
+
+// communitiesReport is communities.Detect for the run as it stands, computed
+// once while the index state (indexVersion) and the options stay the same.
+// Callers must not modify it. When the state cannot be read nothing is kept.
+func (s *Server) communitiesReport(ctx context.Context, runID int64, opts communities.Options) (*communities.Report, error) {
+	version := s.indexVersion(ctx, runID)
+	key := fmt.Sprintf("%s %+v", version, opts)
+	known := version != "" && !strings.HasSuffix(version, "/unread")
+	m := &s.communities
+	if known {
+		m.mu.Lock()
+		rep := m.rep
+		same := m.key == key
+		m.mu.Unlock()
+		if same {
+			return rep, nil
+		}
+	}
+	rep, err := communities.Detect(ctx, s.deps.Registry, runID, opts)
+	if err != nil {
+		return nil, err
+	}
+	if known {
+		m.mu.Lock()
+		m.key, m.rep = key, rep
+		m.mu.Unlock()
+	}
+	return rep, nil
 }
 
 // communitiesSummary is the one-line answer.
