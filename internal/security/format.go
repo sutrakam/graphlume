@@ -28,14 +28,16 @@ const (
 	formatXML
 	formatYAML
 	formatJSON
-	formatSQL // a backslash in quotes is one
+	formatSQL     // a backslash in single quotes is one
+	formatWindows // and here in any: PowerShell and cmd
 )
 
 func (f format) has(g format) bool { return f&g != 0 }
 
 var formatByExt = map[string]format{
 	".sh": formatShell, ".bash": formatShell, ".zsh": formatShell, ".ksh": formatShell, ".fish": formatShell,
-	".csh": formatShell, ".tcsh": formatShell, ".bat": formatShell, ".cmd": formatShell, ".ps1": formatShell,
+	".csh": formatShell, ".tcsh": formatShell, ".bat": formatShell | formatWindows,
+	".cmd": formatShell | formatWindows, ".ps1": formatShell | formatWindows, ".psm1": formatShell | formatWindows,
 	".desktop": formatShell, ".service": formatShell, ".tmux": formatShell,
 	".mk": formatMake | formatShell, ".mak": formatMake | formatShell, ".make": formatMake | formatShell,
 	".dockerfile": formatDocker | formatShell, ".containerfile": formatDocker | formatShell,
@@ -241,7 +243,8 @@ func literalAt(text string, i, end int, f format) (vs, ve, next int, quoted bool
 	if i >= end {
 		return i, i, i, false
 	}
-	if q := text[i]; q == '"' || q == '\'' {
+	if o := openingQuote(text, i, end); o >= 0 && text[o] != '`' {
+		i = o
 		j, closed := closingQuote(text, i, end, f)
 		if !closed {
 			j = trimmedLine(text, i+1, end)

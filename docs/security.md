@@ -954,12 +954,22 @@ whatever its case and separators. What counts as beside depends on the file:
 | Robot Framework | `${PASSWORD}    x` in a Variables section, `VAR` and `Set Variable` |
 | `.csv`, `.tsv` | every cell of a column whose header is a credential-like name |
 
+Where a value ends is one rule for all of them: if the end is uncertain, the
+rest of the line is redacted. That is a quote that never closes, or one with
+more of a word right after it. A doubled quote, `'it'\''s'` in a shell and a
+quote escaped in a string of its own belong to the value. So some code or text
+after a credential can go with it. Whether something is a credential is decided
+by its first word as well as by all of it, so a URL or a `${HOST}` further along
+does not let one through.
+
 A name that describes a credential instead of holding one (`TOKEN_LIMIT`,
 `--password-file`, `max_tokens`, `SecretArn`, a page's `NextToken`) is not read
 by the forms that have no `=` or `:`. Placeholders and references stay visible
 everywhere: `$DB_PASSWORD`, `${{ secrets.X }}`, `{{ .Values.x }}`, `<token>`,
-`valueFrom`, function calls, dotted names, paths, and the other side of a
-comparison (`password == other`). A redacted value keeps its line ends, so a key
+`valueFrom`, function calls, dotted names, paths, URLs with no user name in
+them, and the other side of a comparison (`password == other`). A value is a
+reference only when nothing but references, separators, plain words or an
+address is in it: `$tr0ng-x1` and `abc1${X}` are redacted. A redacted value keeps its line ends, so a key
 block does not move the lines after it.
 
 **Not detected**, among others: a password in a position only the program
@@ -967,8 +977,10 @@ knows (`curl -u user:x`, `mysql -px`, a `-p x` flag, a third argument); a
 credential under a name that says nothing (`value2: x`) outside a Secret; a
 bare word after a flag in prose when it is letters only; the entries of a
 kustomize `secretGenerator`, and YAML arguments split over two list items;
-several words as an unquoted value, of which only the first is taken; and any
-name in a language other than English. An excerpt cut from a file is redacted
+several words as an unquoted value, of which only the first is taken; a
+password that is itself written like a variable (`$name`), or that is letters
+only and stands among other words beside a reference; what follows `</password>`
+on its line; and any name in a language other than English. An excerpt cut from a file is redacted
 as part of the whole file where the file is at hand, and by its own lines
 where it is not.
 

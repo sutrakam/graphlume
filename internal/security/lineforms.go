@@ -15,16 +15,11 @@ func appendAuthorization(out []span, text string, f format) []span {
 	if !containsAny(text, "uthorization", "UTHORIZATION") {
 		return out
 	}
-	var open quotes
-	ls := 0
 	for i := 0; i+len(name) < len(text); i++ {
-		if text[i] == '\n' {
-			ls = i + 1
-		}
 		if lowerASCII(text[i]) != 'a' || !strings.EqualFold(text[i:i+len(name)], name) {
 			continue
 		}
-		escaped := i > 1 && text[i-2] == '\\' // {\"Authorization\": ...} in a string
+		around := i - 1 // the quote around the header, if there is one
 		i += len(name)
 		le, _ := lineAt(text[:min(len(text), i+maxHeaderLen)], i)
 		j := i
@@ -33,6 +28,9 @@ func appendAuthorization(out []span, text string, f format) []span {
 		}
 		switch {
 		case j < le && (text[j] == ':' || text[j] == '=' || text[j] == ','):
+			if j > i {
+				around = -1 // only around the name
+			}
 			j++
 			if j < le && text[j] == '>' {
 				j++
@@ -44,6 +42,9 @@ func appendAuthorization(out []span, text string, f format) []span {
 		}
 		for j < le && strings.IndexByte("\"'`\\ \t", text[j]) >= 0 {
 			j++
+		}
+		if strings.IndexByte("\"'`", text[j-1]) >= 0 {
+			around = j - 1
 		}
 		word := j
 		for j < le && (isWordByte(text[j]) || text[j] == '-') {
@@ -58,33 +59,43 @@ func appendAuthorization(out []span, text string, f format) []span {
 			continue
 		}
 		ve := vs
-		if q := open.to(text, ls, vs); f.has(formatHTTP) {
+		if f.has(formatHTTP) {
 			ve = trimmedLine(text, vs, len(text)) // "Basic user password"
-		} else if q != 0 && !escaped {
-			for ve < len(text) && text[ve] != q && text[ve] != '\n' {
-				if text[ve] == '\\' {
-					ve++
-				}
-				ve++
-			}
-			ve = trimmedLine(text, vs, min(ve, len(text)))
 		} else {
-			for ve < len(text) && !isSpaceByte(text[ve]) && (!escaped || text[ve] != '\\' && text[ve] != '"' && text[ve] != '\'') {
-				ve++
-			}
-			ve = vs + len(strings.TrimRight(text[vs:ve], "\"'`\\,;)}]>"))
+			// Neither scheme's credential has a blank in it.
+			ve = headerEnd(text, around, vs, skipWord(text, vs, len(text)), f)
 		}
 		val := text[vs:ve]
-		ok := len(val) >= 6 && hasLetterAndDigit(val)
-		if f.has(formatHTTP | formatShell) {
-			ok = len(val) >= minValueLen && !isMarker(val) && !nonSecretWords[strings.ToLower(val)]
-		}
-		if ok && acceptStandalone(val) {
+		if isHeaderValue(val, f) || isHeaderValue(firstToken(val), f) {
 			out = append(out, span{start: vs, end: ve, cat: CategoryToken, structured: true})
 		}
 		i = max(i, ve-1)
 	}
 	return out
+}
+
+// headerEnd is where a header's value from vs ends, no later than end: at the
+// quote that closes the one at around, or at the blank.
+func headerEnd(text string, around, vs, end int, f format) int {
+	if around >= 0 && strings.IndexByte("\"'`", text[around]) >= 0 {
+		if at, closed := closingQuote(text, around, len(text), f); closed && at >= vs && at < end {
+			end = at
+		}
+	}
+	return vs + len(strings.TrimRight(text[vs:end], "\"'`\\,;)}]>"))
+}
+
+// backslashes counts those right before i.
+func backslashes(text string, i int) int {
+	return i - len(strings.TrimRight(text[:i], `\`))
+}
+
+func isHeaderValue(val string, f format) bool {
+	ok := len(val) >= 6 && hasLetterAndDigit(val)
+	if f.has(formatHTTP | formatShell) {
+		ok = len(val) >= minValueLen && !isMarker(val) && !nonSecretWords[strings.ToLower(val)]
+	}
+	return ok && acceptStandalone(val)
 }
 
 // maxHeaderLen bounds how far after a header's or a flag's name its value may
@@ -132,26 +143,25 @@ func appendFlags(out []span, text string, f format) []span {
 		if !ok {
 			continue
 		}
-		q := open.to(text, ls, vs)
-		if q != 0 && text[vs] == q {
+		if o := openingQuote(text, vs, le); o >= 0 && open.closes(text, o, f) {
 			continue // the end of a string that ends in the flag
 		}
 		s, e, next, quoted := literalAt(text, vs, len(text), f)
 		val := text[s:e]
 		if !quoted {
-			if n := strings.IndexByte(val, q); q != 0 && n >= 0 {
-				val = val[:n] // the quote around the command, in prose or a string
-			}
-			val = strings.TrimRight(val, ",;)}]\\")
+			val = strings.TrimRight(val, "\"'`,;)}]\\")
 		}
-		if !configValue(name, val) || !quoted && !plausibleValue(name, val, false, true, "") || val[0] == '-' || isOptionList(val) {
+		isValue := func(val string) bool {
+			return configValue(name, val) && (quoted || plausibleValue(name, val, false, true, "")) && val[0] != '-' && !isOptionList(val)
+		}
+		if first := firstToken(val); !isValue(val) && (!credentialLiteral(first) || !isValue(first)) {
 			continue
 		}
 		// In a script the word after the flag is its argument. Elsewhere, in
 		// a script's comment and in a usage text's second column it is as
 		// likely prose, and has to look like a credential.
 		argument := f.has(formatShell) && vs-ne == 1 && !opensComment(text, ls, p)
-		if argument || credentialLiteral(val) {
+		if argument || credentialLiteral(val) || credentialLiteral(firstToken(val)) {
 			out = append(out, span{start: s, end: s + len(val), cat: cat})
 			base = next
 		}
@@ -560,7 +570,7 @@ func appendLeftovers(out []span, text string, f format) []span {
 		i := skipBlanks(text, base, le)
 		if i > base && i < le && !f.has(formatShell|formatDocker) {
 			// In a shell the next word is a command.
-			if s, e, _, quoted := literalAt(text, i, le, f); quoted && configValue("password", text[s:e]) {
+			if s, e, _, quoted := literalAt(text, i, le, f); quoted && configValue("password", text[s:e]) && strings.IndexFunc(text[s:e], isWordRune) >= 0 {
 				out = append(out, span{start: s, end: e, cat: cat, structured: true})
 			}
 			continue

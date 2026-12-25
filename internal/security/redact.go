@@ -289,11 +289,9 @@ func candidatesIn(text string, f format) []span {
 	end := -1
 	for _, s := range out {
 		if s.start < end {
-			// An assignment only guesses where a bare value ends, and may have
-			// taken the quote or bracket after it.
-			if s.end > end && s.rank() > 0 {
+			if last := &kept[len(kept)-1]; s.end > end && (s.rank() > 0 || goesFurther(text[end:s.end])) {
 				end = s.end
-				kept[len(kept)-1].end = end
+				last.end = end
 			}
 			continue
 		}
@@ -301,6 +299,13 @@ func candidatesIn(text string, f format) []span {
 		end = s.end
 	}
 	return kept
+}
+
+// goesFurther reports that rest, which an assignment has past the end of the
+// span it overlaps, is more of a credential. An assignment only guesses where
+// a bare value ends, and may have taken a quote, a bracket or a closing tag.
+func goesFurther(rest string) bool {
+	return hasLetterAndDigit(rest) && !strings.HasPrefix(rest, "</")
 }
 
 // appendAnchored runs an anchored detector at each occurrence of its literal
@@ -364,6 +369,7 @@ func acceptStandalone(val string) bool {
 // the value may be wrapped (`Some("x")`). Those are read for a literal in
 // quotes; `token += chunk` is code, except in a makefile, where it is a value.
 func appendAssignments(out []span, text string, f format) []span {
+	var open quotes
 	for i := 0; i < len(text); i++ {
 		c := text[i]
 		if c != '=' && c != ':' {
@@ -379,7 +385,7 @@ func appendAssignments(out []span, text string, f format) []span {
 			}
 		}
 
-		if c == ':' && sepEnd < len(text) && text[sepEnd] == ':' {
+		if c == ':' && sepEnd == i+1 && sepEnd < len(text) && text[sepEnd] == ':' {
 			continue // `password::`, read at its last colon
 		}
 		literalOnly := false // the operator or the type asks for a quoted value
@@ -400,13 +406,13 @@ func appendAssignments(out []span, text string, f format) []span {
 		default:
 			continue
 		}
-		vs, ve, quoted, ok := valueAfter(text, optionLiteral(text, sepEnd), c == ':', f)
+		vs, ve, quoted, ok := valueAfter(text, optionLiteral(text, sepEnd), c == ':', f, &open)
 		if !ok {
 			continue
 		}
 
 		val := text[vs:ve]
-		if literalOnly && !quoted && (c == ':' || text[i-1] != '?' || !credentialLiteral(val)) {
+		if literalOnly && !quoted && !(credentialLiteral(val) && hasLetterAndDigit(val) && strings.IndexByte(val, '(') < 0) {
 			continue
 		}
 		if !quoted {
@@ -422,6 +428,10 @@ func appendAssignments(out []span, text string, f format) []span {
 		if n := strings.IndexByte(tail, '\n'); n >= 0 {
 			tail = tail[:n]
 		}
+		if !quoted && strings.IndexByte(val, '(') < 0 {
+			val = strings.TrimRight(val, ",;)}]\"'`\\") // and the string around it
+			ve = vs + len(val)
+		}
 
 		// "=", ":=", "=>" and "==" are assignment or comparison against a
 		// literal. A bare ":" is also how English writes a list, which is why
@@ -434,12 +444,19 @@ func appendAssignments(out []span, text string, f format) []span {
 			continue // a prompt's `:secret: " \`, continued on the next line
 		}
 
-		if cat, ok := classifyAssignment(key, val, quoted, assigns, tail); ok {
+		cat, ok := classifyAssignment(key, val, quoted, assigns, tail)
+		if first := firstToken(val); !ok && first != val && hasLetterAndDigit(first) && credentialLiteral(first) {
+			cat, ok = classifyAssignment(key, first, quoted, assigns, tail)
+		}
+		if ok {
 			out = append(out, span{start: vs, end: ve, cat: cat})
 			// Resume after the value: a secret must not also be read as a key.
 			// Only on a hit — skipping a REJECTED value could step over a real
 			// assignment nested inside it, e.g. `note: password=hunter2`.
 			i = ve - 1
+			if n := len(strings.TrimSuffix(val, ">")); !quoted && n > 1 && (val[n-1] == ':' || val[n-1] == '=') {
+				i = vs + n - 2 // "a1b2,password: x": it ends in the name of the next
+			}
 		}
 	}
 	return out
@@ -598,50 +615,72 @@ func appendNamedLiterals(out []span, text string, f format) []span {
 // for the default after it: that default is a literal, and in scripts and
 // compose files it is very often the real development value.
 func appendShellDefaults(out []span, text string) []span {
-	stop := 0 // the first '}' or line end at or after the last default read
-	for base := 0; base < len(text); {
-		p := strings.Index(text[base:], "${")
-		if p < 0 {
-			break
+	// Expansions nest: ${A:-${DB_PASSWORD:-hunter22}}. stack holds those that
+	// are open, and from is where the text at hand began, past anything nested.
+	type expansion struct {
+		name string // "" when it has no default
+		from int
+	}
+	var stack []expansion
+	value := func(e expansion, end int) {
+		if e.name == "" || e.from >= end {
+			return
 		}
-		p += base
-		base = p + 2
-		j := p + 2
-		for j < len(text) && j-p < maxKeyLen && (isKeyByte(text[j]) && text[j] != '.' && text[j] != '-') {
-			j++
+		whole := text[e.from:end]
+		val := strings.Trim(whole, "\"' \t")
+		if len(val) < minValueLen || hasPlaceholder(val) || nonSecretWords[strings.ToLower(val)] || isTemplate(val) || isMessage(val) {
+			return // a message ("must be set") is prose
 		}
-		name := text[p+2 : j]
-		if name == "" || j >= len(text) {
-			continue
+		start := e.from + strings.Index(whole, val)
+		out = append(out, span{start: start, end: start + len(val), cat: categoryForKey(e.name)})
+	}
+	for i := 0; i < len(text); i++ {
+		if len(stack) == 0 {
+			n := strings.Index(text[i:], "${")
+			if n < 0 {
+				break
+			}
+			i += n
 		}
-		k := j
-		if text[k] == ':' {
-			k++
+		top := len(stack) - 1
+		switch c := text[i]; {
+		case c == '\\' && i+1 < len(text) && text[i+1] == '}':
+			i++
+		case c == '\n':
+			// Cut before its '}': the word is all that is known to be in it.
+			for _, e := range stack[top:] {
+				value(e, skipWord(text, e.from, i))
+			}
+			stack = stack[:0]
+		case c == '}':
+			value(stack[top], i)
+			if stack = stack[:top]; top > 0 {
+				stack[top-1].from = i + 1
+			}
+		case c == '$' && i+1 < len(text) && text[i+1] == '{':
+			if top >= 0 {
+				value(stack[top], i)
+			}
+			j := i + 2
+			for j < len(text) && j-i < maxKeyLen && isKeyByte(text[j]) && text[j] != '.' && text[j] != '-' {
+				j++
+			}
+			e := expansion{from: j}
+			k := j
+			if k < len(text) && text[k] == ':' {
+				k++
+			}
+			if name := text[i+2 : j]; k < len(text) && (text[k] == '-' || text[k] == '=') {
+				if e.from = k + 1; classifyKey(name) == keyStrong {
+					e.name = name
+				}
+			}
+			stack = append(stack, e)
+			i = e.from - 1
 		}
-		if k >= len(text) || (text[k] != '-' && text[k] != '=') {
-			continue
-		}
-		vs := k + 1
-		for ; stop < vs || stop < len(text) && text[stop] != '}' && text[stop] != '\n'; stop++ {
-		}
-		ve := stop
-		if ve == len(text) || text[ve] == '\n' {
-			ve = skipWord(text, vs, ve) // cut before its '}'
-		}
-		if strings.HasPrefix(text[vs:ve], "${") {
-			continue // its own default is read next
-		}
-		base = ve
-		val := strings.Trim(text[vs:ve], `"'`)
-		if classifyKey(name) != keyStrong || len(val) < minValueLen || isTemplate(val) ||
-			hasPlaceholder(val) || nonSecretWords[strings.ToLower(val)] {
-			continue
-		}
-		if strings.ContainsAny(text[vs:ve], " \t") {
-			continue // a message ("${PASSWORD:?must be set}") is prose, not a value
-		}
-		start := vs + strings.Index(text[vs:ve], val)
-		out = append(out, span{start: start, end: start + len(val), cat: categoryForKey(name)})
+	}
+	if n := len(stack); n > 0 {
+		value(stack[n-1], skipWord(text, stack[n-1].from, len(text)))
 	}
 	return out
 }
@@ -657,7 +696,9 @@ func namedLiteralsInLine(out []span, text string, ls, le int, f format) []span {
 	for i := ls; i < le && seen < maxLiteralScan; i++ {
 		q := text[i]
 		if q == '}' && f.has(formatJSON|formatYAML) {
-			named = false // what follows belongs to another object
+			if n := skipBlanks(text, i+1, le); n < le && text[n] == ',' {
+				named = false // what follows belongs to another object
+			}
 		}
 		if q != '"' && q != '\'' && q != '`' {
 			continue
@@ -671,7 +712,7 @@ func namedLiteralsInLine(out []span, text string, ls, le int, f format) []span {
 		}
 		if j >= le {
 			// Never closed: the rest of the line, if it can be a credential.
-			if val := strings.TrimRight(text[i+1:le], " \t\r"); named && credentialLiteral(val) {
+			if val := strings.TrimRight(text[i+1:le], " \t\r"); named && credentialLiteral(val) && hasLetterAndDigit(val) {
 				out = append(out, span{start: i + 1, end: i + 1 + len(val), cat: cat})
 			}
 			return out
@@ -736,7 +777,7 @@ func credentialLiteral(val string) bool {
 	if nonSecretWords[strings.ToLower(val)] || dottedIdentRE.MatchString(val) || looksLikePath(val) {
 		return false
 	}
-	if schemeRE.MatchString(val) && !strings.Contains(val, "@") {
+	if isPlainURL(val) {
 		return false
 	}
 	var letter, digit, symbol bool
@@ -785,6 +826,9 @@ func keyBefore(text string, sep int) (string, bool) {
 	}
 	if j > 0 && (text[j-1] == '"' || text[j-1] == '\'' || text[j-1] == '`' || text[j-1] == ']') {
 		j--
+		for j > 0 && text[j-1] == '\\' { // JSON in a string: {\"password\": ...}
+			j--
+		}
 	}
 	end := j
 	for j > 0 && isKeyByte(text[j-1]) && end-j < maxKeyLen {
@@ -809,7 +853,7 @@ func keyBefore(text string, sep int) (string, bool) {
 // the line, since excerpts are cut anywhere, unless it is the quote that ends a
 // message around the name (`"Password: "`). colon says the separator is one,
 // which in YAML makes the value a scalar.
-func valueAfter(text string, from int, colon bool, f format) (start, end int, quoted, ok bool) {
+func valueAfter(text string, from int, colon bool, f format, open *quotes) (start, end int, quoted, ok bool) {
 	j := from
 	for j < len(text) && (text[j] == ' ' || text[j] == '\t') {
 		j++
@@ -817,7 +861,9 @@ func valueAfter(text string, from int, colon bool, f format) (start, end int, qu
 	if j >= len(text) {
 		return 0, 0, false, false
 	}
-	if q := text[j]; q == '"' || q == '\'' || q == '`' {
+	if o := openingQuote(text, j, len(text)); o >= 0 {
+		j = o
+		q := text[j]
 		if strings.HasPrefix(text[j+1:], string([]byte{q, q})) && !(q == '\'' && f.has(formatYAML)) {
 			// Python's three quotes.
 			end = trimmedLine(text, j+3, len(text))
@@ -825,6 +871,19 @@ func valueAfter(text string, from int, colon bool, f format) (start, end int, qu
 				end = j + 3 + n
 			}
 			return j + 3, end, true, end > j+3
+		}
+		if open.closes(text, j, f) {
+			// "token=" + t, or `token:` in prose. What is between it and the
+			// next quote is still a value if it looks like one.
+			end = j + 1
+			for end < len(text) && text[end] != q && text[end] != '\n' {
+				end++
+			}
+			if end < len(text) && text[end] == q && !isMessage(text[j:end]) {
+				return j + 1, end, true, true
+			}
+			start, end, quoted, ok = bareValue(text, j+1)
+			return start, end, quoted, ok && hasLetterAndDigit(text[start:end])
 		}
 		read := closingQuote
 		if colon && f.has(formatYAML) && opensEntry(text, from) {
@@ -834,24 +893,26 @@ func valueAfter(text string, from int, colon bool, f format) (start, end int, qu
 		if closed && strings.IndexByte(text[j:end], '\n') < 0 {
 			return j + 1, end, true, true
 		}
-		ls := strings.LastIndexByte(text[:j], '\n') + 1
-		if (&quotes{}).to(text, ls, j) != q {
-			if closed {
-				return j + 1, end, true, true // over an escaped line end
-			}
-			end = trimmedLine(text, j+1, len(text))
-			return j + 1, end, true, end > j+1
+		if closed {
+			return j + 1, end, true, true // over an escaped line end
 		}
-		j++
+		end = trimmedLine(text, j+1, len(text))
+		if q == '`' {
+			// The first line of a longer text, such as a file in a test.
+			return bareValue(text, j+1)
+		}
+		return j + 1, end, true, end > j+1
 	}
-	start = j
-	for j < len(text) && !isSpaceByte(text[j]) {
-		j++
+	return bareValue(text, j)
+}
+
+// bareValue is the word at i.
+func bareValue(text string, i int) (start, end int, quoted, ok bool) {
+	end = i
+	for end < len(text) && !isSpaceByte(text[end]) {
+		end++
 	}
-	if j == start {
-		return 0, 0, false, false
-	}
-	return start, j, false, true
+	return i, end, false, end > i
 }
 
 // opensEntry reports that nothing but a name, its dash and its quotes stands
@@ -1017,7 +1078,7 @@ func plausibleValue(key, val string, quoted, assigns bool, tail string) bool {
 	// A URL with no "@" carries no credential and is architecture worth
 	// showing. The credential-bearing form is caught by the connection-string
 	// pattern, which redacts only the password inside it.
-	if schemeRE.MatchString(val) && !strings.Contains(val, "@") {
+	if isPlainURL(val) {
 		return false
 	}
 	if quoted {
@@ -1034,7 +1095,7 @@ func plausibleValue(key, val string, quoted, assigns bool, tail string) bool {
 		}
 		return false // a structure, an expression or a YAML block indicator
 	}
-	if strings.ContainsAny(val, "()") {
+	if n := strings.IndexAny(val, "()"); n >= 0 && (val[n] == '(' || !hasLetterAndDigit(val)) {
 		return false // a call: os.Getenv("PASSWORD"), config.get(...)
 	}
 	if dottedIdentRE.MatchString(val) {

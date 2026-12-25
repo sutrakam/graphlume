@@ -16,8 +16,10 @@ import "strings"
 // end of the line instead.
 func closingQuote(text string, open, end int, f format) (at int, closed bool) {
 	q := text[open]
-	// YAML, SQL and shells take a backslash in single quotes as itself.
-	raw := q == '\'' && f.has(formatYAML|formatShell|formatSQL)
+	if depth := backslashes(text, open); depth > 0 {
+		return escapedQuote(text, open, end, depth)
+	}
+	raw := takesBackslash(q, f)
 	for k := open + 1; k < end; k++ {
 		switch c := text[k]; {
 		case c == '\\' && !raw:
@@ -32,19 +34,65 @@ func closingQuote(text string, open, end int, f format) (at int, closed bool) {
 			case rest != "" && rest[0] == q: // a doubled quote: YAML, SQL, CSV
 				k++
 				continue
-			case q == '\'' && strings.HasPrefix(rest, `\''`): // 'it'\''s' in a shell
-				k += 3
+			case q == '\'' && shellQuoteLen(rest) > 0: // 'it'\''s'
+				k += shellQuoteLen(rest)
 				continue
-			case q == '\'' && strings.HasPrefix(rest, `"'"'`): // 'it'"'"'s'
-				k += 4
-				continue
-			case rest != "" && (isWordByte(rest[0]) || rest[0] == '$' || rest[0] == '@'):
+			case goesOn(rest):
 				return trimmedLine(text, k, end), true
 			}
 			return k, true
 		}
 	}
 	return end, false
+}
+
+// goesOn reports that what follows a closing quote shows it was not one. In a
+// string inside a string a quote can be escaped more or fewer times than it
+// seems, so escapes are looked past.
+func goesOn(rest string) bool {
+	i := 0
+	for i < len(rest) && strings.IndexByte("\\\"'`", rest[i]) >= 0 {
+		if rest[i] == '\\' && (i == 0 || rest[i-1] != '\\') && i+1 < len(rest) && strings.IndexByte("nrt", rest[i+1]) >= 0 {
+			return false // the end of a line of text in code
+		}
+		i++
+	}
+	return i < len(rest) && strings.IndexByte(" \t\r\n,;.+*|&<>()[]{}", rest[i]) < 0
+}
+
+// escapedQuote is closingQuote for a quote written in a string, behind depth
+// backslashes: the one that closes it has as many, and one that is part of the
+// value has more.
+func escapedQuote(text string, open, end, depth int) (at int, closed bool) {
+	run := 0
+	for k := open + 1; k < end; k++ {
+		switch c := text[k]; {
+		case c == '\\':
+			run++
+			continue
+		case c == '\n' || c == '\r':
+			return k, false
+		case c == text[open] && run == depth:
+			if goesOn(text[k+1 : end]) {
+				return trimmedLine(text, k, end), true
+			}
+			return k - depth, true
+		}
+		run = 0
+	}
+	return end, false
+}
+
+// openingQuote is the offset of the quote that opens a value at i, past the
+// backslashes that escape it in a string of its own, or -1.
+func openingQuote(text string, i, end int) int {
+	for i < end && text[i] == '\\' {
+		i++
+	}
+	if i < end && strings.IndexByte("\"'`", text[i]) >= 0 {
+		return i
+	}
+	return -1
 }
 
 // scalarEnd is closingQuote for a whole YAML scalar, which nothing but a
@@ -72,34 +120,86 @@ func trimmedLine(text string, from, end int) int {
 	return from + len(strings.TrimRight(text[from:end], " \t"))
 }
 
-// quotes follows which quote is open along a line, so that the quote closing
-// a message (`"Password: "`) is not taken for one that opens a value.
+// shellQuoteLen is how much of s, after a closing single quote, writes one
+// quote and opens the string again: \” or "'"', each escaped any number of
+// times when the command is in a string itself.
+func shellQuoteLen(s string) int {
+	n := 0
+	next := func(q byte) bool {
+		for n < len(s) && s[n] == '\\' {
+			n++
+		}
+		n++
+		return n <= len(s) && s[n-1] == q
+	}
+	if s != "" && s[0] == '\\' && next('\'') && n < len(s) && s[n] == '\'' {
+		return n + 1
+	}
+	if n = 0; next('"') && next('\'') && next('"') && next('\'') {
+		return n
+	}
+	return 0
+}
+
+// takesBackslash reports that a backslash between two q is itself, not an
+// escape: in single quotes of YAML, SQL and shells, in any on Windows.
+func takesBackslash(q byte, f format) bool {
+	return q == '\'' && f.has(formatYAML|formatShell|formatSQL) || f.has(formatWindows)
+}
+
+// quotes follows which quote is open along a line, for offsets that only grow.
 type quotes struct {
-	at   int
+	pos  int
 	open byte
 }
 
-// to reads on to offset i and returns the quote open there, or 0. ls is where
-// the line of i starts.
-func (s *quotes) to(text string, ls, i int) byte {
-	if s.at < ls {
-		*s = quotes{at: ls}
+// closes reports that the quote at i ends a string that began before a
+// credential's name ("Password: "), so that no value begins there. One line
+// says little about what is open: an apostrophe or a line cut in the middle
+// turns it round. So what follows the quote has the last word, and anything
+// that can start a value does.
+func (s *quotes) closes(text string, i int, f format) bool {
+	if next := i + 1; next < len(text) && !isSpaceByte(text[next]) && strings.IndexByte("+,.;:)]}&|<>", text[next]) < 0 {
+		return false
 	}
-	for ; s.at < i; s.at++ {
-		switch c := text[s.at]; {
-		case c == '\\':
-			s.at++
+	return s.at(text, i, f) == text[i]
+}
+
+// at is the quote open at i, or 0.
+func (s *quotes) at(text string, i int, f format) byte {
+	if s.pos >= i {
+		return s.open
+	}
+	ls := 0
+	if n := strings.LastIndexByte(text[s.pos:i], '\n'); n >= 0 {
+		*s = quotes{pos: s.pos + n + 1}
+		ls = s.pos
+	}
+	for ; s.pos < i; s.pos++ {
+		switch c := text[s.pos]; {
+		case c == '\\' && (s.open == 0 || !takesBackslash(s.open, f)):
+			s.pos++
 		case s.open != 0:
 			if c == s.open {
 				s.open = 0
 			}
 		case c == '"' || c == '`':
 			s.open = c
-		case c == '\'' && (s.at == ls || !isWordByte(text[s.at-1])): // not don't
+		case c == '\'' && (s.pos == ls || !isWordByte(text[s.pos-1])): // not don't
 			s.open = c
 		}
 	}
 	return s.open
+}
+
+// firstToken is val up to a blank, a quote or a comma. What a value is, is
+// decided by it as well as by the whole: a URL or a reference further along
+// does not make a credential less of one.
+func firstToken(val string) string {
+	if n := strings.IndexAny(val, " \t\"'`,"); n >= 0 {
+		val = val[:n]
+	}
+	return strings.TrimRight(val, ";)}]\\")
 }
 
 // isReferenceTo is a value that names where the credential is instead of being
@@ -114,30 +214,72 @@ func isReferenceTo(val string) bool {
 	if !found {
 		return false
 	}
-	if strings.Trim(rest, " \t:/@-_.,=&?+|\"'`;()[]") == "" || strings.Contains(rest, "://") {
+	// The end of a line of code that builds text: "token=${TOKEN}\n" +
+	for _, q := range [...]string{`\n"`, `\n'`, "\\n`"} {
+		rest, _, _ = strings.Cut(rest, q)
+	}
+	rest = strings.TrimSuffix(strings.TrimSuffix(rest, `\n`), `\r`)
+	if strings.Trim(rest, " \t:/@-_.,=&?+|\"'`;()[]") == "" || isAddress(rest) {
 		return true
 	}
 	if rest[0] == '/' && len(rest) < len(val) && val[0] != '/' {
 		return true // $HOME/.config/token
 	}
-	words := strings.FieldsFunc(rest, func(r rune) bool { return !(r < 0x80 && isWordByte(byte(r))) || r == '_' })
-	prose := strings.Contains(strings.TrimSpace(rest), " ")
-	for _, w := range words {
-		if !isAuthScheme(w) && classifyKey(w) == keyNone && !(prose && !hasDigit(w)) {
+	if strings.Contains(strings.TrimSpace(rest), " ") {
+		return isProse(rest)
+	}
+	for _, w := range strings.FieldsFunc(rest, func(r rune) bool { return !(r < 0x80 && isWordByte(byte(r))) || r == '_' }) {
+		if !isAuthScheme(w) && (!isLetters(w) || classifyKey(w) == keyNone) {
 			return false
 		}
 	}
 	return true
 }
 
+// isProse is a message around references: words, settings without a value of
+// their own and addresses. "Password for ${USER}:", "user=${A} pass=${B}".
+func isProse(s string) bool {
+	for _, field := range strings.Fields(s) {
+		if isAddress(field) {
+			continue
+		}
+		for _, w := range strings.FieldsFunc(field, func(r rune) bool { return strings.ContainsRune("=;&,/:_-", r) }) {
+			if w = strings.Trim(w, ".?!'\"`()[]{}<>|+@"); !isLetters(w) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isLetters(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool { return r < 0x80 && (lowerASCII(byte(r)) < 'a' || lowerASCII(byte(r)) > 'z') }) < 0
+}
+
+// isPlainURL is a URL with nobody's password in it, and nothing after it.
+func isPlainURL(val string) bool {
+	return schemeRE.MatchString(val) && !strings.ContainsAny(val, "@\"'`\\")
+}
+
+func isWordRune(r rune) bool { return r >= 0x80 || isWordByte(byte(r)) }
+
+// isAddress is a URL some of which was a reference, and that has no user name
+// or password written in it.
+func isAddress(rest string) bool {
+	scheme, after, ok := strings.Cut(strings.TrimLeft(rest, "\"'`\\ "), "://")
+	if !ok || !isLetters(scheme) || strings.ContainsAny(strings.TrimRight(after, "\"'`\\,;)]} "), "\"'`\\") {
+		return false
+	}
+	user, _, ok := strings.Cut(after, "@")
+	return !ok || strings.Trim(user, ":") == ""
+}
+
 // isWhollyReference is isReferenceTo for a place where everything written is
 // a credential, so that a literal beside the reference is part of one.
 func isWhollyReference(val string) bool {
 	rest, found := withoutReferences(val)
-	return found && strings.IndexFunc(rest, func(r rune) bool { return r >= 0x80 || isWordByte(byte(r)) }) < 0
+	return found && strings.IndexFunc(rest, isWordRune) < 0
 }
-
-func hasDigit(s string) bool { return strings.ContainsAny(s, "0123456789") }
 
 // withoutReferences is val with its references taken out. One that is cut off
 // by the end of val runs to the end: a bare value is read up to a space.
