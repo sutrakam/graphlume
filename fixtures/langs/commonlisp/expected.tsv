@@ -1,0 +1,19 @@
+# Common Lisp definitions. Rule: defclass, defstruct (also with options) and define-condition are class; deftype is type_alias; defconstant is constant; defvar and defparameter are variable; defun, defmacro, defgeneric and defmethod are function, and `(defun (setf area) ...)` is named `(setf area)`; defpackage and define-package are package, named without the keyword, uninterned-symbol or string prefix. A head may carry a package (cl:defclass) and any case. Slots, options and what a comment or a string holds are not definitions.
+shapes.lisp	1	package	shapes
+shapes.lisp	4	package	shapes.util
+shapes.lisp	5	package	SHAPES-TEST
+shapes.lisp	6	package	shapes/all
+shapes.lisp	10	variable	*count*
+shapes.lisp	11	variable	*scale*
+shapes.lisp	12	constant	+sides+
+shapes.lisp	13	type_alias	index
+shapes.lisp	15	class	shape
+shapes.lisp	17	class	square
+shapes.lisp	19	class	point
+shapes.lisp	20	class	circle
+shapes.lisp	21	class	bad-shape
+shapes.lisp	23	function	area
+shapes.lisp	24	function	area
+shapes.lisp	26	function	(setf area)
+shapes.lisp	28	function	describe-shape
+shapes.lisp	31	function	with-shape
