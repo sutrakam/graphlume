@@ -380,9 +380,10 @@ func (s *DependencySummaries) FilePairs(ctx context.Context, kinds []string, flo
 // where the separator is a backslash, edgesWrittenInBackslashSQL turns it
 // into one first, over every edge of the run. Where it is a slash the paths
 // are the files' own, so the edges are found by the file's id, or by path for
-// those that keep one: edges_v computes the column and no index holds it.
+// those that keep one: edges_v computes the column and no index holds it. The
+// + before the run keeps its index out, which would read every edge of it.
 const (
-	edgesWrittenInSQL = `SELECT ` + edgesWrittenInCols + ` WHERE e.index_run_id = ?1 AND e.id IN (
+	edgesWrittenInSQL = `SELECT ` + edgesWrittenInCols + ` WHERE +e.index_run_id = ?1 AND e.id IN (
 	             SELECT w.id FROM json_each(?2) p
 	              CROSS JOIN files f ON f.index_run_id = ?1 AND f.path = p.value
 	              CROSS JOIN edges w ON w.evidence_file_id = f.id
@@ -403,7 +404,7 @@ const (
 	      SELECT e.src_id, e.dst_id, e.kind, e.confidence, e.evidence_file, e.evidence_line,
 	             ss.kind = 'file', ss.file_id, ss.start_line, ds.file_id
 	        FROM symbols ss
-	        JOIN edges_v e ON e.index_run_id = ?1 AND e.src_id = ss.id
+	       CROSS JOIN edges_v e ON +e.index_run_id = ?1 AND e.src_id = ss.id
 	        JOIN symbols ds ON ds.id = e.dst_id
 	       WHERE ss.file_id IN (SELECT value FROM json_each(?3)) AND e.evidence_file = ''
 	         AND e.kind IN (SELECT value FROM json_each(?4))`
