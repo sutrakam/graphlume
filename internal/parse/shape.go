@@ -1177,6 +1177,11 @@ func (w *shWalker) visit(n *ts.Node, scope, depth int, hint string, hintStart ui
 	}
 
 	flags := w.flagsOf(n)
+	if typ := n.Type(w.lang); typedLoops[typ] && writtenBindings[w.language][typ] {
+		// The loop's variable holds in the loop. A nameless function scope
+		// takes no part in what a definition inside is called.
+		scope = w.push(shScope{parent: scope, kind: shFunc})
+	}
 	if w.language == "dart" && n.Type(w.lang) == "function_body" {
 		// Dart writes a function's signature and its body as siblings, so no
 		// node has a `body` field to open a scope. The body is one: what is
@@ -1208,6 +1213,7 @@ func (w *shWalker) visit(n *ts.Node, scope, depth int, hint string, hintStart ui
 			}
 			s.generics = w.genericsOf(n)
 			scope = w.push(s)
+			w.declareLambdaParameters(n, scope)
 		}
 	case flags&shMaybeDecl != 0:
 		w.declare(n, scope, flags&shIsField != 0)

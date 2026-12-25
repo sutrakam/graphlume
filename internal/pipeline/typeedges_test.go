@@ -916,3 +916,37 @@ class Plain {
 		"Poly.run -> m.h:Impl.match", "Poly.run -> m.h:Impl.describe", "Poly.run -> m.h:Describer.describe",
 	})
 }
+
+// TestLoopVariableStaysInItsLoop: a lambda's parameter, or a field, that has a
+// loop variable's name is not of the type the loop writes.
+func TestLoopVariableStaysInItsLoop(t *testing.T) {
+	checkEdges(t, map[string]string{
+		"A.java": `import java.util.List;
+class Key { int id() { return 1; } boolean on() { return true; } }
+class User { int id() { return 2; } boolean on() { return true; } }
+class A {
+  User x;
+  int loop(List<Key> ks) { int n = 0; for (Key x : ks) n += x.id(); return n; }
+  boolean after(List<Key> ks) { for (Key x : ks) { x.id(); } return x.on(); }
+  long lambda(List<Key> ks, List<User> us) {
+    for (Key t : ks) { t.id(); }
+    return us.stream().filter(t -> t.on()).count() + us.stream().sorted((t, u) -> t.on() ? 1 : 0).count();
+  }
+}
+`,
+		"B.cs": `using System.Linq;
+using System.Collections.Generic;
+class Doc { public bool Live() { return true; } public int Size() { return 1; } }
+class Tag { public bool Live() { return true; } }
+class B {
+  int Run(List<Doc> ds, List<Tag> ts) {
+    foreach (Doc d in ds) { d.Size(); }
+    return ts.Count(d => d.Live()) + ts.Count((d) => d.Live());
+  }
+}
+`,
+	}, []edgeSpec{
+		"CALLS: A.loop -> A.java:Key.id", "CALLS: A.after -> A.java:User.on",
+		"CALLS: A.lambda -> A.java:Key.id", "CALLS: B.Run -> B.cs:Doc.Size",
+	}, []edgeSpec{"A.after -> A.java:Key.on", "A.lambda -> A.java:Key.on", "B.Run -> B.cs:Doc.Live"})
+}

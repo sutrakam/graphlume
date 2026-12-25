@@ -20,6 +20,33 @@ var writtenBindings = map[string]map[string]bool{
 	"cuda":    {"for_range_loop": true},
 }
 
+// typedLoops are the ones whose variable holds in that statement only.
+var typedLoops = map[string]bool{"enhanced_for_statement": true, "foreach_statement": true, "for_range_loop": true}
+
+// declareLambdaParameters names the parameters a Java or C# lambda writes
+// without a type (`t -> t.id()`). Each is a value of its own, of a type nothing
+// here states, and not the local a loop elsewhere in the method calls t.
+func (w *shWalker) declareLambdaParameters(n *ts.Node, scope int) {
+	if (w.language != "java" && w.language != "c_sharp") || n.Type(w.lang) != "lambda_expression" {
+		return
+	}
+	params := w.field(n, "parameters")
+	if params == nil {
+		return
+	}
+	if params.NamedChildCount() == 0 {
+		if name := w.text(params); isIdentifier(name) {
+			w.bind(scope, name, "")
+		}
+		return
+	}
+	for i := 0; i < params.NamedChildCount(); i++ {
+		if p := params.NamedChild(i); p != nil && p.NamedChildCount() == 0 && isIdentifier(w.text(p)) {
+			w.bind(scope, w.text(p), "")
+		}
+	}
+}
+
 // declareWritten binds the local such a node names to the type it writes. One
 // that writes none (`for (var p : ps)`) still names a local, of a type nothing
 // here states, and so withdraws the type another loop gave the same name.
