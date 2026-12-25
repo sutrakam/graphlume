@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -139,7 +140,7 @@ type answerLimit struct {
 // to recompute between cuts. It reports whether rows were cut.
 func (r *Response) cutToBudget(tokens int) bool {
 	before := len(r.Items)
-	r.fitBudget(answerLimit{tokens: tokens, arg: "budget"}, nil)
+	r.fitBudget(answerLimit{tokens: tokens, arg: "budget", given: true}, nil)
 	return len(r.Items) < before
 }
 
@@ -151,6 +152,14 @@ const (
 	squeezedWhyBytes   = 110
 	minRowExcerptBytes = 160
 	rowShare           = 2
+	// noteShare is the part of a budget the caller named that its notes may
+	// take whole while rows are being cut.
+	noteShare = 8
+	// foldedNoteBytes is what each note keeps when they are folded into one
+	// line, tersePartBytes what it, a row's reason and the lines around the
+	// rows keep when no row would fit otherwise.
+	foldedNoteBytes = 90
+	tersePartBytes  = 60
 )
 
 // fitBudget brings the rendered answer, framing included, inside l.
@@ -162,6 +171,13 @@ const (
 // shortened but never dropped, and neither is the first line's marker. Every
 // one of these is said in the answer, and the rows cut can be read: through
 // next_cursor where the answer is paged, else by raising the argument named.
+//
+// NOTES DO NOT CROWD OUT THE ROWS THEY ARE ABOUT. A caller that named a budget
+// has the notes folded into one line, the opening of each, when they would take
+// more than their share; any answer does before its first row is given up, and
+// the advice and the reasons behind its verdict go then too (terse), as they do
+// where that doubles the rows a named budget holds. An answer
+// with no row left says which budget would hold one.
 //
 // settle recomputes what depends on the rows kept (the verdict, the lead); it
 // runs for every size tried, so the size measured is the size sent.
@@ -253,6 +269,14 @@ func (r *Response) fitBudget(l answerLimit, settle func(*Response)) {
 	squeezes := []func(){
 		func() { src.shortenNotes(maxNoteBytesUnderPressure, shortenedForBudgetSuffix) },
 		func() { src.shortenNotes(squeezedNoteBytes, shortenedForBudgetSuffix) },
+		src.foldRiskFactors,
+	}
+	unshortened := src.Notes
+	fold := func(each int) func() {
+		return func() { src.Notes = foldNotes(unshortened, each, l) }
+	}
+	if l.given {
+		squeezes = append(squeezes, fold(foldedNoteBytes))
 	}
 	if src.Stable != nil {
 		squeezes = append(squeezes, func() {
@@ -260,6 +284,22 @@ func (r *Response) fitBudget(l answerLimit, settle func(*Response)) {
 			left = append(left, "the stable_context block (do_not_read, hotspots)")
 		})
 	}
+	crowded := func() bool {
+		notes := 0
+		for _, n := range src.Notes {
+			notes += len(n)
+		}
+		return try(0, 0) > limit/rowShare || (l.given && notes > limit/noteShare)
+	}
+	// What is given up for the sake of a first row.
+	lastResort := []func(){fold(foldedNoteBytes), func() {
+		fold(tersePartBytes)()
+		src.terse = true
+		all = slices.Clone(all)
+		for i := range all {
+			all[i].Why = clip(all[i].Why, tersePartBytes)
+		}
+	}}
 	squeeze := func() bool {
 		if len(squeezes) == 0 {
 			return false
@@ -268,30 +308,44 @@ func (r *Response) fitBudget(l answerLimit, settle func(*Response)) {
 		squeezes = squeezes[1:]
 		return true
 	}
-	for try(0, 0) > limit/rowShare && squeeze() {
+	for !fits(len(all)) && crowded() && squeeze() {
 	}
+	squeezes = append(squeezes, lastResort...)
 	if len(all) == 0 {
+		for !fits(0) && squeeze() {
+		}
 		if n := try(0, 0); n > limit {
 			r.overBudget(l, n)
 		}
 		return
 	}
 
-	keep := 0
-	for {
-		if src.groupSites {
-			// Grouped rows are not monotonic in size: the row that makes five
-			// share a reason, or two share a file, can make the text shorter. A
-			// binary search over such a predicate still returns a count that
-			// fits, but not always the largest, so count down instead. A page is
-			// 200 rows at most and a render is microseconds.
-			for keep = len(all); keep > 0 && !fits(keep); keep-- {
-			}
-		} else {
-			keep = sort.Search(len(all), func(n int) bool { return !fits(n + 1) })
+	// Rows are not monotonic in size: the row that makes five share a tag or a
+	// reason, or two share a file, can make the text shorter, and the last one
+	// takes the lines on what was cut with it. A binary search over such a
+	// predicate still returns a count that fits, but not always the largest, so
+	// count down instead. A page is 200 rows at most and a render is
+	// microseconds.
+	most := func() int {
+		n := len(all)
+		for n > 0 && !fits(n) {
+			n--
 		}
-		if keep > 0 || !squeeze() {
-			break
+		return n
+	}
+	keep := most()
+	for keep == 0 && squeeze() {
+		keep = most()
+	}
+	if l.given && keep > 0 && keep < len(all) {
+		// The last resort is also worth it when it doubles the rows.
+		was, wasAll, wasLeft := src, all, left
+		for squeeze() {
+		}
+		if n := most(); n >= 2*keep {
+			keep = n
+		} else {
+			src, all, left = was, wasAll, wasLeft
 		}
 	}
 	if keep > 0 {
@@ -316,6 +370,76 @@ func (r *Response) fitBudget(l answerLimit, settle func(*Response)) {
 		// to be longer.
 		try(0, int(EstimateTokens(int64(one+etagLineReserve)))+16)
 	}
+}
+
+// riskFactor is a note that gives one term of a risk score and what it means.
+var riskFactor = regexp.MustCompile(`^\s+(\w+ \([+-]\d+\)): `)
+
+// foldRiskFactors says the terms of a risk score on one line, without what
+// each means.
+func (r *Response) foldRiskFactors() {
+	var kept, factors []string
+	at := 0
+	for _, n := range r.Notes {
+		if m := riskFactor.FindStringSubmatch(n); m != nil {
+			if factors == nil {
+				at = len(kept)
+				kept = append(kept, "")
+			}
+			factors = append(factors, m[1])
+			continue
+		}
+		kept = append(kept, n)
+	}
+	if factors != nil {
+		kept[at] = "Risk factors: " + strings.Join(factors, ", ") + "."
+		r.Notes = kept
+	}
+}
+
+// foldNotes is notes as one line, the first each bytes of every one, so that
+// what limits an answer is still named in it. A note that is the way to the
+// rest of something (an id, a cursor) is kept as it is.
+func foldNotes(notes []string, each int, l answerLimit) []string {
+	short := Response{Notes: notes}
+	short.foldRiskFactors()
+	var whole, folded []string
+	for _, n := range short.Notes {
+		if strings.Contains(n, "sandbox_id") || strings.Contains(n, "cursor=") {
+			whole = append(whole, n)
+			continue
+		}
+		folded = append(folded, strings.TrimSuffix(clip(strings.TrimSpace(n), each), "."))
+	}
+	if len(folded) == 0 {
+		return whole
+	}
+	return append([]string{fmt.Sprintf("Cut short to fit %s=%d: %s. Raise %s for the whole of each.",
+		l.arg, l.tokens, strings.Join(folded, "; "), l.arg)}, whole...)
+}
+
+// terseForm is r with the lines around its rows at their shortest: every word
+// that says how far to trust it (the first line, epistemic, freshness, the
+// verdict and its counts) and none of the reasons and advice under them.
+func (r *Response) terseForm() *Response {
+	t := *r
+	t.TruncatedReason = clip(t.TruncatedReason, tersePartBytes)
+	t.Omitted = nil // the note on the rows cut counts them
+	if n := len(t.Causes); n > 0 {
+		t.Causes = nil
+		t.Epistemic += " (" + pluralCount(n, "cause") + ")"
+	}
+	if t.Verdict != nil {
+		v := *t.Verdict
+		v.Signals, v.NextStep = nil, ""
+		t.Verdict = &v
+	}
+	if t.Provenance != nil && t.Provenance.Caveat != "" {
+		p := *t.Provenance
+		p.Caveat, p.staleCaveat = clip(p.shownCaveat(), tersePartBytes), ""
+		t.Provenance = &p
+	}
+	return &t
 }
 
 // overBudget says that size bytes, the least this answer can be, are more than

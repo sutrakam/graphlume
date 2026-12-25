@@ -85,8 +85,8 @@ func keyOfStanding(project, kind, text string) standingKey {
 // and remembers the rest as sent. With mayWithhold false it only remembers.
 // It returns the rendered bytes the answer lost.
 func (l *sessionLedger) deliverStanding(project string, r *Response, mayWithhold bool) int {
-	if l == nil || r == nil || r.NotModified || r.repeatable {
-		return 0
+	if l == nil || r == nil || r.NotModified || r.repeatable || r.terse {
+		return 0 // a terse answer leaves standing text out: it was not sent
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()

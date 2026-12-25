@@ -383,6 +383,10 @@ type Response struct {
 	// carries the whole block.
 	stableHeld map[string]bool
 
+	// terse has the text give the lines around the rows at their shortest
+	// (terseForm), in an answer whose budget would hold no row otherwise.
+	terse bool
+
 	// Contract is the compact task contract prompt returns when asked
 	// (contract: true), for `graphlume verify --contract`.
 	Contract *compile.Contract `json:"contract,omitempty"`
@@ -1500,7 +1504,11 @@ func (r *Response) metadataExtras() string {
 	case BasisInferred:
 		b.WriteString("basis: inferred — the numbers above come from GraphLume's heuristics and are internally consistent but externally unvalidated\n")
 	case BasisEstimated:
-		b.WriteString("basis: estimated — the numbers above are approximations with a known error, not measurements\n")
+		b.WriteString("basis: estimated")
+		if !r.terse {
+			b.WriteString(" — the numbers above are approximations with a known error, not measurements")
+		}
+		b.WriteString("\n")
 	}
 
 	if v := r.Verdict; v != nil {
