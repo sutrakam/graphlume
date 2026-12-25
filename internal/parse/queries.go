@@ -1171,6 +1171,7 @@ var importQueries = map[string]string{
 	// gdscriptImport (lang_gdscript.go) maps to the script it names.
 	"gdscript": `
 (source (extends_statement) @path)
+(source (class_name_statement (extends_statement) @path))
 (source (const_statement) @path)
 (source (variable_statement) @path)
 `,
