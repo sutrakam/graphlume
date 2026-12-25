@@ -8,7 +8,7 @@ import (
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
-// Arity for Kotlin, Scala, C# and C++.
+// Arity for Kotlin, Scala, C#, C++, and the shader languages GLSL and HLSL.
 //
 // The same contract as Go, Java and TypeScript (see queries.go): a count is
 // published only when it is exact. A parameter list with a default value or a
@@ -135,12 +135,22 @@ func init() {
 (function_declarator declarator: (qualified_identifier name: (qualified_identifier name: (qualified_identifier name: (identifier) @name))) parameters: (parameter_list) @params)
 `
 	paramCountQueries["cpp"] = cppParams
+	// A shader function is overloaded as a C++ one is, by the count and types of its
+	// parameters, and the shader grammars write both as the C++ grammar does.
+	paramCountQueries["hlsl"] = cppParams
+	paramCountQueries["glsl"] = `
+(function_declarator declarator: (identifier) @name parameters: (parameter_list) @params)
+`
+	argCountQueries["glsl"] = `
+(call_expression function: (identifier) @name arguments: (argument_list) @args)
+`
 	argCountQueries["cpp"] = `
 (call_expression function: (identifier) @name arguments: (argument_list) @args)
 (call_expression function: (field_expression field: (field_identifier) @name) arguments: (argument_list) @args)
 (call_expression function: (qualified_identifier name: (identifier) @name) arguments: (argument_list) @args)
 (call_expression function: (template_function name: (identifier) @name) arguments: (argument_list) @args)
 `
+	argCountQueries["hlsl"] = argCountQueries["cpp"]
 	arityDialects["cpp"] = arityDialect{
 		// An argument is any expression, so only the parameter list is closed.
 		items:    map[string]bool{"parameter_declaration": true},
@@ -159,6 +169,8 @@ func init() {
 			return strings.Join(strings.Fields(list.Text(src)), "") == "(void)"
 		},
 	}
+	arityDialects["glsl"] = arityDialects["cpp"]
+	arityDialects["hlsl"] = arityDialects["cpp"]
 }
 
 // scalaDefaulted reports a Scala parameter with a default value.
