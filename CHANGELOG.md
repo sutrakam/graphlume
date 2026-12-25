@@ -651,6 +651,7 @@ These change how the index is written or which edges are claimed, and each is of
 - `context` runs its text query over the definitions once. The list of candidate ids was handed to the text index, which ran the whole query again for each id.
 - An idle `watch` (and `serve`) no longer looks at the write-ahead log 200 times a second, which kept about 2% of a core busy: after a second without a write it looks four times a second, and its own next write ends the pause at once.
 - A `graphlume index` that finds nothing to do starts five `git` processes, not seven. Listing the files git tracks opens none of them, so the check for configured content filters that ran before each listing is skipped there; every other command keeps it.
+- `tests` reads each build file once for a plan. It looked for `go.mod` and the like from every test's directory up to the root, again for each test.
 
 ### Known limitations
 - `precheck` has no language server: it checks Go syntax and reports every other language as unverified.

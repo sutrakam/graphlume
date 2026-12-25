@@ -251,3 +251,46 @@ func TestRunCommandLineQuotesDirectorySafely(t *testing.T) {
 		t.Fatalf("inside.marker was not created in %s: %v", dirPath, err)
 	}
 }
+
+// countedFiles counts how often each file is asked for.
+type countedFiles struct {
+	files
+	reads map[string]int
+}
+
+func (c countedFiles) ReadFile(rel string) ([]byte, bool) {
+	c.reads[rel]++
+	return c.files.ReadFile(rel)
+}
+
+// Tests share the directories their build files are looked for in, so one plan
+// reads each file once however many tests it has. The next plan reads again:
+// the file may have changed.
+func TestOnePlanReadsEachBuildFileOnce(t *testing.T) {
+	t.Parallel()
+	ws := countedFiles{files: files{"go.mod": "module example.com/x\n", "web/package.json": `{"devDependencies":{"jest":"29.7.0"}}`}, reads: map[string]int{}}
+	var hits []TestHit
+	for _, n := range []string{"TestA", "TestB", "TestC"} {
+		hits = append(hits,
+			runHit(n, "a/b/c/x_test.go:"+n, "a/b/c/x_test.go", SignalGraph, model.ConfidenceHigh),
+			runHit(n, "web/src/x.test.ts:"+n, "web/src/x.test.ts", SignalGraph, model.ConfidenceHigh))
+	}
+	plan := MinimalCommands(hits, ws)
+	if len(plan.Commands) != 2 || len(plan.Unplanned) != 0 {
+		t.Fatalf("plan = %+v", plan)
+	}
+	if len(ws.reads) < 5 {
+		t.Fatalf("only %v was read, so nothing was checked", ws.reads)
+	}
+	for f, n := range ws.reads {
+		if n != 1 {
+			t.Errorf("%s was read %d times in one plan", f, n)
+		}
+	}
+
+	ws.files["web/package.json"] = `{"devDependencies":{"vitest":"1.6.0"}}`
+	again := MinimalCommands(hits, ws)
+	if !reflect.DeepEqual(again.Commands[0], plan.Commands[0]) || again.Commands[1].Runner != RunnerVitest {
+		t.Errorf("the second plan kept a build file's old text: %+v", again.Commands)
+	}
+}
