@@ -1201,22 +1201,32 @@ func (s *Server) missingSymbol(ctx context.Context, req *sdk.CallToolRequest, ru
 // size limit): the definition may well be there, so the miss is UNKNOWN, not
 // an absence. Empty when no such file holds the name.
 func (s *Server) unparsedNaming(ctx context.Context, runID int64, name string) (lead, note string) {
-	if s.deps.Registry == nil || runID == 0 {
+	where := s.unparsedWhere(ctx, runID, name)
+	if where == "" {
 		return "", ""
 	}
+	lead = fmt.Sprintf("UNKNOWN — no definition named %q is in the index, but the name occurs in %s, "+
+		"which the index holds as text only and reads no definitions from.", name, where)
+	note = "Files in a language without a definition query, and files over the size limit, are searchable " +
+		"by text but yield no symbols and no relationships: read the file named above, or use search."
+	return lead, note
+}
+
+// unparsedWhere names up to three files that hold name and that no definition
+// is read from, with their languages. Empty when there is none.
+func (s *Server) unparsedWhere(ctx context.Context, runID int64, name string) string {
+	if s.deps.Registry == nil || runID == 0 {
+		return ""
+	}
 	files, err := s.deps.Registry.UnparsedFilesNaming(ctx, runID, name, 3)
-	if err != nil || len(files) == 0 {
-		return "", ""
+	if err != nil {
+		return ""
 	}
 	where := make([]string, 0, len(files))
 	for _, f := range files {
 		where = append(where, fmt.Sprintf("%s (%s)", f.Path, f.Detail))
 	}
-	lead = fmt.Sprintf("UNKNOWN — no definition named %q is in the index, but the name occurs in %s, "+
-		"which the index holds as text only and reads no definitions from.", name, strings.Join(where, ", "))
-	note = "Files in a language without a definition query, and files over the size limit, are searchable " +
-		"by text but yield no symbols and no relationships: read the file named above, or use search."
-	return lead, note
+	return strings.Join(where, ", ")
 }
 
 // nearNameBudget bounds the look for near names: the answer is already a miss,

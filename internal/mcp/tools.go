@@ -1198,6 +1198,17 @@ func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 		resp.Notes = append(resp.Notes,
 			"Not found. The name must match exactly; use search for partial matches.")
 		if args.Offset == 0 {
+			// A kind or a folder narrows the lookup, and then the name may be
+			// defined outside it: the files are named and nothing more is said.
+			if args.Kind != "" || args.Within != "" {
+				if where := s.unparsedWhere(ctx, runID, args.Name); where != "" {
+					resp.Notes = append(resp.Notes, fmt.Sprintf("The name also occurs in %s, "+
+						"which the index holds as text only and reads no definitions from.", where))
+				}
+			} else if lead, note := s.unparsedNaming(ctx, runID, args.Name); lead != "" {
+				resp.Summary = lead
+				resp.Notes = append(resp.Notes, note)
+			}
 			if note := s.localeKeyNote(ctx, args.Name); note != "" {
 				resp.Notes = append(resp.Notes, note)
 			}
