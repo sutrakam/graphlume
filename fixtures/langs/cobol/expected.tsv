@@ -16,3 +16,16 @@ payroll.cob	46	function	PRINT-PARA
 audit.cbl	1	package	AUDITLOG
 audit.cbl	5	variable	LK-VALUE
 audit.cbl	7	function	LOG-IT
+embedded.cbl	1	package	ORDERS
+embedded.cbl	6	variable	WS-TOTAL
+embedded.cbl	10	variable	WS-I
+embedded.cbl	12	function	MAIN-PARA
+embedded.cbl	21	function	LOAD-PARA
+embedded.cbl	27	function	LOAD-EXIT
+embedded.cbl	29	function	CHECK-PARA
+free.cob	3	package	freeform
+free.cob	7	variable	ws-total
+free.cob	8	variable	ws-name
+free.cob	10	function	main-logic
+free.cob	11	function	start-para
+free.cob	16	function	finish-para
