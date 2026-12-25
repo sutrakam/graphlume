@@ -301,7 +301,7 @@ func (c call) phpFunctionsOf(namespace, name string) []registry.SymbolIndexEntry
 // phpOneFunction binds to the one function of the group. Several are one name
 // declared under conditions, and nothing here says which is loaded.
 func phpOneFunction(group []registry.SymbolIndexEntry, rule string) decision {
-	if len(group) > 1 {
+	if len(group) != 1 {
 		return ambiguousCall
 	}
 	return bound(candidate{group[0], model.ConfidenceHigh, rule})
