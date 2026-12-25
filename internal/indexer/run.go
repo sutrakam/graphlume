@@ -3,14 +3,17 @@ package indexer
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/sutrakam/graphlume/internal/childenv"
@@ -163,6 +166,10 @@ func OutputDir() (string, error) {
 	return dir, nil
 }
 
+// partialIndexSuffix ends the name an indexer writes to. It keeps the .scip
+// ending, from which scip-java chooses the format.
+const partialIndexSuffix = ".partial.scip"
+
 // Run executes one indexer and returns the index it produced.
 //
 // The repository directory crosses into the subprocess as Command.Dir, never as
@@ -191,7 +198,15 @@ func (e *Executor) Run(ctx context.Context, inst Installed, p Project, repoRoot,
 	if rel != "" {
 		projectDir = filepath.Join(repoRoot, filepath.FromSlash(rel))
 	}
-	indexPath := filepath.Join(outDir, slugFor(p)+".scip")
+	// The tool writes beside the index an earlier run left, which is replaced
+	// only by a complete new one: a run that fails or is killed costs nothing
+	// that was there before it.
+	finalPath := filepath.Join(outDir, slugFor(p)+".scip")
+	indexPath := filepath.Join(outDir, slugFor(p)+partialIndexSuffix)
+	if err := os.Remove(indexPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return Execution{}, errs.Wrap(errs.KindInternal, "indexer.Run", err)
+	}
+	defer func() { _ = os.Remove(indexPath) }()
 
 	// Maven runs `clean`, which must never touch the user's target/: build
 	// in a disposable copy. Paths in the index are relative to the project,
@@ -276,8 +291,11 @@ func (e *Executor) Run(ctx context.Context, inst Installed, p Project, repoRoot,
 		if hint := failureHint(inst.Indexer, ex.Diagnostic); hint != "" {
 			ex.Diagnostic = hint + "\n" + ex.Diagnostic
 		}
-		if res.ExitCode == 137 {
+		if res.ExitCode == 137 || res.Signal == syscall.SIGKILL {
 			diag := "process terminated by Out-Of-Memory / SIGKILL (exit 137); consider increasing accuracy.indexers.node_heap_mb"
+			if res.Signal == syscall.SIGKILL {
+				diag = "killed by the system or by another process, most often for want of memory: close other programs and run it again"
+			}
 			if ex.Diagnostic != "" {
 				ex.Diagnostic = diag + "\n" + ex.Diagnostic
 			} else {
@@ -288,20 +306,10 @@ func (e *Executor) Run(ctx context.Context, inst Installed, p Project, repoRoot,
 		// `auto` the caller degrades to heuristics; in `exact` it must fail.
 		// Either way it is not a GraphLume bug and not retryable.
 		return ex, errs.Wrap(errs.KindUnsupported, "indexer.Run",
-			fmt.Errorf("%s exited %d for %s", inst.Indexer, res.ExitCode, p)).
+			fmt.Errorf("%s %s for %s", inst.Indexer, res.ending(), p)).
 			WithField("language", string(p.Language)).
 			WithField("project_dir", p.Dir).
 			WithField("exit_code", res.ExitCode)
-	}
-
-	if inst.Indexer == SCIPRuby {
-		// scip-ruby writes index.scip in its working directory (projectDir).
-		defaultPath := filepath.Join(projectDir, "index.scip")
-		if _, err := os.Stat(defaultPath); err == nil && defaultPath != indexPath {
-			if err := moveOrCopy(defaultPath, indexPath); err != nil {
-				return ex, errs.Wrap(errs.KindInternal, "indexer.Run", err)
-			}
-		}
 	}
 
 	info, statErr := os.Stat(indexPath)
@@ -342,7 +350,10 @@ func (e *Executor) Run(ctx context.Context, inst Installed, p Project, repoRoot,
 		return ex, emptyIndexError(inst.Indexer, p)
 	}
 
-	ex.IndexPath = indexPath
+	if err := os.Rename(indexPath, finalPath); err != nil {
+		return ex, errs.Wrap(errs.KindInternal, "indexer.Run", fmt.Errorf("keep the index of %s: %w", p, err))
+	}
+	ex.IndexPath = finalPath
 	ex.Bytes = info.Size()
 	return ex, nil
 }
@@ -529,18 +540,27 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 
 	case SCIPDotnet:
 		// `scip-dotnet index --output <file>`.
+		args := []string{"index", "--output", indexPath}
+		if e.NoDownloads {
+			// Its first step is `dotnet restore`, which fetches the project's
+			// packages. Those restored before are found without it.
+			args = append(args, "--skip-dotnet-restore")
+		}
 		return Command{
 			Path: inst.Path,
-			Args: []string{"index", "--output", indexPath},
+			Args: args,
 			Dir:  projectDir,
 			Env:  childenv.For("dotnet", e.PassEnv),
 		}, nil
 
 	case SCIPRuby:
-		// scip-ruby indexes Ruby files starting from the project directory and outputs index.scip.
+		// Left to itself scip-ruby writes index.scip in the project, through
+		// whatever symbolic link the repository has there, so the output is
+		// always named. --no-config: sorbet/config is a file of arguments that
+		// belongs to the repository, and could name an output of its own.
 		return Command{
 			Path: inst.Path,
-			Args: []string{"--gem-metadata", slugFor(p) + "@0.0.1", "."},
+			Args: []string{"--no-config", "--index-file", indexPath, "--gem-metadata", slugFor(p) + "@0.0.1", "."},
 			Dir:  projectDir,
 			Env:  childenv.For("ruby", e.PassEnv),
 		}, nil
@@ -570,9 +590,17 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 				env = prependEnv(env, "PATH", dir, filepath.ListSeparator)
 			}
 		}
+		if e.NoDownloads && javaBuildTool(p) == "maven" {
+			// Maven 3.9 reads the variable; an older one, and a wrapper that
+			// starts one, reads the file. The tree is a copy (Run).
+			env = setEnv(env, "MAVEN_ARGS", "-o")
+			if err := mavenOffline(repoRoot, rel); err != nil {
+				return Command{}, errs.Wrap(errs.KindInternal, "indexer.Run", err)
+			}
+		}
 		return Command{
 			Path: inst.Path,
-			Args: javaArgs(p, indexPath, filepath.Join(outDir, slugFor(p)+"-targetroot")),
+			Args: javaArgsWith(p, indexPath, filepath.Join(outDir, slugFor(p)+"-targetroot"), e.NoDownloads),
 			Dir:  projectDir,
 			Env:  env,
 		}, nil
@@ -662,7 +690,7 @@ func (e *Executor) dockerJavaCommand(inst Installed, p Project, rel, repoRoot, o
 	// No network unless the user config asks for one. With java_offline as
 	// well, the network is used only until one build has filled the
 	// persistent cache (container_workcopy).
-	offline := !e.JavaNetwork || (e.ContainerWorkcopy && e.JavaOffline && JVMHomeWarmed())
+	offline := !e.JavaNetwork || e.NoDownloads || (e.ContainerWorkcopy && e.JavaOffline && JVMHomeWarmed())
 	args := []string{
 		"run", "--rm",
 		"-v", repoMount,
@@ -1776,7 +1804,7 @@ func failureHint(ix Indexer, diag string) string {
 	case ix == SCIPDotnet && strings.Contains(diag, "You must install or update .NET"):
 		return "scip-dotnet needs the .NET 10 runtime: install the .NET 10 SDK, then resolve again"
 	case ix == SCIPRuby && (strings.Contains(diag, "Failed to find .gemspec") || strings.Contains(diag, "gemspec")):
-		return "scip-ruby needs project metadata: add a .gemspec or sorbet/config to the project"
+		return "scip-ruby needs project metadata: add a .gemspec to the project"
 	case ix == SCIPRuby && (strings.Contains(diag, "bundle") || strings.Contains(diag, "Bundler") || strings.Contains(diag, "Gemfile")):
 		return "scip-ruby could not resolve dependencies: run bundle install if gems are missing, then resolve again"
 	case ix == SCIPTypeScript && strings.Contains(diag, ".svelte-kit/tsconfig.json"):

@@ -80,7 +80,7 @@ func (q *enrichQueue) drain() {
 	for len(q.waiting) > 0 && q.runningLocked(time.Now()) < q.limit {
 		j := q.waiting[0]
 		q.waiting = q.waiting[1:]
-		if err := spawnEnricherAt(j.root, j.indexDir, false); err == nil {
+		if err := spawnEnricherAt(j.root, j.indexDir, false, 0); err == nil {
 			q.active[j.indexDir] = time.Now()
 		}
 	}
@@ -122,7 +122,7 @@ func (q *enrichQueue) Start(root, indexPath string) (bool, error) {
 		}
 		return false, nil
 	}
-	if err := spawnEnricherAt(root, indexDir, false); err != nil {
+	if err := spawnEnricherAt(root, indexDir, false, 0); err != nil {
 		return false, err
 	}
 	q.active[indexDir] = time.Now()

@@ -624,6 +624,35 @@ func (t *tables) enclosingDef(path string, line, col int) (int64, bool) {
 	return registry.EnclosingAt(t.spans[path], line, col)
 }
 
+// anyBetween reports whether one of lines lies below the first line of the
+// indexed definition id of path, down to line.
+func (t *tables) anyBetween(path string, id int64, line int, lines []int) bool {
+	if len(lines) == 0 {
+		return false
+	}
+	for _, s := range t.spans[path] {
+		if s.ID == id {
+			return slices.ContainsFunc(lines, func(l int) bool { return l > s.StartLine && l <= line })
+		}
+	}
+	return true
+}
+
+// holdsUses reports whether an occurrence in a definition of kind k, outside
+// every reference the parser recorded, is a use made by that definition. A
+// namespace holds imports as well. scip-clang writes a member's declaration in
+// a class body as a reference to its definition, so of a C++ class's own lines
+// only the parser's references are uses.
+func holdsUses(k model.EntityKind, tool string) bool {
+	switch k {
+	case model.KindFunction, model.KindMethod:
+		return true
+	case model.KindClass, model.KindInterface, model.KindField, model.KindConstant, model.KindVariable:
+		return tool != "scip-clang"
+	}
+	return false
+}
+
 // headerPart says whether the call of name the compiler resolved at the
 // position is one the parser recorded in a definition's header. The parser's
 // column is where the callee expression starts, at or before the name the
@@ -775,6 +804,11 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 	// Of those, the members joined to a member of another type (ownerDiffers):
 	// no inheritance relation is about them.
 	strangers := map[string]struct{}{}
+	// The symbols joined directly, and by file the lines of the functions and
+	// types the compiler defines and the index holds no symbol for: what says
+	// whether the definition around a use is the compiler's too (enclosedBy).
+	direct := map[int64]struct{}{}
+	unheld := map[string][]int{}
 	checked := map[string]bool{}
 	// Restore only: the definitions of documents that are no longer fresh, which
 	// are the targets whose incoming edges may have been deleted.
@@ -797,6 +831,7 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 		}
 	}
 	var record []registry.SCIPKey
+	headers := headerJoin{text: imp.indexedText(ctx)}
 	st, err := mode.ingest(ctx, known, false, func(_ context.Context, f *scip.FileFacts) error {
 		checked[f.Path] = true
 		if mode.proof != nil {
@@ -838,9 +873,18 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 				}
 			}
 			if how == attrib.NoMatch {
-				id, how = table.lookup(f.Path, s.Name, s.Range.Start.Line, mode.strict || isLocalFQN(s.FQN))
+				strict := mode.strict || isLocalFQN(s.FQN)
+				id, how = table.lookup(f.Path, s.Name, s.Range.Start.Line, strict)
+				if !how.Direct() && !strict && !stale {
+					if hid, ok := headers.named(tb, f.Path, s.Name, s.Range.Start.Line); ok {
+						id, how = hid, attrib.ByHeader
+					}
+				}
 			}
 			if how == attrib.NoMatch {
+				if s.Kind == model.KindFunction || s.Kind == model.KindMethod || s.Kind == model.KindClass {
+					unheld[f.Path] = append(unheld[f.Path], s.Range.Start.Line)
+				}
 				res.SymbolsUnmatched++
 				if len(res.UnmatchedSymbols) < maxUnmatchedSymbolSamples {
 					res.UnmatchedSymbols = append(res.UnmatchedSymbols,
@@ -851,7 +895,9 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 			res.SymbolsMatched++
 			shared.note(s.FQN, id, f.Path, fqnToID)
 			fqnToID[s.FQN] = id
-			if !how.Direct() {
+			if how.Direct() {
+				direct[id] = struct{}{}
+			} else {
 				byName[s.FQN] = struct{}{}
 				for _, sp := range tb.spans[f.Path] {
 					if sp.ID == id && ownerDiffers(s.FQN, sp.FQN) {
@@ -862,7 +908,7 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 			}
 			// Only an exact line join of a fresh document is a fact worth
 			// keeping; the by-name fallback is a guess.
-			if !stale && !isLocalFQN(s.FQN) && how == attrib.ByLineAndName {
+			if !stale && !isLocalFQN(s.FQN) && (how == attrib.ByLineAndName || how == attrib.ByHeader) {
 				record = append(record, registry.SCIPKey{Symbol: s.FQN, SymbolID: id})
 			}
 			if restoreDst != nil && !mode.restore.Fresh(f.Path) {
@@ -1040,11 +1086,15 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 					rest = append(rest, r)
 					continue
 				}
+				src, encl := tb.enclosingDef(f.Path, r.Evidence.Range.Start.Line, r.Evidence.Range.Start.Col)
 				// Only a position the parser also recorded a reference at. An
 				// import, an `export { x } from` and a declaration's own name are
 				// occurrences to the compiler and are not uses written in code,
 				// and a top level that "references" everything it imports would
-				// make every unused import look used.
+				// make every unused import look used. An indexer that records no
+				// extents places every use outside any definition, those the
+				// others place in one as well; a use inside a definition is then
+				// taken without the parser's word for it.
 				if refLines == nil {
 					lines, err := imp.reg.ReferenceLines(ctx, tb.fileIDs[f.Path])
 					if err != nil {
@@ -1052,11 +1102,10 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 					}
 					refLines = lines
 				}
-				if _, ok := refLines[r.Evidence.Range.Start.Line]; !ok {
+				if _, ok := refLines[r.Evidence.Range.Start.Line]; !ok && !(f.NoExtents && encl && holdsUses(kindOf[src], f.Tool.Name)) {
 					rest = append(rest, r)
 					continue
 				}
-				src, encl := tb.enclosingDef(f.Path, r.Evidence.Range.Start.Line, r.Evidence.Range.Start.Col)
 				ok := encl
 				if !ok {
 					id, err := imp.fileCaller(ctx, tb, f.Path)
@@ -1079,6 +1128,14 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 				how := attrib.ByEnclosing
 				if !encl {
 					how = attrib.ByFileAnchor
+				} else if _, ok := direct[src]; ok && f.NoExtents && !tb.anyBetween(f.Path, src, r.Evidence.Range.Start.Line, unheld[f.Path]) {
+					// The compiler placed it nowhere because its indexer records
+					// no extents, not because the place is one the index lacks:
+					// the definition around it is the compiler's own.
+					how = attrib.ByExtent
+				}
+				if _, guess := byName[r.DstFQN]; guess {
+					how = attrib.ByName
 				}
 				if c := provenOnlyIfDirect(e.Confidence, how); c != e.Confidence {
 					e.Confidence = c

@@ -29,7 +29,7 @@ key. This page lists every page once, in six groups.
 | [Go](languages/go.md) | Go: the built-in type checker and what reaches `exact` |
 | [TypeScript and JavaScript](languages/typescript.md) | `scip-typescript` and what reaches `exact` |
 | [Python](languages/python.md) | `scip-python` and what reaches `exact` |
-| [Java, Scala and Kotlin](languages/java.md) | `scip-java`, the build it runs and what reaches `exact` |
+| [Java and Kotlin](languages/java.md) | `scip-java`, the build it runs and what reaches `exact` |
 | [Rust](languages/rust.md) | `rust-analyzer` and what reaches `exact` |
 
 ## Guides

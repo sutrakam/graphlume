@@ -170,10 +170,13 @@ func TestRustNeedsCargoTheBuildOptInAndASinglePackage(t *testing.T) {
 	for _, c := range r.calls() {
 		if filepath.Base(c.Path) == "rust-analyzer" && len(c.Args) > 0 && c.Args[0] == "scip" {
 			found = true
-			if strings.Join(c.Args, " ") != "scip . --output "+filepath.Join(out, "rust.scip") || c.Dir != p.RepoRoot {
-				t.Errorf("argv %v in %s, want `scip . --output <out>/rust.scip` in the project dir", c.Args, c.Dir)
+			if strings.Join(c.Args, " ") != "scip . --output "+filepath.Join(out, "rust"+partialIndexSuffix) || c.Dir != p.RepoRoot {
+				t.Errorf("argv %v in %s, want `scip . --output <out>/rust.partial.scip` in the project dir", c.Args, c.Dir)
 			}
 		}
+	}
+	if got := res.Indexes[0].IndexPath; got != filepath.Join(out, "rust.scip") {
+		t.Errorf("the finished index is at %s, want <out>/rust.scip", got)
 	}
 	if !found {
 		t.Error("rust-analyzer scip never ran")
@@ -233,37 +236,52 @@ func TestUserInstalledIndexersAreNotInThePinTable(t *testing.T) {
 	}
 }
 
-func TestRubyExecutionAndMoveIndex(t *testing.T) {
-	t.Parallel()
+// rubyArg returns the value scip-ruby reads for a flag, "" when it is absent.
+func rubyArg(c Command, flag string) string {
+	for i, a := range c.Args {
+		if a == flag && i+1 < len(c.Args) {
+			return c.Args[i+1]
+		}
+	}
+	return ""
+}
+
+// scipRubyStandIn writes where scip-ruby 0.5.1 does: the file --index-file
+// names, and index.scip in the working directory without it.
+func scipRubyStandIn(c Command) (Result, error) {
+	if rubyArg(c, "--gem-metadata") == "" {
+		return Result{ExitCode: 1, Stderr: []byte("missing --gem-metadata")}, nil
+	}
+	out := rubyArg(c, "--index-file")
+	if out == "" {
+		out = filepath.Join(c.Dir, "index.scip")
+	}
+	return Result{}, os.WriteFile(out, minimalSCIPIndex, 0o600)
+}
+
+func runRuby(t *testing.T, root string, tool func(Command) (Result, error)) (Execution, Command, error) {
+	t.Helper()
 	outDir := t.TempDir()
+	binPath := filepath.Join(outDir, "scip-ruby")
+	r := newFakeRunner(binPath, "scip-ruby")
+	var ran Command
+	r.handle("scip-ruby", func(c Command) (Result, error) {
+		ran = c
+		return tool(c)
+	})
+	ex := &Executor{Runner: r, RunnerKind: RunnerNative}
+	res, err := ex.Run(context.Background(), Installed{Indexer: SCIPRuby, Path: binPath, Version: "0.5.1"},
+		Project{Language: LangRuby, Dir: "."}, root, outDir)
+	return res, ran, err
+}
+
+func TestRubyIndexIsWrittenOutsideTheRepository(t *testing.T) {
+	t.Parallel()
 	root := writeRepo(t, map[string]string{
 		"Gemfile": "source 'https://rubygems.org'\n",
 		"app.rb":  "def hello; puts 'hi'; end\n",
 	})
-	binPath := filepath.Join(outDir, "scip-ruby")
-	r := newFakeRunner(binPath, "scip-ruby")
-	r.handle("scip-ruby", func(c Command) (Result, error) {
-		hasMeta := false
-		for i, a := range c.Args {
-			if a == "--gem-metadata" && i+1 < len(c.Args) {
-				hasMeta = true
-				break
-			}
-		}
-		if !hasMeta {
-			return Result{ExitCode: 1, Stderr: []byte("missing --gem-metadata")}, nil
-		}
-		if err := os.WriteFile(filepath.Join(c.Dir, "index.scip"), minimalSCIPIndex, 0o600); err != nil {
-			return Result{ExitCode: 1}, err
-		}
-		return Result{ExitCode: 0}, nil
-	})
-
-	ex := &Executor{Runner: r, RunnerKind: RunnerNative}
-
-	p := Project{Language: LangRuby, Dir: "."}
-	inst := Installed{Indexer: SCIPRuby, Path: binPath, Version: "0.5.1"}
-	res, err := ex.Run(context.Background(), inst, p, root, outDir)
+	res, ran, err := runRuby(t, root, scipRubyStandIn)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -272,6 +290,54 @@ func TestRubyExecutionAndMoveIndex(t *testing.T) {
 	}
 	if _, err := os.Stat(res.IndexPath); err != nil {
 		t.Errorf("expected index at %s: %v", res.IndexPath, err)
+	}
+	if !hasArg(ran.Args, "--no-config") {
+		t.Errorf("args %v: the repository's sorbet/config would be read", ran.Args)
+	}
+}
+
+// An index.scip in the repository is the repository's: a file of the user's is
+// left as it was, and a link is not written through.
+func TestRubyLeavesTheRepositorysOwnIndexAlone(t *testing.T) {
+	t.Parallel()
+	for _, linked := range []bool{false, true} {
+		root := writeRepo(t, map[string]string{"Gemfile": "", "app.rb": "def hello; end\n"})
+		own := filepath.Join(root, "index.scip")
+		held := own
+		if linked {
+			held = filepath.Join(t.TempDir(), "outside.txt")
+		}
+		if err := os.WriteFile(held, []byte("mine"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if linked {
+			if err := os.Symlink(held, own); err != nil {
+				t.Skipf("no symbolic links here: %v", err)
+			}
+		}
+		if _, _, err := runRuby(t, root, scipRubyStandIn); err != nil {
+			t.Fatalf("linked %v: Run: %v", linked, err)
+		}
+		if b, err := os.ReadFile(held); err != nil || string(b) != "mine" {
+			t.Errorf("linked %v: the file holds %q (%v), want it untouched", linked, b, err)
+		}
+		if _, err := os.Lstat(own); err != nil {
+			t.Errorf("linked %v: index.scip was removed: %v", linked, err)
+		}
+	}
+}
+
+// A run that writes nothing is a failure, not a reason to read an index the
+// repository carries.
+func TestRubyDoesNotImportAPlantedIndex(t *testing.T) {
+	t.Parallel()
+	root := writeRepo(t, map[string]string{"Gemfile": "", "app.rb": "def hello; end\n"})
+	if err := os.WriteFile(filepath.Join(root, "index.scip"), minimalSCIPIndex, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, _, err := runRuby(t, root, func(Command) (Result, error) { return Result{}, nil })
+	if err == nil || res.IndexPath != "" {
+		t.Fatalf("Run = %+v, %v; want a failure", res, err)
 	}
 }
 

@@ -1077,7 +1077,7 @@ which does not exist until every file has been parsed.
 | `--re-resolve` | reset every binding that is not compiler-proved and resolve all references again; `--json` adds `heuristic_references_reset` and `heuristic_edges_dropped` |
 | `--lsp` | also run the language servers configured for the project to resolve references the heuristics left ambiguous |
 | `--foreground` | run the compiler indexers before returning, even at a terminal, instead of leaving them to a background [`enrich`](#enrich) |
-| `--timeout DURATION` | bound on each indexer subprocess (default `10m`) |
+| `--timeout DURATION` | bound on each indexer subprocess, over `accuracy.indexers.timeout` (default `10m`) |
 | `--workers N` | Go packages type-checked at once (default `GRAPHLUME_GOTYPES_WORKERS`, else the CPUs); the machine memory budget may hold it lower |
 | `--memory-limit SIZE` | memory limit for this run, such as `1GiB`, or `off`, as for `index`; a limit above the machine memory budget, from the flag or `GRAPHLUME_MEMORY_LIMIT`, is refused with `ErrOverBudget` |
 | `--accuracy fast\|auto\|exact` | override the configured accuracy mode for this run; `fast` skips the Go type check and the compiler indexers below |

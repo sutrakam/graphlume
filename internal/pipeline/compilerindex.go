@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -49,8 +50,8 @@ type CompilerIndexOptions struct {
 	Runner indexer.Runner
 	// Logger receives progress and the audit record of each subprocess.
 	Logger *slog.Logger
-	// Timeout bounds one indexer; zero means the smaller of the user's setting
-	// and DefaultCompilerIndexTimeout.
+	// Timeout bounds one indexer: what the command line asked for. Zero means
+	// the user's setting, and DefaultCompilerIndexTimeout without one.
 	Timeout time.Duration
 	// AllowRepoBuild is the user's explicit opt-in to indexers that run the
 	// repository's own build (Java natively, Rust): `resolve --allow-repo-build`.
@@ -269,9 +270,10 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 		return out
 	}
 	timeout := opts.Timeout
-	if cfg.IndexerTimeout > 0 {
+	if timeout <= 0 {
 		timeout = cfg.IndexerTimeout
-	} else if timeout <= 0 {
+	}
+	if timeout <= 0 {
 		timeout = DefaultCompilerIndexTimeout
 	}
 	conv := newSvelteConverter(plan, opts.Runner, timeout)
@@ -413,10 +415,12 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 			out.Err = fmt.Errorf("create %s: %w", dir, err)
 			return out
 		}
-		// The directory is the repository's own: nothing in it is ever
-		// pruned by the indexer package, so whatever an earlier run left for
-		// these projects is removed here first. A failure then leaves no index
-		// behind to be imported as if it were current.
+		// An index an earlier run left for one of these projects stays until
+		// this run has written a new one (indexer.Executor.Run replaces it only
+		// then). A run that fails is reported as skipped, and imports nothing;
+		// the older index still puts proof back after an edit, for the files
+		// that are what it read (RestoreCompilerProof).
+		//
 		// scip-typescript, given --infer-tsconfig, writes the tsconfig.json it
 		// inferred into the project and leaves it there. A file the user did
 		// not write does not stay in their repository: note which projects
@@ -460,7 +464,6 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 		sub.Timeout = timeout
 		sub.Steps = nil
 		for _, p := range toRun {
-			removeCachedIndex(dir, p.step.Project)
 			sub.Steps = append(sub.Steps, p.step)
 		}
 		// settle records what one project's run produced. It runs on this
@@ -469,6 +472,8 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 			cs := &out.Steps[p.idx]
 			if e != nil {
 				cs.Ran, cs.RunTime, cs.PeakRSS = true, e.Duration, e.PeakRSS
+				// The record beside the index is of the one it replaced.
+				_ = os.Remove(sidecarPath(dir, p.step.Project))
 				if p.step.Project.Language == indexer.LangTypeScript {
 					// Before the cache key: an index is kept only once it names
 					// components, never the mirrors staged for them.
@@ -1020,6 +1025,20 @@ var buildInputs = map[string]bool{
 	"global.json": true, "nuget.config": true, "NuGet.Config": true, "NuGet.config": true, "packages.lock.json": true,
 	// Ruby: Gemfile and Rakefile
 	"Gemfile": true, "Gemfile.lock": true, "Rakefile": true,
+	// Bazel: the workspace, its lock and settings, and each package's rules.
+	"MODULE.bazel": true, "MODULE.bazel.lock": true, "WORKSPACE": true, "WORKSPACE.bazel": true, ".bazelrc": true,
+	".bazelversion": true, "BUILD": true, "BUILD.bazel": true,
+	// What scip-java reads of its own: the JVM, the dependencies and the
+	// compiler options to index with, under its name and its earlier one.
+	"scip-java.json": true, "lsif-java.json": true,
+}
+
+// nestedBuildInputs are build inputs that sit below the directory they
+// configure: Gradle's version catalog, the versions of Gradle and Maven a
+// wrapper fetches, and Maven's own arguments and extensions.
+var nestedBuildInputs = []string{
+	"gradle/libs.versions.toml", "gradle/wrapper/gradle-wrapper.properties",
+	".mvn/wrapper/maven-wrapper.properties", ".mvn/maven.config", ".mvn/jvm.config", ".mvn/extensions.xml",
 }
 
 // maxKeyedInput bounds how much of a build input is read for the key.
@@ -1054,6 +1073,11 @@ func cacheKey(root string, s indexer.Step, version, runner string, files []model
 	if s.Installed.Image != "" {
 		put(s.Installed.Image)
 	}
+	if s.Indexer == indexer.SCIPRuby {
+		// Before this, the cached index could be an index.scip that came with
+		// the repository.
+		put("written by scip-ruby --index-file")
+	}
 	family := projectFamily(s.Project)
 	prefix := ""
 	if s.Project.Dir != "." && s.Project.Dir != "" {
@@ -1064,7 +1088,9 @@ func cacheKey(root string, s indexer.Step, version, runner string, files []model
 		if prefix != "" && !strings.HasPrefix(f.Path, prefix) {
 			continue
 		}
-		if family[f.Language] {
+		// One Java build covers the modules and packages below it, each with
+		// a build file of its own.
+		if family[f.Language] || (s.Project.Language == indexer.LangJava && isBuildInput(path.Base(f.Path))) {
 			lines = append(lines, f.Path+"\x00"+f.ContentHash)
 		}
 	}
@@ -1080,6 +1106,23 @@ func cacheKey(root string, s indexer.Step, version, runner string, files []model
 	sort.Strings(inputs)
 	put(inputs...)
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// isBuildInput reports whether a file of this name configures a build.
+func isBuildInput(name string) bool {
+	if buildInputs[name] {
+		return true
+	}
+	// tsconfig*.json only: tsconfig.tsbuildinfo is tsc -b output, not input.
+	if strings.HasPrefix(name, "tsconfig") {
+		return strings.HasSuffix(name, ".json")
+	}
+	for _, ext := range []string{".csproj", ".vbproj", ".sln", ".slnx", ".gemspec"} {
+		if strings.HasSuffix(name, ext) {
+			return true
+		}
+	}
+	return strings.HasPrefix(name, "requirements")
 }
 
 // buildInputLines lists, for the project at projectDir, the build
@@ -1103,18 +1146,16 @@ func buildInputLines(root, projectDir string) (configs, depStamps []string) {
 		if entries, err := os.ReadDir(dir); err == nil {
 			for _, e := range entries {
 				name := e.Name()
-				// tsconfig*.json only: tsconfig.tsbuildinfo is tsc -b output, not input.
-				isInput := buildInputs[name] || (strings.HasPrefix(name, "tsconfig") && strings.HasSuffix(name, ".json")) || strings.HasPrefix(name, "requirements") ||
-					strings.HasSuffix(name, ".csproj") || strings.HasSuffix(name, ".vbproj") || strings.HasSuffix(name, ".sln") || strings.HasSuffix(name, ".slnx")
-				if e.IsDir() || !isInput {
+				if e.IsDir() || !isBuildInput(name) {
 					continue
 				}
 				configs = append(configs, rel+"/"+name+"\x00"+hashFile(repo, filepath.Join(rel, name)))
 			}
 		}
-		// Gradle's version catalog sits in gradle/ beside settings.gradle.
-		if catalog := filepath.Join(rel, "gradle", "libs.versions.toml"); regularIn(repo, catalog) {
-			configs = append(configs, rel+"/gradle/libs.versions.toml\x00"+hashFile(repo, catalog))
+		for _, name := range nestedBuildInputs {
+			if f := filepath.Join(rel, filepath.FromSlash(name)); regularIn(repo, f) {
+				configs = append(configs, rel+"/"+name+"\x00"+hashFile(repo, f))
+			}
 		}
 		for _, dep := range []string{"node_modules", ".venv", "venv"} {
 			if fi, err := os.Stat(filepath.Join(dir, dep)); err == nil && fi.IsDir() {
@@ -1455,7 +1496,7 @@ func writeCacheKey(dir string, p indexer.Project, key string, files []model.File
 	return os.WriteFile(sidecarPath(dir, p), raw, 0o600)
 }
 
-// removeCachedIndex deletes an earlier index and its key before a run.
+// removeCachedIndex deletes an index that must not be used, and its key.
 func removeCachedIndex(dir string, p indexer.Project) {
 	_ = os.Remove(sidecarPath(dir, p))
 	_ = os.Remove(indexPath(dir, p))

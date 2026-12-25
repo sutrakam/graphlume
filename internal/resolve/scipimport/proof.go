@@ -2,6 +2,7 @@ package scipimport
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 
@@ -37,6 +38,12 @@ import (
 //   - there must be at least as many such occurrences as the parser recorded
 //     references of that name on the line, so a second reference the compiler
 //     did not resolve cannot hide behind the first.
+//
+// A symbol that names no package (scip-clang names none) is outside only when
+// the index holds no definition of the name that the compiler left unread. A
+// function under `#ifdef _WIN32`, or in a file missing from the compilation
+// database, is called like any other and defined in no document, exactly as a
+// library's function is (see Apply's unread).
 //
 // A position the compiler did not resolve at all (a receiver of unknown type, a
 // dynamic attribute) is never ruled out: no occurrence, no proof. That is what
@@ -161,6 +168,14 @@ type siteTally struct {
 	ownUndefined int
 	otherIn      map[string]struct{}
 	pkgs         map[string]struct{}
+}
+
+// unnamed reports whether an outside occurrence is of a symbol that names no
+// package. Of such a symbol the compiler says only that no document it wrote
+// defines it, which is as true of the repository's own code it did not compile.
+func (t *siteTally) unnamed() bool {
+	_, ok := t.pkgs[scip.UnnamedPackage]
+	return ok
 }
 
 // NewProof returns an empty Proof.
@@ -429,6 +444,24 @@ func (p *Proof) Apply(ctx context.Context, reg *registry.Registry, runID int64) 
 		named[k] = v
 		return v
 	}
+	// unread memoises whether the run defines a name, in C or C++, somewhere the
+	// compiler did not: the definition is joined to none of the compiler's, and
+	// is not a declaration the compiler resolved to one that is.
+	unreadNames := map[string]bool{}
+	unread := func(name string) bool {
+		if v, ok := unreadNames[name]; ok {
+			return v
+		}
+		v, err := p.definedUnread(ctx, reg, runID, name)
+		if err != nil {
+			v = true
+			if guardErr == nil {
+				guardErr = err
+			}
+		}
+		unreadNames[name] = v
+		return v
+	}
 	// A group that needs the registry's guard is judged after the stream ends:
 	// the guard asks the registry, which cannot be asked while the references
 	// are still being read. Every other group is judged at once.
@@ -445,6 +478,9 @@ func (p *Proof) Apply(ctx context.Context, reg *registry.Registry, runID int64) 
 		v := none
 		if t != nil {
 			v = p.ruledOut(t, c.refs, c.at.name, holds)
+			if v != none && t.unnamed() && unread(c.at.name) {
+				v = none
+			}
 		}
 		switch {
 		case v == strong:
@@ -468,7 +504,7 @@ func (p *Proof) Apply(ctx context.Context, reg *registry.Registry, runID int64) 
 		c := candidate{cur, refs, markable, unbound, local}
 		switch {
 		case t == nil && len(local) == 0:
-		case len(local) > 0 || len(t.otherIn) > 0:
+		case len(local) > 0 || len(t.otherIn) > 0 || t.unnamed():
 			c.markable, c.unbound, c.local = append([]int64(nil), markable...),
 				append([]int64(nil), unbound...), append([]int64(nil), local...)
 			candidates = append(candidates, c)
@@ -532,6 +568,34 @@ func (p *Proof) Apply(ctx context.Context, reg *registry.Registry, runID int64) 
 	}
 	st.Files, st.RuledOut, st.Unbound, st.InstalledCopy = res.Files, res.RuledOut, res.Unbound, res.InstalledCopy
 	return st, res.Withdrawn, nil
+}
+
+// definedUnread reports whether a C or C++ definition called name is one the
+// compiler did not read. Only an indexer of those languages names no package.
+func (p *Proof) definedUnread(ctx context.Context, reg *registry.Registry, runID int64, name string) (bool, error) {
+	syms, err := reg.PlacedSymbolsNamed(ctx, runID, name)
+	if err != nil {
+		return false, err
+	}
+	var paths []string
+	for i := range syms {
+		s := &syms[i]
+		if _, matched := p.matchedIDs[s.ID]; matched {
+			continue
+		}
+		if t := p.sites[siteAt{path: s.Path, line: s.Range.Start.Line, name: name}]; t != nil && t.inRepo > 0 {
+			continue
+		}
+		paths = append(paths, s.Path)
+	}
+	if len(paths) == 0 {
+		return false, nil
+	}
+	langs, err := reg.LanguagesOfPaths(ctx, runID, paths)
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(langs, "c") || slices.Contains(langs, "cpp"), nil
 }
 
 // withdrawals lists the heuristic call edges the compilers proved false: an

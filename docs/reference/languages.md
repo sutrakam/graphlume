@@ -25,7 +25,7 @@ A tier says what the parser is built to do, not how well it does it; BENCHMARKS.
 | `python` | typed | scip-python | django, fastapi, flask, mcp, websocket | alembic, django, sqlalchemy, sqlmodel |
 | `ruby` | typed | scip-ruby | grape, rails, sinatra | activerecord |
 | `rust` | typed | rust-analyzer | rust-actix, rust-axum, rust-rocket | diesel, seaorm |
-| `scala` | typed | scip-java (runs the repository's build; --allow-repo-build) | play | - |
+| `scala` | typed | none (heuristic only) | play | - |
 | `tsx` | typed | scip-typescript | expo, express, fastify, graphql, hapi, hono, koa, mcp, nest, nextjs, node-http, react-navigation, react-router, remix, trpc, websocket | drizzle, knex, kysely, mongoose, prisma, sequelize, typeorm |
 | `typescript` | typed | scip-typescript | angular-router, expo, express, fastify, graphql, hapi, hono, koa, mcp, nest, nextjs, node-http, nuxt, react-navigation, react-router, remix, sveltekit, trpc, vue-router, websocket | drizzle, knex, kysely, mongoose, prisma, sequelize, typeorm |
 | `apex` | resolved | - | - | - |

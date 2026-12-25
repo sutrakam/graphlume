@@ -78,7 +78,8 @@ var markerLanguages = map[string]Language{
 	// by name only, like build.gradle: its contents are never read.
 	"settings.gradle":     LangJava,
 	"settings.gradle.kts": LangJava,
-	// Bazel and sbt builds are driven by scip-java too (see javaBuildTool).
+	// scip-java drives Bazel builds too. An sbt one is found so that the plan
+	// can say it is not indexed (see projectBlock).
 	// Marker names only, never opened.
 	"MODULE.bazel":    LangJava,
 	"WORKSPACE":       LangJava,

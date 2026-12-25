@@ -2,6 +2,7 @@ package scip
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -434,11 +435,12 @@ func PromoteCalls(
 			st.Receivers++
 			continue
 		}
-		if !pairsOneToOne(edges, idx, callCols) {
+		paired, ok := pairsOneToOne(edges, idx, callCols)
+		if !ok {
 			st.Ambiguous++
 			continue
 		}
-		for _, i := range idx {
+		for _, i := range paired {
 			promote[i] = true
 		}
 	}
@@ -527,41 +529,57 @@ func InstantiateTypes(edges []model.Edge, kindOf func(id int64) model.EntityKind
 // `Validate` are separate groups, each with one occurrence and one call, and
 // each is promoted on its own.
 //
+// An occurrence written before every call of the name is none of them, since a
+// call starts at the beginning of its callee expression, at or before the
+// identifier the compiler resolved. In
+//
+//	api.Event e = new Event();
+//
+// the first Event is the type of the variable, possibly another type than the
+// one constructed. Such an occurrence is left out, and stays a REFERENCES edge.
+//
 // Equal counts are necessary but not sufficient when a name occurs more than
-// once, so occurrences are also matched to calls by position: a call starts at
-// the beginning of its callee expression, at or before the identifier the
-// compiler resolved. Each occurrence takes the nearest call at or before it,
-// and the pairing must be a bijection. Anything else (a method value
-// `f(x.Foo)` beside the call `Foo(...)`, a call the compiler resolved outside
-// the repository) is declined as ambiguous, which costs recall and never
-// precision.
-func pairsOneToOne(edges []model.Edge, idx []int, callCols []int) bool {
+// once, so occurrences are also matched to calls by position: each occurrence
+// takes the nearest call at or before it, and the pairing must be a bijection.
+// Anything else (a method value `f(x.Foo)` beside the call `Foo(...)`, a call
+// the compiler resolved outside the repository) is declined as ambiguous,
+// which costs recall and never precision.
+//
+// The edges returned are those of the paired occurrences.
+func pairsOneToOne(edges []model.Edge, idx []int, callCols []int) ([]int, bool) {
+	// A negative column was not recorded, and rules nothing out.
+	first := slices.Min(callCols)
+	paired := make([]int, 0, len(idx))
 	occ := make([]int, 0, len(idx))
 	targetAt := make(map[int]int64, len(idx))
 	for _, i := range idx {
 		c := edges[i].Evidence.Range.Start.Col
+		if c < first {
+			continue
+		}
 		if prev, ok := targetAt[c]; ok && prev != edges[i].DstID {
-			return false // two targets on one occurrence: nothing to pair
+			return nil, false // two targets on one occurrence: nothing to pair
 		}
 		if _, ok := targetAt[c]; !ok {
 			occ = append(occ, c)
 		}
 		targetAt[c] = edges[i].DstID
+		paired = append(paired, i)
 	}
 	if len(occ) != len(callCols) {
-		return false
+		return nil, false
 	}
 	if len(occ) == 1 {
-		return true
+		return paired, true
 	}
 	sort.Ints(occ)
 	taken := make(map[int]bool, len(occ))
 	for _, c := range occ {
 		j := sort.SearchInts(callCols, c+1) - 1 // nearest call at or before c
 		if j < 0 || callCols[j] < 0 || taken[j] {
-			return false
+			return nil, false
 		}
 		taken[j] = true
 	}
-	return true
+	return paired, true
 }

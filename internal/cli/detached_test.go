@@ -116,10 +116,17 @@ func TestIsDetachedChildReadsItsArguments(t *testing.T) {
 func TestSpawnEnricherGoesThroughTheHook(t *testing.T) {
 	g := testGlobal(t, isolate(t))
 	before := detachedCount()
-	if err := spawnEnricher(g, false); err != nil {
+	if err := spawnEnricher(g, false, 0); err != nil {
 		t.Fatal(err)
 	}
 	got := detachedSince(before)
+	if err := spawnEnricher(g, false, 3*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	// resolve --timeout goes with the indexers it leaves to the background.
+	if timed := strings.Join(detachedSince(before)[len(got)], " "); !strings.HasSuffix(timed, "--timeout 3m0s") || strings.Contains(strings.Join(got[0], " "), "--timeout") {
+		t.Errorf("without a timeout %q, with one %q", got[0], timed)
+	}
 	if len(got) != 1 || len(got[0]) < 5 || got[0][1] != "enrich" || got[0][2] != "--detached" {
 		t.Fatalf("spawnEnricher recorded %q", got)
 	}

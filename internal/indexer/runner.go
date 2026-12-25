@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -149,6 +150,9 @@ type Result struct {
 	Argv     []string
 	Dir      string
 	ExitCode int
+	// Signal is what ended the process, 0 when it exited by itself. ExitCode
+	// is then -1.
+	Signal   syscall.Signal
 	Duration time.Duration
 
 	// Stdout and Stderr hold at most MaxOutputBytes each. What is kept is the
@@ -378,11 +382,23 @@ func (r ExecRunner) Run(ctx context.Context, c Command) (Result, error) {
 	case errors.As(err, &ee):
 		// The tool ran and disagreed. That is a result, not a failure of ours.
 		res.ExitCode = ee.ExitCode()
+		if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			res.Signal = ws.Signal()
+		}
 		return res, nil
 	default:
 		res.ExitCode = -1
 		return res, fmt.Errorf("indexer: run %s: %w", filepath.Base(c.Path), err)
 	}
+}
+
+// ending says how a process that failed ended: `exited 1`, or
+// `was ended by a signal: killed`.
+func (r Result) ending() string {
+	if r.Signal != 0 {
+		return "was ended by a signal: " + r.Signal.String()
+	}
+	return fmt.Sprintf("exited %d", r.ExitCode)
 }
 
 // boundedWriter keeps a prefix and counts the rest.

@@ -31,7 +31,7 @@ cd your-project && graphlume init --all
 
 ## Languages where a compiler proves the edges
 
-[Go](languages/go.md) · [TypeScript and JavaScript](languages/typescript.md) · [Python](languages/python.md) · [Java, Scala and Kotlin](languages/java.md) · [Rust](languages/rust.md). `graphlume languages` prints all of them and the tier each is in.
+[Go](languages/go.md) · [TypeScript and JavaScript](languages/typescript.md) · [Python](languages/python.md) · [Java and Kotlin](languages/java.md) · [Rust](languages/rust.md). `graphlume languages` prints all of them and the tier each is in.
 
 ## When not to use GraphLume
 

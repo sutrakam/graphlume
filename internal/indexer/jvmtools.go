@@ -81,12 +81,6 @@ func jvmToolLocations(t Tool) []string {
 		}
 		add("/opt/homebrew/bin", "gradle")
 		add("/usr/local/bin", "gradle")
-	case ToolSbt:
-		if home != "" {
-			add(filepath.Join(home, ".sdkman", "candidates", "sbt", "current", "bin"), "sbt")
-		}
-		add("/opt/homebrew/bin", "sbt")
-		add("/usr/local/bin", "sbt")
 	case ToolBazel:
 		add("/opt/homebrew/bin", "bazel")
 		add("/usr/local/bin", "bazel")
@@ -127,7 +121,7 @@ func isExecutableFile(p string) bool {
 // jvmEnv gives a native Java run the JDK, Maven and Gradle the probe found
 // off PATH: their directories ahead of PATH, and JAVA_HOME when it was unset.
 func jvmEnv(env []string, tc Toolchain) []string {
-	for _, t := range []Tool{ToolBazel, ToolSbt, ToolGradle, ToolMaven, ToolJava} {
+	for _, t := range []Tool{ToolBazel, ToolGradle, ToolMaven, ToolJava} {
 		st, ok := tc.Tools[t]
 		if !ok || !st.OffPath || st.Path == "" {
 			continue

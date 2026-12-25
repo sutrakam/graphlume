@@ -1210,8 +1210,8 @@ func failedIndexerFor(s enrich.State, lang string) (enrich.Step, bool) {
 	name := ""
 	if pin, ok := indexer.PinFor(indexer.Language(lang)); ok {
 		name = string(pin.Indexer)
-	} else if lang == "kotlin" || lang == "scala" {
-		// scip-java compiles a JVM build's Kotlin and Scala too.
+	} else if lang == "kotlin" {
+		// scip-java compiles a Gradle build's Kotlin too.
 		name = string(indexer.SCIPJava)
 	}
 	if name == "" {
@@ -1238,7 +1238,7 @@ func compilerHint(lang string) string {
 // looking for one.
 func hasCompilerIndexer(lang string) bool {
 	switch lang {
-	case "go", "typescript", "tsx", "javascript", "jsx", "vue", "svelte", "python", "java", "kotlin", "scala", "c", "cpp", "rust", "csharp", "c_sharp", "ruby":
+	case "go", "typescript", "tsx", "javascript", "jsx", "vue", "svelte", "python", "java", "kotlin", "c", "cpp", "rust", "csharp", "c_sharp", "ruby":
 		return true
 	}
 	return false

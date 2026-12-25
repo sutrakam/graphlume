@@ -1470,7 +1470,7 @@ func (g *compilerGroup) decide() []compilerDecision {
 	for d = range all {
 	}
 	for _, s := range sites {
-		if s.source == "compiler" {
+		if s.source == "compiler" || s.col > occCols[len(occCols)-1] { // a use starts at or before its name, so not after every one
 			continue
 		}
 		if s.resolution != "resolved" {
