@@ -74,7 +74,7 @@ func TestVendorGuardsAreSound(t *testing.T) {
 }
 
 func TestRedactorVersion(t *testing.T) {
-	if RedactorVersion != 2 {
-		t.Errorf("RedactorVersion = %d, want 2", RedactorVersion)
+	if RedactorVersion != 3 {
+		t.Errorf("RedactorVersion = %d, want 3", RedactorVersion)
 	}
 }
