@@ -43,11 +43,15 @@ func init() {
 	registerDefinitions("d", dDefinitions+dCalls, true)
 	registerImportFix("d", dImport)
 	// The grammar names no field on a type declaration, so shape.go's walk finds no
-	// owner: a member is qualified by the aggregates around it here (`Cart.pub`).
-	definitionRefiners["d"] = ownersBy(map[string]string{
+	// owner: a member is qualified by the aggregates around it here (`Cart.pub`), and
+	// a function or a type declared in a function is that function's own
+	// (`outer.<locals>.helper`), which no other function and no other file reaches.
+	definitionRefiners["d"] = ownersWithin(map[string]string{
 		"class_declaration": "identifier", "struct_declaration": "identifier",
 		"union_declaration": "identifier", "interface_declaration": "identifier",
 		"template_declaration": "identifier",
+	}, map[string]string{
+		"function_declaration": "identifier", "constructor": "this", "unittest_declaration": "unittest",
 	})
 }
 

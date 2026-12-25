@@ -19,6 +19,13 @@ import (
 // qualified (a type is qualified by what is around it, and so is everything else:
 // the list is for a kind the language does not nest, such as D's local function).
 func ownersBy(containers map[string]string, skip ...model.EntityKind) definitionRefiner {
+	return ownersWithin(containers, nil, skip...)
+}
+
+// ownersWithin is ownersBy for a language that nests definitions in functions:
+// functions maps the node types of a function to the child that names it, and
+// what a function holds is qualified by its name and `<locals>`.
+func ownersWithin(containers, functions map[string]string, skip ...model.EntityKind) definitionRefiner {
 	return func(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
 		var fixes map[uint32]definitionFix
 		byRange := newDescIndex(root)
@@ -36,8 +43,12 @@ func ownersBy(containers map[string]string, skip ...model.EntityKind) definition
 			var chain []string
 			for p := n; p != nil; p = p.Parent() {
 				nameType, ok := containers[p.Type(lang)]
+				within := ""
 				if !ok {
-					continue
+					if nameType, ok = functions[p.Type(lang)]; !ok {
+						continue
+					}
+					within = "." + pyLocals
 				}
 				var name *ts.Node
 				for i := 0; i < p.ChildCount() && name == nil; i++ {
@@ -56,7 +67,7 @@ func ownersBy(containers map[string]string, skip ...model.EntityKind) definition
 					}
 					continue
 				}
-				chain = append([]string{strings.ReplaceAll(strings.TrimSpace(name.Text(src)), "::", ".")}, chain...)
+				chain = append([]string{strings.ReplaceAll(strings.TrimSpace(name.Text(src)), "::", ".") + within}, chain...)
 			}
 			if len(chain) == 0 {
 				continue
