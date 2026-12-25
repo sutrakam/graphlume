@@ -179,6 +179,10 @@ type call struct {
 	// aliasHops counts the Kotlin type aliases bindMember has followed to the
 	// type they stand for (kotlinext.go), which bounds a cycle of them.
 	aliasHops int
+
+	// written is the path the receiver names a type by, where the language
+	// looks a path up from the namespaces around the call (lexicalTypes).
+	written []string
 }
 
 // isConstructorDelegation reports whether the call is `this(...)` written in a
@@ -499,6 +503,9 @@ func (r *Resolver) typeNamedOf(c call, name string, noModules bool) (t typeRef, 
 			types = append(types, s)
 		}
 	}
+	if t, ok := r.zigImportedType(c, name); ok {
+		return t, true, true
+	}
 	if len(types) == 0 {
 		return typeRef{}, false, false
 	}
@@ -507,6 +514,16 @@ func (r *Resolver) typeNamedOf(c call, name string, noModules bool) (t typeRef, 
 	}
 	if c.spec.Name == "c_sharp" {
 		types = c.nestedVisible(types)
+	}
+	if lexicalTypeLanguages[c.spec.Name] {
+		near, seen := c.lexicalTypes(name, types)
+		switch {
+		case len(near) == 0:
+			return typeRef{}, false, true
+		case seen:
+			return typeAt(name, near), true, true
+		}
+		types = near
 	}
 	if c.spec.Name == "objc" {
 		// Foo.h's @interface and Foo.m's @implementation are one class, in
@@ -2069,6 +2086,9 @@ func (r *Resolver) callSelf(c call, stats *Stats) decision {
 		if d, ok := c.siblingObjectMethod(); ok {
 			return d
 		}
+		if d, ok := c.zigOwnStruct(); ok {
+			return d
+		}
 		// `this` in a function that belongs to no type the index knows: an
 		// object literal's method, a callback. A value of unknown type.
 		return r.memberByName(c, model.ConfidenceMedium, stats)
@@ -2134,7 +2154,9 @@ func (r *Resolver) callTyped(c call, stats *Stats) decision {
 		}
 		return r.inherit(c, t, false, unresolvedCall, stats)
 	}
+	c.written = segs
 	t, found, known := r.typeNamed(c, name)
+	c.written = nil
 	if found && !qualifierFits(c.spec, segs, t) {
 		// `fs::DirEntry` is not this repository's DirEntry.
 		return unresolvedCall
@@ -2751,7 +2773,9 @@ func (r *Resolver) callScoped(c call, stats *Stats) decision {
 	}
 
 	// A type: `Status::OK()`, `SearcherBuilder::new()`, `Rack::Mutex.new`.
+	c.written = segs
 	t, found, known := r.typeNamed(c, last)
+	c.written = nil
 	if c.spec.Name == "rust" && (t.module || (known && !found)) {
 		// A Rust module the crate declares: an inline `mod name { ... }`
 		// holds its functions, and binds them here. A `mod name;` has its

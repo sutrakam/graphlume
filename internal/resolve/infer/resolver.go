@@ -1577,7 +1577,7 @@ func (r *Resolver) AppendNames(dst []string, seen map[string]struct{}, fr regist
 	for _, imp := range fr.Imports {
 		if local, exported, ok := renamedAlias(imp.Alias); ok {
 			for _, ref := range fr.Refs {
-				if ref.Name == local {
+				if ref.Name == local || spec.Name == "zig" && lastSegment(ref.Receiver) == local {
 					add(exported)
 					break
 				}
