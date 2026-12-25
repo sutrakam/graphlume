@@ -3019,8 +3019,9 @@ attached repositories cost about what one does.
   box, **Refresh** (reloads the index state; to update the index itself, run
   `graphlume index` or keep `graphlume watch` running), **Doctor** (shows the
   index state in the console), the index chip (revision, the commit it was built
-  from, and "HEAD moved" when the checkout has moved since), keyboard shortcuts
-  (`?`), the theme toggle and **Console**.
+  from, and "HEAD moved" when the checkout has moved since; without git, or when
+  HEAD cannot be read, it does not say either way), keyboard shortcuts (`?`), the
+  theme toggle and **Console**.
 - **Search and jump.** The search box finds functions, types, files, routes,
   tables and text, and lists the portal's own pages. Press `⌘K` (`Ctrl K`) or `/`
   to jump to it, the arrow keys to choose and Enter to open.
@@ -3088,6 +3089,15 @@ Beside each answer there are two boxes.
 Lists of relationships have an "Everything" and a "Very likely or better"
 switch, so you can hide the weaker rows.
 
+A page says "none" only when the whole question was answered:
+
+- **Could not be checked.** The tool failed, or a name fits several definitions
+  and the page could not tell which is meant. The reason stands beside it. A
+  failed section says so and offers Retry; a count that failed shows `?`.
+- **At least N**, or **N+**. The answer was cut short, or only some of the rows
+  were checked, so there may be more.
+- **—** in place of a figure. Nothing worked it out. It is not a zero.
+
 ---
 
 ## Pages
@@ -3140,7 +3150,8 @@ shell: `graphlume trace-lookup crash.txt`.
 
 **Deep Explorer** lists the routes the code exposes, with the function that
 answers each, and the tables it uses, with how many statements read and write
-each one. Every row leads to its own page.
+each one. It reads every page of both lists, up to 4,000 rows, and says of how
+many when there are more. Every row leads to its own page.
 
 **Estate** reads several repositories together when `estate:` in
 `.graphlume.yml` names an estate file: calls from one member into another,
@@ -3152,8 +3163,9 @@ was refused.
 
 **PR Blast Radius** reviews a commit range (default `HEAD~1..HEAD`; enter any
 branch or commit): how many symbols it changed, how much code depends on them,
-the tests that reach them and the highest risk, followed by every row with why
-it is listed. It ends with the `graphlume impact` and `graphlume report pr` commands
+the tests that reach them and the highest risk, followed by the rows with why
+each is listed. A range git cannot read (one commit, no git, an unknown branch)
+shows "—" and the reason instead of figures. It ends with the `graphlume impact` and `graphlume report pr` commands
 that puts the same analysis on a pull request.
 
 **Refactor Planner** has two forms. **Review a branch** reviews everything from a
@@ -3187,10 +3199,13 @@ callers left to move.
 
 - **Blindspots.** Where the index cannot see: calls it could not bind, critical
   code no test reaches, routes without a handler, tables nothing uses, config
-  read but never set, and files it could not parse, each with what fixes it.
+  read but never set, and files it could not parse, counted by kind, each with
+  its file and line, the whole reason and what fixes it.
 - **Index Health.** Files, symbols and relationships; the commit the index was
-  built from and whether HEAD has moved since; how complete its references are,
-  per language. The environment checks (runtime, SQLite, the graph's invariants)
+  built from and whether HEAD has moved since, has not, or cannot be known; how
+  complete its references are, per language. The symbols figure counts
+  definitions. Document headings and a file's top-level code are in the
+  `symbols` table too, so a count made with SQL is slightly larger. The environment checks (runtime, SQLite, the graph's invariants)
   need a shell: the page gives the `graphlume doctor --verify-index` command.
 - **Languages.** Reached from Index Health. For each language in this project,
   how many references are connected; which compiler indexers are ready, how many
@@ -3215,7 +3230,8 @@ callers left to move.
   it was answered counts as cancelled, not failed. The page shows calls, failures, average and slowest time, and answer sizes in
   estimated tokens per tool, plus what the tool schema costs on every request.
 - **SQL Query.** A read-only SQL query against the index's tables (symbols,
-  edges, files, runs), through the guarded `graph` tool.
+  edges, files, runs), through the guarded `graph` tool. Columns that share a
+  name each keep their own values.
 - **Agents and Setup.** Four ways in, each with a Copy button: agents on this
   machine (`graphlume install --rules`), agents that need a URL
   (`graphlume serve --http`), anything that calls HTTP, and a shell
@@ -3250,8 +3266,10 @@ through the same tools: `status`, `doctor`, `endpoints`, `tables`, `communities`
 
 
 The header search box opens `#/search?q=`. It lists matching definitions, files,
-routes and tables, and files whose text matches. A text match says the words
-appear. It is not a relationship.
+routes and tables, names that start with what you typed (`write` finds
+`writeJSON`), and files whose text matches. A text match says the words
+appear. It is not a relationship. A search the index did not answer says so; it
+does not say that nothing was found.
 
 When the hub serves more than one project, **All projects** searches every
 attached one and merges the matches, closest first. Below them the page lists
@@ -3296,7 +3314,8 @@ The file page links to "Plan a change to one definition".
 The sentence at the top names the function that answers the route, the tables
 it reaches and the tests that reach it. The tabs are What it calls, Tables it
 reaches and Tests. Settings the route reads and events it sends are not on this
-page. The page shows `graphlume config` and `graphlume events`, which print
+page. The page asks about the first 40 tables and offers to check them all; until
+then it says how many were checked. The page shows `graphlume config` and `graphlume events`, which print
 them for the whole repository.
 
 ### A table
@@ -3305,6 +3324,9 @@ them for the whole repository.
 The tabs are Written by, Read by, Routes that reach it and Declared in. Check
 what writes to a table first, then what reads it, before you change a column.
 A statement put together while the program runs may be missing from both lists.
+Routes that reach it asks 40 different questions of the index first (routes that
+share a handler are one question), shows its progress and offers to check them
+all.
 
 ---
 
@@ -3365,6 +3387,10 @@ codebase, so it is served on loopback addresses only (`127.0.0.1`, `::1` or
 `localhost`). To reach it from another machine, use an SSH tunnel to the
 loopback port, or serve the tools to agents with `graphlume serve --http`,
 which uses tokens.
+
+**"The hub does not know this page any more".** The hub was restarted, which ends
+every session. Run `graphlume ui --open` and press Retry: the page opens at the
+address you were reading.
 
 **A list is empty or short.** Read "What this answer cannot see" beside it. An
 empty list means nothing was found in the index, not that nothing exists. The
@@ -9700,22 +9726,30 @@ to remove.
 **Answers:** how much disk does GraphLume use outside the project indexes, and
 what can go? `du` sizes, by category: `temp` (temporary directories indexing
 made), `set-aside` (index copies moved aside as damaged or untrusted),
-`parse-cache`, `compiler-cache`, `toolchains` (provisioned indexers),
+`parse-cache`, `compiler-cache`, `go-export-cache` (checked Go dependencies),
+`toolchains` (provisioned indexers),
 `shared-store` (committed indexes, without the parse cache) and
 `dead-registry` (registry entries whose project directory is gone). Each line
-also says how much of it `gc` would reclaim. With `--json` it prints
-`{"categories": [{"name", "entries", "bytes", "reclaimable_bytes"}], "total_bytes", "reclaimable_bytes"}`.
+also says how much of it `gc` would reclaim, and a last line counts the shared
+stores that no registered project on disk uses. With `--json` it prints
+`{"categories": [{"name", "entries", "bytes", "reclaimable_bytes"}], "total_bytes", "reclaimable_bytes", "unused_stores", "unused_store_bytes"}`.
 
 `gc` lists what no registered project uses: temporary directories whose
 process is gone, set-aside copies, compiler caches of repositories no longer
 registered, and dead registry entries. It is a dry run unless `--apply` is
 given. An item whose index's writer lease is held (a `serve` or `watch` is
-running on it) is left and listed as skipped. Parse caches, toolchains and
-shared stores are counted by `du` but never removed by `gc`.
+running on it) is left and listed as skipped. Parse caches, the Go export
+cache and toolchains are counted by `du` but never removed by `gc`.
+
+`gc --stores` also lists the shared stores that no registered project on disk
+uses, and `gc --stores --apply` removes them, each with its parse cache and any
+index kept in it, notes included. A project on a disk that is not mounted now
+counts as gone, so read the list first.
 
 | Flag | Effect |
 |---|---|
 | `--apply` | remove the items; without it `gc` only lists them |
+| `--stores` | also the shared stores no registered project on disk uses |
 | `--older-than <duration>` | only items unchanged for at least this long, e.g. `72h` |
 
 With `--json`, `gc` prints `{"applied", "remove", "skipped", "bytes"}`.

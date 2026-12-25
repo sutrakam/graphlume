@@ -207,7 +207,7 @@ func TestPrintProjectsListsEveryProjectAndTheFixForEachProblem(t *testing.T) {
 		}
 	}
 	out.Reset()
-	if err := printProjects(&out, "/home/dev", nil); err != nil || !strings.Contains(out.String(), "No projects. Run 'graphlume init'") {
+	if err := printProjects(&out, "/home/dev", nil); err != nil || !strings.Contains(out.String(), "No projects. Run 'graphlume init --index'") {
 		t.Errorf("an empty registry: %v\n%s", err, out.String())
 	}
 }
