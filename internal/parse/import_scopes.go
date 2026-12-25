@@ -28,6 +28,8 @@ import (
 //   - Rust brings a `use` into the whole block or module body it is in;
 //   - Elixir, OCaml and Lua (a `local`) bind from the statement to the end of
 //     the block that holds it;
+//   - Fortran brings the names of a `use` into the program unit it is in, and
+//     the procedures that unit contains;
 //   - JavaScript binds a `require` as the declaration that holds it does: a
 //     const or let in its block, a var in its function.
 //
@@ -53,6 +55,13 @@ func importScope(language string, lang *ts.Language, n *ts.Node) []model.Range {
 		for p := n.Parent(); p != nil; p = p.Parent() {
 			switch p.Type(lang) {
 			case "block", "declaration_list":
+				return []model.Range{nodeRange(p)}
+			}
+		}
+	case "fortran":
+		for p := n.Parent(); p != nil; p = p.Parent() {
+			switch p.Type(lang) {
+			case "module", "submodule", "program", "function", "subroutine", "module_procedure":
 				return []model.Range{nodeRange(p)}
 			}
 		}

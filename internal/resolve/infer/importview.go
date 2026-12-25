@@ -212,6 +212,10 @@ func boundName(spec LanguageSpec, imp registry.Import) string {
 			return ""
 		}
 		return name
+	case "fortran":
+		// A row lists what a `use` brings in, and names of one module are not
+		// another's: no row stands for a name that a nearer one could replace.
+		return ""
 	case "rust":
 		if imp.Alias != "" {
 			return imp.Alias

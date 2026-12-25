@@ -16,7 +16,7 @@ import (
 // `cmake/helpers.cmake` means the first; `include(CompilerWarnings)`, a module found
 // by its name; an include through `${CMAKE_CURRENT_LIST_DIR}`; `include(local.cmake)`
 // beside a subdirectory's file; a command of a file the top level runs and a
-// subdirectory calls (low: which file ran first is not read); and the program's own
+// subdirectory calls (never high: which file ran first is not read); and the program's own
 // commands (`set`, `add_library`, `message`, `target_link_libraries`), which a
 // definition of the repository does not replace.
 //

@@ -501,6 +501,11 @@ func reresolveIncremental(
 			for _, k := range importKeysOf(rel) {
 				importKeys[k] = struct{}{}
 			}
+			if before.Language == "cmake" || after.Language == "cmake" {
+				// What a CMakeLists.txt includes is run before every directory
+				// below it, and nothing in those files names it.
+				classes["cmake"] = struct{}{}
+			}
 		}
 		if kind == ChangeModified {
 			continue

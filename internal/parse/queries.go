@@ -1219,6 +1219,7 @@ var importQueries = map[string]string{
 	// (lang_fortran.go) reads.
 	"fortran": `
 (use_statement) @path
+(submodule_statement) @path
 `,
 
 	// CMake: include(), add_subdirectory() and find_package() run another file's
