@@ -342,6 +342,9 @@ func (r *Resolver) resolveShaped(c call, stats *Stats) decision {
 	if d, ok := r.phpSelfConstruction(c, stats); ok {
 		return d
 	}
+	if c.spec.Name == "php" && isPHPFunctionPath(c.ref) {
+		return r.phpNamespacedFunction(c)
+	}
 	if isPHPQualified(c, c.ref.Receiver) && (c.ref.ReceiverKind == model.ReceiverScope || c.ref.ReceiverKind == model.ReceiverType) {
 		// `new Http\Request()`, `Http\Utils::modify()`: phpqualified.go.
 		return r.callPHPQualified(c, stats)
@@ -462,6 +465,11 @@ type typeRef struct {
 	// module is true when the definition identified is a package (a module
 	// or namespace), not a class, interface or alias.
 	module bool
+
+	// aliasPath and aliasQual say which type alias the source wrote for this
+	// type, where it wrote one: members can be declared under the alias's name.
+	aliasPath, aliasQual string
+	aliasFileID          int64
 }
 
 // enclosingType is the type the call is written in.
@@ -489,7 +497,28 @@ func (r *Resolver) typeNamed(c call, name string) (t typeRef, found, known bool)
 
 // typeNamedOf is typeNamed; with noModules a package of the name is not a
 // candidate, so a module neither identifies the name nor makes it ambiguous.
+//
+// A name an import binds to a type under another name is that type, and a type
+// alias is the type it stands for (aliastype.go).
 func (r *Resolver) typeNamedOf(c call, name string, noModules bool) (t typeRef, found, known bool) {
+	if ren, ok := r.importRenames(c, name); ok {
+		if !ren.found {
+			return typeRef{}, false, false
+		}
+		t, found, known = ren.t, true, true
+	} else {
+		t, found, known = r.typeDeclared(c, name, noModules)
+	}
+	if found {
+		if target, ok := r.followAlias(c, t); ok {
+			return target, true, true
+		}
+	}
+	return t, found, known
+}
+
+// typeDeclared is typeNamedOf for the declarations of the name itself.
+func (r *Resolver) typeDeclared(c call, name string, noModules bool) (t typeRef, found, known bool) {
 	var types []registry.SymbolIndexEntry
 	for _, s := range c.symbols[name] {
 		if noModules && s.Kind == string(model.KindPackage) {
@@ -540,6 +569,11 @@ func (r *Resolver) typeNamedOf(c call, name string, noModules bool) (t typeRef, 
 	}
 	if t, ok := pick(innermost(local), true); ok {
 		return t, true, true
+	}
+	// An ECMAScript type imported by name is the one its module gives, not a
+	// namesake in a file beside this one.
+	if t, ok, external := r.scriptImportedType(c, name, types); ok || external {
+		return t, ok, ok
 	}
 	// Rust: a type is in scope through the `use` that names its path, and a
 	// type of the same name elsewhere in the crate (or in a demo beside it)
@@ -901,7 +935,7 @@ func oneDeclaration(spec LanguageSpec, ref registry.Reference, group []registry.
 
 // bindMember binds the call to the member of a type, if the type declares one.
 func (c call) bindMember(t typeRef, rule string) (decision, bool) {
-	group, rank := membersOf(c.spec, t, c.cands)
+	group, rank := c.membersThroughAlias(t)
 	if g, at, ok := c.swiftLabelled(t, group); ok {
 		group, rank = g, at
 	}
@@ -1128,6 +1162,15 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 		// `format!(...)`: the parser records a macro invocation as a call with
 		// no receiver, and a macro is not a function of the same name.
 		return externalCall
+	}
+	if c.spec.Name == "kotlin" && c.ref.Receiver != "" {
+		return r.callBareInLambda(c, stats)
+	}
+	if c.spec.Name == "php" {
+		if d, ok := r.phpFunction(c); ok {
+			return d
+		}
+		c.cands = c.phpInNamespace(c.cands)
 	}
 	// What a bare name can reach at all: a definition that is not a member of
 	// anything, and — in a file the call is in — one local to a function the
@@ -2080,7 +2123,33 @@ func (r *Resolver) callSuper(c call, stats *Stats) decision {
 	if !ok {
 		return unresolvedCall
 	}
-	return r.inherit(c, t, true, unresolvedCall, stats)
+	n := len(r.deferred)
+	d := r.inherit(c, t, true, unresolvedCall, stats)
+	if d.verdict == verdictDeferred && len(r.deferred) == n+1 && c.spec.Name == "ruby" {
+		r.deferred[n].prepended = c.rubyPrepended()
+	}
+	return d
+}
+
+// rubyPrepended is the modules the enclosing class prepends in this file. They
+// come before the class, so `super` in one of its methods is past them.
+func (c call) rubyPrepended() []string {
+	var out []string
+	for _, ref := range c.fr.Refs {
+		if !strings.HasSuffix(ref.Kind, "implementation.prepend") {
+			continue
+		}
+		in, ok := enclosing(c.fr.Symbols, ref.Line)
+		if !ok {
+			continue
+		}
+		for _, s := range c.fr.Symbols {
+			if s.ID == in && s.FQN == c.fr.Path+":"+c.class {
+				out = append(out, ref.Name)
+			}
+		}
+	}
+	return out
 }
 
 // callTyped binds `x.f()` where the source states x's type.
@@ -2277,6 +2346,9 @@ func (r *Resolver) callNamed(c call, stats *Stats) decision {
 			// re-exports. A class is found below, as a type. A namespace is
 			// the file of that name beneath the module.
 			if _, isType, _ := r.typeNamed(c, name); !isType {
+				if d, ok := r.importedNamespace(c, name); ok {
+					return d
+				}
 				if d, ok := r.instanceImported(c, m, name); ok {
 					return d
 				}
@@ -2477,6 +2549,11 @@ func (r *Resolver) callOnTypeOrValue(c call, name string, stats *Stats) decision
 	if c.spec.Name == "c_sharp" && c.ref.ReceiverKind == model.ReceiverName {
 		// `Policy.Handle()` and `Policy<int>.Handle()` (csharp_partial.go).
 		c.cands = c.withoutTwinMembers(name)
+	}
+	if found && t.module && esLanguage(c.spec.Name) {
+		if d, ok := c.namespaceFunction(t); ok {
+			return d
+		}
 	}
 	if found {
 		if d, ok := c.bindMember(t, ruleNamedType); ok {
@@ -2930,6 +3007,16 @@ func (r *Resolver) callPath(c call, stats *Stats) decision {
 
 	if d, ok := r.callInObject(c, segs); ok {
 		return d
+	}
+
+	if esLanguage(c.spec.Name) && len(segs) == 2 {
+		// `import * as api from "./api"` and `api.svc.list()`: a member of what
+		// the module declares as svc.
+		if m, member, ok := r.scriptQualifier(c.fr, c.imports, head); ok && !member {
+			if d, ok := ownedByImported(c, m, last); ok {
+				return d
+			}
+		}
 	}
 
 	if d, ok := r.callOnStaticProperty(c, segs); ok {

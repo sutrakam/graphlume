@@ -589,7 +589,7 @@ func buildCoreFunctions() map[string]map[string]struct{} {
 	for _, b := range scriptBuiltins {
 		script[b] = struct{}{}
 	}
-	for _, lang := range []string{"javascript", "typescript", "tsx", "vue", "svelte", "astro"} {
+	for _, lang := range []string{"javascript", "typescript", "tsx", "vue", "svelte", "astro", "html"} {
 		out[lang] = script
 	}
 	return out

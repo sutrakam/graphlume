@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/registry"
@@ -110,6 +111,9 @@ type deferredRef struct {
 	name     string
 	kind     string
 	receiver string
+	// prepended names the modules a Ruby class prepends, for a `super` in one of
+	// its own methods: they are ancestors that come before the class.
+	prepended []string
 	// spec is the referencing file's language strategy, carried rather than
 	// re-selected at drain time for the same reason srcID is: by then the
 	// FileRefs this came from belongs to another page.
@@ -658,7 +662,7 @@ func inheritedBinding(
 		var next []string
 		for _, t := range frontier {
 			for _, p := range known[t] {
-				if p == "" {
+				if p == "" || depth == 1 && slices.Contains(d.prepended, p) {
 					continue
 				}
 				key := p

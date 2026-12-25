@@ -1029,6 +1029,24 @@ func NewSpecs() *Specs {
 		})
 	}
 
+	// A page's inline scripts are JavaScript that shares the page's globals with
+	// the scripts it links. A module cannot name the page's functions, so the
+	// relation is one way: the languages the page calls into are its call
+	// traits' Family (callTraitsFor), and Interop, which goes both ways, is not
+	// declared with any of them.
+	add(LanguageSpec{
+		Name:                "html",
+		Interop:             []string{"html"},
+		PackageIsDirectory:  false,
+		ImportPathNamesFile: true,
+		ProximityIsEvidence: true,
+		MemberSeparators:    sepDefault,
+		SelfNames:           commonSelfNames,
+		MinTypeNameLength:   3,
+		MaxCandidates:       MaxCandidates,
+		CallShapes:          CallBare | CallMethod | CallQualified | CallStatic,
+	})
+
 	// css is deliberately alone in its interop set. A stylesheet's @import
 	// names another stylesheet; it never names a function in another language.
 	// The edges that connect CSS to markup are string-keyed class references,
