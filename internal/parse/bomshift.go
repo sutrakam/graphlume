@@ -64,6 +64,7 @@ func unshiftLineOne(res *Result) {
 	}
 	for i := range res.Imports {
 		res.Imports[i].Range = rng(res.Imports[i].Range)
+		res.Imports[i].Scopes = mapScopes(res.Imports[i].Scopes, rng)
 	}
 }
 

@@ -262,6 +262,7 @@ func (p *embeddedParser) razor(ctx context.Context, path string, src []byte, res
 	}
 	for _, i := range sub.Imports {
 		i.Range = rng(i.Range)
+		i.Scopes = mapScopes(i.Scopes, rng)
 		res.Imports = append(res.Imports, i)
 	}
 	return nil

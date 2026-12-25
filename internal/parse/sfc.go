@@ -447,6 +447,7 @@ func mergeShifted(res, sub *Result, shift blockShift) {
 	}
 	for _, i := range sub.Imports {
 		i.Range = shift.rng(i.Range)
+		i.Scopes = mapScopes(i.Scopes, shift.rng)
 		res.Imports = append(res.Imports, i)
 	}
 }

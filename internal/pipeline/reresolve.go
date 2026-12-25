@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/registry"
@@ -926,7 +927,9 @@ func sameImports(a, b []registry.Import) bool {
 	key := func(imps []registry.Import) []string {
 		out := make([]string, 0, len(imps))
 		for _, i := range imps {
-			out = append(out, i.Path+"\x00"+i.Alias)
+			// Where an import holds is part of it: one moved from a function to
+			// the top of the file binds the calls of every other function.
+			out = append(out, i.Path+"\x00"+i.Alias+"\x00"+strconv.Itoa(len(i.Scopes)))
 		}
 		sort.Strings(out)
 		return out

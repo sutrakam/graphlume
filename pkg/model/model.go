@@ -637,6 +637,15 @@ const (
 	// Python. At most one of the two is set.
 	ReferenceFlagDecorator = 4
 	ReferenceFlagSignature = 8
+	// ReferenceFlagNested marks a reference whose name means a definition
+	// nested in a function or block around it, which starts at value_line and
+	// value_col. ReferenceFlagNestedOwner marks a call made on a type that is
+	// such a definition, at the same two columns. ReferenceFlagOutside marks a
+	// reference that is outside every nested definition the file has of its
+	// name. Read for the languages of internal/parse/locals.go.
+	ReferenceFlagNested      = 16
+	ReferenceFlagNestedOwner = 32
+	ReferenceFlagOutside     = 64
 )
 
 // HeaderPart says which part of a definition's header a call is written in,

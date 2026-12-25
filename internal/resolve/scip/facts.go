@@ -168,6 +168,8 @@ type Site struct {
 	// opposed to one it only mentions: an import binding the indexer could not
 	// resolve is a local symbol no document defines.
 	Declared bool
+	// DefLine is the 1-indexed line a Declared symbol is defined on.
+	DefLine int
 }
 
 // LocalIDs maps the FQN of every symbol defined in this file to its current id,

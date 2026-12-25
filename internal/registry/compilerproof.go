@@ -165,6 +165,8 @@ type RefSite struct {
 	Resolved     bool
 	// ByCompiler is true when a compiler settled the reference itself.
 	ByCompiler bool
+	// Kind is the reference's kind as the parser recorded it.
+	Kind string
 }
 
 // CoveredReferences streams the references of every file a compiler indexer
@@ -172,7 +174,7 @@ type RefSite struct {
 // returns.
 func (r *Registry) CoveredReferences(ctx context.Context, runID int64, fn func(RefSite) error) error {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT sr.id, f.path, sr.start_line, sr.start_col, sr.receiver_kind, sr.name, sr.resolution = 'resolved', sr.resolution_source = 'compiler'
+		SELECT sr.id, f.path, sr.start_line, sr.start_col, sr.receiver_kind, sr.name, sr.resolution = 'resolved', sr.resolution_source = 'compiler', sr.kind
 		  FROM compiler_coverage c
 		  JOIN files f ON f.id = c.file_id
 		  JOIN symbol_references sr ON sr.file_id = f.id
@@ -184,7 +186,7 @@ func (r *Registry) CoveredReferences(ctx context.Context, runID int64, fn func(R
 	defer rows.Close()
 	for rows.Next() {
 		var s RefSite
-		if err := rows.Scan(&s.ID, &s.Path, &s.Line, &s.Col, &s.ReceiverKind, &s.Name, &s.Resolved, &s.ByCompiler); err != nil {
+		if err := rows.Scan(&s.ID, &s.Path, &s.Line, &s.Col, &s.ReceiverKind, &s.Name, &s.Resolved, &s.ByCompiler, &s.Kind); err != nil {
 			return fmt.Errorf("registry: references of covered files: scan: %w", err)
 		}
 		if err := fn(s); err != nil {
