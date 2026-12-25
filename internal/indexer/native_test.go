@@ -170,10 +170,13 @@ func TestRustNeedsCargoTheBuildOptInAndASinglePackage(t *testing.T) {
 	for _, c := range r.calls() {
 		if filepath.Base(c.Path) == "rust-analyzer" && len(c.Args) > 0 && c.Args[0] == "scip" {
 			found = true
-			if strings.Join(c.Args, " ") != "scip . --output "+filepath.Join(out, "rust.scip") || c.Dir != p.RepoRoot {
-				t.Errorf("argv %v in %s, want `scip . --output <out>/rust.scip` in the project dir", c.Args, c.Dir)
+			if strings.Join(c.Args, " ") != "scip . --output "+filepath.Join(out, "rust"+partialIndexSuffix) || c.Dir != p.RepoRoot {
+				t.Errorf("argv %v in %s, want `scip . --output <out>/rust.partial.scip` in the project dir", c.Args, c.Dir)
 			}
 		}
+	}
+	if got := res.Indexes[0].IndexPath; got != filepath.Join(out, "rust.scip") {
+		t.Errorf("the finished index is at %s, want <out>/rust.scip", got)
 	}
 	if !found {
 		t.Error("rust-analyzer scip never ran")

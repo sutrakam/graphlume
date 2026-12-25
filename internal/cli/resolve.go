@@ -585,7 +585,7 @@ servers that evaluate project build files).`,
 				writeReclaimed(out, "  ", reclaimed)
 			}
 			if background {
-				startBackgroundEnrichment(g, ui, out, allowBuild)
+				startBackgroundEnrichment(g, ui, out, allowBuild, resolveTimeout)
 			}
 			return nil
 		},
@@ -601,7 +601,7 @@ servers that evaluate project build files).`,
 	cmd.Flags().BoolVar(&foreground, "foreground", false, "run the compiler indexers before returning, even at a terminal (they otherwise finish in the background; see graphlume enrich)")
 	cmd.Flags().BoolVar(&withLSP, "lsp", false, "run configured language servers (LSP) to resolve ambiguous references")
 	cmd.Flags().BoolVar(&reResolve, "re-resolve", false, "reset non-compiler bindings and re-resolve all references")
-	cmd.Flags().DurationVar(&resolveTimeout, "timeout", 0, "bound on indexer subprocess runtime (default 10m; e.g. 15m)")
+	cmd.Flags().DurationVar(&resolveTimeout, "timeout", 0, "bound on each indexer subprocess, over accuracy.indexers.timeout (default 10m; e.g. 15m)")
 	return cmd
 }
 

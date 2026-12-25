@@ -303,7 +303,7 @@ func TestCPPStandInIsPlannedRunCachedAndImported(t *testing.T) {
 	}
 	resolvedRoot, _ := filepath.EvalSymlinks(f.root)
 	want := resolvedRoot + " --compdb-path=compile_commands.json --index-output-path=" +
-		filepath.Join(f.root, ".graphlume", "scip", "cpp.scip")
+		filepath.Join(f.root, ".graphlume", "scip", "cpp.partial.scip")
 	if got := strings.TrimSpace(string(log)); !strings.HasSuffix(got, strings.TrimPrefix(want, resolvedRoot)) ||
 		!strings.HasPrefix(got, resolvedRoot) {
 		t.Errorf("invocation = %q, want %q", got, want)
@@ -486,7 +486,7 @@ func TestRustStandInRunsOnlyWithTheBuildOptInAndIsImported(t *testing.T) {
 	s := out.Steps[0]
 	lines := strings.Split(strings.TrimSpace(string(mustRead(t, logFile))), "\n")
 	lastLog := lines[len(lines)-1]
-	if !strings.HasSuffix(lastLog, " scip . --output "+filepath.Join(f.root, ".graphlume", "scip", "rust.scip")) {
+	if !strings.HasSuffix(lastLog, " scip . --output "+filepath.Join(f.root, ".graphlume", "scip", "rust.partial.scip")) {
 		t.Errorf("invocation = %q, want `scip . --output <index>`", lastLog)
 	}
 	if strings.Contains(lastLog, "--config-path") {

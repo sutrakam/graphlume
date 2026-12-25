@@ -53,6 +53,12 @@ func TestHelperProcess(t *testing.T) {
 		os.Stderr.WriteString("first line of trouble\nsecond line\n")
 		os.Exit(7)
 
+	case "killed":
+		if self, err := os.FindProcess(os.Getpid()); err == nil {
+			_ = self.Kill()
+		}
+		time.Sleep(time.Minute)
+
 	case "banner":
 		os.Stdout.WriteString("fake-tool 9.9.9 (build abc)\nextra line\n")
 		os.Exit(0)

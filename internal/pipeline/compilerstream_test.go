@@ -78,7 +78,7 @@ func streamRepo(t *testing.T) (string, *registry.Registry, int64, *store.DB) {
 			}
 		}
 		if err := w.AddReference(ctx, fid, registry.Reference{
-			Name: "hello", Kind: "reference.call", Line: 5, Col: 3, ArgCount: 0,
+			Name: "hello", Kind: "reference.call", Line: 5, Col: 2, ArgCount: 0,
 		}); err != nil {
 			t.Fatal(err)
 		}
