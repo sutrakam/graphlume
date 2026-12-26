@@ -68,6 +68,7 @@ var valueShapes = []struct{ path, text string }{
 	{"a.xml", "<property name=\"KEY\">V</property>\n"},
 	{"a.py", "d['KEY'] = 'V'\n"},
 	{"a.java", "p.setProperty(\"KEY\", \"V\");\n"},
+	{"a.java", "f(\"token\", \"KEY\" , \"V\");\n"},
 }
 
 // randomSecret is of one of four kinds. Its words are never those of a label.

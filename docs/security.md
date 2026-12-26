@@ -998,7 +998,9 @@ the items of a list (`passwords: [x]`, `- x`) and the values of a mapping
 words in prose, Markdown, code, TOML, a `.properties` file and a YAML
 `{password: a b c}`, of which at most the first is taken; a second literal after
 an unquoted value (`pwd=x "y"`); a value of several words, or of digits only,
-that follows a name in a JSON or YAML array (`["--password", "a b c"]`); a
+that follows a name in a JSON or YAML array (`["--password", "a b c"]`), or that
+is a keyword argument (`config("DB_PASSWORD", default="84629175")`) or has only a
+blank before it (`(setenv "DB_PASSWORD" "84629175")`); a
 passphrase that
 reads as a label (`your secret`); a letters-only word that follows a name in a
 list of arguments (`set("password", "battery")`) or is the text of a

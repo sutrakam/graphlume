@@ -180,7 +180,7 @@ func appendArguments(out []span, text string) []span {
 			return out
 		}
 		e := i + n - 1
-		for e > i && (text[e] == ' ' || text[e] == '\t') {
+		for e >= i && (text[e] == ' ' || text[e] == '\t') {
 			e--
 		}
 		i += n + 1
