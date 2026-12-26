@@ -165,6 +165,10 @@ type CompilerIndexOutcome struct {
 	// Rebound is the references moved from a withdrawn edge's target to the
 	// one definition the compiler proved on that line.
 	Rebound int
+	// Unproven is the edges an earlier pass imported that no index of this one
+	// proves, withdrawn; Held is those left as they were, because this pass
+	// could not judge them (see withdrawUnproven).
+	Unproven, Held int
 	// Folded is how many nested Python projects were not run on their own: the
 	// index of the project above them already reads every file beneath it.
 	Folded int
@@ -610,6 +614,8 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 		proof  *scipimport.Proof
 		shared *scipimport.SharedTables
 		marks  *scipimport.MarkScope
+		// What earlier passes imported and this one has not proved yet.
+		unproven *scipimport.Unproven
 	)
 	// How many indexes there are to import: those landed so far, and those
 	// whose indexer is still running.
@@ -640,6 +646,7 @@ imports:
 		// settles references only in the files written since
 		// (scipimport.MarkScope).
 		marks = &scipimport.MarkScope{}
+		unproven = nil
 		for _, own := range ownPackages(opts.Root, files) {
 			proof.AddOwn(own[0], own[1])
 		}
@@ -680,7 +687,13 @@ imports:
 				impOpts.PathPrefix = cs.Dir
 			}
 			stream.importing(i)
-			imp := scipimport.NewImporter(reg, runID, impOpts).Collect(proof).ShareTables(shared).ShareMarkScope(marks)
+			if unproven == nil {
+				if unproven, err = scipimport.LoadUnproven(ctx, reg, runID); err != nil {
+					out.Err = err
+					break imports
+				}
+			}
+			imp := scipimport.NewImporter(reg, runID, impOpts).Collect(proof).ShareTables(shared).ShareMarkScope(marks).Follow(unproven)
 			res, err := imp.Import(ctx, cs.Output)
 			cs.ImportTime = time.Since(start)
 			cs.Import = res
@@ -736,8 +749,11 @@ imports:
 		if opts.OnPhase != nil {
 			opts.OnPhase("Applying what the compilers proved to the graph")
 		}
+		if !out.withdrawUnproven(ctx, reg, runID, opts.Root, skip, unproven) {
+			return out
+		}
 		st, withdrawn, err := proof.Apply(ctx, reg, runID)
-		out.Proof, out.Withdrawn = st, withdrawn+out.overturned()
+		out.Proof, out.Withdrawn = st, out.Withdrawn+withdrawn+out.overturned()
 		if err != nil {
 			out.Err = err
 		} else if w, rb, cerr := reg.WithdrawContradictedCalls(ctx, runID); cerr != nil {
@@ -751,7 +767,7 @@ imports:
 		if _, err := reg.PruneFileCallers(ctx, runID); err != nil && out.Err == nil {
 			out.Err = err
 		}
-		if out.Err == nil {
+		if out.Err == nil && out.Held == 0 {
 			// After PruneFileCallers: the digest is of the final state.
 			if err := recordImports(ctx, reg, runID, out.Steps); err != nil && opts.Logger != nil {
 				opts.Logger.Warn("could not record which compiler indexes were imported", "error", err)
