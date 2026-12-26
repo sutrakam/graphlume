@@ -1,6 +1,17 @@
 package cli
 
-import "testing"
+import (
+	"net/http"
+	"testing"
+
+	"github.com/sutrakam/graphlume/internal/studio"
+)
+
+func init() {
+	secretRouteServers["studio"] = func(api http.Handler) http.Handler {
+		return studio.Handler(api, studio.Options{Version: "test"})
+	}
+}
 
 // `studio --addr :7000` once listened on every interface while saying
 // "loopback only": an empty host is loopback to read, not to bind.

@@ -14,7 +14,6 @@ import (
 	"github.com/sutrakam/graphlume/internal/config"
 	"github.com/sutrakam/graphlume/internal/portal"
 	"github.com/sutrakam/graphlume/internal/restapi"
-	"github.com/sutrakam/graphlume/internal/studio"
 )
 
 // secretRouteFiles hold a credential in the forms that need the file's format
@@ -36,6 +35,10 @@ var (
 		"notes.txt": "deploy/secret.yaml", "view.txt": "settings.xml", "image.txt": "Dockerfile", "conf.txt": "app.properties",
 	}
 )
+
+// secretRouteServers are the web servers in front of the API. A build with
+// more of them adds each in its own test file.
+var secretRouteServers = map[string]func(api http.Handler) http.Handler{"portal": func(api http.Handler) http.Handler { return portal.Handler(api) }}
 
 const secretRouteMark = "fakewombat"
 
@@ -68,8 +71,8 @@ func secretRouteRepo(t *testing.T) (root string, paths []string) {
 
 var secretRouteQueries = []string{"password", "DB_PASSWORD", "ordinary", "Main", "DBPassword", "ApiToken", "Authorization", "main"}
 
-// TestEveryRouteRedacts asks every tool the server has, through the portal and
-// the studio, and every command that prints repository text about the same
+// TestEveryRouteRedacts asks every tool the server has, through each web
+// server, and every command that prints repository text about the same
 // files: none may print a credential of theirs. A tool added later is asked
 // too, by the names of its arguments.
 func TestEveryRouteRedacts(t *testing.T) {
@@ -128,9 +131,9 @@ func TestEveryRouteRedacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	api := restapi.Handler(inv, restapi.Info{Project: "fixture", Version: "test", Profile: "full"})
-	for name, h := range map[string]http.Handler{"portal": portal.Handler(api), "studio": studio.Handler(api, studio.Options{Version: "test"})} {
+	for name, serve := range secretRouteServers {
 		t.Run(name, func(t *testing.T) {
-			ts := httptest.NewServer(h)
+			ts := httptest.NewServer(serve(api))
 			defer ts.Close()
 			answered := 0
 			for _, tool := range tools {
