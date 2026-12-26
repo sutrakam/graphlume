@@ -1,4 +1,4 @@
-0b7ac445f23e5fc3180b9153c56f4d5870ac5be6a4afa29ae822063aff6c0a51
+5b6fd47c033ee3ec4315cd6770fbcfa124c941843a8f1450271312c9405b0dd9
 shared 15
 (none) 2
 apex 3
@@ -10,17 +10,19 @@ c 9
 c_sharp 9
 caddy 1
 cairo 2
-clojure 2
+clojure 3
 cobol 1
-commonlisp 2
+commonlisp 3
 cpp 11
 crystal 3
 cuda 6
 d 5
 dart 6
 disassembly 1
+elisp 1
 elixir 5
 erlang 1
+fish 1
 fortran 3
 fsharp 2
 gdscript 2
@@ -51,24 +53,25 @@ mojo 1
 nim 1
 objc 11
 ocaml 2
-pascal 1
+pascal 2
 perl 2
-php 5
+php 6
 powershell 1
 properties 1
 python 9
 r 2
+rego 1
 rst 1
 ruby 5
-rust 9
+rust 10
 scala 7
 scheme 1
 solidity 1
-sql 2
+sql 3
 squirrel 2
 starlark 2
 svelte 5
-swift 7
+swift 8
 thrift 1
 toml 1
 tsx 13
@@ -77,4 +80,4 @@ v 2
 vue 5
 xml 1
 yaml 1
-zig 2
+zig 3

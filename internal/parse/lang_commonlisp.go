@@ -24,6 +24,9 @@ func init() {
 		lispForm("deftype", "(sym_lit) @name", "type_alias")+
 		lispForm("defconstant", "(sym_lit) @name", "constant")+
 		lispForm("defpackage|define-package", "[(sym_lit) @name (str_lit) @name (kwd_lit (kwd_symbol) @name)]", "module")+`
+; Calls: every list a symbol opens; lispCalls says which are not (lang_lisp_calls.go).
+(list_lit . (sym_lit) @name) @reference.call
+(list_lit . (package_lit symbol: (sym_lit) @name)) @reference.call
 (defun (defun_header function_name: (list_lit . (sym_lit) @_setf . (sym_lit) .) @name) (#eq? @_setf "setf")) @definition.function
 `, false)
 	registerNameFix("commonlisp", func(name string) string {

@@ -39,7 +39,9 @@ type Tier int
 
 const (
 	// TierParsed: definitions and full-text search. The grammar exists and
-	// the tags query yields symbols. No cross-file relationship is claimed.
+	// the tags query yields symbols. Imports are not read, so a call of another
+	// file, in the languages whose calls are read (Fish, Lisp, Pascal, Rego),
+	// rests on the name alone.
 	TierParsed Tier = iota
 
 	// TierResolved: TierParsed plus imports, so references can be bound
@@ -72,7 +74,7 @@ func (t Tier) Description() string {
 	case TierResolved:
 		return "definitions and imports — references bind across files"
 	default:
-		return "definitions and search only — no cross-file references claimed"
+		return "definitions and search; where calls are read they link by name, with no import evidence"
 	}
 }
 

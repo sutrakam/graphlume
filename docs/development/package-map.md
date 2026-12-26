@@ -250,6 +250,7 @@ Locks, scheduling, processes, files, the network and the environment.
 | `internal/safefile` | Package safefile opens and writes files without following a symbolic link in the file's own place. |
 | `internal/sched` | Package sched runs one process's background work one job at a time, in priority order with aging, and folds repeated requests for the same work into one. |
 | `internal/security` | Package security is the last thing that runs before indexed content leaves the machine. |
+| `internal/sqltext` | Package sqltext reads what a SQL script holds besides SQL: the psql client's own lines. |
 | `internal/testhome` | Package testhome gives a test binary a throwaway home directory. |
 | `internal/ticket` | Package ticket orders the processes waiting for one lock file. |
 | `internal/untrusted` | Package untrusted makes repository text safe to show as SOURCE EVIDENCE. |

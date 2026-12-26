@@ -380,8 +380,8 @@ PHP, Scala, Swift and Dart have no compiler indexer, so their edges stay graded.
 |---|---:|---|
 | **Typed** | 13 | Definitions, imports and receiver-aware references that reach `high`: C#, C++, Go, Java, JavaScript, Kotlin, PHP, Python, Ruby, Rust, Scala, TSX, TypeScript |
 | **Resolved** | 36 | Definitions and references bound across files: Swift, Dart, Elixir, Lua, Bash, Zig, Haskell, Solidity, Vue, Svelte and more |
-| **Parsed** | 65 | Definitions and search |
-| **Text only** | 88 | Full-text search |
+| **Parsed** | 66 | Definitions and search |
+| **Text only** | 87 | Full-text search |
 
 `graphlume languages` prints the full list. `graphlume indexers install` adds the pinned, checksum-verified compiler indexers.
 

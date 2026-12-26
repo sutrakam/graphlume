@@ -30,6 +30,10 @@ import (
 //   - the fields of a class, record or object, and its properties, are fields.
 //
 // Calls and parameters are not definitions.
+//
+// A call is a name with arguments (`Area(2)`, `Cart.Add(x)`) or a statement that
+// is a name alone (`Reset;`, `Cart.Clear;`). A function without parameters
+// read in an expression (`x := Total;`) looks like a variable and is not one.
 func init() {
 	registerDefinitions("pascal", pascalDefinitions, true)
 	definitionRefiners["pascal"] = chainRefiners(ownersBy(map[string]string{"declType": "identifier"}), pascalBodies)
@@ -57,6 +61,11 @@ func pascalBodies(root *ts.Node, lang *ts.Language, _ string, src []byte, tags [
 }
 
 const pascalDefinitions = `
+(exprCall entity: (identifier) @name) @reference.call
+(exprCall entity: (exprDot rhs: (identifier) @name)) @reference.call
+(statement . (identifier) @name) @reference.call
+(statement . (exprDot rhs: (identifier) @name)) @reference.call
+
 (program (moduleName) @name) @definition.module
 (unit (moduleName) @name) @definition.module
 (library (moduleName) @name) @definition.module

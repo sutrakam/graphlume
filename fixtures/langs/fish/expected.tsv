@@ -1,0 +1,8 @@
+# Fish. A function is a function wherever it is written: at the top, inside an if, inside another
+# function. Not definitions: variables (set, --argument-names), alias, abbr and calls.
+greet.fish	5	function	greet
+greet.fish	10	function	__greet_helper
+greet.fish	13	function	greet_loudly
+greet.fish	18	function	outer
+greet.fish	19	function	inner
+greet.fish	28	function	on_exit

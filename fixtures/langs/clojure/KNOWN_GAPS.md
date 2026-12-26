@@ -11,7 +11,7 @@ extracted, on purpose.
   to be called `defn`. Matching it at any depth is what the library's inferred
   query did, and it indexed the `def` inside every function body and
   `(comment ...)` block, so it is not done.
-- `deftest` (clojure.test), `declare`, `defstruct`, `defn-memo`-style macros
+- `declare`, `defstruct`, `defn-memo`-style macros
   from third-party libraries, and any user macro that expands to a `def`. The
   head symbol is just a name; the grammar cannot know what a macro defines.
 - Methods that `defrecord`, `deftype`, `extend-protocol`, `extend-type` and

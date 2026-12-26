@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/analyze/db"
+	"github.com/sutrakam/graphlume/internal/sqltext"
 )
 
 // Finding SQL in a file means two different jobs.
@@ -36,7 +37,7 @@ func statementsIn(path string, src []byte) []located {
 		if isDBTSQL(string(src)) {
 			return dbtStatements(path, string(src))
 		}
-		return sqlFileStatements(string(src))
+		return sqlFileStatements(string(sqltext.BlankPsql(src)))
 	}
 	if strings.HasSuffix(lower, ".xml") {
 		return mapperStatements(path, src)

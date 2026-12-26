@@ -2,6 +2,7 @@ package parse
 
 import (
 	"math"
+	"slices"
 	"sort"
 
 	ts "github.com/odvcencio/gotreesitter"
@@ -15,21 +16,30 @@ import (
 // written almost entirely inside assert macros, and `vec![Item::new(1)]`,
 // `println!("{}", report())` and `format!(...)` are everywhere else.
 //
-// For the macros whose arguments are expressions — the standard assertion,
-// formatting and collection macros, and the logging ones written the same
-// way — the token tree is read for call shapes: a name followed by `(`,
-// optionally by a turbofish first (`parse::<u32>(`), with the receiver it is
-// written on (`x.f(`, `a::B::f(`, `self.f(`). Each becomes a reference.call
-// tag spanning the receiver, the name and the arguments, exactly the span a
-// call node outside a macro has, so the receiver shape is read the same way
-// (shape.go) and the resolver binds it by the same rules, at no higher tier
-// than the same call written outside the macro.
+// The token tree is read for call shapes: a name followed by `(`, optionally by
+// a turbofish first (`parse::<u32>(`), with the receiver it is written on
+// (`x.f(`, `a::B::f(`, `self.f(`). Each becomes a reference.call tag spanning the
+// receiver, the name and the arguments, exactly the span a call node outside a
+// macro has, so the receiver shape is read the same way (shape.go) and the
+// resolver binds it by the same rules, at no higher tier than the same call
+// written outside the macro.
 //
-// A macro not in the list is left alone: its tokens may be a language of its
-// own (an HTML template, SQL), where `name(` is no Rust call. Strings, chars
-// and comments are skipped, and so is a nested macro's name (`vec!` inside an
-// assert is read when its own tag is, if the grammar tags it, and otherwise
-// its arguments are read as part of the outer one).
+// The standard assertion, formatting and collection macros, and the logging
+// ones, take expressions. Any other macro (`join!(load(id))`,
+// `assert_err!(open(p))`) may, and its calls are read too, but for a
+// capitalised name, which is a pattern or a word of its own language as often as
+// it is a tuple struct. The macros known to hold a language of their own (an HTML
+// template, SQL) or code that runs somewhere else (`quote!`) are left alone.
+// Strings, chars, comments and attributes are skipped, and so is a nested
+// macro's name.
+
+// rustForeignMacros are the macros whose tokens are not code of this program.
+var rustForeignMacros = map[string]bool{
+	"quote": true, "quote_spanned": true, "parse_quote": true, "parse_quote_spanned": true,
+	"html": true, "html_nested": true, "maud": true, "markup": true, "rsx": true, "view": true, "template": true,
+	"sql": true, "query": true, "query_as": true, "query_scalar": true, "asm": true, "global_asm": true,
+	"naked_asm": true, "stringify": true, "concat_idents": true, "macro_rules": true,
+}
 
 // rustExpressionMacros are the macros whose arguments are Rust expressions.
 var rustExpressionMacros = map[string]bool{
@@ -57,7 +67,7 @@ func init() {
 }
 
 // rustMacroArgumentCalls adds a reference.call tag for every call shape in the
-// arguments of an expression macro.
+// arguments of a macro.
 func rustMacroArgumentCalls(src []byte, tags []ts.Tag) []ts.Tag {
 	var added []ts.Tag
 	seen := map[int]bool{}
@@ -68,7 +78,7 @@ func rustMacroArgumentCalls(src []byte, tags []ts.Tag) []ts.Tag {
 	}
 	lines := newLineIndex(src)
 	for _, t := range tags {
-		if t.Kind != "reference.call.macro" || !rustExpressionMacros[t.Name] {
+		if t.Kind != "reference.call.macro" || rustForeignMacros[t.Name] {
 			continue
 		}
 		start, end := int(t.NameRange.EndByte), int(t.Range.EndByte)
@@ -76,7 +86,7 @@ func rustMacroArgumentCalls(src []byte, tags []ts.Tag) []ts.Tag {
 			continue
 		}
 		for _, c := range rustCallsIn(src, start, end) {
-			if seen[c.nameStart] {
+			if seen[c.nameStart] || !rustExpressionMacros[t.Name] && src[c.nameStart] >= 'A' && src[c.nameStart] <= 'Z' {
 				continue
 			}
 			seen[c.nameStart] = true
@@ -105,9 +115,37 @@ type rustMacroCall struct {
 // rustCallsIn finds the call shapes in src[from:to].
 func rustCallsIn(src []byte, from, to int) []rustMacroCall {
 	var out []rustMacroCall
+	opens := map[int]int{} // the parenthesis a call opens, and the call's place in out
+	var stack []int        // the open parentheses: a place in out, or -1
+	attribute, depth := false, 0
 	for i := from; i < to; {
 		c := src[i]
 		switch {
+		case c == '(':
+			at, ok := opens[i]
+			if !ok {
+				at = -1
+			}
+			stack = append(stack, at)
+			i++
+		case c == ')':
+			if n := len(stack); n > 0 {
+				if at := stack[n-1]; at >= 0 {
+					out[at].end = i + 1
+				}
+				stack = stack[:n-1]
+			}
+			i++
+		case c == '#' && i+1 < to && src[i+1] == '[' && !attribute:
+			attribute, depth = true, 0
+			i++
+		case attribute && c == '[':
+			depth++
+			i++
+		case attribute && c == ']':
+			depth--
+			attribute = depth > 0
+			i++
 		case c == '/' && i+1 < to && src[i+1] == '/':
 			for i < to && src[i] != '\n' {
 				i++
@@ -153,7 +191,8 @@ func rustCallsIn(src []byte, from, to int) []rustMacroCall {
 			for j < to && isWordByte(src[j]) {
 				j++
 			}
-			if call, ok := rustCallAt(src, from, i, j, to); ok {
+			if call, open, ok := rustCallAt(src, from, i, j, to); ok && !attribute {
+				opens[open] = len(out)
 				out = append(out, call)
 			}
 			i = j
@@ -161,7 +200,8 @@ func rustCallsIn(src []byte, from, to int) []rustMacroCall {
 			i++
 		}
 	}
-	return out
+	// A call whose parenthesis never closes is none.
+	return slices.DeleteFunc(out, func(c rustMacroCall) bool { return c.end == 0 })
 }
 
 // skipRustString returns the position after a string body that starts at i
@@ -187,18 +227,21 @@ func skipRustString(src []byte, i, to, hashes int) int {
 	return to
 }
 
-// rustCallAt reports whether the word src[ns:ne] is the name of a call, and
-// its span.
-func rustCallAt(src []byte, from, ns, ne, to int) (rustMacroCall, bool) {
+// maxTurbofish bounds the type arguments read between a call's name and its
+// parenthesis, so that a run of them that never closes costs little each.
+const maxTurbofish = 512
+
+// rustCallAt reports whether the word src[ns:ne] is the name of a call, with
+// the start of its span and the parenthesis that opens its arguments.
+func rustCallAt(src []byte, from, ns, ne, to int) (rustMacroCall, int, bool) {
 	if rustKeywords[string(src[ns:ne])] {
-		return rustMacroCall{}, false
+		return rustMacroCall{}, 0, false
 	}
 	j := skipSpace(src, ne, to)
 	// A turbofish: `parse::<u32>(`.
 	if j+2 < to && src[j] == ':' && src[j+1] == ':' && src[j+2] == '<' {
-		depth := 0
-		k := j + 2
-		for ; k < to; k++ {
+		depth, k, end := 0, j+2, min(to, j+maxTurbofish)
+		for ; k < end; k++ {
 			if src[k] == '<' {
 				depth++
 			} else if src[k] == '>' {
@@ -207,26 +250,19 @@ func rustCallAt(src []byte, from, ns, ne, to int) (rustMacroCall, bool) {
 					break
 				}
 			} else if src[k] == ';' || src[k] == '{' || src[k] == '(' {
-				return rustMacroCall{}, false
+				return rustMacroCall{}, 0, false
 			}
 		}
-		if k >= to {
-			return rustMacroCall{}, false
+		if k >= end {
+			return rustMacroCall{}, 0, false
 		}
 		j = skipSpace(src, k+1, to)
 	}
-	if j >= to || src[j] != '(' {
-		return rustMacroCall{}, false
+	// `fn name(` declares.
+	if j >= to || src[j] != '(' || rustWordBefore(src, from, ns) == "fn" {
+		return rustMacroCall{}, 0, false
 	}
-	// `fn name(` declares, and a closing parenthesis must exist.
-	if p := rustWordBefore(src, from, ns); p == "fn" {
-		return rustMacroCall{}, false
-	}
-	end := matchingParen(src, j, to)
-	if end < 0 {
-		return rustMacroCall{}, false
-	}
-	return rustMacroCall{start: rustReceiverStart(src, from, ns), nameStart: ns, nameEnd: ne, end: end + 1}, true
+	return rustMacroCall{start: rustReceiverStart(src, from, ns), nameStart: ns, nameEnd: ne}, j, true
 }
 
 // rustReceiverStart walks back from a call's name over the receiver it is

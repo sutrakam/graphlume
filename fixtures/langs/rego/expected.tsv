@@ -1,0 +1,14 @@
+# Rego. The package is a package, named by all of its path. A rule with parameters, with a body or
+# that adds to a set or an object is a function; bodies of one rule that follow each other are one
+# function. A rule that only gives a value is a constant, and so is a default with no rule of its
+# name. Not definitions: imports, parameters, variables of a body, calls.
+policy.rego	1	package	shop.authz
+policy.rego	8	constant	max_items
+policy.rego	10	constant	limits
+policy.rego	12	function	allow
+policy.rego	20	function	is_admin
+policy.rego	24	function	double
+policy.rego	28	function	deny
+policy.rego	33	function	ports
+policy.rego	37	constant	locked
+policy.rego	39	function	test_allow_admin

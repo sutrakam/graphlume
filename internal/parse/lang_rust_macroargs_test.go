@@ -2,7 +2,9 @@ package parse
 
 import (
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestRustCallsInAMacroTokenTree(t *testing.T) {
@@ -28,6 +30,27 @@ func TestRustCallsInAMacroTokenTree(t *testing.T) {
 		}
 		if !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: got %q, want %q", c.args, got, c.want)
+		}
+	}
+}
+
+// Every macro's arguments are read, so a run of calls inside calls, of calls
+// that never close and of type arguments that never close must cost what the
+// text does.
+func TestRustMacroCallsAreLinear(t *testing.T) {
+	for name, src := range map[string]string{
+		"nested":     strings.Repeat("f(", 300_000) + strings.Repeat(")", 300_000),
+		"open":       strings.Repeat("f(\"a\", ", 200_000),
+		"turbofish":  strings.Repeat("a::<", 300_000),
+		"attributes": strings.Repeat("#[", 300_000),
+	} {
+		began := time.Now()
+		calls := rustCallsIn([]byte(src), 0, len(src))
+		if took := time.Since(began); took > 3*time.Second {
+			t.Errorf("%s: %v for %d bytes", name, took, len(src))
+		}
+		if want := map[string]int{"nested": 300_000}[name]; len(calls) != want {
+			t.Errorf("%s: %d calls, want %d", name, len(calls), want)
 		}
 	}
 }

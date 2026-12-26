@@ -175,7 +175,7 @@ var packageLayers = []layer{
 			"internal/lockfile", "internal/ticket", "internal/config", "internal/engine", "internal/errs",
 			"internal/download", "internal/childenv", "internal/gitexec", "internal/safefile",
 			"internal/archive", "internal/untrusted", "internal/security", "internal/csvcell",
-			"internal/globmatch", "internal/relazy", "internal/jsonschema", "internal/auditfile",
+			"internal/globmatch", "internal/relazy", "internal/sqltext", "internal/jsonschema", "internal/auditfile",
 			"internal/testhome", "internal/binname"}},
 	{"Measurement and quality gates", "Benchmarks, baselines and the checks that hold the code to its rules.",
 		[]string{"internal/archtest", "internal/doccheck", "internal/bench", "internal/baseline"}},

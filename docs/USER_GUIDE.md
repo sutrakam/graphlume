@@ -1236,8 +1236,8 @@ not.
 
 Additionally, a file whose language has no definition query is recorded as
 skipped with `text_only: no definition query for "dockerfile"; …`. Its text is
-indexed for `search`; it has no symbols. 88 of the 202 grammars are in this
-group, and 114 have a definition query.
+indexed for `search`; it has no symbols. 87 of the 202 grammars are in this
+group, and 115 have a definition query.
 
 `graphlume index` and `graphlume status` print the totals: how many files
 parsed cleanly, with syntax errors or incompletely, how many are text only, how

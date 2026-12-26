@@ -18,7 +18,7 @@ import (
 // inside a top-level reader conditional (`#?(:clj (defn f ...))`):
 //
 //   - ns is a package;
-//   - defn, defn- and defmacro are functions;
+//   - defn, defn-, defmacro and clojure.test's deftest are functions;
 //   - def and defonce are variables;
 //   - defmulti is a function, and each defmethod is a method named by the
 //     multimethod it extends (the dispatch value is not part of the name, so
@@ -30,8 +30,8 @@ import (
 // Metadata on the name (`^:private`, `^String`, `^{:doc "..."}`) is skipped by
 // the grammar. Not definitions: forms nested in another form (a `def` inside a
 // `defn`, `let`, `do`, `when` or `comment`), protocol implementations inside
-// defrecord, deftype, extend-protocol, extend-type or reify, deftest, and the
-// bindings of let.
+// defrecord, deftype, extend-protocol, extend-type or reify, and the bindings
+// of let.
 func init() {
 	registerDefinitions("clojure", clojureDefinitions(), true)
 	registerImportFix("clojure", clojureImport)
@@ -58,7 +58,7 @@ type clojureForm struct {
 }
 
 var clojureForms = []clojureForm{
-	{`"defn" "defn-" "defmacro" "defmulti"`, "function"},
+	{`"defn" "defn-" "defmacro" "defmulti" "deftest" "deftest-"`, "function"},
 	{`"def" "defonce"`, "variable"},
 	{`"defmethod"`, "method"},
 	{`"defprotocol" "definterface"`, "interface"},

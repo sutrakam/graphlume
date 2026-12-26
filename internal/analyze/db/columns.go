@@ -227,6 +227,11 @@ func columnName(t string) string {
 func createTableDefs(toks []string) []ColumnDef {
 	open := -1
 	for i, t := range toks {
+		if upperASCII(t) == "AS" {
+			// CREATE TABLE t AS SELECT max(a) ...: the parenthesis that follows is
+			// the query's.
+			return nil
+		}
 		if t == "(" {
 			open = i
 			break

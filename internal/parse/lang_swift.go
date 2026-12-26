@@ -41,6 +41,9 @@ func init() {
 ; resolver binds a call to a class as an instantiation.
 (call_expression . (simple_identifier) @name) @reference.call
 (call_expression . (navigation_expression (navigation_suffix (simple_identifier) @name) .)) @reference.call
+; !ready(x) and -offset(x): the grammar puts the operator inside the callee.
+(call_expression . (prefix_expression (simple_identifier) @name .)) @reference.call
+(call_expression . (prefix_expression (navigation_expression (navigation_suffix (simple_identifier) @name) .) .)) @reference.call
 
 (protocol_declaration (type_identifier) @name) @definition.interface
 (class_declaration "class" (type_identifier) @name) @definition.class

@@ -38,6 +38,11 @@ swallow the ones after it.
   a function (the SQL inside `CREATE FUNCTION ... AS $$ ... $$` is not
   parsed, which is why nothing declared inside it is a definition).
 
+## psql scripts
+
+A psql line (`\echo`, `\if`, `\gexec`) and the rows of `COPY ... FROM stdin` are blanked before the
+script is read. Both branches of an `\if` are, and a file loaded by `\i` is not followed.
+
 ## Statements lost because of an earlier statement
 
 - A MySQL table with an inline index clause, `KEY k (col)` or `UNIQUE KEY`,

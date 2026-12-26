@@ -24,6 +24,9 @@ func init() {
 }
 
 const elispDefinitions = `
+; Calls: every list a symbol opens; lispCalls says which are not (lang_lisp_calls.go).
+(list . (symbol) @name) @reference.call
+
 (source_file (function_definition name: (symbol) @name) @definition.function)
 (source_file (macro_definition name: (symbol) @name) @definition.function)
 
@@ -51,3 +54,9 @@ const elispDefinitions = `
   (list . (symbol) @_k . (list . (symbol) @name)
     (#eq? @_k "cl-defstruct")) @definition.class)
 `
+
+// elispDefines reports whether a node of this type is a defun, a defsubst or a
+// defmacro, whose second argument is its parameter list.
+func elispDefines(nodeType string) bool {
+	return nodeType == "function_definition" || nodeType == "macro_definition"
+}

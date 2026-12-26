@@ -269,7 +269,27 @@ func (r *Resolver) phpNamespacedFunction(c call) decision {
 			parts = append(phpFileNamespace(c), parts...)
 		}
 	}
+	if len(parts) == 0 || len(parts) == 1 && parts[0] == "" {
+		return c.phpGlobalFunction()
+	}
 	group := c.phpFunctionsOf(strings.Join(parts, `\`), c.ref.Name)
+	if len(group) == 0 {
+		return unresolvedCall
+	}
+	return phpOneFunction(group, ruleNamespace)
+}
+
+// phpGlobalFunction binds `\helper()`, a function of the global namespace, to
+// the one the call's own file declares there. The index records the namespace
+// of a file and not that it has none, so a function of another file is not
+// known to be global, and PHP's own functions are written this way too.
+func (c call) phpGlobalFunction() decision {
+	var group []registry.SymbolIndexEntry
+	for _, s := range c.named(c.ref.Name) {
+		if s.FileID == c.fr.FileID && s.Kind == string(model.KindFunction) && isModuleLevel(s) && phpNamespaceAt(c.fr.Symbols, s.Line) == "" {
+			group = append(group, s)
+		}
+	}
 	if len(group) == 0 {
 		return unresolvedCall
 	}

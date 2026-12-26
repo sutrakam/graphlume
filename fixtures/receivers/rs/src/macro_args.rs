@@ -1,4 +1,4 @@
-// Calls written inside the arguments of an expression macro are calls.
+// Calls written inside the arguments of a macro are calls.
 pub struct Tally { n: u32 }
 
 impl Tally {
@@ -25,5 +25,10 @@ pub fn show() -> String {
 
 pub fn template() {
     // A macro of its own language: a name before `(` is no Rust call.
-    page!(sum_of(rows)); // nocall sum_of
+    html!(sum_of(rows)); // nocall sum_of
+}
+
+pub fn joined(v: &[Tally]) {
+    // Any other macro is taken to hold Rust.
+    both!(sum_of(v)); // call sum_of -> macro_args.sum_of high
 }

@@ -30,6 +30,9 @@ func phpQualifiedShape(pre, kind, name string) (callShape, bool) {
 			return callShape{}, false
 		}
 		return callShape{kind: model.ReceiverScope, receiver: written}, true
+	case pre == `\`:
+		// `\helper()`: a function of the global namespace.
+		return callShape{kind: model.ReceiverPath, receiver: pre}, true
 	case strings.HasSuffix(pre, `\`) && strings.TrimSuffix(pre, `\`) != "" && phpClassName(pre+name):
 		return callShape{kind: model.ReceiverPath, receiver: strings.TrimSuffix(pre, `\`)}, true
 	case strings.HasSuffix(pre, "::"):

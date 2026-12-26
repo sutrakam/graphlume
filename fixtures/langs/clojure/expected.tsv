@@ -1,11 +1,11 @@
 # Clojure. A definition is a defining form at the top level of the file, or directly inside a
 # top-level reader conditional #?( ... ).
-#   ns -> package; defn, defn-, defmacro, defmulti -> function; def, defonce -> variable;
+#   ns -> package; defn, defn-, defmacro, defmulti, deftest -> function; def, defonce -> variable;
 #   defmethod -> method (named by the multimethod; the dispatch value is not part of the name);
 #   defprotocol, definterface -> interface, each method signature inside -> method;
 #   defrecord, deftype -> class.
 # A form that opens with its own metadata (^:cljs (def x)) counts like any other.
-# Not definitions: a def inside a defn, let or (comment ...), declare, deftest, protocol implementations inside
+# Not definitions: a def inside a defn, let or (comment ...), declare, protocol implementations inside
 # defrecord, deftype, extend-protocol and reify, calls such as println.
 core.clj	1	package	demo.core
 core.clj	5	variable	answer
@@ -36,6 +36,7 @@ core.clj	67	function	clj-only
 core.clj	68	function	cljs-only
 core.clj	82	variable	platform-name
 core.clj	84	function	jvm-only
+core.clj	88	function	greet-test
 core.clj	91	interface	Store
 core.clj	91	method	load-all
 core.clj	91	method	save-all

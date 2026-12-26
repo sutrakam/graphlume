@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/relazy"
+	"github.com/sutrakam/graphlume/internal/sqltext"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
@@ -31,6 +32,7 @@ func addTransactSQL(res *Result, src []byte) {
 	if res.ErrorNodes == 0 && res.MissingTokens == 0 {
 		return
 	}
+	src = sqltext.BlankPsql(src)
 	code := blankSQLText(src, false)
 	batches := transactGo.FindAllIndex(code, -1)
 	found := transactCreate.FindAllSubmatchIndex(code, -1)

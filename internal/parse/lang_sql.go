@@ -1,6 +1,10 @@
 package parse
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/sutrakam/graphlume/internal/sqltext"
+)
 
 // SQL. What the index holds, see fixtures/langs/sql/expected.tsv: the objects a
 // file creates, other than tables. A view and a materialized view are a class,
@@ -31,6 +35,7 @@ import "strings"
 func init() {
 	registerDefinitions("sql", sqlDefinitions, true)
 	registerNameFix("sql", sqlName)
+	sourceNormalizers["sql"] = sqltext.BlankPsql
 }
 
 // sqlName removes the quoting around an identifier: "x", `x`, [x] and 'x'.

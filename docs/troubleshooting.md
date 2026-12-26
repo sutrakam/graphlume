@@ -435,7 +435,7 @@ Two more:
 - `text_only: no definition query for "dockerfile"; …` — the grammar exists but
   ships no definition query, so no symbols can be extracted. The file's **text is
   indexed**: `graphlume search` finds a name that appears in it, `graphlume
-  symbol` does not. 88 of the 202 grammars are in this group, mostly data and
+  symbol` does not. 87 of the 202 grammars are in this group, mostly data and
   configuration formats; `graphlume languages --verbose` lists them.
 
 ### `graphlume index` says "up to date" after an edit

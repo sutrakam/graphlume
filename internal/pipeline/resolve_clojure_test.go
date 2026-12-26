@@ -46,9 +46,9 @@ func TestClojureResolution(t *testing.T) {
 		{"src/shop/cart.clj:total", "src/shop/geo.clj:area", high},
 		{"src/shop/geo.clj:area-circle", "src/shop/geo.clj:area", high},
 		{"src/shop/tax.clj:apply-tax", "src/shop/tax.clj:rate", high},
-		// A test requires the namespace under test.
-		{"test/shop/cart_test.clj:(top level)", "src/shop/cart.clj:total", high},
-		{"test/shop/cart_test.clj:(top level)", "src/shop/money.clj:zero", high},
+		// A test requires the namespace under test, and its deftest is the caller.
+		{"test/shop/cart_test.clj:total-test", "src/shop/cart.clj:total", high},
+		{"test/shop/cart_test.clj:total-test", "src/shop/money.clj:zero", high},
 	}
 	forbid := []want{
 		// billing.money is not the namespace that was aliased, in total.

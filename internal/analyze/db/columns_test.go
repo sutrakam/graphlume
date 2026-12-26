@@ -111,3 +111,22 @@ func FuzzColumnDefs(f *testing.F) {
 		}
 	})
 }
+
+func TestTheQueryOfACreateTableAsHoldsNoColumnList(t *testing.T) {
+	for sql, want := range map[string]int{
+		"CREATE TEMP TABLE t ON COMMIT DROP AS SELECT upper(btrim(a)) AS k FROM s": 0,
+		"CREATE TABLE t AS (SELECT a FROM s)":                                      0,
+		"CREATE TABLE t (a int, b text) AS SELECT 1, 'x'":                          2,
+	} {
+		st, ok := Parse(sql)
+		if !ok {
+			t.Fatalf("not read: %s", sql)
+		}
+		if got := len(st.ColumnDefs()); got != want {
+			t.Errorf("%s: %d columns (%v), want %d", sql, got, st.ColumnDefs(), want)
+		}
+		if got := len(st.Columns); want == 0 && got != 0 {
+			t.Errorf("%s: columns %v, want none", sql, st.Columns)
+		}
+	}
+}

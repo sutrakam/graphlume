@@ -214,6 +214,10 @@ func chooseOverload(ref registry.Reference, group []registry.SymbolIndexEntry) o
 		// decide is not known here, and on okio `ByteString.of(a, b, c)` is
 		// the vararg `of`, not `of(array, offset, byteCount)`. So the binding
 		// is medium (tier), not the high of a count that leaves one.
+		if headerAndBody(remaining) {
+			o.first, o.chosen = earliest(remaining), true
+			return o
+		}
 		if exact := exactArity(ref, remaining); len(exact) == 1 && allCounted(remaining) {
 			o.first, o.preferred = exact[0], true
 			return o
@@ -221,6 +225,15 @@ func chooseOverload(ref registry.Reference, group []registry.SymbolIndexEntry) o
 		o.first = earliest(remaining)
 	}
 	return o
+}
+
+// headerAndBody reports that the two declarations left are one Pascal routine,
+// which is written twice: its header in the interface or the class, and its
+// body in the implementation. Two that take different counts are overloads.
+func headerAndBody(group []registry.SymbolIndexEntry) bool {
+	return len(group) == 2 && group[0].Language == "pascal" && group[1].Language == "pascal" &&
+		group[0].FilePath == group[1].FilePath && group[0].FQN == group[1].FQN &&
+		group[0].ParamCount == group[1].ParamCount
 }
 
 // allCounted reports that every declaration of group states a count or a

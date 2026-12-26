@@ -41,6 +41,7 @@ func init() {
 	registerDefinitions("php", `
 (function_call_expression function: (name) @name) @reference.call
 (function_call_expression function: (qualified_name (name) @name .)) @reference.call
+(function_call_expression function: (relative_name (name) @name .)) @reference.call
 (member_call_expression name: (name) @name) @reference.call
 (nullsafe_member_call_expression name: (name) @name) @reference.call
 (scoped_call_expression name: (name) @name) @reference.call

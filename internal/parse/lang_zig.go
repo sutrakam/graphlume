@@ -46,6 +46,8 @@ func init() {
 ; (@import, @as, @intCast) is its own node and is not a call.
 (call_expression function: (identifier) @name) @reference.call
 (call_expression function: (field_expression member: (identifier) @name)) @reference.call
+; !ready(x): the grammar reads the operator and the name as an error union type.
+(call_expression function: (error_union_type . (identifier) @name .)) @reference.call
 
 (function_declaration . (identifier) @name) @definition.function
 (function_declaration . (string) . (identifier) @name) @definition.function

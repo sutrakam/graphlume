@@ -15,3 +15,10 @@
   `procedure TBox<T>.Put(V: T);`). The generic declaration puts the name inside
   a node of its own that the queries do not look into, so the class and the
   body are not extracted; the members declared inside the class still are.
+
+## Calls
+
+- A function without parameters read in an expression (`x := Total;`) is written
+  as a variable is, and is not recorded as a call. As a statement (`Reset;`) it is.
+- The `uses` clause is not read, so a call of another unit's routine rests on
+  the name.

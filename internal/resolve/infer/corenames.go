@@ -221,6 +221,11 @@ func buildCoreMembers() map[string]map[string]struct{} {
 	coreMembers["swift"] = words(`
 		append insert remove removeAll contains count isEmpty first last map filter reduce
 		forEach sorted sort joined split hasPrefix hasSuffix lowercased uppercased description`)
+	// Pascal: TObject's methods and those of the classes unit's lists and streams.
+	coreMembers["pascal"] = words(`
+		Create Destroy Free FreeInstance NewInstance ClassName ClassType ClassParent InheritsFrom
+		AfterConstruction BeforeDestruction Dispatch DefaultHandler DisposeOf
+		Add Clear Count Delete IndexOf Insert Remove Sort Read Write Seek Assign Notify`)
 	return coreMembers
 }
 

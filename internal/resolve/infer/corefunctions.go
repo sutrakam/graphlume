@@ -127,6 +127,57 @@ func buildCoreFunctions() map[string]map[string]struct{} {
 		uname uniq wc which whoami xargs docker kubectl terraform npm pip pip3 python
 		python3 node go cargo java ruby perl sudo tput`)
 
+	// Fish: its builtins, the functions it ships, and Bash's list of utilities.
+	out["fish"] = words(`
+		abbr alias and argparse begin bg bind block break breakpoint builtin case cd cdh
+		command commandline complete contains continue count dirh dirs disown echo else emit
+		end eval exec exit false fg fish_add_path fish_config fish_greeting fish_prompt fish_title for
+		funced funcsave function functions help history if isatty jobs math nextd not open or
+		path popd prevd printf prompt_pwd psub pushd pwd random read realpath return set
+		set_color source status string suspend switch test time trap true type ulimit umask
+		vared wait while`)
+	for name := range out["bash"] {
+		out["fish"][name] = struct{}{}
+	}
+
+	// Common Lisp: the functions and macros of the COMMON-LISP package that a
+	// program could plausibly define under the same name in another package.
+	out["commonlisp"] = words(`
+		append apply aref assert assoc car cdr char close coerce concatenate cons copy-list
+		count delete describe elt equal error eval every expt fill find first format funcall
+		get getf gethash identity import intern last length list load log make-array make-hash-table
+		make-instance map mapcar max member merge min mod not nth null open pop position
+		princ print prin1 push read read-line reduce remove rest reverse round search
+		set signal sort step string subseq substitute symbol-name time trace truncate
+		type-of values vector warn write write-line write-string`)
+
+	// Emacs Lisp: the functions every session has.
+	out["elisp"] = words(`
+		add-hook add-to-list append apply aref assoc assq boundp buffer-string call-interactively
+		car cdr concat cons copy-sequence delete delq display-warning elt equal error eval eq
+		expand-file-name fboundp format funcall get gethash goto-char identity insert intern
+		kill-buffer last length list load make-hash-table mapc mapcar mapconcat max member memq
+		message min not nreverse nth null number-to-string point pop princ print provide push put
+		puthash re-search-forward read remove replace-regexp-in-string require reverse run-hooks
+		search-forward set setq signal sort split-string string string-match substring
+		symbol-name throw user-error vector warn`)
+
+	// Pascal: the System and SysUtils routines.
+	out["pascal"] = words(`
+		abs append assign assigned break chr close closefile concat copy cos dec delete dispose
+		eof eoln exclude exit exp fillchar format freeandnil freemem getmem halt high hi inc include
+		insert inttostr length ln lo low lowercase move new odd ord pos pred random randomize
+		read readln reset rewrite round seek setlength sin sizeof sqr sqrt str strtoint succ
+		trim trunc uppercase upcase val write writeln`)
+
+	// Rego: the built-in functions written without a dot.
+	out["rego"] = words(`
+		abs all any array_concat ceil concat contains count endswith floor format_int indexof
+		is_array is_boolean is_null is_number is_object is_set is_string lower max min
+		object_get print product replace round sort split sprintf startswith substring sum
+		to_number trace trim trim_left trim_prefix trim_right trim_space trim_suffix
+		type_name upper walk`)
+
 	// R: base, stats, utils and methods, which are attached to every session, and
 	// testthat's expectations, which every test file calls. A name here is the
 	// language's whatever a script of the repository defines under it, from a
@@ -599,7 +650,7 @@ func buildCoreFunctions() map[string]map[string]struct{} {
 // callable of this bare name.
 func (s LanguageSpec) isCoreFunction(name string) bool {
 	switch s.Name {
-	case "powershell", "fortran", "cmake":
+	case "powershell", "fortran", "cmake", "pascal", "commonlisp":
 		// Command and procedure names are case-insensitive, and the list is kept lowercase.
 		name = strings.ToLower(name)
 	}

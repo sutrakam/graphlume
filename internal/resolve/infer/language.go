@@ -1219,6 +1219,44 @@ func NewSpecs() *Specs {
 	bash.MemberSeparators = sepDefault
 	bash.TransitiveImports = true
 	add(bash)
+	// Fish. As Bash, but that a function is most often autoloaded from
+	// functions/<name>.fish, so a call of another file's function rests on the
+	// name alone.
+	fish := scopeSpec("fish", []string{"fish"}, TestFiles{Dirs: []string{"test", "tests"}})
+	fish.ProximityIsEvidence = false
+	fish.MemberSeparators = sepDefault
+	add(fish)
+	// Common Lisp and Emacs Lisp. A program is loaded into one image, and no
+	// file says which others it needs in a form the index reads, so a neighbour
+	// is no evidence. Common Lisp's reader folds case.
+	commonlisp := scopeSpec("commonlisp", []string{"commonlisp"}, TestFiles{
+		Suffixes: []string{"-test.lisp", "-tests.lisp"},
+		Dirs:     []string{"test", "tests", "t"},
+	})
+	commonlisp.ProximityIsEvidence = false
+	commonlisp.MemberSeparators = sepDefault
+	commonlisp.FoldNames = true
+	add(commonlisp)
+	elisp := scopeSpec("elisp", []string{"elisp"}, TestFiles{
+		Suffixes: []string{"-test.el", "-tests.el"},
+		Dirs:     []string{"test", "tests"},
+	})
+	elisp.ProximityIsEvidence = false
+	elisp.MemberSeparators = sepDefault
+	add(elisp)
+	// Pascal. A unit sees what its `uses` clause names, which the index does not
+	// read, so a neighbour is no evidence. Names are case-insensitive.
+	pascal := scopeSpec("pascal", []string{"pascal"}, TestFiles{Dirs: []string{"test", "tests"}})
+	pascal.ProximityIsEvidence = false
+	pascal.MemberSeparators = sepDefault
+	pascal.FoldNames = true
+	add(pascal)
+	// Rego. A policy reaches another package's rules by `data.<package>.<rule>`,
+	// and its own by name.
+	rego := scopeSpec("rego", []string{"rego"}, TestFiles{Suffixes: []string{"_test.rego"}})
+	rego.ProximityIsEvidence = false
+	rego.MemberSeparators = sepDefault
+	add(rego)
 	// C and C++ have no test convention worth claiming; they keep the directory
 	// rule. Interop nil: unclassified, pending the header-sharing decision above.
 	// Swift. A module is the unit: `Sources/<Target>/**` is one package whose

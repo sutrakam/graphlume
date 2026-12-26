@@ -431,6 +431,10 @@ func (p *genericParser) analyzeShapes(tree *ts.Tree, src []byte, tags []ts.Tag) 
 				clojureMethodHead(byRange.named(at, tag.NameRange.EndByte), w.lang, src) {
 				facts.calls[at] = callShape{notCall: true}
 			}
+			if (w.language == "commonlisp" || w.language == "elisp") &&
+				!lispCalls(byRange.named(at, tag.NameRange.EndByte), w.lang, src) {
+				facts.calls[at] = callShape{notCall: true}
+			}
 			if shadowLanguages[p.entry.Name] && facts.calls[at].kind == model.ReceiverBare &&
 				shadowedByLocal(p.entry.Name, byRange, p.lang, src, at, tag.NameRange.EndByte, tag.Name) {
 				sh := facts.calls[at]
@@ -582,6 +586,10 @@ func (w *shWalker) textualShape(tag ts.Tag) callShape {
 	}
 	pre := strings.TrimSpace(string(w.src[start:nameStart]))
 	post := w.src[nameEnd:end]
+	if w.language == "swift" || w.language == "zig" {
+		// `!a.ready()`: these grammars start the call at the operator before it.
+		pre = strings.TrimLeft(pre, "!-~+& \t\r\n")
+	}
 
 	// A name followed by a member operator is a qualifier of the call, not its
 	// callee: `reader` in `reader.peek()`, `messages` in `messages::errored()`.
