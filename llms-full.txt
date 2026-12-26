@@ -4920,17 +4920,34 @@ The same entries are under `no_compiler_pass` in `--json`.
 An index is reused, and the tool not run again, while nothing it reads has
 changed. The key beside each file (`<project>.key` in that directory) is a digest of
 the indexer's name, version and runner; the content hash of every indexed source
-file of its languages under the project; the content of the project's
+file of its languages under the project and, for TypeScript and JavaScript, of
+the packages beside it that it uses; the content of the project's
 configuration and lock files (`package.json`, `tsconfig*.json`, `pyproject.toml`,
 `requirements*.txt`, `pom.xml`, the lock files); and the modification time of
 `node_modules`, `.venv` and `venv`, which the indexers read dependencies from. A
-dependency changed in place, without touching the directory, is the one change
-the key does not see. A reused index is still imported into the current index
+dependency changed in place, without touching the directory, is a change the key
+does not see. A reused index is still imported into the current index
 run, which is what makes `index` followed by `resolve` correct after a change:
 the files whose hash moved re-run their project's indexer, and the rest are
 re-imported from disk. Every import first checks the `.scip` file's SHA-256
 against the one recorded when it was written; a file that does not match is
 discarded and its indexer runs again.
+
+In a workspace, a declaration changed in one TypeScript package can move a call
+inside another to a different definition. The packages a project uses are the
+ones its `package.json` declares, its files import (by name, by a relative path,
+or through a tsconfig's `paths` and `baseUrl`) and its `tsconfig.json` names in
+`references`, `include` or `files`, and the ones those use in turn. An edit runs
+the indexer again on each project that uses the edited package, and on no other.
+In a workspace of 17 packages, one edited package ran it on 5.9 projects on
+average where 3 ran before, and `resolve` took 26.5 s instead of 25.2 s; the
+package that nearly all the others use ran it on 16. Three changes are still
+not seen, and `resolve` can then keep an outdated `exact` edge: in a package
+that is not declared and is only reached by `import("x")`, `import x =
+require("x")` or a type written as `import("x").T`; in build output the index
+leaves out, such as `dist/*.d.ts`; and, for the other languages, in a project
+beside this one that is indexed on its own. `graphlume clean --only cache`
+removes the cached indexes, and the next `resolve` runs every indexer again.
 
 What an import proves is written beside the edges. The files the indexer read
 are recorded (`compiler_coverage`; a file the indexer skipped is not in it), and

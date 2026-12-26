@@ -314,6 +314,11 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 
 	var toRun []pending
 	manifests := memberFiles(files)
+	siblings, err := newSiblingSources(ctx, reg, runID, opts.Root, plan.Steps, files)
+	if err != nil {
+		out.Err = fmt.Errorf("read the imports of the indexed files: %w", err)
+		return out
+	}
 	for _, s := range plan.Steps {
 		if opts.Language != "" && s.Project.Language != opts.Language {
 			continue
@@ -379,10 +384,11 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 				mode += "+vue-shadow"
 			}
 			members := memberInputLines(opts.Root, s.Project, manifests)
-			key := cacheKey(opts.Root, s, cs.Version, mode, files, members...)
+			outside := siblings.lines(s.Project)
+			key := cacheKey(opts.Root, s, cs.Version, mode, files, slices.Concat(members, outside)...)
 			cs.key = key
 			buildInputs := buildInputsDigest(opts.Root, filepath.Join(opts.Root, filepath.FromSlash(s.Project.Dir)), members...)
-			buildCfg := buildConfigDigest(s, cs.Version, mode, buildInputs)
+			buildCfg := buildConfigDigest(s, cs.Version, mode, buildInputs, outside...)
 			// Checked once: it hashes the index, and discards one whose
 			// bytes are not the ones its sidecar records.
 			valid := reuseCachedIndex(dir, s.Project, key, opts.Logger)
@@ -1070,13 +1076,14 @@ const outsideRepository = "outside-repository"
 // It is made of: the indexer, its version (what the tool reports about itself,
 // so an upgrade runs it again) and the runner; the project and its language;
 // the content hash of every indexed source file of the indexer's languages
-// under the project (from the index run, which already hashed them); the
+// under the project (from the index run, which already hashed them), and, for
+// TypeScript, of the packages beside it that it uses (siblingSources); the
 // content of the project's configuration and lock files, read from disk; and a
 // stamp of the dependency directory, because scip-typescript and scip-python
 // resolve imports through it and report less, without failing, when it
 // changes. The stamp is the directory's modification time, which an install or
 // removal of a top-level package moves; a package changed in place does not,
-// which is the key's one known blind spot.
+// which is a blind spot of the key's. siblingSources has the others.
 func cacheKey(root string, s indexer.Step, version, runner string, files []model.File, members ...string) string {
 	h := sha256.New()
 	put := func(parts ...string) {
@@ -1202,10 +1209,11 @@ func buildInputsDigest(root, projectDir string, members ...string) string {
 }
 
 // buildConfigDigest adds to buildInputsDigest what else decides an index: the
-// indexer, its version, the runner mode, the language and the project.
-func buildConfigDigest(s indexer.Step, version, mode, inputs string) string {
+// indexer, its version, the runner mode, the language, the project, and the
+// sources outside it that the project uses (siblingSources.lines).
+func buildConfigDigest(s indexer.Step, version, mode, inputs string, outside ...string) string {
 	h := sha256.New()
-	for _, p := range []string{"graphlume-build-config", string(s.Indexer), version, mode, string(s.Project.Language), s.Project.Dir, inputs} {
+	for _, p := range append([]string{"graphlume-build-config", string(s.Indexer), version, mode, string(s.Project.Language), s.Project.Dir, inputs}, outside...) {
 		_, _ = io.WriteString(h, p)
 		_, _ = h.Write([]byte{0})
 	}
