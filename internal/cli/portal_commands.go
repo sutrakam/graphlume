@@ -95,7 +95,7 @@ func commandPlaces() map[string]commandPlace {
 		"minimize-diff": {use: "To give an agent a large diff in fewer tokens."},
 		"handoff":       {page: "agents"},
 		"partition":     {use: "Before several agents work at once, to split a task into parts that do not touch."},
-		"guard":         {use: "On a change, usually in CI, to catch calls to things that do not exist, copied code and other signs of careless generation."},
+		"guard":         {use: "On a change, usually in CI, to catch calls to names the index does not hold, copied code and other signs of careless generation."},
 
 		// Check the repository and the index.
 		"status":     {page: "doctor"},
