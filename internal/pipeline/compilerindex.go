@@ -385,7 +385,7 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 			}
 			members := memberInputLines(opts.Root, s.Project, manifests)
 			outside := siblings.lines(s.Project)
-			key := cacheKey(opts.Root, s, cs.Version, mode, files, slices.Concat(members, outside)...)
+			key := cacheKey(opts.Root, s, cs.Version, mode, files, slices.Concat(members, siblings.keyLines(s.Project, outside))...)
 			cs.key = key
 			buildInputs := buildInputsDigest(opts.Root, filepath.Join(opts.Root, filepath.FromSlash(s.Project.Dir)), members...)
 			buildCfg := buildConfigDigest(s, cs.Version, mode, buildInputs, outside...)
@@ -1076,8 +1076,8 @@ const outsideRepository = "outside-repository"
 // It is made of: the indexer, its version (what the tool reports about itself,
 // so an upgrade runs it again) and the runner; the project and its language;
 // the content hash of every indexed source file of the indexer's languages
-// under the project (from the index run, which already hashed them), and, for
-// TypeScript, of the packages beside it that it uses (siblingSources); the
+// under the project (from the index run, which already hashed them), and of
+// the projects beside it that it uses (siblingSources); the
 // content of the project's configuration and lock files, read from disk; and a
 // stamp of the dependency directory, because scip-typescript and scip-python
 // resolve imports through it and report less, without failing, when it

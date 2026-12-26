@@ -1162,8 +1162,8 @@ The same entries are under `no_compiler_pass` in `--json`.
 An index is reused, and the tool not run again, while nothing it reads has
 changed. The key beside each file (`<project>.key` in that directory) is a digest of
 the indexer's name, version and runner; the content hash of every indexed source
-file of its languages under the project and, for TypeScript and JavaScript, of
-the packages beside it that it uses; the content of the project's
+file of its languages under the project and of the projects beside it that it
+uses; the content of the project's
 configuration and lock files (`package.json`, `tsconfig*.json`, `pyproject.toml`,
 `requirements*.txt`, `pom.xml`, the lock files); and the modification time of
 `node_modules`, `.venv` and `venv`, which the indexers read dependencies from. A
@@ -1175,20 +1175,33 @@ re-imported from disk. Every import first checks the `.scip` file's SHA-256
 against the one recorded when it was written; a file that does not match is
 discarded and its indexer runs again.
 
-In a workspace, a declaration changed in one TypeScript package can move a call
-inside another to a different definition. The packages a project uses are the
-ones its `package.json` declares, its files import (by name, by a relative path,
-or through a tsconfig's `paths` and `baseUrl`) and its `tsconfig.json` names in
-`references`, `include` or `files`, and the ones those use in turn. An edit runs
-the indexer again on each project that uses the edited package, and on no other.
-In a workspace of 17 packages, one edited package ran it on 5.9 projects on
-average where 3 ran before, and `resolve` took 26.5 s instead of 25.2 s; the
-package that nearly all the others use ran it on 16. Three changes are still
-not seen, and `resolve` can then keep an outdated `exact` edge: in a package
-that is not declared and is only reached by `import("x")`, `import x =
-require("x")` or a type written as `import("x").T`; in build output the index
-leaves out, such as `dist/*.d.ts`; and, for the other languages, in a project
-beside this one that is indexed on its own. `graphlume clean --only cache`
+A declaration changed in one project can move a call inside another to a
+different definition, so an edit runs the indexer again on each project that uses
+the edited one, directly or through others, and on no other. What a project uses
+is read from:
+
+| Language | Source |
+|---|---|
+| TypeScript, JavaScript | the packages its `package.json` declares, its files import (by name, by a relative path, or through a tsconfig's `paths` and `baseUrl`) and its `tsconfig.json` names in `references`, `include` or `files` |
+| Python | the modules its files import, wherever in the repository a module of that name lies, unless the project has one itself |
+| Rust | the crates of the repository its `Cargo.toml` depends on |
+| C# | the projects and files outside it that its project files, solution and `Directory.Build` files name |
+| Java, Kotlin with Gradle | the projects its scripts name; the whole build when a name is not written out, or is a typed accessor (`projects.core`) |
+| Java with Maven | the installed artifact (`~/.m2/repository`, or the `localRepository` of `~/.m2/settings.xml`) of each module of the repository it depends on. A module indexed on its own is compiled against what was last installed, so `mvn install` makes its index stale and an edit does not |
+
+Projects one build covers (a Cargo workspace, a solution, a Maven or Gradle build
+that lists its modules) are indexed together and need none of this. In a
+TypeScript workspace of 17 packages, one edited package ran the indexer on 5.9
+projects on average where 3 ran before, and `resolve` took 26.5 s instead of
+25.2 s; the package that nearly all the others use ran it on 16.
+
+Some changes are still not seen, and `resolve` can then keep an outdated `exact`
+edge: in a TypeScript package that is not declared and is only reached by
+`import("x")`, `import x = require("x")` or a type written as `import("x").T`; in
+build output the index leaves out, such as `dist/*.d.ts`; in a Rust file taken in
+by `#[path]` or `include!`; in a Maven repository named on the command line or in
+`MAVEN_OPTS`; and in a C, C++, Ruby, sbt or Bazel project beside this one.
+`graphlume clean --only cache`
 removes the cached indexes, and the next `resolve` runs every indexer again.
 
 What an import proves is written beside the edges. The files the indexer read

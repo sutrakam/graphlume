@@ -106,7 +106,7 @@ func TestASiblingPackagesSourceMakesTheIndexStale(t *testing.T) {
 				}
 			}
 			p := indexer.Project{Language: indexer.LangTypeScript, Dir: dir}
-			return strings.Join(siblingSourcesOf(root, files, tc.imports).lines(p), "\n")
+			return strings.Join((&siblingSources{ts: tsSiblingsOf(root, files, tc.imports)}).lines(p), "\n")
 		}
 		if got := lines("1") != lines("2"); got != tc.stale {
 			t.Errorf("%s: changing %s made the index stale: %v, want %v\n%s", tc.name, tc.changed, got, tc.stale, lines("1"))
@@ -118,7 +118,7 @@ func TestASiblingPackagesSourceMakesTheIndexStale(t *testing.T) {
 // upgrade that added siblingSources.
 func TestAProjectThatUsesNothingOutsideKeepsItsKey(t *testing.T) {
 	files := []model.File{{Path: "a/x.ts", Language: "typescript", ContentHash: "1"}, {Path: "b/x.ts", Language: "typescript", ContentHash: "1"}}
-	s := siblingSourcesOf(t.TempDir(), files, map[string][]string{"a/x.ts": {"./y", "react"}})
+	s := &siblingSources{ts: tsSiblingsOf(t.TempDir(), files, map[string][]string{"a/x.ts": {"./y", "react"}})}
 	for _, p := range []indexer.Project{{Language: indexer.LangTypeScript, Dir: "a"}, {Language: indexer.LangTypeScript, Dir: "."}, {Language: indexer.LangPython, Dir: "a"}} {
 		if got := s.lines(p); len(got) != 0 {
 			t.Errorf("%s: %v", p, got)
@@ -224,16 +224,16 @@ func BenchmarkSiblingSources(b *testing.B) {
 	}
 	b.Run("read", func(b *testing.B) {
 		for b.Loop() {
-			siblingSourcesOf(root, files, imports)
+			tsSiblingsOf(root, files, imports)
 		}
 	})
 	project := func(i int) indexer.Project {
 		return indexer.Project{Language: indexer.LangTypeScript, Dir: fmt.Sprintf("packages/p%d", i)}
 	}
-	s := siblingSourcesOf(root, files, imports)
+	s := &siblingSources{ts: tsSiblingsOf(root, files, imports)}
 	b.Run("steps", func(b *testing.B) {
 		for b.Loop() {
-			s.next, s.digests = map[area][]area{}, map[area]string{}
+			s.ts.next, s.ts.digests = map[area][]area{}, map[area]string{}
 			for i := range 1000 {
 				if len(s.lines(project(i))) == 0 {
 					b.Fatal("siblings missing")

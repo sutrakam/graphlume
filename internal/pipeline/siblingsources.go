@@ -17,34 +17,152 @@ import (
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
-// siblingSources finds the sources outside a TypeScript project that its
-// index depends on. The type checker reads the packages a project imports, and
-// a declaration changed in one of them can move a call inside the project to
+// siblingSources finds the sources outside a project that its index depends
+// on. An indexer that type-checks reads the projects its own one uses, and a
+// declaration changed in one of them can move a call inside the project to
 // another definition, with no file of the project edited.
 //
 // It works on areas: a directory with everything below it, or one file. From
-// the project's own directory it follows, through every area reached, the
-// imports the index recorded (relative, through a tsconfig's paths and
-// baseUrl, and by a workspace package's name), the dependencies each
-// package.json declares, and what the project's tsconfig names. A package
-// reached by none of these does not make the index stale. What that leaves
-// unseen is an undeclared package used only by a form of import the index does
-// not record, such as import("x"), and a declaration file the index leaves out
-// (build output).
-//
-// It is made once a pass; what an area leads to and its digest are kept, so a
-// thousand packages that share a library read it once.
+// the project's own directory it follows what each area reached leads to,
+// which is the language's to say: see tsSiblings, pySiblings and
+// manifestSiblings. A project reached by none of it does not make the index
+// stale. It is made once a pass; what an area leads to and its digest are
+// kept, so a thousand packages that share a library read it once.
 type siblingSources struct {
-	root     string
-	paths    []string          // the indexed TypeScript and JavaScript files, sorted
-	hashes   map[string]string // their content hashes
-	imports  map[string][]string
-	packages map[string]bool     // directories with a package.json
-	named    map[string][]string // a package's name to its directories
-	deps     map[string][]string // package directory to those of its declared dependencies
-	aliases  map[string]*aliasTable
-	next     map[area][]area
-	digests  map[area]string
+	ts        *tsSiblings
+	py        *pySiblings
+	manifests map[indexer.Language]*manifestSiblings
+}
+
+// newSiblingSources reads what siblingSources needs for the languages of
+// steps that have a project below the repository root: one at the root has
+// every file under it.
+func newSiblingSources(ctx context.Context, reg *registry.Registry, runID int64, root string, steps []indexer.Step, files []model.File) (*siblingSources, error) {
+	below := map[indexer.Language]bool{}
+	for _, s := range steps {
+		if !s.Blocked && projectArea(s.Project).path != "." {
+			below[s.Project.Language] = true
+		}
+	}
+	s := &siblingSources{manifests: map[indexer.Language]*manifestSiblings{}}
+	if below[indexer.LangTypeScript] || below[indexer.LangPython] {
+		sites, err := reg.ImportSites(ctx, runID)
+		if err != nil {
+			return nil, err
+		}
+		if below[indexer.LangTypeScript] {
+			s.ts = tsSiblingsOf(root, files, importsOf(sites, false))
+		}
+		if below[indexer.LangPython] {
+			s.py = pySiblingsOf(files, importsOf(sites, true))
+		}
+	}
+	for _, l := range []indexer.Language{indexer.LangCSharp, indexer.LangRust, indexer.LangJava} {
+		if below[l] {
+			s.manifests[l] = manifestSiblingsOf(root, l, files)
+		}
+	}
+	return s, nil
+}
+
+// importsOf lists what each file imports. python keeps the Python files, with
+// the name a "from a import b" takes as "a.b" beside "a", since b can be a
+// module; otherwise the rest are kept.
+func importsOf(sites []registry.ImportSite, python bool) map[string][]string {
+	out := map[string][]string{}
+	for _, s := range sites {
+		if (s.Language == "python") != python {
+			continue
+		}
+		l := out[s.File]
+		if len(l) == 0 || !slices.Contains(l[max(0, len(l)-2):], s.Path) {
+			l = append(l, s.Path)
+		}
+		if python && strings.HasPrefix(s.Alias, ".") {
+			l = append(l, strings.TrimSuffix(s.Path, ".")+s.Alias)
+		}
+		out[s.File] = l
+	}
+	return out
+}
+
+// lines names each area outside p that p's index depends on, with a digest of
+// the paths and content hashes of its sources. It is empty for a project that
+// uses nothing outside itself, whose key then stays what it was.
+func (s *siblingSources) lines(p indexer.Project) []string {
+	own := projectArea(p)
+	if s == nil || own.path == "." {
+		return nil
+	}
+	switch m := s.manifests[p.Language]; {
+	case p.Language == indexer.LangTypeScript && s.ts != nil:
+		return s.ts.walk(own, s.ts.start(own))
+	case p.Language == indexer.LangPython && s.py != nil:
+		return s.py.walk(own, nil)
+	case m != nil:
+		return m.walk(own, nil)
+	}
+	return nil
+}
+
+// sourceAreas is the part every language shares.
+type sourceAreas struct {
+	paths   []string          // the indexed files of the language, sorted
+	hashes  map[string]string // their content hashes
+	leads   func(area) []area
+	next    map[area][]area
+	digests map[area]string
+}
+
+func sourceAreasOf(files []model.File, family map[string]bool) sourceAreas {
+	s := sourceAreas{hashes: map[string]string{}, next: map[area][]area{}, digests: map[area]string{}}
+	for _, f := range files {
+		if family[f.Language] {
+			s.paths = append(s.paths, f.Path)
+			s.hashes[f.Path] = f.ContentHash
+		}
+	}
+	slices.Sort(s.paths)
+	return s
+}
+
+// reached lists the areas outside own that it leads to, start included.
+func (s *sourceAreas) reached(own area, start []area) []area {
+	seen := map[area]bool{own: true}
+	queue := []area{own}
+	var out []area
+	add := func(as []area) {
+		for _, a := range as {
+			if !seen[a] {
+				seen[a] = true
+				queue = append(queue, a)
+			}
+		}
+	}
+	add(start)
+	for len(queue) > 0 {
+		a := queue[0]
+		queue = queue[1:]
+		next, ok := s.next[a]
+		if !ok {
+			next = s.leads(a)
+			s.next[a] = next
+		}
+		add(next)
+		if !own.has(a.path) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func (s *sourceAreas) walk(own area, start []area) []string {
+	var lines []string
+	for _, a := range s.reached(own, start) {
+		lines = append(lines, "sibling:"+a.path+"\x00"+s.digest(a))
+	}
+	slices.Sort(lines)
+	return lines
 }
 
 // area is a directory and everything below it, or one file. The repository
@@ -70,35 +188,29 @@ type aliasTable struct {
 	other  []indexer.ScriptAlias
 }
 
-// newSiblingSources reads what siblingSources needs, or returns nil when no
-// step is a TypeScript project below the repository root: one at the root has
-// every file under it.
-func newSiblingSources(ctx context.Context, reg *registry.Registry, runID int64, root string, steps []indexer.Step, files []model.File) (*siblingSources, error) {
-	if !slices.ContainsFunc(steps, func(s indexer.Step) bool {
-		return !s.Blocked && s.Project.Language == indexer.LangTypeScript && projectArea(s.Project).path != "."
-	}) {
-		return nil, nil
-	}
-	sites, err := reg.ImportSites(ctx, runID)
-	if err != nil {
-		return nil, err
-	}
-	imports := map[string][]string{}
-	for _, s := range sites {
-		if l := imports[s.File]; len(l) == 0 || l[len(l)-1] != s.Path {
-			imports[s.File] = append(l, s.Path)
-		}
-	}
-	return siblingSourcesOf(root, files, imports), nil
+// tsSiblings follows, through every area reached, the imports the index
+// recorded (relative, through a tsconfig's paths and baseUrl, and by a
+// workspace package's name), the dependencies each package.json declares, and
+// what the project's tsconfig names. What that leaves unseen is an undeclared
+// package used only by a form of import the index does not record, such as
+// import("x"), and a declaration file the index leaves out (build output).
+type tsSiblings struct {
+	sourceAreas
+	root     string
+	imports  map[string][]string
+	packages map[string]bool     // directories with a package.json
+	named    map[string][]string // a package's name to its directories
+	deps     map[string][]string // package directory to those of its declared dependencies
+	aliases  map[string]*aliasTable
 }
 
-func siblingSourcesOf(root string, files []model.File, imports map[string][]string) *siblingSources {
-	s := &siblingSources{
-		root: root, hashes: map[string]string{}, imports: imports,
+func tsSiblingsOf(root string, files []model.File, imports map[string][]string) *tsSiblings {
+	s := &tsSiblings{
+		sourceAreas: sourceAreasOf(files, languageFamily(indexer.LangTypeScript)),
+		root:        root, imports: imports,
 		packages: map[string]bool{}, named: map[string][]string{}, deps: map[string][]string{}, aliases: map[string]*aliasTable{},
-		next: map[area][]area{}, digests: map[area]string{},
 	}
-	family := languageFamily(indexer.LangTypeScript)
+	s.leads = s.leadsTo
 	var configs []string
 	manifests := map[string][]byte{}
 	repo, err := os.OpenRoot(root)
@@ -108,10 +220,6 @@ func siblingSourcesOf(root string, files []model.File, imports map[string][]stri
 		repo = nil
 	}
 	for _, f := range files {
-		if family[f.Language] {
-			s.paths = append(s.paths, f.Path)
-			s.hashes[f.Path] = f.ContentHash
-		}
 		switch path.Base(f.Path) {
 		case "package.json":
 			s.packages[path.Dir(f.Path)] = true
@@ -123,7 +231,6 @@ func siblingSourcesOf(root string, files []model.File, imports map[string][]stri
 			configs = append(configs, f.Path)
 		}
 	}
-	slices.Sort(s.paths)
 
 	members := workspace.Discover(manifests)
 	for _, m := range members {
@@ -160,63 +267,35 @@ func projectArea(p indexer.Project) area {
 	return area{path: path.Clean(p.Dir)} // Clean makes "" the root, "."
 }
 
-// lines names each area outside p that p's index depends on, with a digest of
-// the paths and content hashes of its sources. It is empty for a project that
-// uses nothing outside itself, whose key then stays what it was.
-func (s *siblingSources) lines(p indexer.Project) []string {
-	own := projectArea(p)
-	if s == nil || p.Language != indexer.LangTypeScript || own.path == "." {
-		return nil
-	}
-	seen := map[area]bool{own: true}
-	queue := []area{own}
-	add := func(as []area) {
-		for _, a := range as {
-			if !seen[a] {
-				seen[a] = true
-				queue = append(queue, a)
-			}
-		}
-	}
+// start is what a project leads to beyond its own files and manifest.
+func (s *tsSiblings) start(own area) []area {
+	var out []area
 	// A project can sit below the package it belongs to (packages/app/web),
 	// whose manifest is then the one that declares what it uses.
 	for dir := own.path; dir != "."; dir = path.Dir(dir) {
 		if s.packages[dir] {
-			add(s.declared(dir))
+			out = append(out, s.declared(dir)...)
 			break
 		}
 	}
 	outside := indexer.ReadTsconfigOutside(s.root, own.path)
 	for _, r := range outside.Reads {
-		add(s.areasOf(own, r))
+		out = append(out, s.areasOf(own, r)...)
 	}
 	if outside.BaseURL != "" && outside.BaseURL != own.path {
 		for _, f := range s.filesIn(own) {
 			for _, spec := range s.imports[f] {
 				if !relativeSpecifier(spec) {
-					add(s.areasOf(own, path.Join(outside.BaseURL, spec)))
+					out = append(out, s.areasOf(own, path.Join(outside.BaseURL, spec))...)
 				}
 			}
 		}
 	}
-	var lines []string
-	for len(queue) > 0 {
-		a := queue[0]
-		queue = queue[1:]
-		add(s.leadsTo(a))
-		if !own.has(a.path) {
-			lines = append(lines, "sibling:"+a.path+"\x00"+s.digest(a))
-		}
-	}
-	slices.Sort(lines)
-	return lines
+	return out
 }
 
 // leadsTo lists the areas outside a that the files and the manifest in a name.
-func (s *siblingSources) leadsTo(a area) []area {
-	if out, ok := s.next[a]; ok {
-		return out
-	}
+func (s *tsSiblings) leadsTo(a area) []area {
 	seen := map[area]bool{}
 	var out []area
 	add := func(as []area) {
@@ -248,11 +327,10 @@ func (s *siblingSources) leadsTo(a area) []area {
 			}
 		}
 	}
-	s.next[a] = out
 	return out
 }
 
-func (s *siblingSources) declared(dir string) []area {
+func (s *tsSiblings) declared(dir string) []area {
 	return packageAreas(dir, s.deps[dir])
 }
 
@@ -285,7 +363,7 @@ func relativeSpecifier(spec string) bool {
 // aliased is where the aliases that apply in dir send a specifier. Every
 // directory above counts, and every target: one too many costs a run of the
 // indexer, one too few an outdated edge.
-func (s *siblingSources) aliased(dir, spec string) []string {
+func (s *tsSiblings) aliased(dir, spec string) []string {
 	var out []string
 	for ; ; dir = path.Dir(dir) {
 		if t := s.aliases[dir]; t != nil {
@@ -316,7 +394,7 @@ func (s *siblingSources) aliased(dir, spec string) []string {
 // in, or, with none of its own, its directory; one that holds from as well
 // (the repository's root, most often) is cut down to the files of that name.
 // A target no indexed source answers to has none.
-func (s *siblingSources) areasOf(from area, target string) []area {
+func (s *tsSiblings) areasOf(from area, target string) []area {
 	if target == ".." || strings.HasPrefix(target, "../") || !s.exists(target) {
 		return nil
 	}
@@ -343,13 +421,13 @@ func (s *siblingSources) areasOf(from area, target string) []area {
 	return out
 }
 
-func (s *siblingSources) exists(target string) bool {
+func (s *tsSiblings) exists(target string) bool {
 	return len(s.filesNamed(target)) > 0 || len(s.filesIn(area{path: target})) > 0
 }
 
 // filesNamed lists the files a specifier's path can mean: itself, or with an
 // extension put on, or in place of the .js a TypeScript import writes.
-func (s *siblingSources) filesNamed(target string) []string {
+func (s *tsSiblings) filesNamed(target string) []string {
 	if target == "." {
 		return nil
 	}
@@ -369,7 +447,7 @@ func (s *siblingSources) filesNamed(target string) []string {
 }
 
 // filesIn lists the sources in an area, sorted.
-func (s *siblingSources) filesIn(a area) []string {
+func (s *sourceAreas) filesIn(a area) []string {
 	if a.path == "." {
 		return s.paths
 	}
@@ -384,7 +462,7 @@ func (s *siblingSources) filesIn(a area) []string {
 	return s.paths[from:to]
 }
 
-func (s *siblingSources) digest(a area) string {
+func (s *sourceAreas) digest(a area) string {
 	if d, ok := s.digests[a]; ok {
 		return d
 	}
