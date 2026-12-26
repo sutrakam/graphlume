@@ -121,3 +121,58 @@ func TestParallelExactModeReportsTheRealFailure(t *testing.T) {
 		t.Fatalf("err = %v; want the real failure of b, not a cancellation", err)
 	}
 }
+
+// TestRunsOfOneGradleBuildTakeTurns: they compile in the same build/
+// directories. Runs of two builds do not, and still overlap.
+func TestRunsOfOneGradleBuildTakeTurns(t *testing.T) {
+	t.Parallel()
+	const dynamic = "['app','core'].each { include it }" // not folded into the root's run
+	root := writeRepo(t, map[string]string{
+		"one/settings.gradle": dynamic, "one/app/build.gradle": "", "one/core/build.gradle": "",
+		"two/settings.gradle.kts": "", "two/app/build.gradle.kts": "",
+	})
+	r := newFakeRunner("java", "gradle")
+	r.install("scip-java")
+	var mu sync.Mutex
+	running := map[string]int{}
+	together, runs := false, 0
+	r.ctxHandlers = map[string]func(context.Context, Command) (Result, error){
+		"scip-java": func(_ context.Context, c Command) (Result, error) {
+			out := flagValue(c.Args, "--output")
+			if out == "" {
+				return Result{Stdout: []byte("scip-java version 0.14.1\n")}, nil
+			}
+			rel, err := filepath.Rel(root, c.Dir)
+			if err != nil {
+				return Result{}, err
+			}
+			build, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
+			mu.Lock()
+			runs++
+			running[build]++
+			if running[build] > 1 {
+				t.Errorf("two runs on the build %s at once", build)
+			}
+			together = together || (running["one"] > 0 && running["two"] > 0)
+			mu.Unlock()
+			time.Sleep(100 * time.Millisecond)
+			mu.Lock()
+			running[build]--
+			mu.Unlock()
+			return Result{}, os.WriteFile(out, minimalSCIPIndex, 0o600)
+		},
+	}
+	cfg := testConfig(root, config.AccuracyAuto)
+	cfg.IndexerMaxParallel = 4
+	opts := Options{Runner: r, AllowRepoBuild: true, OutputDir: t.TempDir()}
+	plan, err := NewPlanWith(context.Background(), root, cfg, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Execute(context.Background(), plan, opts); err != nil {
+		t.Fatal(err)
+	}
+	if runs != 5 || !together {
+		t.Errorf("%d runs, two builds at once: %v; want 5 and true", runs, together)
+	}
+}

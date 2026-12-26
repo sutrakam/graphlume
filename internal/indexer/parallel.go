@@ -3,6 +3,8 @@ package indexer
 import (
 	"context"
 	"log/slog"
+	"path"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -55,11 +57,28 @@ func executeParallel(ctx context.Context, plan Plan, runnable []Step, prov *Prov
 	}
 	outcomes := make([]outcome, len(jobs))
 	sem := make(chan struct{}, plan.MaxParallel)
+	// The runs of one Gradle build take turns; see gradleBuildRoot.
+	turns := map[string]chan struct{}{}
+	for _, j := range jobs {
+		if b := gradleBuildRoot(plan.RepoRoot, j.step.Project); b != "" && turns[b] == nil {
+			turns[b] = make(chan struct{}, 1)
+		}
+	}
 	var wg sync.WaitGroup
 	for i, j := range jobs {
 		wg.Add(1)
 		go func(i int, j job) {
 			defer wg.Done()
+			// Its turn first, so that a run waiting for it holds no slot.
+			if turn := turns[gradleBuildRoot(plan.RepoRoot, j.step.Project)]; turn != nil {
+				select {
+				case turn <- struct{}{}:
+				case <-runCtx.Done():
+					outcomes[i] = outcome{err: errs.Wrap(errs.KindCancelled, "indexer.Execute", runCtx.Err())}
+					return
+				}
+				defer func() { <-turn }()
+			}
 			select {
 			case sem <- struct{}{}:
 			case <-runCtx.Done():
@@ -130,4 +149,30 @@ func executeParallel(ctx context.Context, plan Plan, runnable []Step, prov *Prov
 		res.Indexes = append(res.Indexes, o.out)
 	}
 	return res, nil
+}
+
+// gradleBuildRoot is the directory of the Gradle build that p belongs to: the
+// topmost one from p up to repoRoot with a settings file, or p's own. It is ""
+// for a project Gradle does not build.
+//
+// Gradle compiles in the tree, into each project's build/, and a run on one
+// project of a build compiles those it uses as well. Two runs on one build at a
+// time delete the classes the other is reading, and one of them fails.
+func gradleBuildRoot(repoRoot string, p Project) string {
+	if p.Language != LangJava || javaBuildTool(p) != "gradle" {
+		return ""
+	}
+	dir := path.Clean(p.Dir)
+	root := dir
+	for {
+		for _, name := range []string{"settings.gradle", "settings.gradle.kts"} {
+			if isRegularFile(filepath.Join(repoRoot, filepath.FromSlash(dir), name)) {
+				root = dir
+			}
+		}
+		if dir == "." || dir == "/" {
+			return root
+		}
+		dir = path.Dir(dir)
+	}
 }
