@@ -61,6 +61,8 @@ internal/registry/structure.go:549 idx_edges_dst
 internal/registry/structure.go:906 idx_edges_dst
 internal/registry/structure.go:942 idx_refs_name_binding
 internal/registry/subtypedecl.go:141 idx_refs_name_binding
+internal/registry/unproven.go:24 idx_edges_compiler
+internal/registry/unproven.go:85 idx_refs_file_line
 internal/registry/valueuse.go:286 idx_edges_dst
 internal/registry/valueuse.go:99 idx_refs_name_binding
 internal/store/sqlcapture.go:61 <dynamic>
