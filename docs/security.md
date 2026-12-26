@@ -382,7 +382,9 @@ Code and the output of a command run by `hook wrap` are passed as they are.
   size-limited by the MCP SDK.
 - At most 32 requests are served at once. Webhook deliveries, which must be read
   before their signature can be checked, have 8 places of their own and 10
-  seconds to arrive, so an unsigned sender cannot hold up callers with a token.
+  seconds to arrive, so an unsigned sender cannot hold up callers with a token. A
+  body left unread when a request is refused has 10 seconds too, then the
+  connection is closed.
   Event streams and `/healthz` take no place.
 
 With `--tokens-file` the one token becomes several named ones, stored as

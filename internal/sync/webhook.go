@@ -117,7 +117,7 @@ func (h *Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	bodyRead := httpx.LimitBodyTime(w)
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxHookBody+1))
-	bodyRead()
+	bodyRead(err)
 	if err != nil {
 		http.Error(w, "read body", http.StatusBadRequest)
 		return
