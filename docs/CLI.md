@@ -1140,7 +1140,10 @@ C++ source lies beneath it that no CMake or Meson project claims); without one
 it is reported as "cannot run, because there is no compile_commands.json",
 with the command that makes one, and nothing is run. For Rust,
 `rust-analyzer` runs safely by default without running the repository's build scripts or procedural
-macros (and keeping cargo offline); re-running with `--allow-repo-build` runs them. A Cargo
+macros (and keeping cargo offline); re-running with `--allow-repo-build` runs them. The safe run
+reads a private copy of the `.rs` files and Cargo manifests, so a `.cargo/config.toml` (compiler
+wrappers, environment), a `rust-project.json`, a `rust-analyzer.toml` or a toolchain directory in the
+repository has no effect on it, and it writes nothing into the repository. A Cargo
 workspace is indexed in a single run from its workspace root covering every member crate. `scip-dotnet`
 is pinned by version and checksum from NuGet, installed into `~/.graphlume/dotnet`; indexing C# projects
 requires `--allow-repo-build` because scip-dotnet evaluates projects through MSBuild and restores packages.

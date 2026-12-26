@@ -1025,6 +1025,7 @@ func Execute(ctx context.Context, plan Plan, opts Options) (res Results, err err
 		exec.InstalledGo = v.String()
 	}
 	exec.Log = log
+	defer exec.Close()
 
 	if plan.MaxParallel > 1 && len(runnable) > 1 {
 		return executeParallel(ctx, plan, runnable, prov, exec, res, opts, log)

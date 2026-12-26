@@ -224,8 +224,14 @@ func cargoWorkspaceCovers(repoRoot string, projects []Project, p Project) bool {
 // repository's build is allowed: no build scripts (build.rs), no procedural
 // macros, and nothing that expands them. It is a fixed literal; nothing from
 // the repository is part of it.
+//
+// The two "enable" keys are what the language server obeys. `rust-analyzer
+// scip` does not: it builds and runs both whatever they say (checked with
+// 1.99.1). It does obey overrideCommand, the command it asks for the build's
+// output, so that is one that builds nothing: without that output there is no
+// macro library to load either.
 const rustSafeConfig = `{
-  "cargo": {"buildScripts": {"enable": false}},
+  "cargo": {"buildScripts": {"enable": false, "overrideCommand": ["cargo", "--version"]}},
   "procMacro": {"enable": false, "attributes": {"enable": false}},
   "checkOnSave": false
 }

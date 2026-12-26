@@ -373,7 +373,8 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 			if s.Project.Language == indexer.LangRust && !opts.AllowRepoBuild && !cfg.RepoBuildAllowed(string(indexer.LangRust)) {
 				// rust-analyzer reads less with build scripts and macros off:
 				// an index from that mode must not satisfy a run that allows them.
-				mode += "+no-build-scripts"
+				// "2": until then such a run did expand them.
+				mode += "+no-build-scripts2"
 			}
 			if conv != nil && s.Project.Language == indexer.LangTypeScript && hasSvelteFiles(s.Project, files) {
 				// Mirrors made by svelte2tsx prove what <script>-only mirrors

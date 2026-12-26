@@ -130,6 +130,32 @@ type Executor struct {
 	// DefaultContainerMemory and DefaultContainerCPUs.
 	ContainerMemory string
 	ContainerCPUs   string
+
+	// rust is the copy of the Rust sources the runs share; see rustCopy.
+	rust struct {
+		once sync.Once
+		dir  string
+		err  error
+	}
+}
+
+// rustCopy is the copyRustTree of repoRoot, made at the first call. Close
+// removes it.
+func (e *Executor) rustCopy(repoRoot, outDir string) (string, error) {
+	e.rust.once.Do(func() {
+		e.rust.dir, e.rust.err = os.MkdirTemp(outDir, "rust-src-")
+		if e.rust.err == nil {
+			e.rust.err = copyRustTree(repoRoot, e.rust.dir)
+		}
+	})
+	return e.rust.dir, e.rust.err
+}
+
+// Close removes what the runs shared.
+func (e *Executor) Close() {
+	if e.rust.dir != "" {
+		_ = os.RemoveAll(e.rust.dir)
+	}
 }
 
 // DefaultContainerMemory and DefaultContainerCPUs bound an indexer container
@@ -223,6 +249,15 @@ func (e *Executor) Run(ctx context.Context, inst Installed, p Project, repoRoot,
 		if rel != "" {
 			projectDir = filepath.Join(repoRoot, filepath.FromSlash(rel))
 		}
+	}
+
+	if inst.Indexer == SCIPRustAnalyzer && !e.buildAllowed(LangRust) {
+		copyRoot, err := e.rustCopy(repoRoot, outDir)
+		if err != nil {
+			return Execution{}, errs.Wrap(errs.KindInternal, "indexer.Run", fmt.Errorf("copy the Rust sources: %w", err))
+		}
+		repoRoot = copyRoot
+		projectDir = filepath.Join(repoRoot, filepath.FromSlash(rel))
 	}
 
 	cmd, err := e.command(inst, p, rel, projectDir, repoRoot, outDir, indexPath)
@@ -535,6 +570,12 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 			}
 			args = append(args, "--config-path", cfg)
 			env = setEnv(env, "CARGO_NET_OFFLINE", "true")
+			// Variables win over a cargo configuration file. The repository's is
+			// not in the copy this runs on (copyRustTree); these hold for one
+			// that is found some other way.
+			env = setEnv(env, "RUSTC", "rustc")
+			env = setEnv(env, "RUSTC_WRAPPER", "")
+			env = setEnv(env, "RUSTC_WORKSPACE_WRAPPER", "")
 		}
 		return Command{Path: inst.Path, Args: args, Dir: projectDir, Env: env}, nil
 

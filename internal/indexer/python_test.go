@@ -121,7 +121,7 @@ func pythonRepoWithVenv(t *testing.T) (repo, svcDir string) {
 // and python must not run, and nothing of the checkout may reach PATH or
 // PYTHONPATH, unless repository builds were agreed to and not forbidden.
 func TestPythonIndexerIgnoresRepoVenvWithoutConsent(t *testing.T) {
-	for name, exec := range map[string]Executor{
+	for name, exec := range map[string]*Executor{
 		"no consent": {RunnerKind: RunnerNative},
 		"forbidden":  {RunnerKind: RunnerNative, AllowRepoBuild: true, Restrictions: forbidBuilds},
 	} {
