@@ -84,7 +84,7 @@ func init() {
 (macro_invocation macro: (identifier) @name) @reference.call.macro
 (macro_invocation macro: (scoped_identifier name: (identifier) @name)) @reference.call.macro
 `, true)
-	definitionRefiners["rust"] = chainRefiners(mutableStatics, memberMethods("rust"))
+	definitionRefiners["rust"] = chainRefiners(mutableStatics, memberMethods("rust"), rustMacroMembers)
 }
 
 // mutableStatics makes `static mut` a variable.
@@ -115,10 +115,11 @@ func mutableStatics(root *ts.Node, lang *ts.Language, _ string, _ []byte, tags [
 	return fixes
 }
 
-// appendRustNestedMacroTags extracts `macro_rules! name` definitions nested
-// inside an outer `macro_definition`'s `token_tree` (for example anyhow's
-// `__ensure` wrapper that emits `macro_rules! ensure`).
-func appendRustNestedMacroTags(root *ts.Node, lang *ts.Language, src []byte, tags []ts.Tag) []ts.Tag {
+// appendRustMacroTags adds what is defined in the token trees of macros, where
+// the grammar has no definition nodes: `macro_rules! name` written by another
+// macro (anyhow's `__ensure` emits `macro_rules! ensure`), and the functions
+// and types of lang_rust_macroitems.go.
+func appendRustMacroTags(root *ts.Node, lang *ts.Language, src []byte, tags []ts.Tag) []ts.Tag {
 	if root == nil {
 		return tags
 	}
@@ -128,45 +129,52 @@ func appendRustNestedMacroTags(root *ts.Node, lang *ts.Language, src []byte, tag
 			seen[t.NameRange.StartByte] = true
 		}
 	}
+	add := func(tag ts.Tag) {
+		if !seen[tag.NameRange.StartByte] {
+			seen[tag.NameRange.StartByte] = true
+			tags = append(tags, tag)
+		}
+	}
+	clock := readClockOf(root)
 	stack := []*ts.Node{root}
-	for len(stack) > 0 {
+	for len(stack) > 0 && !clock.out() {
 		n := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		if n == nil {
 			continue
 		}
-		if n.Type(lang) == "token_tree" {
-			cc := n.ChildCount()
-			for i := 0; i+2 < cc; i++ {
-				kw := n.Child(i)
-				bang := n.Child(i + 1)
-				name := n.Child(i + 2)
-				if kw == nil || bang == nil || name == nil {
-					continue
-				}
-				if kw.Type(lang) == "identifier" && kw.Text(src) == "macro_rules" &&
-					bang.Type(lang) == "!" && name.Type(lang) == "identifier" {
-					nm := name.Text(src)
-					if nm != "" && !strings.HasPrefix(nm, "$") && !seen[name.StartByte()] {
-						seen[name.StartByte()] = true
-						tags = append(tags, ts.Tag{
-							Kind:      "definition.function.macro",
-							Name:      nm,
-							NameRange: name.Range(),
-							Range: ts.Range{
-								StartByte:  kw.StartByte(),
-								EndByte:    name.EndByte(),
-								StartPoint: kw.StartPoint(),
-								EndPoint:   name.EndPoint(),
-							},
-						})
-					}
-				}
+		kids := n.Children()
+		inTokens := n.Type(lang) == "token_tree"
+		for i := len(kids) - 1; i >= 0; i-- {
+			if !rustQuotes(kids, i, src) {
+				stack = append(stack, kids[i])
 			}
 		}
-		kids := n.Children()
-		for i := len(kids) - 1; i >= 0; i-- {
-			stack = append(stack, kids[i])
+		if !inTokens {
+			continue
+		}
+		for i := range kids {
+			if clock.out() {
+				break
+			}
+			if tag, ok := rustTokenItem(kids, i, lang, src); ok {
+				add(tag)
+				continue
+			}
+			if i+2 >= len(kids) {
+				continue
+			}
+			kw, bang, name := kids[i], kids[i+1], kids[i+2]
+			if kw.Type(lang) == "identifier" && kw.Text(src) == "macro_rules" &&
+				bang.Type(lang) == "!" && name.Type(lang) == "identifier" {
+				add(ts.Tag{
+					Kind: macroDefinitionTag, Name: name.Text(src), NameRange: name.Range(),
+					Range: ts.Range{
+						StartByte: kw.StartByte(), EndByte: name.EndByte(),
+						StartPoint: kw.StartPoint(), EndPoint: name.EndPoint(),
+					},
+				})
+			}
 		}
 	}
 	return tags
