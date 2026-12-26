@@ -1,4 +1,4 @@
-b59757931d91424ef130bf9c397bfe6af2816570dbc4bc7b23ffa0ef169468c5
+f5ddf4f22fb00395b0067b69ece95736cd89ee86d61496ab7e28f3c6f0f234f5
 shared 15
 (none) 2
 apex 3
@@ -64,7 +64,7 @@ rust 8
 scala 7
 scheme 1
 solidity 1
-sql 1
+sql 2
 squirrel 2
 starlark 2
 svelte 5

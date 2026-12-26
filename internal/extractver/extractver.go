@@ -555,7 +555,7 @@ var perLanguage = map[string]int{"gomod": 1, "go": 12, "java": 6, "python": 9, "
 	"ocaml": 2, "powershell": 1, "perl": 2, "r": 2, "erlang": 1, "clojure": 2, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1,
 	"markdown": 1, "yaml": 1, "json": 2, "toml": 1, "properties": 1, "xml": 1, "gettext": 1, "cairo": 2, "cobol": 1, "authzed": 1,
 	"arduino": 1, "thrift": 1, "commonlisp": 2, "hack": 1, "mojo": 1, "scheme": 1, "squirrel": 2, "v": 2, "starlark": 2,
-	"jinja2": 1, "pascal": 1, "haxe": 1, "solidity": 1, "html": 1, "sql": 1, "glsl": 1, "": 2, "hyprlang": 1, "llvm": 1,
+	"jinja2": 1, "pascal": 1, "haxe": 1, "solidity": 1, "html": 1, "sql": 2, "glsl": 1, "": 2, "hyprlang": 1, "llvm": 1,
 	"linkerscript": 1, "rst": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
