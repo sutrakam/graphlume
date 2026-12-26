@@ -36,6 +36,11 @@ func refuseLinkedIndexDir(dir string) error {
 	return nil
 }
 
+// anyCase before a git pathspec matches it in any case. git compares paths by
+// case, but the file systems of macOS and Windows open .GraphLume/ as
+// .graphlume/.
+const anyCase = ":(icase)"
+
 // refuseTrackedIndexDir refuses a repository that commits .graphlume/. Every
 // file there is GraphLume's own (the index, its locks, pid files, logs and
 // caches); one the repository supplies is attacker-chosen content in a place
@@ -50,7 +55,7 @@ func refuseTrackedIndexDir(root string) error {
 	}
 	ctx, cancel := stdctx.WithTimeout(stdctx.Background(), 5*time.Second)
 	defer cancel()
-	files, err := git.TrackedFiles(ctx, root, IndexDir)
+	files, err := git.TrackedFiles(ctx, root, anyCase+IndexDir)
 	if err != nil || len(files) == 0 {
 		return nil //nolint:nilerr // any git error (none installed, not a repository, the timeout) proves nothing committed; documented above
 	}

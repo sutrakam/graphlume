@@ -304,9 +304,7 @@ func (w *Writer) recordDropped() {
 		return
 	}
 	have, _ := ReadDropped(w.path)
-	tmp := DroppedPath(w.path) + ".tmp"
-	if os.WriteFile(tmp, []byte(strconv.FormatUint(have+n, 10)+"\n"), 0o600) == nil &&
-		os.Rename(tmp, DroppedPath(w.path)) == nil {
+	if safefile.WriteAtomic(DroppedPath(w.path), []byte(strconv.FormatUint(have+n, 10)+"\n"), 0o600) == nil {
 		w.recorded += n
 	}
 }

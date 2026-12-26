@@ -36,6 +36,8 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+
+	"github.com/sutrakam/graphlume/internal/safefile"
 )
 
 // ChainVersion is the chain format the writer produces and Verify reads.
@@ -89,16 +91,7 @@ func (w *Writer) writeHead(last string) error {
 	if err != nil {
 		return err
 	}
-	head := w.path + headSuffix
-	tmp := head + ".tmp"
-	if err := os.WriteFile(tmp, append(body, '\n'), 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, head); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return safefile.WriteAtomic(w.path+headSuffix, append(body, '\n'), 0o600)
 }
 
 // lineHash is the chain's hash of one line, without its newline.
