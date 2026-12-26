@@ -22,6 +22,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/sutrakam/graphlume/internal/pagekey"
 	"github.com/sutrakam/graphlume/internal/portal"
 	"github.com/sutrakam/graphlume/internal/uihub"
 )
@@ -277,6 +278,7 @@ var viewEditTools = map[string]bool{"replace_symbol_body": true, "insert_after_s
 type viewGate struct {
 	token   string
 	session string
+	page    string // the page key (see internal/pagekey)
 	used    atomic.Bool
 	allowed *viewAllowlist
 	next    http.Handler
@@ -287,7 +289,7 @@ func newViewGate(token string, allowed *viewAllowlist, next http.Handler) *viewG
 	if _, err := rand.Read(b); err != nil {
 		panic("view: no randomness: " + err.Error())
 	}
-	return &viewGate{token: token, session: hex.EncodeToString(b), allowed: allowed, next: next}
+	return &viewGate{token: token, session: hex.EncodeToString(b), page: rand.Text(), allowed: allowed, next: next}
 }
 
 func (v *viewGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -317,7 +319,7 @@ func (v *viewGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // token, the first time, gets the cookie and a redirect that drops the token
 // from the address; anything else is refused.
 func (v *viewGate) authorised(w http.ResponseWriter, r *http.Request) bool {
-	if c, err := r.Cookie(viewCookie); err == nil && subtle.ConstantTimeCompare([]byte(c.Value), []byte(v.session)) == 1 {
+	if c, err := r.Cookie(viewCookie); err == nil && subtle.ConstantTimeCompare([]byte(c.Value), []byte(v.session)) == 1 && pagekey.OK(r, v.page) {
 		return true
 	}
 	if t := r.URL.Query().Get("token"); t != "" && subtle.ConstantTimeCompare([]byte(t), []byte(v.token)) == 1 &&
@@ -325,7 +327,7 @@ func (v *viewGate) authorised(w http.ResponseWriter, r *http.Request) bool {
 		http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: served over plain HTTP on loopback, where Secure would drop the cookie; HttpOnly and SameSite=Strict are set
 			Name: viewCookie, Value: v.session, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode,
 		})
-		http.Redirect(w, r, withoutToken(r.URL), http.StatusSeeOther) //nolint:gosec // G710: withoutToken keeps the target a path on this server
+		pagekey.Login(w, withoutToken(r.URL), v.page)
 		return false
 	}
 	http.Error(w, "this viewer needs the one-time URL 'graphlume view' printed; that URL works once", http.StatusUnauthorized)

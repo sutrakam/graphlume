@@ -5912,8 +5912,9 @@ index artifact directory (`index.db` and `manifest.json`, as `index export`
 writes; the checksum is verified before it is shown).
 
 It listens on 127.0.0.1 only and prints one URL carrying a one-time token. The
-first browser to open it is given an HttpOnly session cookie and the token is
-dropped from the address; the same URL does nothing afterwards, and a request
+first browser to open it is given an HttpOnly session cookie and a page key
+(kept for this port only; every API call needs both) and the token is dropped
+from the address; the same URL does nothing afterwards, and a request
 without the session gets 401. Only reads are served. A tool call may name only
 files the index holds (and the folders above them): an absolute path, a `..`
 path or any file the index does not know is refused with 403. With `--json` it

@@ -1,4 +1,5 @@
 // Studio boot: capability probe, route table, shell (Rail + TopBar + <main id="main">), palette, keyboard.
+import './pagekey.js'; // first: it adds the page key to every request
 import { h, mount } from './core/h.js';
 import { router } from './core/router.js';
 import { ask, newRouteScope, capabilities, hasTool, writesEnabled, isAbort } from './core/api.js';

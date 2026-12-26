@@ -8,6 +8,7 @@ test('many tabs: eight pages polling freshness ask no tool question', async ({ b
   for (let i = 1; i < 8; i++) {
     const p = await browser.newContext({ viewport: { width: 1280, height: 800 } }).then(async (c) => {
       await c.addCookies([{ name: 'graphlume_hub', value: process.env.PORTAL_HUB_COOKIE ?? '', url: process.env.PORTAL_URL!, httpOnly: true, sameSite: 'Strict' }]);
+      await c.addInitScript((k) => localStorage.setItem('graphlume.page_key', k), process.env.PORTAL_PAGE_KEY ?? '');
       return c.newPage();
     });
     await open(p, 'home');

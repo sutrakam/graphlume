@@ -10,6 +10,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sutrakam/graphlume/internal/pagekey"
+	"github.com/sutrakam/graphlume/internal/pagekey/pagekeytest"
 )
 
 // newTestHubIn serves a hub over the fixture's projects with token as its
@@ -37,9 +40,65 @@ func get(h http.Handler, target string, cookies ...*http.Cookie) *httptest.Respo
 	req.RemoteAddr = "127.0.0.1:50000" // the hub refuses connections from other machines
 	for _, c := range cookies {
 		req.AddCookie(c)
+		req.Header.Set(pagekey.Header, pageKeyOf("tok"))
 	}
 	h.ServeHTTP(rr, req)
 	return rr
+}
+
+// pageKeyOf is the page key of a hub with this token.
+func pageKeyOf(token string) string {
+	return (&server{Options: Options{Token: token}}).derived(pageLabel)
+}
+
+// TestTheSessionCookieAloneReadsNothing: a browser sends the cookie to every
+// port of the machine, so another user's listener can collect it.
+func TestTheSessionCookieAloneReadsNothing(t *testing.T) {
+	t.Parallel()
+	h := newTestHub(t, "tok")
+	login := get(h, "/p/alpha/?hub_token=tok")
+	c := login.Result().Cookies()
+	_, key := pagekeytest.Parse(login)
+	if len(c) != 1 || key == "" || key == c[0].Value || strings.Contains(login.Header().Get("Set-Cookie"), key) {
+		t.Fatalf("login: cookies %v, key %q: want both, apart", c, key)
+	}
+	do := func(method, target, key string) int {
+		req := httptest.NewRequest(method, "http://127.0.0.1:7777"+target, strings.NewReader("{}"))
+		req.RemoteAddr = "127.0.0.1:50000"
+		req.AddCookie(c[0])
+		if key != "" {
+			req.Header.Set(pagekey.Header, key)
+		}
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		return rr.Code
+	}
+	for _, r := range [][2]string{
+		{"GET", "/api/v1"}, {"GET", "/api/v1/tools"}, {"GET", "/api/v1/hub/projects"}, {"GET", "/api/v1/hub/clean"},
+		{"GET", "/p/alpha/api/v1"}, {"GET", "/p/alpha/api/v1/source?path=a"}, {"GET", "/p/alpha/api/v1/revision"},
+		{"GET", "/p/alpha/api/v1/events"}, {"GET", "/p/alpha/api/v1/tools?page_key=" + key},
+		{"POST", "/p/alpha/api/v1/tools/search"}, {"GET", "/p/alpha/%61pi/v1/tools"},
+		{"GET", "/p/alpha/studio/api/v1/tools"}, {"POST", "/api/v1/hub/stop"},
+		{"POST", "/api/v1/hub/projects/alpha"},
+	} {
+		if code := do(r[0], r[1], ""); code != http.StatusUnauthorized && code != http.StatusForbidden {
+			t.Errorf("%s %s with the cookie alone: %d, want a refusal", r[0], r[1], code)
+		}
+		if code := do(r[0], r[1], strings.Repeat("0", len(key))); code != http.StatusUnauthorized && code != http.StatusForbidden {
+			t.Errorf("%s %s with a wrong key: %d, want a refusal", r[0], r[1], code)
+		}
+	}
+	for _, target := range []string{"/p/alpha/api/v1/tools", "/p/alpha/studio/api/v1/tools", "/api/v1/hub/projects"} {
+		if code := do("GET", target, key); code != http.StatusOK {
+			t.Errorf("%s with the cookie and the key: %d", target, code)
+		}
+	}
+	// The pages and their files need no key: no script runs before they load.
+	for _, target := range []string{"/p/alpha/", "/p/alpha/studio/", "/p/alpha/studio/app.js"} {
+		if code := do("GET", target, ""); code != http.StatusOK {
+			t.Errorf("%s: %d", target, code)
+		}
+	}
 }
 
 func TestHubReadsNeedSession(t *testing.T) {
@@ -94,14 +153,14 @@ func TestHubLoginSetsCookieAndStripsToken(t *testing.T) {
 	h := newTestHub(t, "tok")
 	rr := get(h, "/?hub_token=tok")
 	c := rr.Result().Cookies()
-	if rr.Code != http.StatusFound || len(c) != 1 || !c[0].HttpOnly || c[0].SameSite != http.SameSiteStrictMode || c[0].Path != "/" {
+	if rr.Code != http.StatusOK || len(c) != 1 || !c[0].HttpOnly || c[0].SameSite != http.SameSiteStrictMode || c[0].Path != "/" {
 		t.Fatalf("%d %v", rr.Code, c)
 	}
-	if strings.Contains(rr.Header().Get("Location"), "hub_token") {
+	if next, _ := pagekeytest.Parse(rr); next != "/" || strings.Contains(rr.Body.String(), "hub_token") {
 		t.Fatal("token must not stay in the URL")
 	}
 	rr = get(h, "/p/alpha/?hub_token=tok&x=1")
-	if loc := rr.Header().Get("Location"); rr.Code != http.StatusFound || loc != "/p/alpha/?x=1" {
+	if loc, _ := pagekeytest.Parse(rr); rr.Code != http.StatusOK || loc != "/p/alpha/?x=1" {
 		t.Fatalf("%d %q", rr.Code, loc)
 	}
 	// A wrong token sets nothing, and still leaves the address.
@@ -127,8 +186,8 @@ func TestLoginCodeIsSingleUse(t *testing.T) {
 		t.Fatalf("code file: %v %v", fi, err)
 	}
 	rr := get(h, "/login?code="+code+"&next=/p/alpha/")
-	if rr.Code != http.StatusFound || len(rr.Result().Cookies()) != 1 || rr.Header().Get("Location") != "/p/alpha/" {
-		t.Fatalf("first: %d %v %q", rr.Code, rr.Result().Cookies(), rr.Header().Get("Location"))
+	if next, _ := pagekeytest.Parse(rr); rr.Code != http.StatusOK || len(rr.Result().Cookies()) != 1 || next != "/p/alpha/" {
+		t.Fatalf("first: %d %v %q", rr.Code, rr.Result().Cookies(), next)
 	}
 	if rr := get(h, "/p/alpha/api/v1/tools", rr.Result().Cookies()[0]); rr.Code != http.StatusOK {
 		t.Fatalf("the cookie from a code does not read: %d", rr.Code)
@@ -169,7 +228,7 @@ func TestLoginRefusesBadCodeAndForeignNext(t *testing.T) {
 		t.Fatal(err)
 	}
 	rr := get(h, "/login?code="+code+"&next=//evil.example/")
-	if loc := rr.Header().Get("Location"); rr.Code != http.StatusFound || loc != "/" {
+	if loc, _ := pagekeytest.Parse(rr); rr.Code != http.StatusOK || loc != "/" {
 		t.Fatalf("next: %d %q", rr.Code, loc)
 	}
 }
@@ -181,8 +240,12 @@ func TestHubLoginStaysOnTheHub(t *testing.T) {
 	h := newTestHub(t, "tok")
 	for _, target := range []string{"//evil.example/?hub_token=nope", "//evil.example/?hub_token=tok"} {
 		rr := get(h, target)
-		if loc := rr.Header().Get("Location"); rr.Code != http.StatusFound || loc != "/" {
-			t.Errorf("%s: %d %q, want a redirect to /", target, rr.Code, loc)
+		loc, _ := pagekeytest.Parse(rr)
+		if rr.Code == http.StatusFound { // a wrong token is sent on without a session
+			loc = rr.Header().Get("Location")
+		}
+		if loc != "/" {
+			t.Errorf("%s: %d %q, want to go on to /", target, rr.Code, loc)
 		}
 	}
 }

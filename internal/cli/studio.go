@@ -111,7 +111,7 @@ func runStudio(cmd *cobra.Command, g *Global, addr string, allowWrites bool) err
 		WriteTimeout:      120 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
-	g.Log().Info("serving studio", "url", shown, "writes", allowWrites)
+	g.Log().Info("serving studio", "address", ln.Addr().String(), "writes", allowWrites)
 	return serveUntilDone(ctx, httpSrv, ln, func(err error) { g.Log().Debug("studio shutdown", "error", err) })
 }
 
@@ -136,7 +136,7 @@ func studioListenAddr(addr string) (host, listen string, err error) {
 // newStudio builds the same REST surface `ui` serves (full profile, read-only
 // index) and wraps it with studio.Handler.
 func newStudio(ctx stdctx.Context, g *Global, allowWrites bool) (http.Handler, func(), error) {
-	srv, closeServer, err := openAgentServer(ctx, g, agentServerOptions{Profile: config.MCPFull})
+	srv, closeServer, err := openAgentServer(ctx, g, agentServerOptions{Profile: config.MCPFull, ReadOnly: true})
 	if err != nil {
 		return nil, nil, err
 	}

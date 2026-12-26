@@ -5,6 +5,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/sutrakam/graphlume/internal/pagekey"
+	"github.com/sutrakam/graphlume/internal/pagekey/pagekeytest"
 )
 
 // viewFixture is a gate over a handler that answers 200 "ok", with a known
@@ -20,6 +23,9 @@ func viewDo(h http.Handler, method, target, body string, cookies ...*http.Cookie
 	r := httptest.NewRequest(method, target, strings.NewReader(body))
 	for _, c := range cookies {
 		r.AddCookie(c)
+		if g, ok := h.(*viewGate); ok {
+			r.Header.Set(pagekey.Header, g.page)
+		}
 	}
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
@@ -29,11 +35,8 @@ func viewDo(h http.Handler, method, target, body string, cookies ...*http.Cookie
 func viewLogin(t *testing.T, h http.Handler) *http.Cookie {
 	t.Helper()
 	w := viewDo(h, http.MethodGet, "/?token=tok-123", "")
-	if w.Code != http.StatusSeeOther {
-		t.Fatalf("login status = %d, want 303", w.Code)
-	}
-	if loc := w.Header().Get("Location"); strings.Contains(loc, "token") {
-		t.Fatalf("redirect %q still carries the token", loc)
+	if next, key := pagekeytest.Parse(w); w.Code != http.StatusOK || next != "/" || key == "" {
+		t.Fatalf("login: %d, goes on to %q with key %q", w.Code, next, key)
 	}
 	for _, c := range w.Result().Cookies() {
 		if c.Name == viewCookie {
@@ -144,5 +147,18 @@ func TestViewResolveTarget(t *testing.T) {
 	}
 	if _, _, err := resolveViewTarget(t.Context(), t.TempDir()); err == nil {
 		t.Error("a directory with no index must be refused")
+	}
+}
+
+// The session cookie reaches every port of the machine; alone it opens no data.
+func TestViewCookieAloneReadsNothing(t *testing.T) {
+	g, h := viewFixture()
+	c := viewLogin(t, h)
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/tools/search", strings.NewReader(`{"query":"x"}`))
+	r.AddCookie(c)
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, r)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("a tool call with the cookie alone: %d, want 401", w.Code)
 	}
 }

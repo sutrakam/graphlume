@@ -5,7 +5,7 @@ import { test, expect, open } from '../fixtures/portal';
 test('PF4: a dropped events stream is reopened and the page refetches the revision', async ({ page }) => {
   test.skip(page.viewportSize()!.width !== 1440, 'behaviour does not depend on width');
   let opens = 0;
-  await page.route('**/api/v1/events', (route) => {
+  await page.route('**/api/v1/events?*', (route) => {
     opens++;
     return route.fulfill({ status: 503, body: 'down' });
   });
@@ -23,7 +23,7 @@ test('PF4: a pushed revision event moves the page to the stale banner', async ({
     contentType: 'application/json',
     body: JSON.stringify({ revision: n++ === 0 ? 'rev-a' : 'rev-b' }),
   }));
-  await page.route('**/api/v1/events', (route) => route.fulfill({
+  await page.route('**/api/v1/events?*', (route) => route.fulfill({
     status: 200,
     contentType: 'text/event-stream',
     body: 'retry: 60000\n\nevent: revision\ndata: {"revision":"x"}\n\n',

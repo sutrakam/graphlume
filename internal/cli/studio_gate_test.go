@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/sutrakam/graphlume/internal/pagekey/pagekeytest"
 )
 
 func studioGateFor(t *testing.T) (http.Handler, string) {
@@ -21,8 +23,8 @@ func TestStudioLoginStaysOnTheServer(t *testing.T) {
 	parallelTest(t)
 	h, token := studioGateFor(t)
 	rec := gateDo(h, "http://127.0.0.1//evil.example/?token="+token, nil)
-	if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != "/" {
-		t.Fatalf("login on //evil.example/: %d %q, want a redirect to /", rec.Code, loc)
+	if loc, _ := pagekeytest.Parse(rec); rec.Code != http.StatusOK || loc != "/" {
+		t.Fatalf("login on //evil.example/: %d %q, want to go on to /", rec.Code, loc)
 	}
 }
 
@@ -53,10 +55,10 @@ func TestLocalServeRejectsOtherUser(t *testing.T) {
 	}
 
 	rec := gateDo(h, "/screen?token="+token+"&x=1", nil)
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("login: code %d, want 303", rec.Code)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("login: code %d, want 200", rec.Code)
 	}
-	if loc := rec.Header().Get("Location"); loc != "/screen?x=1" {
+	if loc, _ := pagekeytest.Parse(rec); loc != "/screen?x=1" {
 		t.Fatalf("redirect %q still carries the token", loc)
 	}
 	cookies := rec.Result().Cookies()
@@ -68,5 +70,9 @@ func TestLocalServeRejectsOtherUser(t *testing.T) {
 	}
 	if rec := gateDo(h, "/screen", cookies[0]); rec.Code != http.StatusOK || rec.Body.String() != "studio" {
 		t.Fatalf("with cookie: code %d body %q", rec.Code, rec.Body.String())
+	}
+	// The cookie reaches every port of the machine; alone it opens no data.
+	if rec := gateDo(h, "/api/v1/tools", cookies[0]); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("the API with the cookie alone: code %d, want 401", rec.Code)
 	}
 }

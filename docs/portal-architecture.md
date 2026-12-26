@@ -88,14 +88,16 @@ POST /api/v1/hub/stop                   answer 202, then end the hub process (to
 - **The token and the session.** Every route that answers with project
   data, and every write, needs the per-start hub token: in
   `X-GraphLume-Hub-Token` (a script), or as the `graphlume_hub` session
-  cookie (a browser). Only health and the page's static files answer
+  cookie together with the page key in `X-GraphLume-Page-Key` (a browser;
+  see `internal/pagekey` for why the cookie is not enough). Only health and the page's static files answer
   without it; `/` without a session serves the page rather than naming a
   project to redirect to. The token is never returned by a route: the hub
   writes it to a 0600 file beside its procreg entry, and `graphlume ui`
   (starting or joining the hub) prints the page URL with `?hub_token=…`. A
   GET carrying `?hub_token=` is answered by `login` (`session.go`): it sets
   the cookie (an HMAC keyed by the token; HttpOnly, `SameSite=Strict`,
-  `Path=/`) and redirects to the same address without the token. `--open`
+  `Path=/`) and answers with a page that keeps the page key and goes on to
+  the same address without the token. `--open`
   never puts the token in the browser's arguments: it writes a one-time
   code to `~/.graphlume/hub-login/<code>` (0600, accepted once within 60 s)
   and opens `/login?code=…&next=<page>`. Health's `authorised` says whether

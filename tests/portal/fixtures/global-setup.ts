@@ -193,6 +193,10 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   const cookie = /graphlume_hub=([0-9a-f]+)/.exec(login.headers.get('set-cookie') ?? '');
   if (!cookie) { hub.kill('SIGTERM'); throw new Error(`the hub set no session cookie for its login_url (${login.status})`); }
   process.env.PORTAL_HUB_COOKIE = cookie[1];
+  // The login page also keeps the page key every API request carries.
+  const key = /setItem\("graphlume\.page_key", "([0-9a-f]+)"\)/.exec(await login.text());
+  if (!key) { hub.kill('SIGTERM'); throw new Error('the login page holds no page key'); }
+  process.env.PORTAL_PAGE_KEY = key[1];
   process.env.PORTAL_BIN = bin;
   process.env.PORTAL_HOME = home; // specs that index a project of their own register it here
 

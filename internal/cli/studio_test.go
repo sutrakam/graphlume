@@ -35,3 +35,14 @@ func TestStudioListenAddrStaysOnLoopback(t *testing.T) {
 		}
 	}
 }
+
+// Studio is read-only whatever allow_edits says.
+func TestStudioWritesNothing(t *testing.T) {
+	g, _ := editsAllowed(t)
+	h, closeStudio, err := newStudio(t.Context(), g, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeStudio()
+	refusesToRename(t, h)
+}

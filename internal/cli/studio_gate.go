@@ -5,6 +5,8 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"net/http"
+
+	"github.com/sutrakam/graphlume/internal/pagekey"
 )
 
 // studioCookie is the session cookie a Studio visit trades the login token for.
@@ -17,6 +19,7 @@ const studioCookie = "gl_studio"
 type studioGate struct {
 	token   string
 	session string
+	page    string // the page key (see internal/pagekey)
 	next    http.Handler
 }
 
@@ -25,11 +28,11 @@ func newStudioGate(token string, next http.Handler) http.Handler {
 	if _, err := rand.Read(b); err != nil {
 		panic("studio: no randomness: " + err.Error())
 	}
-	return &studioGate{token: token, session: hex.EncodeToString(b), next: next}
+	return &studioGate{token: token, session: hex.EncodeToString(b), page: rand.Text(), next: next}
 }
 
 func (s *studioGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie(studioCookie); err == nil && subtle.ConstantTimeCompare([]byte(c.Value), []byte(s.session)) == 1 {
+	if c, err := r.Cookie(studioCookie); err == nil && subtle.ConstantTimeCompare([]byte(c.Value), []byte(s.session)) == 1 && pagekey.OK(r, s.page) {
 		s.next.ServeHTTP(w, r)
 		return
 	}
@@ -37,7 +40,7 @@ func (s *studioGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: served over plain HTTP on loopback, where Secure would drop the cookie; HttpOnly and SameSite=Strict are set
 			Name: studioCookie, Value: s.session, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode,
 		})
-		http.Redirect(w, r, withoutToken(r.URL), http.StatusSeeOther) //nolint:gosec // G710: withoutToken keeps the target a path on this server
+		pagekey.Login(w, withoutToken(r.URL), s.page)
 		return
 	}
 	w.Header().Set("WWW-Authenticate", `Cookie realm="graphlume-studio"`)

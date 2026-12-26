@@ -380,6 +380,10 @@ Code and the output of a command run by `hook wrap` are passed as they are.
   page in the user's browser cannot drive the server.
 - The index is opened read-only, exactly as over stdio, and request bodies are
   size-limited by the MCP SDK.
+- At most 32 requests are served at once. Webhook deliveries, which must be read
+  before their signature can be checked, have 8 places of their own and 10
+  seconds to arrive, so an unsigned sender cannot hold up callers with a token.
+  Event streams and `/healthz` take no place.
 
 With `--tokens-file` the one token becomes several named ones, stored as
 SHA-256 hashes, each limited to a profile or to named tools and optionally to
@@ -423,8 +427,18 @@ health route `GET /api/v1/hub` and the page's static files answer without it.
   a `ui` that joins a running hub reads it from the file. The first visit to
   that URL is answered with the `graphlume_hub` cookie, whose value is an
   HMAC-SHA256 keyed by the token (never the token), HttpOnly,
-  `SameSite=Strict` and `Path=/`, and a redirect to the same address without
-  the token. No script on the page sees the token or the cookie.
+  `SameSite=Strict` and `Path=/`, and a page that goes on to the same address
+  without the token. No script on the page sees the token or the cookie.
+- The cookie alone opens no data. A browser sends it to every port of this
+  machine, another user's listener included, and `SameSite` counts all of them
+  as one site. So the login page also keeps a page key in `localStorage`, where
+  the port is part of the origin, and every API request must carry it in the
+  `X-GraphLume-Page-Key` header (the event stream, which cannot send headers,
+  carries it as `?page_key=`). With the cookie alone only the page, its files
+  and the redirect from `/` to a project answer. `graphlume studio` and
+  `graphlume view` work the same way.
+- The portal and Studio are read-only whatever `allow_edits` in the user config
+  says: a tool that writes is refused there.
 - `--open` does not put the token in the browser's command line, where any
   process on the machine can read it. It writes a one-time code (32 random
   bytes, hex) as a 0600 file in `~/.graphlume/hub-login/` (0700) and opens
@@ -440,7 +454,9 @@ token file and the login-code directory, as it can read the index and every
 file GraphLume writes. The token stops other local users and processes that
 can reach the port but not the user's files. Cookies are scoped to the host,
 not the port: two hubs on one machine share the cookie's name, and the later
-login replaces the earlier one's cookie (each hub accepts only its own).
+login replaces the earlier one's cookie (each hub accepts only its own). A
+program that takes over the hub's own port after it stops is given what the
+browser kept for that port, which opens nothing: the token is new at each start.
 Before 1.1.0 the health route returned the token to anyone who asked, and a
 page read the index without it.
 
@@ -455,15 +471,18 @@ By default, nothing GraphLume does makes a network request.
   `init`, the index lock), so a repository that commits `.graphlume` as a link
   cannot have the index written, or read, outside it.
 - The other files GraphLume writes in `.graphlume/` (the index lock and its
-  `.pid` note, `reindex.pending`, `writer.lease` and its pid, the enricher's
-  rerun request and logs, the audit log) are opened through `internal/safefile`,
+  `.pid` note, `reindex.pending`, `reindex.status`, `refresh.stamp`,
+  `lessons.jsonl`, `writer.lease` and its pid, the enricher's rerun request and
+  logs, the audit log and its chain) are replaced by a rename or opened through `internal/safefile`,
   which refuses a path that is a link, a dangling one included: an `Lstat`
   first on every OS, and `O_NOFOLLOW` on Unix so a link put in place after the
   `Lstat` is refused too. A repository that commits `reindex.lock.pid` as a
   link to `~/.zshrc` gets an error, not a rewritten profile.
 - A repository that commits anything under `.graphlume/` is refused by `init`,
-  the index lock and the hook-run indexer: `git ls-files -- .graphlume` is run
-  read-only (fsmonitor off), and a non-empty answer names the count and the fix,
+  `lesson add`, the index lock and the hook-run indexer:
+  `git ls-files -- ':(icase).graphlume'` is run read-only (fsmonitor off; in any
+  letter case, since macOS and Windows open `.GraphLume/` as the same
+  directory), and a non-empty answer names the count and the fix,
   `git rm -r --cached .graphlume`. Without git, or outside a repository, there
   is nothing committed and nothing is refused.
 - Git history is read in-process through `go-git`. A `git` binary is run only to
@@ -471,7 +490,12 @@ By default, nothing GraphLume does makes a network request.
   does not implement (linked worktrees turn one on), and the working tree's
   status and diff that `prompt` and `handoff` need. Every such call is a fixed
   subcommand with the repository's own fsmonitor, signature, external-diff and
-  textconv hooks turned off, and git never prompts or takes an optional lock. A
+  textconv hooks turned off, and git never prompts or takes an optional lock.
+  Nor does it reach a remote: git fetches an object that a partial clone lacks
+  with the program `core.sshCommand` or `remote.<name>.uploadpack` names, so
+  every transport is refused (`GIT_ALLOW_PROTOCOL`) and an answer that needs
+  such an object says it could not be read. Only the fetch of `serve --sync` and
+  the GitHub App, which you ask for, and the merge after it, may. A
   binary that is absent makes those answers unresolved, never wrong.
 - The single binary has no analytics and no telemetry destination configured,
   and checks for nothing on its own. `graphlume version --check` and
@@ -666,6 +690,10 @@ was never redacted) would be served. So:
   `integrity_check`, clean stored paths, the graph invariants, symbol and file
   text redacted again), stamped, and taken off the list. One that fails is
   treated as foreign.
+
+The dependency signatures in `.graphlume/deps.db` carry the same stamp. One this
+machine did not fill counts as absent for every reader, and the next fill
+deletes it and starts again from the dependencies on disk.
 
 `status`, `doctor` and `migrate` open the index without this check to report on
 it; they serve no rows to an agent. The stamp proves where an index was made,
