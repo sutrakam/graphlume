@@ -26,6 +26,9 @@ const DepsSchemaVersion = 1
 // so least-recently-used order is the same on every run. The ecosystem list
 // is closed: a reader for a new one is a schema change.
 //
+// index_stamp is the index's own (see stamp.go): it tells a deps.db this
+// machine filled from one that came with the repository.
+//
 // Like WorkspaceSchemaDDL it carries no PRAGMAs; the DSN sets foreign_keys
 // on every connection, which the cascade from a package to its symbols needs.
 const DepsSchemaDDL = `
@@ -64,6 +67,12 @@ CREATE TABLE IF NOT EXISTS deps_clock (
 
 INSERT OR IGNORE INTO deps_clock (id, tick) VALUES (1, 0);
 
+CREATE TABLE IF NOT EXISTS index_stamp (
+    id     INTEGER PRIMARY KEY CHECK (id = 1),
+    nonce  TEXT NOT NULL,
+    mac    TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS schema_version (
     id      INTEGER PRIMARY KEY CHECK (id = 1),
     version INTEGER NOT NULL
@@ -94,6 +103,25 @@ func (e *ErrDepsSchemaOutdated) Error() string {
 		e.Found, e.Wanted)
 }
 
+// ErrDepsForeign reports a deps.db this machine did not fill. A repository can
+// commit one, whose signatures would be served as read from the pinned
+// version, so it is never read.
+var ErrDepsForeign = errors.New("deps.db was not filled on this machine; run 'graphlume deps warm' to fill it from the dependencies on disk")
+
+// depsForeign reports whether db is not empty and carries no stamp of this
+// machine. False in a program that sets no key (see SetStampKey).
+func depsForeign(ctx context.Context, db *DB) (bool, error) {
+	key, err := createdStampKey(ctx, db.DB)
+	if err != nil || key == nil {
+		return false, err
+	}
+	if empty, err := isEmptyDatabase(ctx, db); err != nil || empty {
+		return false, err
+	}
+	state, err := ReadStamp(ctx, db.DB, key)
+	return state != StampValid, err
+}
+
 // depsVersion reads the recorded schema version: 0 when the file has none.
 func depsVersion(ctx context.Context, q querier) (int, error) {
 	var n int
@@ -119,7 +147,8 @@ var depsMigrations = map[int]func(ctx context.Context, tx *sql.Tx) error{}
 
 // InitDepsDB opens or creates deps.db, applies its schema and migrates an
 // older one. A file written by a newer build is refused with
-// *ErrDepsSchemaNewer before anything is changed.
+// *ErrDepsSchemaNewer before anything is changed. One this machine did not
+// fill is deleted and started again: it is a cache of what is on disk.
 //
 // One connection, as hooks.db has: a deps.Store is used by one goroutine at a
 // time (a CLI command, or the service's single background fill), every query
@@ -132,6 +161,24 @@ func InitDepsDB(ctx context.Context, path string) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open deps db %s: %w", path, err)
 	}
+	foreign, err := depsForeign(ctx, db)
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("check deps db %s: %w", path, err)
+	}
+	if foreign {
+		if err := db.Close(); err != nil {
+			return nil, fmt.Errorf("close deps db %s: %w", path, err)
+		}
+		for _, p := range []string{path, path + "-wal", path + "-shm", path + "-journal"} {
+			if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, fmt.Errorf("replace deps db: %w", err)
+			}
+		}
+		if db, err = Open(ctx, Options{Path: path, SingleConn: true}); err != nil {
+			return nil, fmt.Errorf("open deps db %s: %w", path, err)
+		}
+	}
 	if err := migrateDeps(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply deps schema %s: %w", path, err)
@@ -140,6 +187,17 @@ func InitDepsDB(ctx context.Context, path string) (*DB, error) {
 }
 
 func migrateDeps(ctx context.Context, db *DB) error {
+	// Before the transaction: the pool has one connection, which it takes.
+	var key []byte
+	created, err := isEmptyDatabase(ctx, db)
+	if err != nil {
+		return err
+	}
+	if created {
+		if key, err = createdStampKey(ctx, db.DB); err != nil {
+			return err
+		}
+	}
 	tx, err := db.BeginWrite(ctx)
 	if err != nil {
 		return err
@@ -166,12 +224,18 @@ func migrateDeps(ctx context.Context, db *DB) error {
 		 ON CONFLICT(id) DO UPDATE SET version = excluded.version`, DepsSchemaVersion); err != nil {
 		return err
 	}
+	if key != nil {
+		if err := writeStamp(ctx, tx, key); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 
 // OpenDepsDBReadOnly opens an existing deps.db for lookups. It never creates
 // or migrates: a missing file is an error, a newer schema *ErrDepsSchemaNewer
-// and an older one (or none) *ErrDepsSchemaOutdated. One connection, as for
+// and an older one (or none) *ErrDepsSchemaOutdated; one this machine did not
+// fill is ErrDepsForeign. One connection, as for
 // InitDepsDB: a lookup opens it, reads a package and its symbols one query
 // after another, and closes it.
 func OpenDepsDBReadOnly(ctx context.Context, path string) (*DB, error) {
@@ -181,6 +245,13 @@ func OpenDepsDBReadOnly(ctx context.Context, path string) (*DB, error) {
 	}
 	db, err := Open(ctx, Options{Path: path, ReadOnly: true, SingleConn: true})
 	if err != nil {
+		return nil, fmt.Errorf("open deps db %s: %w", path, err)
+	}
+	if foreign, err := depsForeign(ctx, db); err != nil || foreign {
+		_ = db.Close()
+		if err == nil {
+			err = ErrDepsForeign
+		}
 		return nil, fmt.Errorf("open deps db %s: %w", path, err)
 	}
 	v, err := depsVersion(ctx, db)

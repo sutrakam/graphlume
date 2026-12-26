@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/sutrakam/graphlume/internal/safefile"
 )
 
 // RebuildingFile is the record, inside the .graphlume directory, that the
@@ -101,7 +103,7 @@ func CheckIndexFile(ctx context.Context, path string, now time.Time) (Verdict, s
 	}
 	body := fmt.Sprintf("timestamp=%s\nbackup=%s\ndetail=%s\n", now.UTC().Format(time.RFC3339),
 		filepath.Base(backup), strings.ReplaceAll(detail, "\n", " "))
-	_ = os.WriteFile(filepath.Join(filepath.Dir(path), RebuildingFile), []byte(body), 0o600)
+	_ = safefile.WriteAtomic(filepath.Join(filepath.Dir(path), RebuildingFile), []byte(body), 0o600)
 	return IndexSetAside, backup, nil
 }
 

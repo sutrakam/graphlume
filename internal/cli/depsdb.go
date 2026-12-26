@@ -14,6 +14,7 @@ import (
 	"github.com/sutrakam/graphlume/internal/config"
 	"github.com/sutrakam/graphlume/internal/deps"
 	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // The deps.db commands: the signatures of the dependencies a repository
@@ -308,6 +309,9 @@ func readDepsStatus(ctx context.Context, cfg config.Config) (deps.Status, bool, 
 		return deps.Status{}, false, nil
 	}
 	st, err := deps.OpenReadOnly(ctx, p)
+	if errors.Is(err, store.ErrDepsForeign) {
+		return deps.Status{}, false, nil
+	}
 	if err != nil {
 		return deps.Status{}, true, err
 	}

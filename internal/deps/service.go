@@ -14,6 +14,7 @@ import (
 
 	"github.com/sutrakam/graphlume/internal/capability/supplychain"
 	"github.com/sutrakam/graphlume/internal/errs"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // ServiceOptions configures a Service.
@@ -226,7 +227,11 @@ func (s *Service) openReadOnly(ctx context.Context) (*Store, error) {
 	if _, err := os.Stat(p); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
-	return OpenReadOnly(ctx, p)
+	st, err := OpenReadOnly(ctx, p)
+	if errors.Is(err, store.ErrDepsForeign) {
+		return nil, nil // as good as none; the next fill replaces it
+	}
+	return st, err
 }
 
 // verdictFor is what a fill concluded about the first of keys it reached.

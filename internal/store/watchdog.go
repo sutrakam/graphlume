@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/sutrakam/graphlume/internal/safefile"
 )
 
 // DefaultReaderWatchdog is the age past which an open read is reported.
@@ -102,7 +104,7 @@ func (r *readerTable) writeLocked(s string) {
 		r.out = os.Stderr
 		if r.logPath != "" {
 			if err := os.MkdirAll(filepath.Dir(r.logPath), 0o700); err == nil {
-				f, err := os.OpenFile(r.logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // G304: a fixed name beside the index
+				f, err := safefile.OpenNoFollow(r.logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 				if err == nil {
 					r.file, r.out = f, f
 				}
