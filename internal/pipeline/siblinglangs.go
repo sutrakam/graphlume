@@ -428,7 +428,12 @@ func mavenLocalRepository() string {
 	var x struct {
 		Local string `xml:"localRepository"`
 	}
-	if data, err := os.ReadFile(filepath.Join(home, ".m2", "settings.xml")); err == nil && xml.Unmarshal(data, &x) == nil {
+	// Often a link into a directory of dotfiles.
+	file, err := filepath.EvalSymlinks(filepath.Join(home, ".m2", "settings.xml"))
+	if err != nil {
+		return filepath.Join(home, ".m2", "repository")
+	}
+	if data, err := readRegular(filepath.Dir(file), filepath.Base(file), maxKeyedInput); err == nil && xml.Unmarshal(data, &x) == nil {
 		if dir := strings.TrimSpace(strings.ReplaceAll(x.Local, "${user.home}", home)); filepath.IsAbs(dir) && !strings.Contains(dir, "${") {
 			return dir
 		}
