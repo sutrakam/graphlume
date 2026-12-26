@@ -164,7 +164,7 @@ func (rc *Receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	bodyRead := httpx.LimitBodyTime(w)
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
-	bodyRead()
+	bodyRead(err)
 	if err != nil {
 		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
 		return

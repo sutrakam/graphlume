@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sutrakam/graphlume/internal/httpx"
 	"github.com/sutrakam/graphlume/internal/restapi"
 )
 
@@ -31,7 +32,7 @@ const (
 // withAPIDeadline.
 func newHTTPServer(h http.Handler) *http.Server {
 	return &http.Server{
-		Handler:           limitConcurrency(withAPIDeadline(h, apiWriteTimeout), maxConcurrentRequests),
+		Handler:           httpx.LimitUnreadBody(limitConcurrency(withAPIDeadline(h, apiWriteTimeout), maxConcurrentRequests)),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    64 << 10,

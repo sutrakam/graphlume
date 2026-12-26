@@ -20,7 +20,7 @@ func TestLimitBodyTimeEndsAStalledBody(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		read := LimitBodyTime(w)
 		_, err := io.ReadAll(r.Body)
-		read()
+		read(err)
 		if err == nil {
 			select {
 			case <-r.Context().Done():
