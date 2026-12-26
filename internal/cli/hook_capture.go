@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/sutrakam/graphlume/internal/hookrouter"
+	"github.com/sutrakam/graphlume/internal/safefile"
 	"github.com/sutrakam/graphlume/internal/tee"
 )
 
@@ -30,5 +31,5 @@ func captureReadResponse(root string, in hookrouter.PostInput, now time.Time) {
 	if len(b) > captureMax {
 		b = b[:captureMax]
 	}
-	_ = os.WriteFile(filepath.Join(dir, fmt.Sprintf("read-response-%d.json", now.Unix())), b, 0o600)
+	_ = safefile.WriteNoFollow(filepath.Join(dir, fmt.Sprintf("read-response-%d.json", now.Unix())), b, 0o600)
 }

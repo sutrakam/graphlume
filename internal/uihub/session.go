@@ -14,13 +14,15 @@ import (
 	"unicode"
 
 	"github.com/sutrakam/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/pagekey"
 	"github.com/sutrakam/graphlume/internal/safefile"
 )
 
 // SessionCookie names the cookie a browser holds once it has shown the hub
 // its token. Its value is an HMAC keyed by the token, never the token, and it
 // is HttpOnly and SameSite=Strict: no script reads it and no other site's
-// request carries it.
+// request carries it. Other ports of this machine do receive it, so a request
+// for data needs the page key as well (see internal/pagekey).
 const SessionCookie = "graphlume_hub"
 
 // LoginCodeTTL is how long a one-time login code is accepted after it is
@@ -29,6 +31,9 @@ const LoginCodeTTL = 60 * time.Second
 
 // sessionLabel is what the session cookie's HMAC signs.
 const sessionLabel = "graphlume hub session v1"
+
+// pageLabel is what the page key's HMAC signs (see internal/pagekey).
+const pageLabel = "graphlume hub page v1"
 
 // LoginDir is where `graphlume ui --open` leaves one-time login codes for the
 // hub: ~/.graphlume/hub-login/ under home.
@@ -108,12 +113,16 @@ func consumeLoginCode(dir, code string) bool {
 }
 
 // sessionValue is the session cookie's value for this hub's token.
-func (s *server) sessionValue() string {
+func (s *server) sessionValue() string { return s.derived(sessionLabel) }
+
+func (s *server) derived(label string) string {
 	m := hmac.New(sha256.New, []byte(s.Token))
-	m.Write([]byte(sessionLabel))
+	m.Write([]byte(label))
 	return hex.EncodeToString(m.Sum(nil))
 }
 
+// sessionOK reports whether r is from a page with a session: it carries the
+// cookie and, when it asks for data, the page key too.
 func (s *server) sessionOK(r *http.Request) bool {
 	if s.Token == "" {
 		return false
@@ -122,7 +131,8 @@ func (s *server) sessionOK(r *http.Request) bool {
 	if err != nil {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(c.Value), []byte(s.sessionValue())) == 1
+	return subtle.ConstantTimeCompare([]byte(c.Value), []byte(s.sessionValue())) == 1 &&
+		pagekey.OK(r, s.derived(pageLabel))
 }
 
 // authorisedRead reports whether r may read: it carries a valid session
@@ -149,8 +159,8 @@ func writeLoginNeeded(w http.ResponseWriter) {
 }
 
 // login turns a hub token in the address (?hub_token=…) or a one-time code
-// (/login?code=…) into the session cookie, then sends the browser on to the
-// same page without the credential in its address. A wrong token sets no
+// (/login?code=…) into the session cookie and the page key, then sends the
+// browser on to the same page without the credential in its address. A wrong token sets no
 // cookie but still leaves the address; a wrong, used or stale code is a 401.
 func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -180,6 +190,8 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 			Name: SessionCookie, Value: s.sessionValue(), Path: "/",
 			HttpOnly: true, SameSite: http.SameSiteStrictMode,
 		})
+		pagekey.Login(w, next, s.derived(pageLabel))
+		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")

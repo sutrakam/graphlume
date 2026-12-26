@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sutrakam/graphlume/internal/pagekey"
 )
 
 // TestSSERevisionEvent: the events stream sends the current revision when it
@@ -22,6 +24,7 @@ func TestSSERevisionEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.AddCookie(h.session())
+	req.Header.Set(pagekey.Header, pageKeyOf(h.token))
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

@@ -349,7 +349,7 @@ func portalRuntime(parent *Global) uihub.Builder {
 		if err != nil {
 			return nil, nil, err
 		}
-		srv, closeServer, err := openAgentServer(ctx, pg, agentServerOptions{Profile: config.MCPFull, EstateOptional: true, NoAudit: true})
+		srv, closeServer, err := openAgentServer(ctx, pg, agentServerOptions{Profile: config.MCPFull, EstateOptional: true, NoAudit: true, ReadOnly: true})
 		if err != nil {
 			if store.IsCorrupt(err) {
 				// The hub names the fix for this one (index_corrupt).

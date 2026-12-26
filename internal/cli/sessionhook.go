@@ -76,16 +76,16 @@ func installSessionHook(root string, dryRun bool) (path string, changed bool, er
 	if err != nil {
 		return path, false, fmt.Errorf("encode %s: %w", path, err)
 	}
+	// Before the directory is made: a repository can commit .claude, or the
+	// file, as a link to the user's own configuration.
+	if err := refuseWriteOutOfRepository(path); err != nil {
+		return path, false, err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return path, false, fmt.Errorf("create %s: %w", filepath.Dir(path), err)
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(out, '\n'), 0o600); err != nil {
-		return path, false, fmt.Errorf("write %s: %w", tmp, err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return path, false, fmt.Errorf("replace %s: %w", path, err)
+	if err := writeFileAtomic(path, append(out, '\n')); err != nil {
+		return path, false, fmt.Errorf("write %s: %w", path, err)
 	}
 	return path, true, nil
 }

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sutrakam/graphlume/internal/httpx"
 )
 
 // HookPath is where the receiver is mounted.
@@ -160,7 +162,9 @@ func (rc *Receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	bodyRead := httpx.LimitBodyTime(w)
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	bodyRead()
 	if err != nil {
 		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
 		return

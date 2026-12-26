@@ -31,6 +31,7 @@ import (
 	"github.com/sutrakam/graphlume/internal/lockfile"
 	"github.com/sutrakam/graphlume/internal/proofsource"
 	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/safefile"
 	"github.com/sutrakam/graphlume/internal/security"
 	"github.com/sutrakam/graphlume/internal/store"
 )
@@ -1685,7 +1686,7 @@ func installIndex(ctx context.Context, candidate, dbPath string) error {
 		_ = os.Remove(bak)
 		// The marker goes down before the old index moves, so a kill between
 		// the two renames is recognisable as one.
-		if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		if err := safefile.WriteNoFollow(marker, nil, 0o600); err != nil {
 			return fmt.Errorf("mark the install: %w", err)
 		}
 		if err := os.Rename(dbPath, bak); err != nil {

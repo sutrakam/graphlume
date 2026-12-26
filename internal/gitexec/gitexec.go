@@ -5,7 +5,10 @@
 // tree, and a filter driver (filter.<name>.clean, .smudge, .process) runs
 // whenever a path whose attributes name it is read or written. A cloned or
 // unpacked repository chooses its attributes, and its .git/config may have
-// come with it. Command turns every one of those off, so indexing a
+// come with it. An object that is missing from a repository with a promisor
+// remote is fetched on the spot, by the program core.sshCommand or
+// remote.<name>.uploadpack names, whatever the command was. Command turns every
+// one of those off, so indexing a
 // repository never runs a program it names, and it asks git to take no
 // optional locks, so a read never contends with the user's own git.
 //
@@ -40,7 +43,8 @@ func Path() string {
 
 // Command returns git with args, run in dir (the current directory when dir
 // is ""), with the repository's fsmonitor hook, submodule recursion and every
-// configured filter driver turned off, and no optional locks taken. args may
+// configured filter driver turned off, no optional locks taken, and no remote
+// reached unless args are a fetch or the merge after one. args may
 // begin with more global options ("-c", "key=value") before the subcommand.
 // The environment is this process's, with credential prompts off; a caller
 // may append to cmd.Env.
@@ -61,6 +65,12 @@ func Command(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	full = append(full, args...)
 	cmd := exec.CommandContext(ctx, program, full...) //nolint:gosec // G204: git on PATH; the options above come first
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+	if !reachesRemote[subcommand(args)] {
+		// The list of allowed transports holds none, and unlike
+		// protocol.allow no config can add one. The second variable is read
+		// from git 2.44 on, which then does not try.
+		cmd.Env = append(cmd.Env, "GIT_ALLOW_PROTOCOL=none", "GIT_NO_LAZY_FETCH=1")
+	}
 	return cmd
 }
 
@@ -93,6 +103,10 @@ var indexListing = map[string]bool{"-z": true, "-c": true, "--cached": true, "-i
 // (rev-parse --git-path hooks, config core.hooksPath) and never run a hook,
 // so the override that disables hooks must not change their answer.
 var readsHooksPath = map[string]bool{"rev-parse": true, "config": true}
+
+// reachesRemote are the subcommands of a sync the user asked for: the fetch,
+// and the merge, which in a partial clone fetches the files it writes.
+var reachesRemote = map[string]bool{"fetch": true, "merge": true}
 
 // subcommand returns the git subcommand in args, after any global options,
 // or "" when there is none.

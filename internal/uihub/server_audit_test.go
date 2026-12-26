@@ -14,6 +14,8 @@ import (
 
 	"github.com/sutrakam/graphlume/internal/multirepo"
 	"github.com/sutrakam/graphlume/internal/restapi"
+
+	"github.com/sutrakam/graphlume/internal/pagekey"
 )
 
 func jsonBody(t *testing.T, body string) map[string]any {
@@ -203,6 +205,7 @@ func TestServerPanicAfterTheAnswerStartedAbortsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.AddCookie(h.session())
+	req.Header.Set(pagekey.Header, pageKeyOf(h.token))
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return // the connection was aborted before any answer: also right

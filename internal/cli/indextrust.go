@@ -247,7 +247,7 @@ func gitTracksIndex(ctx stdctx.Context, path string) bool {
 	root := filepath.Dir(filepath.Dir(path))
 	ctx, cancel := stdctx.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	rel := IndexDir + "/" + IndexFile
+	rel := anyCase + IndexDir + "/" + IndexFile
 	cmd := gitexec.Command(ctx, root, "ls-files", "-z", "--", rel, rel+"-wal", rel+"-shm", rel+"-journal")
 	cmd.Env = append(cmd.Env, "LC_ALL=C")
 	out, err := cmd.Output()

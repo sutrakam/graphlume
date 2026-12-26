@@ -193,6 +193,8 @@ The ways an index is served or written out: MCP, HTTP, the portal, reports.
 | `internal/httpx` | Package httpx holds HTTP middleware shared by GraphLume's servers. |
 | `internal/mcp/format` | Package format renders tabular answers as a compact text table: one header row, then tab-separated rows. |
 | `internal/mcp` | Package mcp serves GraphLume's knowledge graph to AI coding agents over the Model Context Protocol. |
+| `internal/pagekey/pagekeytest` | Package pagekeytest reads the login page in tests. |
+| `internal/pagekey` | Package pagekey is the second half of a browser's session with a GraphLume page served on loopback (the UI hub, Studio, the viewer). |
 | `internal/portal/static` | Package static draws one portal view as a single self-contained file: an HTML page, or a bare SVG, that a reader can attach to a ticket, archive with a review or open on a machine with no GraphLume and no network. |
 | `internal/portal` | Package portal serves the GraphLume portal: a small web application that asks the index the same questions an agent does, through the same tools. |
 | `internal/ratelimit` | Package ratelimit is a token bucket per key, for a server shared by a team. |

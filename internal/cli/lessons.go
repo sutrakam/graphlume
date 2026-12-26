@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/sutrakam/graphlume/internal/safefile"
 )
 
 // # Lessons
@@ -61,6 +63,12 @@ func appendLesson(path string, l lesson) error {
 	if strings.TrimSpace(l.Task) == "" {
 		return errors.New("a lesson needs a --task: what the work was")
 	}
+	if err := refuseLinkedIndexDir(filepath.Dir(path)); err != nil {
+		return fmt.Errorf("lesson: %w", err)
+	}
+	if err := refuseTrackedIndexDirAt(filepath.Dir(path)); err != nil {
+		return fmt.Errorf("lesson: %w", err)
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return fmt.Errorf("lesson: %w", err)
 	}
@@ -68,8 +76,7 @@ func appendLesson(path string, l lesson) error {
 	if err != nil {
 		return err
 	}
-	//nolint:gosec // the path is the project's own .graphlume directory
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := safefile.OpenNoFollow(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return fmt.Errorf("lesson: %w", err)
 	}

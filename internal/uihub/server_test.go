@@ -16,6 +16,8 @@ import (
 
 	"github.com/sutrakam/graphlume/internal/multirepo"
 	"github.com/sutrakam/graphlume/internal/store"
+
+	"github.com/sutrakam/graphlume/internal/pagekey"
 )
 
 type hubFixture struct {
@@ -69,6 +71,7 @@ func (h *hubFixture) do(t *testing.T, method, path string, hdr map[string]string
 	// carry only what the test gives them, so their token checks stay visible.
 	if method == http.MethodGet && path != "/api/v1/hub" {
 		req.AddCookie(h.session())
+		req.Header.Set(pagekey.Header, pageKeyOf(h.token))
 	}
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := client.Do(req)

@@ -16,6 +16,7 @@
   Dimensions are set through the DOM, which it permits.
 */
 
+import { pageKey } from './pagekey.js'; // first: it adds the page key to every request
 import { mapView } from './map.js';
 import { extraPages } from './pages.js';
 
@@ -4499,7 +4500,7 @@ function connectEvents() {
   if (typeof EventSource === 'undefined' || !hub.on) return;
   clearTimeout(eventTimer);
   if (eventSource) eventSource.close();
-  const es = new EventSource(`${API}/events`);
+  const es = new EventSource(`${API}/events?${new URLSearchParams({ page_key: pageKey() })}`);
   eventSource = es;
   es.addEventListener('revision', () => { eventDelay = 1000; pollFreshness(); });
   es.onerror = () => {

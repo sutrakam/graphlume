@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/sutrakam/graphlume/internal/safefile"
 )
 
 // DefaultProbeWait is how long start-up waits for the event of its own probe
@@ -34,7 +36,7 @@ func probeEvents(b backend, root string, wait time.Duration) bool {
 	}
 	defer func() { _ = b.Remove(dir) }()
 	path := filepath.Join(dir, probeName)
-	if err := os.WriteFile(path, []byte("probe\n"), 0o600); err != nil {
+	if err := safefile.WriteNoFollow(path, []byte("probe\n"), 0o600); err != nil {
 		return true
 	}
 	defer func() { _ = os.Remove(path) }()

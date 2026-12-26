@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sutrakam/graphlume/internal/safefile"
 )
 
 // FileName is the record's name inside the .graphlume directory.
@@ -57,7 +59,7 @@ func WriteOutcome(metaDir string, started time.Time, took time.Duration, failure
 	}
 	body := fmt.Sprintf("timestamp=%s\nduration_ms=%d\nstatus=%s\nremaining=%d\n",
 		started.Format(time.RFC3339), took.Milliseconds(), status, remaining)
-	return os.WriteFile(filepath.Join(metaDir, FileName), []byte(body), 0o600)
+	return safefile.WriteAtomic(filepath.Join(metaDir, FileName), []byte(body), 0o600)
 }
 
 // Read returns the last recorded pass, or nil when none was ever recorded or
@@ -119,7 +121,7 @@ type SelfHeal struct {
 // WriteSelfHeal records a self-heal. It replaces the previous record.
 func WriteSelfHeal(metaDir string, at time.Time, detail string) error {
 	body := fmt.Sprintf("timestamp=%s\ndetail=%s\n", at.UTC().Format(time.RFC3339), strings.ReplaceAll(detail, "\n", " "))
-	return os.WriteFile(filepath.Join(metaDir, SelfHealFile), []byte(body), 0o600)
+	return safefile.WriteAtomic(filepath.Join(metaDir, SelfHealFile), []byte(body), 0o600)
 }
 
 // ReadSelfHeal returns the last self-heal, or nil when there was none or the
