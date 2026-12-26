@@ -31,6 +31,16 @@ var rustQuoteMacros = map[string]bool{
 	"quote": true, "quote_spanned": true, "parse_quote": true, "parse_quote_spanned": true, "stringify": true,
 }
 
+// tokenWord is the text of a token, or the first byte of one too long to be a
+// word: a tree's text is all it holds, and copying it at every level it is
+// nested in costs its size each time.
+func tokenWord(t *ts.Node, src []byte) string {
+	if start := t.StartByte(); t.EndByte()-start > 32 && int(start) < len(src) {
+		return string(src[start : start+1])
+	}
+	return t.Text(src)
+}
+
 // rustTokenItem reports whether toks[i] is the keyword of an item with a
 // name of its own, and the tag of it.
 func rustTokenItem(toks []*ts.Node, i int, lang *ts.Language, src []byte) (ts.Tag, bool) {
@@ -38,7 +48,7 @@ func rustTokenItem(toks []*ts.Node, i int, lang *ts.Language, src []byte) (ts.Ta
 	if kind == "" || i+2 >= len(toks) || toks[i+1].Type(lang) != "identifier" {
 		return ts.Tag{}, false
 	}
-	name, next := toks[i+1], toks[i+2].Text(src)
+	name, next := toks[i+1], tokenWord(toks[i+2], src)
 	opens := func(set string) bool { return next != "" && strings.ContainsRune(set, rune(next[0])) }
 	switch toks[i].Type(lang) {
 	case "fn":
@@ -59,23 +69,26 @@ func rustTokenItem(toks []*ts.Node, i int, lang *ts.Language, src []byte) (ts.Ta
 	first := i
 	for first > 0 {
 		prev := toks[first-1]
-		text := prev.Text(src)
+		text := tokenWord(prev, src)
 		if text == "const" || text == "async" || text == "unsafe" || text == "extern" || text == "pub" ||
-			strings.HasPrefix(text, `"`) && first > 1 && toks[first-2].Text(src) == "extern" ||
-			strings.HasPrefix(text, "(") && first > 1 && toks[first-2].Text(src) == "pub" {
+			strings.HasPrefix(text, `"`) && first > 1 && tokenWord(toks[first-2], src) == "extern" ||
+			strings.HasPrefix(text, "(") && first > 1 && tokenWord(toks[first-2], src) == "pub" {
 			first--
 			continue
 		}
 		break
 	}
-	// It ends with its body or its semicolon, whichever comes first.
+	// It ends with its body or its semicolon, whichever comes first, and before
+	// the next item: no token is read for two items. A function pointer type,
+	// `fn(u8)`, has no name and starts none.
 	last := toks[i+2]
-	for _, t := range toks[i+2:] {
-		if rustItemKinds[t.Type(lang)] != "" && t.Type(lang) != "fn" {
+	for j := i + 2; j < len(toks); j++ {
+		t := toks[j]
+		if rustItemKinds[t.Type(lang)] != "" && j+1 < len(toks) && toks[j+1].Type(lang) == "identifier" {
 			break
 		}
 		last = t
-		if text := t.Text(src); text == ";" || strings.HasPrefix(text, "{") {
+		if text := tokenWord(t, src); text == ";" || strings.HasPrefix(text, "{") {
 			break
 		}
 	}
@@ -91,7 +104,7 @@ func rustTokenItem(toks []*ts.Node, i int, lang *ts.Language, src []byte) (ts.Ta
 
 // rustQuotes reports whether toks[i] is the argument of a quote! macro.
 func rustQuotes(toks []*ts.Node, i int, src []byte) bool {
-	return i >= 2 && toks[i-1].Text(src) == "!" && rustQuoteMacros[toks[i-2].Text(src)]
+	return i >= 2 && tokenWord(toks[i-1], src) == "!" && rustQuoteMacros[tokenWord(toks[i-2], src)]
 }
 
 // rustMacroMembers makes a function written in an `impl` or `trait` block
@@ -99,6 +112,15 @@ func rustQuotes(toks []*ts.Node, i int, src []byte) bool {
 func rustMacroMembers(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
 	var fixes map[uint32]definitionFix
 	byRange := newDescIndex(root)
+	// What each block is, and where each token of a tree stands in it, are
+	// found once: a block can hold any number of functions, and a tree any
+	// number of blocks.
+	type block struct {
+		owner  string
+		member bool
+	}
+	blocks := map[*ts.Node]block{}
+	places := map[*ts.Node]map[*ts.Node]int{}
 	for _, tag := range tags {
 		if tag.Kind != "definition.function" {
 			continue
@@ -115,32 +137,43 @@ func rustMacroMembers(root *ts.Node, lang *ts.Language, _ string, src []byte, ta
 		if outer == nil || outer.Type(lang) != "token_tree" {
 			continue
 		}
-		owner, member := rustTokenOwner(byRange.children(outer), body, lang, src)
-		if !member {
+		b, known := blocks[body]
+		if !known {
+			toks := byRange.children(outer)
+			at := places[outer]
+			if at == nil {
+				at = make(map[*ts.Node]int, len(toks))
+				for i, t := range toks {
+					at[t] = i
+				}
+				places[outer] = at
+			}
+			if i, ok := at[body]; ok {
+				b.owner, b.member = rustTokenOwner(toks, i, lang, src)
+			}
+			blocks[body] = b
+		}
+		if !b.member {
 			continue
 		}
 		if fixes == nil {
 			fixes = map[uint32]definitionFix{}
 		}
-		fixes[tag.NameRange.StartByte] = definitionFix{kind: "definition.method", owner: owner}
+		fixes[tag.NameRange.StartByte] = definitionFix{kind: "definition.method", owner: b.owner}
 	}
 	return fixes
 }
 
-// rustTokenOwner reads the words before body among its siblings: whether they
-// open an impl or a trait, and the name of its type ("" for a macro's
+// rustTokenOwner reads the words before the block toks[at], back to the end of
+// the block or statement before it: whether they open an impl or a trait, and the name of its type ("" for a macro's
 // parameter, `impl $name`).
-func rustTokenOwner(toks []*ts.Node, body *ts.Node, lang *ts.Language, src []byte) (owner string, member bool) {
-	at := -1
-	for i, t := range toks {
-		if t.StartByte() == body.StartByte() {
-			at = i
-			break
-		}
+func rustTokenOwner(toks []*ts.Node, at int, lang *ts.Language, src []byte) (owner string, member bool) {
+	if !strings.HasPrefix(tokenWord(toks[at], src), "{") {
+		return "", false
 	}
 	head := -1
 	for i := at - 1; i >= 0; i-- {
-		text := toks[i].Text(src)
+		text := tokenWord(toks[i], src)
 		if text == ";" || strings.HasPrefix(text, "{") {
 			break
 		}
@@ -151,7 +184,7 @@ func rustTokenOwner(toks []*ts.Node, body *ts.Node, lang *ts.Language, src []byt
 	if head < 0 {
 		return "", false
 	}
-	if toks[head].Text(src) == "trait" {
+	if tokenWord(toks[head], src) == "trait" {
 		if toks[head+1].Type(lang) == "identifier" {
 			owner = toks[head+1].Text(src)
 		}
@@ -159,7 +192,7 @@ func rustTokenOwner(toks []*ts.Node, body *ts.Node, lang *ts.Language, src []byt
 	}
 	from, depth := head+1, 0
 	for i := head + 1; i < at; i++ {
-		switch text := toks[i].Text(src); text {
+		switch tokenWord(toks[i], src) {
 		case "<":
 			depth++
 		case ">":
@@ -168,7 +201,7 @@ func rustTokenOwner(toks []*ts.Node, body *ts.Node, lang *ts.Language, src []byt
 				from = i + 1 // past the block's own generics
 			}
 		case "for":
-			if depth == 0 && toks[i+1].Text(src) != "<" {
+			if depth == 0 && tokenWord(toks[i+1], src) != "<" {
 				from, owner = i+1, ""
 			}
 		case "where":
@@ -179,7 +212,7 @@ func rustTokenOwner(toks []*ts.Node, body *ts.Node, lang *ts.Language, src []byt
 			if depth == 0 && i >= from {
 				switch toks[i].Type(lang) {
 				case "identifier":
-					owner = text
+					owner = toks[i].Text(src)
 				case "metavariable":
 					owner = ""
 				}

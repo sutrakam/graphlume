@@ -135,8 +135,9 @@ func appendRustMacroTags(root *ts.Node, lang *ts.Language, src []byte, tags []ts
 			tags = append(tags, tag)
 		}
 	}
+	clock := readClockOf(root)
 	stack := []*ts.Node{root}
-	for len(stack) > 0 {
+	for len(stack) > 0 && !clock.out() {
 		n := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		if n == nil {
@@ -153,6 +154,9 @@ func appendRustMacroTags(root *ts.Node, lang *ts.Language, src []byte, tags []ts
 			continue
 		}
 		for i := range kids {
+			if clock.out() {
+				break
+			}
 			if tag, ok := rustTokenItem(kids, i, lang, src); ok {
 				add(tag)
 				continue
