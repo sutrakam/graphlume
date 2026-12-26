@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strings"
 	gosync "sync"
+
+	"github.com/sutrakam/graphlume/internal/httpx"
 )
 
 // HookPrefix is the path a push webhook posts to, followed by the
@@ -113,7 +115,9 @@ func (h *Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	bodyRead := httpx.LimitBodyTime(w)
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxHookBody+1))
+	bodyRead()
 	if err != nil {
 		http.Error(w, "read body", http.StatusBadRequest)
 		return
