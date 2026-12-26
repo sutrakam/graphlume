@@ -136,8 +136,28 @@ func (s *pySiblings) areaOf(from area, file string) area {
 type manifestSiblings struct {
 	sourceAreas
 	lang     indexer.Language
-	deps     map[string][]string // directory to the directories, or files, its build files name
-	artifact map[string]string   // Maven: module directory to "group/artifact", as a path
+	deps     map[string][]buildDep // by the directory of the build file
+	artifact map[string]string     // Maven: module directory to "group/artifact", as a path
+}
+
+// buildDep is a directory, or a file, a build file names. whole marks a build
+// that can hold the project itself, which is otherwise no sibling.
+type buildDep struct {
+	path  string
+	whole bool
+}
+
+// depend records what a build file in dir names. The text is the
+// repository's: a path that is absolute, leaves the repository or holds a NUL
+// is dropped.
+func (s *manifestSiblings) depend(dir string, deps ...buildDep) {
+	for _, d := range deps {
+		d.path = path.Clean(d.path)
+		if path.IsAbs(d.path) || d.path == ".." || strings.HasPrefix(d.path, "../") || strings.ContainsRune(d.path, 0) {
+			continue
+		}
+		s.deps[dir] = append(s.deps[dir], d)
+	}
 }
 
 var (
@@ -157,7 +177,7 @@ func manifestSiblingsOf(root string, lang indexer.Language, files []model.File) 
 		family = map[string]bool{"csharp": true, "c_sharp": true, "fsharp": true, "vb": true, "visualbasic": true}
 	}
 	s := &manifestSiblings{sourceAreas: sourceAreasOf(files, family), lang: lang,
-		deps: map[string][]string{}, artifact: map[string]string{}}
+		deps: map[string][]buildDep{}, artifact: map[string]string{}}
 	s.leads = s.leadsTo
 	repo, err := os.OpenRoot(root)
 	if err != nil {
@@ -207,7 +227,9 @@ func (s *manifestSiblings) members(manifests map[string][]byte) {
 	}
 	for _, m := range members {
 		for _, d := range m.Deps {
-			s.deps[m.Dir] = append(s.deps[m.Dir], dirs[d]...)
+			for _, dir := range dirs[d] {
+				s.depend(m.Dir, buildDep{path: dir})
+			}
 		}
 	}
 }
@@ -235,7 +257,7 @@ func (s *manifestSiblings) msbuild(paths []string, texts map[string][]byte) {
 				ref = strings.TrimPrefix(ref, "$(MSBuildProjectDirectory)/")
 				if strings.Contains(ref, "$(") {
 					for _, named := range byName[strings.ToLower(path.Base(ref))] {
-						s.deps[dir] = append(s.deps[dir], path.Dir(named))
+						s.depend(dir, buildDep{path: path.Dir(named)})
 					}
 					continue
 				}
@@ -246,7 +268,7 @@ func (s *manifestSiblings) msbuild(paths []string, texts map[string][]byte) {
 				if hasAnySuffix(strings.ToLower(t), "proj", ".projitems", ".props", ".targets") {
 					t = path.Dir(t)
 				}
-				s.deps[dir] = append(s.deps[dir], t)
+				s.depend(dir, buildDep{path: t})
 			}
 		}
 	}
@@ -276,7 +298,7 @@ func (s *manifestSiblings) gradle(paths []string, texts map[string][]byte) {
 			build = path.Dir(build)
 		}
 		for _, m := range gradleBuild.FindAllSubmatch(texts[p], -1) {
-			s.deps[dir] = append(s.deps[dir], path.Join(dir, string(m[1])))
+			s.depend(dir, buildDep{path: path.Join(dir, string(m[1]))})
 		}
 		if builds[dir] && strings.HasPrefix(path.Base(p), "settings.gradle") {
 			continue // it lists the build's projects; each script says what it uses
@@ -289,17 +311,13 @@ func (s *manifestSiblings) gradle(paths []string, texts map[string][]byte) {
 				whole = true
 				continue
 			}
-			s.deps[dir] = append(s.deps[dir], t)
+			s.depend(dir, buildDep{path: t})
 		}
 		if whole {
-			s.deps[dir] = append(s.deps[dir], wholeBuild+build)
+			s.depend(dir, buildDep{path: build, whole: true})
 		}
 	}
 }
-
-// wholeBuild marks a dependency on a directory that can hold the project
-// itself, which is otherwise no sibling.
-const wholeBuild = "\x00"
 
 func (s *manifestSiblings) leadsTo(a area) []area {
 	if a.file {
@@ -309,12 +327,11 @@ func (s *manifestSiblings) leadsTo(a area) []area {
 	var out []area
 	add := func(dir string) {
 		for _, d := range s.deps[dir] {
-			b := area{path: strings.TrimPrefix(d, wholeBuild)}
+			b := area{path: d.path}
 			if _, isFile := s.hashes[b.path]; isFile {
 				b.file = true
 			}
-			if b.path == ".." || strings.HasPrefix(b.path, "../") || a.has(b.path) ||
-				(within(b.path, a.path) && !strings.HasPrefix(d, wholeBuild)) || seen[b] {
+			if a.has(b.path) || (within(b.path, a.path) && !d.whole) || seen[b] {
 				continue
 			}
 			seen[b] = true
@@ -328,7 +345,7 @@ func (s *manifestSiblings) leadsTo(a area) []area {
 	}
 	if s.lang == indexer.LangCSharp || s.lang == indexer.LangJava {
 		// Directory.Build.props, a root build.gradle: those above apply too.
-		for dir := a.path; dir != "."; {
+		for dir := a.path; dir != "." && dir != "/"; {
 			dir = path.Dir(dir)
 			add(dir)
 		}

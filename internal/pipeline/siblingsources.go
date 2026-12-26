@@ -395,7 +395,7 @@ func (s *tsSiblings) aliased(dir, spec string) []string {
 // (the repository's root, most often) is cut down to the files of that name.
 // A target no indexed source answers to has none.
 func (s *tsSiblings) areasOf(from area, target string) []area {
-	if target == ".." || strings.HasPrefix(target, "../") || !s.exists(target) {
+	if path.IsAbs(target) || target == ".." || strings.HasPrefix(target, "../") || !s.exists(target) {
 		return nil
 	}
 	for dir := target; dir != "."; dir = path.Dir(dir) {

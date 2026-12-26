@@ -263,3 +263,37 @@ func BenchmarkSiblingProjects(b *testing.B) {
 		})
 	}
 }
+
+// TestAHostileBuildFileEnds: a build file is the repository's text. A path in
+// it that is absolute, leaves the repository or holds a NUL names no sibling,
+// and following it ends.
+func TestAHostileBuildFileEnds(t *testing.T) {
+	for _, ref := range []string{"\x00/etc/A.csproj", "\x00/", "/etc/A.csproj", "../../../etc/A.csproj", "\x00../../x/A.csproj", "a\x00/A.csproj"} {
+		for _, tc := range []struct {
+			lang       indexer.Language
+			file, text string
+		}{
+			{indexer.LangCSharp, "Directory.Build.props", `<ProjectReference Include="` + ref + `" />`},
+			{indexer.LangJava, "build.gradle", `includeBuild("` + ref + `"); implementation project(":` + ref + `")`},
+		} {
+			root := t.TempDir()
+			writeSiblings(t, root, map[string]string{tc.file: tc.text})
+			done := make(chan []string, 1)
+			go func() {
+				files := []model.File{{Path: tc.file}, {Path: "app/A.cs", Language: "csharp"}, {Path: "app/A.java", Language: "java"}}
+				s := &siblingSources{manifests: map[indexer.Language]*manifestSiblings{tc.lang: manifestSiblingsOf(root, tc.lang, files)}}
+				done <- s.lines(indexer.Project{Language: tc.lang, Dir: "app"})
+			}()
+			select {
+			case lines := <-done:
+				for _, l := range lines {
+					if p := strings.TrimPrefix(l, "sibling:"); strings.HasPrefix(p, "/") || strings.HasPrefix(p, "..") || strings.HasPrefix(p, "\x00") {
+						t.Errorf("%q in %s: %q", ref, tc.file, l)
+					}
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatalf("%q in %s: did not end", ref, tc.file)
+			}
+		}
+	}
+}
