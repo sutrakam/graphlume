@@ -198,10 +198,15 @@ func appendArguments(out []span, text string) []span {
 	}
 }
 
+// maxArguments is how many literals after a name can be its value. A longer
+// list on one line is a list of words.
+const maxArguments = 4
+
 // appendAfterName reads the arguments from i on, until the list or its line
 // ends or another name starts.
 func appendAfterName(out []span, text, name string, i int) (spans []span, after int) {
-	for next := true; i < len(text); i++ {
+	seen := 0
+	for next := true; i < len(text) && seen < maxArguments; i++ {
 		switch c := text[i]; c {
 		case ' ', '\t', ',':
 			continue
@@ -218,6 +223,7 @@ func appendAfterName(out []span, text, name string, i int) (spans []span, after 
 			if j >= len(text) || text[j] == '\n' {
 				return out, min(j, len(text)) // never closed
 			}
+			seen++
 			val := text[i+1 : j]
 			if isCredentialName(val) {
 				return out, j + 1
