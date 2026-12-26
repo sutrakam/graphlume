@@ -161,6 +161,9 @@ const Shared = "15"
 // rust 1: calls inside the arguments of an expression macro (`assert_eq!`,
 // `vec!`, `println!`) are references (parse/lang_rust_macroargs.go).
 //
+// c 9, cpp 11, objc 11: the type defined right after a macro alone on its line
+// (`LIB_NAMESPACE_BEGIN`) is a definition (parse/cmacro.go).
+//
 // rust 9: functions and types written inside a macro (`proptest!`, a
 // project's own, a macro_rules! rule) are definitions
 // (parse/lang_rust_macroitems.go).
@@ -553,8 +556,8 @@ const Shared = "15"
 //
 // Raised once more for changes made together: commonlisp 2, v 2, d 5.
 var perLanguage = map[string]int{"gomod": 1, "go": 12, "java": 6, "python": 9, "typescript": 14, "c_sharp": 9, "tsx": 13,
-	"javascript": 12, "rust": 9, "cpp": 10, "cuda": 6, "hlsl": 4, "php": 5, "scala": 7, "crystal": 3, "apex": 3, "d": 5,
-	"ruby": 5, "kotlin": 8, "c": 8, "lua": 4, "dart": 6, "elixir": 5, "haskell": 5, "objc": 10, "bash": 2, "zig": 2, "julia": 2,
+	"javascript": 12, "rust": 9, "cpp": 11, "cuda": 6, "hlsl": 4, "php": 5, "scala": 7, "crystal": 3, "apex": 3, "d": 5,
+	"ruby": 5, "kotlin": 8, "c": 9, "lua": 4, "dart": 6, "elixir": 5, "haskell": 5, "objc": 11, "bash": 2, "zig": 2, "julia": 2,
 	"swift": 7, "vue": 5, "svelte": 5, "astro": 5, "fortran": 3, "fsharp": 2, "gdscript": 2, "graphql": 1, "matlab": 1,
 	"ocaml": 2, "powershell": 1, "perl": 2, "r": 2, "erlang": 1, "clojure": 2, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1,
 	"markdown": 1, "yaml": 1, "json": 2, "toml": 1, "properties": 1, "xml": 1, "gettext": 1, "cairo": 2, "cobol": 1, "authzed": 1,

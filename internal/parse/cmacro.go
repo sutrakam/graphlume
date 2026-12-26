@@ -511,6 +511,7 @@ func (s *candScan) declMacros(i int) []macroCandidate {
 	// else is on its line, and the next token starts a later one.
 	if len(found) == 1 && !hasParen && j < len(s.toks) && bytes.IndexByte(s.src[s.toks[j-1].end:s.toks[j].start], '\n') >= 0 &&
 		(lastFrom == 0 || bytes.IndexByte(s.src[s.toks[lastFrom-1].end:s.toks[lastFrom].start], '\n') >= 0) {
+		found[0].expect = s.typeDefined(j)
 		return found
 	}
 	// A macro call that is a statement of its own, with no semicolon, on lines
@@ -741,6 +742,46 @@ func (s *candScan) operatorBefore(open int) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+// typeDefined returns the byte offset of the name of the type a declaration at
+// token i defines with a body, or -1 when it defines none. A lone macro in
+// front of one is read as a type and the definition as part of a declaration
+// of that type, with no error in the tree and the type's name lost.
+func (s *candScan) typeDefined(i int) int {
+	if s.word(i) == "template" && s.punct(i+1, '<') {
+		depth := 0
+		for i++; ; i++ {
+			if i >= len(s.toks) || s.punct(i, ';') || s.punct(i, '{') {
+				return -1
+			}
+			if s.punct(i, '<') {
+				depth++
+			} else if s.punct(i, '>') {
+				if depth--; depth == 0 {
+					i++
+					break
+				}
+			}
+		}
+	}
+	switch s.word(i) {
+	case "enum":
+		if w := s.word(i + 1); w == "class" || w == "struct" {
+			i++
+		}
+	case "class", "struct", "union":
+	default:
+		return -1
+	}
+	name, after := i+1, i+2
+	if w := s.word(name); w == "" || isMacroName(w) || notDeclaration[w] || cStorage[w] {
+		return -1
+	}
+	if s.punct(after, '{') || s.punct(after, ':') && !s.punct(after+1, ':') || s.word(after) == "final" {
+		return s.toks[name].start
+	}
+	return -1
 }
 
 // onOwnLines reports whether tokens [from, to) begin a line and end one: a
