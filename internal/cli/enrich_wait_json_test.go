@@ -243,3 +243,33 @@ func TestEnrichAlreadyRunningUnderJSON(t *testing.T) {
 		t.Errorf("document = %v, want already_running and running", doc)
 	}
 }
+
+// An enrichment that writes how it ended and exits between the wait's read of
+// the state and its look at the process was reported as interrupted.
+func TestEnrichWaitDoesNotMistakeAnEndForAnInterruption(t *testing.T) {
+	dir := t.TempDir()
+	seedIndex(t, dir)
+	g := testGlobal(t, dir)
+	idx := filepath.Join(dir, IndexDir)
+	poll := enrichWaitPoll
+	enrichWaitPoll = 50 * time.Microsecond
+	defer func() { enrichWaitPoll = poll }()
+	for i := range 60 {
+		pid, end := liveProcess(t)
+		s := enrich.State{PID: pid, Started: 1000, Phase: enrich.PhaseRunning}
+		if err := enrich.Save(idx, s); err != nil {
+			t.Fatal(err)
+		}
+		out, err := runWait(t, g, 10*time.Second, func() {
+			time.Sleep(5 * time.Millisecond)
+			s.Phase, s.Finished = enrich.PhaseDone, 1500
+			if err := enrich.Save(idx, s); err != nil {
+				t.Error(err)
+			}
+			end()
+		})
+		if err != nil {
+			t.Fatalf("round %d: err = %v, want exit 0 for a finished enrichment\n%s", i, err, out)
+		}
+	}
+}
