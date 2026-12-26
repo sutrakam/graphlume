@@ -153,22 +153,28 @@ func (f *fileFacts) cmakeRunSet() *cmakeRunSet {
 	if f.cmake != nil {
 		return f.cmake
 	}
-	set := &cmakeRunSet{
-		exact: map[string]struct{}{}, ending: map[string]struct{}{}, modules: map[string]struct{}{},
-	}
+	set := &cmakeRunSet{}
 	for _, imp := range f.fr.Imports {
-		switch imp.Alias {
-		case parse.ModuleInclude:
-			set.exact[imp.Path] = struct{}{}
-		case parse.CMakeIncludeEnd:
-			set.exact[imp.Path] = struct{}{}
-			set.ending[imp.Path] = struct{}{}
-		case parse.CMakeModule:
-			set.modules[imp.Path] = struct{}{}
-		}
+		set.add(imp.Alias, imp.Path)
 	}
 	f.cmake = set
 	return set
+}
+
+// add records one row: the directive it carries and the path it names.
+func (s *cmakeRunSet) add(directive, p string) {
+	if s.exact == nil {
+		s.exact, s.ending, s.modules = map[string]struct{}{}, map[string]struct{}{}, map[string]struct{}{}
+	}
+	switch directive {
+	case parse.ModuleInclude:
+		s.exact[p] = struct{}{}
+	case parse.CMakeIncludeEnd:
+		s.exact[p] = struct{}{}
+		s.ending[p] = struct{}{}
+	case parse.CMakeModule:
+		s.modules[p] = struct{}{}
+	}
 }
 
 // runs reports whether the file at filePath is one of the files run.

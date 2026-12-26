@@ -591,8 +591,8 @@ func prepareWriterStmts(ctx context.Context, tx *sql.Tx) (*writerStmts, error) {
 		return nil, err
 	}
 	if err := prep(&st.imp, `
-		INSERT OR IGNORE INTO file_imports (index_run_id, file_id, path, alias, start_line)
-		VALUES (?,?,?,?,?)`); err != nil {
+		INSERT OR IGNORE INTO file_imports (index_run_id, file_id, path, alias, start_line, scopes)
+		VALUES (?,?,?,?,?,?)`); err != nil {
 		return nil, err
 	}
 	return &st, nil

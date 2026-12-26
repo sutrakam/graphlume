@@ -200,9 +200,11 @@ func (v ValueUse) Detail() string {
 			}
 			fmt.Fprintf(&b, " (for example %s)", strings.Join(sites, ", "))
 		}
-		b.WriteString(". A function passed as a value, registered by name or named in a table is used without being " +
-			"called, and leaves no call edge; this may be one. Search for the name before concluding that nothing reaches it. ")
+		b.WriteString(". ")
 	}
+	// Once, however many names there are: it is the same for each.
+	b.WriteString("A function passed as a value, registered by name or named in a table is used without being " +
+		"called, and leaves no call edge; this may be one. Search for the name before concluding that nothing reaches it. ")
 	fmt.Fprintf(&b, "Checked %d symbol(s) for this", v.Checked)
 	if v.OutOfTime {
 		b.WriteString(", and stopped at its time budget")

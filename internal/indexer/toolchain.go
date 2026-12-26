@@ -30,10 +30,9 @@ const (
 	// ToolDotnet is the .NET SDK's driver. scip-dotnet is a .NET tool: it is
 	// installed with it and loads the project through it.
 	ToolDotnet Tool = "dotnet"
-	// ToolSbt and ToolBazel are the build tools scip-java drives for an sbt
-	// or a Bazel project (see javaBuildTool). Neither is Gradle, and a plan
-	// that asked for Gradle there named a tool the project does not use.
-	ToolSbt   Tool = "sbt"
+	// ToolBazel is the build tool scip-java drives for a Bazel project (see
+	// javaBuildTool). It is not Gradle, and a plan that asked for Gradle there
+	// named a tool the project does not use.
 	ToolBazel Tool = "bazel"
 )
 
@@ -67,8 +66,7 @@ var probes = map[Tool]probe{
 	ToolPython: {args: []string{"--version"}, cheap: true},
 	ToolMaven:  {args: []string{"-v"}, cheap: false},
 	ToolGradle: {args: []string{"--version"}, cheap: false},
-	// sbt starts a JVM and resolves its own launcher; bazel starts a server.
-	ToolSbt:    {args: []string{"--version"}, cheap: false},
+	// bazel starts a server.
 	ToolBazel:  {args: []string{"--version"}, cheap: false},
 	ToolCargo:  {args: []string{"--version"}, cheap: true},
 	ToolDotnet: {args: []string{"--version"}, cheap: true},
@@ -375,7 +373,7 @@ func RequiredTools(p Project, runner string) []Tool {
 		return nil
 	case LangJava:
 		// The build tool is the one javaBuildTool hands to scip-java, so the
-		// plan asks for what the run will start: an sbt project needs sbt,
+		// plan asks for what the run will start: a Bazel project needs bazel,
 		// not Gradle.
 		switch javaBuildTool(p) {
 		case "maven":
@@ -384,7 +382,8 @@ func RequiredTools(p Project, runner string) []Tool {
 			}
 			return []Tool{ToolJava, ToolMaven}
 		case "sbt":
-			return []Tool{ToolJava, ToolSbt}
+			// Not indexed (projectBlock), so nothing to install for it.
+			return nil
 		case "bazel":
 			return []Tool{ToolJava, ToolBazel}
 		}

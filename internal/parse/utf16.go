@@ -118,5 +118,6 @@ func (m *OffsetMap) Remap(res *Result) {
 	}
 	for i := range res.Imports {
 		res.Imports[i].Range = m.rng(res.Imports[i].Range)
+		res.Imports[i].Scopes = mapScopes(res.Imports[i].Scopes, m.rng)
 	}
 }

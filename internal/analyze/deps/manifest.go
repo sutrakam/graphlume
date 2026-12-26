@@ -28,7 +28,9 @@ package deps
 
 import (
 	"encoding/json"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -108,14 +110,52 @@ func ecosystemOf(path string) Ecosystem {
 		return EcosystemNPM
 	case "pom.xml":
 		return EcosystemMaven
-	case "requirements.txt", "requirements-dev.txt", "pyproject.toml":
+	case "pyproject.toml":
 		return EcosystemPyPI
 	case "Cargo.toml":
 		return EcosystemCargo
 	case "build.gradle", "build.gradle.kts":
 		return EcosystemGradle
 	}
+	if isRequirements(path) {
+		return EcosystemPyPI
+	}
 	return ""
+}
+
+// isRequirements reports whether a path is a list of Python requirements:
+// requirements.txt, requirements-prod.txt, dev-requirements.txt, the .in file
+// pip-compile reads, or either extension in a directory named requirements.
+// constraints.txt is not one: it limits versions and requires nothing.
+func isRequirements(path string) bool {
+	lower := strings.ToLower(path)
+	dir, base := "", lower
+	if i := strings.LastIndex(lower, "/"); i >= 0 {
+		dir, base = lower[:i], lower[i+1:]
+	}
+	stem, ok := strings.CutSuffix(base, ".txt")
+	if !ok {
+		if stem, ok = strings.CutSuffix(base, ".in"); !ok {
+			return false
+		}
+	}
+	if strings.HasPrefix(stem, "requirements") || strings.HasSuffix(stem, "requirements") {
+		return true
+	}
+	return (dir == "requirements" || strings.HasSuffix(dir, "/requirements")) && !strings.HasPrefix(stem, "constraints")
+}
+
+// mostlyRequirements reports whether at least half of the lines that are not
+// blank, a comment or an option gave a requirement. A file is called a
+// requirements list by its name, and system-requirements.txt is prose.
+func mostlyRequirements(src string, found int) bool {
+	lines := 0
+	for _, line := range strings.Split(src, "\n") {
+		if t := strings.TrimSpace(line); t != "" && t[0] != '#' && t[0] != '-' {
+			lines++
+		}
+	}
+	return found*2 >= lines
 }
 
 // maxManifestBytes bounds a manifest. A package.json larger than this is
@@ -142,6 +182,9 @@ func Parse(path string, src []byte) (Manifest, bool) {
 			m.Dependencies = parsePyProject(string(src))
 		} else {
 			m.Dependencies = parseRequirements(string(src), strings.Contains(path, "dev"))
+			if !mostlyRequirements(string(src), len(m.Dependencies)) {
+				return Manifest{}, false
+			}
 		}
 	case EcosystemCargo:
 		m.Dependencies = parseCargo(string(src))
@@ -255,12 +298,12 @@ func parsePackageJSON(src []byte) (name string, deps []Dependency) {
 	// reads as "declared and never used", which is a finding about a package
 	// that does not exist.
 	add := func(m map[string]string, scope Scope, indirect bool) {
-		for n, v := range m {
+		for _, n := range slices.Sorted(maps.Keys(m)) {
 			if strings.TrimSpace(n) == "" {
 				continue
 			}
 			deps = append(deps, Dependency{
-				Name: n, Version: v, Ecosystem: EcosystemNPM, Scope: scope,
+				Name: n, Version: m[n], Ecosystem: EcosystemNPM, Scope: scope,
 				Indirect: indirect, Line: jsonLineOf(string(src), n),
 			})
 		}
@@ -359,7 +402,8 @@ func parseRequirements(src string, dev bool) []Dependency {
 		scope = ScopeDev
 	}
 	var out []Dependency
-	for i, line := range strings.Split(src, "\n") {
+	lines := strings.Split(src, "\n")
+	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") ||
 			strings.HasPrefix(trimmed, "-") {
@@ -381,9 +425,38 @@ func parseRequirements(src string, dev bool) []Dependency {
 		out = append(out, Dependency{
 			Name: m[1], Version: spec,
 			Ecosystem: EcosystemPyPI, Scope: scope, Line: i + 1,
+			Indirect: pulledInByPackage(lines[i:]),
 		})
 	}
 	return out
+}
+
+// pulledInByPackage reads the note pip-compile writes under the requirement on
+// lines[0] (`# via requests`, or `# via` and one name a line) and reports
+// whether other packages brought it in and no requirements file asked for it
+// (`-r requirements.in`). Without a note it is false: a person wrote the line.
+func pulledInByPackage(lines []string) bool {
+	noted := false
+	for n, line := range lines {
+		text, comment, isComment := strings.Cut(line, "#")
+		text, comment = strings.TrimSpace(text), strings.TrimSpace(comment)
+		if n > 0 && text != "" && !strings.HasPrefix(text, "--hash") {
+			break // the next requirement
+		}
+		if !isComment {
+			if text == "" {
+				break
+			}
+			continue
+		}
+		if rest, ok := strings.CutPrefix(comment, "via"); ok && (rest == "" || rest[0] == ' ') {
+			noted, comment = true, strings.TrimSpace(rest)
+		}
+		if noted && strings.HasPrefix(comment, "-") {
+			return false
+		}
+	}
+	return noted
 }
 
 // pyprojectDep reads one PEP 508 requirement string from a `dependencies`

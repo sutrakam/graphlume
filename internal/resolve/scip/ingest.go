@@ -378,10 +378,18 @@ func (run *ingestRun) visitExternalSymbol(_ context.Context, _ *scippb.SymbolInf
 	return nil
 }
 
+// countsUTF16 are the indexers that say nothing of their columns' unit and
+// count UTF-16 code units: their positions come from javac, the Kotlin and
+// Scala compilers, and Roslyn, whose text is UTF-16.
+var countsUTF16 = map[string]bool{"scip-java": true, "scip-dotnet": true}
+
 // columnsFor is document d's column map, or nil when its columns are already
 // bytes, its text is all ASCII, or its text is not available.
 func (run *ingestRun) columnsFor(d *scippb.Document, repoPath string) *columnMap {
 	enc := d.GetPositionEncoding()
+	if enc == scippb.PositionEncoding_UnspecifiedPositionEncoding && countsUTF16[run.st.Tool.Name] {
+		enc = scippb.PositionEncoding_UTF16CodeUnitOffsetFromLineStart
+	}
 	if enc != scippb.PositionEncoding_UTF16CodeUnitOffsetFromLineStart &&
 		enc != scippb.PositionEncoding_UTF32CodeUnitOffsetFromLineStart {
 		return nil
@@ -465,11 +473,11 @@ type symbolInfo struct {
 	unnamed bool
 }
 
-// unnamedPackage is the Site.Package of a symbol with no package of its own. It
+// UnnamedPackage is the Site.Package of a symbol with no package of its own. It
 // is non-empty so the symbol is not read as one whose package could not be
 // parsed (which proves nothing), and it is never registered as a package the
 // repository provides.
-const unnamedPackage = "(unnamed package)"
+const UnnamedPackage = "(unnamed package)"
 
 // maxSymbolInfoCache bounds the per-run memo of parsed symbol strings. The
 // same few thousand symbols are referenced hundreds of thousands of times, so
@@ -490,10 +498,10 @@ func (run *ingestRun) symbolInfo(sym string) symbolInfo {
 				info.pkg = p.GetManager() + " " + p.GetName()
 			}
 			if info.pkg == " " {
-				info.pkg, info.unnamed = unnamedPackage, true
+				info.pkg, info.unnamed = UnnamedPackage, true
 			}
 			if ds := parsed.GetDescriptors(); len(ds) > 0 {
-				info.name = ds[len(ds)-1].GetName()
+				info.name = descriptorName(ds)
 			}
 		}
 	}
@@ -502,6 +510,38 @@ func (run *ingestRun) symbolInfo(sym string) symbolInfo {
 	}
 	run.infoCache[sym] = info
 	return info
+}
+
+// isConstructorName reports whether name is what the JVM and .NET call a
+// constructor, which is never how the source spells one.
+func isConstructorName(name string) bool { return name == "<init>" || name == ".ctor" }
+
+// descriptorName is the name a symbol is written as: that of its last
+// descriptor, or for a constructor that of its class.
+func descriptorName(ds []*scippb.Descriptor) string {
+	n := ds[len(ds)-1].GetName()
+	if isConstructorName(n) && len(ds) > 1 {
+		return ds[len(ds)-2].GetName()
+	}
+	return n
+}
+
+// constructedClass returns the symbol of the class whose constructor sym is,
+// "" when sym is not a constructor.
+//
+// `new Event()` is resolved to the constructor and written as the class. The
+// index holds such a use as one of the class, which every class has, where a
+// constructor nobody wrote has no definition of its own.
+func constructedClass(sym string) string {
+	if !strings.HasSuffix(sym, ").") {
+		return ""
+	}
+	for _, ctor := range []string{"#`<init>`(", "#`.ctor`("} {
+		if i := strings.LastIndex(sym, ctor); i >= 0 {
+			return sym[:i+1]
+		}
+	}
+	return ""
 }
 
 func hasString(xs []string, s string) bool {
@@ -652,6 +692,7 @@ func (run *ingestRun) convert(d *scippb.Document, repoPath string, cols *columnM
 	}
 
 	scopes := buildScopes(all)
+	facts.NoExtents = len(all) > 0 && len(scopes) == 0
 
 	// Pass 2: references.
 	for _, occ := range d.GetOccurrences() {
@@ -680,18 +721,27 @@ func (run *ingestRun) convert(d *scippb.Document, repoPath string, cols *columnM
 			src = repoPath
 			run.st.FileAnchored++
 		}
+		width := 0
+		if rng.End.Line == rng.Start.Line {
+			width = int(rng.End.Character - rng.Start.Character)
+		}
+		if class := constructedClass(sym); class != "" && width == len(run.symbolInfo(class).name) {
+			// Written as the class. `this(...)` and `super(...)` are not: they
+			// name the constructor itself.
+			sym = class
+		}
 		if run.opts.KeepSites {
 			info := run.symbolInfo(sym)
 			local := scippb.IsLocalSymbol(sym)
-			width := 0
-			if rng.End.Line == rng.Start.Line {
-				width = int(rng.End.Character - rng.Start.Character)
+			defLine := 0
+			if d := defs[sym]; local && d != nil {
+				defLine = int(d.name.Start.Line) + 1
 			}
 			facts.Sites = append(facts.Sites, Site{
 				Line: int(rng.Start.Line) + 1, Name: info.name,
 				DstFQN: qualifyFQN(repoPath, sym), Package: info.pkg,
 				Local: local, Col: int(rng.Start.Character), Len: width,
-				Declared: local && defs[sym] != nil,
+				Declared: defLine > 0, DefLine: defLine,
 			})
 		}
 		facts.Relations = append(facts.Relations, Relation{
@@ -850,7 +900,7 @@ func qualifyFQN(repoPath, symbol string) string {
 }
 
 func displayName(sym string, si *scippb.SymbolInformation) string {
-	if n := si.GetDisplayName(); n != "" {
+	if n := si.GetDisplayName(); n != "" && !isConstructorName(n) {
 		return n
 	}
 	if scippb.IsLocalSymbol(sym) {
@@ -862,7 +912,7 @@ func displayName(sym string, si *scippb.SymbolInformation) string {
 	// backtick-escaped.
 	if parsed, err := scippb.ParseSymbol(sym); err == nil {
 		if ds := parsed.GetDescriptors(); len(ds) > 0 {
-			if n := ds[len(ds)-1].GetName(); n != "" {
+			if n := descriptorName(ds); n != "" {
 				return n
 			}
 		}

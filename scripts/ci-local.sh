@@ -116,25 +116,27 @@ fullpath="$PATH"
 export PATH="$minbin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 current="unit and integration tests (race detector, coverage)"; step "$current"
-pkgs=$(go list ./... | grep -v -e '/internal/cli$' -e '/internal/mcp$' -e '/internal/pipeline$')
+pkgs=$(go list ./... | grep -v -e '/internal/cli$' -e '/internal/mcp$' -e '/internal/parse$' -e '/internal/pipeline$')
 # Four test binaries at a time, as on CI's 4-core runners: with one per CPU
 # the race detector's memory (5-10x) sends a laptop into swap and the large
 # packages pass their timeout. GRAPHLUME_CI_PARALLEL overrides it.
 go test -race -p "${GRAPHLUME_CI_PARALLEL:-4}" -covermode=atomic -coverprofile="$tmp/coverage.out" -timeout 30m $pkgs
 
-# CI splits internal/mcp across two runners and internal/pipeline across twelve
-# (ci.yml test-sharded), each shard with a 25-minute bound and its own
-# profile; the coverage job checks them together.
-# internal/mcp in 2 shards, one after another. internal/pipeline runs its tests
-# one at a time, so it takes 12 shards, run 4 at once (each uses about one core).
+# CI splits internal/mcp across two runners, internal/parse across four and
+# internal/pipeline across twelve (ci.yml test-sharded), each shard with a
+# 25-minute bound and its own profile; the coverage job checks them together.
+# internal/mcp and internal/parse run one shard after another. internal/pipeline
+# runs its tests one at a time, so its shards run 4 at once (each uses about
+# one core).
 shard_list() { # pkg shard of
   go test -race -covermode=atomic -list . "./internal/$1/" | grep -E '^(Test|Example|Fuzz)' | awk -v n="$3" -v s="$2" 'NR % n == s % n' | paste -sd '|' -
 }
-for shard in 1 2; do
-  current="internal/mcp tests, shard $shard of 2 (race detector)"; step "$current"
-  go test -race -covermode=atomic -coverprofile="$tmp/coverage-mcp-$shard.out" -timeout 25m \
-    -run "^($(shard_list mcp "$shard" 2))\$" ./internal/mcp/
-  cat "$tmp/coverage-mcp-$shard.out" >> "$tmp/coverage.out"
+for part in "mcp 1 2" "mcp 2 2" "parse 1 4" "parse 2 4" "parse 3 4" "parse 4 4"; do
+  read -r pkg shard of <<< "$part"
+  current="internal/$pkg tests, shard $shard of $of (race detector)"; step "$current"
+  go test -race -covermode=atomic -coverprofile="$tmp/coverage-$pkg-$shard.out" -timeout 25m \
+    -run "^($(shard_list "$pkg" "$shard" "$of"))\$" "./internal/$pkg/"
+  cat "$tmp/coverage-$pkg-$shard.out" >> "$tmp/coverage.out"
 done
 for wave in "1 2 3 4" "5 6 7 8" "9 10 11 12"; do
   current="internal/pipeline tests, shards $wave of 12 (race detector)"; step "$current"

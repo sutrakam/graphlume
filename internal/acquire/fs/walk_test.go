@@ -597,12 +597,13 @@ func TestWalkDetectsLanguagesAndHashes(t *testing.T) {
 		"Dockerfile": "FROM scratch\n",
 		"script.py":  "print(1)\n",
 		"mystery.zz": "who knows\n",
+		"samples.zz": "12.5 88.1 90.25\n",
 	})
 
 	got := walkTree(t, root, minimalCfg())
 
 	// Language names come from the grammar registry, so assert only that the
-	// known cases resolve and the unknown one stays empty — pinning exact
+	// known cases resolve and the unknown ones do not — pinning exact
 	// registry spellings here would make this test a mirror of that package.
 	for _, path := range []string{"main.go", "Dockerfile", "script.py"} {
 		d, ok := lookup(got, path)
@@ -613,8 +614,11 @@ func TestWalkDetectsLanguagesAndHashes(t *testing.T) {
 			t.Errorf("%s: no language detected", path)
 		}
 	}
-	if d, _ := lookup(got, "mystery.zz"); d.Language != "" {
-		t.Errorf("mystery.zz: Language = %q, want empty for an unknown extension", d.Language)
+	if d, _ := lookup(got, "mystery.zz"); d.Language != "text" {
+		t.Errorf("mystery.zz: Language = %q, want plain text for words under an unknown extension", d.Language)
+	}
+	if d, _ := lookup(got, "samples.zz"); d.Language != "" {
+		t.Errorf("samples.zz: Language = %q, want empty for data under an unknown extension", d.Language)
 	}
 
 	sum := sha256.Sum256([]byte(goSrc))

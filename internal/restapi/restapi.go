@@ -50,6 +50,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -81,7 +82,25 @@ type Info struct {
 	// Log receives failures a client is not told the detail of; nil is
 	// slog.Default().
 	Log *slog.Logger
+	// Savings is what GraphLume kept out of the agents' context over the last
+	// days days. Nil serves no savings route: it reads a file on this machine
+	// and is meant for the person who owns it, not for a team server.
+	Savings func(ctx context.Context, days int) (any, error)
+	// Commands is the command line's own help, for a page that says what each
+	// command is for. Nil serves no such route.
+	Commands func() any
+	// Report answers a read-only report that is no agent tool, by its name.
+	// Nil serves none: a report runs in the project's directory as the person
+	// who owns it. ErrNoReport is a name it does not have; any other error is
+	// what the report itself said, and is shown as it is.
+	Report func(ctx context.Context, name string, args url.Values) (any, error)
 }
+
+// ErrNoReport is Info.Report's answer to a name it does not have.
+var ErrNoReport = errors.New("there is no such report")
+
+// maxSavingsDays is as far back as the ledger goes.
+const maxSavingsDays = 90
 
 // SchemaVersion is the schema_version of a call response.
 const SchemaVersion = 1
@@ -120,6 +139,15 @@ func Handler(inv Invoker, info Info) http.Handler {
 	mux.HandleFunc(BasePath+"/tools", h.tools)
 	mux.HandleFunc(BasePath+"/tools/", h.tool)
 	mux.HandleFunc(BasePath+"/openapi.json", h.openAPI)
+	if info.Savings != nil {
+		mux.HandleFunc(BasePath+"/savings", h.savings)
+	}
+	if info.Commands != nil {
+		mux.HandleFunc(BasePath+"/commands", h.commands)
+	}
+	if info.Report != nil {
+		mux.HandleFunc(BasePath+"/reports/", h.report)
+	}
 	return mux
 }
 
@@ -150,6 +178,53 @@ func (h *handler) index(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// savings answers GET /savings?days=7.
+func (h *handler) commands(w http.ResponseWriter, r *http.Request) {
+	if !allow(w, r, http.MethodGet) {
+		return
+	}
+	writeJSON(w, http.StatusOK, h.info.Commands())
+}
+
+func (h *handler) report(w http.ResponseWriter, r *http.Request) {
+	if !allow(w, r, http.MethodGet) {
+		return
+	}
+	name := strings.TrimPrefix(r.URL.Path, BasePath+"/reports/")
+	rep, err := h.info.Report(r.Context(), name, r.URL.Query())
+	switch {
+	case errors.Is(err, ErrNoReport):
+		writeError(w, http.StatusNotFound, "unknown_report", "there is no report "+strconv.Quote(name))
+	case err != nil:
+		writeError(w, http.StatusUnprocessableEntity, "refused", err.Error())
+	default:
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, rep)
+	}
+}
+
+func (h *handler) savings(w http.ResponseWriter, r *http.Request) {
+	if !allow(w, r, http.MethodGet) {
+		return
+	}
+	days := 7
+	if v := r.URL.Query().Get("days"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > maxSavingsDays {
+			writeError(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("days: want a number from 1 to %d", maxSavingsDays))
+			return
+		}
+		days = n
+	}
+	rep, err := h.info.Savings(r.Context(), days)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "the savings ledger could not be read; run graphlume doctor")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, rep)
+}
+
 func (h *handler) tools(w http.ResponseWriter, r *http.Request) {
 	if !allow(w, r, http.MethodGet) {
 		return
@@ -163,10 +238,14 @@ func (h *handler) tools(w http.ResponseWriter, r *http.Request) {
 	for _, t := range tools {
 		total += t.EstimatedTokens
 	}
+	// What a server started without choosing a profile exposes, so a page can
+	// say it beside the profile served here.
+	name, exposed := mcp.DefaultProfileTools()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"profile":                h.info.Profile,
 		"tools":                  tools,
 		"total_estimated_tokens": total,
+		"default_profile":        map[string]any{"name": name, "tools": exposed},
 	})
 }
 

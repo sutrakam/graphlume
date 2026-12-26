@@ -1,16 +1,25 @@
 package parse
 
+import (
+	"strings"
+
+	ts "github.com/odvcencio/gotreesitter"
+)
+
 // Pascal and Delphi. What the index holds, see
 // fixtures/langs/pascal/expected.tsv.
 //
-//   - program, unit and library are packages;
+//   - program, unit and library are packages, a dotted name (`unit Shop.Cart`)
+//     one package named by all of it;
 //   - procedure and function are functions, at any depth (a procedure nested
 //     in another is a named function). A routine written twice, as a header in
 //     the interface section and again with its body in the implementation, is
 //     two definitions, as a C declaration and definition are;
 //   - constructor, destructor, procedure and function inside a class, record,
 //     object or interface body are methods, and so is a body written as
-//     `procedure TShape.Draw`, named by its last part;
+//     `procedure TShape.Draw`, named by its last part. A method, a field and a
+//     property are qualified by their type (`TShape.Draw`), the header in the type
+//     and the body in the implementation alike;
 //   - class, record and object types are classes; interface types are
 //     interfaces; every other type (enumeration, alias, pointer, string, set,
 //     array) is a type alias;
@@ -23,12 +32,34 @@ package parse
 // Calls and parameters are not definitions.
 func init() {
 	registerDefinitions("pascal", pascalDefinitions, true)
+	definitionRefiners["pascal"] = chainRefiners(ownersBy(map[string]string{"declType": "identifier"}), pascalBodies)
+}
+
+// pascalBodies qualifies a method's body, `procedure TOuter.TShape.Draw`, by the
+// type written before its name.
+func pascalBodies(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
+	fixes := map[uint32]definitionFix{}
+	byRange := newDescIndex(root)
+	for _, tag := range tags {
+		if tag.Kind != "definition.method" {
+			continue
+		}
+		n := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		if n == nil || n.Parent() == nil || n.Parent().Type(lang) != "genericDot" {
+			continue
+		}
+		owner := strings.Join(strings.Fields(string(src[n.Parent().StartByte():tag.NameRange.StartByte])), "")
+		if owner = strings.TrimSuffix(owner, "."); owner != "" {
+			fixes[tag.NameRange.StartByte] = definitionFix{owner: owner}
+		}
+	}
+	return fixes
 }
 
 const pascalDefinitions = `
-(program (moduleName (identifier) @name)) @definition.module
-(unit (moduleName (identifier) @name)) @definition.module
-(library (moduleName (identifier) @name)) @definition.module
+(program (moduleName) @name) @definition.module
+(unit (moduleName) @name) @definition.module
+(library (moduleName) @name) @definition.module
 
 (defProc . (declProc (genericDot (identifier) (kDot) . (identifier) @name .))) @definition.method
 (defProc . (declProc . (_) . (identifier) @name)) @definition.function

@@ -27,6 +27,7 @@ import (
 //     strong one: it proves the reported position really locates the redacted
 //     bytes (a caller building model.Evidence depends on it), that findings do
 //     not overlap, and that no secret was widened, narrowed or left behind.
+//     A value of several lines leaves its line ends, so lines keep their number.
 func FuzzRedact(f *testing.F) {
 	seeds := []string{
 		"",
@@ -40,6 +41,7 @@ func FuzzRedact(f *testing.F) {
 		"pwd=0010 =0001",                       // a placeholder read as the next key
 		"[REDACTED:generic-password]=x",
 		"token:AeyJ00000000.A0000000.A", // a value that only partly redacts
+		"token=0001\n0",
 		"[REDACTED:", "[REDACTED:]", "]REDACTED[",
 
 		// Shapes chosen to be hostile rather than realistic.
@@ -102,6 +104,7 @@ func FuzzRedact(f *testing.F) {
 			}
 			want.WriteString(text[prev:off])
 			want.WriteString(fnd.Placeholder())
+			want.WriteString(strings.Repeat("\n", strings.Count(text[off:off+fnd.Length], "\n")))
 			prev = off + fnd.Length
 		}
 		want.WriteString(text[prev:])
@@ -124,6 +127,45 @@ func FuzzRedact(f *testing.F) {
 		// secret here" gets a different answer from the one that redacts.
 		if d := Detect(text); len(d) != len(findings) {
 			t.Fatalf("Detect found %d, Redact found %d", len(d), len(findings))
+		}
+	})
+}
+
+// FuzzRedactFile drives the scanners that read a file by its format: the same
+// text as each kind of file must come back with the same number of lines, in
+// bounded time, and unchanged by a second pass.
+func FuzzRedactFile(f *testing.F) {
+	paths := []string{
+		"a.http", "a.sh", "Dockerfile", "a.conf", "a.properties", "a.kdl", "a.robot", "a.csv",
+		"a.xml", "a.yaml", "a.json", "a.mk", "a.go",
+	}
+	for _, s := range []string{
+		"", "\n", "\r\n", "ENV A_TOKEN \\\n  abc12\\\n", "password abcd1\\", "[BasicAuth]\n:\na:b\n",
+		"password,token\n\"a\"\"b\nc12\",\"", "*** Variables ***\n${PASSWORD}  abcd1", "VAR  ${TOKEN}",
+		"<password><![CDATA[abc12]]></password>", "<add key=\"token\" value=\"abc12\"/>", "<value/></key>",
+		"kind: Secret\ndata:\n  a: [REDACTED:x]\n  b: |\n    c\n", "- name: token\n  value: !x &y abcd1 # z",
+		"kind: Secret\ndata: {a: [b, {c: d}], e: \"f", `{"kind":"Secret","data":{"a":"b","c":[1,2]}}`,
+		`{"name":"token","value":"abcd12"}`, "token += \"abc12\"", "token: a | b = Some(\"abc12\")",
+		"Authorization: Basic a b c", "token = [REDACTED:generic-token] \"abc12\"", "token=[REDACTED:generic-token]\n  abc12\\\n  d", "--token abc123 --password \"x", "--token AAA!AA 0", "token=Some \"AAAA0", "pwd=AAA0 \"0001", "token:0=\"AAAA0", "password = AAA!AA 0",
+	} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, text string) {
+		if len(text) > 64*1024 {
+			t.Skip()
+		}
+		for _, p := range paths {
+			start := time.Now()
+			out, _ := RedactFile(p, text)
+			if d := time.Since(start); d > 2*time.Second {
+				t.Fatalf("%s: %v on %d bytes", p, d, len(text))
+			}
+			if a, b := strings.Count(text, "\n"), strings.Count(out, "\n"); a != b {
+				t.Fatalf("%s: %d lines became %d\n in: %q\nout: %q", p, a, b, text, out)
+			}
+			if again, _ := RedactFile(p, out); again != out {
+				t.Fatalf("%s: not idempotent:\nfirst:  %q\nsecond: %q", p, out, again)
+			}
 		}
 	})
 }

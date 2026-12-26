@@ -162,7 +162,11 @@ cannot prune (Markdown, YAML), which come back unchanged.`,
 			// set to), then credentials replaced by their placeholders. The
 			// Claude Code hook serves outline in place of a file read, and it
 			// printed every token the index had redacted.
+			// A link is redacted by the format of the file it leads to as well.
 			served, _ := security.RedactFile(filePath, string(pruned))
+			if r := repoRelative(resolvedOr(root), resolved); r != rel {
+				served, _ = security.RedactFile(r, served)
+			}
 			if g.JSON {
 				// An empty file saves nothing; dividing by its length would
 				// print NaN%.

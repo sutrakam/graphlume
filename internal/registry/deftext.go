@@ -381,6 +381,26 @@ func (r *Registry) SearchDefinitions(ctx context.Context, query string, limit in
 	return out, rows.Err()
 }
 
+// DefinitionIDs returns the ids of every definition a full-text query matches,
+// in no particular order: reading which rows hold a word costs a fraction of
+// ranking them. An id can belong to a run that is not committed.
+func (r *Registry) DefinitionIDs(ctx context.Context, query string) ([]int64, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT rowid FROM defs_fts WHERE defs_fts MATCH ?`, query)
+	if err != nil {
+		return nil, fmt.Errorf("registry: definition ids: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("registry: definition ids: scan: %w", err)
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // HasDefinitionIndex reports whether definition text is stored and complete.
 // An index with no definition rows has none until it is backfilled, and a
 // context pack then works from file-level text alone. A backfill commits in
@@ -624,6 +644,14 @@ func deleteDefinitionRows(ctx context.Context, tx *sql.Tx, runID int64, path str
 	return nil
 }
 
+// definitionsMatchingSQL finds the definitions a text query matches among a
+// list of ids. The + keeps the ids away from the text index, which would run
+// the text query again for each of them; this way it runs once and the ids
+// filter what it returns.
+func definitionsMatchingSQL(ids string) string {
+	return `SELECT rowid FROM defs_fts WHERE defs_fts MATCH ? AND +rowid IN (` + ids + `)`
+}
+
 // DefinitionsMatching returns which of ids a full-text query matches. It is
 // how a caller learns which words each definition of a ranked result
 // contains, without a ranked query per word over the whole index.
@@ -641,8 +669,7 @@ func (r *Registry) DefinitionsMatching(ctx context.Context, query string, ids []
 		b.WriteByte('?')
 		args = append(args, id)
 	}
-	rows, err := r.db.QueryContext(ctx,
-		`SELECT rowid FROM defs_fts WHERE defs_fts MATCH ? AND rowid IN (`+b.String()+`)`, args...)
+	rows, err := r.db.QueryContext(ctx, definitionsMatchingSQL(b.String()), args...)
 	if err != nil {
 		return nil, fmt.Errorf("registry: definitions matching: %w", err)
 	}

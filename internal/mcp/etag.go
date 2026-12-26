@@ -71,6 +71,9 @@ func computeEtag(version string, args frontdoorArgs, r *Response) string {
 		h.Write([]byte{0})
 		h.Write(lex)
 	}
+	if r != nil && r.memoryHint != "" {
+		fmt.Fprintf(h, "\x00%s", r.memoryHint)
+	}
 	return hex.EncodeToString(h.Sum(nil)[:12])
 }
 
@@ -80,7 +83,7 @@ func computeEtag(version string, args frontdoorArgs, r *Response) string {
 // reindex does not invalidate it and an edit to a line it cites does.
 var contentEtagActions = map[string]bool{
 	"context": true, "task": true, "task_context": true, "pack": true, "changes": true,
-	"outline": true, "skeleton": true,
+	"outline": true, "skeleton": true, "read_symbol": true,
 }
 
 // contentEtag hashes the action, its arguments (without the etag the caller
@@ -112,6 +115,9 @@ func contentEtag(action string, args frontdoorArgs, r *Response) string {
 			h.Write([]byte(it.Excerpt))
 		}
 	}
+	if r.memoryHint != "" {
+		fmt.Fprintf(h, "\x00%s", r.memoryHint)
+	}
 	return hex.EncodeToString(h.Sum(nil)[:12])
 }
 
@@ -130,7 +136,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 	}
 	if act := strings.ToLower(strings.TrimSpace(args.Action)); args.Budget != 0 && !readsBudget(act) {
 		return failWith("invalid_argument",
-			"Omit budget, or use it with search, callers, callees, impact, context, pack, handoff or changes.",
+			"Omit budget, or use it with "+budgetActionNames+".",
 			"action %q reads no budget", act)
 	} else if budgetActions[act] {
 		ctx = withBudget(ctx, args.Budget)
@@ -152,6 +158,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 	if contentEtagActions[action] {
 		tag := contentEtag(action, args, r)
 		if args.IfNoneMatch != "" && args.IfNoneMatch == tag {
+			s.forgetStanding(req, r)
 			nm := &Response{
 				Summary:       notModifiedSummary(tag, "the content the answer cites and the arguments are"),
 				IndexRevision: r.IndexRevision,
@@ -177,6 +184,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 	}
 	tag := computeEtag(version, args, r)
 	if args.IfNoneMatch != "" && args.IfNoneMatch == tag {
+		s.forgetStanding(req, r)
 		nm := &Response{
 			Summary:       notModifiedSummary(tag, "the index and the arguments are"),
 			IndexRevision: r.IndexRevision,

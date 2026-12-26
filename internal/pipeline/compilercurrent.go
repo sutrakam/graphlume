@@ -39,10 +39,49 @@ func projectPaths(files []model.File, fam map[string]bool, dir string) []string 
 // stepProject is the step's project as projectID writes it.
 func stepProject(s CompilerIndexStep) string { return s.Language + "\x00" + s.Dir }
 
+// importedKey is what the run records for a step whose index was imported: its
+// cache key, marked as imported by a pass that also withdrew what no index
+// proved. A record without the mark is from before passes did; its index is
+// imported once more, so that what it left behind goes.
+func importedKey(s CompilerIndexStep) string { return s.key + "+settled" }
+
+// sharedFamilies joins the steps whose indexers read a language in common, by
+// place in steps: they can read the same file, so they are imported together.
+func sharedFamilies(steps []CompilerIndexStep, use func(i int) bool) [][]int {
+	var groups [][]int
+	var langs []map[string]bool
+	for i, s := range steps {
+		if !use(i) {
+			continue
+		}
+		members, all := []int{i}, map[string]bool{}
+		for l := range s.family {
+			all[l] = true
+		}
+		keepG, keepL := groups[:0], langs[:0]
+		for g := range groups {
+			shared := false
+			for l := range langs[g] {
+				shared = shared || s.family[l]
+			}
+			if !shared {
+				keepG, keepL = append(keepG, groups[g]), append(keepL, langs[g])
+				continue
+			}
+			members = append(groups[g], members...)
+			for l := range langs[g] {
+				all[l] = true
+			}
+		}
+		groups, langs = append(keepG, members), append(keepL, all)
+	}
+	return groups
+}
+
 // currentSteps reports the steps whose index need not be imported again: each
 // was reused, and the run's record of its last import has the same cache key
-// and the proof digest its files hold now, and so does every other step of its
-// language family that would be imported.
+// and the proof digest its files hold now, and so does every other step that
+// would be imported and reads a language it reads.
 func currentSteps(ctx context.Context, reg *registry.Registry, runID int64, steps []CompilerIndexStep,
 	running func(i int) bool) (map[int]bool, error) {
 	recs, err := reg.CompilerImports(ctx, runID)
@@ -58,7 +97,7 @@ func currentSteps(ctx context.Context, reg *registry.Registry, runID int64, step
 			return false, nil //nolint:nilerr // a step that failed is not a candidate; its error is reported with the step
 		}
 		rec, ok := recs[stepProject(s)]
-		if !ok || rec.CacheKey != s.key {
+		if !ok || rec.CacheKey != importedKey(s) {
 			return false, nil
 		}
 		digest, err := reg.CompilerProofDigest(ctx, runID, s.Dir, familyLanguages(s.family))
@@ -67,15 +106,10 @@ func currentSteps(ctx context.Context, reg *registry.Registry, runID int64, step
 		}
 		return rec.ProofDigest == digest, nil
 	}
-	families := map[string][]int{}
-	for i, s := range steps {
-		if running(i) || (s.Skipped == "" && (s.Ran || s.Reused)) {
-			fam := strings.Join(familyLanguages(s.family), ",")
-			families[fam] = append(families[fam], i)
-		}
-	}
 	out := map[int]bool{}
-	for _, idx := range families {
+	for _, idx := range sharedFamilies(steps, func(i int) bool {
+		return running(i) || (steps[i].Skipped == "" && (steps[i].Ran || steps[i].Reused))
+	}) {
 		all := true
 		for _, i := range idx {
 			ok, err := candidate(i)
@@ -108,7 +142,7 @@ func recordImports(ctx context.Context, reg *registry.Registry, runID int64, ste
 		if err != nil {
 			return err
 		}
-		rows = append(rows, registry.CompilerImport{Project: stepProject(s), CacheKey: s.key, ProofDigest: digest})
+		rows = append(rows, registry.CompilerImport{Project: stepProject(s), CacheKey: importedKey(s), ProofDigest: digest})
 	}
 	return reg.RecordCompilerImports(ctx, runID, rows)
 }

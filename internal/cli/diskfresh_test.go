@@ -39,7 +39,7 @@ func diskSession(t *testing.T, checkEdits bool) (root string, inv *devmcp.Invoke
 		"go.mod":         "module example.com/fresh\n\ngo 1.22\n",
 		"a.go":           "package fresh\n\nfunc Helper(s string) string { return s }\n\nfunc Use() string { return Helper(\"x\") }\n",
 		"b.go":           "package fresh\n\nfunc Other() string { return Helper(\"y\") }\n",
-		"notes.zzq":      "no language reads this\n",
+		"notes.zzq":      "12.5 88.1 90.25\n",
 		"gen/gen.go":     "package gen\n\nfunc Generated() {}\n",
 		"pkg/p.go":       "package pkg\n\nfunc P() {}\n",
 		".graphlume.yml": "index:\n  exclude:\n    - gen/**\n",
@@ -190,8 +190,8 @@ func TestFreshnessIgnoresFilesGraphLumeDoesNotIndex(t *testing.T) {
 	wantCurrent(t, "before", text, f)
 
 	writeFiles(t, root, map[string]string{
-		"notes.zzq":     "edited, still no language\nand longer\n",
-		"more.zzq":      "a new file of no language\n",
+		"notes.zzq":     "12.5 88.1 90.25\n7.75 6.5\n",
+		"more.zzq":      "4.5 6.25 8.125\n",
 		"gen/gen.go":    "package gen\n\nfunc Generated() {}\n\nfunc More() {}\n",
 		"gen/new.go":    "package gen\n\nfunc New() {}\n",
 		"image.bin.png": "\x89PNG\r\n\x1a\n\x00\x00\x00\x00binary",
@@ -201,9 +201,9 @@ func TestFreshnessIgnoresFilesGraphLumeDoesNotIndex(t *testing.T) {
 }
 
 // Some files have no language and are read by the indexer all the same: a
-// gettext catalogue, .env, a Gradle script, a Dockerfile variant. An edited,
-// added or deleted one is a change like any other; a file of no language the
-// indexer does not read, beside them, still is not.
+// gettext catalogue, .env. An edited, added or deleted one is a change like any
+// other, as is a build file; a file of no language the indexer does not read,
+// beside them, still is not.
 func TestFreshnessCountsFilesReadWithoutALanguage(t *testing.T) {
 	root, inv := diskSession(t, false)
 	index := func(when string) {
@@ -231,12 +231,12 @@ func TestFreshnessCountsFilesReadWithoutALanguage(t *testing.T) {
 	want := slices.Sorted(maps.Keys(added))
 
 	writeFiles(t, root, added)
-	writeFiles(t, root, map[string]string{"more.zzq": "a new file nothing reads\n"})
+	writeFiles(t, root, map[string]string{"more.zzq": "4.5 6.25 8.125\n"})
 	text, f := askFresh(t, inv)
 	wantStale(t, "after adding", text, f, want...)
 	index("once the new files are indexed")
 
-	// The premise: none of them has a language.
+	// The premise: these have no language.
 	db, err := store.Open(context.Background(), store.Options{Path: filepath.Join(root, IndexDir, IndexFile)})
 	if err != nil {
 		t.Fatal(err)
@@ -252,13 +252,13 @@ func TestFreshnessCountsFilesReadWithoutALanguage(t *testing.T) {
 	}
 	_ = db.Close()
 	for _, file := range files {
-		if _, ok := added[file.Path]; ok && file.Language != "" {
+		if ext := filepath.Ext(file.Path); (ext == ".env" || ext == ".po" || ext == ".pot") && file.Language != "" {
 			t.Errorf("%s has language %q; the test needs files of none", file.Path, file.Language)
 		}
 	}
 
 	writeFiles(t, root, edited)
-	writeFiles(t, root, map[string]string{"more.zzq": "edited, still unread\n"})
+	writeFiles(t, root, map[string]string{"more.zzq": "4.5 6.25 9.375 1.5\n"})
 	text, f = askFresh(t, inv)
 	wantStale(t, "after editing", text, f, want...)
 	index("once the edits are indexed")
@@ -312,7 +312,7 @@ func TestStatusNamesFilesChangedSinceTheIndex(t *testing.T) {
 	time.Sleep(10 * time.Millisecond)
 	writeFiles(t, root, map[string]string{
 		"b.go":      "package fresh\n\nfunc Other() string { return Helper(\"changed\") }\n",
-		"notes.zzq": "ignored edit\n",
+		"notes.zzq": "1.25 2.5\n",
 	})
 	out, err = run(t, root, "status", "--json")
 	if err != nil {

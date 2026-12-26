@@ -28,6 +28,12 @@ func editFixture(t *testing.T, refresher Refresher) (*Server, string) {
 // test can make the index disagree with the disk.
 func editFixtureWith(t *testing.T, refresher Refresher, content []byte, indexedPath, hash string) (*Server, string) {
 	t.Helper()
+	return editFixtureSpan(t, refresher, content, indexedPath, hash, 5)
+}
+
+// editFixtureSpan is editFixtureWith with Add ending on line addEnd.
+func editFixtureSpan(t *testing.T, refresher Refresher, content []byte, indexedPath, hash string, addEnd int) (*Server, string) {
+	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
 	codeFile := filepath.Join(dir, "calc.go")
@@ -60,7 +66,7 @@ func editFixtureWith(t *testing.T, refresher Refresher, content []byte, indexedP
 	}
 	for _, sym := range []model.Symbol{
 		{FileID: fileID, Name: "Add", Kind: model.KindFunction, FQN: "calc:Add",
-			Range:      model.Range{Start: model.Position{Line: 3}, End: model.Position{Line: 5}},
+			Range:      model.Range{Start: model.Position{Line: 3}, End: model.Position{Line: addEnd}},
 			Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode},
 		{FileID: fileID, Name: "Multiply", Kind: model.KindFunction, FQN: "calc:Multiply",
 			Range:      model.Range{Start: model.Position{Line: 7}, End: model.Position{Line: 9}},

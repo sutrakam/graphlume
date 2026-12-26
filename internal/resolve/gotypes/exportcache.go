@@ -82,15 +82,23 @@ func newExportCache(l *loader, override string) *exportCache {
 	c := &exportCache{l: l, keys: map[*types.Package]string{}, limit: maxCacheBytes}
 	base := override
 	if base == "" {
-		uc, err := os.UserCacheDir()
-		if err != nil || uc == "" {
+		if base = ExportCacheDir(); base == "" {
 			return c
 		}
-		base = filepath.Join(uc, "graphlume", "gotypes")
 	}
 	c.base = base
 	c.dir = filepath.Join(base, exeFingerprint()[:16])
 	return c
+}
+
+// ExportCacheDir is where the checked dependencies are kept between runs, one
+// directory per GraphLume build; "" when this user has no cache directory.
+func ExportCacheDir() string {
+	uc, err := os.UserCacheDir()
+	if err != nil || uc == "" {
+		return ""
+	}
+	return filepath.Join(uc, "graphlume", "gotypes")
 }
 
 func (c *exportCache) on() bool { return c != nil && c.dir != "" }

@@ -1,6 +1,14 @@
 # CUDA: the C++ rules (fixtures/langs/cpp): structs with a body (class) and functions, including __device__ and __global__
-# kernels (function). Not definitions: a field, a parameter, a local, a kernel launch.
+# kernels (function); one defined under a qualified name (Ctx::run) is method. Not definitions: a field, a parameter, a local, a kernel launch.
 kernels.cu	4	class	Vec3
 kernels.cu	8	function	dot
 kernels.cu	12	function	lengths
 kernels.cu	19	function	launch
+members.cu	3	package	gpu
+members.cu	4	class	Ctx
+members.cu	8	function	size
+members.cu	15	function	maxv
+members.cu	17	method	Ctx
+members.cu	19	method	run
+members.cu	25	method	data
+members.cu	27	method	kernel

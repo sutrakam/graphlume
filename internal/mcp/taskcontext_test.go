@@ -133,7 +133,7 @@ func TestTaskContextDefaultsToMediumConfidence(t *testing.T) {
 		"min_confidence": "medium",
 	}))
 
-	if resDefault != resMedium {
+	if withoutStanding(resDefault) != withoutStanding(resMedium) {
 		t.Errorf("omitting min_confidence differs from min_confidence='medium':\ndefault:\n%s\nmedium:\n%s",
 			resDefault, resMedium)
 	}

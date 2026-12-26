@@ -12,7 +12,9 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,8 +38,19 @@ const (
 const (
 	// busy is how long a write waits for another process's.
 	busy = 5 * time.Millisecond
-	// KeepDays is how long rows are kept.
+	// KeepDays is how long rows are kept: gain counts savings over them.
 	KeepDays = 90
+	// sessionKeep is how long the rows only a running session is asked about
+	// are kept. No question looks back further than SessionWindow, and one
+	// GraphLume answer writes up to maxFocus of them.
+	sessionKeep = 2 * SessionWindow
+	// pruneOnOpen is how many of a table's oldest rows one open looks at, so
+	// that a ledger with months of rows to drop costs a tool call no more than
+	// a few milliseconds and is caught up with over the next calls.
+	pruneOnOpen = 500
+	// pruneBatch is how many rows one statement of Prune deletes: time spent
+	// before a deadline is then not lost with it.
+	pruneBatch = 2000
 	// maxSession bounds a session id, which comes from outside.
 	maxSession = 64
 )
@@ -89,8 +102,34 @@ func session(s string) string {
 // SessionKey is a session id as the ledger keeps it.
 func SessionKey(s string) string { return session(s) }
 
-// Ledger is an open hooks.db.
-type Ledger struct{ db *store.DB }
+// Ledger is an open hooks.db. With tx set its writes go into that
+// transaction (see inTx).
+type Ledger struct {
+	db *store.DB
+	tx *sql.Tx
+}
+
+// exec runs one write.
+func (l *Ledger) exec(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	if l.tx != nil {
+		return l.tx.ExecContext(ctx, query, args...)
+	}
+	return l.db.ExecWrite(ctx, query, args...)
+}
+
+// inTx runs write on a ledger whose writes are one transaction, kept when
+// write returns nil: a commit for each row is what writing many of them costs.
+func (l *Ledger) inTx(ctx context.Context, write func(*Ledger) error) error {
+	tx, err := l.db.BeginWrite(ctx)
+	if err != nil {
+		return err
+	}
+	if err := write(&Ledger{db: l.db, tx: tx}); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
 
 // safe refuses a ledger that is not a file of the project's own. A checkout
 // can hold a link in place of the directory, the file or either of the files
@@ -113,7 +152,10 @@ func safe(root string) error {
 }
 
 // Open opens the ledger of the project at root, creating it if needed.
-func Open(ctx context.Context, root string) (*Ledger, error) {
+func Open(ctx context.Context, root string) (*Ledger, error) { return openWait(ctx, root, busy) }
+
+// openWait is Open with writes that wait up to wait for another process's.
+func openWait(ctx context.Context, root string, wait time.Duration) (*Ledger, error) {
 	if err := safe(root); err != nil {
 		return nil, err
 	}
@@ -123,7 +165,7 @@ func Open(ctx context.Context, root string) (*Ledger, error) {
 	if fi, err := os.Lstat(Path(root)); err == nil && fi.Size() == 0 && time.Since(fi.ModTime()) > time.Minute {
 		_ = os.Remove(Path(root))
 	}
-	db, err := store.OpenHooksDB(ctx, Path(root), busy)
+	db, err := openCreated(ctx, wait, func() (*store.DB, error) { return store.OpenHooksDB(ctx, Path(root), wait) })
 	if err != nil {
 		return nil, err
 	}
@@ -131,10 +173,41 @@ func Open(ctx context.Context, root string) (*Ledger, error) {
 	// What the hook spooled comes first, so the ledger reads in the order
 	// things happened (spool.go).
 	l.drain(ctx, root)
+	l.pruneOldest(ctx, time.Now())
 	return l, nil
 }
 
-// OpenReadOnly opens an existing ledger; a missing one is fs.ErrNotExist.
+// createWait is how long an open waits for the first page of a ledger that
+// another process is creating in place, as an earlier build does (see
+// store.OpenHooksDB). SQLite writes it within a few milliseconds.
+const createWait = 100 * time.Millisecond
+
+// openCreated is open, tried again while another process is creating the
+// file. Two agents that start together both open the ledger for the first
+// time, and the second could find the file the first had just made still
+// empty, and report it as corrupt, or be refused the switch to WAL, for which
+// SQLite does not wait. An empty file is given createWait at least; a busy one
+// only wait, which for the hook is short because it spools instead.
+func openCreated(ctx context.Context, wait time.Duration, open func() (*store.DB, error)) (*store.DB, error) {
+	for start := time.Now(); ; {
+		db, err := open()
+		spent := time.Since(start)
+		switch {
+		case errors.Is(err, store.ErrEmptyFile) && spent < max(wait, createWait):
+		case store.IsBusy(err) && spent < wait:
+		default:
+			return db, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+
+// OpenReadOnly opens an existing ledger; a missing one is fs.ErrNotExist, and
+// so is one that holds nothing yet, not even its tables.
 func OpenReadOnly(ctx context.Context, root string) (*Ledger, error) {
 	if err := safe(root); err != nil {
 		return nil, err
@@ -147,7 +220,10 @@ func OpenReadOnly(ctx context.Context, root string) (*Ledger, error) {
 			_ = l.Close()
 		}
 	}
-	db, err := store.OpenHooksDBReadOnly(ctx, Path(root))
+	db, err := openCreated(ctx, 0, func() (*store.DB, error) { return store.OpenHooksDBReadOnly(ctx, Path(root)) })
+	if errors.Is(err, store.ErrEmptyFile) {
+		return nil, fmt.Errorf("%w: %w", fs.ErrNotExist, err)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -163,22 +239,68 @@ func (l *Ledger) Add(ctx context.Context, r Row) error {
 	if r.ExitCode != nil {
 		exit = sql.NullInt64{Int64: int64(*r.ExitCode), Valid: true}
 	}
-	_, err := l.db.ExecWrite(ctx, `INSERT INTO hook_rewrites
+	_, err := l.exec(ctx, `INSERT INTO hook_rewrites
 		(session_id, ts, tool_name, orig_cmd_hash, route_target, raw_bytes, compressed_bytes, exit_code, tee_path)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		session(r.Session), r.Time.Unix(), r.Tool, r.Hash, r.Route, r.Raw, r.Compressed, exit, r.TeePath)
 	return err
 }
 
-// Prune deletes rows older than KeepDays.
+// kept is how long each table's rows are.
+var kept = []struct {
+	table string
+	keep  time.Duration
+}{
+	{"hook_focus", sessionKeep},
+	{"hook_shown", sessionKeep},
+	{"hook_searches", sessionKeep},
+	{"hook_reads", KeepDays * 24 * time.Hour},
+	{"hook_rewrites", KeepDays * 24 * time.Hour},
+	{"telemetry_events", KeepDays * 24 * time.Hour},
+	{"hook_repeats", KeepDays * 24 * time.Hour},
+}
+
+// Prune deletes the rows kept for longer than their table keeps them.
 func (l *Ledger) Prune(ctx context.Context, now time.Time) error {
-	cut := now.AddDate(0, 0, -KeepDays).Unix()
-	for _, q := range []string{`DELETE FROM hook_rewrites WHERE ts < ?`, `DELETE FROM hook_focus WHERE ts < ?`, `DELETE FROM hook_reads WHERE ts < ?`, `DELETE FROM hook_searches WHERE ts < ?`} {
-		if _, err := l.db.ExecWrite(ctx, q, cut); err != nil && !missingTable(err) {
-			return err
+	for _, k := range kept {
+		for {
+			res, err := l.exec(ctx, `DELETE FROM `+k.table+` WHERE id IN (SELECT id FROM `+k.table+` WHERE ts < ? LIMIT ?)`,
+				now.Add(-k.keep).Unix(), pruneBatch)
+			if missingTable(err) {
+				break
+			}
+			if err != nil {
+				return err
+			}
+			if n, err := res.RowsAffected(); err != nil || n < pruneBatch {
+				break
+			}
 		}
 	}
 	return nil
+}
+
+// pruneOldest is Prune over the first pruneOnOpen rows of each table, for
+// every open: rows are written in the order of their time, so the oldest come
+// first, and one read says that there is nothing to drop. Best effort.
+func (l *Ledger) pruneOldest(ctx context.Context, now time.Time) {
+	var due []string
+	for _, k := range kept {
+		due = append(due, fmt.Sprintf(`COALESCE((SELECT ts FROM %s ORDER BY id LIMIT 1) < %d, 0)`, k.table, now.Add(-k.keep).Unix()))
+	}
+	var any bool
+	if err := l.db.QueryRowContext(ctx, `SELECT `+strings.Join(due, " OR ")).Scan(&any); err != nil || !any {
+		return
+	}
+	_ = l.inTx(ctx, func(l *Ledger) error {
+		for _, k := range kept {
+			if _, err := l.exec(ctx, `DELETE FROM `+k.table+` WHERE ts < ? AND id IN (SELECT id FROM `+k.table+` ORDER BY id LIMIT ?)`,
+				now.Add(-k.keep).Unix(), pruneOnOpen); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // Record opens the ledger, writes one row and closes it. It is dropped

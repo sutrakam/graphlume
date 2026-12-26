@@ -31,7 +31,7 @@ func newDiscoverCmd(g *Global) *cobra.Command {
 		Use:   "discover",
 		Short: "Find what the Claude Code hook shortened, and what it could have",
 		Long: `Reads Claude Code's transcripts of this project (~/.claude/projects) on this
-machine and reports, in three parts:
+machine and reports, in four parts:
 
   Already optimized   calls the hook wrapped or answered, matched to
                       .graphlume/hooks.db by session and hash
@@ -39,6 +39,8 @@ machine and reports, in three parts:
                       .graphlume/pipeline.toml
   Missed navigation   whole-file Reads of long indexed files, and one indexed
                       name searched for again and again
+  Where text came from  every result by how it was asked for, and how much of
+                      it the same agent had already been shown
 
 A missed saving is an estimate: the hook's own code, run on the result the
 transcript holds. Commands are named by program and subcommand only. Nothing is
@@ -102,6 +104,31 @@ stored or sent.
 	return cmd
 }
 
+// renderSources prints where the text came from. Most of it can come by ways
+// the hook leaves alone, and the parts above say nothing of those.
+func renderSources(out io.Writer, rep *discover.Report) error {
+	var total int64
+	for _, s := range rep.Sources {
+		total += s.Tokens
+	}
+	if total == 0 {
+		return nil
+	}
+	_, _ = fmt.Fprintf(out, "\n4. Where the Text Came From\n")
+	tw := tabwriter.NewWriter(out, 0, 8, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "   SOURCE\tCALLS\tTOKENS\tSHARE")
+	for _, s := range rep.Sources {
+		_, _ = fmt.Fprintf(tw, "   %s\t%s\t%s\t%d%%\n", s.Kind, humanCount(s.Calls), humanCount(s.Tokens), (100*s.Tokens+total/2)/total)
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintf(out, "   %s tokens (%d%%) were text the same agent had already been shown.\n"+
+		"   The hook shortens single commands and Reads; chains, pipes and scripts run as written.\n",
+		humanCount(rep.Repeated), (100*rep.Repeated+total/2)/total)
+	return err
+}
+
 func renderDiscover(out io.Writer, rep *discover.Report, found bool) error {
 	_, _ = fmt.Fprintf(out, "GraphLume discover: %s\n", rep.Repo)
 	if !found {
@@ -158,6 +185,9 @@ func renderDiscover(out io.Writer, rep *discover.Report, found bool) error {
 		if err := tw.Flush(); err != nil {
 			return err
 		}
+	}
+	if err := renderSources(out, rep); err != nil {
+		return err
 	}
 	_, err := fmt.Fprintf(out, "\nEstimated tokens missed: %s (%s)\n", humanCount(rep.Missed), rep.Basis)
 	return err

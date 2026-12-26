@@ -39,7 +39,7 @@ func TestGuardCallerCountReadsARealIndex(t *testing.T) {
 		t.Fatalf("Save has %d distinct callers, want 2 (Settle and Refund)", n)
 	}
 
-	found := checkIndexBlastRadius(ctx, dbPath, map[string]bool{"svc/repo.go": true}, 2)
+	found := indexChecks(ctx, dbPath, map[string]map[string]bool{"svc/repo.go": nil}, 2)
 	if len(found) != 1 || found[0].RuleID != diffguard.RuleUncoveredBlastRadius || found[0].BeforeCnt != 2 {
 		t.Fatalf("blast radius over svc/repo.go = %+v, want one %s finding with 2 callers", found, diffguard.RuleUncoveredBlastRadius)
 	}

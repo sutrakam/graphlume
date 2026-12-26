@@ -7,13 +7,17 @@ import (
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/langdetect"
+	"github.com/sutrakam/graphlume/internal/parse/templates"
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // embeddingLanguages are the host grammars whose files can carry another
-// language: an .mdx file is markdown with JavaScript modules in it, a .razor or
-// .cshtml file is HTML with C# in it. The file name decides which files do.
-var embeddingLanguages = map[string]bool{"markdown": true, "html": true}
+// language: an .mdx file is markdown with JavaScript modules in it, an .html page
+// has scripts in it, a .razor or .cshtml file is HTML with C# in it. The file
+// name decides which files do. A .sql file is read again as text, for the
+// statements its grammar has no rule for (lang_sql_text.go).
+var embeddingLanguages = map[string]bool{"markdown": true, "html": true, "sql": true}
 
 // embeddedParser reads the code embedded in a markup file and adds what it
 // declares and uses to the host language's own result, the way sfcParser does
@@ -32,7 +36,13 @@ func (p *embeddedParser) Parse(ctx context.Context, path string, src []byte) (*R
 	// The mark is blanked in place, so the embedded scanners see the same
 	// columns on line 1 as in a file without it.
 	src = langdetect.BlankBOM(src)
+	if res.Language == "sql" {
+		addTransactSQL(res, normalizeLoneCR(src))
+		return res, nil
+	}
 	switch strings.ToLower(filepath.Ext(path)) {
+	case ".html", ".htm", ".xhtml":
+		return res, p.page(ctx, path, normalizeLoneCR(src), res)
 	case ".mdx":
 		return res, p.mdx(ctx, path, normalizeLoneCR(src), res)
 	case ".razor", ".cshtml":
@@ -100,6 +110,86 @@ func (p *embeddedParser) mdx(ctx context.Context, path string, src []byte, res *
 	if sub != nil {
 		mergeShifted(res, sub, blockShift{})
 		res.Symbols = dropShadowedBindings(res.Symbols)
+	}
+	return nil
+}
+
+// inlineHandler is an event attribute of an element: onclick="load(1)". Group 1
+// is the value.
+var inlineHandler = relazy.New(`(?i)\son[a-z]+\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+
+// scriptSource and scriptType read the attributes of a script element that
+// decide whether its body is a script of the page.
+var (
+	scriptSource = relazy.New(`(?i)(?:^|\s)src\s*=`)
+	scriptType   = relazy.New(`(?i)(?:^|\s)type\s*=\s*["']?\s*([^"'\s>]*)`)
+	templateMark = relazy.New(`\{\{|\{%|<%|<\?(?:php|=)`)
+)
+
+// page parses the inline scripts of an HTML page: what a page's own scripts
+// define and call, and the functions its event attributes call. A script element with
+// a src has no body of its own, one of another type (JSON, a template) is
+// data, and one a template engine fills in is not a script until it has. A
+// file that is itself a view template (templates.go) is left to that.
+func (p *embeddedParser) page(ctx context.Context, path string, src []byte, res *Result) error {
+	if templates.Handles(path) || res.Status == StatusSkipped || res.Status == StatusFailed {
+		return nil
+	}
+	inner, _ := p.registry.plainFor("javascript").(*genericParser)
+	if inner == nil {
+		return nil
+	}
+	blocks := scriptBlocks(src)
+	defined := map[string]bool{}
+	for _, b := range blocks {
+		attrs, body := src[b[2]:b[3]], src[b[4]:b[5]]
+		if len(bytes.TrimSpace(body)) == 0 || scriptSource.Match(attrs) || templateMark.Match(body) {
+			continue
+		}
+		if m := scriptType.FindSubmatch(attrs); m != nil {
+			switch strings.ToLower(string(m[1])) {
+			case "", "module", "text/javascript", "application/javascript", "text/ecmascript", "application/ecmascript", "text/babel", "text/jsx":
+			default:
+				continue
+			}
+		}
+		sub, err := inner.Parse(ctx, path, body)
+		if err != nil {
+			return err
+		}
+		if sub == nil {
+			continue
+		}
+		shift := shiftTo(src, b[4])
+		adoptBlockStatus(res, sub, shift)
+		mergeShifted(res, sub, shift)
+		for _, s := range sub.Symbols {
+			if s.Kind == model.KindFunction {
+				defined[s.Name] = true
+			}
+		}
+	}
+	if len(defined) == 0 {
+		return nil
+	}
+	masked := markupOnly(src, blocks)
+	for _, m := range inlineHandler.FindAllSubmatchIndex(masked, -1) {
+		start, end := m[2], m[3]
+		if start < 0 {
+			start, end = m[4], m[5]
+		}
+		for _, c := range bareCall.FindAllSubmatchIndex(masked[start:end], -1) {
+			name := string(masked[start+c[2] : start+c[3]])
+			if !defined[name] {
+				continue
+			}
+			at := start + c[2]
+			line, col := bytes.Count(src[:at], []byte{'\n'})+1, at-lineStart(src, at)
+			res.References = append(res.References, Reference{
+				Name: name, Kind: "reference.call", ReceiverKind: model.ReceiverBare, ArgCount: model.ArityUnknown,
+				Range: model.Range{Start: model.Position{Line: line, Col: col}, End: model.Position{Line: line, Col: col + len(name)}},
+			})
+		}
 	}
 	return nil
 }
@@ -262,6 +352,7 @@ func (p *embeddedParser) razor(ctx context.Context, path string, src []byte, res
 	}
 	for _, i := range sub.Imports {
 		i.Range = rng(i.Range)
+		i.Scopes = mapScopes(i.Scopes, rng)
 		res.Imports = append(res.Imports, i)
 	}
 	return nil

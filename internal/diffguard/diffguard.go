@@ -9,6 +9,7 @@ package diffguard
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
 	"fmt"
 	"path/filepath"
@@ -29,6 +30,10 @@ const (
 	RuleSilentErrorSwallow   = "AST003_SILENT_ERROR_SWALLOWING"
 	RuleUncoveredBlastRadius = "AST004_UNCOVERED_BLAST_RADIUS"
 	RuleBoundaryViolation    = "AST005_BOUNDARY_VIOLATION"
+	RuleSecretAdded          = "AST006_SECRET_ADDED" //nolint:gosec // G101: a rule id
+	// RuleInvariantInScope is a reminder, not a violation: the change is to
+	// code an approved invariant is about.
+	RuleInvariantInScope = "AST007_INVARIANT_IN_SCOPE"
 
 	SeverityWarn  = "warn"
 	SeverityBlock = "block"
@@ -58,6 +63,7 @@ type DiffGuard interface {
 type Engine struct {
 	mu    sync.Mutex
 	cache map[string]*compiledLang
+	read  map[factsKey]*fileFacts
 }
 
 type compiledLang struct {
@@ -160,7 +166,9 @@ type funcSpan struct {
 }
 
 type fileFacts struct {
-	funcs      map[string]*funcSpan
+	funcs map[string]*funcSpan
+	// texts are the hashes of the functions of each name, in file order.
+	texts      map[string][][sha256.Size]byte
 	weakenings []weakeningHit
 	swallows   []swallowHit
 	imports    []importHit
@@ -183,9 +191,25 @@ type importHit struct {
 	path string
 }
 
+// addText records the text of a function, its decorators included: taking
+// @requires_auth off one changes what it does.
+func (f *fileFacts) addText(name string, def *ts.Node, lang *ts.Language, src []byte) {
+	if name == "" {
+		return
+	}
+	start, end := def.StartByte(), def.EndByte()
+	if p := def.Parent(); p != nil && p.Type(lang) == "decorated_definition" {
+		start = p.StartByte()
+	}
+	for n := def.PrevSibling(); n != nil && n.Type(lang) == "decorator"; n = n.PrevSibling() {
+		start = n.StartByte()
+	}
+	f.texts[name] = append(f.texts[name], sha256.Sum256(src[start:end]))
+}
+
 func (e *Engine) analyze(ctx context.Context, lang, filePath string, src []byte) (*fileFacts, error) {
 	if len(src) == 0 {
-		return &fileFacts{funcs: map[string]*funcSpan{}}, nil
+		return &fileFacts{funcs: map[string]*funcSpan{}, texts: map[string][][sha256.Size]byte{}}, nil
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -201,7 +225,7 @@ func (e *Engine) analyze(ctx context.Context, lang, filePath string, src []byte)
 	}
 	defer tree.Release()
 
-	facts := &fileFacts{funcs: make(map[string]*funcSpan)}
+	facts := &fileFacts{funcs: make(map[string]*funcSpan), texts: make(map[string][][sha256.Size]byte)}
 	matches := c.query.Execute(tree)
 
 	// Pass 1: collect function spans so calls/swallows can be attributed to enclosing symbols.
@@ -210,7 +234,7 @@ func (e *Engine) analyze(ctx context.Context, lang, filePath string, src []byte)
 	var javaTestNext bool
 
 	for _, m := range matches {
-		var funcNode, nameNode *ts.Node
+		var funcNode, nameNode, changeNode, changeName *ts.Node
 		var annName string
 		for _, cap := range m.Captures {
 			switch cap.Name {
@@ -218,12 +242,19 @@ func (e *Engine) analyze(ctx context.Context, lang, filePath string, src []byte)
 				funcNode = cap.Node
 			case "func.name":
 				nameNode = cap.Node
+			case "change.def":
+				changeNode = cap.Node
+			case "change.name":
+				changeName = cap.Node
 			case "ann.name":
 				annName = strings.TrimSpace(cap.Node.Text(src))
 			}
 		}
 		if annName == "Test" || annName == "ParameterizedTest" {
 			javaTestNext = true
+		}
+		if changeNode != nil && changeName != nil {
+			facts.addText(strings.TrimSpace(changeName.Text(src)), changeNode, c.lang, src)
 		}
 		if funcNode != nil && nameNode != nil {
 			name := strings.TrimSpace(nameNode.Text(src))
@@ -238,6 +269,7 @@ func (e *Engine) analyze(ctx context.Context, lang, filePath string, src []byte)
 					isTest:    isTest,
 				}
 				facts.funcs[name] = fs
+				facts.addText(name, funcNode, c.lang, src)
 				spans = append(spans, fs)
 			}
 		}
@@ -431,11 +463,7 @@ func (e *Engine) CheckFile(ctx context.Context, lang string, path string, baseCo
 	if norm == "" {
 		return nil, nil // Unsupported extension is not an error for diff guard.
 	}
-	baseFacts, err := e.analyze(ctx, norm, path, baseContent)
-	if err != nil {
-		return nil, err
-	}
-	headFacts, err := e.analyze(ctx, norm, path, headContent)
+	baseFacts, headFacts, err := e.bothFacts(ctx, norm, path, baseContent, headContent)
 	if err != nil {
 		return nil, err
 	}
@@ -588,11 +616,7 @@ func (e *Engine) CheckBoundary(ctx context.Context, lang, path string, baseConte
 	if norm == "" {
 		return nil, nil
 	}
-	baseFacts, err := e.analyze(ctx, norm, path, baseContent)
-	if err != nil {
-		return nil, err
-	}
-	headFacts, err := e.analyze(ctx, norm, path, headContent)
+	baseFacts, headFacts, err := e.bothFacts(ctx, norm, path, baseContent, headContent)
 	if err != nil {
 		return nil, err
 	}

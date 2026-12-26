@@ -246,6 +246,11 @@ func (o *OpenTrees) parserFor(path string) (*genericParser, error) {
 	if gp.entry.Name == "python" && notebook.Is(path) {
 		return nil, fmt.Errorf("parse: no syntax tree is kept for notebook %s", path)
 	}
+	if readsWritten[gp.entry.Name] || lineRewriters[gp.entry.Name] != nil {
+		// What is parsed is not the text an edit's offsets and a name's bytes
+		// are of; see mask_written.go.
+		return nil, fmt.Errorf("parse: no syntax tree is kept for %s: its text is adjusted before it is parsed", path)
+	}
 	return gp, nil
 }
 

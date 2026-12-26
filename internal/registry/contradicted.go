@@ -17,32 +17,56 @@ import (
 // honojs/hono: `c.header(...)` at middleware/cors/index.ts:161 had an exact
 // edge to Context.header and a medium heuristic edge to HonoRequest.header,
 // and callers listed both.
-const contradictedSQL = `
+//
+// It reads edges, not edges_v, whose evidence_file is computed from the file id
+// and so has no index: each heuristic edge then read every edge of the run, 850
+// CPU seconds of one branch switch in a repository of 4,900 files. It starts
+// from the files a compiler read (CROSS JOIN keeps that order) and takes each
+// one's edges by its id, and by its path those written before the run held the
+// file. The two are separate statements because an OR of them is answered from
+// neither index.
+//
+// `+h.index_run_id`: a file's id belongs to one run, and without the plus the
+// planner may read the run's edges instead of the file's.
+var contradictedSQL = contradictedIn(`h.evidence_file_id = hf.id AND +h.index_run_id = hf.index_run_id`) + `
+	 UNION ALL ` + contradictedIn(`h.evidence_path = hf.path AND h.index_run_id = hf.index_run_id AND h.evidence_file_id IS NULL`)
+
+// contradictedIn is contradictedSQL for the edges h that inFile, a condition on
+// h, places in the file hf.
+func contradictedIn(inFile string) string {
+	return `
 	SELECT h.id
-	  FROM edges_v h
-	  JOIN symbols hd ON hd.id = h.dst_id
-	  JOIN files hf ON hf.index_run_id = h.index_run_id AND hf.path = h.evidence_file
-	  JOIN compiler_coverage cc ON cc.index_run_id = h.index_run_id AND cc.file_id = hf.id
-	 WHERE h.index_run_id = ?1
-	   AND h.source <> 'compiler'
-	   AND h.kind IN ('CALLS','INSTANTIATES')
-	   AND NOT EXISTS (
-	       SELECT 1 FROM edges_v x
-	        WHERE x.index_run_id = h.index_run_id AND x.evidence_file = h.evidence_file
-	          AND x.evidence_line = h.evidence_line AND x.source = 'compiler'
-	          AND x.kind IN ('CALLS','INSTANTIATES') AND x.dst_id = h.dst_id)
-	   AND (SELECT COUNT(*) FROM edges_v x JOIN symbols xd ON xd.id = x.dst_id
-	         WHERE x.index_run_id = h.index_run_id AND x.evidence_file = h.evidence_file
-	           AND x.evidence_line = h.evidence_line AND x.source = 'compiler'
-	           AND x.kind IN ('CALLS','INSTANTIATES') AND xd.name = hd.name) >=
+	  FROM compiler_coverage cc
+	 CROSS JOIN files hf ON hf.id = cc.file_id AND hf.index_run_id = cc.index_run_id
+	 CROSS JOIN edges h ON ` + inFile + `
+	 CROSS JOIN symbols hd ON hd.id = h.dst_id
+	 WHERE cc.index_run_id = ?1
+	   AND h.source_id <> 1
+	   AND h.kind_id IN (` + callKindIDs + `)
+	   AND NOT EXISTS (SELECT 1 FROM (` + provenOnLine + `) p WHERE p.dst_id = h.dst_id)
+	   AND EXISTS (SELECT 1 FROM (` + provenOnLine + `) p CROSS JOIN symbols pd ON pd.id = p.dst_id
+	         WHERE pd.name = hd.name)
+	   AND (SELECT COUNT(*) FROM (` + provenOnLine + `) p CROSS JOIN symbols pd ON pd.id = p.dst_id
+	         WHERE pd.name = hd.name) >=
 	       (SELECT COUNT(*) FROM symbol_references r
 	         WHERE r.index_run_id = h.index_run_id AND r.file_id = hf.id
 	           AND r.start_line = h.evidence_line AND r.name = hd.name)
-	   AND EXISTS (SELECT 1 FROM edges_v x JOIN symbols xd ON xd.id = x.dst_id
-	         WHERE x.index_run_id = h.index_run_id AND x.evidence_file = h.evidence_file
-	           AND x.evidence_line = h.evidence_line AND x.source = 'compiler'
-	           AND x.kind IN ('CALLS','INSTANTIATES') AND xd.name = hd.name)
-	   AND (?2 IS NULL OR h.evidence_file IN (SELECT value FROM json_each(?2)))`
+	   AND (?2 IS NULL OR hf.path IN (SELECT value FROM json_each(?2)))`
+}
+
+const (
+	callKindIDs = `SELECT id FROM edge_kinds WHERE name IN ('CALLS','INSTANTIATES')`
+
+	// provenOnLine lists what the compiler's call edges on the line of the edge
+	// h, in the file hf, bind to. source_id = 1 selects idx_edges_compiler.
+	provenOnLine = `SELECT dst_id FROM edges
+	           WHERE source_id = 1 AND index_run_id = h.index_run_id AND evidence_file_id = hf.id
+	             AND evidence_line = h.evidence_line AND kind_id IN (` + callKindIDs + `)
+	          UNION ALL
+	          SELECT dst_id FROM edges
+	           WHERE source_id = 1 AND index_run_id = h.index_run_id AND evidence_file_id IS NULL AND evidence_path = hf.path
+	             AND evidence_line = h.evidence_line AND kind_id IN (` + callKindIDs + `)`
+)
 
 // WithdrawContradictedCalls removes, run-wide, the heuristic call edges a
 // compiler proved false (see contradictedSQL) and re-binds each reference that

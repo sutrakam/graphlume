@@ -29,6 +29,12 @@ const (
 	ByEnclosing
 	// ByFileAnchor: the file's own top-level code.
 	ByFileAnchor
+	// ByHeader: the only definition of that name whose header, from its first
+	// annotation to its body, holds the line.
+	ByHeader
+	// ByExtent: a definition the compiler named, found by its extent in this
+	// index because the compiler's indexer records none.
+	ByExtent
 )
 
 func (m Match) String() string {
@@ -45,13 +51,19 @@ func (m Match) String() string {
 		return "enclosing definition"
 	case ByFileAnchor:
 		return "file"
+	case ByHeader:
+		return "declaration header"
+	case ByExtent:
+		return "extent"
 	default:
 		return "none"
 	}
 }
 
 // Direct reports whether m places the endpoint exactly where the compiler did.
-func (m Match) Direct() bool { return m == BySymbol || m == ByLineAndName }
+func (m Match) Direct() bool {
+	return m == BySymbol || m == ByLineAndName || m == ByHeader || m == ByExtent
+}
 
 // Confidence is c for an edge whose least direct endpoint was found by m: an
 // exact edge with a mapped endpoint is high. It never raises c. Unchanged

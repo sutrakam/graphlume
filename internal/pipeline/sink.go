@@ -258,9 +258,10 @@ func (s *RegistrySink) writeFileRows(ctx context.Context, facts FileFacts) error
 
 	for _, imp := range facts.Imports {
 		if err := s.writer.AddImport(ctx, fileID, registry.Import{
-			Path:  imp.Path,
-			Alias: imp.Alias,
-			Line:  imp.Range.Start.Line,
+			Path:   imp.Path,
+			Alias:  imp.Alias,
+			Line:   imp.Range.Start.Line,
+			Scopes: imp.Scopes,
 		}); err != nil {
 			return fmt.Errorf("add import %s in %s: %w", imp.Path, f.Path, err)
 		}
@@ -282,6 +283,9 @@ func (s *RegistrySink) writeFileRows(ctx context.Context, facts FileFacts) error
 			ReceiverGeneric: ref.ReceiverGeneric,
 			Header:          ref.Header,
 			TypeArgs:        ref.TypeArgs,
+			Nested:          ref.Nested,
+			NestedOwner:     ref.NestedOwner,
+			Outside:         ref.Outside,
 		}); err != nil {
 			return fmt.Errorf("add reference %s in %s: %w", ref.Name, f.Path, err)
 		}

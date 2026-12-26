@@ -165,7 +165,7 @@ func (s *Server) packAction(ctx context.Context, req *sdk.CallToolRequest, args 
 			continue
 		}
 		secs = append(secs, gctx.PackSection{Part: gctx.PackPartCited, Label: label,
-			Body: numberedLines(f.maskValues(string(f.Src)), c.Start, c.End)})
+			Body: numberedLines(f.redacted(string(f.Src)), c.Start, c.End)})
 	}
 
 	// Symbols: the named ones, then the identifiers of the task that are
@@ -240,7 +240,7 @@ func (s *Server) packAction(ctx context.Context, req *sdk.CallToolRequest, args 
 		if perr != nil {
 			continue
 		}
-		secs = append(secs, gctx.PackSection{Part: gctx.PackPartDeclarations, Label: p, Body: f.maskValues(string(pruned))})
+		secs = append(secs, gctx.PackSection{Part: gctx.PackPartDeclarations, Label: p, Body: f.redacted(string(pruned))})
 	}
 
 	plan := gctx.PlanPack(secs, budget)
@@ -250,6 +250,7 @@ func (s *Server) packAction(ctx context.Context, req *sdk.CallToolRequest, args 
 		Summary: fmt.Sprintf("Pack of %d section(s), about %d of %d estimated tokens.",
 			len(plan.Sections), plan.Tokens(), budget),
 		wholeExcerpt: true,
+		repeatable:   true,
 	}
 	for _, sec := range plan.Sections {
 		resp.Items = append(resp.Items, Item{Kind: "pack_section", Why: sec.Part, Excerpt: sec.Text})

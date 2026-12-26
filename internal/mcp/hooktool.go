@@ -10,6 +10,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/sutrakam/graphlume/internal/claudeconfig"
+	"github.com/sutrakam/graphlume/internal/hookledger"
 	"github.com/sutrakam/graphlume/internal/hookrouter"
 )
 
@@ -43,8 +44,11 @@ func hookInputFrom(args map[string]any) HookInput {
 		}
 		return s
 	}
-	in := HookInput{ToolName: str("tool_name"), CWD: str("cwd"), SessionID: str("session_id"), ToolInput: map[string]any{},
-		Partial: str("keys") != claudeconfig.HookMCPKeys}
+	_, agentGiven := args["agent_id"]
+	in := HookInput{ToolName: str("tool_name"), CWD: str("cwd"), SessionID: hookledger.ConversationID(str("session_id"), str("agent_id")),
+		AgentID: str("agent_id"), AgentUnknown: !agentGiven,
+		ToolInput: map[string]any{},
+		Partial:   str("keys") != claudeconfig.HookMCPKeys}
 	for _, k := range hookStrings {
 		if v := str(k); v != "" {
 			in.ToolInput[k] = v
@@ -89,7 +93,7 @@ func (s *Server) registerHookTool() {
 	}
 	logic := hookToolHandler(s.deps.HookPreTool)
 	props := map[string]any{}
-	for _, keys := range [][]string{{"tool_name", "cwd", "session_id", "keys"}, hookStrings, hookNumbers, hookBools} {
+	for _, keys := range [][]string{{"tool_name", "cwd", "session_id", "agent_id", "keys"}, hookStrings, hookNumbers, hookBools} {
 		for _, k := range keys {
 			props[k] = map[string]any{"type": "string"}
 		}

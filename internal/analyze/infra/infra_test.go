@@ -711,3 +711,20 @@ func TestASourceFileIsNotAContainerBuild(t *testing.T) {
 		}
 	}
 }
+
+// A container build file is written under several conventional names; one that
+// ends in the extension of something else is that.
+func TestDockerfileNames(t *testing.T) {
+	for _, path := range []string{"Dockerfile", "dockerfile", "Dockerfile.dev", "svc/Dockerfile-prod", "Containerfile",
+		"Containerfile.dev", "api.dockerfile", "api.containerfile"} {
+		f, ok := Parse(path, []byte("FROM golang:1.25\nEXPOSE 8080\n"))
+		if !Candidate(path) || !ok || f.Format != FormatDockerfile || len(f.Units) == 0 {
+			t.Errorf("%s: candidate %v, format %q, %d units", path, Candidate(path), f.Format, len(f.Units))
+		}
+	}
+	for _, path := range []string{"dockerfile.go", "Dockerfile.dockerignore", "dockerfile-build.gradle", "dockerfiles", "dockerfile-lint.json"} {
+		if Candidate(path) {
+			t.Errorf("%s is called a Dockerfile", path)
+		}
+	}
+}

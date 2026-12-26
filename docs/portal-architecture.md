@@ -5,12 +5,13 @@ shows and how to use it, read the [portal guide](guides/portal-guide.md).
 
 ## One data path
 
-The portal has no data routes of its own. The browser page calls the REST
-surface, which calls the MCP tools in-process, so a page and an agent asking
-the same question get the same answer from the same code.
+The portal has no data routes of its own for anything a tool answers. The
+browser page calls the REST surface, which calls the MCP tools in-process, so a
+page and an agent asking the same question get the same answer from the same
+code.
 
 ```
-browser page  (internal/portal/assets: index.html, app.js, map.js, app.css)
+browser page  (internal/portal/assets: index.html, app.js, map.js, pages.js, app.css)
       │  POST /api/v1/tools/{name}
 internal/portal   guard: loopback Host, same Origin, Content-Security-Policy
       │  forwards /api/v1 in-process
@@ -26,6 +27,19 @@ internal/mcp      the tools agents call (overview, symbol, explore, graph, ...)
 return asks for it through the read-only `graph` tool rather than through a new
 route.
 
+What no agent asks has a read-only `GET` route instead, which the hub gives the
+REST handler (`restapi.Info`): settings, savings, the command list and the
+reports. The reports run the command itself in this process
+(`internal/cli/portal_reports.go`), with the command, its subcommand and its
+flags fixed there and only values taken from the address. The command list is
+built from the command tree (`internal/cli/portal_commands.go`);
+`TestEveryCommandHasAPlaceInThePortal` fails when a command is added without
+saying which page answers it or when to run it.
+
+`pages.js` draws those pages with the parts `app.js` hands it. It imports
+nothing: each asset is served under a name that holds its own hash, so two that
+import each other could not be named.
+
 ## The hub
 
 `graphlume ui` serves the portal from a hub (`internal/uihub`): one process
@@ -35,6 +49,10 @@ that holds every attached index and serves each under `/p/<id>/`.
 GET  /p/<id>/…              the embedded page (portal.Assets), for any id
 GET  /p/<id>/api/v1/revision   answer-state token from stats and HEAD, opens no runtime; the page's freshness poll (session)
 GET  /p/<id>/api/v1/source?path&from&to   numbered lines of one file from the index's stored (redacted) text, never the working copy; opens no runtime (session)
+GET  /p/<id>/api/v1/config    the settings in force and what set each one (session)
+GET  /p/<id>/api/v1/savings?days   what the local ledgers say was kept out of context (session)
+GET  /p/<id>/api/v1/commands  every command from the CLI's own help, with the page that answers it or when to use it (session)
+GET  /p/<id>/api/v1/reports/<name>?…   languages, indexers, notes or compat: the JSON of the read-only command behind it; `422` with the command's own reason when it refuses, `404` for any other name (session)
 *    /p/<id>/api/v1/…       that project's runtime: the REST handler above (session)
 GET  /api/v1/hub            health: name, hub: true, version, pid, authorised (never the token)
 GET  /login?code=…          trades a one-time code for the session cookie

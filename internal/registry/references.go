@@ -63,6 +63,12 @@ type Reference struct {
 	// migration 0045. A Swift call's holds its argument labels instead
 	// (model.SwiftCallLabels).
 	TypeArgs string
+
+	// Nested, NestedOwner and Outside say how the name relates to the
+	// definitions the file nests in functions and blocks; for the first two,
+	// ValueLine and ValueCol are where the definition starts. See
+	// parse.Reference.
+	Nested, NestedOwner, Outside bool
 }
 
 func (r Reference) flags() int {
@@ -73,6 +79,15 @@ func (r Reference) flags() int {
 	if r.ReceiverGeneric {
 		f |= model.ReferenceFlagReceiverGeneric
 	}
+	if r.Nested {
+		f |= model.ReferenceFlagNested
+	}
+	if r.NestedOwner {
+		f |= model.ReferenceFlagNestedOwner
+	}
+	if r.Outside {
+		f |= model.ReferenceFlagOutside
+	}
 	return f | r.Header.Flags()
 }
 
@@ -82,6 +97,10 @@ type Import struct {
 	Path   string
 	Alias  string
 	Line   int
+
+	// Scopes is the parts of the file the import holds in; empty for the
+	// whole file. See parse.Import.Scopes and migration 0054.
+	Scopes []model.Range
 }
 
 // Resolution records what happened to a reference.
@@ -173,9 +192,9 @@ func replaceFileReferencesTx(
 	}
 	for _, imp := range imports {
 		if _, err := st.exec(ctx, `
-			INSERT OR IGNORE INTO file_imports (index_run_id, file_id, path, alias, start_line)
-			VALUES (?,?,?,?,?)`,
-			runID, fileID, imp.Path, imp.Alias, imp.Line,
+			INSERT OR IGNORE INTO file_imports (index_run_id, file_id, path, alias, start_line, scopes)
+			VALUES (?,?,?,?,?,?)`,
+			runID, fileID, imp.Path, imp.Alias, imp.Line, formatScopes(imp.Scopes),
 		); err != nil {
 			return fmt.Errorf("registry: re-add import %q: %w", imp.Path, err)
 		}
@@ -194,7 +213,7 @@ func (w *Writer) AddImport(ctx context.Context, fileID int64, imp Import) error 
 	// A file may legitimately repeat an import across overlapping tag patterns;
 	// the unique constraint makes that harmless rather than fatal.
 	if _, err := w.exec(ctx, w.st.imp,
-		w.runID, fileID, imp.Path, imp.Alias, imp.Line,
+		w.runID, fileID, imp.Path, imp.Alias, imp.Line, formatScopes(imp.Scopes),
 	); err != nil {
 		return w.fail(fmt.Errorf("registry: add import %q: %w", imp.Path, err))
 	}
@@ -454,7 +473,7 @@ func (r *Registry) EachFileWithRefs(ctx context.Context, runID int64, fn func(Fi
 
 func (r *Registry) importsForFile(ctx context.Context, fileID int64) ([]Import, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT path, alias, start_line FROM file_imports WHERE file_id = ? ORDER BY path`, fileID)
+		`SELECT path, alias, start_line, scopes FROM file_imports WHERE file_id = ? ORDER BY path`, fileID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: imports for file %d: %w", fileID, err)
 	}
@@ -463,9 +482,11 @@ func (r *Registry) importsForFile(ctx context.Context, fileID int64) ([]Import, 
 	var out []Import
 	for rows.Next() {
 		imp := Import{FileID: fileID}
-		if err := rows.Scan(&imp.Path, &imp.Alias, &imp.Line); err != nil {
+		var scopes string
+		if err := rows.Scan(&imp.Path, &imp.Alias, &imp.Line, &scopes); err != nil {
 			return nil, err
 		}
+		imp.Scopes = parseScopes(scopes)
 		out = append(out, imp)
 	}
 	return out, rows.Err()
@@ -502,6 +523,9 @@ func (r *Registry) refsForFile(ctx context.Context, fileID int64) ([]Reference, 
 		ref.Block = flags&model.ReferenceFlagBlock != 0
 		ref.ReceiverGeneric = flags&model.ReferenceFlagReceiverGeneric != 0
 		ref.Header = model.HeaderPartOfFlags(flags)
+		ref.Nested = flags&model.ReferenceFlagNested != 0
+		ref.NestedOwner = flags&model.ReferenceFlagNestedOwner != 0
+		ref.Outside = flags&model.ReferenceFlagOutside != 0
 		ref.ArgCount = model.Arity(argCount)
 		ref.Reassigns = reassigns == 1
 		out = append(out, ref)
@@ -1263,6 +1287,9 @@ type ParsedCallSite struct {
 	// Header says the call is written in a definition's header, which runs
 	// in the scope the definition is written in (model.HeaderPart).
 	Header model.HeaderPart
+	// Bare says the parser read that the call has no receiver, so that Col is
+	// where the called name itself starts.
+	Bare bool
 }
 
 // ParsedCallSites returns every distinct position in a run where the parser
@@ -1288,12 +1315,12 @@ type ParsedCallSite struct {
 // either extreme.
 func (r *Registry) ParsedCallSites(ctx context.Context, runID int64) ([]ParsedCallSite, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT DISTINCT f.path, sr.start_line, sr.start_col, sr.name, sr.receiver, sr.flags & ?
+		SELECT DISTINCT f.path, sr.start_line, sr.start_col, sr.name, sr.receiver, sr.flags & ?, sr.receiver_kind = ?
 		  FROM symbol_references sr
 		  JOIN files f ON f.id = sr.file_id
 		 WHERE sr.index_run_id = ? AND sr.kind LIKE '%call%' AND sr.start_line > 0
-		 ORDER BY f.path, sr.start_line, sr.start_col, sr.name, sr.receiver, 6`,
-		model.ReferenceFlagDecorator|model.ReferenceFlagSignature, runID)
+		 ORDER BY f.path, sr.start_line, sr.start_col, sr.name, sr.receiver, 6, 7`,
+		model.ReferenceFlagDecorator|model.ReferenceFlagSignature, model.ReceiverBare, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: parsed call sites for run %d: %w", runID, err)
 	}
@@ -1303,7 +1330,7 @@ func (r *Registry) ParsedCallSites(ctx context.Context, runID int64) ([]ParsedCa
 	for rows.Next() {
 		var cs ParsedCallSite
 		var header int
-		if err := rows.Scan(&cs.Path, &cs.Line, &cs.Col, &cs.Name, &cs.Receiver, &header); err != nil {
+		if err := rows.Scan(&cs.Path, &cs.Line, &cs.Col, &cs.Name, &cs.Receiver, &header, &cs.Bare); err != nil {
 			return nil, fmt.Errorf("registry: parsed call sites for run %d: scan: %w", runID, err)
 		}
 		cs.Header = model.HeaderPartOfFlags(header)
@@ -1443,7 +1470,7 @@ func (g *compilerGroup) decide() []compilerDecision {
 	for d = range all {
 	}
 	for _, s := range sites {
-		if s.source == "compiler" {
+		if s.source == "compiler" || s.col > occCols[len(occCols)-1] { // a use starts at or before its name, so not after every one
 			continue
 		}
 		if s.resolution != "resolved" {
@@ -1480,6 +1507,8 @@ func (g *compilerGroup) decide() []compilerDecision {
 //     definition on the whole (line, name), every unbound reference there is a
 //     use of it. A bound reference in such a group is never touched.
 //   - Two definitions at one column (an overload set) settle nothing there.
+//   - A call written under an import's alias is not spelled like what it
+//     reaches. It is paired with the compiler's call at its own column.
 //
 // WHY KEYED BY NAME AND NOT BY LINE. scip.PromoteCalls has to ask "what does
 // the call ON this line reach", so it is restricted to lines the compiler
@@ -1521,6 +1550,13 @@ func (r *Registry) MarkCompilerResolutionsIn(ctx context.Context, runID int64, f
 	return r.markCompilerResolutions(ctx, runID, files, true)
 }
 
+// sameUse joins a reference to a compiler edge of its line: the reference is
+// spelled like the definition, or it is a call written under an import's alias
+// (`m()` after `from b import main as m`), which the edge's own column shows.
+const sameUse = `(r.name = s.name
+		             OR (r.receiver_kind = 'bare' AND r.start_col = e.evidence_col
+		                 AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('CALLS','INSTANTIATES'))))`
+
 // compilerSitesSQL and compilerSitesInSQL read the settlement's groups, of the
 // whole run or of the files in temp.compiler_scope. Driven from edges, the
 // small side: ~94k compiler edges against ~514k references on a real
@@ -1535,7 +1571,7 @@ const (
 		  JOIN symbol_references r
 		         ON r.file_id = ef.id
 		        AND r.start_line = e.evidence_line
-		        AND r.name = s.name
+		        AND ` + sameUse + `
 		        AND r.index_run_id = e.index_run_id
 		 WHERE e.index_run_id = ? AND e.source_id = 1 AND e.evidence_line > 0
 		 ORDER BY r.file_id, r.start_line, r.name, r.id, e.evidence_col`
@@ -1551,7 +1587,7 @@ const (
 		  JOIN symbol_references r
 		         ON r.file_id = ef.id
 		        AND r.start_line = e.evidence_line
-		        AND r.name = s.name
+		        AND ` + sameUse + `
 		        AND r.index_run_id = e.index_run_id
 		 ORDER BY r.file_id, r.start_line, r.name, r.id, e.evidence_col`
 )
@@ -1737,7 +1773,7 @@ const overturnedEdgesSQL = `
 	       SELECT 1 FROM symbol_references o
 	        WHERE o.index_run_id = r.index_run_id AND o.file_id = r.file_id
 	          AND o.start_line = r.start_line AND o.start_col = r.start_col
-	          AND o.id <> r.id AND o.resolved_symbol_id = b.old
+	          AND o.id <> r.id AND +o.resolved_symbol_id = b.old
 	          AND o.id NOT IN (SELECT rid FROM temp.compiler_bound))`
 
 // withdrawOverturned records and deletes the edges overturnedEdgesSQL selects.

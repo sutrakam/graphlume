@@ -348,6 +348,9 @@ type fileContentIndex interface {
 // read answers a whole-file Read of a long indexed file with its outline. The
 // second value is what that kept out of the context (keptOut).
 func (r *Router) read(ctx context.Context, in Input, p, key string) (*Output, int64, bool) {
+	if out, kept := r.repeatedRead(ctx, in, p, key); out != nil {
+		return out, kept, false
+	}
 	if !r.Config.ReadGuard || given(in.ToolInput, "offset") || given(in.ToolInput, "limit") || given(in.ToolInput, "pages") || readWhole(p) {
 		return nil, 0, false
 	}
@@ -598,8 +601,7 @@ func (r *Router) grep(ctx context.Context, in Input, pattern string) (*Output, i
 			return nil, 0
 		}
 	}
-	text, ok := r.lookupAnswer(ctx, pattern, fmt.Sprintf("GraphLume: %s is an indexed definition; the index has where it is defined and called. "+
-		"Your search runs as asked; this is only added to it. "+callersCaveat+"\n", pattern), false)
+	text, ok := r.lookupAnswer(ctx, pattern, r.searchHead(ctx, in, pattern, "asked"), false)
 	if !ok {
 		return nil, 0
 	}
@@ -608,6 +610,19 @@ func (r *Router) grep(ctx context.Context, in Input, pattern string) (*Output, i
 
 // callersCaveat says what a list of callers from the index can and cannot say.
 const callersCaveat = "Callers are what the index resolved when it was built: none listed means unresolved, not unused; only 'exact' is compiler-proven; a file added or edited since to call it is not in the list. "
+
+// searchHead leads the index's answer to a search for pattern, which runs as
+// it was asked or written. What the answer is, and what its callers cannot
+// say, is told whole once: an agent that still has it gets the short form.
+func (r *Router) searchHead(ctx context.Context, in Input, pattern, as string) string {
+	if in.SessionID != "" && !in.AgentUnknown {
+		if l, ok := r.ledger(ctx).(SearchExplainer); ok && l.SearchExplained(ctx, in.SessionID) {
+			return fmt.Sprintf("GraphLume: %s is an indexed definition; as before, no caller listed means unresolved, not unused.\n", pattern)
+		}
+	}
+	return fmt.Sprintf("GraphLume: %s is an indexed definition; the index has where it is defined and called. "+
+		"Your search runs as %s; this is only added to it. "+callersCaveat+"\n", pattern, as)
+}
 
 // lookupAnswer is the index's answer for one name under head: its
 // definitions and their callers. counts puts each definition's number of
@@ -701,6 +716,13 @@ func (r *Router) Classify(cmd string) Class {
 	cl.Wrappable = !r.excluded(c) && !interactive(c.args) && !machineReadable(c.args) && (cl.Configured || !showsContent[name]) &&
 		(cl.Configured || !prefixed(c.body, "git show") && !prefixed(c.body, "git diff"))
 	return cl
+}
+
+// Chained reports a command this package leaves alone for its form: more than
+// one program, a pipe, a redirection, a script. A cd in front does not count.
+func Chained(cmd string) bool {
+	_, ok := parse(cmd)
+	return !ok
 }
 
 // Identifier reports a pattern the Grep guard would look up.

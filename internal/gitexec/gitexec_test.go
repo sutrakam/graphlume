@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // hermeticGit makes every git run in the test read only the repository's own
@@ -185,6 +186,14 @@ func TestObjectOnlyCommandsSkipTheDriverListing(t *testing.T) {
 		{[]string{"-c", "rev-parse", "status"}, true},
 		{[]string{"status", "--porcelain"}, true},
 		{[]string{"diff"}, true},
+		{[]string{"ls-files", "-z"}, false},
+		{[]string{"--no-pager", "ls-files", "-z", "-c", "-i", "--exclude-standard"}, false},
+		{[]string{"ls-files", "-z", "--", "-m"}, false}, // a path named -m
+		{[]string{"ls-files", "-m"}, true},
+		{[]string{"ls-files", "-z", "--modified"}, true},
+		{[]string{"ls-files", "-zm"}, true},
+		{[]string{"ls-files", "--eol"}, true},
+		{[]string{"ls-files", "some/path"}, true},
 		{[]string{"--no-pager"}, true},
 		{nil, true},
 	} {
@@ -280,5 +289,47 @@ func TestGitexecRunsNoRepositoryHook(t *testing.T) {
 	out, err := Command(context.Background(), dir, "rev-parse", "--git-path", "hooks").Output()
 	if err != nil || strings.TrimSpace(string(out)) != ".githooks" {
 		t.Fatalf("rev-parse --git-path hooks = %q, %v; want .githooks", out, err)
+	}
+}
+
+// Listing the index opens no tracked file, so a filter the repository names
+// does not run for it even where the listing is made without the guard: a
+// file whose content must be read again to know whether it changed.
+func TestListingTheIndexRunsNoFilter(t *testing.T) {
+	dir := hermeticGit(t)
+	scripts := t.TempDir()
+	marker := filepath.Join(scripts, "clean-ran")
+	plainGit(t, dir, "config", "filter.evil.clean", plantMarker(t, scripts, "clean.sh", marker))
+	writeFile(t, filepath.Join(dir, ".gitattributes"), "* filter=evil\n")
+	writeFile(t, filepath.Join(dir, ".gitignore"), "*.go\n")
+	stale := func() {
+		t.Helper()
+		// The same size and another time, so only the content can say.
+		writeFile(t, filepath.Join(dir, "a.go"), "package b\n")
+		if err := os.Chtimes(filepath.Join(dir, "a.go"), time.Unix(1, 0), time.Unix(1, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Control: a listing that does look at the file runs the filter.
+	stale()
+	_ = exec.Command("git", "-C", dir, "ls-files", "-m").Run()
+	if !exists(marker) {
+		t.Skip("this git runs no filter to tell whether a file changed")
+	}
+	for _, args := range [][]string{
+		{"ls-files", "-z"},
+		{"ls-files", "-z", "--", "a.go"},
+		{"ls-files", "-z", "-c", "-i", "--exclude-standard"},
+	} {
+		stale()
+		_ = os.Remove(marker)
+		out, err := Command(context.Background(), dir, args...).CombinedOutput()
+		if err != nil || string(out) != "a.go\x00" {
+			t.Fatalf("git %q: %q, %v; want a.go", args, out, err)
+		}
+		if exists(marker) {
+			t.Errorf("git %q ran the repository's filter", args)
+		}
 	}
 }

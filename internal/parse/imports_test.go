@@ -1660,8 +1660,8 @@ pub fn total(x: i64) i64 {
 }
 
 // Fortran: `use` names a module, lowercased, and what of it comes in. A name brought
-// in under another name is not listed, a renaming `use` brings every public name,
-// and an intrinsic module names nothing of the repository.
+// in under another name is listed as `new=>old`, a renaming `use` brings every other
+// public name too, and an intrinsic module names nothing of the repository.
 func TestFortranImports(t *testing.T) {
 	res := parse(t, "src/stats.f90", `module stats
   use geometry
@@ -1680,10 +1680,10 @@ end module stats
 `)
 	wantRows(t, res, []string{
 		"geometry import",
-		"shapes import:area,circle",
-		"util import",
+		"shapes import:area,circle,sq=>square",
+		"util hiding:other;import:loc=>other",
 		"tools import",
-		"iso_fortran_env ",
+		"iso_fortran_env import:dp=>real64",
 		"long_module import:first,second",
 		"inner_mod import:thing",
 	})

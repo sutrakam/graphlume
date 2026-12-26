@@ -110,6 +110,31 @@ type Deps struct {
 	// current project only.
 	ListAllProjects bool
 
+	// KeepOutputs lets an answer too long to send whole be kept under
+	// .graphlume/tee, and what is kept there, the logs of the user's own
+	// commands included, be read with sandbox_query. Only a server for the
+	// person at this machine sets it.
+	KeepOutputs bool
+
+	// WriteNotes runs fn with a registry that may write the notes people and
+	// agents keep in the index. A server's own Registry is opened read-only, so
+	// that no answer can change what it answers from; the note and annotate
+	// actions write through this and nothing else does. Nil writes through
+	// Registry, for a server whose store is writable.
+	WriteNotes func(ctx context.Context, fn func(*registry.Registry) error) error
+
+	// Spared is told the size of an answer that stands for something larger,
+	// for the local savings ledger ('graphlume gain'). Nil keeps no count.
+	Spared func(ctx context.Context, a SparedAnswer)
+
+	// CallerOf names the helper agent that made the tool call with this id, ""
+	// for the main conversation, and gives the mark its conversation has from
+	// its last compaction, "" for none. Claude Code's helper agents share their
+	// parent's connection, a compacted conversation keeps its own, and nothing
+	// in a call says so; its hooks do (graphlume hook caller). Nil takes every
+	// call for the main conversation's, with all it was sent.
+	CallerOf func(callID string) (agent, forgot string)
+
 	// RepoID is the id this repository is served under on a server of
 	// several (serve --all: /r/<id>, the `project` argument). Audit lines and
 	// metrics name the repository by it; empty, they use the base name of
@@ -322,6 +347,8 @@ type Server struct {
 	// facts memoises the store reads of the provenance and notes block per
 	// (run stamp, data_version); see provmemo.go.
 	facts factsMemo
+	// communities is the last file-community report.
+	communities communitiesMemo
 
 	// taint serialises taint analyses and keeps the last one.
 	taint taintCache
@@ -610,6 +637,22 @@ func serverOptions(allowed map[string]bool) *sdk.ServerOptions {
 		// Subscriptions are tracked by the SDK; the handlers accept all.
 		SubscribeHandler:   func(context.Context, *sdk.SubscribeRequest) error { return nil },
 		UnsubscribeHandler: func(context.Context, *sdk.UnsubscribeRequest) error { return nil },
+		SetCacheable:       cacheLists,
+	}
+}
+
+// listTTLMs is how long a client may keep the tools, prompts and resources a
+// server lists. They follow from the build and the profile, both read when the
+// server starts, so a client that reconnects needs no second copy; the bound
+// is for the restart that changes one of them.
+const listTTLMs = 5 * 60 * 1000
+
+// cacheLists lets a client keep the lists. Only its own user may: a scoped
+// token's server lists what that token may use.
+func cacheLists(_ context.Context, req sdk.Request, c *sdk.Cacheable) {
+	switch req.(type) {
+	case *sdk.ListToolsRequest, *sdk.ListPromptsRequest, *sdk.ListResourcesRequest, *sdk.ListResourceTemplatesRequest:
+		c.TTLMs, c.CacheScope = listTTLMs, "private"
 	}
 }
 
@@ -713,6 +756,16 @@ func profileLists() (minimal, standard []string) {
 func ProfileTools() (minimal, standard []string) {
 	m, st := profileLists()
 	return append([]string(nil), m...), append([]string(nil), st...)
+}
+
+// DefaultProfileTools names the profile used when nothing chooses one, and the
+// tools it exposes.
+func DefaultProfileTools() (name string, tools []string) {
+	minimal, standard := ProfileTools()
+	if config.DefaultProfile == config.MCPStandard {
+		return string(config.DefaultProfile), standard
+	}
+	return string(config.DefaultProfile), minimal
 }
 
 // ProfileToolCount is how many tools the profile exposes: the figure a client
@@ -1161,22 +1214,32 @@ func (s *Server) missingSymbol(ctx context.Context, req *sdk.CallToolRequest, ru
 // size limit): the definition may well be there, so the miss is UNKNOWN, not
 // an absence. Empty when no such file holds the name.
 func (s *Server) unparsedNaming(ctx context.Context, runID int64, name string) (lead, note string) {
-	if s.deps.Registry == nil || runID == 0 {
+	where := s.unparsedWhere(ctx, runID, name)
+	if where == "" {
 		return "", ""
 	}
+	lead = fmt.Sprintf("UNKNOWN — no definition named %q is in the index, but the name occurs in %s, "+
+		"which the index holds as text only and reads no definitions from.", name, where)
+	note = "Files in a language without a definition query, and files over the size limit, are searchable " +
+		"by text but yield no symbols and no relationships: read the file named above, or use search."
+	return lead, note
+}
+
+// unparsedWhere names up to three files that hold name and that no definition
+// is read from, with their languages. Empty when there is none.
+func (s *Server) unparsedWhere(ctx context.Context, runID int64, name string) string {
+	if s.deps.Registry == nil || runID == 0 {
+		return ""
+	}
 	files, err := s.deps.Registry.UnparsedFilesNaming(ctx, runID, name, 3)
-	if err != nil || len(files) == 0 {
-		return "", ""
+	if err != nil {
+		return ""
 	}
 	where := make([]string, 0, len(files))
 	for _, f := range files {
 		where = append(where, fmt.Sprintf("%s (%s)", f.Path, f.Detail))
 	}
-	lead = fmt.Sprintf("UNKNOWN — no definition named %q is in the index, but the name occurs in %s, "+
-		"which the index holds as text only and reads no definitions from.", name, strings.Join(where, ", "))
-	note = "Files in a language without a definition query, and files over the size limit, are searchable " +
-		"by text but yield no symbols and no relationships: read the file named above, or use search."
-	return lead, note
+	return strings.Join(where, ", ")
 }
 
 // nearNameBudget bounds the look for near names: the answer is already a miss,
@@ -1282,7 +1345,9 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 	}
 	r.unseenClause = s.unseenClause(ctx, r)
 	s.stampContentHashes(ctx, r)
-	s.attachInvariants(ctx, r)
+	target := takeTarget(ctx, r, s.deps.PathScope)
+	s.attachInvariants(ctx, r, target)
+	s.attachMemoryHint(ctx, r, target)
 	// The tool's own summary, kept so the lead can be recomputed in front of
 	// it. What the lead says depends on what Bound cuts, and what Bound cuts
 	// depends on how long the summary is.
@@ -1309,7 +1374,13 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 		p.mint = s.cursorMinter(req)
 	}
 	r.attachWeakConfidenceNote()
+	whole := r.wholeText()
 	r.Bound(s.limits)
+	s.keepCutText(r, whole)
+	if r.wasCut() {
+		base = r.cutSummary
+		r.Summary = base
+	}
 
 	// Grade AFTER bounding, then re-bound, because each depends on the other:
 	// a verdict computed before Bound describes results the agent never
@@ -1340,6 +1411,9 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 
 	// After grading and before the dedup ledger: the caller's own budget cuts
 	// rows from the tail, and only what is kept may count as sent.
+	if r.settleWholes() {
+		r.Bound(s.limits)
+	}
 	limit := r.limit
 	if n := budgetFrom(ctx); n > 0 && (!limit.given || n < limit.tokens) {
 		limit.tokens, limit.arg, limit.given = n, "budget", true
@@ -1348,11 +1422,18 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 		r.gradeSelf()
 		r.reconcileEpistemic()
 		r.attachWeakConfidenceNote()
+		if r.wasCut() {
+			base = r.cutSummary
+		}
+		r.settleWholes()
 		r.Summary = r.lead() + base
 	})
 
 	if dedup {
 		noteReplaced(ctx, replacedPointer, int64(s.dedup(req, r, fresh)))
+	}
+	if n := s.conversationLedger(req).deliverStanding(s.deps.Config.ProjectName, r, !fresh.Fresh); n > 0 {
+		noteReplaced(ctx, replacedPointer, int64(n))
 	}
 	// Last, so it counts the files named by the answer as sent.
 	s.noteCitations(ctx, req, r)
@@ -1422,7 +1503,26 @@ func (s *Server) conversationLedger(req *sdk.CallToolRequest) *sessionLedger {
 	if _, frontEnd := s.frontEnds.Load(ss); frontEnd {
 		return nil
 	}
-	return s.ledgers.forSession(ss)
+	agent, forgot := s.callerOf(req)
+	l := s.ledgers.forCaller(ss, agent)
+	l.forget(forgot)
+	return l
+}
+
+// callIDMeta is where Claude Code gives a call's id, the tool_use_id its hooks
+// are given.
+const callIDMeta = "claudecode/toolUseId"
+
+// callerOf is Deps.CallerOf for the call req, empty when the call has no id.
+func (s *Server) callerOf(req *sdk.CallToolRequest) (agent, forgot string) {
+	if s.deps.CallerOf == nil || req.Params == nil {
+		return "", ""
+	}
+	id, _ := req.Params.Meta[callIDMeta].(string)
+	if id == "" {
+		return "", ""
+	}
+	return s.deps.CallerOf(id)
 }
 
 // provenanceFor builds the Provenance envelope for a response reporting

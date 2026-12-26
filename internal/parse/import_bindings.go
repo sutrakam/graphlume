@@ -74,6 +74,10 @@ func (p *genericParser) importedBindings(tree *ts.Tree, src []byte) (out []Impor
 		defer recoverPanic()
 		return p.luaFieldBindings(tree.RootNode(), src)
 	}
+	if tree != nil && p.entry.Name == "zig" && tree.RootNode() != nil {
+		defer recoverPanic()
+		return p.zigFieldBindings(tree.RootNode(), src)
+	}
 	if tree == nil || !importBindingLanguages[p.entry.Name] {
 		return nil
 	}
@@ -271,8 +275,8 @@ const renameSeparator = "="
 // # CommonJS
 //
 // `require` is an ordinary call, so a file imports through it wherever it
-// likes. Only the declarations at the top of the file are read, because those
-// bind a name for the whole file, which is what a row says:
+// likes. A declaration at the top of the file binds a name for the whole file,
+// which is what a row says:
 //
 //	const x = require('./x')              Path "./x", Alias "x"
 //	const { a, b: c } = require('./x')    Path "./x", Alias ".a" and ".c"
@@ -285,66 +289,88 @@ const renameSeparator = "="
 // what the resolver needs is that the receiver came from that module. A
 // rename carries the exported name as well (see renamedMember).
 //
-// A `require` inside a function binds a name only there, and two functions
-// may bind one name to two modules, so it is left to the import query, which
-// records the path alone.
+// A `require` inside a function or a block binds a name only there, and two
+// functions may bind one name to two modules: its rows say where they hold
+// (Import.Scopes). See nestedRequires.
 
 // requiredBindings reads one top-level declaration for `require` bindings.
 func (p *genericParser) requiredBindings(decl *ts.Node, src []byte) (out []Import) {
 	lang := p.lang
 	for i := 0; i < decl.NamedChildCount(); i++ {
 		d := decl.NamedChild(i)
-		if d == nil || d.Type(lang) != "variable_declarator" {
-			continue
+		if d != nil && d.Type(lang) == "variable_declarator" {
+			out = append(out, p.requiredBinding(d, src)...)
 		}
-		name := d.ChildByFieldName("name", lang)
-		path, member, ok := requireTarget(d.ChildByFieldName("value", lang), lang, src)
-		if !ok || name == nil {
-			continue
+	}
+	return out
+}
+
+// nestedRequires returns the rows of the `require` declarations written in
+// functions and blocks, each holding in the block that declares it.
+func (p *genericParser) nestedRequires(shapes *shapeFacts, src []byte) (out []Import) {
+	if shapes == nil {
+		return nil
+	}
+	defer recoverPanic()
+	for _, r := range shapes.requires {
+		for _, imp := range p.requiredBinding(r.declarator, src) {
+			imp.Scopes = []model.Range{nodeRange(r.scope)}
+			out = append(out, imp)
 		}
-		switch name.Type(lang) {
-		case "identifier":
-			alias := name.Text(src)
-			if member {
-				alias = memberAliasPrefix + alias
-				// `const y = require('./x').z` takes the export z under the
-				// name y.
-				if v := d.ChildByFieldName("value", lang); v != nil && v.Type(lang) == "member_expression" {
-					prop := v.ChildByFieldName("property", lang)
-					if _, inner, found := requireTarget(v.ChildByFieldName("object", lang), lang, src); found && !inner && prop != nil &&
-						prop.Type(lang) == "property_identifier" && prop.Text(src) != name.Text(src) && prop.Text(src) != "default" {
-						alias = renamedMember(name.Text(src), prop.Text(src))
-					}
+	}
+	return out
+}
+
+// requiredBinding reads one declarator for `require` bindings.
+func (p *genericParser) requiredBinding(d *ts.Node, src []byte) (out []Import) {
+	lang := p.lang
+	name := d.ChildByFieldName("name", lang)
+	path, member, ok := requireTarget(d.ChildByFieldName("value", lang), lang, src)
+	if !ok || name == nil {
+		return nil
+	}
+	switch name.Type(lang) {
+	case "identifier":
+		alias := name.Text(src)
+		if member {
+			alias = memberAliasPrefix + alias
+			// `const y = require('./x').z` takes the export z under the
+			// name y.
+			if v := d.ChildByFieldName("value", lang); v != nil && v.Type(lang) == "member_expression" {
+				prop := v.ChildByFieldName("property", lang)
+				if _, inner, found := requireTarget(v.ChildByFieldName("object", lang), lang, src); found && !inner && prop != nil &&
+					prop.Type(lang) == "property_identifier" && prop.Text(src) != name.Text(src) && prop.Text(src) != "default" {
+					alias = renamedMember(name.Text(src), prop.Text(src))
 				}
 			}
-			out = appendBinding(out, path, alias, name)
-		case "object_pattern":
-			if member {
-				continue
-			}
-			for j := 0; j < name.NamedChildCount(); j++ {
-				c := name.NamedChild(j)
-				switch c.Type(lang) {
-				case "shorthand_property_identifier_pattern":
-					out = appendBinding(out, path, memberAliasPrefix+c.Text(src), c)
-				case "pair_pattern":
-					local := c.ChildByFieldName("value", lang)
-					if local != nil && local.Type(lang) == "assignment_pattern" {
-						local = local.ChildByFieldName("left", lang)
+		}
+		out = appendBinding(out, path, alias, name)
+	case "object_pattern":
+		if member {
+			return nil
+		}
+		for j := 0; j < name.NamedChildCount(); j++ {
+			c := name.NamedChild(j)
+			switch c.Type(lang) {
+			case "shorthand_property_identifier_pattern":
+				out = appendBinding(out, path, memberAliasPrefix+c.Text(src), c)
+			case "pair_pattern":
+				local := c.ChildByFieldName("value", lang)
+				if local != nil && local.Type(lang) == "assignment_pattern" {
+					local = local.ChildByFieldName("left", lang)
+				}
+				if local != nil && local.Type(lang) == "identifier" {
+					alias := memberAliasPrefix + local.Text(src)
+					// `{ a: b }` takes the export a under the name b.
+					if key := c.ChildByFieldName("key", lang); key != nil && key.Text(src) != local.Text(src) &&
+						key.Text(src) != "default" && (key.Type(lang) == "property_identifier" || key.Type(lang) == "identifier") {
+						alias = renamedMember(local.Text(src), key.Text(src))
 					}
-					if local != nil && local.Type(lang) == "identifier" {
-						alias := memberAliasPrefix + local.Text(src)
-						// `{ a: b }` takes the export a under the name b.
-						if key := c.ChildByFieldName("key", lang); key != nil && key.Text(src) != local.Text(src) &&
-							key.Text(src) != "default" && (key.Type(lang) == "property_identifier" || key.Type(lang) == "identifier") {
-							alias = renamedMember(local.Text(src), key.Text(src))
-						}
-						out = appendBinding(out, path, alias, local)
-					}
-				case "object_assignment_pattern":
-					if left := c.ChildByFieldName("left", lang); left != nil {
-						out = appendBinding(out, path, memberAliasPrefix+left.Text(src), left)
-					}
+					out = appendBinding(out, path, alias, local)
+				}
+			case "object_assignment_pattern":
+				if left := c.ChildByFieldName("left", lang); left != nil {
+					out = appendBinding(out, path, memberAliasPrefix+left.Text(src), left)
 				}
 			}
 		}

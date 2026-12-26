@@ -41,7 +41,7 @@ func SummaryHash(language string, symbols []model.Symbol, imports []registry.Imp
 		put("def", registry.SignatureOf(s).Key())
 	}
 	for _, i := range imports {
-		put("imp", i.Path, i.Alias)
+		put("imp", i.Path, i.Alias, strconv.Itoa(len(i.Scopes)))
 	}
 	for _, r := range refs {
 		switch infer.EdgeKindFor(r.Kind) {

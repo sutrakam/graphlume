@@ -819,7 +819,7 @@ func (r *Registry) prismaModels(ctx context.Context, runID int64) (map[string]st
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT s.name, lower(ta.table_name)
 		  FROM table_accesses ta
-		  JOIN symbols s ON s.file_id = ta.file_id AND s.index_run_id = ta.index_run_id
+		 CROSS JOIN symbols s ON s.file_id = ta.file_id AND s.index_run_id = ta.index_run_id
 		       AND s.kind = 'class' AND ta.start_line BETWEEN s.start_line AND s.end_line
 		 WHERE ta.index_run_id = ? AND ta.verb = ?`, runID, prismaModelVerb)
 	if err != nil {

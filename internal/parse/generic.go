@@ -204,6 +204,10 @@ type parserConfig struct {
 	// iterationLimit, when positive, replaces the parser's source-derived
 	// iteration limit. Zero keeps the library default.
 	iterationLimit int
+
+	// reading, when positive, replaces the time the passes over a parsed tree
+	// may take. See readingBudget.
+	reading time.Duration
 }
 
 // WithParseCeiling overrides the wall-clock safety net. A value <= 0 restores
@@ -293,6 +297,9 @@ func (r *registry) ForLanguage(language string) Parser {
 func (r *registry) plainFor(language string) Parser {
 	if language == "" {
 		return nil
+	}
+	if language == langdetect.PlainText {
+		return textParser{limit: r.cfg.sourceLimit()}
 	}
 	entry := grammarset.DetectLanguageByName(language)
 	if entry == nil {
@@ -704,6 +711,11 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 			return res, nil
 		}
 	}
+	if out, columns, ok := rewriteLines(p.entry.Name, path, src, p.cfg.sourceLimit()); ok {
+		res, err := p.parseFileAsIs(ctx, path, out)
+		moveColumns(res, columns)
+		return res, err
+	}
 	return p.parseFileAsIs(ctx, path, src)
 }
 
@@ -735,9 +747,10 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 	// length, so offsets hold) before any grammar reads it.
 	src = langdetect.BlankBOM(src)
 	src = normalizeLoneCR(src)
+	written := src
 	if norm := sourceNormalizers[p.entry.Name]; norm != nil {
 		// A same-length rewrite of text the grammar cannot read, made before
-		// the first parse; see mask_fsharp.go.
+		// the first parse; see mask_fsharp.go and mask_written.go.
 		src = norm(src)
 	}
 	if p.initErr != nil {
@@ -921,11 +934,21 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 		tree.Release()
 		return nil, cerr
 	}
+	if readsWritten[by.entry.Name] && mp == nil {
+		// The tree stands; everything read by its offsets is the file's own text.
+		src, origSrc = written, written
+		restoreWritten(by.entry.Name, written, tags)
+	}
+	reading, stopReading := p.cfg.startReading(ctx, tree.RootNode(), by.entry.Name, len(src))
+	defer stopReading()
 	if adjust := tagAdjusters[by.entry.Name]; adjust != nil {
 		tags = adjust(src, tags)
 	}
 	if add := sourceTagAdders[by.entry.Name]; add != nil {
 		tags = add(tree.RootNode(), by.lang, origSrc, tags)
+	}
+	if read := textTagReaders[by.entry.Name]; read != nil {
+		tags = read(ctx, origSrc)
 	}
 	hosted := unmarkHostedTags(tags)
 	res.Imports = fixImports(by.entry.Name, path, by.extractImports(tree, src))
@@ -950,11 +973,12 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 	typeParams := typeParameterNames(tree.RootNode(), by.lang, src, by.entry.Name)
 	if py == nil {
 		shapes = by.analyzeShapes(tree, src, tags)
-		by.applyStatedTypes(ctx, tree, src, tags, shapes)
+		by.applyStatedTypes(reading, tree, src, tags, shapes)
 		// The names an import binds are written with the path the statement wrote,
 		// so a language that rewrites its paths (langreg.go) rewrites these too.
 		// No language that has bindings and a rewrite had both before Solidity.
 		res.Imports = mergeMemberImports(res.Imports, fixBindings(by.entry.Name, path, by.importedBindings(tree, src)))
+		res.Imports = mergeMemberImports(res.Imports, by.nestedRequires(shapes, src))
 	}
 
 	// A language that needs a fact about a definition that no query can state
@@ -1000,6 +1024,13 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 	// several clauses. See clausemerge.go.
 	clauseKeys := by.clauseArities(tree, src, tags)
 
+	if reading.Err() != nil && ctx.Err() == nil {
+		stopReading()
+		tree.Release()
+		readingStopped(res, p.cfg.readingBudget(by.entry.Name, len(src)))
+		return res, nil
+	}
+
 	// The verdict on the parse itself, also read from the tree.
 	p.describeParse(res, tree, stop, src)
 	if res.Status == StatusOK && (res.BranchesBlanked > 0 || res.ConstructsMasked > 0) {
@@ -1024,6 +1055,7 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 	// library's pool for the next parse rather than leaving it to the
 	// collector; everything kept from the tree above is plain values (tags,
 	// strings, positions), none of them a node, so nothing reads it after.
+	stopReading()
 	tree.Release()
 	tree = nil
 	_ = tree
@@ -1047,8 +1079,17 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 	// see the reference case below.
 	var objectDropped map[pySite]bool
 
+	// nested and links join a reference to the definition of its name nested in
+	// the function or block it is written in; see linkNested.
+	var links []nestedLink
+	var nested map[uint32]nestedDefinition
+	if shapes != nil && len(shapes.links) > 0 {
+		nested = make(map[uint32]nestedDefinition, len(tags))
+	}
+
 	// docLines is src split by line, built when the first definition needs it.
 	var docLines [][]byte
+	var requalified []requalifiedOwner
 
 	// Groovy's grammar reads a method written with modifiers and no return type
 	// (`private helper(x) { x }`) and a constructor as a CALL, and the definition
@@ -1143,7 +1184,18 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 				}
 			}
 			if fixed && fix.owner != "" {
-				sym.FQN = model.DefaultFQN(path, fix.owner+"."+sym.Name)
+				was := sym.FQN
+				if was == "" {
+					was = model.DefaultFQN(path, sym.Name)
+				}
+				within := ""
+				if shapes != nil {
+					within = shapes.within[tag.NameRange.StartByte]
+				}
+				sym.FQN = model.DefaultFQN(path, within+fix.owner+"."+sym.Name)
+				if was != sym.FQN {
+					requalified = append(requalified, requalifiedOwner{was, sym.FQN, sym.Range})
+				}
 			}
 			bodyEnd := int(tag.Range.EndByte)
 			if fixed && !hosted[i] && fix.endLine > 0 {
@@ -1152,6 +1204,9 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 			}
 			if hasSignature(sym.Kind) {
 				definitionHashes(src, &sym, int(tag.Range.StartByte), int(tag.NameRange.StartByte), bodyEnd)
+			}
+			if nested != nil {
+				nested[tag.NameRange.StartByte] = nestedDefinition{at: sym.Range.Start, kind: sym.Kind}
 			}
 			if tag.Kind == macroDefinitionTag {
 				// A macro_rules! is a function by kind and a macro by name:
@@ -1299,14 +1354,24 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 			if labels := swiftLabels.called[tag.NameRange.StartByte]; labels != "" && isCallTag(tag.Kind) {
 				r.TypeArgs = labels
 			}
+			if shapes != nil {
+				if l, ok := shapes.links[tag.NameRange.StartByte]; ok {
+					r.Outside = l.outside
+					if l.def != 0 || l.owner != 0 {
+						links = append(links, nestedLink{ref: len(res.References), localLink: l})
+					}
+				}
+			}
 			res.References = append(res.References, r)
 		}
 	}
+	linkNested(res.References, links, nested)
 
 	res.References = append(res.References, delegations...)
 	if pytest != nil {
 		res.References = append(res.References, pytest.refs...)
 	}
+	requalifyLocals(res.Symbols, requalified)
 	res.Symbols = mergeClauses(dedupeSymbols(res.Symbols), clauseKeys)
 	if len(res.Symbols) > 0 {
 		if docLines == nil {
@@ -1334,6 +1399,29 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 		return nil, cerr
 	}
 	return res, nil
+}
+
+// requalifiedOwner is a definition a refinement gave an owner to: what it was
+// called before, what it is called now, and where it is.
+type requalifiedOwner struct {
+	was, now string
+	at       model.Range
+}
+
+// requalifyLocals names what a definition holds after the definition's own new
+// name. The functions inside `const svc = { list() { const g = () => 1 } }` are
+// `svc.list.<locals>.g`, or a call of g written in svc.list would not see it.
+func requalifyLocals(symbols []model.Symbol, owners []requalifiedOwner) {
+	for _, o := range owners {
+		prefix := o.was + "." + pyLocals + "."
+		for i := range symbols {
+			s := &symbols[i]
+			if rest, ok := strings.CutPrefix(s.FQN, prefix); ok &&
+				s.Range.Start.Line >= o.at.Start.Line && s.Range.End.Line <= o.at.End.Line {
+				s.FQN = o.now + "." + pyLocals + "." + rest
+			}
+		}
+	}
 }
 
 // doneResult is what Parse returns when the first parse ended it: the
@@ -1895,15 +1983,43 @@ func (p *genericParser) describeParse(res *Result, tree *ts.Tree, stop stopInfo,
 	errNodes, missing, firstLine := countSyntaxErrors(root)
 	if errNodes == 0 && missing == 0 {
 		// HasError without a node to show for it. Reported as it is and not
-		// rounded down to "clean": the parser said the tree has an error.
-		firstLine = int(root.StartPoint().Row) + 1
+		// rounded down to "clean": the parser said the tree has an error. The
+		// innermost node that carries the flag is where.
+		firstLine = int(innermostError(root).StartPoint().Row) + 1
 	}
 	res.Status = StatusPartial
 	res.Reason = model.ParseReasonSyntaxErrors
 	res.ErrorNodes, res.MissingTokens, res.FirstErrorLine = errNodes, missing, firstLine
-	res.Err = errors.New(model.FormatParseError(res.Reason, fmt.Sprintf(
-		"%s and %s, first at line %d; definitions inside the regions the parser could not read may be missing%s",
-		plural(errNodes, "error node"), plural(missing, "missing token"), firstLine, res.maskNote())))
+	res.Err = errors.New(model.FormatParseError(res.Reason, syntaxErrorDetail(errNodes, missing, firstLine, "")+res.maskNote()))
+}
+
+// syntaxErrorDetail says what the parser could not read: how many error nodes
+// and missing tokens and where the first is. A tree can be flagged with
+// neither, and "0 error nodes and 0 missing tokens" would read as no error.
+func syntaxErrorDetail(errNodes, missing, line int, where string) string {
+	if errNodes == 0 && missing == 0 {
+		return fmt.Sprintf("the parser recovered from an error%s near line %d that it left no error node for; definitions there may be missing", where, line)
+	}
+	return fmt.Sprintf("%s and %s%s, first at line %d; definitions inside the regions the parser could not read may be missing",
+		plural(errNodes, "error node"), plural(missing, "missing token"), where, line)
+}
+
+// innermostError is the deepest node under root that the parser flagged.
+func innermostError(root *ts.Node) *ts.Node {
+	n := root
+	for {
+		var next *ts.Node
+		for _, c := range n.Children() {
+			if c != nil && c.HasError() {
+				next = c
+				break
+			}
+		}
+		if next == nil {
+			return n
+		}
+		n = next
+	}
 }
 
 // isBudget reports whether the stop was one of the limits that bound a parse,
@@ -2324,6 +2440,7 @@ func (p *genericParser) extractImports(tree *ts.Tree, src []byte) []Import {
 						Start: model.Position{Line: int(n.StartPoint().Row) + 1, Col: int(n.StartPoint().Column)},
 						End:   model.Position{Line: int(n.EndPoint().Row) + 1, Col: int(n.EndPoint().Column)},
 					}
+					imp.Scopes = importScope(p.entry.Name, p.lang, n)
 				}
 			case "alias":
 				imp.Alias = text
@@ -2377,16 +2494,17 @@ func mergeMemberImports(imports, members []Import) []Import {
 		return imports
 	}
 	type key struct{ path, alias string }
-	seen := make(map[key]struct{}, len(imports)+len(members))
-	for _, imp := range imports {
-		seen[key{imp.Path, imp.Alias}] = struct{}{}
+	seen := make(map[key]int, len(imports)+len(members))
+	for i, imp := range imports {
+		seen[key{imp.Path, imp.Alias}] = i
 	}
 	for _, m := range members {
 		k := key{m.Path, m.Alias}
-		if _, dup := seen[k]; dup {
+		if at, dup := seen[k]; dup {
+			imports[at].Scopes = joinScopes(imports[at].Scopes, m.Scopes)
 			continue
 		}
-		seen[k] = struct{}{}
+		seen[k] = len(imports)
 		imports = append(imports, m)
 	}
 	sort.SliceStable(imports, func(i, j int) bool {
@@ -2415,19 +2533,38 @@ func unquote(s string) string {
 // dedupeImports collapses duplicates produced by overlapping patterns (e.g. the
 // Go aliased and unaliased import_spec rules both matching one line), keeping
 // whichever entry carries an alias.
+//
+// Rows of one path that hold in different parts of the file are different
+// statements, not one matched twice: each is kept under its own alias, and
+// two under one alias are one row that holds in both places.
 func dedupeImports(in []Import) []Import {
 	if len(in) < 2 {
 		return in
 	}
 	out := in[:0]
+	first := 0 // where the rows of the current path begin in out
 	for i, imp := range in {
-		if i > 0 && imp.Path == out[len(out)-1].Path {
-			if out[len(out)-1].Alias == "" && imp.Alias != "" {
-				out[len(out)-1] = imp
-			}
+		if i == 0 || imp.Path != out[len(out)-1].Path {
+			first = len(out)
+			out = append(out, imp)
 			continue
 		}
-		out = append(out, imp)
+		merged := false
+		for j := first; j < len(out) && !merged; j++ {
+			switch have := &out[j]; {
+			case sameScopes(have.Scopes, imp.Scopes):
+				if have.Alias == "" && imp.Alias != "" {
+					*have = imp
+				}
+				merged = true
+			case have.Alias == imp.Alias:
+				have.Scopes = joinScopes(have.Scopes, imp.Scopes)
+				merged = true
+			}
+		}
+		if !merged {
+			out = append(out, imp)
+		}
 	}
 	return out
 }

@@ -251,3 +251,95 @@ func TestRunCommandLineQuotesDirectorySafely(t *testing.T) {
 		t.Fatalf("inside.marker was not created in %s: %v", dirPath, err)
 	}
 }
+
+// Wider is runnable as it stands, runs at least the tests of the command it
+// replaces, and is the narrowest that fits.
+func TestWiderRunCommand(t *testing.T) {
+	t.Parallel()
+	ws := files{
+		"go.mod": "module example.com/x\n", "root_test.go": "",
+		"web/package.json":     `{"devDependencies":{"jest":"29.7.0"}}`,
+		"ui/package.json":      `{"devDependencies":{"vitest":"1.6.0"}}`,
+		"svc/pom.xml":          "<project/>",
+		"app/build.gradle.kts": "plugins { java }", "app/gradlew": "#!/bin/sh",
+		"py/tests/conftest.py": "",
+	}
+	hit := func(name, fqn, path string) TestHit {
+		return runHit(name, fqn, path, SignalGraph, model.ConfidenceHigh)
+	}
+	for _, c := range []struct {
+		name  string
+		hits  []TestHit
+		limit int
+		want  string
+	}{
+		{"go", []TestHit{hit("TestSave", "internal/store/a_test.go:TestSave", "internal/store/a_test.go"),
+			hit("TestLoad", "internal/store/b_test.go:TestLoad", "internal/store/b_test.go")}, 1, "go test -race ./internal/store"},
+		{"go benchmark", []TestHit{hit("BenchmarkSave", "internal/store/a_test.go:BenchmarkSave", "internal/store/a_test.go")},
+			1, "go test -race ./internal/store -bench ."},
+		{"go root", []TestHit{hit("TestRoot", "root_test.go:TestRoot", "root_test.go")}, 1, "go test -race ."},
+		{"pytest files", []TestHit{hit("test_a", "py/tests/test_a.py:test_a", "py/tests/test_a.py"),
+			hit("test_b", "py/tests/test_b.py:test_b", "py/tests/test_b.py")}, 200, "python -m pytest py/tests/test_a.py py/tests/test_b.py"},
+		{"pytest folder", []TestHit{hit("test_a", "py/tests/test_a.py:test_a", "py/tests/test_a.py"),
+			hit("test_b", "py/tests/test_b.py:test_b", "py/tests/test_b.py")}, 40, "python -m pytest py/tests"},
+		{"jest", []TestHit{hit("adds", "web/src/cart.test.ts:adds", "web/src/cart.test.ts")}, 200, "cd web && npx jest --runTestsByPath src/cart.test.ts"},
+		{"vitest", []TestHit{hit("adds", "ui/src/cart.test.ts:adds", "ui/src/cart.test.ts")}, 200, "cd ui && npx vitest run src/cart.test.ts"},
+		{"vitest, no room", []TestHit{hit("adds", "ui/src/cart.test.ts:adds", "ui/src/cart.test.ts")}, 1, "cd ui && npx vitest run"},
+		{"maven", []TestHit{hit("places", "svc/src/test/java/OrderIT.java:OrderIT.places", "svc/src/test/java/OrderIT.java"),
+			hit("cancels", "svc/src/test/java/OrderIT.java:OrderIT.cancels", "svc/src/test/java/OrderIT.java")}, 200, "cd svc && mvn test -Dtest=OrderIT"},
+		{"gradle", []TestHit{hit("rejects", "app/src/test/kotlin/CartTest.kt:CartTest.rejects", "app/src/test/kotlin/CartTest.kt"),
+			hit("adds", "app/src/test/kotlin/CartTest.kt:CartTest.adds", "app/src/test/kotlin/CartTest.kt")}, 200, "cd app && ./gradlew test --tests CartTest"},
+	} {
+		plan := MinimalCommands(c.hits, ws)
+		if len(plan.Commands) != 1 {
+			t.Errorf("%s: %d commands, want 1: %+v", c.name, len(plan.Commands), plan)
+			continue
+		}
+		if got := plan.Commands[0].Wider(c.limit); got != c.want {
+			t.Errorf("%s: %q, want %q (from %q)", c.name, got, c.want, plan.Commands[0].CommandLine())
+		}
+	}
+}
+
+// countedFiles counts how often each file is asked for.
+type countedFiles struct {
+	files
+	reads map[string]int
+}
+
+func (c countedFiles) ReadFile(rel string) ([]byte, bool) {
+	c.reads[rel]++
+	return c.files.ReadFile(rel)
+}
+
+// Tests share the directories their build files are looked for in, so one plan
+// reads each file once however many tests it has. The next plan reads again:
+// the file may have changed.
+func TestOnePlanReadsEachBuildFileOnce(t *testing.T) {
+	t.Parallel()
+	ws := countedFiles{files: files{"go.mod": "module example.com/x\n", "web/package.json": `{"devDependencies":{"jest":"29.7.0"}}`}, reads: map[string]int{}}
+	var hits []TestHit
+	for _, n := range []string{"TestA", "TestB", "TestC"} {
+		hits = append(hits,
+			runHit(n, "a/b/c/x_test.go:"+n, "a/b/c/x_test.go", SignalGraph, model.ConfidenceHigh),
+			runHit(n, "web/src/x.test.ts:"+n, "web/src/x.test.ts", SignalGraph, model.ConfidenceHigh))
+	}
+	plan := MinimalCommands(hits, ws)
+	if len(plan.Commands) != 2 || len(plan.Unplanned) != 0 {
+		t.Fatalf("plan = %+v", plan)
+	}
+	if len(ws.reads) < 5 {
+		t.Fatalf("only %v was read, so nothing was checked", ws.reads)
+	}
+	for f, n := range ws.reads {
+		if n != 1 {
+			t.Errorf("%s was read %d times in one plan", f, n)
+		}
+	}
+
+	ws.files["web/package.json"] = `{"devDependencies":{"vitest":"1.6.0"}}`
+	again := MinimalCommands(hits, ws)
+	if !reflect.DeepEqual(again.Commands[0], plan.Commands[0]) || again.Commands[1].Runner != RunnerVitest {
+		t.Errorf("the second plan kept a build file's old text: %+v", again.Commands)
+	}
+}

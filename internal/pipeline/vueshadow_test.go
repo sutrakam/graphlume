@@ -44,3 +44,34 @@ func TestPruneVueShadowsKeepsAUserFile(t *testing.T) {
 		t.Fatal("a file GraphLume did not write was removed")
 	}
 }
+
+// A repository can carry a link where the shadow or its marker goes; nothing
+// outside the repository is created or emptied through it.
+func TestStageVueShadowDoesNotWriteThroughALink(t *testing.T) {
+	for _, at := range []string{".graphlume", ".graphlume/shadow", ".graphlume/shadow/" + indexer.VueShadowMarker} {
+		root, outside := t.TempDir(), t.TempDir()
+		_ = os.WriteFile(filepath.Join(root, "App.vue"), []byte("<script setup lang=\"ts\">\nconst a = 1\n</script>\n"), 0o600)
+		target := outside
+		if filepath.Base(at) == indexer.VueShadowMarker {
+			target = filepath.Join(outside, "mine")
+			_ = os.WriteFile(target, []byte("mine"), 0o600)
+		}
+		link := filepath.Join(root, filepath.FromSlash(at))
+		_ = os.MkdirAll(filepath.Dir(link), 0o750)
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("no symbolic links here: %v", err)
+		}
+		stageVueShadow(root, []indexer.Project{{Language: indexer.LangTypeScript, Dir: "."}})
+		entries, err := os.ReadDir(outside)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if target == outside {
+			if len(entries) != 0 {
+				t.Errorf("link at %s: %d entries were written outside the repository", at, len(entries))
+			}
+		} else if b, _ := os.ReadFile(target); string(b) != "mine" {
+			t.Errorf("link at %s: the file outside holds %q", at, b)
+		}
+	}
+}

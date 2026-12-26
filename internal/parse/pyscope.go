@@ -935,10 +935,8 @@ func dottedClassName(s string) string {
 
 // recordMembers notes the names a `from M import a, b` brings in.
 //
-// Recorded for the whole file wherever the statement sits. A function-local
-// import binds its names in that function only, but a bare use of the same
-// name elsewhere in the file would be an error unless something else bound it,
-// and "something else" — a definition in the file — is consulted first.
+// A function-local import binds its names in that function only, and the row
+// says so (Import.Scopes): two functions may bind one name to two modules.
 //
 // The path keeps a relative import's leading dots (`.helpers`, `..pkg.mod`), as
 // the import query does: they are what lets the resolver anchor the module to
@@ -990,7 +988,7 @@ func (w *pyWalker) recordMembers(n *ts.Node) {
 		}
 		start := c.StartPoint()
 		end := c.EndPoint()
-		imp := Import{Path: path, Alias: alias}
+		imp := Import{Path: path, Alias: alias, Scopes: importScope("python", w.lang, n)}
 		imp.Range.Start.Line, imp.Range.Start.Col = int(start.Row)+1, int(start.Column)
 		imp.Range.End.Line, imp.Range.End.Col = int(end.Row)+1, int(end.Column)
 		w.facts.members = append(w.facts.members, imp)

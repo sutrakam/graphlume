@@ -6,6 +6,8 @@ import (
 	"io"
 	"sort"
 	"strings"
+
+	"github.com/sutrakam/graphlume/internal/hookledger"
 )
 
 // PostEvent is the hook event `graphlume hook post-tool` records.
@@ -26,18 +28,20 @@ const (
 // (code.claude.com/docs/en/hooks, checked 2026-12-02).
 type PostInput struct {
 	SessionID    string          `json:"session_id"`
+	AgentID      string          `json:"agent_id"`
 	CWD          string          `json:"cwd"`
 	ToolName     string          `json:"tool_name"`
 	ToolInput    map[string]any  `json:"tool_input"`
 	ToolResponse json.RawMessage `json:"tool_response"`
 }
 
-// ReadPostInput reads one PostInput.
+// ReadPostInput reads one PostInput, with SessionID as ReadInput gives it.
 func ReadPostInput(r io.Reader) (PostInput, error) {
 	var in PostInput
 	dec := json.NewDecoder(io.LimitReader(r, MaxPostInput))
 	dec.UseNumber()
 	err := dec.Decode(&in)
+	in.SessionID = hookledger.ConversationID(in.SessionID, in.AgentID)
 	return in, err
 }
 
@@ -109,6 +113,20 @@ func FocusHits(raw json.RawMessage) []Hit {
 	}
 	walk(v, 0)
 	return out
+}
+
+// ReadText is the file text a Read's tool_response holds, "" for a picture and
+// for a shape this does not know.
+func ReadText(raw json.RawMessage) string {
+	var res struct {
+		File struct {
+			Content string `json:"content"`
+		} `json:"file"`
+	}
+	if json.Unmarshal(raw, &res) != nil {
+		return ""
+	}
+	return res.File.Content
 }
 
 // ReadResponseBytes is the size of the file text a Read's tool_response

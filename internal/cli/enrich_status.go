@@ -203,6 +203,10 @@ by it.`,
 func waitEnrichment(cmd *cobra.Command, dir string, timeout time.Duration) error {
 	out := cmd.OutOrStdout()
 	s, ok := enrich.Load(dir)
+	if ok && !s.Running() {
+		// It may have written how it ended, and exited, since the read.
+		s, ok = enrich.Load(dir)
+	}
 	if !ok || !s.Running() {
 		writeEnrichStatus(out, s, ok)
 		return enrichExit(ok && (s.Phase == enrich.PhaseFailed || s.Phase == enrich.PhaseStopped || s.Interrupted()))
@@ -224,6 +228,10 @@ func waitEnrichment(cmd *cobra.Command, dir string, timeout time.Duration) error
 		case ok && cur.Is(pid, started):
 			s = cur
 			if !cur.Running() {
+				// As above: gone without a word only if there is still none.
+				if last, ok := enrich.Load(dir); !cur.Phase.Terminal() && (!ok || !last.Is(pid, started) || last.Phase.Terminal()) {
+					continue
+				}
 				writeEnrichStatus(out, cur, true)
 				return enrichExit(cur.Phase == enrich.PhaseFailed || cur.Phase == enrich.PhaseStopped || cur.Interrupted())
 			}

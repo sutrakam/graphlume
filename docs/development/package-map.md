@@ -175,8 +175,10 @@ The questions an agent asks of an index, and the shaping of what comes back.
 | `internal/policy/library` | Package library is a set of ready-made policy rules. |
 | `internal/policy` | Package policy is the declarative half of policy-as-code: the `policy:` block of .graphlume.yml, its validation, and the catalogue of rule types. |
 | `internal/prune` | Package prune strips function and method bodies from source text, keeping signatures, types and optionally doc comments. |
+| `internal/repeats` | Package repeats finds the part of a tool result the same agent was already shown, line for line, and leaves it out. |
+| `internal/sandbox` | Package sandbox answers questions about one long text, so that a reader takes the lines it needs instead of the whole. |
 | `internal/slice` | Package slice shapes source text for an agent's context: skeletons without bodies, condensed long bodies, cache-friendly ordering and do-not-read rules. |
-| `internal/tee` | Package tee runs a command, shows an agent a shortened form of its output, and keeps the whole of it when the command fails. |
+| `internal/tee` | Package tee runs a command, shows an agent a shortened form of its output, and keeps the whole of it when the command fails or a part is not shown. |
 | `internal/verify` | Package verify answers the question the loop never asked: did the change that was made honour the contract that was compiled? # The missing half internal/compile turns an informal request into an explicit task contract — scope, non-scope, constraints, blast radius, tests, each citing evidence. |
 
 ## Servers and outputs

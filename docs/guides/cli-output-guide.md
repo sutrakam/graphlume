@@ -349,7 +349,7 @@ Accuracy mode:  auto
 MCP profile:    minimal
 Capabilities:   code
 
-Run 'graphlume init' to create the index.
+Run 'graphlume init --index' to create the index.
 ```
 
 **How to read it:**
@@ -1939,7 +1939,7 @@ total             202
 
 typed:    [c_sharp cpp go java javascript kotlin php python ruby rust scala tsx typescript]
 resolved: [apex astro bash c clojure cmake crystal cuda d dart elixir erlang fortran fsharp gdscript glsl graphql groovy haskell hcl hlsl julia lua matlab objc ocaml perl powershell proto r rescript solidity svelte swift vue zig]
-heuristic only (no compiler-backed indexer): [dart php swift]
+heuristic only (no compiler-backed indexer): [dart php scala swift]
 
 (65 parsed-tier and 88 text-only languages not listed; pass --verbose)
 ```

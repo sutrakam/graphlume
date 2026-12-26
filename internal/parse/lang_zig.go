@@ -110,29 +110,45 @@ func init() {
 // zigOwners qualifies a member of a container by the declared type it is in:
 // `init` in `pub const Money = struct { ... }` is `Money.init`, and one in a type
 // nested in another is `Outer.Inner.init`. Zig has no member syntax, so nothing
-// else says that `Money.init(5)` reaches it. A container that is no declaration's
-// value (the struct a generic function returns, a local type) names no owner and
-// its members keep the names they had.
+// else says that `Money.init(5)` reaches it. A type declared in a function is the
+// function's own (`f.<locals>.Local.init`), and so is what the struct a function
+// returns holds (`List.<locals>.push`). A container with no name anywhere else (the
+// type of a field) names no owner and its members keep the names they had, as do
+// the types of a test block, whose title is no name.
 func zigOwners(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
 	var fixes map[uint32]definitionFix
 	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		kind := kindFromTag(tag.Kind)
-		if kind != model.KindMethod && kind != model.KindField && kind != model.KindConstant {
+		if kind != model.KindMethod && kind != model.KindField && kind != model.KindConstant && kind != model.KindClass {
 			continue
 		}
-		n := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
-		var chain []string
-		for p := n; p != nil; p = p.Parent() {
-			switch p.Type(lang) {
-			case "struct_declaration", "union_declaration", "enum_declaration":
-			default:
-				continue
+		owner := zigOwner(byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte), lang, src, tag.NameRange.StartByte)
+		if owner == "" || (kind == model.KindClass && !strings.Contains(owner, pyLocals)) {
+			continue
+		}
+		if fixes == nil {
+			fixes = map[uint32]definitionFix{}
+		}
+		fixes[tag.NameRange.StartByte] = definitionFix{owner: owner}
+	}
+	return fixes
+}
+
+// zigOwner is the qualified name of what holds a definition, or "".
+func zigOwner(n *ts.Node, lang *ts.Language, src []byte, at uint32) string {
+	var chain []string
+	unnamed := false // the container last passed has no name of its own
+	for p := n; p != nil; p = p.Parent() {
+		switch p.Type(lang) {
+		case "struct_declaration", "union_declaration", "enum_declaration":
+			if unnamed {
+				return ""
 			}
 			decl := p.Parent()
 			if decl == nil || decl.Type(lang) != "variable_declaration" {
-				chain = nil
-				break
+				unnamed = true
+				continue
 			}
 			var name *ts.Node
 			for i := 0; i < decl.ChildCount() && name == nil; i++ {
@@ -140,27 +156,30 @@ func zigOwners(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []ts
 					name = c
 				}
 			}
-			if name == nil || name.StartByte() == tag.NameRange.StartByte {
+			if name == nil || name.StartByte() == at {
 				continue
 			}
 			chain = append([]string{name.Text(src)}, chain...)
+		case "function_declaration":
+			name := p.ChildByFieldName("name", lang)
+			if name == nil || name.StartByte() == at {
+				continue
+			}
+			chain = append([]string{name.Text(src), pyLocals}, chain...)
+			unnamed = false
 		}
-		if len(chain) == 0 {
-			continue
-		}
-		if fixes == nil {
-			fixes = map[uint32]definitionFix{}
-		}
-		fixes[tag.NameRange.StartByte] = definitionFix{owner: strings.Join(chain, ".")}
 	}
-	return fixes
+	if unnamed {
+		return ""
+	}
+	return strings.Join(chain, ".")
 }
 
 // zigImport reads `const x = @import("x.zig");` into the repository path of the
 // file it names, without the extension (what the resolver compares with a
 // file's), and the local name x. The same file imported for one member
-// (`const f = @import("x.zig").f;`) is a row whose alias is `.f`, the way a
-// JavaScript named import is.
+// (`const f = @import("x.zig").f;`) is a row whose alias is `.f`, or `.g=f` under
+// another name, the way a JavaScript named import is.
 //
 //	@import("money.zig")         relative to the importing file
 //	@import("../lib/util.zig")   likewise, cleaned
@@ -188,6 +207,9 @@ func zigImport(filePath string, imp Import) []Import {
 		imp.Alias = ""
 	case member != "":
 		imp.Alias = memberAliasPrefix + local
+		if exported := member[1:]; exported != local {
+			imp.Alias = renamedMember(local, exported)
+		}
 	default:
 		imp.Alias = local
 	}
@@ -195,6 +217,51 @@ func zigImport(filePath string, imp Import) []Import {
 }
 
 var zigImportStmt = relazy.New(`^(?:pub\s+)?(?:const\s+(\w+)\s*=\s*|usingnamespace\s+|_\s*=\s*)@import\(\s*"([^"]+)"\s*\)(\.\w+)?\s*;?`)
+
+// zigFieldBindings returns the names a file takes at its top from a module it imports
+// (`const mod = @import("mod.zig"); const S = mod.S;`), each written as the import it
+// is (`const S = @import("mod.zig").S`), which zigImport reads.
+func (p *genericParser) zigFieldBindings(root *ts.Node, src []byte) (out []Import) {
+	lang := p.lang
+	imported := map[string]string{}
+	type taken struct {
+		local, module, member string
+		at                    *ts.Node
+	}
+	var names []taken
+	for _, decl := range root.Children() {
+		if decl == nil || decl.Type(lang) != "variable_declaration" || decl.NamedChildCount() != 2 {
+			continue
+		}
+		name, value := decl.NamedChild(0), decl.NamedChild(1)
+		if name.Type(lang) != "identifier" {
+			continue
+		}
+		switch value.Type(lang) {
+		case "builtin_function":
+			if text := value.Text(src); strings.HasPrefix(text, "@import") {
+				imported[name.Text(src)] = text
+			}
+		case "field_expression":
+			if value.NamedChildCount() != 2 {
+				continue
+			}
+			module, member := value.NamedChild(0), value.NamedChild(1)
+			if module.Type(lang) == "identifier" && member.Type(lang) == "identifier" {
+				names = append(names, taken{name.Text(src), module.Text(src), member.Text(src), decl})
+			}
+		}
+	}
+	for _, n := range names {
+		if text, ok := imported[n.module]; ok {
+			out = append(out, Import{Path: "const " + n.local + " = " + text + "." + n.member, Range: model.Range{
+				Start: model.Position{Line: int(n.at.StartPoint().Row) + 1, Col: int(n.at.StartPoint().Column)},
+				End:   model.Position{Line: int(n.at.EndPoint().Row) + 1, Col: int(n.at.EndPoint().Column)},
+			}})
+		}
+	}
+	return out
+}
 
 // zigName reduces a captured test block (`test "title" { ... }`) to
 // `test "title"`. Every other captured name is an identifier.

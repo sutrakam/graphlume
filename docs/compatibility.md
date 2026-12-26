@@ -13,7 +13,7 @@ version it expects is fixed.
 | Release | Schema version it writes |
 |---|---|
 | v1.0.0 | v1 |
-| v1.1.0 | v52 |
+| v1.1.0 | v55 |
 
 Check what a build expects with `graphlume migrate --check`.
 

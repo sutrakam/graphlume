@@ -187,8 +187,7 @@ func (x *Index) fileFromContent(ctx context.Context, rel string, f *model.File, 
 	out := &File{Path: rel, Bytes: len(src), Lines: CountLines(src)}
 	for _, d := range defs {
 		if code(d.Kind) && d.Range.Start.Line > 0 {
-			sig, _ := security.MaskValues(rel, d.Signature)
-			sig, _ = security.Redact(sig)
+			sig, _ := security.RedactExcerpt(rel, d.Signature)
 			out.Symbols = append(out.Symbols, Symbol{Name: d.Name, Kind: string(d.Kind), Signature: sig,
 				Path: rel, Start: d.Range.Start.Line, End: d.Range.End.Line, Confidence: string(d.Confidence)})
 		}
@@ -419,6 +418,32 @@ func (x *Index) Stored(ctx context.Context, p string) (rel string, defs []model.
 		return "", nil, err
 	}
 	return rel, defs, nil
+}
+
+// Invariants returns the approved invariants about the file at rel or about
+// one of names in it, the strictest first. Those about its folder or the whole
+// repository are left out: they hold for every edit, so naming them at each
+// one would say nothing about it.
+func (x *Index) Invariants(ctx context.Context, rel string, names []string) ([]registry.Invariant, error) {
+	var out []registry.Invariant
+	seen := map[string]bool{}
+	for _, name := range append([]string{""}, names...) {
+		key := ""
+		if name != "" {
+			key = rel + "::" + name
+		}
+		invs, err := x.reg.ApprovedInvariantsForTargets(ctx, rel, key, nil, 0, 0)
+		if err != nil {
+			return nil, err
+		}
+		for _, inv := range invs {
+			if !seen[inv.ID] && inv.TargetKind != "repo" {
+				seen[inv.ID] = true
+				out = append(out, inv)
+			}
+		}
+	}
+	return out, nil
 }
 
 // CallersOf is up to limit calls into the definition id at or above floor,

@@ -192,7 +192,7 @@ func statusRun(cmd *cobra.Command, g *Global, render func(*cobra.Command, *Globa
 		fi, err := os.Stat(dbPath)
 		if os.IsNotExist(err) {
 			st.IndexStatus = "absent"
-			return render(cmd, g, st, "Run 'graphlume init' to create the index.")
+			return render(cmd, g, st, "Run 'graphlume init --index' to create the index.")
 		} else if err != nil {
 			return err
 		}
@@ -920,7 +920,9 @@ func init() {
 		objc fsharp groovy apex hack crystal d fortran pascal ada cobol gleam elm purescript rescript
 		racket scheme commonlisp elisp fennel janet nim odin hare v mojo solidity move cairo circom
 		gdscript haxe matlab prolog raku tcl powershell squirrel teal vb vala cuda glsl hlsl wgsl
-		verilog vhdl agda arduino brightscript forth wolfram coq smalltalk`) {
+		verilog vhdl agda arduino brightscript forth wolfram coq smalltalk
+		nushell fish awk asm llvm wat uxntal firrtl tablegen rego ql tlaplus
+		smithy proto thrift capnp fidl facility`) {
 		codeLanguages[l] = true
 	}
 }
@@ -932,11 +934,12 @@ func scopeCategory(lang string) string {
 		return "Code"
 	}
 	switch l {
-	case "vue", "svelte", "html", "css", "scss", "less", "astro", "jinja", "twig", "erb":
+	case "vue", "svelte", "html", "css", "scss", "less", "astro", "jinja", "jinja2", "twig", "erb",
+		"embedded_template", "eex", "heex", "pug", "blade", "liquid", "templ", "angular":
 		return "UI / Templates"
 	case "sql", "csv", "tsv", "dump", "prisma", "graphql":
 		return "DB & Migrations"
-	case "markdown", "text", "asciidoc", "rst", "latex", "tex", "org":
+	case "markdown", "text", "asciidoc", "rst", "latex", "tex", "org", "vimdoc", "djot", "norg", "typst", "bibtex", "todotxt":
 		return "Docs & Text"
 	case "":
 		return "Other / Binary"
@@ -1210,8 +1213,8 @@ func failedIndexerFor(s enrich.State, lang string) (enrich.Step, bool) {
 	name := ""
 	if pin, ok := indexer.PinFor(indexer.Language(lang)); ok {
 		name = string(pin.Indexer)
-	} else if lang == "kotlin" || lang == "scala" {
-		// scip-java compiles a JVM build's Kotlin and Scala too.
+	} else if lang == "kotlin" {
+		// scip-java compiles a Gradle build's Kotlin too.
 		name = string(indexer.SCIPJava)
 	}
 	if name == "" {
@@ -1238,7 +1241,7 @@ func compilerHint(lang string) string {
 // looking for one.
 func hasCompilerIndexer(lang string) bool {
 	switch lang {
-	case "go", "typescript", "tsx", "javascript", "jsx", "vue", "svelte", "python", "java", "kotlin", "scala", "c", "cpp", "rust", "csharp", "c_sharp", "ruby":
+	case "go", "typescript", "tsx", "javascript", "jsx", "vue", "svelte", "python", "java", "kotlin", "c", "cpp", "rust", "csharp", "c_sharp", "ruby":
 		return true
 	}
 	return false
@@ -1399,6 +1402,7 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 				}
 				checks := claudeChecks(cmd.Context(), g, home, exec.LookPath)
 				checks = append(checks, hookChecks(cmd.Context(), home, g.Config().RepoRoot, exec.LookPath)...)
+				checks = append(checks, instructionChecks(g.Config().RepoRoot)...)
 				return renderDoctor(cmd, g, checks, nil, strict)
 			}
 			if locks {
@@ -1587,6 +1591,7 @@ func doctorChecks(cmd *cobra.Command, g *Global, opts doctorOptions) ([]check, *
 	if home, err := os.UserHomeDir(); err == nil {
 		checks = append(checks, hookChecks(ctx, home, cfg.RepoRoot, exec.LookPath)...)
 	}
+	checks = append(checks, instructionChecks(cfg.RepoRoot)...)
 	checks = append(checks, gitHooksDoctorChecks(cfg.RepoRoot)...)
 	checks = append(checks, shortNameCheck(ctx))
 	if note := indexer.HostPlatformProofNote(); note != "" {
@@ -1598,7 +1603,7 @@ func doctorChecks(cmd *cobra.Command, g *Global, opts doctorOptions) ([]check, *
 	dbPath := g.DBPath()
 	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
 		checks = append(checks, check{Name: "index", Status: "warn", Detail: "absent",
-			Remedy: "run 'graphlume init'"})
+			Remedy: "run 'graphlume init --index'"})
 	} else {
 		checks = append(checks, diskSpaceCheck(dbPath, freeDiskBytes))
 		if bad := indexHealthCheck(cmd, dbPath); bad != nil {

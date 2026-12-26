@@ -32,3 +32,6 @@ shapes.f90	122	variable	grid
 shapes.f90	123	variable	x1
 shapes.f90	123	variable	x2
 shapes.f90	124	constant	banner
+legacy.f	3	package	MAIN
+legacy.f	15	function	COMPUT
+legacy.f	26	function	SCALED

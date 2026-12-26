@@ -1,6 +1,7 @@
 package discover
 
 import (
+	"sort"
 	"time"
 
 	"github.com/sutrakam/graphlume/internal/hookledger"
@@ -32,6 +33,8 @@ type Day struct {
 	Date   string `json:"date"`
 	Events int64  `json:"events"`
 	Saved  int64  `json:"tokens_saved"`
+
+	bytes int64 // what Saved is a quarter of
 }
 
 // MCP is what the project's audit log says about GraphLume's MCP answers. It
@@ -46,13 +49,22 @@ type MCP struct {
 
 // Gain is the savings ledger of a project.
 type Gain struct {
-	Days       int    `json:"days"`
-	Since      string `json:"since"`
-	Wrap       Line   `json:"wrapped_commands"`
-	Failed     int64  `json:"wrapped_failures"`
-	Logs       int64  `json:"tee_logs"`
-	Read       Line   `json:"read_guard"`
-	Grep       Line   `json:"grep_guard"`
+	Days   int    `json:"days"`
+	Since  string `json:"since"`
+	Wrap   Line   `json:"wrapped_commands"`
+	Failed int64  `json:"wrapped_failures"`
+	Logs   int64  `json:"tee_logs"`
+	Read   Line   `json:"read_guard"`
+	Grep   Line   `json:"grep_guard"`
+	// ReadBack is what sandbox_query returned of the wrapped commands' kept
+	// logs: shown after all, so it counts against the total.
+	ReadBack Line `json:"kept_output_read_back"`
+	// Symbols is the definitions read_symbol returned in place of their
+	// files. It is not part of the total: whether the file would have been
+	// read whole is not known.
+	Symbols Line `json:"symbol_reads"`
+	// Repeats is shell output less the lines the agent already had.
+	Repeats    Line   `json:"repeated_output"`
 	Decisions  int64  `json:"hook_decisions"`
 	Passed     int64  `json:"passed_through"`
 	TotalRaw   int64  `json:"total_raw_bytes"`
@@ -67,21 +79,10 @@ type Gain struct {
 func Sum(rows []hookledger.Row, days int, since time.Time) Gain {
 	g := Gain{
 		Days: days, Since: since.UTC().Format(time.RFC3339), ByDay: []Day{},
-		Wrap:     Line{Basis: "measured: what the command printed, and what was shown"},
+		Wrap:     Line{Basis: "measured: what the command printed, up to the 30,000 bytes Claude Code shows of one output, and what was shown"},
 		Read:     Line{Basis: "upper bound: what the Read would have returned (at most its first 2,000 lines), less the lines read and the outline; the parts read afterwards are not subtracted"},
 		Grep:     Line{Basis: "the answer is added to a search that runs, so it kept nothing out and its size counts as shown; a row from when the search was denied is an estimate of what it would have printed, and nothing when the search followed"},
 		Estimate: "bytes / 4",
-	}
-	at := map[string]int{}
-	day := func(t time.Time) *Day {
-		d := t.Local().Format("2006-01-02")
-		i, ok := at[d]
-		if !ok {
-			i = len(g.ByDay)
-			at[d] = i
-			g.ByDay = append(g.ByDay, Day{Date: d})
-		}
-		return &g.ByDay[i]
 	}
 	searched := searchedAnyway(rows)
 	for i, r := range rows {
@@ -106,7 +107,7 @@ func Sum(rows []hookledger.Row, days int, since time.Time) Gain {
 					// nothing was kept out.
 					g.Grep.SearchedAnyway++
 					g.Grep.Compressed += r.Compressed
-					day(r.Time).Saved -= r.Compressed
+					g.day(r.Time).bytes -= r.Compressed
 					continue
 				}
 				l = &g.Grep
@@ -117,28 +118,56 @@ func Sum(rows []hookledger.Row, days int, since time.Time) Gain {
 		if l == nil {
 			continue
 		}
-		raw := r.Raw
-		if l == &g.Read {
+		raw, shown := r.Raw, r.Compressed
+		switch l {
+		case &g.Read:
 			raw = readRaw(r)
+		case &g.Wrap:
+			// Either is cut by the client at the same place.
+			raw, shown = hookledger.WrapReturn(raw), hookledger.WrapReturn(shown)
 		}
 		l.Events++
 		l.Raw += raw
-		l.Compressed += r.Compressed
-		d := day(r.Time)
+		l.Compressed += shown
+		d := g.day(r.Time)
 		d.Events++
-		d.Saved += raw - r.Compressed
+		d.bytes += raw - shown
 	}
 	for _, l := range []*Line{&g.Wrap, &g.Read, &g.Grep} {
 		l.Saved = (l.Raw - l.Compressed) / 4
 		g.TotalRaw += l.Raw
 		g.TotalShown += l.Compressed
 	}
-	for i := range g.ByDay {
-		g.ByDay[i].Saved /= 4
-	}
-	// From the bytes, so the total is not short by each line's rounding.
-	g.TotalSaved = (g.TotalRaw - g.TotalShown) / 4
+	g.settle()
 	return g
+}
+
+// day is the entry of t's day, made when nothing else happened on it: a day
+// can hold only a cost.
+func (g *Gain) day(t time.Time) *Day {
+	date := t.Local().Format("2006-01-02")
+	for i := range g.ByDay {
+		if g.ByDay[i].Date == date {
+			return &g.ByDay[i]
+		}
+	}
+	g.ByDay = append(g.ByDay, Day{Date: date})
+	return &g.ByDay[len(g.ByDay)-1]
+}
+
+// settle puts the days in order and works out the tokens of the total and of
+// each day. They come from the bytes, so the total is not short by each line's
+// rounding, and a day's are what it adds to the days before it, so the days
+// add up to the total.
+func (g *Gain) settle() {
+	sort.Slice(g.ByDay, func(i, j int) bool { return g.ByDay[i].Date < g.ByDay[j].Date })
+	var sum int64
+	for i := range g.ByDay {
+		d := &g.ByDay[i]
+		d.Saved = (sum+d.bytes)/4 - sum/4
+		sum += d.bytes
+	}
+	g.TotalSaved = (g.TotalRaw - g.TotalShown) / 4
 }
 
 // searchedAnyway marks the rows of a Grep the guard answered whose session
@@ -185,6 +214,10 @@ func readRaw(r hookledger.Row) int64 {
 // a part twice costs what it costs with or without the guard. So a file's
 // net saving is never more than the Read would have returned, and never less
 // than the outline it was shown.
+//
+// A Read of the file after it changed is not a follow-up: the text is new, and
+// would have been read with or without the guard. A Read whose file hash was
+// not recorded is taken to be of the same text.
 func SumNet(rows []hookledger.Row, reads []hookledger.ReadRow, days int, since time.Time) Gain {
 	g := Sum(rows, days, since)
 	if len(reads) == 0 {
@@ -203,11 +236,8 @@ func SumNet(rows []hookledger.Row, reads []hookledger.ReadRow, days int, since t
 		}
 		left[k] += readRaw(r)
 	}
-	byDay := map[string]int{}
-	for i, d := range g.ByDay {
-		byDay[d.Date] = i
-	}
-	narrowed := map[key]bool{} // the hook narrowed a Read that has not been seen to run
+	narrowed := map[key]bool{}            // the hook narrowed a Read that has not been seen to run
+	answered := map[key]map[string]bool{} // the file hashes the guard answered for
 	for _, rd := range reads {
 		k := key{rd.Session, rd.Hash}
 		if rd.Rewritten {
@@ -224,9 +254,16 @@ func SumNet(rows []hookledger.Row, reads []hookledger.ReadRow, days int, since t
 		}
 		if narrowed[k] {
 			narrowed[k] = false
-			if rd.Ranged {
-				continue // the narrowed Read itself
+			if rd.Ranged { // the narrowed Read itself
+				if answered[k] == nil {
+					answered[k] = map[string]bool{}
+				}
+				answered[k][rd.FileHash] = true
+				continue
 			}
+		}
+		if of := answered[k]; rd.FileHash != "" && len(of) > 0 && !of[""] && !of[rd.FileHash] {
+			continue // the file has changed since
 		}
 		n := min(rd.Bytes, left[k])
 		if n <= 0 {
@@ -234,13 +271,62 @@ func SumNet(rows []hookledger.Row, reads []hookledger.ReadRow, days int, since t
 		}
 		left[k] -= n
 		g.Read.FollowUp += n
-		if i, ok := byDay[rd.Time.Local().Format("2006-01-02")]; ok {
-			g.ByDay[i].Saved -= n / 4
-		}
+		g.day(rd.Time).bytes -= n
 	}
 	g.Read.Saved = (g.Read.Raw - g.Read.Compressed - g.Read.FollowUp) / 4
-	g.Read.Basis = "net: what the Read would have returned (at most its first 2,000 lines), less the lines read and the outline, less what the session read of that file afterwards"
+	g.Read.Basis = "net: what the Read would have returned (at most its first 2,000 lines), less the lines read and the outline, less what the session read of that file afterwards while it was unchanged"
 	g.TotalShown += g.Read.FollowUp
-	g.TotalSaved = (g.TotalRaw - g.TotalShown) / 4
+	g.settle()
 	return g
+}
+
+// AddEvents puts the ledger's MCP events in the report. A kept log read back
+// was shown, so it comes off the total. Lines left out of a wrapped command's
+// output come off what the wrapper is counted to have shown: the bytes it
+// printed are in the total once. A definition read by symbol is listed
+// and not added, against its file counted once a day: an agent that reads five
+// definitions of one file would have read that file once.
+func (g *Gain) AddEvents(events []hookledger.Event) {
+	g.ReadBack.Basis = "cost: what sandbox_query returned of wrapped commands' kept output"
+	g.Repeats.Basis = "measured: what the commands printed, less the lines the same agent already had; what was shown again when a command was repeated comes off"
+	g.Symbols.Basis = "upper bound, not added: each file read whole once a day in place of its definitions"
+	seen := map[string]bool{}
+	var twice int64 // bytes of wrapped output that both rows would count
+	for _, e := range events {
+		switch e.Source {
+		case hookledger.SourceSandboxQuery:
+			g.ReadBack.Events++
+			g.ReadBack.Compressed += e.Shown
+			g.day(e.Time).bytes -= e.Shown
+		case hookledger.SourceRepeat:
+			if e.Raw > 0 {
+				g.Repeats.Events++
+			}
+			g.Repeats.Raw += e.Raw
+			g.Repeats.Compressed += e.Shown
+			d := g.day(e.Time)
+			d.bytes += e.Raw - e.Shown
+			if e.Wrapped {
+				twice += max(e.Raw, e.Shown) // and the call is the wrapper's
+			} else {
+				d.Events++
+			}
+		case hookledger.SourceReadSymbol:
+			g.Symbols.Compressed += e.Shown
+			if e.PathKey == "" {
+				continue // the rest of an answer already counted
+			}
+			g.Symbols.Events++
+			if k := e.Time.Local().Format("2006-01-02") + e.PathKey; !seen[k] {
+				seen[k] = true
+				g.Symbols.Raw += e.Raw
+			}
+		}
+	}
+	g.ReadBack.Saved = -g.ReadBack.Compressed / 4
+	g.Symbols.Saved = (g.Symbols.Raw - g.Symbols.Compressed) / 4
+	g.Repeats.Saved = (g.Repeats.Raw - g.Repeats.Compressed) / 4
+	g.TotalRaw += g.Repeats.Raw - twice
+	g.TotalShown += g.ReadBack.Compressed + g.Repeats.Compressed - twice
+	g.settle()
 }

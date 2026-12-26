@@ -38,6 +38,8 @@ const (
 	ModuleShowPrefix         = "show:"
 	ModuleInclude            = "include"
 	ModuleExport             = "export"
+	ModuleHostPrefix         = "host:"
+	ModuleRenameSeparator    = "=>"
 	ModuleDirectiveSeparator = ";"
 )
 
@@ -64,14 +66,15 @@ var keepsEveryDirective = map[string]bool{"erlang": true, "clojure": true, "juli
 // dedupeDirectives drops only exact repeats of a row, in the order given.
 func dedupeDirectives(in []Import) []Import {
 	type key struct{ path, alias string }
-	seen := make(map[key]struct{}, len(in))
+	seen := make(map[key]int, len(in))
 	out := in[:0]
 	for _, imp := range in {
 		k := key{imp.Path, imp.Alias}
-		if _, dup := seen[k]; dup {
+		if at, dup := seen[k]; dup {
+			out[at].Scopes = joinScopes(out[at].Scopes, imp.Scopes)
 			continue
 		}
-		seen[k] = struct{}{}
+		seen[k] = len(out)
 		out = append(out, imp)
 	}
 	return out

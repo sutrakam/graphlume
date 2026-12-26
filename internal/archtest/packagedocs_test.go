@@ -161,7 +161,7 @@ var packageLayers = []layer{
 	{"Capabilities", "The questions an agent asks of an index, and the shaping of what comes back.",
 		[]string{"internal/capability", "internal/compat", "internal/compile", "internal/context",
 			"internal/verify", "internal/edit", "internal/estate", "internal/diffmini", "internal/prune",
-			"internal/slice", "internal/compress", "internal/tee", "internal/policy", "internal/docs"}},
+			"internal/slice", "internal/compress", "internal/repeats", "internal/tee", "internal/sandbox", "internal/policy", "internal/docs"}},
 	{"Servers and outputs", "The ways an index is served or written out: MCP, HTTP, the portal, reports.",
 		[]string{"internal/mcp", "internal/restapi", "internal/portal", "internal/uihub", "internal/studio", // publish: private path
 			"internal/httpx", "internal/githubapp", "internal/sync", "internal/codehost", "internal/report",

@@ -142,6 +142,12 @@ type FileFacts struct {
 	// Packages are the packages ("manager name") that own a definition in this
 	// document, only when Options.KeepSites is set.
 	Packages []string
+
+	// NoExtents is true when the document defines symbols and none of them has
+	// an enclosing range: its indexer records no extents (scip-clang and
+	// scip-dotnet do not), so every relation of a use starts at the file
+	// anchor, which then says nothing of where the use is written.
+	NoExtents bool
 }
 
 // Site is one reference occurrence the indexer resolved to a symbol.
@@ -168,6 +174,8 @@ type Site struct {
 	// opposed to one it only mentions: an import binding the indexer could not
 	// resolve is a local symbol no document defines.
 	Declared bool
+	// DefLine is the 1-indexed line a Declared symbol is defined on.
+	DefLine int
 }
 
 // LocalIDs maps the FQN of every symbol defined in this file to its current id,

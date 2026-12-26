@@ -110,7 +110,8 @@ func applyDisk(p *Provenance, d DiskState) {
 		// named here.
 		rest = strings.TrimSpace(commitNote(p))
 	}
-	p.Caveat = strings.TrimSpace(staleCaveat(d) + " " + rest)
+	p.staleCaveat = staleCaveat(d)
+	p.Caveat = strings.TrimSpace(p.staleCaveat + " " + rest)
 }
 
 // restateCommitCaveat replaces the commit comparison's part of the caveat

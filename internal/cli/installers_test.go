@@ -436,8 +436,9 @@ func runInstallSh(t *testing.T, bin string, env []string, args ...string) (strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("sh", append([]string{script}, args...)...) //nolint:gosec // the repository's own installer
-	cmd.Env = append(append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+hostTools(t), "HOME="+t.TempDir()), env...)
+	tools := hostTools(t)
+	cmd := exec.Command(filepath.Join(tools, "sh"), append([]string{script}, args...)...) //nolint:gosec // the repository's own installer
+	cmd.Env = append(append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+tools, "HOME="+t.TempDir()), env...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -840,6 +841,13 @@ func hostTools(t *testing.T) string {
 		"mktemp", "rm", "cp", "mv", "install", "chmod", "mkdir", "cat", "sleep", "sysctl", "xattr", "sha256sum",
 		"shasum", "env", "ls", "dirname", "basename", "grep", "printf", "perl", "ln", "readlink"} {
 		p, err := exec.LookPath(tool)
+		if tool == "sh" {
+			// Debian's and Ubuntu's sh. It sets no variable bash would (SHELL),
+			// so a script that needs one fails here as it does there.
+			if dash, derr := exec.LookPath("dash"); derr == nil {
+				p, err = dash, nil
+			}
+		}
 		if err != nil {
 			continue
 		}

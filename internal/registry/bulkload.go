@@ -29,15 +29,14 @@ import (
 // deferrableIndexes are the secondary indexes a first index builds after the
 // load. Indexes that support a foreign key (cascades from files, symbols and
 // index_runs look rows up through them) stay in place, so a run that has to be
-// aborted or reclaimed never turns a cascade into a table scan per row.
+// aborted or reclaimed never turns a cascade into a table scan per row:
+// idx_symbols_file_name is one, for the symbols of a file.
 var deferrableIndexes = []string{
 	"idx_refs_pending",
 	"idx_refs_file_line",
 	"idx_refs_name_binding",
 	"idx_refs_bound_sites",
 	"idx_symbols_name",
-	"idx_symbols_fqn",
-	"idx_symbols_file_name",
 }
 
 // deferrableTriggerPrefixes select the run_stats and file_rollup triggers

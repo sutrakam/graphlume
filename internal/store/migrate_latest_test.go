@@ -56,8 +56,8 @@ func TestIsBusyKnowsBusyAndLockedWithOrWithoutAnExtendedCode(t *testing.T) {
 		{errors.New("database is locked"), false}, // text is not a code
 		{nil, false},
 	} {
-		if got := isBusy(tc.err); got != tc.want {
-			t.Errorf("isBusy(%v) = %v, want %v", tc.err, got, tc.want)
+		if got := IsBusy(tc.err); got != tc.want {
+			t.Errorf("IsBusy(%v) = %v, want %v", tc.err, got, tc.want)
 		}
 	}
 }

@@ -42,3 +42,9 @@ extracted. `common` blocks are not extracted.
 Programs, modules, submodules and block data are all `package`: the symbol
 kinds have no separate program or module-procedure kind. Both functions and
 subroutines are `function`.
+
+## Fixed form is told by the extension
+
+`.f`, `.for`, `.f77` and `.fpp` files are read as fixed form unless a line
+of theirs can only be free form. A fixed-form file under another extension
+(`.f90`, `.inc`) is read as free form, as compilers read it.

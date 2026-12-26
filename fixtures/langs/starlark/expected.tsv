@@ -1,0 +1,9 @@
+# Starlark definitions. Rule: def is function; a name assigned at the top of the file is function when a call to rule, repository_rule, module_extension, aspect, macro or transition makes it, class when provider does, and constant otherwise. Locals, a tuple assignment, targets and the names load() brings in are not definitions.
+defs.bzl	5	constant	DEFAULT_COPTS
+defs.bzl	6	constant	_PRIVATE
+defs.bzl	8	class	ToolInfo
+defs.bzl	10	function	_impl
+defs.bzl	14	function	my_rule
+defs.bzl	18	function	my_aspect
+defs.bzl	19	function	my_repo
+defs.bzl	22	function	wrapper

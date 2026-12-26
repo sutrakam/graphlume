@@ -12,27 +12,21 @@ c_sharp	accessor_declaration	a get/set accessor: part of the property it belongs
 c_sharp	catch_declaration	the exception variable of a catch clause: a local
 c_sharp	conversion_operator_declaration	not listed by the C# fixture rule: a conversion operator is named only by the type it converts to
 c_sharp	extension_declaration	a C# 14 extension block has no name (its receiver_parameter names a type and a parameter); its members are extracted, qualified under the static class that declares them, the name C# calls them by
-c_sharp	indexer_declaration	not a definition by the C# fixture rule: an indexer has no name
 cmake	block_def	a block() scope, declares nothing
 cpp	attribute_declaration	an attribute list ([[...]]) on a declaration, not a declaration
 cpp	consteval_block_declaration	a consteval block, declares nothing
 cpp	explicit_object_parameter_declaration	a parameter: local to its function, not a definition
 cpp	export_declaration	a wrapper: the declaration it exports is extracted from the node inside it
-cpp	field_declaration	a field: this language's fixture does not list fields (fixtures/langs/README.md leaves fields to each language)
 cpp	friend_declaration	grants access to a declaration made elsewhere; declares nothing new
 cpp	global_module_fragment_declaration	a C++20 module fragment marker, declares nothing
 cpp	import_declaration	an import: the import query reads its path from the nodes inside it
 cpp	module_declaration	a module header: names the file's module, read as an import or package, not a definition
 cpp	namespace_alias_definition	names a namespace declared elsewhere (fixtures/langs/cpp/KNOWN_GAPS.md)
 cpp	optional_parameter_declaration	a parameter: local to its function, not a definition
-cpp	optional_type_parameter_declaration	a generic type parameter: local to its declaration, not a definition
 cpp	private_module_fragment_declaration	a C++20 module fragment marker, declares nothing
 cpp	static_assert_declaration	a compile-time assertion, declares nothing
-cpp	template_declaration	a wrapper: the templated function or class inside it is extracted
 cpp	template_template_parameter_declaration	a generic type parameter: local to its declaration, not a definition
-cpp	type_parameter_declaration	a generic type parameter: local to its declaration, not a definition
 cpp	variadic_parameter_declaration	a parameter: local to its function, not a definition
-cpp	variadic_type_parameter_declaration	a generic type parameter: local to its declaration, not a definition
 cuda	attribute_declaration	an attribute list ([[...]]) on a declaration, not a declaration
 cuda	field_declaration	a field: this language's fixture does not list fields (fixtures/langs/README.md leaves fields to each language)
 cuda	friend_declaration	grants access to a declaration made elsewhere; declares nothing new
@@ -114,7 +108,6 @@ hlsl	type_parameter_declaration	a generic type parameter: local to its declarati
 hlsl	using_declaration	brings a name declared elsewhere into scope, like an import
 hlsl	variadic_parameter_declaration	a parameter: local to its function, not a definition
 hlsl	variadic_type_parameter_declaration	a generic type parameter: local to its declaration, not a definition
-java	compact_constructor_declaration	the compact constructor of a record: the record is extracted, and the constructor has no name of its own
 java	module_declaration	module-info.java: describes a module, declares no code a call can reach
 java	package_declaration	the package header: read as the file's package, not a definition
 javascript	using_declaration	a `using` resource declaration: a block-scoped local in practice, like `let`

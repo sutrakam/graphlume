@@ -91,6 +91,61 @@ func TestSessionQueriesOnALedgerWithoutTheTables(t *testing.T) {
 	_ = l.Close()
 }
 
+// The hash of a read file and the mark of a wrapped repeat are kept, and a
+// ledger without the columns, as an earlier build wrote it, reads as not known
+// and gains them when it is next opened to write.
+func TestColumnsAddedToAnEarlierLedger(t *testing.T) {
+	ctx, root := context.Background(), t.TempDir()
+	now := time.Now() // an older row is dropped on open
+	add := func() {
+		t.Helper()
+		l, err := Open(ctx, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		if err := l.AddRead(ctx, ReadRow{Session: "s", Time: now, Hash: Hash("a"), Bytes: 1, FileHash: Hash("text")}); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.AddEvent(ctx, Event{Time: now, Source: SourceRepeat, Raw: 2, Shown: 1, Wrapped: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	last := func(n int) (ReadRow, Event) {
+		t.Helper()
+		l, err := OpenReadOnly(ctx, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		reads, err1 := l.ReadsSince(ctx, time.Unix(0, 0))
+		events, err2 := l.EventsSince(ctx, time.Unix(0, 0))
+		if err1 != nil || err2 != nil || len(reads) != n || len(events) != n {
+			t.Fatalf("%v %v %+v %+v", err1, err2, reads, events)
+		}
+		return reads[n-1], events[n-1]
+	}
+	add()
+	if r, e := last(1); r.FileHash != Hash("text") || !e.Wrapped {
+		t.Errorf("%+v %+v", r, e)
+	}
+	l, err := Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.db.ExecContext(ctx, `ALTER TABLE hook_reads DROP COLUMN file_hash; ALTER TABLE hook_repeats DROP COLUMN wrapped; UPDATE schema_version SET version = 6`); err != nil {
+		t.Fatal(err)
+	}
+	_ = l.Close()
+	if r, e := last(1); r.FileHash != "" || e.Wrapped || r.Bytes != 1 || e.Raw != 2 {
+		t.Errorf("an earlier ledger: %+v %+v", r, e)
+	}
+	add()
+	if r, e := last(2); r.FileHash != Hash("text") || !e.Wrapped {
+		t.Errorf("%+v %+v", r, e)
+	}
+}
+
 func TestRecordOfARewrittenReadWritesAReadRow(t *testing.T) {
 	ctx, root := context.Background(), t.TempDir()
 	h := Hash("/r/big.go")

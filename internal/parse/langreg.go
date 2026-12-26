@@ -1,6 +1,7 @@
 package parse
 
 import (
+	"context"
 	"sort"
 	"strings"
 
@@ -195,6 +196,11 @@ var tagAdjusters = map[string]func(src []byte, tags []ts.Tag) []ts.Tag{}
 // come from a masked copy of the same length (cmacro.go), in which a name the
 // grammar did not know is blanked. They run after the mask is settled.
 var sourceTagAdders = map[string]func(root *ts.Node, lang *ts.Language, src []byte, tags []ts.Tag) []ts.Tag{}
+
+// textTagReaders hold, per language, a reader of the file's text whose tags stand in
+// place of what the queries found, for a grammar whose tree does not hold them.
+// A reader looks at ctx now and then and stops when it is done.
+var textTagReaders = map[string]func(ctx context.Context, src []byte) []ts.Tag{}
 
 // treeTagAdders holds, per language, tags to add that the queries cannot say
 // and that need the syntax tree: facts about a name's scope, not its shape.

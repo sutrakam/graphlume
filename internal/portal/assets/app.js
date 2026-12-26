@@ -1,10 +1,12 @@
 /*
   GraphLume portal.
 
-  THE PAGE HAS NO DATA ROUTES OF ITS OWN. Everything it shows is the answer to
-  a tool call on /api/v1/tools/{name}: the same tools, arguments and answers an
-  agent gets. A page and an agent therefore cannot disagree, and the "ask your
-  agent the same thing" command beside each answer is the call that produced it.
+  THE PAGE HAS NO DATA ROUTES OF ITS OWN for anything a tool answers. It shows
+  the answer to a tool call on /api/v1/tools/{name}: the same tools, arguments
+  and answers an agent gets. A page and an agent therefore cannot disagree, and
+  the "ask your agent the same thing" command beside each answer is the call
+  that produced it. What no tool answers (savings, settings, and the reports
+  and commands in pages.js) comes from the command of the same name, read-only.
 
   One consequence shapes the code: every tool returns the same envelope
   ({summary, items, notes, truncated}), so one renderer draws every answer and
@@ -15,6 +17,7 @@
 */
 
 import { mapView } from './map.js';
+import { extraPages } from './pages.js';
 
 /* Relative on purpose: the hub serves this page at /p/<id>/ for each attached
    index, and the same files must ask that index. The hub's own routes are
@@ -188,7 +191,9 @@ function ask(tool, args = {}) {
   if (PER_REVISION.has(tool)) return keep(tool, args);
   const key = `${tool} ${JSON.stringify(args)}`;
   if (!asked.has(key)) {
-    asked.set(key, call(tool, args).catch((err) => { asked.delete(key); throw err; }));
+    asked.set(key, call(tool, args).then(
+      (a) => { if (a.failed) asked.delete(key); return a; },
+      (err) => { asked.delete(key); throw err; }));
   }
   return asked.get(key);
 }
@@ -210,8 +215,58 @@ async function each(items, fn, width = 6) {
    hint written for a model. A person is shown what went wrong. */
 function toolFailure(answer) {
   const lines = String(answer.text || '').split('\n').map((l) => l.trim())
-    .filter((l) => l && !l.startsWith('===') && !l.startsWith('error_code:') && !l.startsWith('hint:'));
+    .filter((l) => l && !l.startsWith('===') && !l.startsWith('error_code:') && !l.startsWith('hint:') && !l.startsWith('The SOURCE EVIDENCE below'));
   return lines.join(' ') || 'The tool gave no reason.';
+}
+
+/* must turns an answer that says it failed into an error. call() does not
+   throw for one, and its items are empty, so a page that counts or lists them
+   would show a failure as "none". Every reader that does not draw the failure
+   itself (emptyState, answerBlock) takes its answer through must, read or
+   sqlRows, and lets failure() say what went wrong. */
+function must(answer) {
+  if (!answer || !answer.failed) return answer;
+  const err = new Error(toolFailure(answer));
+  err.code = 'tool_error';
+  err.answer = answer;
+  throw err;
+}
+const read = (tool, args = {}) => ask(tool, args).then(must);
+
+/* sqlRows runs one read-only statement through the graph tool. The rows are
+   objects keyed by column; capped says the answer stopped at its limit, so a
+   count of these rows is the least it can be. */
+const SQL_ROWS = 200;
+async function sqlRows(query, limit = SQL_ROWS) {
+  const a = must(await call('graph', { query, limit }));
+  const rows = structuredRows(a);
+  rows.capped = !!a.truncated || rows.length >= limit;
+  return rows;
+}
+
+/* allPages reads a list the tool pages, to its end or to READ_MOST rows. The
+   result says how many rows there are (total) and whether these are all of
+   them (whole); a page that draws a conclusion from a missing row checks it.
+   tick hears how many rows have been read. */
+const PAGE_ROWS = 200;
+const READ_MOST = 4000;
+async function allPages(tool, args = {}, tick) {
+  const first = await read(tool, { ...args, limit: PAGE_ROWS });
+  const items = [...(first.items || [])];
+  const page = first.page || {};
+  let total = Math.max(typeof page.total === 'number' ? page.total : 0, items.length);
+  let next = page.next_offset || 0;
+  while (next && items.length < READ_MOST) {
+    if (tick) tick(items.length, total);
+    const more = await read(tool, { ...args, limit: PAGE_ROWS, offset: next });
+    items.push(...(more.items || []));
+    next = (more.page || {}).next_offset || 0;
+    if (!(more.items || []).length) break;
+  }
+  total = Math.max(total, items.length);
+  const whole = !next && items.length >= total;
+  return { ...first, args, items, total, whole, page: null, next_cursor: '', truncated: !whole,
+    truncated_reason: whole ? '' : `the first ${items.length} of ${total} rows were read` };
 }
 const notFound = (answer) => answer.failed && /error_code: not_found/.test(answer.text || '');
 
@@ -397,12 +452,16 @@ function caveatFor(level, why) {
 
 /* Notes that say what an answer cannot see come first: they change how far
    the rows above can be trusted, and everything else is detail. */
-const isLimit = (n) => /NOT VISIBLE|LOWER BOUND|COVERAGE|INCOMPLETE FOR|PROBABLY NOT|not proof|cannot see|could not be determined|unresolved|truncat|left out|not ranked|excluded|not listed|static (read|scan)|\bonly\b/i.test(n);
+const isLimit = (n) => /^Cut short:|NOT VISIBLE|LOWER BOUND|COVERAGE|INCOMPLETE FOR|PROBABLY NOT|not proof|cannot see|could not be determined|unresolved|truncat|left out|not ranked|excluded|not listed|static (read|scan)|\bonly\b/i.test(n);
 
 function limitsNote(answer) {
   const notes = [...(answer.notes || [])];
   if (answer.truncated && answer.truncated_reason) notes.unshift('Cut short: ' + answer.truncated_reason + '.');
-  const limits = notes.filter(isLimit);
+  const page = answer.page || {};
+  const cut = answer.truncated && answer.truncated_reason ? notes.shift()
+    : answer.truncated ? 'Cut short: there are more rows than are shown.'
+      : page.next_offset ? `Cut short: these are the first ${page.next_offset} of ${page.total ?? 'more'} rows.` : '';
+  const limits = [cut, ...notes.filter(isLimit)].filter(Boolean);
   const rest = notes.filter((n) => !isLimit(n));
   const box = h('div', { class: 'note caution' }, h('h3', { text: 'What this answer cannot see' }));
   if (!limits.length) {
@@ -444,6 +503,7 @@ function failure(what, err, retry = () => render()) {
   return h('div', { class: 'state bad' },
     h('h2', { text: `${what} could not be loaded` }),
     h('p', { text: err.message }),
+    err.code === 'hub_login' && [h('p', { text: 'Run this in a terminal, then press Retry:' }), copyable(err.fix || 'graphlume ui --open')],
     err.code === 'no_index' && [h('p', { text: 'This project has no index yet. Run this in the project, then press Retry:' }), copyable(err.fix || 'graphlume index')],
     err.code === 'index_corrupt' && [h('p', { text: 'This project\u2019s index cannot be read. Run this in the project (init keeps the damaged file as a backup), then press Retry:' }), copyable(err.fix || 'graphlume init && graphlume index')],
     err.code === 'path_missing' && [h('p', { text: 'This project\u2019s directory has moved or been deleted. Move it back and press Retry, or remove it from the hub:' }), err.fix && copyable(err.fix)],
@@ -612,10 +672,14 @@ function homeView() {
   const count = (n) => Number(n).toLocaleString('en-US');
   const statusRow = (tool, href, waiting, title, detail) => {
     const li = h('li', { class: 'plain-row busy', text: waiting });
-    ask(tool).then((a) => {
+    read(tool).then((a) => {
       li.className = '';
+      // A failed answer has nothing to count; the words about how an answer
+      // was shortened are for an agent, so the figure is read after them.
+      if (a.failed) throw new Error(toolFailure(a));
+      const found = foundLine(a);
       li.replaceChildren(h('a', { class: 'row-link', href },
-        h('span', { class: 't', text: title(a.summary || '') || a.summary }),
+        h('span', { class: 't', text: title(found) || found }),
         h('span', { class: 's', text: detail })));
     }).catch(() => {
       li.className = 'plain-row';
@@ -633,8 +697,8 @@ function homeView() {
       return m && `${Math.round(Number(m[1]))}% of the references the index could connect are connected`;
     }, 'Every answer here is only as complete as this. The rest are listed as what the index could not see.'),
     statusRow('blindspots', '#/blindspots', 'Looking for what the index could not see', (t) => {
-      const m = /^(\d+)/.exec(t);
-      return m && `${count(m[1])} things the index could not see`;
+      const m = /^(at least )?(\d+)/i.exec(t);
+      return m && `${m[1] ? 'At least ' : ''}${plural(m[2], 'thing')} the index could not see`;
     }, 'Mostly calls into libraries. Each kind is listed with what fixes it.'));
 
   // A language whose references are mostly unbound answers callers and
@@ -771,31 +835,30 @@ const IDENT = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 async function caseVariants(q) {
   if (!IDENT.test(q) || q.length > 80) return [];
   const sql = `SELECT DISTINCT name FROM symbols WHERE index_run_id = (SELECT id FROM index_runs WHERE committed = 1) AND lower(name) = lower('${q}') AND name <> '${q}' ORDER BY name LIMIT 3`;
-  try {
-    const ans = await call('graph', { query: sql, limit: 3 });
-    return structuredRows(ans).map((r) => r.name).filter(Boolean);
-  } catch { return []; }
+  return (await sqlRows(sql, 3)).map((r) => r.name).filter(Boolean);
 }
 async function variantDefinitions(q) {
   const names = await caseVariants(q);
-  const found = await Promise.allSettled(names.map((n) => call('symbol', { name: n })));
-  return names.map((name, i) => ({ name, items: found[i].status === 'fulfilled' ? (found[i].value.items || []) : [] })).filter((v) => v.items.length);
+  const found = await Promise.all(names.map((n) => call('symbol', { name: n }).then(must)));
+  return names.map((name, i) => ({ name, items: found[i].items || [] })).filter((v) => v.items.length);
 }
 
 /* similarNames is the section of a search that is not about the exact name:
    definitions whose names start with the query, or, when none do, resemble it
-   (a typo, a substring). The tool pages them by offset; the button asks for
-   the next page and the section says plainly that these are candidates. */
+   (a typo, a substring). The tool pages them by offset, in pages of its own
+   size (it takes no limit); the button asks for the next page and the section
+   says plainly that these are candidates. A failure is the caller's to show. */
+const namesLike = (q, match, offset) => call('symbol', { name: q, match, ...(offset ? { offset } : {}) }).then(must);
 async function similarNames(q, exactNames) {
-  const ask = (match, offset) => call('symbol', { name: q, match, offset, limit: 25 });
+  const ask = (match, offset) => namesLike(q, match, offset);
   let match = 'prefix';
-  let first = await ask(match, 0).catch(() => null);
-  if (!first || !(first.items || []).length) {
+  let first = await ask(match, 0);
+  if (!(first.items || []).length) {
     match = 'fuzzy';
-    first = await ask(match, 0).catch(() => null);
+    first = await ask(match, 0);
   }
   const notExact = (i) => !(exactNames.has(i.name) && i.name === q);
-  const firstItems = ((first && first.items) || []).filter(notExact);
+  const firstItems = (first.items || []).filter(notExact);
   if (!firstItems.length) return null;
   const head = (cols) => h('thead', null, h('tr', null, ...cols.map((c) => h('th', { text: c }))));
   const row = (i) => h('tr', null,
@@ -812,7 +875,6 @@ async function similarNames(q, exactNames) {
     status.textContent = '';
     try {
       const got = await ask(match, next);
-      if (got.failed) throw new Error(got.summary || 'The next names could not be read.');
       body.append(...(got.items || []).filter(notExact).map(row));
       next = (got.page || {}).next_offset || 0;
       more.hidden = !next;
@@ -835,10 +897,15 @@ function searchView({ q }) {
   // A query with a slash or a dot and no space may be a file's path. Asking
   // for the file is how the page learns whether there is one.
   const pathLike = /[/.]/.test(q) && !/\s/.test(q);
-  Promise.allSettled([call('symbol', { name: q }), call('search', { query: q, limit: 15 }),
+  Promise.allSettled([call('symbol', { name: q }).then(must), call('search', { query: q, limit: 15 }).then(must),
     pathLike ? call('outline', { path: q }) : Promise.reject(new Error('not a path'))])
     .then(async ([exact, text, file]) => {
       const out = [];
+      // A question that failed is not a question answered with nothing. Each
+      // is said on its own, and the page then never says "not found".
+      const failures = [];
+      if (exact.status === 'rejected') failures.push(['The definitions', exact.reason]);
+      if (text.status === 'rejected') failures.push(['The text search', text.reason]);
       const defs = exact.status === 'fulfilled' ? (exact.value.items || []) : [];
       const hits = text.status === 'fulfilled' ? (text.value.items || []) : [];
       if (file.status === 'fulfilled' && !file.value.failed) {
@@ -868,9 +935,10 @@ function searchView({ q }) {
             i.path ? fileLink(i.path) : h('span', { class: 'name', text: i.name || '' }),
             i.why && h('span', { class: 'why', text: ' ' + i.why }))))));
       }
-      const similar = await similarNames(q, new Set(defs.map((i) => i.name || q)));
+      const orFail = (what, fallback) => (err) => { failures.push([what, err]); return fallback; };
+      const similar = await similarNames(q, new Set(defs.map((i) => i.name || q))).catch(orFail('Names like it', null));
       if (similar) out.push(similar);
-      const variants = defs.length ? [] : await variantDefinitions(q);
+      const variants = defs.length ? [] : await variantDefinitions(q).catch(orFail('Names in another case', []));
       variants.forEach((v) => {
         out.push(h('section', { class: 'section' },
           h('h2', { text: `Defined as ${v.name}` }),
@@ -882,9 +950,12 @@ function searchView({ q }) {
               h('td', null, h('span', { class: 'kindtag', text: kindWord(i.kind) })),
               h('td', null, i.path ? fileLink(i.path, i.line) : ''))))))));
       });
-      if (!out.length) {
-        const answer = exact.status === 'fulfilled' ? exact.value : { summary: `Nothing named ${q} was found.`, notes: [] };
-        out.push(emptyState(answer));
+      if (failures.length) {
+        // One cause fails every question the same way: it is shown once.
+        const once = [...new Map(failures.map((f) => [f[1].message, f])).values()];
+        out.push(...(out.length ? once : once.slice(0, 1)).map(([what, err]) => failure(out.length ? what : 'This search', err)));
+      } else if (!out.length) {
+        out.push(emptyState(exact.value));
         out.push(h('p', { class: 'sub', text: 'Names are matched exactly, including case. Try the exact name of a function or type, a file\'s whole path, a route as it is written (GET /users), a table\'s name, or a word that appears in the code.' }));
       }
       results.replaceChildren(...out);
@@ -926,7 +997,13 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
   const panel = h('div', { role: 'tabpanel', id: 'tabpanel' });
   const cache = new Map();
 
-  const looked = call('symbol', { name });
+  // The tool lists the definitions of a shared name a page at a time. When the
+  // one this page is about is not on the first page, its file is asked for.
+  const looked = call('symbol', { name }).then(must).then((a) => {
+    const here = (a.items || []).some((i) => !path || (i.path || '').includes(path));
+    if (here || !(a.page || {}).next_offset) return a;
+    return call('symbol', { name, within: path }).then(must).then((b) => ({ ...a, items: [...(b.items || []), ...(a.items || [])] }));
+  });
   const defined = looked.then((a) => {
     const inPath = (a.items || []).filter((i) => !path || (i.path || '').includes(path));
     return inPath.find((i) => !line || String(i.line) === String(line)) || inPath[0] || (a.items || [])[0] || null;
@@ -943,7 +1020,8 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
       h('p', { class: 'crumb' }, def ? fileLink(def.path, def.line) : 'Not found in the index',
         def && def.path && def.kind !== 'table' && ' ', def && def.path && def.kind !== 'table' && h('a', { class: 'src-open', href: sourceHref(def.path, def.line), text: 'Read the source' })),
       h('div', { class: 'entity' }, h('h1', { text: name }), def && def.kind && h('span', { class: 'tag', text: kindWord(def.kind) }),
-        (a.items || []).length > 1 && h('span', { class: 'tag', text: `${a.items.length} definitions share this name` }), own, serves),
+        (a.items || []).length > 1 && h('span', { class: 'tag', text: `${a.items.length}${(a.page || {}).next_offset ? '+' : ''} definitions share this name` }), own, serves),
+      def && path && !(def.path || '').includes(path) && h('p', { class: 'sub', text: `Nothing named ${name} is in ${path} now. This is the one in ${def.path}.` }),
       invariantsBanner(a),
     ].filter(Boolean));
     if (!def) verdict.textContent = 'Not found in the index.';
@@ -1005,7 +1083,7 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
     const floor = level === 'incomplete' || level === 'low';
     const atLeast = floor ? 'at least ' : '';
     const parts = ['Used directly by ', h('b', { text: `${atLeast}${direct} symbol${direct === '1' ? '' : 's'}` }),
-      '. A change can reach ', h('b', { text: `${atLeast}${Number(direct) + Number(indirect)} symbols` })];
+      '. A change can reach ', h('b', { text: `${atLeast}${plural(Number(direct) + Number(indirect), 'symbol')}` })];
     const n = tests.status === 'fulfilled' ? ((tests.value.page || {}).total ?? (tests.value.items || []).length) : 0;
     if (n) parts.push(', and ', h('b', { text: `${n}${tests.value.truncated ? '+' : ''} test${n === 1 ? '' : 's'}` }), ' reach it');
     parts.push(risk === 'unknown' ? '. Its risk could not be judged.' : `. Risk is ${risk}${orHigher ? ' or higher' : ''}.`);
@@ -1033,7 +1111,7 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
       // A refusal because the name has no definition of the kind the tab is
       // about (kind_not_indexed) counted nothing either, and a 0 there reads as
       // an answer.
-      if (a.outcome === 'ambiguous_name' || a.outcome === 'kind_not_indexed') slot.textContent = '?';
+      if (a.failed || a.outcome === 'ambiguous_name' || a.outcome === 'kind_not_indexed') slot.textContent = '?';
       else if (t.id === 'callers' && a.page && typeof a.page.total === 'number') {
         // A row is a call site; a caller can call from several. Callers are
         // counted only when every call site is in hand, so a count from part
@@ -1050,7 +1128,7 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
       }
       else if (a.page && typeof a.page.total === 'number') slot.textContent = String(a.page.total);
       else slot.textContent = `${(a.items || []).length}${a.truncated ? '+' : ''}`;
-    }).catch(() => {});
+    }).catch(() => { if (!signal.aborted) countSlots.get(t.id).textContent = '?'; });
   }
   // Arrow keys move between tabs, as the tab pattern expects.
   tabs.addEventListener('keydown', (e) => {
@@ -1117,11 +1195,11 @@ function ownersPanel(a, defined) {
   const bus = h('div', { class: 'note' }, h('h3', { text: 'Bus factor of its file' }), h('p', { class: 'busy', text: 'Reading the history of its file' }));
   defined.then((def) => {
     if (!def || !def.path) { bus.lastChild.replaceWith(h('p', { text: 'The definition was not found, so its file could not be measured.' })); return null; }
-    return ask('busfactor', { path: def.path, files: true, min_commits: 1, limit: 1 }).then((b) => {
+    return read('busfactor', { path: def.path, files: true, min_commits: 1, limit: 1 }).then((b) => {
       const row = (b.items || [])[0];
       bus.lastChild.replaceWith(h('p', { text: row ? `${def.path}: ${row.why}` : `${def.path} has too few commits to measure.` }));
     });
-  }).catch((err) => bus.lastChild.replaceWith(h('p', { text: `Its file could not be measured: ${err.message}` })));
+  }).catch((err) => bus.lastChild.replaceWith(h('p', { text: `Its file could not be measured. ${err.message}` })));
   return h('div', { class: 'with-aside' },
     h('div', null, h('p', { class: 'sub', text: `${foundLine(a)} ${window}`.trim() }), itemsTable(a.items, { relationship: false, why: 'What they changed' })),
     h('aside', null, bus, limitsNote(a), askNote(a)));
@@ -1148,7 +1226,8 @@ function tabbed(base, params, tabs, label) {
   };
   const list = h('div', { class: 'tabs', role: 'tablist', 'aria-label': label }, tabs.map((t) => {
     const figure = h('span', { class: 'c' });
-    Promise.resolve(t.count).then((n) => { if (n != null) figure.textContent = String(n); }).catch(() => {});
+    // A count that could not be read is a question mark, never a blank or a 0.
+    Promise.resolve(t.count).then((n) => { if (n != null) figure.textContent = String(n); }).catch(() => { figure.textContent = '?'; });
     return h('button', {
       role: 'tab', type: 'button', id: `tab-${t.id}`, 'aria-controls': 'tabpanel',
       'aria-selected': String(t === current), tabindex: t === current ? '0' : '-1', onclick: () => go(t.id),
@@ -1183,8 +1262,10 @@ function pending(promise, what, draw, retry) {
 const withAside = (main, ...notes) => h('div', { class: 'with-aside' }, h('div', null, main), h('aside', null, notes));
 const note = (title, ...kids) => h('div', { class: 'note' }, h('h3', { text: title }),
   kids.filter(Boolean).map((k) => (k.nodeType ? k : h('p', { text: k }))));
+// nounFor is a list's plural noun, or its singular when the list holds one.
+const nounFor = (n, nouns) => (Number(n) !== 1 ? nouns : nouns.replace(/ies$/, 'y').replace(/(ch|sh|x|ss)es$/, '$1').replace(/([^s])s$/, '$1'));
 const plural = (n, one, many = one + 's') => `${Number(n).toLocaleString('en-US')} ${Number(n) === 1 ? one : many}`;
-const count = (answer, rows) => `${rows.length}${answer.truncated ? '+' : ''}`;
+const count = (answer, rows) => (answer.failed ? '?' : `${rows.length}${answer.truncated ? '+' : ''}`);
 
 /* A metric card, as the Index Health and Tool Activity pages draw them. */
 const metric = (value, label, sub = '', tone = 'val-ink') => h('div', { class: 'metric-card' },
@@ -1212,7 +1293,7 @@ function clientPaged(rows, noun, draw) {
   const show = (n) => {
     shown = Math.min(rows.length, n);
     slot.replaceChildren(draw(rows.slice(0, shown)));
-    count.textContent = `Showing ${shown.toLocaleString('en-US')} of ${rows.length.toLocaleString('en-US')} ${noun}`;
+    count.textContent = `Showing ${shown.toLocaleString('en-US')} of ${rows.length.toLocaleString('en-US')} ${nounFor(rows.length, noun)}`;
     more.hidden = shown >= rows.length;
   };
   more.addEventListener('click', () => show(shown + MORE_ROWS));
@@ -1224,8 +1305,13 @@ function clientPaged(rows, noun, draw) {
    that answers a route in a sentence, "handler: name (file)". When it names
    none, the route is real and only its function is unknown. */
 function endpointOf(item) {
-  const m = /^handler: (\S+)(?: \(([^)]+)\))?(?: · runs first: (.+))?$/.exec(item.why || '');
-  const unbound = /^no handler recorded: (.+)$/.exec(item.why || '');
+  // "handler: name (file) · runs first: a, b · not in the OpenAPI spec": the
+  // parts after the first are remarks, and any of them can be absent. A
+  // handler written in place is named by its line, "(inline handler line 24)".
+  const [first, ...remarks] = String(item.why || '').split(' · ');
+  const m = /^handler: (\(inline handler line \d+\)|\S+)(?: \(([^)]+)\))?$/.exec(first);
+  const before = remarks.map((r) => /^(?:runs first|guards, in order): ([^;]+)/.exec(r)).filter(Boolean).map((r) => r[1]);
+  const unbound = /^no handler recorded: (.+)$/.exec(first);
   const spaceIdx = (item.name || '').indexOf(' ');
   const method = spaceIdx > 0 ? item.name.slice(0, spaceIdx) : 'ANY'; // no verb stated: never guess one
   const routePath = spaceIdx > 0 ? item.name.slice(spaceIdx + 1) : (item.name || '');
@@ -1241,7 +1327,7 @@ function endpointOf(item) {
     handler: m ? m[1] : '', // empty reads as "not recorded", never as a link
     handlerPath: m && m[2] ? m[2] : (item.path || ''),
     confidence: item.confidence || '',
-    guards: m && m[3] ? m[3] : '',
+    guards: m ? before.join(', ') : '',
     // Why no function is linked: an inline handler, or one handed on to a wrapper.
     unbound: unbound ? unbound[1].replace(/^(an inline handler), .*/, '$1').replace(/^the route hands (\S+) to the framework.*/, 'wrapped by $1') : '',
   };
@@ -1266,32 +1352,64 @@ const FOLLOW_LIMIT = 40;
 const TIER_ORDER = ['low', 'medium', 'high', 'exact'];
 
 /* follow asks, for each pair, whether the index can walk from one thing to the
-   other through the calls it connected: the question trace answers.
-   tick reports progress, so the reader watches a count and not a spinner. */
+   other through the calls it connected: the question trace answers. Pairs
+   that ask the same question (every route one handler answers) share it.
+   tick reports progress, so the reader watches a count and not a spinner.
+
+   Each row comes back with a chain, or without one, or with unchecked: the
+   reason the question was not answered. A row that was not checked is not a
+   row without a route, and no page counts it as one. */
 function follow(pairs, tick) {
   let done = 0;
   return each(pairs, async (pair) => {
-    let answer = null;
-    try { answer = await ask('trace', pair.args); } catch { /* counted by the caller as not checked */ }
+    let found;
+    try { found = await traceTo(pair.args); } catch (err) { found = { answer: null, unchecked: err.message }; }
     done += 1;
     if (tick) tick(done, pairs.length);
-    return { ...pair, answer, chain: chainOf(answer) };
+    return { ...pair, ...found, chain: chainOf(found.answer) };
   });
 }
 
+/* traceTo asks trace one question. A name several definitions share is
+   answered with the definitions and no route. When the page knows which one
+   it means (the function in the handler's file, the definitions that are
+   tables), each of those is asked about by its path and line; otherwise the
+   question stays unanswered and says so. */
+const TRACE_PLACES = 12;
+async function traceTo(args) {
+  const answer = await read('trace', args);
+  if (answer.outcome !== 'ambiguous_name') return { answer };
+  const side = /\bfrom_path\b/.test(answer.summary || '') ? 'from' : 'to';
+  const unchecked = `${args[side]} names several definitions, and which one is meant could not be told.`;
+  if (args[`${side}_line`]) return { answer: null, unchecked };
+  const places = (answer.items || []).filter((i) => (side === 'to' ? /^table\b/.test(i.why || '') : i.path === args.from_path));
+  if (!places.length || places.length > TRACE_PLACES || (side === 'from' && places.length > 1)) return { answer: null, unchecked };
+  const found = [];
+  for (const p of places) {
+    const got = await traceTo({ ...args, [`${side}_path`]: p.path, [`${side}_line`]: p.line });
+    if (chainOf(got.answer)) return got;
+    found.push(got);
+  }
+  return found.find((f) => f.unchecked) || found[0];
+}
+
 /* chainOf turns the hops of the first, shortest route into the names along it,
-   the weakest link, and how the last step touches its target. */
+   the weakest link, and how the last step touches its target. Only a hop,
+   "a -> b", is part of a route: any other row is something else the tool said. */
 function chainOf(answer) {
   if (!answer || answer.failed) return null;
-  const all = answer.items || [];
+  const all = (answer.items || []).filter((x) => / -> /.test(x.name || ''));
   const first = all.filter((x) => /^route 1,/.test(x.why || ''));
   const hops = first.length ? first : all;
   if (!hops.length) return null;
+  // A hop into an implementation writes "Store.Create ()" and
+  // "Store.Create (store.go)"; the name is the part before the brackets.
+  const bare = (n) => String(n || '').replace(/(\S) \([^()]*\)$/, '$1');
   const names = [];
   hops.forEach((x, i) => {
     const [from, to] = String(x.name || '').split(' -> ');
-    if (i === 0) names.push(from);
-    names.push(to || '');
+    if (i === 0) names.push(bare(from));
+    names.push(bare(to));
   });
   const tiers = hops.map((x) => x.confidence).filter(Boolean).sort((a, b) => TIER_ORDER.indexOf(a) - TIER_ORDER.indexOf(b));
   return { names, weakest: tiers[0] || '', access: hops[hops.length - 1].kind || '' };
@@ -1317,6 +1435,27 @@ function followAsk(sample, per) {
     `It gets this by calling trace once for each ${per}.`,
     sample && copyable(commandFor('trace', sample)));
 }
+
+/* askedOnce keeps the first FOLLOW_LIMIT different questions among the pairs,
+   and every pair that asks one of them, unless the reader asked for all. */
+function askedOnce(pairs, all) {
+  if (all) return pairs;
+  const questions = new Set();
+  return pairs.filter((p) => {
+    const q = JSON.stringify(p.args);
+    if (!questions.has(q) && questions.size >= FOLLOW_LIMIT) return false;
+    questions.add(q);
+    return true;
+  });
+}
+
+/* The figure for a followed list: "?" while nothing was found and something
+   was left unchecked, "3+" when more may be found. */
+const foundCount = (n, partial) => (partial ? (n ? `${n}+` : '?') : String(n));
+
+/* What was not checked, in one line, with the reason the index gave. */
+const uncheckedLine = (rows, noun) => rows.length > 0
+  && h('p', { class: 'sub', text: `${plural(rows.length, noun)} could not be checked: ${rows[0].unchecked}` });
 
 /* A count that fills in as a follow proceeds. */
 function progress(noun) {
@@ -1355,7 +1494,7 @@ async function changePartners(path) {
   const scopes = ['', ...folders.map((_, i) => `${folders.slice(0, i + 1).join('/')}/`)];
   let answer = null;
   for (const scope of scopes) {
-    answer = withoutRankingNote(await ask('hotspots', { ...(scope ? { path: scope } : {}), limit: 50, include_tests: true }));
+    answer = withoutRankingNote(await read('hotspots', { ...(scope ? { path: scope } : {}), limit: 50, include_tests: true }));
     const items = answer.items || [];
     const at = items.findIndex((i) => i.kind === 'file' && i.path === path);
     let end = at + 1;
@@ -1459,13 +1598,14 @@ function unusedPanel(a, rows, next) {
   if (a.failed) return answerBlock(a, { aside: next });
   const main = rows.length
     ? itemsTable(rows, { relationship: 'Kind', why: 'Why it is listed', pathOnName: true, lineOnly: true })
-    : nothing('Everything defined here is used somewhere, as far as the index can tell',
-      'Nothing in this file is without a caller in the index. That says the index found a use for each definition, not that every use is a good one.');
+    : a.truncated ? nothing('Nothing unused was found so far', 'The answer was cut short, so this file may hold more than was looked at.')
+      : nothing('Everything defined here is used somewhere, as far as the index can tell',
+        'Nothing in this file is without a caller in the index. That says the index found a use for each definition, not that every use is a good one.');
   return withAside(main, limitsNote(a), askNote(a), next);
 }
 
 function fileRoutesPanel(a, rows, next) {
-  const main = rows.length ? routesTable(rows)
+  const main = rows.length ? [!a.whole && h('p', { class: 'sub', text: `The first ${rows.length} of ${a.total} are shown.` }), routesTable(rows)]
     : nothing('No route is declared in this file or answered from it',
       (a.items || []).length ? 'The index found routes elsewhere in this repository.' : (a.notes || [])[0],
       h('p', null, h('a', { href: '#/explore', text: 'See every route the index found' })));
@@ -1588,18 +1728,18 @@ function fileView({ path, ...params }) {
 
   // Five questions, asked at once and drawn as each answers. The history is
   // read from git and can take seconds; nothing else waits for it.
-  const history = ask('hotspots', { path, include_tests: true }).then(withoutRankingNote);
+  const history = read('hotspots', { path, include_tests: true }).then(withoutRankingNote);
   const partners = changePartners(path);
   const outline = ask('outline', { path });
   const unused = ask('deadcode', { path, min_certainty: 'possible', include_exported: true, limit: 50 });
   // Routes declared in this file, not the first page of every route in the repository.
-  const routes = ask('endpoints', { within: path, limit: 200 });
+  const routes = allPages('endpoints', { within: path });
   const unusedHere = (a) => (a.items || []).filter((i) => i.path === path);
-  const routesHere = (a) => (a.items || []).map(endpointOf).filter((e) => e.path === path || e.handlerPath === path);
+  const routesHere = (a) => (a.items || []).filter(isRoute).map(endpointOf).filter((e) => e.path === path || e.handlerPath === path);
 
   const verdict = h('p', { class: 'verdict busy', text: 'Reading its history' });
   history.then((a) => { verdict.className = 'verdict'; verdict.replaceChildren(...fileSentence(fileHistory(a, path))); })
-    .catch(() => { verdict.className = 'verdict'; verdict.textContent = 'Its history could not be read.'; });
+    .catch((err) => { verdict.className = 'verdict'; verdict.textContent = `Its history could not be read. ${err.message}`; });
 
   const next = note('Before you change this file',
     'What uses a definition, which tests reach it and who last changed it are answered for one definition at a time. Follow a name on this page, or search for the one you will touch.',
@@ -1614,7 +1754,7 @@ function fileView({ path, ...params }) {
     { id: 'unused', label: 'Looks unused', count: unused.then((a) => count(a, unusedHere(a))),
       lede: 'Definitions here that nothing in the index calls. That is a reason to look, never proof: search for the name before deleting anything.',
       panel: () => pending(unused, 'what looks unused', (a) => unusedPanel(a, unusedHere(a), next)) },
-    { id: 'routes', label: 'Routes', count: routes.then((a) => routesHere(a).length),
+    { id: 'routes', label: 'Routes', count: routes.then((a) => count(a, routesHere(a))),
       lede: 'Routes declared in this file, and routes answered by a function in it.',
       panel: () => pending(routes, 'the routes', (a) => fileRoutesPanel(a, routesHere(a), next)) },
     // The source route is the hub's: `graphlume view` and `serve --http` have none.
@@ -1639,6 +1779,10 @@ function fileView({ path, ...params }) {
     body,
   ];
 }
+
+/* The endpoints tool lists other rows beside the routes: what guards one, what
+   an inline handler calls, an operation only the OpenAPI spec names. */
+const isRoute = (i) => !i.kind || i.kind === 'endpoint' || i.kind === 'ui_route';
 
 /* Routes as a table: the route, the function that answers it, where it is
    declared. Used wherever routes are listed. */
@@ -1678,16 +1822,17 @@ function routeView({ signature, at = '', ...params }) {
   const body = h('div', null);
   const title = () => h('div', { class: 'entity' }, h('h1', { text: signature }), h('span', { class: 'tag', text: 'route' }));
 
-  // Only this route: the tool lists 50 a page, and a route past the 50th is still a route.
-  ask('endpoints', { query: signature, limit: 200 }).then((eps) => {
-    const all = (eps.items || []).map(endpointOf);
+  // Only this route. A short one ("GET /") is part of many others, so every
+  // page of the matches is read before the page says there is none.
+  allPages('endpoints', { query: signature }).then((eps) => {
+    const all = (eps.items || []).filter(isRoute).map(endpointOf);
     const e = all.find((x) => x.signature === signature && (!at || x.path === at)) || all.find((x) => x.signature === signature);
     if (!e) {
       header.replaceChildren(title());
       body.replaceChildren(nothing(`No route written ${signature} is in the index`,
         'A route is matched as it is written in the code, method first: GET /users/{id}.',
         (eps.notes || [])[0],
-        h('p', null, h('a', { href: '#/explore', text: `See the ${plural(all.length, 'route')} the index found` }))));
+        h('p', null, h('a', { href: '#/explore', text: 'See every route the index found' }))));
       return;
     }
     remember(signature, routeHref(signature, e.path));
@@ -1713,7 +1858,9 @@ function routeView({ signature, at = '', ...params }) {
    once, then what that function reaches, then whether a test covers it. */
 function routeSentence(e, said) {
   const parts = ['Answered by ', symbolLink(e.handler, e.handlerPath), '.', e.guards && ` It runs ${e.guards} first.`];
-  if (said.reach != null) {
+  if (said.reach != null && said.partial) {
+    parts.push(said.reach ? ' It reaches at least ' : ' ', h('b', { text: said.reach ? plural(said.reach, 'table') : 'Not every table was checked' }), said.reach ? '; not every table was checked.' : ', so it may reach one.');
+  } else if (said.reach != null) {
     parts.push(' It reaches ', h('b', { text: said.reach ? plural(said.reach, 'table') : 'no table' }), said.reach ? '.' : ' the index can follow it to.');
   }
   if (said.tests) {
@@ -1729,18 +1876,21 @@ function routeSentence(e, said) {
 function reachedTablesPanel(e, tables, followed, meter, next) {
   const box = h('div', null, meter.line);
   Promise.all([tables, followed]).then(([t, rows]) => {
-    const total = (t.items || []).length;
+    const total = t.total;
     const hits = rows.filter((r) => r.chain);
-    const failed = rows.filter((r) => !r.answer).length;
+    const unchecked = rows.filter((r) => r.unchecked);
+    const checked = rows.length - unchecked.length;
+    const calls = h('p', null, h('a', { href: symbolHref(e.handler, e.handlerPath, { tab: 'calls' }), text: `See what ${e.handler} calls` }));
     const main = !total ? nothing('The index found no database tables in this repository', (t.notes || [])[0])
-      : !hits.length ? nothing(`No table is within reach of ${e.handler}, as far as the index can follow`, followCaveat,
-        h('p', null, h('a', { href: symbolHref(e.handler, e.handlerPath, { tab: 'calls' }), text: `See what ${e.handler} calls` })))
-        : [h('p', { class: 'sub', text: `${hits.length} of the ${plural(rows.length, 'table')} checked. Only the shortest chain to each is shown, so a table reached by a read here may also be written to by a longer one.` }),
+      : !hits.length && checked < total ? nothing(checked ? `None of the ${plural(checked, 'table')} checked is within reach of ${e.handler}` : `Whether ${e.handler} reaches a table could not be checked`,
+        `${plural(total - checked, 'table')} of ${total} ${total - checked === 1 ? 'was' : 'were'} not checked, so this is not a “none”.`, calls)
+      : !hits.length ? nothing(`No table is within reach of ${e.handler}, as far as the index can follow`, followCaveat, calls)
+        : [h('p', { class: 'sub', text: `${hits.length} of the ${plural(checked, 'table')} checked. Only the shortest chain to each is shown, so a table reached by a read here may also be written to by a longer one.` }),
           chainsTable('Table', hits, (r) => h('a', { class: 'name', href: tableHref(r.table), text: r.table }))];
     box.replaceChildren(withAside([main,
       rows.length < total && h('p', { class: 'sub' }, `The ${rows.length} most used tables were checked, of ${total}. `,
         h('a', { href: routeHref(e.signature, e.path, { tab: 'tables', all: '1' }), text: `Check all ${total}` })),
-      failed > 0 && h('p', { class: 'sub', text: `${plural(failed, 'table')} could not be checked because the question failed.` }),
+      uncheckedLine(unchecked, 'table'),
     ], followNotes(rows, 'table'), next));
   }).catch((err) => box.replaceChildren(failure('The tables it reaches', err)));
   return box;
@@ -1749,16 +1899,17 @@ function reachedTablesPanel(e, tables, followed, meter, next) {
 function drawRoute(e, params, verdict, body) {
   const calls = ask('callees', { name: e.handler, path: e.handlerPath });
   const tests = exactName(e.handler, e.handlerPath).then((symbol) => ask('tests', { symbol }));
-  const tables = ask('tables');
+  const tables = allPages('tables');
   const meter = progress('table');
-  const followed = tables.then((t) => follow((t.items || []).slice(0, params.all ? undefined : FOLLOW_LIMIT)
-    .map((i) => ({ table: i.name, args: { from: e.handler, from_path: e.handlerPath, to: i.name } })), meter.tick));
-  const reached = followed.then((rows) => rows.filter((r) => r.chain));
+  const followed = tables.then((t) => follow(askedOnce(t.items
+    .map((i) => ({ table: i.name, args: { from: e.handler, from_path: e.handlerPath, to: i.name } })), params.all), meter.tick));
+  const reached = Promise.all([tables, followed]).then(([t, rows]) => ({
+    n: rows.filter((r) => r.chain).length, partial: rows.length < t.total || rows.some((r) => r.unchecked) }));
 
-  const said = { reach: null, tests: null };
+  const said = { reach: null, partial: false, tests: null };
   const say = () => verdict.replaceChildren(...routeSentence(e, said));
   say();
-  reached.then((rows) => { said.reach = rows.length; say(); }).catch(() => {});
+  reached.then((r) => { said.reach = r.n; said.partial = r.partial; say(); }).catch(() => {});
   tests.then((a) => {
     if (a.failed) return;
     const proven = /(\d+) proven by a call/.exec(a.summary || '');
@@ -1772,13 +1923,13 @@ function drawRoute(e, params, verdict, body) {
     'Settings the route reads and events it sends are not on this page: no tool lists them for one route yet. These print them for the whole repository:',
     copyable('graphlume config'), copyable('graphlume events'));
   const tabs = [
-    { id: 'calls', label: 'What it calls', count: calls.then((a) => (a.failed ? '' : count(a, a.items || []))),
+    { id: 'calls', label: 'What it calls', count: calls.then((a) => count(a, a.items || [])),
       lede: `What ${e.handler} calls directly, inside this repository. Each row is a call site.`,
       panel: () => pending(calls, 'what it calls', (a) => answerBlock(a, { aside: next })) },
-    { id: 'tables', label: 'Tables it reaches', count: reached.then((rows) => rows.length),
+    { id: 'tables', label: 'Tables it reaches', count: reached.then((r) => foundCount(r.n, r.partial)),
       lede: `The tables ${e.handler} can get to by following calls, and the shortest chain to each.`,
       panel: () => reachedTablesPanel(e, tables, followed, meter, next) },
-    { id: 'tests', label: 'Tests', count: tests.then((a) => (a.failed ? '' : count(a, a.items || []))),
+    { id: 'tests', label: 'Tests', count: tests.then((a) => count(a, a.items || [])),
       lede: `Tests that reach ${e.handler}. One found through a call is evidence; one found by its name or its place in the tree is a candidate.`,
       panel: () => pending(tests, 'the tests', (a) => answerBlock(a, { aside: next })) },
   ];
@@ -1791,6 +1942,10 @@ function drawRoute(e, params, verdict, body) {
    has rows, but none of them is a use: counting them stopped the search for the
    declaration the statements hang on. */
 const touches = (answer) => (answer && !answer.failed && answer.outcome !== 'ambiguous_name' ? (answer.items || []) : []);
+
+/* A table's statements could not be listed: the question failed, or it was
+   only answered with the definitions sharing the name. */
+const unlisted = (answer) => !!answer && (answer.failed || answer.outcome === 'ambiguous_name');
 
 /* What reads and writes a table is asked of the table as the index recorded
    it. A name can be declared in several files (a migration, a test fixture)
@@ -1810,13 +1965,15 @@ async function tableUses(name, declared) {
 }
 
 /* The table's one-sentence answer: the counts are tables' own. */
-function tableSentence(row, routes) {
+function tableSentence(row, routes, partial = false) {
   const m = /(\d+) read\(s\), (\d+) write\(s\); (.*)/.exec(row.why || '');
   if (!m) return [row.why || ''];
   const parts = [h('b', { text: plural(m[1], 'statement') }), ` read${m[1] === '1' ? 's' : ''} it and `,
     h('b', { text: m[2] }), ` write${m[2] === '1' ? 's' : ''} to it. `,
     /^declared/.test(m[3]) ? 'It is declared in this repository.' : 'Nothing here declares it, so another service most likely owns it.'];
-  if (routes != null) {
+  if (partial) {
+    parts.push(' ', h('b', { text: routes ? `At least ${plural(routes, 'route')}` : 'Not every route was checked' }), !routes ? ', so one may lead to it.' : routes === 1 ? ' leads to it.' : ' lead to it.');
+  } else if (routes != null) {
     parts.push(' ', h('b', { text: routes ? plural(routes, 'route') : 'No route' }), routes === 1 ? ' leads to it.' : routes ? ' lead to it.' : ' is known to lead to it.');
   }
   return parts;
@@ -1830,7 +1987,7 @@ function usesPanel(name, kind, emptyTitle, u, t, next) {
       'Nothing in this repository declares this table, so the index has a count of the statements that name it and no list of the code behind them. That is the usual shape of a service reading a database another service owns.',
       search), limitsNote(t), askNote(t), next);
   }
-  if (u.answer.failed) return answerBlock(u.answer, { aside: next });
+  if (unlisted(u.answer)) return answerBlock(u.answer, { aside: next });
   const rows = touches(u.answer).filter((i) => i.kind === kind);
   const main = rows.length
     ? [u.answer.truncated && h('p', { class: 'sub', text: `The answer stops at ${touches(u.answer).length} rows, shared between readers and writers, so some are missing from this list.` }),
@@ -1844,18 +2001,27 @@ function leadingRoutesPanel(name, followed, meter, next) {
   const box = h('div', null, meter.line);
   followed.then((f) => {
     const hits = f.rows.filter((r) => r.chain);
+    const unchecked = f.rows.filter((r) => r.unchecked);
+    const checked = f.rows.length - unchecked.length;
     const main = !(f.total + f.blind) ? nothing('The index found no routes in this repository', f.notes[0])
+      : !hits.length && (f.partial || f.blind) ? nothing(checked ? `None of the ${plural(checked, 'route')} checked leads to this table` : 'Whether a route leads to this table could not be checked',
+        `${plural(f.total - checked + f.blind, 'route')} of ${f.total + f.blind} ${f.total - checked + f.blind === 1 ? 'was' : 'were'} not checked, so this is not a “none”.`, followCaveat)
       : !hits.length ? nothing('No route is known to lead to this table', followCaveat,
         'Tables are also reached from scheduled jobs, command-line tools and tests. Those are in the lists of what reads and writes it.')
         : chainsTable('Route', hits, (r) => h('a', { class: 'name', href: routeHref(r.endpoint.signature, r.endpoint.path), text: r.endpoint.signature }), { tableAtEnd: false });
     box.replaceChildren(withAside([main,
       f.rows.length < f.total && h('p', { class: 'sub' }, `The first ${f.rows.length} routes were checked, of ${f.total}. `,
         h('a', { href: tableHref(name, { tab: 'routes', all: '1' }), text: `Check all ${f.total}` })),
+      uncheckedLine(unchecked, 'route'),
+      f.listed < f.all && h('p', { class: 'sub', text: `The index lists ${f.all} rows of routes; the first ${f.listed} were read.` }),
       f.blind > 0 && h('p', { class: 'sub', text: `${plural(f.blind, 'route')} could not be followed: the index did not record the function that answers ${f.blind === 1 ? 'it' : 'them'}.` }),
     ], followNotes(f.rows, 'route'), next));
   }).catch((err) => box.replaceChildren(failure('The routes that reach it', err)));
   return box;
 }
+
+/* declaredCount: the declarations of a table, with "+" when more pages follow. */
+const declaredCount = (a) => `${(a.items || []).length}${(a.page || {}).next_offset ? '+' : ''}`;
 
 function declaredPanel(d, rest, next) {
   const places = d.items || [];
@@ -1869,28 +2035,27 @@ function declaredPanel(d, rest, next) {
 }
 
 function tableView({ name, ...params }) {
-  const usage = ask('tables', { table: name });
-  const declared = ask('symbol', { name, kind: 'table' });
-  const routes = ask('endpoints');
+  const usage = read('tables', { table: name });
+  const declared = read('symbol', { name, kind: 'table' });
+  const meter = progress('route');
+  const routes = allPages('endpoints', {}, (done, total) => { meter.line.textContent = `Read ${done} of ${total} routes`; });
   const uses = tableUses(name, declared);
   uses.catch(() => { /* each reader of this promise reports the failure where it shows */ });
   const known = (t) => (t.items || []).find((i) => String(i.name).toLowerCase() === name.toLowerCase());
-  const rowsOf = (kind) => uses.then((u) => (u.answer ? count(u.answer, touches(u.answer).filter((i) => i.kind === kind)) : ''));
+  const rowsOf = (kind) => uses.then((u) => (unlisted(u.answer) ? '?' : u.answer ? count(u.answer, touches(u.answer).filter((i) => i.kind === kind)) : ''));
 
-  const meter = progress('route');
-  const followed = Promise.all([routes, uses, usage]).then(([r, u, t]) => {
-    if (!known(t)) return { rows: [], total: 0, blind: 0, notes: [] };
-    const all = (r.items || []).map(endpointOf);
+  const followed = Promise.all([routes, usage]).then(([r, t]) => {
+    if (!known(t)) return { rows: [], total: 0, blind: 0, listed: 0, all: 0, partial: false, notes: [] };
+    const all = r.items.filter(isRoute).map(endpointOf);
     const withHandler = all.filter((e) => e.handler);
-    const pairs = withHandler.slice(0, params.all ? undefined : FOLLOW_LIMIT).map((e) => ({
-      endpoint: e, /* `to` is the table's name alone: trace reaches every definition that
-         carries it, where a path would pick the one the statements hang on
-         and miss the routes that reach the others. */
-      args: { from: e.handler, from_path: e.handlerPath, to: name },
-    }));
-    return follow(pairs, meter.tick).then((rows) => ({ rows, total: withHandler.length, blind: all.length - withHandler.length, notes: r.notes || [] }));
+    /* `to` is the table's name alone. When other definitions share the name,
+       traceTo asks about each declaration of the table in turn, so a route
+       that reaches any of them counts. */
+    const pairs = askedOnce(withHandler.map((e) => ({ endpoint: e, args: { from: e.handler, from_path: e.handlerPath, to: name } })), params.all);
+    return follow(pairs, meter.tick).then((rows) => ({ rows, total: withHandler.length, blind: all.length - withHandler.length,
+      listed: r.items.length, all: r.total, partial: !r.whole || rows.length < withHandler.length || rows.some((x) => x.unchecked), notes: r.notes || [] }));
   });
-  const leading = followed.then((f) => f.rows.filter((r) => r.chain).length);
+  const leading = followed.then((f) => ({ n: f.rows.filter((r) => r.chain).length, partial: f.partial }));
 
   const verdict = h('p', { class: 'verdict busy', text: 'Counting what touches it' });
   const body = h('div', null);
@@ -1904,10 +2069,10 @@ function tableView({ name, ...params }) {
       panel: side('writes', 'what writes to it', 'Nothing in the index writes to this table') },
     { id: 'readers', label: 'Read by', count: rowsOf('reads'), lede: 'Code that selects from it.',
       panel: side('reads', 'what reads it', 'Nothing in the index reads this table') },
-    { id: 'routes', label: 'Routes that reach it', count: leading,
+    { id: 'routes', label: 'Routes that reach it', count: leading.then((l) => foundCount(l.n, l.partial)),
       lede: 'Routes whose function can get to this table by following calls, and the shortest chain from each.',
       panel: () => leadingRoutesPanel(name, followed, meter, next) },
-    { id: 'declared', label: 'Declared in', count: declared.then((a) => (a.items || []).length),
+    { id: 'declared', label: 'Declared in', count: declared.then(declaredCount),
       lede: 'Where the table is created or altered: migrations, schema files and test fixtures.',
       panel: () => pending(Promise.all([declared, uses]), 'where it is declared',
         ([d, u]) => declaredPanel(d, touches(u.answer).filter((i) => i.kind === 'depends_on'), next)) },
@@ -1924,7 +2089,7 @@ function tableView({ name, ...params }) {
     }
     remember(name, tableHref(name));
     verdict.replaceChildren(...tableSentence(row, null));
-    leading.then((n) => verdict.replaceChildren(...tableSentence(row, n))).catch(() => {});
+    leading.then((l) => verdict.replaceChildren(...tableSentence(row, l.n, l.partial))).catch(() => {});
     body.replaceChildren(...tabbed(tableHref(name), params, tabs, `Views of ${name}`));
   }).catch((err) => { verdict.className = 'verdict'; verdict.textContent = ''; body.replaceChildren(failure('This table', err)); });
 
@@ -1938,31 +2103,34 @@ function tableView({ name, ...params }) {
 // ---------------------------------------------------------------- explore
 
 function exploreView() {
-  const routes = ask('endpoints');
-  const tables = ask('tables');
+  const routes = allPages('endpoints');
+  const tables = allPages('tables');
+  // A list read to its end is shown a page at a time, with its count.
+  const paged = (a, rows, noun, draw) => [clientPaged(rows, noun, draw),
+    !a.whole && h('p', { class: 'sub', text: `The first ${a.items.length} of ${a.total} rows were read.` })];
   const section = (title, intro, body) => h('section', { class: 'section' }, h('h2', { text: title }), h('p', { class: 'sub', text: intro }), body);
   return [
     h('h1', { class: 'page-title', text: 'How this codebase is laid out' }),
     h('p', { class: 'lede', text: 'What it exposes and what it stores. Every route, function, file and table here leads to its own page.' }),
     section('Routes it exposes', 'Each HTTP route the index found, with the function that answers it. Open a route to see the tables it reaches and the tests that cover it.',
       pending(routes, 'the routes', (a) => {
-        const rows = (a.items || []).map(endpointOf);
-        return withAside(rows.length ? routesTable(rows) : emptyState(a), limitsNote(a), askNote(a));
+        const rows = a.items.filter(isRoute).map(endpointOf);
+        return withAside(rows.length ? paged(a, rows, 'routes', routesTable) : emptyState(a), limitsNote(a), askNote(a));
       })),
     section('Tables it uses', 'Each table the code reads or writes, most used first. Open a table to see what reads it, what writes to it and the routes that lead there.',
       pending(tables, 'the tables', (a) => {
         const rows = a.items || [];
         if (!rows.length) return withAside(emptyState(a), limitsNote(a), askNote(a));
-        return withAside(h('div', { class: 'table-wrap' }, h('table', null,
+        return withAside(paged(a, rows, 'tables', (some) => h('div', { class: 'table-wrap' }, h('table', null,
           h('thead', null, h('tr', null, h('th', { text: 'Table' }), h('th', { class: 'num', text: 'Statements that read it' }),
             h('th', { class: 'num', text: 'Statements that write to it' }), h('th', { text: 'Declared' }))),
-          h('tbody', null, rows.map((i) => {
+          h('tbody', null, some.map((i) => {
             const m = /(\d+) read\(s\), (\d+) write\(s\); (.*)/.exec(i.why || '');
             return h('tr', null,
               h('td', null, h('a', { class: 'name', href: tableHref(i.name), text: i.name })),
               h('td', { class: 'num', text: m ? m[1] : '' }), h('td', { class: 'num', text: m ? m[2] : '' }),
               h('td', null, h('span', { class: 'why', text: m ? (/^declared/.test(m[3]) ? 'in this repository' : 'somewhere else') : (i.why || '') })));
-          })))), limitsNote(a), askNote(a));
+          }))))), limitsNote(a), askNote(a));
       })),
   ];
 }
@@ -2045,7 +2213,7 @@ function briefSection(task) {
           ? [h('h3', { class: 'brief-h', text: 'Run these tests first' }), itemsTable(tests, { relationship: false, why: 'What they test' })]
           : h('p', { class: 'sub', text: 'No test was found for the entry points. That is unresolved, not absent: the index may not bind the calls that reach them.' }),
         skip.length > 0 && [h('h3', { class: 'brief-h', text: 'Do not open these in full' }),
-          h('p', { class: 'sub page-count', text: `Showing ${skip.length} of ${skipTotal} files` }),
+          h('p', { class: 'sub page-count', text: `Showing ${skip.length} of ${skipTotal} ${nounFor(skipTotal, 'files')}` }),
           h('ul', { class: 'rows' }, skip.map((s) => h('li', { class: 'plain-row' }, h('span', { class: 'where', text: s }))))],
         (st.hotspots || []).length > 0 && [h('h3', { class: 'brief-h', text: 'Hotspots among them' }),
           h('ul', { class: 'rows' }, st.hotspots.map((s) => h('li', { class: 'plain-row' }, h('span', { class: 'why', text: s }))))]);
@@ -2093,13 +2261,15 @@ function healthView() {
   ];
 }
 
+const defaultProfile = (p) => (p && (p.tools || []).length ? ` The default profile (${p.name}) exposes ${p.tools.length}: ${p.tools.join(', ')}.` : '');
+
 function agentsView() {
   const table = h('div', null, loading('Reading the tool list'));
-  fetch(`${API}/tools`, { headers: { Accept: 'application/json' } }).then((r) => r.json()).then((body) => {
+  toolList().then((body) => {
     const tools = body.tools || [];
     const max = Math.max(...tools.map((t) => t.estimated_tokens), 1);
     table.replaceChildren(
-      h('p', { class: 'sub', text: `${tools.length} tools, about ${body.total_estimated_tokens.toLocaleString('en-US')} tokens of description per request when all are exposed. The default profile exposes seven.` }),
+      h('p', { class: 'sub', text: `${plural(tools.length, 'tool')}, about ${body.total_estimated_tokens.toLocaleString('en-US')} tokens of description per request when all are exposed.${defaultProfile(body.default_profile)}` }),
       h('div', { class: 'table-wrap' }, h('table', { class: 'locked-table' },
         h('colgroup', null,
           h('col', { class: 'col-20' }),
@@ -2177,6 +2347,9 @@ function handoffSection() {
 
 // ---------------------------------------------------------------- inventory views
 
+/* Rows as objects keyed by column, for the statements this page writes, whose
+   columns all have different names. A reader's own statement can name one
+   column twice, so the SQL page reads the answer's rows by position. */
 function structuredRows(ans) {
   if (!ans || !Array.isArray(ans.columns) || !Array.isArray(ans.rows)) return [];
   const cols = ans.columns;
@@ -2223,7 +2396,7 @@ function pathView({ from = '', to = '', from_path = '', to_path = '' } = {}) {
    indexed, never the working copy) so the code sits beside what it reaches.
    Whole stored files, not hunks; with the range ending at the working tree
    or the index, that text may predate the edits that made a symbol changed. */
-function changedHunks(changed, live) {
+function changedHunks(changed, live, total) {
   const byFile = new Map();
   for (const c of changed) {
     const key = c.path || '(no file)';
@@ -2246,8 +2419,24 @@ function changedHunks(changed, live) {
   return h('section', { class: 'section diff-changed', role: 'region', 'aria-label': 'Changed files' },
     h('h2', { text: 'What changed' }),
     h('p', { class: 'sub', text: 'Each file opens its stored source, as the index holds it.' }),
+    ...(total > changed.length ? [h('p', { class: 'sub', text: `The first ${changed.length} of ${plural(total, 'changed symbol')} are listed here.` })] : []),
     ...(live ? [h('p', { class: 'sub', text: 'The range ends at uncommitted edits: the stored source may predate them, so it shows the file as last indexed, not the diff.' })] : []),
     ...(files.length ? files : [h('p', { class: 'sub', text: 'No indexed symbol changed in this range.' })]));
+}
+
+/* The figures of a range, from the sentence the changes tool writes about the
+   whole of it; the rows are only its first page. An answer without that
+   sentence did not analyse the range, and there is no figure to show. */
+const CHANGES_SENTENCE = /changes (\d+) symbol\(s\) in (\d+) file\(s\) and can reach (\d+) more, (\d+) of them tests\./;
+function rangeFigures(a) {
+  const m = CHANGES_SENTENCE.exec(a.summary || '');
+  if (!m) return null;
+  // The reason names a page that was cut and a walk that was cut; only the
+  // second makes the figures lower bounds.
+  const walk = String(a.truncated_reason || '').replace(/^showing rows [^;]*(; )?/, '');
+  const more = walk ? '+' : '';
+  const n = (v) => Number(v).toLocaleString('en-US') + more;
+  return { changed: Number(m[1]), reached: n(m[3] - m[4]), tests: n(m[4]), cut: walk };
 }
 
 function prImpactView({ base = '', head = '' } = {}) {
@@ -2291,17 +2480,22 @@ function prImpactView({ base = '', head = '' } = {}) {
     pending(answer, 'the impact of this range', (a) => {
       if (a.failed) return emptyState(a);
       const items = a.items || [];
-      const count = (kind) => items.filter((i) => i.kind === kind).length;
-      const risk = /\((\d+)\/100/.exec(a.summary || '');
-      const more = a.truncated ? '+' : '';
+      const f = rangeFigures(a);
+      const cards = (changed, reached, tests, risk) => h('div', { class: 'metric-cards' },
+        card(changed, 'Changed symbols', 'Defined in the changed files', 'val-ink'),
+        card(reached, 'Code within reach', 'Depends on a changed symbol', f ? 'val-accent' : 'val-ink'),
+        card(tests, 'Tests that reach it', 'Run these before merging', f ? 'val-good' : 'val-ink'),
+        card(risk ? `${risk[1]}/100` : '—', 'Highest risk', 'The maximum over the changed symbols, never a total', risk && Number(risk[1]) >= 60 ? 'val-caution' : 'val-ink'));
+      if (!f && !items.length) {
+        return h('div', null, cards('—', '—', '—', null),
+          nothing('This range was not analysed', a.summary, ...(a.notes || []).slice(0, 2),
+            'A range is read from git and needs two commits: in a repository with one commit there is nothing before HEAD to compare with, and without git there is no range at all.'));
+      }
       return h('div', null,
-        h('div', { class: 'metric-cards' },
-          card(String(count('changed')) + more, 'Changed symbols', 'Defined in the changed files', 'val-ink'),
-          card(String(count('reached')) + more, 'Code within reach', 'Depends on a changed symbol', 'val-accent'),
-          card(String(count('test')) + more, 'Tests that reach it', 'Run these before merging', 'val-good'),
-          card(risk ? `${risk[1]}/100` : '—', 'Highest risk', 'The maximum over the changed symbols, never a total', risk && Number(risk[1]) >= 60 ? 'val-caution' : 'val-ink')),
+        f ? cards(f.changed.toLocaleString('en-US'), f.reached, f.tests, /\((\d+)\/100/.exec(a.summary || '')) : cards('—', '—', '—', null),
+        f && f.cut && h('p', { class: 'note caution', text: `The figures after “changed” are the least they could be: ${f.cut}.` }),
         h('div', { class: 'diff-split' },
-          changedHunks(items.filter((i) => i.kind === 'changed'), uncommitted),
+          changedHunks(items.filter((i) => i.kind === 'changed'), uncommitted, f ? f.changed : 0),
           h('div', { class: 'diff-reach' }, answerBlock(a, { relationship: 'Role', why: 'Why it is listed' }))),
         h('section', { class: 'section' }, h('h2', { text: 'Put this on the pull request' }),
           h('p', { class: 'sub', text: uncommitted
@@ -2317,20 +2511,31 @@ function prImpactView({ base = '', head = '' } = {}) {
    for the next rows by offset. A page never shows part of a list as if it
    were all of it. */
 const MORE_ROWS = 200;
-function pagedInventory({ tool, noun, controls, filterArgs, head, row, onAnswer }) {
+function pagedInventory({ tool, noun, controls, filterArgs, head, row, onAnswer, kept }) {
+  // A control named for the address (data-param) starts from what the address
+  // says and is written back to it when the reader changes it.
+  const named = kept ? controls.filter((c) => c.dataset.param) : [];
+  for (const c of named) {
+    c.value = kept.params[c.dataset.param] || '';
+    if (c.tagName === 'SELECT' && c.selectedIndex < 0) c.selectedIndex = 0;
+  }
+  const remember = () => { if (kept && box.isConnected) keepInAddress(kept.route, { ...kept.params, ...Object.fromEntries(named.map((c) => [c.dataset.param, c.value.trim()])) }); };
   const tbody = h('tbody');
   const count = h('p', { class: 'sub page-count', role: 'status', 'aria-live': 'polite' });
   const more = h('button', { class: 'btn quiet page-more', type: 'button', hidden: true }, `Load ${MORE_ROWS} more`);
   const table = h('div', { class: 'table-wrap' }, h('table', { class: 'locked-table' }, head, tbody));
   const box = h('div', null, loading(`Reading the ${noun}`));
+  const problem = h('p', { class: 'sub', role: 'status', 'aria-live': 'polite' });
   let shown = 0;
   let next = 0;
   let asking = 0;
   async function load(fresh) {
     const mine = ++asking;
     more.disabled = true;
+    problem.textContent = '';
     try {
       const a = await ask(tool, { ...filterArgs(), ...(fresh ? {} : { offset: next, limit: MORE_ROWS }) });
+      if (!fresh) must(a);
       if (mine !== asking) return; // a newer filter was asked for; its answer draws
       if (fresh && onAnswer) onAnswer(a);
       const items = a.items || [];
@@ -2344,29 +2549,35 @@ function pagedInventory({ tool, noun, controls, filterArgs, head, row, onAnswer 
       const page = a.page || {};
       const total = typeof page.total === 'number' ? page.total : typeof a.total === 'number' ? a.total : shown;
       next = page.next_offset || (!a.page && a.truncated && shown < total ? (a.offset || 0) + items.length : 0);
-      count.textContent = `Showing ${shown.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} ${noun}`;
+      count.textContent = `Showing ${shown.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} ${nounFor(total, noun)}${
+        a.truncated && !next && shown >= total ? '; the answer was cut short, so there are more' : ''}`;
       more.hidden = !next;
       more.disabled = false;
-      if (fresh) box.replaceChildren(count, table, more);
+      if (fresh) box.replaceChildren(count, table, more, problem);
     } catch (err) {
-      if (mine === asking) box.replaceChildren(failure(`The ${noun}`, err));
+      if (mine !== asking) return;
+      // The rows already read are still right: keep them, and say what is missing.
+      if (fresh) { box.replaceChildren(failure(`The ${noun}`, err)); return; }
+      problem.textContent = `The next ${noun} could not be loaded: ${err.message}`;
+      more.disabled = false;
     }
   }
   more.addEventListener('click', () => load(false));
   let wait = 0;
-  const refilter = () => { clearTimeout(wait); wait = setTimeout(() => load(true), 250); };
+  const refilter = () => { clearTimeout(wait); wait = setTimeout(() => { remember(); load(true); }, 250); };
   for (const c of controls) c.addEventListener(c.tagName === 'SELECT' ? 'change' : 'input', refilter);
   load(true);
-  return [h('form', { class: 'inv-filter', role: 'search', onsubmit: (e) => { e.preventDefault(); load(true); } }, controls), box];
+  return [h('form', { class: 'inv-filter', role: 'search', onsubmit: (e) => { e.preventDefault(); remember(); load(true); } }, controls), box];
 }
 
 /* The names of the tools this project's server registers, asked once per page
    load. A page whose tool is conditional (estate) asks before it calls. */
+const toolList = () => fetch(`${API}/tools`, { headers: { Accept: 'application/json' } })
+  .then((r) => { if (!r.ok) throw new Error(`The server answered ${r.status}.`); return r.json(); });
 let toolNamesAsked = null;
 function toolNames() {
   if (!toolNamesAsked) {
-    toolNamesAsked = fetch(`${API}/tools`, { headers: { Accept: 'application/json' } })
-      .then((r) => { if (!r.ok) throw new Error(`The server answered ${r.status}.`); return r.json(); })
+    toolNamesAsked = toolList()
       .then((b) => new Set((b.tools || []).map((t) => t.name)))
       .catch((err) => { toolNamesAsked = null; throw err; });
   }
@@ -2381,7 +2592,7 @@ function estateView({ action = 'links', symbol = '' } = {}) {
   const body = h('div', null, loading('Looking for an estate'));
   toolNames().then((names) => {
     if (names.has('estate')) { body.replaceChildren(...estateBody(action, symbol)); return null; }
-    return ask('upkeep').then((u) => body.replaceChildren(estateMissing(u.estate || {})));
+    return read('upkeep').then((u) => body.replaceChildren(estateMissing(u.estate || {})));
   }).catch((err) => body.replaceChildren(failure('The estate', err)));
   return [
     h('h1', { class: 'page-title', text: 'Estate' }),
@@ -2451,7 +2662,7 @@ function depsView(params) {
   const declared = ask('deps');
   const tabs = [
     { id: 'declared', label: 'Declared', lede: 'Every dependency a manifest declares, with how many indexed files import it.',
-      count: declared.then((a) => (a.dependencies || []).length), panel: () => pending(declared, 'the declared dependencies', depsDeclaredPanel) },
+      count: declared.then((a) => (must(a).dependencies || []).length), panel: () => pending(declared, 'the declared dependencies', depsDeclaredPanel) },
     { id: 'vulns', label: 'Advisories', lede: 'Declared dependencies checked against OSV advisories you supply. Nothing is downloaded.',
       count: null, panel: () => vulnsPanel(params.advisories || '') },
     { id: 'licences', label: 'Licences', lede: 'The licence of each dependency, read from files already on this machine.',
@@ -2706,16 +2917,17 @@ function rulesBody(a) {
     p.source && h('p', { class: 'sub', text: `Read from ${p.source}.` }));
 }
 
-function endpointsView() {
-  const method = h('select', { 'aria-label': 'Method', class: 'inv-method' },
+function endpointsView(params) {
+  const method = h('select', { 'data-param': 'method', 'aria-label': 'Method', class: 'inv-method' },
     ['', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => h('option', { value: m, text: m || 'Any method' })));
-  const text = h('input', { type: 'search', class: 'mp-input', 'aria-label': 'Filter routes by path or handler', placeholder: 'Filter by path or handler, e.g. /payments' });
+  const text = h('input', { type: 'search', class: 'mp-input', 'data-param': 'q', 'aria-label': 'Filter routes by path or handler', placeholder: 'Filter by path or handler, e.g. /payments' });
   return [
     h('h1', { class: 'page-title', text: 'HTTP Endpoints & API Surface' }),
     h('p', { class: 'lede', text: 'Every HTTP route the index found, with the function that answers it and where it is declared.' }),
     pagedInventory({
       tool: 'endpoints',
       noun: 'routes',
+      kept: { route: 'endpoints', params },
       controls: [method, text],
       filterArgs: () => ({ ...(method.value ? { method: method.value } : {}), ...(text.value.trim() ? { query: text.value.trim() } : {}) }),
       head: [
@@ -2725,11 +2937,18 @@ function endpointsView() {
           h('th', { text: 'Source File & Line' }), h('th', { text: 'Confidence' }))),
       ],
       row: (item) => {
+        // What guards a route or what its inline handler calls is listed under
+        // it, and is not a route of its own.
+        if (!isRoute(item)) {
+          return h('tr', { class: 'row-52' }, h('td', null, h('span', { class: 'kindtag', text: kindWord(item.kind) })),
+            h('td', null, h('span', { class: 'name', text: item.name || '' })), h('td', null, h('span', { class: 'why', text: item.why || '' })),
+            h('td', null, item.path ? whereCell(item.path, item.line) : ''), h('td', null, tierMark(item.confidence)));
+        }
         const r = endpointOf(item);
         return h('tr', { class: 'row-52' },
           h('td', null, h('span', { class: 'tag', text: r.method })),
           h('td', null, h('a', { class: 'name', href: routeHref(r.signature, r.declPath) }, breakableName(r.routePath))),
-          h('td', null, r.handler && r.handler !== '—' ? symbolLink(r.handler) : h('span', { class: 'why', text: '—' })),
+          h('td', null, r.handler ? symbolLink(r.handler, r.handlerPath) : h('span', { class: 'why', text: r.unbound || 'not recorded' })),
           h('td', null, whereCell(r.declPath, r.declLine)),
           h('td', null, tierMark(r.confidence)));
       },
@@ -2737,14 +2956,15 @@ function endpointsView() {
   ];
 }
 
-function tablesInventoryView() {
-  const text = h('input', { type: 'search', class: 'mp-input', 'aria-label': 'Filter tables by name', placeholder: 'Filter by table name, e.g. payments' });
+function tablesInventoryView(params) {
+  const text = h('input', { type: 'search', class: 'mp-input', 'data-param': 'q', 'aria-label': 'Filter tables by name', placeholder: 'Filter by table name, e.g. payments' });
   return [
     h('h1', { class: 'page-title', text: 'Database Tables & Storage Surface' }),
     h('p', { class: 'lede', text: 'Relational tables, document collections, and storage stores accessed by repository queries and mutations.' }),
     pagedInventory({
       tool: 'tables',
       noun: 'tables',
+      kept: { route: 'tables', params },
       controls: [text],
       filterArgs: () => (text.value.trim() ? { query: text.value.trim() } : {}),
       head: [
@@ -2818,42 +3038,62 @@ function eventsInventoryView() {
   ];
 }
 
+/* One finding's reason: "[severity] what -> how to fix it". */
+function blindspotReason(why) {
+  const m = /^\[(\w+)\] ([\s\S]*?)(?: -> ([\s\S]*))?$/.exec(why || '');
+  if (!m) return h('span', { class: 'why', text: why || '' });
+  return [h('span', { class: 'why', text: m[2] }), m[3] && h('div', { class: 'sub', text: `Fix: ${m[3]}` })];
+}
+const BLINDSPOT_KINDS = {
+  unresolved_call: 'Calls and references it could not bind', untested_critical: 'Critical code no test reaches',
+  unmapped_endpoint: 'Routes without a handler', orphan_table: 'Tables nothing uses',
+  missing_config: 'Configuration read and never set', unparsed_file: 'Files it could not parse',
+};
 function blindspotsView() {
-  const blindspots = ask('blindspots');
+  const blindspots = allPages('blindspots');
   return [
     h('h1', { class: 'page-title', text: 'Code Intelligence Blindspots' }),
     h('p', { class: 'lede', text: 'Where the index cannot see: calls it could not bind, critical code no test reaches, routes without a handler, tables nothing uses, config read but never set, and files it could not parse.' }),
     pending(blindspots, 'the blindspots', (a) => {
-      if (a.failed) return emptyState(a);
-      const items = a.items || [];
-      return h('div', { class: 'table-wrap' },
-        h('table', { class: 'locked-table' },
-          h('colgroup', null,
-            h('col', { class: 'col-25' }),
-            h('col', { class: 'col-15' }),
-            h('col', { class: 'col-35' }),
-            h('col', { class: 'col-25' })),
-          h('thead', null,
-            h('tr', null,
-              h('th', { text: 'Name' }),
-              h('th', { text: 'Kind' }),
-              h('th', { text: 'Where' }),
-              h('th', { text: 'Why, and what fixes it' }))),
-          h('tbody', null,
-            items.length ? items.map((i) => h('tr', { class: 'row-52' },
-              h('td', null, h('strong', { text: i.name })),
-              h('td', null, i.kind ? h('span', { class: 'tag', text: i.kind }) : h('span', { class: 'muted', text: '—' })),
-              h('td', null, i.where ? h('a', { class: 'where', href: fileHref(i.where) }, breakablePath(i.where)) : h('span', { class: 'muted', text: 'no single file' })),
-              h('td', null, h('span', { class: 'why', text: i.why || '' }))
-            )) : [
-              h('tr', { class: 'row-52' },
-                h('td', { colspan: '4' }, h('span', { class: 'why', text: 'No blind spots were found. An empty list means none was found, never that none exists.' })))
-            ]
-          )
-        )
-      );
+      const items = a.items;
+      if (!items.length) return withAside(nothing('No blind spots were found', 'An empty list means none was found, never that none exists.'), limitsNote(a), askNote(a));
+      // The tool stops looking after so many findings of one kind, and says so.
+      const stop = Number((/stopped at (\d+) findings each/.exec(a.summary || '') || [])[1]) || 0;
+      const short = `search stops at ${stop} findings of one kind, so a kind that shows ${stop} may have more`;
+      const kinds = new Map();
+      for (const i of items) kinds.set(i.kind, [...(kinds.get(i.kind) || []), i]);
+      const least = (n) => (stop && n >= stop ? `at least ${n}` : String(n));
+      return withAside([
+        h('p', { class: 'verdict' }, h('b', { text: `${stop ? 'At least ' : ''}${plural(a.total, 'blind spot')}` }), ` in ${plural(kinds.size, 'kind')}.`),
+        stop > 0 && h('p', { class: 'sub', text: `The ${short}.` }),
+        [...kinds].map(([kind, rows]) => h('section', { class: 'section', 'aria-label': BLINDSPOT_KINDS[kind] || kindWord(kind) },
+          h('h2', { text: `${BLINDSPOT_KINDS[kind] || kindWord(kind)} · ${least(rows.length)}` }),
+          clientPaged(rows, 'findings', (page) => h('div', { class: 'table-wrap open-rows' },
+            h('table', { class: 'locked-table' },
+              h('colgroup', null, h('col', { class: 'col-25' }), h('col', { class: 'col-25' }), h('col', { class: 'col-50' })),
+              h('thead', null, h('tr', null, ['Name', 'Where', 'Why, and what fixes it'].map((c) => h('th', { text: c })))),
+              h('tbody', null, page.map((i) => h('tr', null,
+                h('td', null, h('strong', null, breakableName(i.name || ''))),
+                h('td', null, i.path ? whereCell(i.path, i.line) : h('span', { class: 'muted', text: 'no single file' })),
+                h('td', null, blindspotReason(i.why)))))))))),
+      ], limitsNote(stop && !a.truncated ? { ...a, truncated: true, truncated_reason: `the ${short}` } : a), askNote(a));
     })
   ];
+}
+
+/* Which commit an index describes, against the one checked out: the same, a
+   different one, or not known (no git here, or no commit recorded). Not known
+   is neither of the other two, and re-indexing does not change it. */
+function headState(p) {
+  if (p.head_matches_build) return { moved: false, text: 'The commit checked out now', tone: 'val-good' };
+  if (p.built_at_sha && p.head_sha) {
+    return p.freshness === 'current'
+      ? { moved: true, text: 'HEAD has moved since; the files on disk still match the index', tone: 'val-good' }
+      : { moved: true, text: 'HEAD has moved since: run graphlume index', tone: 'val-caution' };
+  }
+  return { moved: false, unknown: true, tone: 'val-ink',
+    text: p.built_at_sha ? 'HEAD could not be read, so whether it has moved is not known'
+      : 'No commit was recorded, so it cannot be compared with HEAD. Without git this is normal' };
 }
 
 function doctorView() {
@@ -2871,37 +3111,41 @@ function doctorView() {
       if (a.failed) return emptyState(a);
       const m = /(\d+) files, (\d+) symbols, (\d+) relationships/.exec(a.summary || '') || [];
       const p = a.provenance || {};
+      const headings = Number((/(\d+) Markdown headings? are indexed/.exec((a.notes || []).join(' ')) || [])[1]) || 0;
       const built = (p.built_at_sha || '').slice(0, 7) || '—';
       return h('div', { class: 'metric-cards' },
         card(m[1] || '—', 'Files', 'Indexed in this repository', 'val-ink'),
-        card(m[2] || '—', 'Symbols', 'Definitions the index holds', 'val-accent'),
+        // Headings are searched by name and are in the symbols table, so a
+        // count made there, or on the map, is larger by them.
+        card(m[2] || '—', 'Symbols', headings ? `Definitions; ${plural(headings, 'document heading')} ${headings === 1 ? 'is' : 'are'} counted apart` : 'Definitions the index holds', 'val-accent'),
         card(m[3] || '—', 'Relationships', 'Calls, references, reads and writes', 'val-ink'),
-        card(built, 'Built from', p.head_matches_build ? 'The commit checked out now' : 'HEAD has moved since: run graphlume index', p.head_matches_build ? 'val-good' : 'val-caution'));
+        card(built, 'Built from', headState(p).text, headState(p).tone));
     }),
     liveSection('How complete the index is', 'coverage', {}, { intro: 'Every other answer in this portal is only as complete as this.' }),
     runsSection(),
     keepCurrentSection(),
     (() => {
       const box = h('div', null, loading('Checking skipped and partial files'));
-      const sql = "SELECT path, parse_status, size_bytes, COALESCE(parse_error,'') AS parse_error FROM files WHERE index_run_id = (SELECT id FROM index_runs WHERE committed = 1) AND parse_status <> 'ok' ORDER BY size_bytes DESC LIMIT 100";
-      call('graph', { query: sql, limit: 100 }).then((ans) => {
-        const rows = structuredRows(ans).filter((r) => r.path);
+      const sql = "SELECT path, parse_status, size_bytes, COALESCE(parse_error,'') AS parse_error, count(*) OVER () AS total FROM files WHERE index_run_id = (SELECT id FROM index_runs WHERE committed = 1) AND parse_status <> 'ok' ORDER BY size_bytes DESC LIMIT 200";
+      sqlRows(sql).then((rows) => {
         if (!rows.length) {
           box.replaceChildren(h('p', { class: 'sub', text: 'All discovered files parsed cleanly (0 skipped or partial).' }));
           return;
         }
-        box.replaceChildren(h('div', { class: 'table-wrap' },
-          h('table', { class: 'locked-table' },
-            h('thead', null, h('tr', null, ['Path', 'Status', 'Size', 'Reason'].map((c) => h('th', { class: c === 'Size' ? 'num' : '', text: c })))),
-            h('tbody', null, rows.map((r) => h('tr', { class: 'row-52' },
-              h('td', null, fileLink(r.path)),
-              h('td', null, h('span', { class: 'badge', text: r.parse_status })),
-              h('td', { class: 'num', text: `${Math.round((Number(r.size_bytes) || 0) / 1024)} KB` }),
-              h('td', null, h('span', { class: 'why', text: r.parse_error || '—' }))))))));
+        const total = Number(rows[0].total);
+        box.replaceChildren(...[total > rows.length && h('p', { class: 'sub', text: `${plural(total, 'file')} in all; the largest ${rows.length} are listed.` }),
+          clientPaged(rows, 'files', (page) => h('div', { class: 'table-wrap' },
+            h('table', { class: 'locked-table' },
+              h('thead', null, h('tr', null, ['Path', 'Status', 'Size', 'Reason'].map((c) => h('th', { class: c === 'Size' ? 'num' : '', text: c })))),
+              h('tbody', null, page.map((r) => h('tr', { class: 'row-52' },
+                h('td', null, fileLink(r.path)),
+                h('td', null, h('span', { class: 'badge', text: r.parse_status })),
+                h('td', { class: 'num', text: `${Math.round((Number(r.size_bytes) || 0) / 1024)} KB` }),
+                h('td', null, h('span', { class: 'why', text: r.parse_error || '—' }))))))))].filter(Boolean));
       }).catch((err) => box.replaceChildren(failure('Parse gaps', err)));
       return h('section', { class: 'section' },
         h('h2', { text: 'Skipped, oversized & syntax-recovered files' }),
-        h('p', { class: 'sub', text: 'Top 100 files in the committed index with parse_status <> ok.' }),
+        h('p', { class: 'sub', text: 'Files in the committed index that were not parsed whole, largest first.' }),
         box);
     })(),
     h('section', { class: 'section' },
@@ -2989,7 +3233,7 @@ function proofBox(first) {
   };
   const draw = (p) => {
     const can = hub.on && hub.enrich && hub.current && !p.running;
-    box.replaceChildren(proofProgress(p),
+    box.replaceChildren(...[proofProgress(p),
       can && h('button', { type: 'button', class: 'top-action-btn', text: 'Raise accuracy', onclick: async (e) => {
         e.target.disabled = true; e.target.textContent = 'Starting…';
         try {
@@ -2999,7 +3243,7 @@ function proofBox(first) {
         } catch (err) { e.target.disabled = false; e.target.textContent = 'Raise accuracy'; toast(err.message); }
       } }),
       can && h('p', { class: 'why', text: 'Runs the compiler indexers installed for this project in the background; what they prove becomes exact.' }),
-      (p.interrupted || p.phase === 'failed') && copyable('graphlume resolve'));
+      (p.interrupted || p.phase === 'failed') && copyable('graphlume resolve')].filter(Boolean));
   };
   draw(first);
   again();
@@ -3037,8 +3281,7 @@ function runsSection() {
   return h('section', { class: 'section', 'aria-label': 'What changed between runs' },
     h('h2', { text: 'What changed between runs' }),
     h('p', { class: 'sub', text: 'Facts, not lines: definitions added, removed or moved; relationships added, removed or re-graded; routes and tables.' }),
-    pending(ask('graph', { query: RUN_LIST, limit: 50 }), 'the indexed runs', (g) => {
-      const runs = structuredRows(g).filter((r) => r.id);
+    pending(sqlRows(RUN_LIST), 'the indexed runs', (runs) => {
       const committed = runs.find((r) => r.committed === '1') || runs[runs.length - 1];
       if (runs.length < 2) {
         const at = committed ? ` (run ${committed.id}${committed.rev ? ` at ${committed.rev.slice(0, 7)}` : ''})` : '';
@@ -3098,7 +3341,11 @@ function mcpFeedView() {
     h('div', { class: 'card-sub', text: sub }));
   return [
     h('h1', { class: 'page-title', text: 'Tool Activity' }),
-    h('p', { class: 'lede', text: 'Every tool call this server has answered since it started, from any caller: counts, time, answer sizes and failures, read from the server itself.' }),
+    h('p', { class: 'lede', text: hub.on
+      ? 'The questions this portal has asked about this project since its server started: how many, how long they took, how large the answers were and what failed.'
+      : 'The questions asked of this server since it started, by this portal and by anything else connected to it: how many, how long they took, how large the answers were and what failed.' }),
+    hub.on && h('p', { class: 'sub' }, 'Agents ask through servers of their own, so their calls are not counted here. ',
+      h('a', { href: '#/savings', text: 'Savings' }), ' shows them when their server keeps an audit log (', h('code', { text: 'graphlume serve --audit-log' }), ').'),
     pending(stats, 'the session stats', (a) => {
       if (a.failed) return emptyState(a);
       const st = a.session_stats || {};
@@ -3136,17 +3383,160 @@ function mcpFeedView() {
               ))
             )
           ))
-        : nothing('No tool calls yet', 'Calls appear here as soon as an agent, the CLI or this portal asks a question.');
+        : nothing('No tool calls yet', 'A call appears here as soon as a page of this portal asks a question.');
       return h('div', null,
         h('div', { class: 'metric-cards' },
           card(String(st.calls || 0), 'Tool calls', `since ${st.since || 'start'}`, 'val-ink'),
-          card(String(st.failures || 0), 'Failures', 'Calls that could not be answered', (st.failures || 0) > 0 ? 'val-caution' : 'val-good'),
+          card(String(st.failures || 0), 'Failures', st.cancelled ? `not counting ${plural(st.cancelled, 'call')} cancelled when a page was left` : 'calls that could not be answered', (st.failures || 0) > 0 ? 'val-caution' : 'val-good'),
           card(String(st.estimated_result_tokens || 0), 'Answer tokens (est.)', 'bytes / 4, no tokenizer', 'val-accent'),
-          card(String(defs.estimated_tokens_per_request || 0), 'Schema tokens per request', `${defs.tools || 0} tools, ${defs.profile || ''} profile`, 'val-ink')),
+          card(String(defs.estimated_tokens_per_request || 0), 'Schema tokens per request', `${plural(defs.tools || 0, 'tool')}, ${defs.profile || ''} profile`, 'val-ink')),
         h('div', { class: 'with-aside' }, body,
           h('aside', null, limitsNote(a), askNote(a))));
     })
   ];
+}
+
+/* Savings: what GraphLume kept out of the agents' context in this project,
+   from the ledger its Claude Code hook writes (`graphlume gain` prints the
+   same). The page asks again every few seconds while it is in front, so a
+   saving shows as it happens. Every figure keeps its basis beside it: what is
+   measured, what is an upper bound, and what GraphLume's own answers cost. */
+const SAVINGS_EVERY = [['5000', 'Live (every 5 s)'], ['60000', 'Every minute'], ['0', 'Paused']];
+const SAVINGS_DAYS = [['1', 'Last day'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days']];
+const SAVINGS_KEY = 'graphlume.savings.every';
+
+async function fetchSavings(days) {
+  const res = await fetch(`${API}/savings?days=${days}`, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+  if (!res.ok) {
+    let body = null;
+    try { body = await res.json(); } catch { /* keep the status */ }
+    const err = new Error((body && (typeof body.error === 'string' ? body.error : body.error && body.error.message)) || `The server answered ${res.status}.`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.json();
+}
+
+function savingsView(params) {
+  const heading = h('h1', { class: 'page-title', text: 'Savings' });
+  if (!hub.on) {
+    return [heading, nothing('Savings are shown by the hub',
+      'This page is served without a hub, which is what reads the savings ledger. Run this in the project and open it there, or print the figures in a terminal:',
+      copyable('graphlume ui'), copyable('graphlume gain'))];
+  }
+  const num = (n) => Number(n || 0).toLocaleString('en-US');
+  const size = (b) => (b < 1024 ? `${num(b)} B` : b < 1048576 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1048576).toFixed(1)} MB`);
+  const pick = (label, options, value) => h('label', null, label,
+    h('select', { class: 'mp-input' }, options.map(([v, t]) => h('option', { value: v, text: t, selected: v === value }))));
+  let every = '5000';
+  try { every = localStorage.getItem(SAVINGS_KEY) || every; } catch { /* the default will do */ }
+  if (!SAVINGS_EVERY.some(([v]) => v === every)) every = '5000';
+  const days = SAVINGS_DAYS.some(([v]) => v === params.days) ? params.days : '7';
+  const daysIn = pick('Period', SAVINGS_DAYS, days);
+  const everyIn = pick('Refresh', SAVINGS_EVERY, every);
+  const state = h('span', { class: 'sub savings-state', text: '' });
+  const body = h('div', null, loading('Reading the savings ledger'));
+  let timer = 0; let drawn = ''; let misses = 0; let asked = 0;
+
+  const tone = (n) => (n > 0 ? 'val-good' : n < 0 ? 'val-caution' : 'val-ink');
+
+  function chart(byDay, n) {
+    // One bar for each day of the period, also those nothing happened on. The
+    // period is the last n times 24 hours, so it begins part-way through a
+    // day: that day has a bar too, and the bars add up to the total. A day the
+    // server reports outside them (its clock is in another zone) is drawn as well.
+    const have = new Map((byDay || []).map((d) => [d.date, d.tokens_saved]));
+    for (let i = n; i >= 0; i -= 1) {
+      const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - i);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      if (!have.has(key)) have.set(key, 0);
+    }
+    const list = [...have].sort(([a], [b]) => (a < b ? -1 : 1));
+    const most = Math.max(...list.map(([, v]) => Math.abs(v)), 1);
+    const said = list.filter(([, v]) => v).map(([d, v]) => `${d}: ${num(v)}`).join('; ') || 'none on any day';
+    return h('section', { class: 'section' }, h('h2', { text: 'Tokens saved per day' }),
+      h('div', { class: 'savings-bars', role: 'img', 'aria-label': `Tokens saved per day. ${said}.` }, list.map(([d, v]) => {
+        const bar = h('span', { class: `savings-bar${v < 0 ? ' neg' : ''}`, title: `${d}: ${num(v)} tokens` });
+        bar.style.height = v ? `${Math.max(3, Math.round(Math.abs(v) / most * 100))}%` : '0';
+        return h('span', { class: 'savings-day' }, bar);
+      })),
+      h('div', { class: 'savings-axis sub' }, h('span', { text: list[0][0] }), list.length > 1 && h('span', { text: list[list.length - 1][0] })),
+      h('p', { class: 'sub', text: `The period is the last ${plural(n * 24, 'hour')}, so its first day is only the part inside it.` }));
+  }
+
+  function draw(r) {
+    const lines = [['Shortened commands', r.wrapped_commands], ['Reads answered with less', r.read_guard],
+      ['Repeated output left out', r.repeated_output], ['Answers added to searches', r.grep_guard], ['Kept output read back', r.kept_output_read_back]].filter(([, l]) => l && (l.events || l.searched_anyway));
+    const changed = (r.hook_decisions || 0) - (r.passed_through || 0);
+    const own = r.mcp ? Math.round(r.mcp.result_bytes / 4) : null;
+    const symbols = r.symbol_reads || {};
+    return [
+      h('div', { class: 'metric-cards' },
+        metric(num(r.today_tokens_saved), 'Tokens saved today', 'net, since midnight', tone(r.today_tokens_saved)),
+        metric(num(r.total_tokens_saved), r.days === 1 ? 'In the last day' : `In the last ${r.days} days`, `${size(r.total_raw_bytes)} became ${size(r.total_compressed_bytes)}`, tone(r.total_tokens_saved)),
+        // A call that was shortened can also have had repeated output left
+        // out, and the ledger does not say which ones: the two are never added.
+        metric(r.hook_decisions ? `${num(changed)} of ${num(r.hook_decisions)}` : '—', 'Calls shortened or answered', !r.hook_decisions ? 'the hook recorded no decision in this period'
+          : ((r.repeated_output || {}).events || 0) > 0
+            ? `the others ran as they were; repeated output was left out of ${plural(r.repeated_output.events, 'call')}, some of them the same ones` : 'the others ran as they were', 'val-ink'),
+        own === null ? metric('—', 'GraphLume\u2019s own answers', 'counted when the server keeps an audit log', 'val-ink')
+          : metric(num(own), 'GraphLume\u2019s own answers', `tokens in ${plural(r.mcp.calls, 'call')}: a cost, not taken off`, 'val-accent')),
+      (r.gaps || []).length > 0 && h('section', { class: 'section' }, h('h2', { text: 'What holds savings back' }),
+        h('ul', { class: 'rows' }, r.gaps.map((g) => h('li', { class: 'plain-row' },
+          h('span', { class: 't', text: `${g.what.charAt(0).toUpperCase()}${g.what.slice(1)}.` }), ' ', h('span', { class: 'sub', text: g.do }))))),
+      chart(r.by_day, r.days),
+      h('section', { class: 'section' }, h('h2', { text: 'Where it was saved' }),
+        lines.length ? h('div', { class: 'savings-table' }, simpleTable(['Source', 'Calls', 'Before', 'After', 'Tokens saved', 'How it is counted'], lines.map(([name, l]) => [
+          h('span', { class: 'name', text: name }), h('span', { text: num(l.events) }), h('span', { text: size(l.raw_bytes) }),
+          h('span', { text: size(l.compressed_bytes + (l.follow_up_read_bytes || 0)) }), h('span', { text: num(l.tokens_saved) }), h('span', { class: 'sub', text: l.basis })])))
+          : nothing('Nothing saved in this period', 'A shortened command or a Read answered from the index shows here a few seconds after it happens.'),
+        symbols.events > 0 && h('p', { class: 'sub', text: `Not added: ${plural(symbols.events, 'definition')} read by name in ${size(symbols.compressed_bytes)}, from files of ${size(symbols.raw_bytes)}. That is the most that could have been read instead.` })),
+      (r.recent || []).length > 0 && h('section', { class: 'section' }, h('h2', { text: 'Latest' }),
+        h('div', { class: 'savings-table' }, simpleTable(['When', 'What', 'Before', 'After', 'Tokens saved'], r.recent.map((c) => [
+          h('span', { text: new Date(c.time).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'medium' }) }), h('span', { text: `GraphLume ${c.what}` }),
+          h('span', { text: size(c.raw_bytes) }), h('span', { text: size(c.shown_bytes) }), h('span', { text: num(c.tokens_saved) })])))),
+      h('p', { class: 'sub', text: 'Tokens are bytes divided by 4, not a tokenizer\u2019s count, and are text kept out of the conversation, not a bill. The ledger is a file in this project; nothing is sent.' }),
+    ].flat().filter(Boolean);
+  }
+
+  function next() {
+    clearTimeout(timer);
+    const wait = Number(everyIn.querySelector('select').value);
+    if (wait && !document.hidden) timer = setTimeout(load, misses ? Math.min(wait * 2 ** misses, 60000) : wait);
+  }
+  function load() {
+    clearTimeout(timer);
+    if (asked && !body.isConnected) { document.removeEventListener('visibilitychange', seen); return; }
+    const mine = asked += 1;
+    fetchSavings(daysIn.querySelector('select').value).then((r) => {
+      if (mine !== asked || !body.isConnected) return;
+      misses = 0;
+      // Drawn only when something changed, so a selection or the reader's
+      // place in a table is not lost every few seconds.
+      const { as_of: _, ...rest } = r;
+      const now = JSON.stringify(rest);
+      if (now !== drawn) { drawn = now; body.replaceChildren(...draw(r)); }
+      state.textContent = `Updated ${new Date().toLocaleTimeString('en-US')}`;
+      next();
+    }, (err) => {
+      if (mine !== asked || !body.isConnected) return;
+      misses += 1;
+      if (drawn) state.textContent = 'The last update failed; the figures are from before it.';
+      else body.replaceChildren(failure('the savings', err, load));
+      next();
+    });
+  }
+  const seen = () => { if (!document.hidden) load(); };
+  document.addEventListener('visibilitychange', seen);
+  daysIn.addEventListener('change', () => { keepInAddress('savings', { days: daysIn.querySelector('select').value }); load(); });
+  everyIn.addEventListener('change', () => {
+    try { localStorage.setItem(SAVINGS_KEY, everyIn.querySelector('select').value); } catch { /* kept for this visit */ }
+    load();
+  });
+  load();
+  return [heading,
+    h('p', { class: 'lede', text: 'What GraphLume kept out of your agents\u2019 context in this project, as it happens, and what is holding it back.' }),
+    h('div', { class: 'savings-controls' }, daysIn, everyIn, state), body];
 }
 
 function sqlQueryView() {
@@ -3169,21 +3559,23 @@ function sqlQueryView() {
       const a = await ask('graph', { query: sql, limit: LIMIT });
       if (seq !== latest) return;
       if (a.failed) { resultBox.replaceChildren(emptyState(a)); return; }
-      const rows = structuredRows(a);
+      // By position: two columns of one statement can have the same name.
+      const cols = a.columns || [];
+      const rows = (a.rows || []).map((vals) => cols.map((_, i) => (vals[i] == null ? 'NULL' : String(vals[i]))));
       if (!rows.length) {
         resultBox.replaceChildren(h('p', { class: 'sub', text: 'The query returned no rows.' }));
         return;
       }
-      const cols = Object.keys(rows[0]);
+      const numeric = cols.map((_, i) => rows.every((r) => /^\d+$/.test(r[i])));
       resultBox.replaceChildren(
         rows.length >= LIMIT ? h('p', { class: 'note caution', text: `Only the first ${LIMIT} rows are shown; the query may return more. Add a LIMIT or narrow the WHERE clause.` }) : '',
         h('div', { class: 'table-wrap' },
           h('table', { class: 'locked-table' },
             h('thead', null,
-              h('tr', null, cols.map((c) => h('th', { class: rows.every((r) => /^\d+$/.test(r[c])) ? 'num' : '', text: c })))),
+              h('tr', null, cols.map((c, i) => h('th', { class: numeric[i] ? 'num' : '', text: c })))),
             h('tbody', null,
               rows.map((r) => h('tr', { class: 'row-52' },
-                cols.map((c) => h('td', { class: rows.every((x) => /^\d+$/.test(x[c])) ? 'num' : '' }, h('span', { class: 'name', text: r[c] })))
+                r.map((v, i) => h('td', { class: numeric[i] ? 'num' : '' }, h('span', { class: 'name', text: v })))
               ))
             )
           )
@@ -3226,15 +3618,18 @@ function invariantsView() {
 
   const sql = "SELECT id, target_kind, target_key, title, body, severity, status, proposed_by, COALESCE(approved_by,'') AS approved_by FROM invariants ORDER BY CASE status WHEN 'pending' THEN 1 WHEN 'stale' THEN 2 WHEN 'approved' THEN 3 ELSE 4 END, CASE severity WHEN 'block' THEN 3 WHEN 'warn' THEN 2 ELSE 1 END DESC, created_at ASC LIMIT 200";
 
-  call('graph', { query: sql, limit: 200 }).then((ans) => {
-    const rows = structuredRows(ans).filter((r) => r.id);
+  // The figures count every invariant; the list holds the first 200 of them.
+  const countSql = 'SELECT status, severity, count(*) AS n FROM invariants GROUP BY status, severity';
+  Promise.all([sqlRows(sql), sqlRows(countSql)]).then(([rows, groups]) => {
+    const counts = { approved: 0, pending: 0, stale: 0, block: 0 };
+    let total = 0;
+    for (const g of groups) {
+      total += Number(g.n);
+      if (counts[g.status] !== undefined) counts[g.status] += Number(g.n);
+      if (g.severity === 'block' && g.status === 'approved') counts.block += Number(g.n);
+    }
 
     const draw = () => {
-      const counts = { approved: 0, pending: 0, stale: 0, block: 0 };
-      for (const r of rows) {
-        if (counts[r.status] !== undefined) counts[r.status]++;
-        if (r.severity === 'block' && r.status === 'approved') counts.block++;
-      }
       const shown = activeFilter === 'all' ? rows : rows.filter((r) => r.status === activeFilter);
       const filterRow = h('div', { class: 'pills' }, filters.map((f) =>
         h('button', {
@@ -3268,6 +3663,7 @@ function invariantsView() {
           card(counts.stale, 'Stale', 'Symbol AST changed', counts.stale ? 'val-caution' : 'val-ink'),
           card(counts.block, 'Blocking Rules', 'Active severity=block', 'val-accent')),
         filterRow,
+        total > rows.length ? h('p', { class: 'sub', text: `The first ${rows.length} of ${total} invariants are listed, those waiting for a decision first; the filter works on these.` }) : '',
         table);
     };
     draw();
@@ -3281,11 +3677,11 @@ function invariantsView() {
 }
 
 const KEY_STATES = { undeclared: ['read, declared nowhere', 'sev-bad'], unread: ['declared, never read', 'sev-caution'], declared: ['declared and read', 'sev-good'] };
-function configInfraView() {
-  const state = h('select', { 'aria-label': 'Key state', class: 'inv-method' },
+function configInfraView(params) {
+  const state = h('select', { 'data-param': 'state', 'aria-label': 'Key state', class: 'inv-method' },
     [['', 'Every key'], ['undeclared', 'Read but declared nowhere'], ['unread', 'Declared, never read'], ['declared', 'Declared and read']]
       .map(([v, t]) => h('option', { value: v, text: t })));
-  const text = h('input', { type: 'search', class: 'mp-input', 'aria-label': 'Filter keys by name', placeholder: 'Filter by key name, e.g. DATABASE' });
+  const text = h('input', { type: 'search', class: 'mp-input', 'data-param': 'q', 'aria-label': 'Filter keys by name', placeholder: 'Filter by key name, e.g. DATABASE' });
   const cards = h('div', { class: 'metric-cards' });
   return [
     h('h1', { class: 'page-title', text: 'Configuration Keys & Infrastructure' }),
@@ -3293,7 +3689,7 @@ function configInfraView() {
     cards,
     h('section', { class: 'section' }, h('h2', { text: 'Configuration & Environment Keys' }),
       pagedInventory({
-        tool: 'config', noun: 'keys', controls: [state, text],
+        tool: 'config', noun: 'keys', controls: [state, text], kept: { route: 'config', params },
         filterArgs: () => ({ ...(state.value ? { status: state.value } : {}), ...(text.value.trim() ? { query: text.value.trim() } : {}) }),
         onAnswer: (a) => {
           const m = /(\d+) configuration key\(s\): (\d+) read but declared nowhere, (\d+) declared and never read, (\d+) declared and read/.exec(a.summary || '');
@@ -3325,12 +3721,13 @@ function configInfraView() {
    them with the graph tool's read-only SQL, as the page always has. */
 function infraSection() {
   const box = h('div', null, loading('Reading the deployment units'));
-  const sql = "SELECT u.name, u.kind, f.path FROM infra_units u JOIN files f ON f.id = u.file_id WHERE u.index_run_id = (SELECT id FROM index_runs WHERE committed = 1) ORDER BY u.kind ASC, u.name ASC LIMIT 200";
-  ask('graph', { query: sql, limit: 200 }).then((a) => {
-    const rows = structuredRows(a).filter((r) => r.name);
+  const sql = "SELECT u.name, u.unit_type, f.path, count(*) OVER () AS total FROM infra_units u JOIN files f ON f.id = u.file_id WHERE u.index_run_id = (SELECT id FROM index_runs WHERE committed = 1) ORDER BY u.unit_type ASC, u.name ASC LIMIT 200";
+  sqlRows(sql).then((rows) => {
     if (!rows.length) { box.replaceChildren(h('p', { class: 'sub', text: 'No deployment or infrastructure unit is recorded in this index.' })); return; }
-    box.replaceChildren(clientPaged(rows, 'units', (page) => simpleTable(['Unit', 'Kind', 'Manifest'], page.map((r) => [
-      h('span', { class: 'name', text: r.name }), h('span', { class: 'tag', text: r.kind }), fileLink(r.path)]))));
+    const total = Number(rows[0].total);
+    box.replaceChildren(...[total > rows.length && h('p', { class: 'sub', text: `${total} units in all; the first ${rows.length} are listed.` }),
+      clientPaged(rows, 'units', (page) => simpleTable(['Unit', 'Kind', 'Manifest'], page.map((r) => [
+        h('span', { class: 'name', text: r.name }), h('span', { class: 'tag', text: r.unit_type }), fileLink(r.path)])))].filter(Boolean));
   }).catch((err) => box.replaceChildren(failure('The deployment units', err)));
   return h('section', { class: 'section' }, h('h2', { text: 'Deployment & Infrastructure Units' }), box);
 }
@@ -3370,7 +3767,9 @@ function dropHubTokenFromAddress() {
 dropHubTokenFromAddress();
 try { localStorage.removeItem('graphlume.hub_token'); } catch { /* nothing kept */ }
 
-const hub = { on: false, authorised: false, enrich: false, version: '', canStop: false, projects: [], current: currentProject() };
+const hub = { on: false, authorised: false, enrich: false, version: '', canStop: false, projects: [], current: currentProject(),
+  listed: false, // the list of projects was read; without it none can be called unregistered
+  login: false }; // the hub refused this page's session
 
 const hubHeaders = (extra = {}) => ({ Accept: 'application/json', ...extra });
 
@@ -3432,8 +3831,10 @@ async function hubInit() {
 
 async function hubLoad() {
   const res = await fetch(`${HUB}/projects`, { headers: { Accept: 'application/json' } });
+  hub.login = res.status === 401;
   if (!res.ok) throw new Error(`The hub answered ${res.status}.`);
   hub.projects = (await res.json()).projects || [];
+  hub.listed = true;
   renderHubSelect();
 }
 
@@ -3472,6 +3873,17 @@ if (hubSelect) hubSelect.addEventListener('change', () => {
   if (v === '#indexes') { hubSelect.value = hub.current; location.hash = '#/indexes'; return; }
   if (v && v !== hub.current) location.href = projectHref(v) + location.hash;
 });
+
+/* The hub was started again since this page got its session, or never gave it
+   one: it answers nothing about any project. That says nothing about the
+   project, and the address is kept so a reload returns to it. */
+function loginCard() {
+  return h('div', { class: 'state bad login-card' },
+    h('h2', { text: 'The hub does not know this page any more' }),
+    h('p', { text: 'It was restarted, or this page was opened without the link graphlume ui prints. Run this in a terminal to open the portal with a new session, then press Retry here to return to this address:' }),
+    copyable('graphlume ui --open'),
+    h('div', { class: 'actions' }, h('button', { class: 'btn quiet', type: 'button', onclick: () => location.reload() }, 'Retry')));
+}
 
 function detachedCard(err) {
   const id = err.project;
@@ -3655,7 +4067,7 @@ function indexesView() {
     const ps = hub.projects;
     if (!ps.length) {
       box.replaceChildren(nothing('No indexes yet',
-        'Register a repository by running graphlume init and graphlume index in it; it then appears here.'));
+        'Register a repository by running graphlume init --index in it; it then appears here.'));
       return;
     }
     const button = (p) => {
@@ -3688,8 +4100,8 @@ function indexesView() {
       if (!r) return h('td', { text: '—' });
       if (r.refused) return h('td', null, h('span', { class: 'muted', title: r.refused, text: 'not cleanable' }));
       const n = (r.present || []).length;
-      const size = r.index_bytes ? ` · ${(r.index_bytes / 1048576).toFixed(r.index_bytes > 10485760 ? 0 : 1)} MB` : '';
-      return h('td', null, h('span', { title: (r.present || []).join(', ') || 'nothing', text: n ? `${n} part${n === 1 ? '' : 's'}${size}` : 'nothing' }));
+      const size = r.index_bytes ? `${(r.index_bytes / 1048576).toFixed(r.index_bytes > 10485760 ? 0 : 1)} MB` : '';
+      return h('td', null, h('span', { title: (r.present || []).join(', ') || 'nothing', text: n ? plural(n, 'part') : 'nothing' }), n > 0 && size && h('span', { class: 'fresh', text: size }));
     };
     const pick = (p) => h('td', { class: 'pick' }, h('input', { type: 'checkbox', 'data-id': p.id, 'aria-label': `Select ${p.name} for cleanup`, checked: clean.sel.has(p.id), onchange: (e) => {
       if (e.target.checked) clean.sel.add(p.id); else clean.sel.delete(p.id);
@@ -3699,22 +4111,26 @@ function indexesView() {
       clean.sel = new Set([p.id]); clean.plan = null; clean.result = null; draw(); renderPanel();
       panelBox.scrollIntoView({ block: 'nearest' }); const first = panelBox.querySelector('input,button'); if (first) first.focus();
     } });
+    // The id is what a terminal command takes. It is the name, unless two
+    // projects share one; then the column is worth its width.
+    const ids = ps.some((p) => p.id !== p.name);
     const row = (p) => h('tr', null,
       clean.on && pick(p),
-      h('td', null, p.attached && p.status === 'indexed'
+      // The path sits under the name, cut from its start: two projects of one
+      // name differ at the end of theirs.
+      h('td', { class: 'c-name' }, p.attached && p.status === 'indexed'
         ? h('a', { class: 'name', href: projectHref(p.id), text: p.name })
-        : h('span', { class: 'name', text: p.name })),
-      h('td', null, h('code', { text: p.id })),
-      h('td', null, h('span', { class: `hub-status s-${p.status.replace(/\s+/g, '-')}`, text: p.status })),
-      h('td', { text: (p.last_indexed_at ? new Date(p.last_indexed_at).toLocaleString() : '—') +
-        (p.head_matches === false ? ' (HEAD has moved)' : '') }),
-      h('td', { text: (p.languages || []).join(', ') || '—' }),
-      h('td', { class: 'fresh', text: p.status !== 'indexed' ? '—' : [
-        p.head_matches === false ? 'HEAD moved' : null,
-        p.pending_updates ? 'updates pending' : null,
-        p.watcher_running ? 'watcher running' : 'no watcher'].filter(Boolean).join(' · ') }),
+        : h('span', { class: 'name', text: p.name }),
+      h('span', { class: 'idx-path', title: p.path || '' }, h('bdi', { text: p.path || '—' }))),
+      ids && h('td', null, h('code', { class: 'name', text: p.id })),
+      h('td', null, h('span', { class: `hub-status s-${p.status.replace(/\s+/g, '-')}`, text: p.status }),
+        p.status === 'indexed' && h('span', { class: 'fresh', text: [
+          p.head_matches === false ? 'HEAD moved' : null,
+          p.pending_updates ? 'updates pending' : null,
+          p.watcher_running ? 'watcher running' : 'no watcher'].filter(Boolean).join(' · ') })),
+      h('td', { text: p.last_indexed_at ? new Date(p.last_indexed_at).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' }) : '—' }),
+      h('td', { title: (p.languages || []).join(', '), text: (p.languages || []).join(', ') || '—' }),
       clean.on && holds(p),
-      h('td', null, h('span', { class: 'why', text: p.path || '—' })),
       h('td', null, h('div', { class: 'row-actions' }, button(p), cleanBtn(p))));
     const attached = ps.filter((p) => p.attached);
     const available = ps.filter((p) => !p.attached);
@@ -3725,9 +4141,9 @@ function indexesView() {
           for (const box of e.target.closest('table').querySelectorAll('tbody input[data-id]')) box.checked = e.target.checked;
           clean.plan = null; clean.result = null; renderPanel();
         } })),
-        [['Name', 'c-name'], ['ID', 'c-id'], ['Status', 'c-status'], ['Last indexed', 'c-when'], ['Languages', 'c-lang'], ['Freshness', 'c-fresh']].map(([t, c]) => h('th', { class: c, text: t })),
+        [['Name', 'c-name'], ...(ids ? [['ID', 'c-id']] : []), ['Status', 'c-status'], ['Last indexed', 'c-when'], ['Languages', 'c-lang']].map(([t, c]) => h('th', { class: c, text: t })),
         clean.on && h('th', { class: 'c-holds', text: 'Holds' }),
-        h('th', { class: 'c-path', text: 'Path' }), h('th', { class: 'c-act' }))),
+        h('th', { class: 'c-act' }, h('span', { class: 'vh', text: 'Actions' })))),
       h('tbody', null, rows.map(row))));
     box.replaceChildren(
       h('section', { class: 'section' }, h('h2', { text: `Attached (${attached.length})` }),
@@ -3744,7 +4160,7 @@ function indexesView() {
   return [
     h('h1', { class: 'page-title', text: 'Indexes' }),
     h('p', { class: 'lede', text: 'Every repository GraphLume has registered on this machine. Attached ones are served by this hub and listed at the top of the page; adding or removing one changes only that list, never an index.' }),
-    hub.current && hub.on && !hub.projects.some((p) => p.id === hub.current && p.attached) && detachedCard({ project: hub.current, registered: hub.projects.some((p) => p.id === hub.current) }),
+    hub.current && hub.on && hub.listed && !hub.projects.some((p) => p.id === hub.current && p.attached) && detachedCard({ project: hub.current, registered: hub.projects.some((p) => p.id === hub.current) }),
     panelBox,
     box,
     hub.on && hub.authorised && hub.canStop && hubControls(),
@@ -3752,6 +4168,21 @@ function indexesView() {
 }
 
 // ---------------------------------------------------------------- router
+
+/* A name can hold a percent sign that starts no escape ("100%"), typed into
+   the address or pasted from a file. It is then read as written. */
+function decoded(text) {
+  try { return decodeURIComponent(text); } catch { return text; }
+}
+
+/* What a reader chose on a page (a filter, a period) is kept in the address,
+   so Back, a reload and a copied link show the same thing. It replaces the
+   entry in the history: a filter is not a page of its own. */
+function keepInAddress(route, values) {
+  const kept = Object.fromEntries(Object.entries(values).filter(([, v]) => v));
+  const query = new URLSearchParams(kept).toString();
+  history.replaceState(history.state, '', `#/${route}${query ? `?${query}` : ''}`);
+}
 
 function parseHash() {
   let raw = location.hash.replace(/^#\/?/, '') || 'home';
@@ -3765,14 +4196,13 @@ function parseHash() {
   }
   const params = Object.fromEntries(new URLSearchParams(query));
   const [head, ...rest] = pathPart.split('/');
-  return { head, tail: decodeURIComponent(rest.join('/')), params };
+  return { head, tail: decoded(rest.join('/')), params };
 }
 
 /* An address that names no page says so and offers real ones, rather than
    quietly showing Home as if the link had worked. */
 function unknownRouteView() {
-  let at = location.hash;
-  try { at = decodeURIComponent(at); } catch (_) { /* keep it as typed */ }
+  const at = decoded(location.hash);
   const link = (href, text) => h('li', null, h('a', { href, text }));
   return [nothing(`No page at ${at}`,
     'This address does not match any page in the portal. It may be mistyped, or from a newer or older version.',
@@ -3794,29 +4224,36 @@ function render() {
   // A toast belongs to the page that raised it.
   if (render.last !== `${head}/${tail}`) { clearTimeout(toast.timer); $('#toast').classList.remove('on'); }
   if (!(head === 's' && tail) && symbolRun) symbolRun.abort();
-  if (head === 's' && tail) { nodes = symbolView({ name: tail, ...params }); section = ''; title = tail; }
+  if (hub.login) { nodes = [loginCard()]; section = ''; title = 'Sign in again'; }
+  else if (head === 's' && tail) { nodes = symbolView({ name: tail, ...params }); section = ''; title = tail; }
   else if (head === 'f' && tail) { nodes = fileView({ ...params, path: tail }); section = ''; title = tail; }
   else if (head === 'r' && tail) { nodes = routeView({ ...params, signature: tail }); section = ''; title = tail; }
   else if (head === 't' && tail) { nodes = tableView({ ...params, name: tail }); section = ''; title = `${tail} (table)`; }
-  else if (head === 'search' && params.q) { nodes = searchView(params); section = ''; title = `Results for ${params.q}`; }
+  else if (head === 'search' && params.q) { nodes = params.in === 'all' ? PAGES.allProjectsView(params) : PAGES.withSwitch(searchView(params), PAGES.scopeSwitch(params.q, false)); section = ''; title = `Results for ${params.q}`; }
   else if (head === 'map') { nodes = mapView(params, MAP_DEPS); section = 'map'; title = 'Visual Graph'; }
-  else if (head === 'path') { nodes = pathView(params); section = 'path'; title = 'Path Explorer'; }
+  else if (head === 'path') { nodes = PAGES.withSwitch(pathView(params), PAGES.pathSwitch('#/path')); section = 'path'; title = 'Path Explorer'; }
+  else if (head === 'trace') { nodes = PAGES.traceView(); section = 'path'; title = 'Stack Trace'; }
   else if (head === 'explore') { nodes = exploreView(); section = 'explore'; title = 'Deep Explorer'; }
   else if (head === 'impact') { nodes = prImpactView(params); section = 'impact'; title = 'PR Blast Radius'; }
   else if (head === 'change') { nodes = changeView(params); section = 'change'; title = 'Refactor Planner'; }
-  else if (head === 'endpoints') { nodes = endpointsView(); section = 'endpoints'; title = 'HTTP Endpoints'; }
-  else if (head === 'tables') { nodes = tablesInventoryView(); section = 'tables'; title = 'Database Tables'; }
+  else if (head === 'endpoints') { nodes = endpointsView(params); section = 'endpoints'; title = 'HTTP Endpoints'; }
+  else if (head === 'tables') { nodes = tablesInventoryView(params); section = 'tables'; title = 'Database Tables'; }
   else if (head === 'events') { nodes = eventsInventoryView(); section = 'events'; title = 'Event Bus & Topics'; }
-  else if (head === 'config') { nodes = configInfraView(); section = 'config'; title = 'Config & Infra'; }
+  else if (head === 'config') { nodes = configInfraView(params); section = 'config'; title = 'Config & Infra'; }
   else if (head === 'blindspots') { nodes = blindspotsView(); section = 'blindspots'; title = 'Blindspots'; }
-  else if (head === 'doctor') { nodes = doctorView(); section = 'doctor'; title = 'Index health'; }
+  else if (head === 'doctor') { nodes = PAGES.withSwitch(doctorView(), PAGES.healthSwitch('#/doctor')); section = 'doctor'; title = 'Index health'; }
+  else if (head === 'languages') { nodes = PAGES.languagesView(); section = 'doctor'; title = 'Languages'; }
   else if (head === 'health') { nodes = healthView(); section = 'health'; title = 'Hotspots & Churn'; }
   else if (head === 'invariants') { nodes = invariantsView(); section = 'invariants'; title = 'Invariants'; }
+  else if (head === 'savings') { nodes = savingsView(params); section = 'savings'; title = 'Savings'; }
   else if (head === 'feed') { nodes = mcpFeedView(); section = 'feed'; title = 'Tool Activity'; }
   else if (head === 'sql') { nodes = sqlQueryView(); section = 'sql'; title = 'SQL Query'; }
   else if (head === 'agents') { nodes = agentsView(); section = 'agents'; title = 'Agents & Setup'; }
   else if (head === 'indexes') { nodes = indexesView(); section = 'indexes'; title = 'Indexes'; }
   else if (head === 'policy') { nodes = policyView(params); section = 'policy'; title = 'Policy & CI'; }
+  else if (head === 'contracts') { nodes = PAGES.contractsView(params); section = 'contracts'; title = 'Contracts'; }
+  else if (head === 'notes') { nodes = PAGES.notesView(params); section = 'notes'; title = 'Notes'; }
+  else if (head === 'commands') { nodes = PAGES.commandsView(params); section = 'commands'; title = 'Commands'; }
   else if (head === 'settings') { nodes = settingsView(); section = 'settings'; title = 'Settings'; }
   else if (head === 'estate') { nodes = estateView(params); section = 'estate'; title = 'Estate'; }
   else if (head === 'deps') { nodes = depsView(params); section = 'deps'; title = 'Dependencies'; }
@@ -3833,6 +4270,9 @@ function render() {
     // The map's rail shows a short label; the full name is the tooltip there.
     if (head === 'map') a.title = a.querySelector('.n').textContent; else a.removeAttribute('title');
   }
+  // On a phone the sections are one row that scrolls: keep the open one in it.
+  const side = $('.side'); const cur = side.querySelector('a[aria-current]');
+  if (cur && side.scrollWidth > side.clientWidth) side.scrollLeft = cur.offsetLeft - (side.clientWidth - cur.offsetWidth) / 2;
   const topCrumb = $('#top-crumb');
   if (topCrumb) topCrumb.textContent = section ? title.charAt(0).toUpperCase() + title.slice(1) : title;
   // A symbol's name is shown as written; only section names are capitalised.
@@ -3840,7 +4280,7 @@ function render() {
   // A tab change keeps the reader where they are; a new page starts at the top.
   if (render.last !== `${head}/${tail}`) { window.scrollTo(0, 0); main.focus({ preventScroll: true }); }
   render.last = `${head}/${tail}`;
-  if (linkedRev != null) revisionNote(main, linkedRev);
+  if (linkedRev != null && !hub.login) revisionNote(main, linkedRev);
 }
 
 // ---------------------------------------------------------------- start
@@ -3887,10 +4327,10 @@ const COMMANDS = [
   ['Map: clusters of the largest parts', '#/map?v=cluster'], ['Map: call sequence across services', '#/map?v=sequence'],
   ['Map: impact rings of a symbol', '#/map?v=impact'], ['Map: dependency matrix', '#/map?v=matrix'], ['Map: risk treemap', '#/map?v=risk'],
   ['Map: call flow lanes', '#/map?v=flow'], ['Map: communities', '#/map?v=communities'],
-  ['Path between two symbols', '#/path'], ['Explore routes and tables', '#/explore'], ['Estate: repositories read together', '#/estate'], ['Blast radius of a change (PR impact)', '#/impact'],
-  ['Plan a change', '#/change'], ['HTTP endpoints', '#/endpoints'], ['Database tables', '#/tables'], ['Events and topics', '#/events'], ['Dependencies, advisories and licences', '#/deps'],
-  ['Blind spots', '#/blindspots'], ['Policy and CI checks', '#/policy'], ['Settings: effective configuration', '#/settings'], ['Index health (doctor)', '#/doctor'], ['Health: hotspots and churn', '#/health'],
-  ['Tool activity feed', '#/feed'], ['SQL query', '#/sql'], ['Connect an agent', '#/agents'], ['Home', '#/home'],
+  ['Path between two symbols', '#/path'], ['Stack trace: find the code of a crash', '#/trace'], ['Explore routes and tables', '#/explore'], ['Estate: repositories read together', '#/estate'], ['Blast radius of a change (PR impact)', '#/impact'],
+  ['Plan a change', '#/change'], ['Contracts: breaking changes since a revision', '#/contracts'], ['Deprecated code and who still calls it', '#/contracts?tab=deprecated'], ['HTTP endpoints', '#/endpoints'], ['Database tables', '#/tables'], ['Events and topics', '#/events'], ['Config keys and infrastructure', '#/config'], ['Dependencies, advisories and licences', '#/deps'],
+  ['Blind spots', '#/blindspots'], ['Policy and CI checks', '#/policy'], ['Invariants: approved and pending rules', '#/invariants'], ['Settings: effective configuration', '#/settings'], ['Index health (doctor)', '#/doctor'], ['Languages: accuracy and compiler indexers', '#/languages'], ['Health: hotspots and churn', '#/health'],
+  ['Token savings', '#/savings'], ['Tool activity feed', '#/feed'], ['SQL query', '#/sql'], ['Connect an agent', '#/agents'], ['Notes, lessons and decisions', '#/notes'], ['Indexes on this machine: add, remove, clean', '#/indexes'], ['Commands: what each one does', '#/commands'], ['Home', '#/home'],
 ];
 const jump = { items: [], at: -1, seq: 0 };
 let jumpIds = 0;
@@ -3915,19 +4355,25 @@ async function fillJump() {
   const cmds = COMMANDS.filter(([t]) => !q || t.toLowerCase().includes(lower)).map(([t, href]) => jumpRow('go to', t, '', href));
   const groups = [];
   if (q) {
-    const [defs, hits] = await Promise.allSettled([call('symbol', { name: q }), call('search', { query: q, limit: 8 })]);
+    const [defs, hits, like] = await Promise.allSettled([call('symbol', { name: q }).then(must), call('search', { query: q, limit: 8 }).then(must), namesLike(q, 'prefix', 0)]);
     if (seq !== jump.seq) return;
     const d = defs.status === 'fulfilled' ? (defs.value.items || []) : [];
     const t = hits.status === 'fulfilled' ? (hits.value.items || []) : [];
     if (d.length) groups.push(jumpGroup('Defined as', d.length > 8 && h('p', { class: 'jump-note', text: `“${q}” names ${d.length} definitions. A tool asked for it by name alone refuses to guess; open the one you mean.` }), ...d.slice(0, 12).map((i) => jumpRow(kindWord(i.kind) || 'symbol', i.name || q, i.path ? `${i.path}:${i.line || ''}` : '', hrefFor(i, i.path) || symbolHref(i.name || q, i.path, { line: i.line ? String(i.line) : '' })))));
-    if (!d.length) {
-      const vs = await variantDefinitions(q);
+    const failed = [defs, hits, like].find((r) => r.status === 'rejected');
+    if (failed) groups.push(jumpGroup('Not answered', h('p', { class: 'jump-note', text: `The index could not be asked, so names may be missing here: ${failed.reason.message}` })));
+    let begins = (like.status === 'fulfilled' ? like.value.items || [] : []).filter((i) => i.name !== q);
+    if (!d.length && defs.status === 'fulfilled') {
+      const vs = await variantDefinitions(q).catch(() => []); // the names that begin with it are listed below
       if (seq !== jump.seq) return;
+      begins = begins.filter((i) => !vs.some((v) => v.name === i.name));
       vs.forEach((v) => groups.push(jumpGroup(`Defined as ${v.name} (capitalised differently)`,
         ...v.items.slice(0, 4).map((i) => jumpRow(kindWord(i.kind) || 'symbol', i.name || v.name, i.path ? `${i.path}:${i.line || ''}` : '', hrefFor(i, i.path) || symbolHref(i.name || v.name, i.path, { line: i.line ? String(i.line) : '' }))))));
     }
+    if (begins.length) groups.push(jumpGroup('Names starting with it', ...begins.slice(0, 8).map((i) => jumpRow(kindWord(i.kind) || 'symbol', i.name, i.path ? `${i.path}:${i.line || ''}` : '', hrefFor(i, i.path) || symbolHref(i.name, i.path, { line: i.line ? String(i.line) : '' })))));
     if (t.length) groups.push(jumpGroup('Mentioned in', ...t.map((i) => jumpRow('file', i.path || i.name, i.why || '', fileHref(i.path || i.name)))));
-    groups.push(jumpGroup('Search', jumpRow('search', `All results for “${q}”`, 'Enter', `#/search?q=${encodeURIComponent(q)}`)));
+    groups.push(jumpGroup('Search', jumpRow('search', `All results for “${q}”`, 'Enter', `#/search?q=${encodeURIComponent(q)}`),
+      hub.projects.filter((p) => p.attached).length > 1 && jumpRow('search', `“${q}” in every attached project`, '', `#/search?q=${encodeURIComponent(q)}&in=all`)));
   }
   if (cmds.length) groups.push(jumpGroup('Go to', ...cmds));
   box.replaceChildren(...groups);
@@ -4004,9 +4450,10 @@ function refreshIndexState() {
     if (a.failed) throw new Error(a.text || 'overview could not answer');
     const p = a.provenance || {};
     const sha = String(p.built_at_sha || '').slice(0, 7);
-    const status = p.head_matches_build === false ? 'HEAD moved' : (a.index_status || 'status unknown');
+    const { moved } = headState(p);
+    const status = moved ? 'HEAD moved' : (a.index_status || 'status unknown');
     chip.replaceChildren(h('span', { class: 'chip-t', text: `rev ${a.index_revision ?? '?'}${sha ? ' · ' + sha : ''} · ${status}` }));
-    chip.className = `index-chip${p.head_matches_build === false ? ' stale' : ''}`;
+    chip.className = `index-chip${moved ? ' stale' : ''}`;
     chip.title = p.caveat || `Index revision ${a.index_revision ?? 'unknown'}; ${p.exact_share == null ? 'the share proven by a compiler is unknown' : `${Math.round(p.exact_share * 100)}% of bound references proven by a compiler`}.`;
     // A change of the index (a rebuild or an incremental update) has
     // already emptied kept: see noteRevision.
@@ -4094,7 +4541,11 @@ function drawProofPill(p) {
 
 $('#keys-btn').addEventListener('click', () => showKeys());
 
-const MAP_DEPS = { h, call, ask, toast, tierMark, TIERS, commandFor, copyable, symbolHref, fileHref, kindWord, pathHref };
+/* The parts pages.js draws with. */
+const PAGES = extraPages({ h, API, HUB, hub, ask, call, pending, nothing, copyable, answerBlock, emptyState, limitsNote,
+  clientPaged, metric, plural, tabbed, withQuery, whereCell, hrefFor, symbolHref, fileHref, projectHref, kindWord });
+
+const MAP_DEPS = { h, call, ask, toast, tierMark, TIERS, commandFor, copyable, symbolHref, fileHref, kindWord, pathHref, endpointOf };
 
 const THEME_KEY = 'graphlume.theme';
 function applyTheme(theme) {
@@ -4429,11 +4880,16 @@ if (termForm) termForm.addEventListener('submit', (e) => {
   if (inp) inp.value = '';
 });
 
+/* The address's hash is the page's route, so the skip link moves the focus
+   itself rather than following its #view. */
+$('.skip').addEventListener('click', (e) => { e.preventDefault(); view().focus(); });
+
 /* The hub first: a page opened at the hub's root, or for an index that is no
    longer attached, has nothing to ask and opens on the Indexes view. */
 hubInit().catch(() => {})
   .then(() => {
-    const attached = hub.projects.some((p) => p.id === hub.current && p.attached);
+    if (hub.login) return;
+    const attached = !hub.listed || hub.projects.some((p) => p.id === hub.current && p.attached);
     if (hub.on && !attached && !location.hash.startsWith('#/indexes')) history.replaceState(null, '', '#/indexes');
     if (hub.on && !attached) return;
     return fetch(API, { headers: { Accept: 'application/json' } }).then((r) => r.json())

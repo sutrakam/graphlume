@@ -251,6 +251,21 @@ func (s *Store) Prune(root string, keepPerTip int, maxAge time.Duration, now tim
 	return removed, nil
 }
 
+// RemoveDir deletes the whole store at dir, whose committed indexes are
+// read-only.
+func RemoveDir(dir string) error {
+	entries, err := os.ReadDir(filepath.Join(dir, commitsDir))
+	if err != nil && !isNotExist(err) {
+		return err
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			_ = makeWritable(filepath.Join(dir, commitsDir, e.Name()))
+		}
+	}
+	return os.RemoveAll(dir)
+}
+
 // makeWritable lets RemoveAll delete a committed index, which is read-only.
 func makeWritable(dir string) error {
 	_ = os.Chmod(filepath.Join(dir, indexFile), 0o600) //nolint:gosec // G302: the file is removed next

@@ -13,7 +13,10 @@ swallow the ones after it.
 
 - T-SQL procedures: `CREATE PROCEDURE [dbo].[ins_Thing] @id INT AS BEGIN ... END`
   is a tree of ERROR nodes with no identifier (`(ERROR (ERROR) (ERROR) ...)`),
-  so nothing is extracted.
+  so this query extracts nothing. The indexer reads such a file a second time as
+  text and records its procedures, functions, views and triggers
+  (`internal/parse/lang_sql_text.go`). The file stays partial, and what a
+  procedure calls (`EXEC dbo.Other`) is not recorded.
 - Cassandra CQL `CREATE KEYSPACE`, MySQL `CREATE DATABASE`, `CREATE USER`,
   `CREATE ROLE`, `CREATE EXTENSION`, `CREATE DOMAIN`: not objects this query
   records.

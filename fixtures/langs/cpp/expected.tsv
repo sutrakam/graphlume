@@ -3,8 +3,8 @@
 # defined outside their class (method, named by the last segment and owned by the class
 # written in front of it). A forward declaration (`class Cache;`) is not a definition.
 # Export and attribute macros in front of a class or function are masked before the
-# definition is read. Declarations without a body are not
-# listed; see KNOWN_GAPS.md. A namespace is package (`namespace a::b` is one named b, its innermost segment), `using X = T` is type_alias,
+# definition is read. A pure virtual function (`= 0`) is a method: it is the interface's member and has no other
+# definition. Other declarations without a body are not listed; see KNOWN_GAPS.md. A namespace is package (`namespace a::b` is one named b, its innermost segment), `using X = T` is type_alias,
 # a C++20 concept is interface (scopes.cc). A googletest or benchmark test (TEST, TEST_F,
 # TEST_P, TYPED_TEST, BENCHMARK_F) is one function named by its arguments, Suite.Name; any other
 # upper-case macro in function position with no return type (REGISTER_THING(x) { }, MY_MACRO(a, b) { })
@@ -12,6 +12,7 @@
 store.h	3	constant	STORE_EXPORT
 store.h	5	package	store
 store.h	10	class	Comparator
+store.h	13	method	Compare
 store.h	16	class	Env
 store.h	19	function	Size
 store.h	26	class	Options

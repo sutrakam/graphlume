@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/sutrakam/graphlume/internal/hookindex"
 	"github.com/sutrakam/graphlume/internal/hookrouter"
 	"github.com/sutrakam/graphlume/internal/parse"
+	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/sharedstore"
 	"github.com/sutrakam/graphlume/internal/verify"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
@@ -22,6 +25,9 @@ import (
 // from another file at high or exact confidence, is named with those call
 // sites. The comparison is verify's check A (verify.BrokenCallers), so the
 // hook and 'graphlume verify' agree on what counts. Nothing is re-indexed.
+//
+// It also names the approved invariants about the file or about a definition
+// the edit changed, and a lock an agent in another worktree holds on the file.
 
 const (
 	// editCallersShown is how many call sites are named per definition; the
@@ -31,6 +37,10 @@ const (
 	editCallersRead = 50
 	// editCalleesShown is how many changed definitions are named.
 	editCalleesShown = 5
+	// editInvariantsShown is how many approved invariants are named.
+	editInvariantsShown = 3
+	// editLocksShown is how many locks of other worktrees are named.
+	editLocksShown = 3
 )
 
 // editTool reports a tool that changes one file named by file_path.
@@ -90,21 +100,46 @@ func brokenCallersNote(ctx context.Context, root, p string) []byte {
 	if err != nil {
 		return nil
 	}
-	before, after, ok := editFacts(ctx, rel, stored, src)
-	if !ok {
+	var texts []string
+	if text := locksText(ctx, root, rel); text != "" {
+		texts = append(texts, text)
+	}
+	if before, after, touched, ok := editFacts(ctx, rel, stored, src); ok {
+		broken, err := verify.BrokenCallers(ctx, rel, before, after,
+			editGraph{ix: ix, rel: rel, defs: stored}, model.ConfidenceHigh)
+		if err == nil && len(broken) > 0 {
+			texts = append(texts, brokenCallersText(broken))
+		}
+		if len(touched) > 0 {
+			if invs, err := ix.Invariants(ctx, rel, touched); err == nil && len(invs) > 0 {
+				texts = append(texts, invariantsText(invs))
+			}
+		}
+	}
+	if len(texts) == 0 || ctx.Err() != nil {
 		return nil
 	}
-	broken, err := verify.BrokenCallers(ctx, rel, before, after,
-		editGraph{ix: ix, rel: rel, defs: stored}, model.ConfidenceHigh)
-	if err != nil || len(broken) == 0 || ctx.Err() != nil {
-		return nil
-	}
-	note := &hookrouter.PostOutput{Hook: hookrouter.PostSpecific{Event: hookrouter.PostEvent, Context: brokenCallersText(broken)}}
+	note := &hookrouter.PostOutput{Hook: hookrouter.PostSpecific{Event: hookrouter.PostEvent, Context: strings.Join(texts, "\n")}}
 	out, err := note.Encode()
 	if err != nil {
 		return nil
 	}
 	return out
+}
+
+// locksText says which locks agents in other worktrees hold on the file; ""
+// for none, or when they cannot be read.
+func locksText(ctx context.Context, root, rel string) string {
+	scope := sharedstore.LockScopeOf(root)
+	live, err := sharedstore.LiveLocks(ctx, scope.Common, time.Now())
+	if err != nil || len(live) == 0 {
+		return ""
+	}
+	advice := sharedstore.LockAdvice(scope.Project(sharedstore.LocksElsewhere(live, scope.Worktree, scope.Paths([]string{rel}))), editLocksShown)
+	if len(advice) == 0 {
+		return ""
+	}
+	return "GraphLume: " + strings.Join(advice, " ")
 }
 
 // editFacts are the two versions of the file at rel: as the index recorded it
@@ -116,14 +151,17 @@ func brokenCallersNote(ctx context.Context, root, p string) []byte {
 // hashes are known and differ, so a signature the index wrote differently
 // from the parser never reads as a change. The parameter count is compared
 // wherever both sides know it.
-func editFacts(ctx context.Context, rel string, stored []model.Symbol, src []byte) (before, after verify.SourceFacts, ok bool) {
+//
+// touched names the definitions whose signature or body the edit changed, and
+// those it added.
+func editFacts(ctx context.Context, rel string, stored []model.Symbol, src []byte) (before, after verify.SourceFacts, touched []string, ok bool) {
 	p := parse.NewRegistry().ForFile(rel)
 	if p == nil || !parse.ExtractsDefinitions(p.Language()) {
-		return before, after, false
+		return before, after, nil, false
 	}
 	res, err := p.Parse(ctx, rel, src)
 	if err != nil || res.Status != parse.StatusOK {
-		return before, after, false
+		return before, after, nil, false
 	}
 	key := func(kind model.EntityKind, name string) string { return string(kind) + "\x00" + name }
 	byKey := map[string][]model.Symbol{}
@@ -146,6 +184,11 @@ func editFacts(ctx context.Context, rel string, stored []model.Symbol, src []byt
 				oldDecl, d.Declaration = old.Signature, security.RedactSymbolText(s.Signature)
 			}
 			declOf[k] = append(declOf[k], oldDecl)
+			if (old.SigHash != 0 && s.SigHash != 0 && old.SigHash != s.SigHash) || (old.BodyHash != 0 && s.BodyHash != 0 && old.BodyHash != s.BodyHash) {
+				touched = append(touched, s.Name)
+			}
+		} else {
+			touched = append(touched, s.Name)
 		}
 		after.Definitions = append(after.Definitions, d)
 	}
@@ -158,7 +201,7 @@ func editFacts(ctx context.Context, rel string, stored []model.Symbol, src []byt
 			next[k] = n + 1
 		}
 	}
-	return before, after, true
+	return before, after, touched, true
 }
 
 // editGraph answers verify's caller question from the hook's index, for the
@@ -237,6 +280,24 @@ func brokenCallersText(broken []verify.BrokenCaller) string {
 		}
 		lines = append(lines, fmt.Sprintf("GraphLume: %d %s of %s may now be broken (%s): %s",
 			len(bs), noun, editLine(callee, 120), editLine(why, 300), list))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// invariantsText is the note on the approved invariants an edit is under: what
+// people have said must hold there, before the next step builds on the edit.
+func invariantsText(invs []registry.Invariant) string {
+	var lines []string
+	for i, inv := range invs {
+		if i == editInvariantsShown {
+			lines = append(lines, fmt.Sprintf("GraphLume: %d more approved invariants cover this code (graphlume invariant list --status approved).", len(invs)-i))
+			break
+		}
+		line := fmt.Sprintf("GraphLume: an approved invariant covers this edit (%s, %s): %s", inv.Severity, editLine(inv.TargetKey, 200), editLine(inv.Title, 200))
+		if body := editLine(inv.Body, 300); body != "" {
+			line += ". " + body
+		}
+		lines = append(lines, line)
 	}
 	return strings.Join(lines, "\n")
 }

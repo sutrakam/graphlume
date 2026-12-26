@@ -12,6 +12,7 @@ import (
 
 	devctx "github.com/sutrakam/graphlume/internal/context"
 	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 type searchArgs struct {
@@ -37,6 +38,13 @@ const (
 	searchLexical  = "lexical"
 	searchHybrid   = "hybrid"
 	searchSemantic = "semantic"
+)
+
+// A search in plain words whose words fewer than FewFiles files hold together
+// also ranks definitions by them, and lists at most BehaviorItems.
+const (
+	FewFiles      = 5
+	BehaviorItems = 10
 )
 
 // defaultSearchItems is how many files search returns unless asked.
@@ -318,6 +326,9 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 		// The lines that matched, from the text the index holds: what an
 		// agent would otherwise open the file to find.
 		if text, ok, err := s.deps.Registry.FileText(ctx, runID, m.Path); err == nil && ok {
+			// Redacted before the lines are cut from it: a Secret's entry is
+			// one because of a line that is not among them.
+			text, _ = security.RedactExcerpt(m.Path, text)
 			if hits := matchingLines(text, phrases, searchLinesPerFile); len(hits) > 0 {
 				it.Line = hits[0].line
 				it.Excerpt = linesExcerpt(hits)
@@ -333,14 +344,33 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 		resp.Notes = append(resp.Notes, clipNote)
 	}
 	addRewrittenNote(resp, rewritten)
-	if len(matches) == 0 {
+	byWords := 0
+	if room := limit - len(matches); win.offset == 0 && !more && room > 0 && len(matches) < FewFiles && devctx.WantsBehavior(args.Query) {
+		found, err := devctx.SearchBehavior(ctx, s.deps.Registry, runID, args.Query, min(room, BehaviorItems), win.keeper(ctx, s, runID))
+		if err != nil {
+			return searchFailure(args.Query, err)
+		}
+		for _, m := range found {
+			resp.Items = append(resp.Items, Item{Kind: m.Kind, Name: m.Name, FQN: m.FQN, Path: m.FilePath, Line: m.StartLine, Why: m.Why()})
+		}
+		if byWords = len(found); byWords > 0 {
+			resp.Summary += fmt.Sprintf(" %d definition(s) match some of its words.", byWords)
+			resp.Notes = append(resp.Notes, "Few files hold every word, so the definitions are ranked by the words "+
+				"their name, comment and body share with the query, and by the calls between them. They are leads, not proof.")
+		}
+	}
+	if len(matches) == 0 && byWords == 0 {
 		resp.Notes = append(resp.Notes,
-			"No matches. Search covers indexed files only; generated and oversized files are skipped, "+
-				"and so is every file in a language the index has no parser for. "+
+			"No matches. "+SearchCoverage+" "+
 				"Try a shorter term — identifiers are indexed by their parts.")
 	}
 	return s.reply(ctx, req, resp)
 }
+
+// SearchCoverage says, on a search that found nothing, which files it could not
+// have found anything in.
+const SearchCoverage = "Search covers indexed files only: generated and oversized files are skipped, " +
+	"and so is a file of a type GraphLume does not recognise, unless it is small plain text."
 
 // searchLexicalExpanded is the lexical answer fused with the expand terms.
 func (s *Server) searchLexicalExpanded(ctx context.Context, req *sdk.CallToolRequest, runID int64, status, query, match string,
@@ -432,6 +462,26 @@ func (w searchWindow) fetch(limit int) int {
 		return searchFanIn
 	}
 	return w.offset + limit + 1
+}
+
+// keeper is the window's file filter for a search that filters as it ranks;
+// nil when the window takes every file. What this server may not show does not
+// count either, so nothing in the answer tells that it is there.
+func (w searchWindow) keeper(ctx context.Context, s *Server, runID int64) func(string) bool {
+	scope := s.deps.PathScope
+	if w.within == "" && w.lang == "" && len(scope) == 0 {
+		return nil
+	}
+	known := map[string]bool{}
+	return func(path string) bool {
+		ok, seen := known[path]
+		if !seen {
+			ok = (len(scope) == 0 || inPathScope(scope, path)) &&
+				len(filterWindow(ctx, s, runID, w, []string{path}, func(p string) string { return p })) == 1
+			known[path] = ok
+		}
+		return ok
+	}
 }
 
 // filterWindow keeps the items whose path is under within and whose file is

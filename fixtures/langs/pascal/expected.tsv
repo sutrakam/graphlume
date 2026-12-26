@@ -1,5 +1,5 @@
 # Pascal definitions. Rule:
-#  - program and unit are packages;
+#  - program and unit are packages, a dotted name one package named by all of it;
 #  - procedure and function are functions at any depth (a nested procedure is a named function); a routine written twice, as a header in the interface section and again with its body in the implementation, is two definitions, as in C;
 #  - constructor, destructor, procedure and function inside a class, record, object or interface body are methods; a body written `procedure TShape.Draw` is a method named by its last part;
 #  - class, record and object types are classes; interface types are interfaces; every other type (enumeration, alias, pointer, string, array) is a type alias;
@@ -47,3 +47,11 @@ app.dpr	10	method	Run
 app.dpr	14	variable	Main
 app.dpr	16	method	Run
 app.dpr	21	function	Twice
+cart.pas	1	package	Shop.Cart
+cart.pas	6	class	TCart
+cart.pas	7	field	FTotal
+cart.pas	8	method	Go
+cart.pas	10	class	TBasket
+cart.pas	11	method	Go
+cart.pas	16	method	Go
+cart.pas	20	method	Go

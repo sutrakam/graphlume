@@ -2,6 +2,7 @@ package hookrouter
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -55,6 +56,13 @@ func added(text string) *Output {
 // session's searches since its last GraphLume call.
 type SearchCounter interface {
 	SearchesSinceGraph(ctx context.Context, session string) int
+}
+
+// SearchExplainer is the optional part of a SessionLedger that knows whether
+// an answer to a search already told the session what such an answer is, and
+// the session still has it.
+type SearchExplainer interface {
+	SearchExplained(ctx context.Context, session string) bool
 }
 
 // nudgeAt reports the searches after which the agent is reminded: the 3rd,
@@ -233,6 +241,8 @@ type PostOutput struct {
 type PostSpecific struct {
 	Event   string `json:"hookEventName"`
 	Context string `json:"additionalContext,omitempty"`
+	// Output replaces a built-in tool's result, in the shape the tool gave it.
+	Output json.RawMessage `json:"updatedToolOutput,omitempty"`
 }
 
 // Encode is o as one line of JSON.

@@ -19,10 +19,14 @@ import (
 // moved to the end of the file and cut off a chunk at a time, while readers
 // keep reading.
 //
-// Compact is called after each write that can free pages, and does nothing
+// Compact is called after each index run and resolve, and does nothing
 // unless the free space is worth a write of its own: at least
 // CompactMinFreeBytes AND at least CompactMinFreeFraction of the file. Below
-// that the pages are cheaper to leave for the next write to reuse.
+// that the pages are cheaper to leave for the next write to reuse. A reclaim
+// that ran out of time is marked in the file (reclaimUnfinished) and carried on
+// by the next Compact, though what is left may by then be below those limits:
+// a delete of a third of an index otherwise left most of a fifth of it empty
+// for good.
 
 const (
 	// CompactMinFreeBytes is the least free space Compact reclaims.
@@ -38,9 +42,17 @@ const (
 	compactChunkPages = 2048
 
 	// compactBudget bounds the time one Compact spends freeing pages. What
-	// is left over stays free and is reclaimed after a later write, so a
-	// watch session is never held up for long by a large reclaim.
+	// is left over stays free and is reclaimed by later runs, so a watch
+	// session is never held up for long by a large reclaim.
 	compactBudget = 3 * time.Second
+
+	// reclaimUnfinished is the database's user_version, which nothing else
+	// here uses, while a reclaim that ran out of time has pages left to free.
+	reclaimUnfinished = 1
+
+	// compactResumeBytes is the least free space such a reclaim is carried on
+	// for; less is what any index in use has.
+	compactResumeBytes = compactChunkPages * 4096
 )
 
 // Auto-vacuum modes as `PRAGMA auto_vacuum` reports them.
@@ -150,15 +162,36 @@ func compact(ctx context.Context, db *DB, minBytes int64, minFraction float64, b
 	if err != nil {
 		return res, err
 	}
-	if !before.Reclaimable() || !before.worth(minBytes, minFraction) {
+	if !before.Reclaimable() {
 		return res, nil
 	}
-
+	var state int
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&state); err != nil {
+		return res, fmt.Errorf("reclaim free pages: %w", err)
+	}
 	w := db.Writer()
+	mark := func(to int) error {
+		if to == state {
+			return nil
+		}
+		if _, err := w.ExecContext(context.WithoutCancel(ctx), fmt.Sprintf("PRAGMA user_version = %d", to)); err != nil {
+			return fmt.Errorf("reclaim free pages: %w", err)
+		}
+		return nil
+	}
+	if !before.worth(minBytes, minFraction) && (state != reclaimUnfinished || before.FreeBytes() < min(minBytes, compactResumeBytes)) {
+		return res, mark(0)
+	}
+
 	deadline := time.Now().Add(budget)
 	remaining := before.FreePages
-	for remaining > 0 && time.Now().Before(deadline) {
-		if err := ctx.Err(); err != nil {
+	left := reclaimUnfinished
+	for {
+		if remaining == 0 {
+			left = 0
+			break
+		}
+		if ctx.Err() != nil || !time.Now().Before(deadline) {
 			break
 		}
 		if _, err := w.ExecContext(ctx, fmt.Sprintf("PRAGMA incremental_vacuum(%d)", compactChunkPages)); err != nil {
@@ -169,9 +202,13 @@ func compact(ctx context.Context, db *DB, minBytes int64, minFraction float64, b
 			return res, fmt.Errorf("reclaim free pages: %w", err)
 		}
 		if n >= remaining {
+			left = 0
 			break // nothing moved; never spin
 		}
 		remaining = n
+	}
+	if err := mark(left); err != nil {
+		return res, err
 	}
 	res.ReclaimedBytes = (before.FreePages - remaining) * before.PageSize
 	if res.ReclaimedBytes > 0 {
@@ -223,7 +260,7 @@ func checkpointWAL(ctx context.Context, db *DB) (string, error) {
 			mode = "truncate"
 			return nil
 		}
-		if err != nil && !isBusy(err) {
+		if err != nil && !IsBusy(err) {
 			return fmt.Errorf("checkpoint: %w", err)
 		}
 		if err := conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)").Scan(&busy, &logPages, &done); err != nil {
@@ -252,7 +289,9 @@ func CheckpointWAL(ctx context.Context, db *DB) (string, error) {
 	return checkpointWAL(ctx, db)
 }
 
-func isBusy(err error) bool {
+// IsBusy reports whether err is SQLite refusing because another connection
+// holds the lock it needs.
+func IsBusy(err error) bool {
 	var coded interface{ Code() int }
 	if errors.As(err, &coded) {
 		// SQLITE_BUSY and SQLITE_LOCKED, with or without an extended code.

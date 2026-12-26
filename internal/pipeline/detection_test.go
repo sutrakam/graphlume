@@ -172,7 +172,7 @@ func TestIndexRoutesFilesByContentNotByExtensionAlone(t *testing.T) {
 		"clib/sds.c":           {"c", "extension"},
 		"matlab/make_filter.m": {"matlab", "content"},
 		"hdl/mux.v":            {"verilog", "content"},
-		"proofs/Imp.v":         {"", "content"},
+		"proofs/Imp.v":         {"text", "content"},
 		"bin/deploy":           {"bash", "shebang"},
 		"notes/scratch.m":      {"matlab", "extension_ambiguous"},
 	} {
@@ -201,10 +201,10 @@ func TestIndexRoutesFilesByContentNotByExtensionAlone(t *testing.T) {
 		t.Errorf("a script with no extension was detected but not parsed: %v", f.symbols)
 	}
 
-	// A language with no grammar is skipped under its own name, not parsed as
-	// whatever else shares the extension.
-	if f := files["proofs/Imp.v"]; f.status != "skipped" || f.parseError != "no grammar for coq" {
-		t.Errorf("proofs/Imp.v: status %q, error %q; want skipped, \"no grammar for coq\"", f.status, f.parseError)
+	// A language with no grammar is held for its text and says which language it
+	// is; it is not parsed as whatever else shares the extension.
+	if f := files["proofs/Imp.v"]; f.status != "skipped" || !strings.HasPrefix(f.parseError, "text_only: no grammar for coq;") {
+		t.Errorf("proofs/Imp.v: status %q, error %q; want skipped, text only, \"no grammar for coq\"", f.status, f.parseError)
 	}
 }
 

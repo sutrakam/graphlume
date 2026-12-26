@@ -555,6 +555,7 @@ var callTraitsByLanguage = map[string]CallTraits{
 	"vue":        {Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium}, CallConstructs: true, ValuesAreCallable: true, TypesAreCapitalised: true, Imports: ImportsNameModules, Builtins: scriptBuiltins},
 	"svelte":     {Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium}, CallConstructs: true, ValuesAreCallable: true, TypesAreCapitalised: true, Imports: ImportsNameModules, Builtins: scriptBuiltins},
 	"astro":      {TypesAreCapitalised: true, Imports: ImportsNameModules, Builtins: scriptBuiltins},
+	"html":       {CallConstructs: true, ValuesAreCallable: true, TypesAreCapitalised: true, Imports: ImportsNameModules, Builtins: scriptBuiltins},
 	"rust":       {Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceHigh, UniqueTypeName: model.ConfidenceHigh}, CallConstructs: true, OpenTypes: true, TypesAreCapitalised: true, ScopeNamesModule: true, ExternalRoots: []string{"std", "core", "alloc"}, Builtins: rustBuiltins},
 	"ruby":       {Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceHigh}, ImplicitSelf: true, DynamicSelf: true, OpenTypes: true, TypesAreCapitalised: true, Builtins: rubyBuiltins},
 	"c_sharp":    {NewConstructs: true, NoFreeFunctions: true, Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceLow, UniqueTypeName: model.ConfidenceHigh}, ImplicitSelf: true, Overloads: true, OpenTypes: true, TypesAreCapitalised: true, ExternalRoots: []string{"System", "Microsoft"}, Builtins: csharpBuiltins, LibraryTypes: csharpLibraryTypes},
@@ -566,9 +567,10 @@ var callTraitsByLanguage = map[string]CallTraits{
 	"c": {Measured: ruleTiers{Neighbour: model.ConfidenceLow}, OpenTypes: true, PreprocessedVariants: true},
 	// CUDA is C++ with kernels: the traits are C++'s (a `.cu` file includes a C++ header
 	// and calls through the same linker), and the runtime's own names are external.
-	"cuda":       {PreprocessedVariants: true, Measured: ruleTiers{NamedAfterType: model.ConfidenceHigh, Neighbour: model.ConfidenceLow}, CallConstructs: true, ImplicitSelf: true, Overloads: true, OpenTypes: true, ScopeNamesModule: true, ExternalRoots: []string{"std", "thrust", "cub", "cooperative_groups", "nvcuda", "cuda"}},
-	"glsl":       {},
-	"hlsl":       {},
+	"cuda": {PreprocessedVariants: true, Measured: ruleTiers{NamedAfterType: model.ConfidenceHigh, Neighbour: model.ConfidenceLow}, CallConstructs: true, ImplicitSelf: true, Overloads: true, OpenTypes: true, ScopeNamesModule: true, ExternalRoots: []string{"std", "thrust", "cub", "cooperative_groups", "nvcuda", "cuda"}},
+	// A shader function is overloaded by its parameters, as a C++ one is.
+	"glsl":       {Overloads: true},
+	"hlsl":       {Overloads: true},
 	"cmake":      {},
 	"matlab":     {CallConstructs: true, ExternalRoots: []string{"matlab", "containers", "java", "javax", "py", "System"}},
 	"fortran":    {CallConstructs: true, ExternalRoots: []string{"iso_fortran_env", "iso_c_binding", "omp_lib", "mpi", "ieee_arithmetic", "ieee_exceptions", "ieee_features"}},
@@ -604,6 +606,11 @@ var callTraitsByLanguage = map[string]CallTraits{
 func callTraitsFor(language string) CallTraits {
 	t := callTraitsByLanguage[language]
 	t.Family = familyOf(language)
+	if language == "html" {
+		// One way only: a page's script calls what its linked scripts define,
+		// and no module can call into a page.
+		t.Family = append(familyOf("javascript"), "html")
+	}
 	return t
 }
 

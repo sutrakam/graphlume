@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% from "forms.html" import input as field %}
+{% block title %}Article{% endblock %}
+{% block body %}
+  <a href="{{ url }}">{{ title }}</a>
+  {% block sidebar %}{% endblock sidebar %}
+{% endblock body %}
+{# {% macro commented() %} #}
+{% raw %}{% macro quoted() %}{% endraw %}
+{%+ macro last(name, value='') -%}
+  <input name="{{ name }}" value="{{ value }}">
+{%- endmacro %}

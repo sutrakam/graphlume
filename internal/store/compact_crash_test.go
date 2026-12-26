@@ -9,12 +9,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // Crash recovery of Compact: each incremental_vacuum statement is its own
 // write, so a crash between two of them, or before the checkpoint, must leave
 // a file that opens, holds every row it held, and compacts to the end when
-// asked again.
+// asked again. It is given all the time it needs: a slow machine otherwise
+// stops short of the end.
 
 const envCompactChild = "GRAPHLUME_COMPACT_CRASH_DB"
 
@@ -71,7 +73,7 @@ func TestCompactCrashChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	if _, err := compact(context.Background(), db, 0, 0, compactBudget); err != nil {
+	if _, err := compact(context.Background(), db, 0, 0, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -143,7 +145,7 @@ func TestCompactCrashRecovery(t *testing.T) {
 				if got := keepSum(t, db); got != sum {
 					t.Fatalf("rows after the crash = %s, want %s", got, sum)
 				}
-				if _, err := compact(ctx, db, 0, 0, compactBudget); err != nil {
+				if _, err := compact(ctx, db, 0, 0, time.Hour); err != nil {
 					t.Fatal(err)
 				}
 				after, err := ReadFreeSpace(ctx, db)

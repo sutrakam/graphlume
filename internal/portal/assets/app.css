@@ -59,7 +59,8 @@
    height, kept current by app.js (ResizeObserver on #cli-dock): the collapsed
    bar, or the bar and the open drawer. Everything sized to the viewport
    subtracts it, so nothing on the page sits under the dock. */
-:root { --dock-h: 37px; }
+:root { --dock-h: 37px; --behind: var(--ground); }
+.section, .mp-insp { --behind: var(--sheet); }
 
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -72,6 +73,8 @@ code, .mono { font-family: var(--mono); font-size: .88em; }
 button { font: inherit; color: inherit; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .skip { position: absolute; left: -999px; }
+/* Read by a screen reader, not drawn. */
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .skip:focus { left: 12px; top: 12px; background: var(--sheet); padding: 8px 12px; z-index: 50; }
 .noscript { padding: 40px; }
 
@@ -173,6 +176,7 @@ main .search .top-action-btn { flex: none; height: 36px; padding: 0 16px; }
 .side a:hover { background: var(--well); }
 .side a[aria-current="page"] { background: var(--accent-soft); }
 .side a[aria-current="page"] .n { color: var(--accent); }
+.side a[aria-current="page"] .d, .side a:hover .d { color: var(--ink-2); }
 .side a[aria-current="page"] .ic { stroke: var(--accent); }
 .side-foot { margin-top: auto; padding: 12px 10px; font-size: 12px; color: var(--ink-3); border-top: 1px solid var(--line); }
 /* On the map the rail gives the canvas its width and keeps only the icons. */
@@ -290,16 +294,18 @@ body.is-map main { padding: 0; max-width: none; height: calc(100vh - 56px - var(
 .tier .sw { width: 20px; height: 11px; }
 
 /* ---------------------------------------------------------------- tables */
-.table-wrap { overflow-x: auto; margin-top: 14px; }
+.table-wrap { position: relative; overflow-x: auto; margin-top: 14px; }
 /* A table wider than its frame scrolls, and macOS hides the scrollbar until
    then, so the cut-off columns looked like the end of the table. A shadow
    now sits on each edge that has more beyond it: the two "local" layers move
    with the content and cover the shadows at the ends it has reached, the two
-   "scroll" layers stay on the frame's edges. A table that fits shows none. */
+   "scroll" layers stay on the frame's edges. A table that fits shows none.
+   The covering layers take the colour the table lies on: --behind is the
+   page's, and a sheet's inside one. */
 .table-wrap {
   background:
-    linear-gradient(to right, var(--sheet) 40%, transparent) left center / 48px 100% no-repeat local,
-    linear-gradient(to left, var(--sheet) 40%, transparent) right center / 48px 100% no-repeat local,
+    linear-gradient(to right, var(--behind) 40%, transparent) left center / 48px 100% no-repeat local,
+    linear-gradient(to left, var(--behind) 40%, transparent) right center / 48px 100% no-repeat local,
     radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--ink) 28%, transparent), transparent) left center / 16px 100% no-repeat scroll,
     radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--ink) 28%, transparent), transparent) right center / 16px 100% no-repeat scroll;
 }
@@ -575,8 +581,10 @@ a.tag:hover { background: var(--accent-soft); border-color: var(--accent); }
 .mp-tree-err { padding: 6px 16px; color: var(--bad); font-size: 12px; }
 .mp-statusbar { position: absolute; left: 0; right: 0; bottom: 0; height: 28px; display: flex; align-items: center; gap: 18px; padding: 0 16px; background: var(--sheet); border-top: 1px solid var(--line); font: 11.5px var(--mono); color: var(--ink-3); white-space: nowrap; overflow: hidden; }
 .mp-statusbar .mp-keys { margin-left: auto; flex-shrink: 0; }
-/* When the stage is narrow the figures give way (with an ellipsis), never the shortcut hint half-cut. */
-.mp-statusbar > span:not(.mp-keys) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* When the stage is narrow, a figure with no room leaves the bar whole, the
+   last one first (they wrap onto a row the bar does not show), so none is
+   ever read half-cut. */
+.mp-figures { display: flex; flex: 1 1 0; flex-wrap: wrap; gap: 0 18px; min-width: 0; height: 27px; line-height: 27px; overflow: hidden; }
 .mp-stage .mp-zoom { bottom: 40px; }
 .mp-stage .mp-mini { bottom: 40px; }
 @media (max-width: 1440px) { .mp-body { grid-template-columns: 220px minmax(0, 1fr) 350px; } .mp-body.no-tree { grid-template-columns: 0 minmax(0, 1fr) 350px; } .mp-lab { display: none; } }
@@ -590,15 +598,43 @@ a.tag:hover { background: var(--accent-soft); border-color: var(--accent); }
   .with-aside { grid-template-columns: minmax(0, 1fr); gap: 10px; }
 }
 
+/* Too narrow for every part of the bar in one row: what the page repeats
+   (its title, the product's name) goes first, and the project's name gives way. */
+/* The switch between two pages, under the heading they share. */
+.page-switch { margin-top: 16px; max-width: 100%; }
+.sub + .page-switch, .page-switch + .sub { margin-top: 12px; }
+.table-wrap + .note { margin-top: 18px; }
+.plain-list { list-style: none; margin: 0; padding: 0; }
+.note-text { display: block; min-width: 30ch; max-width: 70ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wide-text { width: 100%; box-sizing: border-box; margin-top: 16px; padding: 12px 14px; font: 12.5px/1.5 var(--mono); color: var(--ink); background: var(--sheet); border: 1px solid var(--line-strong); border-radius: 10px; resize: vertical; }
+.cmd-row { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 6px 24px; padding: 14px 0; align-items: start; }
+.cmd-row > .cmd { margin-top: 0; }
+.cmd-row details { margin-top: 6px; }
+td summary { white-space: nowrap; }
+.cmd-row summary, td summary { cursor: pointer; font-size: 13px; color: var(--accent); }
+.sub-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 8px 0 0; font-size: 13px; color: var(--ink-2); }
+.sub-list dt { font-family: var(--mono); color: var(--ink); }
+.sub-list dd { margin: 0; }
+
+@media (max-width: 1160px) {
+  .brand-name, .crumb-sep, .top-crumb { display: none; }
+  .hub-select, .project-chip { min-width: 0; flex: 0 1 20ch; }
+}
+
 @media (max-width: 900px) {
-  /* Search is what a reader came for, so on a phone it has a row to itself. */
-  .top, body.is-map .top { grid-template-columns: minmax(0, 1fr) auto; height: auto; padding: 10px 14px; gap: 10px; }
-  .brand { padding-left: 0; grid-row: 1; grid-column: 1; border-right: 0; }
-  .project-chip { display: none; }
-  .top-right { grid-row: 1; grid-column: 2; }
-  .search { grid-row: 2; grid-column: 1 / -1; max-width: none; }
+  /* Three short rows that scroll away with the page: the project and the
+     controls, the search (what a reader came for), and the sections. */
+  .top { position: static; flex-wrap: wrap; height: auto; padding: 10px 16px; gap: 10px; }
+  .hub-select { flex: 1 1 0; }
+  .top-right { margin-left: auto; }
+  .search { order: 1; flex: 1 0 100%; min-width: 0; max-width: none; }
+  .jump-item { grid-template-columns: 56px minmax(0, 1fr); }
+  .jump-item .w { grid-column: 2; max-width: none; }
   body.is-map main { height: auto; overflow: visible; }
-  .mp { height: auto; }
+  .mp { height: auto; grid-template-columns: minmax(0, 1fr); }
+  .mp-bar .seg { max-width: 100%; overflow-x: auto; }
+  .mp-bar .seg button { flex: none; }
+  .mp-sep { display: none; }
   .mp-body, .mp-body.no-tree { grid-template-columns: minmax(0, 1fr); }
   .mp-tree { display: none; }
   .mp-stage { height: 70vh; }
@@ -606,13 +642,24 @@ a.tag:hover { background: var(--accent-soft); border-color: var(--accent); }
   .mp-crumbs { grid-template-columns: minmax(0, 1fr); }
   .shell { grid-template-columns: minmax(0, 1fr); }
   body.is-map .shell { grid-template-columns: minmax(0, 1fr); }
-  .side { position: static; height: auto; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 6px 10px; }
-  .side a { white-space: nowrap; }
-  .side a { display: flex; gap: 8px; }
-  .side a .d, .side-foot { display: none; }
-  .side a[aria-current="page"] { box-shadow: inset 0 -3px 0 var(--accent); }
+  /* The sections are one row that scrolls sideways inside itself. */
+  .side, body.is-map .side { position: static; height: auto; min-width: 0; flex-direction: row; align-items: center; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 6px 10px; }
+  .side-group, body.is-map .side-group { display: flex; flex: none; margin: 0; padding: 0; border: 0; }
+  .side a, body.is-map .side a { display: flex; flex: none; gap: 8px; padding: 8px 12px; border-radius: 999px; white-space: nowrap; }
+  body.is-map .side a .n { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+  body.is-map .side a .s { display: none; }
+  .side a .d, .side-foot, .side-heading { display: none; }
   main { padding: 22px 16px 60px; }
-  .with-aside { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .section { padding: 16px 16px 20px; }
+  /* Columns shared out over a phone's width would each hold three letters: a
+     table keeps a width it can be read at and scrolls inside its frame. */
+  .table-wrap > table { min-width: 720px; }
+  .table-wrap > .indexes-table { min-width: 900px; }
+  .handoff-form { grid-template-columns: minmax(0, 1fr); }
+  .keys dl { grid-template-columns: minmax(0, 1fr); }
+  .mp-crumbs > * { grid-column: 1; grid-row: auto; }
+  .mp-q, .mp-path, .mp-calls { white-space: normal; overflow-wrap: anywhere; }
+  .with-aside, .cmd-row { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .legend li { grid-template-columns: 26px 1fr; }
   .legend .use { grid-column: 2; }
 }
@@ -656,6 +703,11 @@ table.locked-table thead th, .table-wrap thead th { height: 40px; min-height: 40
   vertical-align: middle;
 }
 
+/* A table whose reasons are read, not scanned: a row is as tall as its text. */
+.table-wrap.open-rows tbody tr, .table-wrap.open-rows tbody td { height: auto; max-height: none; }
+.table-wrap.open-rows tbody td { white-space: normal; vertical-align: top; padding-top: 8px; padding-bottom: 8px; }
+.table-wrap.open-rows td .why { display: block; white-space: normal; overflow: visible; max-width: none; }
+
 .metric-cards {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 14px; margin: 16px 0 24px;
@@ -673,6 +725,25 @@ table.locked-table thead th, .table-wrap thead th { height: 40px; min-height: 40
   text-transform: uppercase; letter-spacing: .04em; margin-top: 4px;
 }
 .metric-card .card-sub { font-size: 11px; color: var(--ink-2); margin-top: 6px; }
+.savings-controls { display: flex; flex-wrap: wrap; gap: 14px; align-items: end; margin: 14px 0; }
+.savings-controls label { display: grid; gap: 4px; font-size: 13px; color: var(--ink-2); }
+.savings-state { padding-bottom: 9px; }
+.savings-bars { display: flex; align-items: flex-end; gap: 3px; height: 120px; margin-top: 12px; border-bottom: 1px solid var(--line-strong); }
+.savings-day { flex: 1 1 0; min-width: 0; height: 100%; display: flex; align-items: flex-end; justify-content: center; }
+.savings-bar { display: block; width: 100%; max-width: 72px; background: var(--good); border-radius: 3px 3px 0 0; }
+.savings-bar.neg { background: var(--caution); }
+/* A table of sentences: the text wraps, and the first column is as wide as its names. */
+.table-wrap .text-table { table-layout: auto; }
+.table-wrap .text-table tbody tr, .table-wrap .text-table tbody td { height: auto; max-height: none; }
+.table-wrap .text-table td { white-space: normal; overflow: visible; vertical-align: top; padding: 12px 24px 12px 0; }
+.table-wrap .text-table td a, .table-wrap .text-table td span { white-space: normal; overflow: visible; }
+.table-wrap .text-table td .whole, .table-wrap .text-table td:first-child .name { white-space: nowrap; }
+.table-wrap .text-table .where-cell { min-width: 16ch; }
+.table-wrap .text-table td:last-child:has(details) { width: 45%; }
+.savings-table table { table-layout: auto; }
+.savings-table td, .savings-table td * { white-space: normal; overflow: visible; }
+.savings-table td:nth-last-child(n+2):not(:first-child) { white-space: nowrap; }
+.savings-axis { max-width: none; display: flex; justify-content: space-between; margin-top: 4px; }
 .card-val.val-good { color: var(--good); }
 .card-val.val-caution { color: var(--caution); }
 .card-val.val-bad { color: var(--bad); }
@@ -713,9 +784,9 @@ table.locked-table thead th, .table-wrap thead th { height: 40px; min-height: 40
   height: 36px; padding: 0 16px; display: flex; align-items: center;
   justify-content: space-between; cursor: pointer; background: var(--well);
 }
-.dock-status { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 12px; }
+.dock-status { display: flex; align-items: center; gap: 8px; min-width: 0; margin-right: 12px; font-family: var(--mono); font-size: 12px; }
 .dock-prompt { font-weight: 700; color: var(--good); }
-.dock-text { color: var(--ink-2); }
+.dock-text { min-width: 0; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dock-action-btn {
   font-size: 11px; font-weight: 600; background: var(--sheet);
   border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px;
@@ -740,7 +811,7 @@ table.locked-table thead th, .table-wrap thead th { height: 40px; min-height: 40
 .term-link { color: var(--accent); }
 .term-meta { margin: 0 0 6px; }
 .term-meta summary { cursor: pointer; color: var(--ink-3); }
-.dock-controls { display: flex; gap: 6px; }
+.dock-controls { display: flex; flex: none; gap: 6px; }
 .term-pre { white-space: pre-wrap; font-family: var(--mono); margin: 6px 0; max-height: 380px; overflow-y: auto; }
 .where-full { color: var(--accent); font-family: var(--mono); font-size: 11px; margin-top: 4px; word-break: break-all; }
 .mp-quick-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
@@ -793,12 +864,18 @@ table.locked-table thead th, .table-wrap thead th { height: 40px; min-height: 40
 .hub-status { font: 600 12px var(--mono); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-strong); white-space: nowrap; }
 .hub-status.s-indexed { border-color: var(--accent); color: var(--accent); }
 .indexes-table th.pick, .indexes-table td.pick { width: 28px; padding-right: 0; }
-.indexes-table th.c-id { width: 11%; }
-.indexes-table th.c-status { width: 96px; }
-.indexes-table th.c-when { width: 15%; }
-.indexes-table th.c-lang { width: 10%; }
-.indexes-table th.c-holds { width: 14%; }
-.indexes-table th.c-act { width: 196px; }
+.indexes-table th.c-id { width: 15%; }
+.indexes-table th.c-status { width: 132px; }
+.indexes-table th.c-when { width: 150px; }
+.indexes-table th.c-lang { width: 12%; }
+.indexes-table th.c-holds { width: 86px; }
+.indexes-table th.c-act { width: 190px; }
+/* A project is found by its name, so the name is never cut: it takes a second
+   line. What does give way is its path, from the start. */
+.table-wrap .indexes-table td .name { display: block; white-space: normal; overflow-wrap: anywhere; }
+.table-wrap .indexes-table td .idx-path { display: block; direction: rtl; text-align: left; font-size: 12px; color: var(--ink-3); }
+.table-wrap .indexes-table td .fresh { display: block; margin-top: 2px; font-size: 12px; color: var(--ink-2); white-space: normal; }
+.row-actions .top-action-btn { height: 32px; }
 .row-actions { display: inline-flex; gap: 8px; align-items: center; justify-content: flex-end; }
 
 /* Cleanup of a registered project. */

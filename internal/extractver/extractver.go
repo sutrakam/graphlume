@@ -474,12 +474,89 @@ const Shared = "15"
 // so a trailing closure chooses the overload that can take one. An init, a
 // deinit and a subscript are named under their type (`Foo.init`). A selector
 // `@objc(pay:note:)` states above a declaration is in front of its signature.
-var perLanguage = map[string]int{"gomod": 1, "go": 10, "java": 5, "python": 8, "typescript": 12, "c_sharp": 8, "tsx": 11,
-	"javascript": 10, "rust": 6, "cpp": 8, "cuda": 3, "hlsl": 3, "php": 4, "scala": 5, "crystal": 2, "apex": 2, "d": 2, "ruby": 4,
-	"kotlin": 7, "c": 7, "lua": 3, "dart": 4, "elixir": 4, "haskell": 5, "objc": 10, "bash": 2, "zig": 1, "julia": 2, "swift": 6,
-	"vue": 3, "svelte": 3, "astro": 3, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "matlab": 1, "ocaml": 1,
-	"powershell": 1, "perl": 2, "r": 1, "erlang": 1, "clojure": 1, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1, "markdown": 1,
-	"yaml": 1, "json": 1, "toml": 1, "properties": 1, "xml": 1, "gettext": 1}
+//
+// python 9, rust 7, elixir 5, lua 4, ocaml 2, javascript 11: an import written
+// in a function, a block or a module's body records the part of the file it
+// holds in, and a name destructured from one `require` is bound whatever the
+// number of names (parse/import_scopes.go, parse/import_bindings.go).
+//
+// go 11, rust 7, c 8, cpp 9, typescript 13, tsx 12, javascript 11, scala 6,
+// r 2, lua 4, dart 5, and vue 4, svelte 4, astro 4 for the scripts they hold: a
+// call of a name that a loop, a catch clause, a pattern, a closure or a local
+// declaration binds at that point is recorded as a call of a local value; one
+// of a definition nested in the function around it is joined to that
+// definition; and definitions in functions with no name are named apart when
+// one file has several of them (parse/locals.go).
+//
+// cairo 1, cobol 1, fortran 2, crystal 3, authzed 1, jinja2 1: forms the
+// grammar cannot read are put into ones it can, or read from the text, before
+// the definitions are taken (parse/mask_*.go, parse/lang_jinja2.go).
+// cuda 4, arduino 1, thrift 1, commonlisp 1, hack 1, mojo 1, scheme 1,
+// squirrel 1, v 1, starlark 1, d 3, pascal 1, haxe 1: members are named under
+// the type that holds them, and definitions the grammar's own query leaves out
+// are read (parse/lang_*.go of each).
+// gdscript 2: the script a `class_name X extends "..."` line names is an import.
+//
+// kotlin 8, go 11, typescript 13, tsx 12, rust 7, swift 7, scala 6: a type alias
+// carries the type it stands for (parse/returns.go). Kotlin also records a
+// delegated interface (`: Repo by i`) as a supertype, and the receiver of the
+// lambda a bare call is written in (parse/lang_kotlin_lambda.go).
+//
+// c_sharp 9: a `using` alias records its name; an indexer is a field named
+// `this[]`; a `foreach` states its variable's type.
+//
+// php 5: a call of a namespaced function carries the namespace it is written with.
+//
+// cpp 9, cuda 4: a pure virtual function is a method, and a range `for` states
+// its variable's type; a value typed by a template's parameter has no known
+// type. java 6: a record's compact constructor is a method, and an
+// enhanced `for`, `instanceof` and a type pattern state their variable's type.
+//
+// typescript 13, tsx 12, javascript 11: a method of a top-level object literal
+// belongs to the constant that holds it. vue 4, svelte 4, astro 4: the same in
+// their scripts, and a Svelte snippet's header is not a call.
+//
+// ruby 5: a prepended module is told apart from an included one. clojure 2: the
+// head of a method in a protocol, type or record is not a call. fsharp 2: a
+// member and an `interface ... with` belong to their type. dart 5: the calls of a
+// cascade. solidity 1: a constructor, `receive` and `fallback` belong to their
+// contract. html 1: a page's inline scripts. sql 1: Transact-SQL routines.
+//
+// Raised once more for changes made together: go 12, typescript 14, tsx 13, javascript 12, rust 8, cpp 10, cuda 5, scala 7, dart 6, vue 5, svelte 5, astro 5.
+//
+// d 3, fortran 2, cuda 4, starlark 1, squirrel 1, cairo 1: a call of a name a
+// parameter or local declaration binds is recorded as a call of a local value
+// (parse/locals_more.go). D's nested functions are qualified by the function
+// around them, and a Fortran `use` records its renamed names and the unit it
+// holds in, and a submodule what it extends (parse/lang_fortran.go).
+//
+// zig 2: what a function-local or returned struct holds is qualified by the
+// function, and a name taken from an imported file is an import of it.
+//
+// glsl 1, hlsl 4: a function records its parameter count and a call its
+// argument count (parse/arity_langs.go); HLSL calls written with a namespace
+// or a struct in front are references.
+//
+// Raised once more for changes made together: cuda 6, d 4, fortran 3, starlark 2, squirrel 2, cairo 2.
+//
+// "" 2 (a file of no language; 1 is what a gettext catalogue, which has no
+// language either, is recorded with), hyprlang 1, llvm 1, commonlisp 1,
+// linkerscript 1, rst 1, apex 3, d 3, v 1, json 2: more files are given a
+// language, by name (Dockerfile.dev, go.work, requirements/base.txt,
+// .gitignore) or as plain text, and extensions several formats share are told
+// apart by content (langdetect). A file recorded under the old answer is read
+// once more.
+//
+// Raised once more for changes made together: commonlisp 2, v 2, d 5.
+var perLanguage = map[string]int{"gomod": 1, "go": 12, "java": 6, "python": 9, "typescript": 14, "c_sharp": 9, "tsx": 13,
+	"javascript": 12, "rust": 8, "cpp": 10, "cuda": 6, "hlsl": 4, "php": 5, "scala": 7, "crystal": 3, "apex": 3, "d": 5,
+	"ruby": 5, "kotlin": 8, "c": 8, "lua": 4, "dart": 6, "elixir": 5, "haskell": 5, "objc": 10, "bash": 2, "zig": 2, "julia": 2,
+	"swift": 7, "vue": 5, "svelte": 5, "astro": 5, "fortran": 3, "fsharp": 2, "gdscript": 2, "graphql": 1, "matlab": 1,
+	"ocaml": 2, "powershell": 1, "perl": 2, "r": 2, "erlang": 1, "clojure": 2, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1,
+	"markdown": 1, "yaml": 1, "json": 2, "toml": 1, "properties": 1, "xml": 1, "gettext": 1, "cairo": 2, "cobol": 1, "authzed": 1,
+	"arduino": 1, "thrift": 1, "commonlisp": 2, "hack": 1, "mojo": 1, "scheme": 1, "squirrel": 2, "v": 2, "starlark": 2,
+	"jinja2": 1, "pascal": 1, "haxe": 1, "solidity": 1, "html": 1, "sql": 2, "glsl": 1, "": 2, "hyprlang": 1, "llvm": 1,
+	"linkerscript": 1, "rst": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {
@@ -499,13 +576,11 @@ func ForFile(language, path string) string {
 }
 
 // Stale reports whether a file recorded with version must be read again by
-// this build although its content is unchanged. A file of no language that
-// nothing reads by its format is never stale: what is recorded of it does
-// not depend on an extractor.
+// this build although its content is unchanged. A file of no language is
+// versioned as well: which files have one is decided by the build that read
+// it. The question is only for a file that was read; one the walk skipped
+// without reading (binary, over the size limit) has nothing to go stale.
 func Stale(version, language, path string) bool {
-	if language == "" && textFormat(path) == "" {
-		return false
-	}
 	return version != ForFile(language, path)
 }
 
@@ -533,7 +608,11 @@ func Describe() string {
 	var b strings.Builder
 	b.WriteString("shared " + Shared)
 	for _, k := range keys {
-		fmt.Fprintf(&b, "\n%s %d", k, perLanguage[k])
+		name := k
+		if name == "" {
+			name = "(none)"
+		}
+		fmt.Fprintf(&b, "\n%s %d", name, perLanguage[k])
 	}
 	return b.String()
 }

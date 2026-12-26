@@ -32,3 +32,11 @@ sample.cr	81	class	Color
 sample.cr	86	function	top_level
 sample.cr	90	function	hidden
 annotations.cr	1	interface	Audited
+macros.cr	1	class	Store
+macros.cr	12	method	after_macro
+macros.cr	17	method	platform
+macros.cr	21	method	other_platform
+macros.cr	34	field	@count
+macros.cr	36	method	build
+macros.cr	44	method	last_method
+macros.cr	59	function	after_everything

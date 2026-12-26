@@ -231,6 +231,11 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 					ranged++
 				}
 			}
+			if viewMode == contextViewRanges {
+				// No row shows source here, so why this one would not is
+				// nothing to say on it.
+				it.Why = devctx.WithoutSourceNote(it.Why)
+			}
 			items[i] = it
 		}
 		pack.Items = items
@@ -354,6 +359,9 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	// right, instead of assuming the tool simply missed it.
 	resp.addDetail(exclusionNotes(pack.Excluded)...)
 	for _, n := range pack.Notes {
+		if viewMode == contextViewRanges && strings.HasPrefix(n, devctx.AllocationNotePrefix) {
+			continue // how source was shared out, in an answer that shows none
+		}
 		if explainsSelection(n) {
 			resp.addDetail(n)
 		} else {
@@ -361,6 +369,7 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 		}
 	}
 	applySiblingAdvisory(resp, siblings(), focus)
+	s.noteLocks(ctx, resp, focus)
 
 	// Exact only when every call of the names the pack cites was attributed.
 	var citedNames []string
@@ -381,6 +390,10 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	if len(pack.Items) == 0 {
 		note := "Nothing matched. Either the task names code that is not in this repository, " +
 			"or the index did not bind the relationships that lead to it."
+		if len(pack.TextMatches) > 0 {
+			note = "No definition matched, and the words of the task are in files the index holds: " +
+				"the work may be there. Search for them, or read the files named above."
+		}
 		// 'graphlume resolve' is named only when it would change something.
 		if cov.Pending > 0 {
 			note += fmt.Sprintf(" %d reference(s) have not been resolved yet: run 'graphlume resolve'.", cov.Pending)
@@ -666,6 +679,9 @@ func observedKey(h map[int64]float64) string {
 	return strconv.FormatUint(f.Sum64(), 16)
 }
 
+// maxExcludedNames is how many candidates one exclusion note names.
+const maxExcludedNames = 5
+
 // exclusionNotes states why each candidate was left out of a pack. One left
 // out for a reason of its own gets its own note. Those left out for relevance
 // alone share one cut-off and one sentence, so two or more of them are one
@@ -677,7 +693,7 @@ func observedKey(h map[int64]float64) string {
 // the token budget): one note states the reason and names each candidate, in
 // the order they were excluded, with its score where the reason gave one. A
 // name that occurs twice in such a note is followed by its file, since "app"
-// six times names nothing.
+// six times names nothing. Past maxExcludedNames the rest are counted.
 func exclusionNotes(excluded []devctx.Exclusion) []string {
 	var notes []string
 	var low []devctx.Exclusion
@@ -716,6 +732,10 @@ func exclusionNotes(excluded []devctx.Exclusion) []string {
 		}
 		parts := make([]string, 0, len(g.members))
 		for i, ex := range g.members {
+			if i == maxExcludedNames && len(g.members) > maxExcludedNames+1 {
+				parts = append(parts, fmt.Sprintf("and %d more", len(g.members)-i))
+				break
+			}
 			part := ex.Name
 			if seen[ex.Name] > 1 && ex.Path != "" {
 				part += " in " + ex.Path

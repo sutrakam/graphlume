@@ -50,7 +50,7 @@ func (p *genericParser) rustUses(tree *ts.Tree, src []byte) (out []Import) {
 		if path == "" {
 			return
 		}
-		imp := Import{Path: path, Alias: alias}
+		imp := Import{Path: path, Alias: alias, Scopes: importScope("rust", lang, at)}
 		imp.Range = model.Range{
 			Start: model.Position{Line: int(at.StartPoint().Row) + 1, Col: int(at.StartPoint().Column)},
 			End:   model.Position{Line: int(at.EndPoint().Row) + 1, Col: int(at.EndPoint().Column)},

@@ -1,10 +1,10 @@
 # Arduino: forms that are not extracted
 
-- **Declarations deeper than two levels of `#if` nesting** are not read as file
-  scope: the patterns cover a declaration directly in a file, a namespace, an
-  `extern "C"` block, and inside one `#if`/`#ifdef` with an `#else`/`#elif`
-  branch or a second nested `#if`. Functions, types and macros are found at any
-  depth.
+- **An object built with a name that no longer looks like one**: `Led led(PIN);`
+  has the shape of a prototype. It is a variable when every argument is a bare
+  name that is not a type of this file, `String` or a name ending in `_t`, so
+  `Foo make(Bar);`, a prototype whose `Bar` comes from a header, is recorded as
+  a variable too.
 - **A `const char *p`** is recorded as a constant, although only the pointee is
   const; the grammar gives the same `type_qualifier` node either way.
 - **Static data members defined outside their class** (`int Sensor::count = 0;`):

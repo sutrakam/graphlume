@@ -6,7 +6,8 @@ import "testing"
 // `Psr7\Utils::modifyRequest(..)`, `\App\Query::build(..)`. The qualifier is
 // kept as written, with its backslashes, for the resolver to read against the
 // file's `use` declarations and namespace; before, the receiver was an
-// expression and the class was lost.
+// expression and the class was lost. A function written with its namespace,
+// `Http\helper(1)`, keeps the namespace as a path.
 func TestPHPQualifiedReceivers(t *testing.T) {
 	res := parse(t, "a.php", `<?php
 namespace App\Tests;
@@ -26,7 +27,7 @@ class A {
 	wantList(t, "receivers", refRows(res), []string{
 		"reference.call build recv=\\App\\Http\\Query/scope args=1",
 		"reference.call close recv=\\App\\Http\\Response/type args=0",
-		"reference.call helper recv=?/expr args=1",
+		"reference.call helper recv=Http/path args=1",
 		"reference.call modify recv=Http\\Utils/scope args=2",
 		"reference.call send recv=Http\\Request/type args=0",
 		"reference.call.new Request recv=Http\\Request/scope args=?",

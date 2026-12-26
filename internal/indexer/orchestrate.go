@@ -813,11 +813,6 @@ func missingToolsReason(missing []Tool, runner string) string {
 			return reason + ": scip-dotnet needs the .NET SDK first (" + dotnetSDKHint + "), then " +
 				"`dotnet tool install --global scip-dotnet`"
 		}
-		if t == ToolSbt {
-			return reason + ": this is an sbt build (build.sbt), and scip-java indexes it by running sbt " +
-				"on a JDK; Gradle and Maven are not used. Install sbt (https://www.scala-sbt.org/download) " +
-				"and run graphlume init --all again"
-		}
 		if t == ToolBazel {
 			return reason + ": this is a Bazel build (MODULE.bazel or WORKSPACE), and scip-java indexes it " +
 				"by running bazel; Gradle and Maven are not used. Install Bazel (https://bazel.build/install) " +
@@ -1030,6 +1025,7 @@ func Execute(ctx context.Context, plan Plan, opts Options) (res Results, err err
 		exec.InstalledGo = v.String()
 	}
 	exec.Log = log
+	defer exec.Close()
 
 	if plan.MaxParallel > 1 && len(runnable) > 1 {
 		return executeParallel(ctx, plan, runnable, prov, exec, res, opts, log)

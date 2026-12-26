@@ -12,7 +12,7 @@ import (
 var supertypeQualifierLanguages = map[string]bool{
 	"scala": true, "java": true, "kotlin": true, "c_sharp": true, "cpp": true,
 	"php": true, "python": true, "ruby": true, "typescript": true, "tsx": true,
-	"rust": true,
+	"rust": true, "thrift": true, "squirrel": true,
 }
 
 // supertypeQualifier returns the qualifier a supertype is written with, read

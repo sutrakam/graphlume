@@ -121,6 +121,47 @@ func TestAmbiguousExtensionsAreSettledByContent(t *testing.T) {
 		{"emphasis in prose is not a help tag", "NOTES.txt", "Remember to *always* run the tests.\n*bold* at the start of a line is still prose when it carries words after it\n", "", "", ""},
 		{"an empty text file", "empty.txt", "\n", "", "", ""},
 
+		// .conf
+		{"hyprland", "hypr/binds.conf", "$mod = SUPER\nbind = $mod, Q, killactive,\nexec-once = waybar\n", "hyprlang", "", ByContent},
+		{"nginx site", "conf.d/api.conf", "upstream api { server 10.0.0.1:80; }\nserver {\n  listen 80;\n  location / { proxy_pass http://api; }\n}\n", "nginx", "", ByContent},
+		{"nginx on one line", "conf.d/default.conf", "server { listen 80; server_name _; }\n", "nginx", "", ByContent},
+		{"nginx directives only", "conf.d/gzip.conf", "gzip on;\ngzip_types text/css;\n", "nginx", "", ByContent},
+		{"supervisord", "supervisord.conf", "; managed\n[supervisord]\nnodaemon=true\n\n[program:api]\ncommand=/bin/api\n", "ini", "", ByContent},
+		{"redis", "redis.conf", "# Redis configuration\nbind 127.0.0.1\nmaxmemory 256mb\n", PlainText, "", ByExtension},
+		{"hocon", "application.conf", "server {\n  port = 8080\n  hosts = [\n    \"a\"\n  ]\n}\n", PlainText, "", ByExtension},
+		{"apache", "httpd.conf", "<VirtualHost *:80>\n  ServerName example.com\n</VirtualHost>\n", PlainText, "", ByExtension},
+
+		// .ll .l .yy .x .rest
+		{"llvm", "a.ll", "; ModuleID = 'a'\ndefine i32 @main() {\n  %1 = add i32 1, 2\n  ret i32 %1\n}\n", "llvm", "", ByExtension},
+		{"flex c++ scanner", "scanner.ll", "%{\n#include \"parser.hh\"\n%}\n%option noyywrap\n%%\n[0-9]+  return NUM;\n%%\n", PlainText, "", ByContent},
+		{"flex scanner", "scan.l", "%option noyywrap\n%%\n[a-z]+  { return WORD; }\n%%\n", PlainText, "", ByContent},
+		{"lisp .l", "init.l", "(defun hello () (print 1))\n", "commonlisp", "", ByExtension},
+		{"bison .yy", "parser.yy", "%token NUM\n%%\nexp: NUM;\n", PlainText, "", ByContent},
+		{"gamemaker .yy", "room.yy", "{\"resourceType\": \"GMRoom\"}\n", "json", "", ByExtension},
+		{"linker script", "link.x", "ENTRY(_start)\nSECTIONS\n{\n  .text : { *(.text) }\n}\n", "linkerscript", "", ByContent},
+		{"rust memory layout", "memory.x", "MEMORY\n{\n  FLASH : ORIGIN = 0x0, LENGTH = 1M\n}\n", "linkerscript", "", ByContent},
+		{"xdr", "mount.x", "const MNTPATHLEN = 1024;\nprogram MOUNTPROG {\n  version MOUNTVERS { void NULL(void) = 0; } = 1;\n} = 100005;\n", PlainText, "", ByExtension},
+		{"http client file", "api.rest", "### list\nGET https://api.example.com/users HTTP/1.1\nAccept: application/json\n", "http", "", ByContent},
+		{"http client file with a base url", "users.rest", "@host = localhost\n\nPOST /users\nContent-Type: application/json\n", "http", "", ByContent},
+		{"restructuredtext", "api.rest", "GET /users\n==========\n\nLists users.\n", "rst", "", ByExtension},
+
+		// .cl .cls .d .vsh and the shader stages
+		{"common lisp", "pkg.cl", ";;; package\n(in-package :foo)\n(defun bar (x) x)\n", "commonlisp", "", ByContent},
+		{"opencl", "blur.cl", "__kernel void blur(__global const float *in, __global float *out) {\n  int i = get_global_id(0);\n}\n", "c", "", ByContent},
+		{"apex class", "Foo.cls", "public with sharing class Foo {\n  public void run() {}\n}\n", "apex", "", ByExtension},
+		{"latex class", "thesis.cls", "\\NeedsTeXFormat{LaTeX2e}\n\\ProvidesClass{thesis}\n\\LoadClass{book}\n", PlainText, "", ByContent},
+		{"visual basic class", "Account.cls", "VERSION 1.0 CLASS\nBEGIN\nEND\nAttribute VB_Name = \"Account\"\n", PlainText, "", ByContent},
+		{"d", "app.d", "module app;\nimport std.stdio;\nvoid main() { writeln(\"x\"); }\n", "d", "", ByExtension},
+		{"dtrace", "opens.d", "#!/usr/sbin/dtrace -s\nsyscall::open*:entry\n{\n  @[execname] = count();\n}\n", PlainText, "", ByContent},
+		{"dtrace probes", "probes.d", "syscall::read:entry\n/pid == $target/\n{ self->t = timestamp; }\n", PlainText, "", ByContent},
+		{"make dependencies", "main.d", "build/main.o: src/main.c \\\n include/a.h\n", PlainText, "", ByContent},
+		{"v script", "build.vsh", "import os\n\nos.mkdir('out') or {}\n", "v", "", ByExtension},
+		{"glsl vertex shader", "quad.vsh", "attribute vec4 pos;\nvoid main() { gl_Position = pos; }\n", "glsl", "", ByContent},
+		{"glsl compute shader", "cull.comp", "#version 450\nlayout(local_size_x = 64) in;\nvoid main() {}\n", "glsl", "", ByContent},
+		{"glsl mesh shader", "terrain.mesh", "#version 460\nvoid main() {}\n", "glsl", "", ByContent},
+		{"mesh data", "cube.mesh", "MeshVersionFormatted 2\nVertices\n", "", "", ""},
+		{"systemd target", "app.target", "[Unit]\nDescription=app\n", "desktop", "", ByContent},
+
 		// .bb
 		{"babashka script", "validate.bb", "#!/usr/bin/env bb\n\n(def filter-regex \"\\\\.(clj|cljs|cljc)$\")\n\n(defn clojure-source? [path]\n  (re-find #\"x\" path))\n", "clojure", "", ByShebang},
 		{"clojure without a shebang", "tasks.bb", "(ns tasks\n  (:require [babashka.fs :as fs]))\n\n(defn build [] (println \"building\"))\n", "clojure", "", ByContent},
@@ -371,7 +412,7 @@ func TestWellKnownNamesAndUnambiguousExtensions(t *testing.T) {
 		"README":               {"", ""},
 		"data.unknownext":      {"", ""},
 		"assets/logo.png":      {"", ""},
-		"Dockerfile.dev":       {"", ""},
+		"Dockerfile.dev":       {"dockerfile", ByFilename},
 		"weird.name.with.dots": {"", ""},
 	} {
 		got := det.Detect(path, []byte("plain text\n"), nil)
@@ -487,7 +528,7 @@ func TestOverridesAreValidated(t *testing.T) {
 // "no grammar" with nothing to say why.
 func TestEveryRuleTargetIsARealGrammar(t *testing.T) {
 	check := func(where, name string) {
-		if name == "" {
+		if name == "" || name == PlainText {
 			return
 		}
 		if e := grammarset.DetectLanguageByName(name); e == nil || e.Name != name {
@@ -510,6 +551,15 @@ func TestEveryRuleTargetIsARealGrammar(t *testing.T) {
 	}
 	for ext, name := range extraExtensions {
 		check("extra extension "+ext, name)
+	}
+	for file, name := range fileNames {
+		check("file name "+file, name)
+	}
+	for file, name := range exactNames {
+		check("file name "+file, name)
+	}
+	for _, v := range variantNames {
+		check("variant name "+v.prefix, v.language)
 	}
 	for interp, name := range extraInterpreters {
 		check("interpreter "+interp, name)
@@ -572,7 +622,7 @@ func FuzzDetect(f *testing.F) {
 		if got.Language != "" && got.Method == "" {
 			t.Errorf("a language %q with no method", got.Language)
 		}
-		if got.Language != "" && grammarset.DetectLanguageByName(got.Language) == nil {
+		if got.Language != "" && got.Language != PlainText && grammarset.DetectLanguageByName(got.Language) == nil {
 			t.Errorf("detected %q, which no grammar has", got.Language)
 		}
 	})

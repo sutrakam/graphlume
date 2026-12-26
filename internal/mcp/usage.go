@@ -120,6 +120,10 @@ type SessionStats struct {
 
 	Calls    int64 `json:"calls"`
 	Failures int64 `json:"failures"`
+	// Cancelled counts the calls whose caller went away before the answer: a
+	// person left the page, an agent withdrew the request. They are in Calls
+	// and not in Failures.
+	Cancelled int64 `json:"cancelled,omitempty"`
 
 	// ResultBytes is the size of the text of every answer. StructuredBytes is
 	// the size of the structured copy of the same answers, which a client may
@@ -195,9 +199,11 @@ type ToolUsage struct {
 	Tool  string `json:"tool"`
 	Calls int64  `json:"calls"`
 	// ToolErrors are answers flagged isError; ProtocolErrors are calls that
-	// never produced an answer (an unknown tool, a cancelled request).
+	// never produced an answer (an unknown tool). A call its caller withdrew
+	// is neither: it is in Cancelled.
 	ToolErrors            int64   `json:"tool_errors"`
 	ProtocolErrors        int64   `json:"protocol_errors"`
+	Cancelled             int64   `json:"cancelled,omitempty"`
 	ResultBytes           int64   `json:"result_bytes"`
 	EstimatedResultTokens int64   `json:"estimated_result_tokens"`
 	StructuredBytes       int64   `json:"structured_bytes"`
@@ -263,6 +269,8 @@ type callMeasure struct {
 	started         time.Time
 	// empty is an answer that was given and had no rows.
 	empty bool
+	// cancelled is a call without an answer because its caller went away.
+	cancelled bool
 	// replaced is what the call's answer left out, see ReplacedBytes.
 	replaced replacedCount
 }
@@ -277,6 +285,7 @@ const (
 // toolCounters is one tool's aggregate within one session.
 type toolCounters struct {
 	calls, toolErrors, protocolErrors int64
+	cancelled                         int64
 	resultBytes, resultTokens         int64
 	structuredBytes                   int64
 	total, slowest                    time.Duration
@@ -353,10 +362,12 @@ func (u *sessionUsage) record(m callMeasure) {
 	u.replaced.pointers += m.replaced.pointers
 	u.replaced.skeletons += m.replaced.skeletons
 	u.replaced.signatures += m.replaced.signatures
-	switch m.outcome {
-	case outcomeToolError:
+	switch {
+	case m.cancelled:
+		c.cancelled++
+	case m.outcome == outcomeToolError:
 		c.toolErrors++
-	case outcomeProtocolError:
+	case m.outcome == outcomeProtocolError:
 		c.protocolErrors++
 	}
 	c.resultBytes += m.resultBytes
@@ -488,6 +499,7 @@ func (u *sessionUsage) snapshot() SessionStats {
 			Calls:                 c.calls,
 			ToolErrors:            c.toolErrors,
 			ProtocolErrors:        c.protocolErrors,
+			Cancelled:             c.cancelled,
 			ResultBytes:           c.resultBytes,
 			EstimatedResultTokens: c.resultTokens,
 			StructuredBytes:       c.structuredBytes,
@@ -498,6 +510,7 @@ func (u *sessionUsage) snapshot() SessionStats {
 		})
 		out.Calls += c.calls
 		out.Failures += c.toolErrors + c.protocolErrors
+		out.Cancelled += c.cancelled
 		out.ResultBytes += c.resultBytes
 		out.EstimatedResultTokens += c.resultTokens
 		out.StructuredBytes += c.structuredBytes
@@ -628,7 +641,7 @@ func (b *usageBook) peek(k usageKey) (*sessionUsage, int64) {
 
 // forget releases a session's counters. Called when an in-process front end
 // closes; a protocol session that ends without telling the server is released
-// by the bound in forSession instead.
+// by the bound in forCaller instead.
 func (b *usageBook) forget(ss *sdk.ServerSession) {
 	if b == nil || ss == nil {
 		return
@@ -651,6 +664,9 @@ type callScratch struct {
 	rows     int
 	// replaced is what the answer left out in favour of a shorter stand-in.
 	replaced replacedCount
+	// target is the definition the call asked about, set by selectSymbol and
+	// taken by the next answer.
+	target *answerTarget
 }
 
 // noteReplaced adds rendered bytes the answer being built leaves out. A
@@ -817,6 +833,7 @@ func (s *Server) usageMiddleware(next sdk.MethodHandler) sdk.MethodHandler {
 			}
 		}
 
+		m.cancelled = m.outcome != outcomeOK && errors.Is(callerCtx.Err(), context.Canceled)
 		m.empty = m.outcome == outcomeOK && scratch.answered && scratch.rows == 0
 		if m.outcome == outcomeOK {
 			m.replaced = scratch.replaced

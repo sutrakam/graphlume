@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -44,10 +45,7 @@ func (s *Server) annotateSymbol(ctx context.Context, req *sdk.CallToolRequest, a
 		return failFrom(err, "read the identity of %s: %v", sel.Target.Name, err)
 	}
 	if key == "" {
-		// A file indexed before stable keys existed: give its symbols theirs.
-		if _, berr := s.deps.Registry.BackfillStableKeys(ctx, sel.RunID); berr == nil {
-			key, _ = s.deps.Registry.SymbolStableKey(ctx, sel.RunID, sel.Target.ID)
-		}
+		key = s.backfilledKey(ctx, sel)
 	}
 	if key == "" {
 		return failWith("invalid_argument",
@@ -57,7 +55,17 @@ func (s *Server) annotateSymbol(ctx context.Context, req *sdk.CallToolRequest, a
 	// The digest of the symbol as it is now, so a later answer can tell the
 	// note went stale. A failed read stores none: the note reads unverified.
 	_, digest, _ := s.deps.Registry.NoteIdentity(ctx, sel.RunID, sel.Target.ID)
-	n, err := s.deps.Registry.AddLLMNote(ctx, registry.LLMNote{SymbolKey: key, Kind: args.Kind, Text: args.Text, Model: args.Model, Digest: digest})
+	var n registry.LLMNote
+	refused := false
+	err = s.writeNotes(ctx, func(reg *registry.Registry) error {
+		var werr error
+		n, werr = reg.AddLLMNote(ctx, registry.LLMNote{SymbolKey: key, Kind: args.Kind, Text: args.Text, Model: args.Model, Digest: digest})
+		refused = errors.Is(werr, registry.ErrNoteRefused)
+		return werr
+	})
+	if err != nil && !refused {
+		return failFrom(err, "store the note about %s: %v", sel.Target.Name, err)
+	}
 	if err != nil {
 		return failWith("invalid_argument", "Fix the note (kind is summary or remark; content is 1 to 1200 characters; model is at most 80), then call annotate again.", "the note was refused")
 	}

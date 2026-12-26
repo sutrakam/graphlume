@@ -2,7 +2,8 @@ name: CI
 
 # Manual only (Actions -> CI -> Run workflow), and only for the repository
 # owner: runs started by anyone else are skipped before any job starts. Jobs
-# form one chain, so the first failure stops everything after it. macOS runs
+# form one chain, so the first failure stops everything after it, unless the
+# keep_going input is set (a lint failure stops the run either way). macOS runs
 # in the default chain (short unit and integration tests); Windows is part of
 # the chain but only starts when the windows input is set.
 on:
@@ -14,6 +15,10 @@ on:
         default: false
       deep:
         description: "Also run the slow gates (fuzz, scale, soak, latency, real repositories)"
+        type: boolean
+        default: false
+      keep_going:
+        description: "Run every job even after one fails, to see all failures in one run"
         type: boolean
         default: false
 
@@ -57,7 +62,7 @@ jobs:
       - name: THIRD_PARTY.md matches the module graph
         run: go run ./cmd/graphlume licenses --check
       - name: stop the run on the first failure
-        if: failure()
+        if: failure() && !inputs.keep_going
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }
         run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
@@ -73,17 +78,18 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - name: unit and integration tests (race detector, coverage)
-        # internal/cli runs in test-cli, internal/mcp and internal/pipeline in
-        # test-sharded, split across runners: internal/mcp runs its tests in
-        # parallel and takes two shards, internal/pipeline runs one at a time and
-        # takes twelve.
+        # internal/cli runs in test-cli, internal/mcp, internal/parse and
+        # internal/pipeline in test-sharded, split across runners: internal/mcp
+        # runs its tests in parallel and takes two shards, internal/pipeline
+        # runs one at a time and takes twelve, internal/parse needs 5 GB under
+        # the race detector and takes four.
         # The profile credits each package with its own tests only; the weekly
         # workflow measures cross-package. The coverage job checks the floors
         # over this profile and the test-sharded ones together.
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t pkgs < <(go list ./... | grep -v -e '/internal/cli$' -e '/internal/mcp$' -e '/internal/pipeline$')
+          mapfile -t pkgs < <(go list ./... | grep -v -e '/internal/cli$' -e '/internal/mcp$' -e '/internal/parse$' -e '/internal/pipeline$')
           go test -race -covermode=atomic -coverprofile=coverage-unit.out -timeout 30m "${pkgs[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ !cancelled() && hashFiles('coverage-unit.out') != '' }}
@@ -119,7 +125,7 @@ jobs:
           "$gl" init && "$gl" index && "$gl" resolve
           "$gl" bench ../../fixtures/bench/payment.yml --fail-on-regression
       - name: stop the run on the first failure
-        if: failure()
+        if: failure() && !inputs.keep_going
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }
         run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
@@ -130,13 +136,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
-      fail-fast: true
+      fail-fast: ${{ !inputs.keep_going }}
       matrix:
         # internal/pipeline runs its tests one at a time, so it needs more
         # shards than internal/mcp to stay well inside the timeout under -race.
         include:
           - { pkg: mcp, shard: 1, of: 2 }
           - { pkg: mcp, shard: 2, of: 2 }
+          - { pkg: parse, shard: 1, of: 4 }
+          - { pkg: parse, shard: 2, of: 4 }
+          - { pkg: parse, shard: 3, of: 4 }
+          - { pkg: parse, shard: 4, of: 4 }
           - { pkg: pipeline, shard: 1, of: 12 }
           - { pkg: pipeline, shard: 2, of: 12 }
           - { pkg: pipeline, shard: 3, of: 12 }
@@ -169,7 +179,7 @@ jobs:
           path: coverage-${{ matrix.pkg }}-${{ matrix.shard }}.out
           retention-days: 1 # merged by the coverage job in the same run
       - name: stop the run on the first failure
-        if: failure()
+        if: failure() && !inputs.keep_going
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }
         run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
@@ -177,6 +187,7 @@ jobs:
   coverage:
     name: coverage by package
     needs: [test, test-sharded]
+    if: ${{ !cancelled() && (success() || (inputs.keep_going && github.triggering_actor == 'satyendrakumarsingh')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -202,7 +213,7 @@ jobs:
           path: coverage.out
           retention-days: 7
       - name: stop the run on the first failure
-        if: failure()
+        if: failure() && !inputs.keep_going
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }
         run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
@@ -213,7 +224,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
-      fail-fast: true
+      fail-fast: ${{ !inputs.keep_going }}
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     steps:
@@ -230,7 +241,7 @@ jobs:
           test -n "$tests"
           go test -tags slow -race -timeout 25m -run "^($(echo "$tests" | paste -sd '|' -))\$" ./internal/cli/
       - name: stop the run on the first failure
-        if: failure()
+        if: failure() && !inputs.keep_going
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }
         run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
@@ -260,7 +271,7 @@ jobs:
         env: { CI: "1" }
         run: npm run test:ci
       - name: stop the run on the first failure
-        if: failure()
+        if: failure() && !inputs.keep_going
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }
         run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
@@ -268,6 +279,7 @@ jobs:
   build:
     name: release targets and vulnerabilities
     needs: [test, test-cli, portal-e2e]
+    if: ${{ !cancelled() && (success() || (inputs.keep_going && github.triggering_actor == 'satyendrakumarsingh')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -306,7 +318,7 @@ jobs:
           go-version-input: "${{ env.GO_VERSION }}"
           check-latest: false
       - name: stop the run on the first failure
-        if: failure()
+        if: failure() && !inputs.keep_going
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }
         run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
@@ -314,6 +326,7 @@ jobs:
   cgo-differential:
     name: CGO parser differential
     needs: build
+    if: ${{ !cancelled() && (success() || (inputs.keep_going && github.triggering_actor == 'satyendrakumarsingh')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -327,7 +340,7 @@ jobs:
           go test -count=1 -tags cgo_parser -run 'Differential|TestBothBackendsLoadAndParse|TestCGO' ./internal/parse/
           go test -count=1 -tags cgo_parser -race -run 'TestGoPointer' ./internal/parse/
       - name: stop the run on the first failure
-        if: failure()
+        if: failure() && !inputs.keep_going
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }
         run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
@@ -335,6 +348,7 @@ jobs:
   zero-egress:
     name: zero egress (no network, every connect traced)
     needs: build
+    if: ${{ !cancelled() && (success() || (inputs.keep_going && github.triggering_actor == 'satyendrakumarsingh')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -358,7 +372,7 @@ jobs:
       - name: no network used
         run: scripts/verify-zero-egress.sh --model-asset "$RUNNER_TEMP/blink-code-16m-int8.glsm" --strace
       - name: stop the run on the first failure
-        if: failure()
+        if: failure() && !inputs.keep_going
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }
         run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
@@ -366,6 +380,7 @@ jobs:
   macos:
     name: macos (unit and integration, short)
     needs: build
+    if: ${{ !cancelled() && (success() || (inputs.keep_going && github.triggering_actor == 'satyendrakumarsingh')) }}
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
@@ -384,7 +399,7 @@ jobs:
       - name: integration tests (short)
         run: go test -short -count=1 -timeout 30m ./tests/integration/
       - name: stop the run on the first failure
-        if: failure()
+        if: failure() && !inputs.keep_going
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }
         run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
@@ -392,7 +407,7 @@ jobs:
   windows:
     name: windows
     needs: build
-    if: inputs.windows
+    if: ${{ inputs.windows && !cancelled() && (success() || (inputs.keep_going && github.triggering_actor == 'satyendrakumarsingh')) }}
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -409,7 +424,7 @@ jobs:
       - name: test suite
         run: go test -count=1 -tags slow -timeout 30m ./...
       - name: stop the run on the first failure
-        if: failure()
+        if: failure() && !inputs.keep_going
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }
         run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
@@ -417,11 +432,11 @@ jobs:
   deep:
     name: deep (${{ matrix.gate }})
     needs: build
-    if: inputs.deep
+    if: ${{ inputs.deep && !cancelled() && (success() || (inputs.keep_going && github.triggering_actor == 'satyendrakumarsingh')) }}
     runs-on: ubuntu-latest
     timeout-minutes: ${{ matrix.minutes || 60 }}
     strategy:
-      fail-fast: true
+      fail-fast: ${{ !inputs.keep_going }}
       matrix:
         include:
           - gate: fuzz
@@ -446,7 +461,7 @@ jobs:
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - run: ${{ matrix.run }}
       - name: stop the run on the first failure
-        if: failure()
+        if: failure() && !inputs.keep_going
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }
         run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
@@ -454,11 +469,11 @@ jobs:
   real-corpus:
     name: real repository (${{ matrix.name }})
     needs: build
-    if: inputs.deep
+    if: ${{ inputs.deep && !cancelled() && (success() || (inputs.keep_going && github.triggering_actor == 'satyendrakumarsingh')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
-      fail-fast: true
+      fail-fast: ${{ !inputs.keep_going }}
       matrix:
         include:
           - { name: prometheus, url: "https://github.com/prometheus/prometheus.git", sha: "5e5b11dcff2fb914acfa1d312c226b0dcf5b9587" }
@@ -495,7 +510,7 @@ jobs:
           b=$("$gl" index --full --digest --json | grep -o '"registry_digest": *"[^"]*"')
           [ "$a" = "$b" ] || { echo "::error::two indexes of the same tree disagree"; exit 1; }
       - name: stop the run on the first failure
-        if: failure()
+        if: failure() && !inputs.keep_going
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }
         run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true

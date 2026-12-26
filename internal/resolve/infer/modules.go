@@ -120,7 +120,17 @@ func (r *Resolver) callModular(c call, _ *Stats) decision {
 	switch c.ref.ReceiverKind {
 	case model.ReceiverBare:
 		return r.callModularBare(c, dirs, home)
-	case model.ReceiverName, model.ReceiverPath, model.ReceiverScope, model.ReceiverSelf:
+	case model.ReceiverSelf:
+		if t, ok := c.enclosingType(); ok && c.spec.Name == "fsharp" {
+			// `member this.Go() = this.Two()`: a member of the type itself. One
+			// it inherits is not looked for.
+			if d, ok := c.bindMember(t, ruleEnclosingType); ok {
+				return d
+			}
+			return unresolvedCall
+		}
+		return r.callModularQualified(c, dirs, home)
+	case model.ReceiverName, model.ReceiverPath, model.ReceiverScope:
 		return r.callModularQualified(c, dirs, home)
 	case model.ReceiverSuper:
 		if c.spec.Name == "perl" {
@@ -215,6 +225,20 @@ func (r *Resolver) callModularBare(c call, dirs moduleDirectiveSet, home string)
 		return externalCall
 	}
 
+	// A submodule sees everything the submodule or module it extends declares,
+	// what is private there included, before what it imports itself.
+	for _, host := range dirs.hosts {
+		var inHost []registry.SymbolIndexEntry
+		for _, s := range c.cands {
+			if moduleLevel(lang, s) && strings.EqualFold(strings.TrimSuffix(juliaOwner(s), "."+parse.FortranPrivateSegment), host) {
+				inHost = append(inHost, s)
+			}
+		}
+		if len(inHost) > 0 {
+			return pickModular(c, inHost, "declared by the module this submodule extends", model.ConfidenceHigh)
+		}
+	}
+
 	var imported []registry.SymbolIndexEntry
 	ref := c.ref
 	if lang == "fortran" {
@@ -222,10 +246,13 @@ func (r *Resolver) callModularBare(c call, dirs moduleDirectiveSet, home string)
 		ref.Name = strings.ToLower(ref.Name)
 	}
 	for _, d := range dirs.imports {
-		if !d.brings(ref) {
+		among := c.cands
+		if there, ok := d.renamed[ref.Name]; ok {
+			among = c.definitionsNamed(there)
+		} else if !d.brings(ref) {
 			continue
 		}
-		for _, s := range c.cands {
+		for _, s := range among {
 			if moduleDefines(lang, s, d.module) && moduleLevel(lang, s) {
 				imported = append(imported, s)
 			}
@@ -291,6 +318,9 @@ func (r *Resolver) callModularQualified(c call, dirs moduleDirectiveSet, home st
 		}
 	}
 	if len(inModule) > 0 {
+		if lang == "rescript" {
+			inModule = ownModule(c, inModule, target, home)
+		}
 		return pickModular(c, inModule, "qualified by the module that defines it ("+target+")", model.ConfidenceHigh)
 	}
 	if lang == "perl" && c.ref.ReceiverKind == model.ReceiverSelf {
@@ -305,6 +335,57 @@ func (r *Resolver) callModularQualified(c call, dirs moduleDirectiveSet, home st
 		return externalCall
 	}
 	return unresolvedCall
+}
+
+// definitionsNamed is every callable of a name the call does not spell.
+func (c call) definitionsNamed(name string) []registry.SymbolIndexEntry {
+	if c.typesNamed == nil {
+		return nil
+	}
+	var out []registry.SymbolIndexEntry
+	for _, s := range c.typesNamed(name) {
+		if isCallableKind(s.Kind) && languageOfCandidate(s) == c.spec.Name {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// ownModule narrows the functions a qualifier names to the ones of a module this
+// file declares, the nearest around the call: `Helper.go()` is the file's own
+// `module Helper` before a Helper in any other file. Failing that, a path written
+// from the file down (`A.Helper.go()`) is that file's.
+func ownModule(c call, among []registry.SymbolIndexEntry, target, home string) []registry.SymbolIndexEntry {
+	for around := home; ; {
+		want := target
+		if around != "" {
+			want = around + "." + target
+		}
+		var own []registry.SymbolIndexEntry
+		for _, s := range among {
+			if s.FileID == c.fr.FileID && juliaOwner(s) == want {
+				own = append(own, s)
+			}
+		}
+		if len(own) > 0 {
+			return own
+		}
+		if around == "" {
+			break
+		}
+		i := strings.LastIndexByte(around, '.')
+		around = around[:max(i, 0)]
+	}
+	var whole []registry.SymbolIndexEntry
+	for _, s := range among {
+		if strings.Join(ocamlModulePath(s), ".") == target {
+			whole = append(whole, s)
+		}
+	}
+	if len(whole) > 0 {
+		return whole
+	}
+	return among
 }
 
 // moduleExists reports whether some indexed file could be the named module. A
@@ -711,6 +792,7 @@ func moduleQualifier(c call, dirs moduleDirectiveSet, home string) string {
 type moduleDirectiveSet struct {
 	aliases  map[string]string
 	parents  []string // Perl: the packages `use parent` / `use base` name
+	hosts    []string // Fortran: what a submodule extends, the nearest first
 	imports  []moduleImported
 	includes []moduleInclude
 }
@@ -727,6 +809,10 @@ type moduleImported struct {
 	module string
 	all    bool
 	names  map[string]bool // "f", and "f/2" where the language writes the arity
+
+	// renamed is what the module calls a name brought in under another one
+	// (Fortran's `use m, only: here => there`).
+	renamed map[string]string
 
 	// hidden is what `import A hiding (f)` leaves out of a module brought in whole.
 	hidden map[string]bool
@@ -754,6 +840,10 @@ func moduleDirectivesOf(imports []registry.Import) moduleDirectiveSet {
 			switch {
 			case part == parse.ModuleParent:
 				set.parents = append(set.parents, imp.Path)
+			case part == parse.ModuleHostPrefix+"1":
+				set.hosts = append([]string{imp.Path}, set.hosts...)
+			case part == parse.ModuleHostPrefix+"2":
+				set.hosts = append(set.hosts, imp.Path)
 			case part == parse.ModuleInclude:
 				set.includes = append(set.includes, moduleInclude{imp.Path, imp.Line})
 			case strings.HasPrefix(part, parse.ModuleAliasPrefix):
@@ -774,13 +864,21 @@ func moduleDirectivesOf(imports []registry.Import) moduleDirectiveSet {
 				set.imports = append(set.imports, moduleImported{module: imp.Path, all: true, hidden: hidden})
 			case strings.HasPrefix(part, parse.ModuleImportPrefix):
 				names := map[string]bool{}
+				var renamed map[string]string
 				for _, n := range strings.Split(strings.TrimPrefix(part, parse.ModuleImportPrefix), ",") {
+					if local, there, ok := strings.Cut(n, parse.ModuleRenameSeparator); ok {
+						if renamed == nil {
+							renamed = map[string]string{}
+						}
+						renamed[local] = there
+						continue
+					}
 					names[n] = true
 					if name, _, ok := strings.Cut(n, "/"); ok {
 						names[arityMark+name] = true
 					}
 				}
-				set.imports = append(set.imports, moduleImported{module: imp.Path, names: names})
+				set.imports = append(set.imports, moduleImported{module: imp.Path, names: names, renamed: renamed})
 			}
 		}
 	}

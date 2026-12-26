@@ -34,7 +34,7 @@ func Classify(err error) string {
 		return ClassDiskFull
 	case IsCorrupt(err):
 		return ClassCorrupt
-	case isBusy(err):
+	case IsBusy(err):
 		return ClassBusy
 	}
 	return ""

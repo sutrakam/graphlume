@@ -140,3 +140,17 @@ func TestSummarySeedNameDropsOnlyItsOwnPathPrefix(t *testing.T) {
 		}
 	}
 }
+
+// TestSummaryStatesExportOnlyWhereItIsKnown: the index's exported flag follows
+// the first letter of the name, which is the rule of Go and of no other
+// language: `public T fromJson()` is not to be called unexported.
+func TestSummaryStatesExportOnlyWhereItIsKnown(t *testing.T) {
+	java := SummarySeedOf(Seed{Symbol: capability.Symbol{ID: 1, Name: "fromJson", FQN: "a/Gson.java:Gson.fromJson", FilePath: "a/Gson.java"}})
+	if java.Exported != nil {
+		t.Errorf("a Java method is stated exported=%v", *java.Exported)
+	}
+	goLower := SummarySeedOf(Seed{Symbol: capability.Symbol{ID: 2, Name: "helper", FQN: "a/a.go:helper", FilePath: "a/a.go"}})
+	if goLower.Exported == nil || *goLower.Exported {
+		t.Errorf("an unexported Go function is not stated unexported: %v", goLower.Exported)
+	}
+}

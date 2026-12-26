@@ -1,16 +1,17 @@
 // Package tee runs a command, shows an agent a shortened form of its output,
-// and keeps the whole of it when the command fails.
+// and keeps the whole of it when the command fails or a part is not shown.
 //
-// What is shown can be lossy because what is kept is not: the log of a failed
-// command under .graphlume/tee holds every line it printed, with credentials
-// redacted as it is written by the redactor the shown form goes through. A
-// raw copy is kept under .graphlume/tee/raw only when asked for (KeepRaw),
-// and nothing shown to an agent names it. When the log cannot be written,
-// the output is shown whole instead.
+// What is shown can be lossy because what is kept is not: the log under
+// .graphlume/tee holds every line the command printed, with credentials
+// redacted as it is written by the redactor the shown form goes through. So
+// nobody has to run a command again to see the rest of what it printed, which
+// a build or a migration may not allow. A raw copy is kept under
+// .graphlume/tee/raw only when asked for (KeepRaw), and nothing shown to an
+// agent names it. When the log cannot be written, the output is shown whole
+// instead.
 package tee
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -63,8 +64,9 @@ type Options struct {
 
 	MaxTokens int
 	AlwaysTee bool
-	// KeepRaw also keeps an unredacted copy of a kept log under RawDir, for
-	// a person. Shown never names it.
+	// KeepRaw also keeps an unredacted copy, under RawDir, of the log of a
+	// command that failed or was run with AlwaysTee, for a person. Shown never
+	// names it.
 	KeepRaw bool
 
 	// Index opens the project's index; nil, or a nil result, shows no code.
@@ -96,8 +98,9 @@ type output struct {
 	size   int64
 }
 
-// read is the output, or its beginning and end when it is long.
-func (o *output) read() (string, error) {
+// read is the output, or when it is long its beginning, its end, and of the
+// part between them what compress.Skim keeps.
+func (o *output) read(args []string) (string, error) {
 	if o.size <= readLimit {
 		b := make([]byte, o.size)
 		_, err := o.f.ReadAt(b, 0)
@@ -113,37 +116,23 @@ func (o *output) read() (string, error) {
 	if _, err := o.f.ReadAt(tail, o.size-showTail); err != nil && !errors.Is(err, io.EOF) {
 		return "", err
 	}
-	total, err := countLines(io.NewSectionReader(o.f, 0, o.size))
-	if err != nil {
-		return "", err
-	}
 	h, t := string(head), string(tail)
+	from, to := int64(showHead), o.size-showTail
 	if i := strings.LastIndexByte(h, '\n'); i >= 0 {
 		h = h[:i+1]
+		from = int64(i + 1)
 	} else {
 		h += "\n"
-		total++
 	}
 	if i := strings.IndexByte(t, '\n'); i >= 0 {
 		t = t[i+1:]
+		to += int64(i + 1)
 	}
-	hidden := max(0, total-strings.Count(h, "\n")-strings.Count(t, "\n"))
-	return h + compress.Gap(hidden, int(o.size)-len(h)-len(t)) + "\n" + t, nil
-}
-
-func countLines(r io.Reader) (int, error) {
-	buf := make([]byte, 256<<10)
-	n := 0
-	for {
-		k, err := r.Read(buf)
-		n += bytes.Count(buf[:k], []byte{'\n'})
-		if errors.Is(err, io.EOF) {
-			return n, nil
-		}
-		if err != nil {
-			return n, err
-		}
+	between, err := compress.Skim(io.NewSectionReader(o.f, from, to-from), args)
+	if err != nil {
+		return "", err
 	}
+	return h + between + t, nil
 }
 
 // NoShellNote is the line Shown carries when the command ran without a shell.
@@ -203,18 +192,17 @@ func run(ctx context.Context, o Options) (Result, error) {
 	// What a process left running prints from here on is not the command's.
 	out.size = fi.Size()
 	res.RawBytes = out.size
-	raw, err := out.read()
+	raw, err := out.read(o.Args)
 	if err != nil {
 		return res, fmt.Errorf("read the command's output: %w", err)
 	}
 
 	code := codeIndex{index: o.Index, root: o.Root, cwd: o.Cwd}
-	res.Shown = compress.Run(raw, compress.Options{MaxTokens: o.MaxTokens, Args: o.Args, Symbol: code.symbol})
-	cut := strings.Contains(res.Shown, " omitted ...]")
-	if (res.ExitCode == 0 && !o.AlwaysTee) || out.size == 0 {
-		if cut {
-			res.Shown = join(res.Shown, "[graphlume] shortened; to keep all of it: graphlume hook wrap --always-tee -- <command>")
-		}
+	shown, cut := compress.Shorten(raw, compress.Options{MaxTokens: o.MaxTokens, Args: o.Args, Symbol: code.symbol})
+	res.Shown = shown
+	cut = cut || out.size > readLimit
+	asked := res.ExitCode != 0 || o.AlwaysTee
+	if !asked && !cut || out.size == 0 {
 		dir.prune(now())
 		return res, nil
 	}
@@ -222,10 +210,14 @@ func run(ctx context.Context, o Options) (Result, error) {
 	if res.ExitCode != 0 {
 		slice = code.slice(raw)
 	}
-	log, rawLog, err := dir.save(out, o.Command, now(), o.KeepRaw)
+	log, rawLog, err := dir.save(out, o.Command, now(), o.KeepRaw && asked, !asked)
 	if err != nil {
 		// Nothing kept the rest, so all of it is shown.
-		res.Shown = join(compress.ScrubSecrets(strings.TrimRight(raw, "\n")), slice, "[graphlume tee] raw output could not be saved: "+err.Error())
+		note := UnsavedNote + err.Error()
+		if out.size > readLimit {
+			note += "; it is too long to show whole, so the lines marked omitted are lost"
+		}
+		res.Shown = join(compress.ScrubSecrets(strings.TrimRight(raw, "\n")), slice, note)
 		return res, nil
 	}
 	res.Log, res.RawLog = log, rawLog
@@ -239,6 +231,9 @@ func run(ctx context.Context, o Options) (Result, error) {
 	res.Shown = join(res.Shown, slice, note+log)
 	return res, nil
 }
+
+// UnsavedNote is the line that says nothing was kept, followed by the reason.
+const UnsavedNote = "[graphlume tee] raw output could not be saved: "
 
 // SavedNote is the line that names the kept log, followed by its path.
 const SavedNote = "[graphlume tee] full output saved, credentials redacted: "
@@ -353,15 +348,20 @@ func (s *store) output() (*output, error) {
 }
 
 // save writes the log, credentials redacted, and when keepRaw is set an
-// unredacted copy under RawDir; it returns both paths.
-func (s *store) save(o *output, command string, now time.Time, keepRaw bool) (string, string, error) {
+// unredacted copy under RawDir; it returns both paths. passed marks the log of
+// a success nobody asked to keep.
+func (s *store) save(o *output, command string, now time.Time, keepRaw, passed bool) (string, string, error) {
 	if err := s.ready(); err != nil {
 		return "", "", err
+	}
+	end := ".log"
+	if passed {
+		end = passedMark + end
 	}
 	// The hash names the run; a second one within the second gets another.
 	for try := range 100 {
 		sum := sha256.Sum256(fmt.Appendf(nil, "%s\x00%d\x00%d\x00%d", command, now.UnixNano(), os.Getpid(), try))
-		name := now.Format("20060102-150405") + "-" + hex.EncodeToString(sum[:4]) + ".log"
+		name := now.Format("20060102-150405") + "-" + hex.EncodeToString(sum[:4]) + end
 		rel := Dir + "/" + name
 		f, err := s.root.OpenFile(filepath.FromSlash(rel), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if errors.Is(err, os.ErrExist) {

@@ -43,6 +43,11 @@ var sensitiveNames = map[string]bool{
 	"gradle.properties": true, "local.properties": true,
 	"credentials.tfrc.json": true, ".terraformrc": true, ".vault-token": true,
 	".flaskenv": true,
+	// What was typed at a prompt, passwords and tokens included.
+	".bash_history": true, ".zsh_history": true, ".sh_history": true, ".ash_history": true,
+	".python_history": true, ".node_repl_history": true, ".irb_history": true,
+	".mysql_history": true, ".psql_history": true, ".sqlite_history": true, ".rediscli_history": true,
+	".lesshst": true, "fish_history": true, "consolehost_history.txt": true,
 }
 
 // sensitivePathSuffixes are credential files whose base name alone is too

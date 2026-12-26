@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -14,9 +15,11 @@ import (
 const maxBatchItems = 8
 
 // batchItem is one question of a batch: a front-door action and the
-// arguments it would be called with.
+// arguments it would be called with. As names it for the references of the
+// items after it (batchRef).
 type batchItem struct {
 	Action string         `json:"action"`
+	As     string         `json:"as,omitempty"`
 	Args   map[string]any `json:"args,omitempty"`
 }
 
@@ -66,19 +69,46 @@ func (s *Server) runBatch(ctx context.Context, req *sdk.CallToolRequest, args fr
 		}
 	}
 
+	aliases, wrong := batchAliases(args.Items)
+	if wrong != "" {
+		return failWith("invalid_argument", "Give each item its own short name in as, or leave as out.", "%s", wrong)
+	}
+
 	// Every callers item of this batch shares one lexical scan budget.
 	ctx = s.withLexicalBudget(ctx)
 	share := max(1, s.limits.MaxItems/n)
 	subs := make([]batchResult, n)
 	for i, it := range args.Items {
-		subReq, sub, fail := s.batchSubCall(req, acts[i], it.Args, i+1)
+		itemArgs, why := fillBatchRefs(it.Args, aliases, subs[:i])
+		if why != "" {
+			// The items it depends on answered; only this one has nothing to ask.
+			subs[i] = batchResult{action: acts[i], skipped: why}
+			continue
+		}
+		subReq, sub, fail := s.batchSubCall(req, acts[i], itemArgs, i+1)
+		if fail != nil && !reflect.DeepEqual(itemArgs, it.Args) {
+			// The caller cannot know a row's type before it is read.
+			subs[i] = batchResult{action: acts[i], skipped: "a value it refers to does not fit the argument it was given for"}
+			continue
+		}
 		if fail != nil {
 			return fail()
 		}
 		if sub.Limit <= 0 {
 			sub.Limit = share
 		}
-		res, r, err := s.frontdoorDispatch(ctx, subReq, sub)
+		subCtx := ctx
+		switch {
+		case sub.Budget == 0:
+		case budgetActions[acts[i]]:
+			subCtx = withBudget(ctx, sub.Budget)
+		case !readsBudget(acts[i]):
+			subs[i] = batchResult{action: acts[i], skipped: "it reads no budget"}
+			continue
+		}
+		res, r, err := s.frontdoorDispatch(subCtx, subReq, sub)
+		// The item's own freshness and advice are not carried into the batch.
+		s.forgetStanding(subReq, r)
 		subs[i] = batchResult{action: acts[i], res: res, resp: r, err: err}
 	}
 	return s.reply(ctx, req, mergeBatch(subs))
@@ -135,6 +165,9 @@ type batchResult struct {
 	res    *sdk.CallToolResult
 	resp   *Response
 	err    error
+	// skipped is why the item was not run: a reference with nothing to
+	// stand for.
+	skipped string
 }
 
 // BatchItemDetail is what one batch item answered beyond its rows and
@@ -182,6 +215,8 @@ func mergeBatch(subs []batchResult) *Response {
 	for i, b := range subs {
 		tag := fmt.Sprintf("[%d] %s", i+1, b.action)
 		switch {
+		case b.skipped != "":
+			out.Notes = append(out.Notes, tag+": not run; "+b.skipped+".")
 		case b.err != nil:
 			out.Notes = append(out.Notes, tag+": failed; call it on its own for the reason.")
 		case b.resp == nil:
@@ -225,6 +260,11 @@ func mergeBatch(subs []batchResult) *Response {
 				out.Notes = append(out.Notes, fmt.Sprintf(
 					"%s: more rows remain; pass cursor=%s in this item's args (or on its own call with the same arguments) to read on.",
 					tag, singleLine(r.NextCursor)))
+			}
+			if r.symbolHash != "" && !r.wasCut() && len(r.Items) == 1 {
+				r.Items[0].wholeHash = r.symbolHash
+				out.wholes = append(out.wholes, wholeRow{hash: r.symbolHash,
+					cut: fmt.Sprintf("%s: %s is not whole here: call read_symbol for it on its own, and do not replace its body from this text.", head, singleLine(r.Items[0].Name))})
 			}
 			for _, it := range r.Items {
 				it.Why = strings.TrimSpace(fmt.Sprintf("[%d] %s", i+1, it.Why))

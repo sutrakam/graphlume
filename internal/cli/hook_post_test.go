@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -197,5 +198,139 @@ func TestPostToolEditNoteCapsCallSites(t *testing.T) {
 		"GraphLume: 1 caller of Drop may now be broken (it was removed or renamed): b .go:7"
 	if got != want {
 		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}
+
+// A Read is sent once to a conversation while its lines stay the same: the
+// two hooks as Claude Code runs them, with a compaction in between.
+func TestARepeatedReadIsSentOnce(t *testing.T) {
+	isolateHome(t)
+	root := isolate(t)
+	if err := os.Mkdir(filepath.Join(root, IndexDir), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	src := strings.Repeat("a line of the file that is not indexed at all\n", 400)
+	path := filepath.Join(root, "notes.go")
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g := &Global{}
+	ctx := context.WithValue(context.Background(), hookTimesKey{}, hookTimes{input: time.Minute, wall: time.Minute, decide: time.Minute, record: time.Minute})
+	event := func(agent string, more map[string]any) *bytes.Reader {
+		m := map[string]any{"session_id": "s1", "cwd": root, "tool_name": "Read", "tool_input": map[string]any{"file_path": path}}
+		if agent != "" {
+			m["agent_id"] = agent
+		}
+		for k, v := range more {
+			m[k] = v
+		}
+		b, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bytes.NewReader(b)
+	}
+	// In the past, since the ledger keeps whole seconds and a note given in
+	// the second of the Read is taken to be older than it.
+	when := time.Now().Add(-time.Minute)
+	read := func(agent string) (shortened bool) {
+		t.Helper()
+		answer, done := preTool(ctx, g, event(agent, nil))
+		done()
+		if len(answer) > 0 {
+			if !bytes.Contains(answer, []byte("you already read lines 1-400")) {
+				t.Fatalf("answer %s", answer)
+			}
+			return true
+		}
+		postTool(ctx, g, event(agent, map[string]any{"tool_response": map[string]any{"type": "text", "file": map[string]any{"content": src}}}), when)
+		return false
+	}
+	for i, want := range []struct {
+		agent     string
+		shortened bool
+	}{{"", false}, {"", true}, {"helper", false}, {"helper", true}, {"", false}} {
+		if got := read(want.agent); got != want.shortened {
+			t.Fatalf("read %d by %q: shortened=%v", i, want.agent, got)
+		}
+	}
+	when = time.Now().Add(time.Minute)
+	if read("") {
+		t.Fatal("asked again after the note, the Read was shortened")
+	}
+	freshnessAnswer(ctx, g, strings.NewReader(`{"hook_event_name":"SessionStart","source":"compact","session_id":"s1","cwd":`+strconv.Quote(root)+`}`),
+		func(context.Context, string) string { return "" })
+	if read("") {
+		t.Error("after a compaction the Read was shortened")
+	}
+	if !read("") {
+		t.Error("read after the compaction, the repeat was sent whole")
+	}
+}
+
+func TestCallerHookNotesHelpersOnly(t *testing.T) {
+	isolateHome(t)
+	event := func(tool, agent, id string) *strings.Reader {
+		return strings.NewReader(`{"session_id":"s1","tool_name":"` + tool + `","agent_id":"` + agent + `","tool_use_id":"` + id + `"}`)
+	}
+	noteCaller(&Global{}, event("mcp__graphlume__explore", "helper", "t1"), time.Now())
+	noteCaller(&Global{}, event("mcp__graphlume__explore", "", "t2"), time.Now())
+	noteCaller(&Global{}, event("Read", "helper", "t3"), time.Now())
+	noteCaller(&Global{hookReadOnly: true}, event("mcp__graphlume__explore", "helper", "t4"), time.Now())
+	noteCaller(&Global{}, strings.NewReader("not JSON"), time.Now())
+	if got, forgot := hookledger.Caller("t1"); got != hookledger.AgentKey("helper") || forgot != "" {
+		t.Errorf("the helper's call is noted as %q %q", got, forgot)
+	}
+	for _, id := range []string{"t2", "t3", "t4"} {
+		if got, forgot := hookledger.Caller(id); got != "" || forgot != "" {
+			t.Errorf("call %s is noted as %q %q", id, got, forgot)
+		}
+	}
+}
+
+// The SessionStart hook's word that a conversation was compacted reaches the
+// server with that conversation's next calls, and with no other's.
+func TestACompactionIsPassedOnWithTheSessionsCalls(t *testing.T) {
+	isolateHome(t)
+	calls := 0
+	forgot := func(session, agent string) string {
+		t.Helper()
+		calls++
+		id := "call" + strconv.Itoa(calls)
+		noteCaller(&Global{}, strings.NewReader(`{"session_id":"`+session+`","tool_name":"mcp__graphlume__explore","agent_id":"`+agent+`","tool_use_id":"`+id+`"}`), time.Now())
+		who, mark := hookledger.Caller(id)
+		if (who != "") != (agent != "") {
+			t.Errorf("session %s, agent %q: noted as %q", session, agent, who)
+		}
+		return mark
+	}
+	start := func(g *Global, source, session string) {
+		t.Helper()
+		// No project: the server the session talks to can serve another one.
+		freshnessAnswer(context.Background(), g, strings.NewReader(`{"hook_event_name":"SessionStart","source":"`+source+`","session_id":"`+session+`","cwd":`+strconv.Quote(t.TempDir())+`}`),
+			func(context.Context, string) string { return "" })
+	}
+	start(&Global{}, "startup", "s1")
+	start(&Global{hookReadOnly: true}, "compact", "s1")
+	if m := forgot("s1", ""); m != "" {
+		t.Errorf("a session that was not compacted has the mark %q", m)
+	}
+	last := ""
+	for _, source := range []string{"compact", "clear", "resume"} {
+		start(&Global{}, source, "s1")
+		m := forgot("s1", "")
+		if m == "" || m == last {
+			t.Errorf("after %s the mark is %q, was %q", source, m, last)
+		}
+		if again := forgot("s1", ""); again != m {
+			t.Errorf("after %s the next call has the mark %q, not %q", source, again, m)
+		}
+		last = m
+	}
+	if m := forgot("s2", ""); m != "" {
+		t.Errorf("another session has the mark %q", m)
+	}
+	if m := forgot("s1", "helper"); m != "" {
+		t.Errorf("a helper agent of the session, which was not compacted, has the mark %q", m)
 	}
 }

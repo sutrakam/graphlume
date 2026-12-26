@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -223,6 +224,14 @@ func assemble(ctx context.Context, cache *catalogueCache, reg Registry, g Graph,
 	pack.Notes = append(pack.Notes, enforceTokenBudget(&pack, budget)...)
 
 	if len(pack.Items) == 0 {
+		pack.TextMatches = b.textMatches()
+	}
+	if len(pack.TextMatches) > 0 {
+		pack.Notes = append(pack.Notes, fmt.Sprintf(
+			"No definition in this index matched the task, but its words are in the text of %s. "+
+				"Text alone is too little evidence for a pack, so nothing is included: read %s, or use search.",
+			someOf(pack.TextMatches, maxTextMatchesNamed), themOrIt(len(pack.TextMatches))))
+	} else if len(pack.Items) == 0 {
 		pack.Notes = append(pack.Notes, fmt.Sprintf(
 			"Nothing in this index matched the task: no symbol name matched %s, and no file "+
 				"matched them textually, so there was nothing to expand from. Either this area "+
@@ -231,6 +240,49 @@ func assemble(ctx context.Context, cache *catalogueCache, reg Registry, g Graph,
 	}
 	pack.TokenEstimate = pack.EstimateTokens()
 	return pack, nil
+}
+
+// maxTextMatchesNamed is how many files an empty pack's note names.
+const maxTextMatchesNamed = 5
+
+// textMatches lists the files whose text holds a word of the task, the best
+// match first. Secret-bearing files are never named; choose counts them.
+func (b *builder) textMatches() []string {
+	best := map[string]*candidate{}
+	for _, c := range b.units {
+		if len(c.lexTerms) == 0 || c.path == "" || security.IsSecretBearingPath(c.path) {
+			continue
+		}
+		if was := best[c.path]; was == nil || c.lexical > was.lexical {
+			best[c.path] = c
+		}
+	}
+	files := make([]string, 0, len(best))
+	for p := range best {
+		files = append(files, p)
+	}
+	sort.Slice(files, func(i, j int) bool {
+		if a, c := best[files[i]].lexical, best[files[j]].lexical; a != c {
+			return a > c
+		}
+		return files[i] < files[j]
+	})
+	return files
+}
+
+// someOf names up to n of the files and counts the rest.
+func someOf(files []string, n int) string {
+	if len(files) <= n {
+		return strings.Join(files, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(files[:n], ", "), len(files)-n)
+}
+
+func themOrIt(n int) string {
+	if n == 1 {
+		return "it"
+	}
+	return "them"
 }
 
 // builder accumulates candidates across the retrieval stages.
@@ -875,8 +927,7 @@ func (b *builder) choose(ctx context.Context) ([]Item, []Exclusion, []string) {
 		// were listed sat above a list of 12. A sample is useful; a sample
 		// described as the whole set is a false statement about the answer.
 		notes = append(notes, fmt.Sprintf(
-			"%s "+MarginalNoteText+" and were left out. The excluded "+
-				"list below is a sample of at most %d of them, not the full set.",
+			"%s "+MarginalNoteText+" and were left out; at most %d of them are named.",
 			plural(thin, "further candidate"), b.tuning.MaxExclusions))
 	}
 
@@ -1008,8 +1059,7 @@ func (b *builder) fit(ctx context.Context, ranked []*candidate, excluded *[]Excl
 	if dropped > 0 {
 		notes = append(notes, fmt.Sprintf(
 			"Truncated: %s did not fit the budget (at most %d items, %d files, ~%d tokens). "+
-				"At most %d of them appear in the excluded list below; narrow the task or "+
-				"raise the budget to see the rest.",
+				"At most %d of them are named; narrow the task or raise the budget to see the rest.",
 			plural(dropped, "further item"), b.budget.MaxSymbols, b.budget.MaxFiles,
 			b.budget.MaxTokensEstimate, b.tuning.MaxExclusions))
 	}
@@ -1090,8 +1140,8 @@ func (b *builder) allocationNote(items []Item, chosen []*candidate, envelope int
 		AllocationNotePrefix+", not evenly: %s of %s carry an excerpt inside a "+
 			"~%d-character source budget, and %s named without it. An item marked \"%% of the "+
 			"strongest item's relevance\" fell below the cliff (%.0f%% of the strongest), where its "+
-			"bytes would cost more than they teach; one marked \"past this pack's source budget\" "+
-			"would have left every item under %d characters had it shared the budget. Items the task "+
+			"bytes would cost more than they teach; any other was past this pack's source budget: "+
+			"sharing it would have left every item under %d characters. Items the task "+
 			"names, and those one call away, show their signature instead; the paths and lines above "+
 			"fetch the rest.",
 		plural(carrying, "item"), plural(len(items), "item"), envelope,
@@ -1148,7 +1198,7 @@ func (b *builder) addExcerpts(ctx context.Context, items []Item, chosen []*candi
 		if excerpt == "" {
 			continue
 		}
-		clean, _ := security.Redact(excerpt)
+		clean, _ := security.RedactExcerpt(c.path, excerpt)
 		items[i].Excerpt = clean
 		remaining -= itemLines(items[i])
 	}
@@ -1313,7 +1363,7 @@ func (b *builder) why(c *candidate) string {
 	// item that silently arrived without source.
 	switch {
 	case c.sigOnly && c.withheldShort != "":
-		parts = append(parts, "signature only; "+strings.TrimPrefix(c.withheldShort, "source withheld: "))
+		parts = append(parts, "signature only"+strings.TrimPrefix(c.withheldShort, "source withheld"))
 	case c.withheldShort != "":
 		// The full reason is stated once, in the allocation note: on a
 		// 25,000-file repository the same 230-character sentence was repeated
@@ -1323,10 +1373,25 @@ func (b *builder) why(c *candidate) string {
 		parts = append(parts, c.withheld)
 	}
 	if len(parts) == 0 {
-		return "included by relevance to the task"
+		return defaultWhy
 	}
 	return strings.Join(parts, "; ")
 }
+
+// sourceNote is what why ends with for an item whose source was withheld.
+var sourceNote = regexp.MustCompile(`(^|; )(signature only|source withheld)(: [^;]*)?$`)
+
+// WithoutSourceNote is an item's Why without its last words on whether its
+// source is shown: for an answer that shows no item's source.
+func WithoutSourceNote(why string) string {
+	if s := sourceNote.ReplaceAllString(why, ""); s != "" {
+		return s
+	}
+	return defaultWhy
+}
+
+// defaultWhy is the reason of an item with no other.
+const defaultWhy = "included by relevance to the task"
 
 // relevantMembers names the members worth mentioning, nearest to the task
 // first. Ordering by proximity rather than alphabetically is what puts
@@ -1466,7 +1531,7 @@ func (b *builder) addSignatures(ctx context.Context, items []Item, chosen []*can
 			// for, on one line, where the signature says only how to call it.
 			sig += "\n// " + doc
 		}
-		clean, _ := security.Redact(sig)
+		clean, _ := security.RedactExcerpt(c.path, sig)
 		items[i].Excerpt = clean
 		c.sigOnly = true
 		items[i].Why = b.why(c) // written before excerpts; then says "signature only"

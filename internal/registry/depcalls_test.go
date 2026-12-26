@@ -87,7 +87,7 @@ func TestUnboundCallsInDefinitionsReadsEachDefinitionOfAFile(t *testing.T) {
 // every symbol of the run: 0.38 s a call on the private corpus, once per pack item.
 func TestUnboundCallReadsStartFromTheFile(t *testing.T) {
 	ends := explain(t, definitionEndsSQL, 1, "svc/pay.go", 1)
-	if !strings.Contains(ends, "idx_symbols_file (file_id=?)") || strings.Contains(ends, "idx_symbols_name") {
+	if !strings.Contains(ends, "idx_symbols_file_name (file_id=?)") || strings.Contains(ends, "idx_symbols_name") {
 		t.Errorf("the definition range is not read by file id:\n%s", ends)
 	}
 	calls := explain(t, unboundCallsSQL, 1, "svc/pay.go", 1, 5, 9, 201)

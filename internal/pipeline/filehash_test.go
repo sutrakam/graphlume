@@ -51,10 +51,14 @@ func TestSummaryHashCoversEverySelectionInput(t *testing.T) {
 		}
 		_, _, i2, _ := summaryBase()
 		v := reflect.ValueOf(&i2[0]).Elem().Field(i)
-		if v.Kind() != reflect.String {
+		switch {
+		case f.Name == "Scopes":
+			v.Set(reflect.ValueOf([]model.Range{{Start: model.Position{Line: 1}, End: model.Position{Line: 3}}}))
+		case v.Kind() == reflect.String:
+			v.SetString(v.String() + "x")
+		default:
 			t.Fatalf("registry.Import.%s is %s; extend this test", f.Name, v.Kind())
 		}
-		v.SetString(v.String() + "x")
 		if SummaryHash(lang, syms, i2, refs) == base {
 			t.Errorf("changing Import.%s does not change the summary hash", f.Name)
 		}

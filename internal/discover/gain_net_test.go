@@ -30,6 +30,41 @@ func TestReadSavingIsNetOfFollowUpReads(t *testing.T) {
 	}
 }
 
+// A file read again after an edit is new text, and no cost of the outline.
+func TestReadsAfterAnEditAreNotFollowUps(t *testing.T) {
+	t0 := time.Date(2026, 12, 2, 10, 0, 0, 0, time.Local)
+	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
+	h, before, after := hookledger.Hash("/r/big.go"), hookledger.Hash("before"), hookledger.Hash("after")
+	guard := hookledger.Row{Session: "s", Time: at(0), Tool: "Read", Hash: h, Route: hookledger.RouteRead, Raw: 40000, Compressed: 2000}
+	reads := []hookledger.ReadRow{
+		{Session: "s", Time: at(0), Hash: h, Ranged: true, Rewritten: true},
+		{Session: "s", Time: at(0), Hash: h, Bytes: 900, Ranged: true, FileHash: before},
+		{Session: "s", Time: at(1), Hash: h, Bytes: 6000, Ranged: true, FileHash: before}, // a follow-up
+		{Session: "s", Time: at(3), Hash: h, Bytes: 30000, FileHash: after},
+		{Session: "s", Time: at(4), Hash: h, Bytes: 5000, Ranged: true, FileHash: after},
+	}
+	if g := SumNet([]hookledger.Row{guard}, reads, 7, t0.Add(-time.Hour)); g.Read.FollowUp != 6000 || g.Read.Saved != 8000 {
+		t.Errorf("%+v", g.Read)
+	}
+	// Answered again for the new text, its Reads count from there.
+	again := guard
+	again.Time = at(5)
+	more := append(reads[:len(reads):len(reads)],
+		hookledger.ReadRow{Session: "s", Time: at(5), Hash: h, Ranged: true, Rewritten: true},
+		hookledger.ReadRow{Session: "s", Time: at(5), Hash: h, Bytes: 900, Ranged: true, FileHash: after},
+		hookledger.ReadRow{Session: "s", Time: at(6), Hash: h, Bytes: 1000, Ranged: true, FileHash: after})
+	if g := SumNet([]hookledger.Row{guard, again}, more, 7, t0.Add(-time.Hour)); g.Read.FollowUp != 7000 {
+		t.Errorf("%+v", g.Read)
+	}
+	// What is not known to have changed counts, as it always did.
+	for i := range reads {
+		reads[i].FileHash = ""
+	}
+	if g := SumNet([]hookledger.Row{guard}, reads, 7, t0.Add(-time.Hour)); g.Read.FollowUp != 40000 {
+		t.Errorf("%+v", g.Read)
+	}
+}
+
 // Without read rows (a ledger from before the recorder) nothing changes.
 func TestSumNetWithoutReadsIsSum(t *testing.T) {
 	rows := []hookledger.Row{{Session: "s", Time: time.Unix(1, 0), Tool: "Read", Hash: "h", Route: hookledger.RouteRead, Raw: 400, Compressed: 20}}

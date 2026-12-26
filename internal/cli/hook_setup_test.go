@@ -14,6 +14,7 @@ import (
 	"github.com/sutrakam/graphlume/internal/discover"
 	"github.com/sutrakam/graphlume/internal/hookledger"
 	"github.com/sutrakam/graphlume/internal/hookrouter"
+	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 )
 
 func TestInitClaude(t *testing.T) {
@@ -35,7 +36,8 @@ func TestInitClaude(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	got := readText(t, filepath.Join(root, ".claude", "settings.json"))
-	want := strings.Replace(settings, "}]}\n    ]", "}]},\n      "+`{"matcher": "Bash|Read|Grep|Glob|Write", "hooks": [{"type": "command", "command": "graphlume hook pre-tool", "timeout": 5}]}`+"\n    ],\n    \"PostToolUse\": [{\"matcher\": \"^(Read|Edit|Write|MultiEdit|mcp__graphlume__.*)$\", \"hooks\": [{\"type\": \"command\", \"command\": \"graphlume hook post-tool\", \"timeout\": 5}]}, {\"matcher\": \"^Bash$\", \"hooks\": [{\"type\": \"command\", \"command\": \"graphlume hook freshness\", \"timeout\": 5}]}],\n    \"SessionStart\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"graphlume hook freshness\", \"timeout\": 5}]}]", 1)
+	want := strings.Replace(settings, "}]}\n    ]", "}]},\n      "+`{"matcher": "Bash|Read|Grep|Glob|Write", "hooks": [{"type": "command", "command": "graphlume hook pre-tool", "timeout": 5}]},
+      {"matcher": "^mcp__graphlume__.*$", "hooks": [{"type": "command", "command": "graphlume hook caller", "timeout": 5}]}`+"\n    ],\n    \"PostToolUse\": [{\"matcher\": \"^(Bash|Read|Edit|Write|MultiEdit|mcp__graphlume__.*)$\", \"hooks\": [{\"type\": \"command\", \"command\": \"graphlume hook post-tool\", \"timeout\": 5}]}, {\"matcher\": \"^Bash$\", \"hooks\": [{\"type\": \"command\", \"command\": \"graphlume hook freshness\", \"timeout\": 5}]}],\n    \"SessionStart\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"graphlume hook freshness\", \"timeout\": 5}]}]", 1)
 	if got != want {
 		t.Errorf("settings.json:\n%s", got)
 	}
@@ -301,10 +303,27 @@ func TestGainCommand(t *testing.T) {
 	if err != nil || json.Unmarshal([]byte(out), &g) != nil {
 		t.Fatalf("%v %s", err, out)
 	}
-	if g.TotalSaved != 55000/4 || g.Wrap.Events != 1 || g.Read.Raw != 20000 || g.Days != 7 || g.MCP != nil {
+	// The command's 40,000 bytes count up to what Claude Code would have shown.
+	if g.TotalSaved != (hookledger.WrapMaxBytes+15000)/4 || g.Wrap.Events != 1 || g.Read.Raw != 20000 || g.Days != 7 || g.MCP != nil {
 		t.Errorf("%+v", g)
 	}
+	// As a server records it: beside the answer, and written once it closes.
+	w := &sparedWriter{root: root}
+	w.add(ctx, devmcp.SparedAnswer{Path: "a.go", FileBytes: 8000, FileLines: 200, Shown: 400})
+	w.wait()
+	must(t, recordSpared(ctx, root, devmcp.SparedAnswer{Kept: true, Shown: 2000}))
+	must(t, recordSpared(ctx, root, devmcp.SparedAnswer{Kept: true, OfAnswer: true, Shown: 600}))
+	out, err = run(t, root, "--json", "gain")
+	if err != nil || json.Unmarshal([]byte(out), &g) != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	if g.TotalSaved != (hookledger.WrapMaxBytes+13000)/4 || g.ReadBack.Compressed != 2000 || g.Symbols.Events != 1 || g.Symbols.Saved != 7000/4 {
+		t.Errorf("with the MCP answers: %+v", g)
+	}
 	out, err = run(t, root, "gain", "--days", "30")
+	if err != nil || !strings.Contains(out, "kept output read back") || !strings.Contains(out, "read_symbol (not added): 1 answers") {
+		t.Errorf("%v %s", err, out)
+	}
 	if err != nil || !strings.Contains(out, "wrapped commands") || !strings.Contains(out, "upper bound") {
 		t.Errorf("%v %s", err, out)
 	}
@@ -337,7 +356,7 @@ func TestDiscoverCommand(t *testing.T) {
 	}
 	noise := strings.Repeat("=== RUN   TestA\n--- PASS: TestA (0.00s)\n", 400)
 	writeFiles(t, home, map[string]string{".claude/projects/" + discover.Encode(root) + "/sess-1.jsonl": event("1", "Bash", map[string]any{"command": "go vet ./..."}, noise) +
-		"{corrupt\n" + event("2", "Bash", map[string]any{"command": "cargo test"}, noise) +
+		"{corrupt\n" + event("2", "Bash", map[string]any{"command": "cargo bench"}, noise) +
 		event("3", "Read", map[string]any{"file_path": big}, strings.Repeat("line of the file\n", 400)) +
 		event("4", "Grep", map[string]any{"pattern": "ChargeCard"}, strings.Repeat("x.go:1: ChargeCard\n", 200)) +
 		event("5", "Grep", map[string]any{"pattern": "ChargeCard"}, strings.Repeat("x.go:1: ChargeCard\n", 200))})
@@ -345,7 +364,7 @@ func TestDiscoverCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err, out)
 	}
-	for _, want := range []string{"1. Already Optimized via GraphLume Hooks\n   1 verified: 1 commands", "2. Missed Shell Compression Opportunities", `add "cargo test" to wrap_commands`,
+	for _, want := range []string{"1. Already Optimized via GraphLume Hooks\n   1 verified: 1 commands", "2. Missed Shell Compression Opportunities", `add "cargo bench" to wrap_commands`,
 		"3. Missed AST Navigation Opportunities", "billing/settle.go", "repeated grep", "ChargeCard", "1 lines could not be read"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("lacks %q:\n%s", want, out)
@@ -419,7 +438,7 @@ func TestInitClaudeHookMCPInstallsTheMCPForm(t *testing.T) {
 		t.Fatal(err)
 	}
 	pre, err := claudeconfig.PreToolHooks(data)
-	if err != nil || len(pre) != 1 || !pre[0].MCP {
+	if err != nil || len(pre) != 2 || !pre[0].MCP || !pre[1].OursCaller() {
 		t.Fatalf("pre-tool hooks %+v %v", pre, err)
 	}
 	if !residentHookInstalled(root) {
@@ -430,7 +449,7 @@ func TestInitClaudeHookMCPInstallsTheMCPForm(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	data, _ = claudeconfig.ReadFile(filepath.Join(root, ".claude", "settings.json"))
-	if pre, _ = claudeconfig.PreToolHooks(data); len(pre) != 1 || pre[0].MCP {
+	if pre, _ = claudeconfig.PreToolHooks(data); len(pre) != 2 || pre[0].MCP || pre[1].MCP {
 		t.Errorf("after plain --claude: %+v", pre)
 	}
 	if out, err := run(t, root, "init", "--claude", "--hook=bogus"); err == nil {

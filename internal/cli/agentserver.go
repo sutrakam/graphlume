@@ -15,6 +15,7 @@ import (
 	estatecs "github.com/sutrakam/graphlume/internal/estate"
 	"github.com/sutrakam/graphlume/internal/graph"
 	"github.com/sutrakam/graphlume/internal/hashcache"
+	"github.com/sutrakam/graphlume/internal/hookledger"
 	"github.com/sutrakam/graphlume/internal/hookrouter"
 	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 	"github.com/sutrakam/graphlume/internal/multirepo"
@@ -70,6 +71,9 @@ type agentServerOptions struct {
 	// ListAllProjects is set for a local stdio server only; see
 	// mcp.Deps.ListAllProjects.
 	ListAllProjects bool
+	// KeepOutputs is set where the caller is the person at this machine; see
+	// mcp.Deps.KeepOutputs.
+	KeepOutputs bool
 	// RootsView, when set, makes the server list the project roots its client
 	// opened and take a `project` argument on every tool; see serve_roots.go.
 	RootsView *rootsView
@@ -171,6 +175,7 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 		MetaDir:    filepath.Dir(dbPath),
 
 		ListAllProjects:  opts.ListAllProjects,
+		KeepOutputs:      opts.KeepOutputs,
 		SessionMode:      opts.SessionMode,
 		StdioSession:     opts.StdioSession,
 		Limits:           opts.Limits,
@@ -179,6 +184,19 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 		RootRouter:       opts.RootRouter,
 		Indexer:          serveIndexer(opts, cfg.RepoRoot),
 		OpenRevision:     g.openRevisionFor(cfg),
+		CallerOf:         hookledger.Caller,
+	}
+	if !cfg.ReadOnly {
+		// The one way a session writes to the index: the notes, through a
+		// handle opened for the write and closed after it.
+		deps.WriteNotes = func(ctx context.Context, fn func(*registry.Registry) error) error {
+			return withWritableNotes(ctx, dbPath, fn)
+		}
+	}
+	if opts.KeepOutputs && !cfg.ReadOnly {
+		w := &sparedWriter{root: cfg.RepoRoot}
+		deps.Spared = w.add
+		closers = append(closers, w.wait)
 	}
 	// Semantic search, when the user consented and the model is cached. The
 	// server only reads it: no tool can enable it or fetch a model.

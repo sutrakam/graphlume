@@ -59,7 +59,7 @@ func TestNoteGoesStaleWhenItsSymbolChanges(t *testing.T) {
 	stored := resultText(callTool(t, fs.sess, "graphlume_edit", map[string]any{
 		"action": "note", "name": "Charge", "path": "pay/charge.go", "content": text,
 	}))
-	if !strings.Contains(stored, "Stored a note") {
+	if !strings.Contains(stored, "Stored note") {
 		t.Fatalf("note not stored: %s", stored)
 	}
 	pack := func() string {

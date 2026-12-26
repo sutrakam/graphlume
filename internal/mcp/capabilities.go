@@ -544,9 +544,8 @@ func (s *Server) impactAnalysis(ctx stdctx.Context, req *sdk.CallToolRequest, ar
 	}
 	if sites := directSites(rep); sites > len(rep.Direct) {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
-			"%d direct counts the SYMBOLS that call the target; they make %d call site(s) between them. "+
-				"callers lists every recorded call site at every confidence, including calls the target makes "+
-				"to itself, so its list can be longer than this count.", len(rep.Direct), sites))
+			"%d direct counts symbols; they make %d call site(s) between them. callers lists every recorded call site, "+
+				"the target's own included.", len(rep.Direct), sites))
 	}
 
 	// Show the risk score's inputs. A bare "Risk: HIGH" is unactionable — the
@@ -557,13 +556,12 @@ func (s *Server) impactAnalysis(ctx stdctx.Context, req *sdk.CallToolRequest, ar
 		resp.Notes = append(resp.Notes, "Risk = "+rep.Risk.Formula)
 	}
 	for _, f := range rep.Risk.Factors {
-		resp.Notes = append(resp.Notes, fmt.Sprintf("  %s (+%d): %s", f.Name, f.Points, f.Detail))
+		resp.Notes = append(resp.Notes, fmt.Sprintf("  %s (%+d): %s", f.Name, f.Points, factorDetail(f)))
 	}
 	if rep.Risk.CertaintyReason != "" {
 		resp.Notes = append(resp.Notes,
-			fmt.Sprintf("Certainty %s — %s. Certainty is a SEPARATE axis from risk: "+
-				"how much could break, and how much to trust that, are different questions.",
-				rep.Risk.Certainty, strings.TrimSuffix(rep.Risk.CertaintyReason, ".")))
+			fmt.Sprintf("Certainty %s (how far to trust the list, not how much could break) — %s.",
+				rep.Risk.Certainty, strings.TrimSuffix(rep.CertaintyShort(), ".")))
 	}
 
 	// The unknowns are the most important part of an impact report. A caller
@@ -616,6 +614,25 @@ func (s *Server) impactEnumerate(ctx stdctx.Context, req *sdk.CallToolRequest, s
 		resp.Notes = append(resp.Notes, n)
 	}
 	return s.reply(ctx, req, resp)
+}
+
+// factorDetail is what a risk factor's row says: what was counted, without the
+// sentence on why it weighs what it does, which is the same in every answer.
+// That sentence stays in the structured report.
+func factorDetail(f impact.Factor) string {
+	switch f.Name {
+	case "direct_callers", "indirect_reach", "truncated_traversal":
+	case "observed_tests":
+		if f.Points >= 0 {
+			return f.Detail // why no test was found is about this symbol
+		}
+	default:
+		return f.Detail
+	}
+	if first, _, ok := strings.Cut(f.Detail, ". "); ok {
+		return first + "."
+	}
+	return f.Detail
 }
 
 // riskSentence renders a risk for a summary line.
@@ -822,7 +839,7 @@ func impactItems(rep impact.Report) ([]Item, reachCounts) {
 		items = append(items, Item{
 			Kind: kindIndirect, Name: d.Name, Path: path, Line: line,
 			Confidence: string(d.Confidence),
-			Why:        fmt.Sprintf("reaches the target at depth %d (confidence is the weakest link on that path)", d.Depth),
+			Why:        fmt.Sprintf("reached at depth %d", d.Depth),
 		})
 		n.indirect++
 	}
@@ -1060,8 +1077,7 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 		// through it are listed and are what to run. Listing the helpers too
 		// made the list three times longer than the tests it named.
 		resp.Notes = append(resp.Notes, fmt.Sprintf("%d helper function(s) in test files also reach %s and are "+
-			"not listed: a test runner does not run them, and every test that reaches %s through one is listed "+
-			"if it is within the depth.", helpers, rep.Target.Name, rep.Target.Name))
+			"not listed; the tests that use them are, within the depth.", helpers, rep.Target.Name))
 	}
 
 	items := make([]Item, 0, len(runnable))
@@ -1144,7 +1160,8 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 	}
 	plan := tests.MinimalCommands(runnable, tests.RootWorkspace(s.deps.Config.RepoRoot))
 	resp.TestPlan = &plan
-	resp.Notes = append(resp.Notes, runNotes(plan)...)
+	resp.groupSites = true
+	resp.Notes = append(resp.Notes, s.runNotes(plan, true)...)
 	for _, s := range tests.SuggestMissingScenarios(rep.Target, rep) {
 		resp.Notes = append(resp.Notes, "Possible gap: "+s.Scenario+" — "+s.Why)
 	}
@@ -1158,22 +1175,38 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 }
 
 // maxRunCommandBytes is the longest run command a note carries whole. A
-// command naming each test grows with the tests; longer ones are shortened in
-// the note and carried whole in Response.TestPlan.
+// command naming each test grows with the tests; a longer one is shortened in
+// the note and carried whole in Response.TestPlan or, where the client gets the
+// text alone, replaced by one that runs more than those tests.
 const maxRunCommandBytes = 400
 
-// maxUnplannedNotes is how many "run by hand" notes an answer carries.
-const maxUnplannedNotes = 10
+// maxUnplannedNotes is how many "run by hand" notes an answer carries, and
+// maxUnplannedFiles how many files the last of them names for the rest.
+const (
+	maxUnplannedNotes = 10
+	maxUnplannedFiles = 10
+)
 
 // runNotes are the commands that run the tests listed, strongest signal
 // first. Each says which signal found its tests and at what confidence, so a
 // command over tests matched by filename is not mistaken for one over proven
-// callers.
-func runNotes(plan tests.TestPlan) []string {
+// callers. onAnswer is set when the answer carries the plan itself and a row
+// for each of its tests: only then can a note leave something to them.
+func (s *Server) runNotes(plan tests.TestPlan, onAnswer bool) []string {
+	inPlan := onAnswer && !s.textOnly()
 	var out []string
 	for i, c := range plan.Commands {
 		line := c.CommandLine()
-		if len(line) > maxRunCommandBytes {
+		switch {
+		case len(line) <= maxRunCommandBytes:
+		case !inPlan:
+			rows := ""
+			if onAnswer {
+				rows = ", and the rows name each"
+			}
+			line = fmt.Sprintf("%s (this also runs other tests beside them: a command for these alone takes %d bytes%s)",
+				c.Wider(maxRunCommandBytes), len(line), rows)
+		default:
 			line = fmt.Sprintf("%s (shortened from %d bytes: the whole command is test_plan.commands[%d] in the "+
 				"structured answer, and the rows name every test)", clip(line, maxRunCommandBytes), len(line), i)
 		}
@@ -1182,13 +1215,33 @@ func runNotes(plan tests.TestPlan) []string {
 	}
 	for i, u := range plan.Unplanned {
 		if i == maxUnplannedNotes {
-			out = append(out, fmt.Sprintf("%d more test(s) have no command and are run by hand; test_plan.unplanned lists them.",
-				len(plan.Unplanned)-maxUnplannedNotes))
+			rest := plan.Unplanned[i:]
+			where := "test_plan.unplanned lists them"
+			if !inPlan {
+				where = "they are in " + unplannedFiles(rest)
+			}
+			out = append(out, fmt.Sprintf("%d more test(s) have no command and are run by hand; %s.", len(rest), where))
 			break
 		}
 		out = append(out, fmt.Sprintf("Run %s (%s) by hand: %s.", u.Test, u.File, u.Reason))
 	}
 	return out
+}
+
+// unplannedFiles names the files of tests to run by hand, or as many as
+// maxUnplannedFiles of them.
+func unplannedFiles(rest []tests.Unplanned) string {
+	var files []string
+	for _, u := range rest {
+		if !slices.Contains(files, u.File) {
+			files = append(files, u.File)
+		}
+	}
+	more := ""
+	if n := len(files) - maxUnplannedFiles; n > 0 {
+		files, more = files[:maxUnplannedFiles], fmt.Sprintf(" and %d more file(s)", n)
+	}
+	return strings.Join(files, ", ") + more
 }
 
 func (s *Server) planChange(ctx stdctx.Context, req *sdk.CallToolRequest, args planArgs) (*sdk.CallToolResult, *Response, error) {

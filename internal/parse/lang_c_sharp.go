@@ -29,7 +29,7 @@ import (
 //	method, constructor                        method
 //	auto, full and expression-bodied property  field
 //	event (`event Action E;`, `event ... E {}`) field
-//	indexer                                    nothing: it has no name, only `this`
+//	indexer (`this[int i]`)                    field, named `this[]`
 //	local function                             function, local to its member
 //	                                           (`A.Run.<locals>.Go`)
 //	delegate                                   not defined, as before
@@ -60,6 +60,7 @@ func init() {
 (method_declaration (identifier) @name . [(parameter_list) (type_parameter_list)]) @definition.method
 (constructor_declaration (identifier) @name . (parameter_list)) @definition.constructor
 (property_declaration (identifier) @name . [(accessor_list) (arrow_expression_clause)]) @definition.field
+(indexer_declaration "this" @name) @definition.field
 (event_declaration (identifier) @name . [(accessor_list) (arrow_expression_clause)]) @definition.field
 (event_field_declaration (variable_declaration (variable_declarator (identifier) @name))) @definition.field
 (namespace_declaration name: [(identifier) (qualified_name)] @name) @definition.module
@@ -83,8 +84,13 @@ func init() {
 // csDestructorNames names a finalizer `~C`, not `C`: the grammar's identifier
 // in `~C() { }` is the class name alone, and a method named C is the
 // constructor. The tilde is taken into the name when it stands right before it.
+// An indexer is written with the word `this`, and is called `this[]`.
 func csDestructorNames(src []byte, tags []ts.Tag) []ts.Tag {
 	for i, t := range tags {
+		if t.Kind == "definition.field" && t.Name == "this" {
+			tags[i].Name = "this[]"
+			continue
+		}
 		if t.Kind != "definition.method" {
 			continue
 		}

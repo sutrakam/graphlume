@@ -37,6 +37,12 @@ var canaries = map[string]string{
 	"db_password":    "sup3rSecretDbP4ssw0rd",
 	"stripe_key":     "sk_live_51AbCdEfGhIjKlMnOpQrStUvWxYz",
 	"conn_string_pw": "hunter2wombat",
+	"docker_env":     "fakewombat3env",
+	"xml_element":    "fakewombat4xml",
+	"xml_attribute":  "fakewombat5att",
+	"k8s_pair":       "fakewombat6pair",
+	"k8s_secret":     "fakewombat7data",
+	"http_header":    "fakewombat8hdr",
 }
 
 func writeRepo(t *testing.T) string {
@@ -61,6 +67,16 @@ func Connect() string {
 		// A whole-file secret. Path classification should suppress it entirely
 		// rather than rely on matching each line.
 		".env": "DB_PASSWORD=" + canaries["db_password"] + "\nSTRIPE_KEY=" + canaries["stripe_key"] + "\n",
+
+		// Configuration that writes a credential with no '=' or ':' after its
+		// name, or under a name that says nothing.
+		"Dockerfile": "FROM alpine AS config\nENV DB_PASSWORD " + canaries["docker_env"] + "\n",
+		"settings.xml": "<config>\n<password>" + canaries["xml_element"] + "</password>\n<add key=\"ApiToken\" value=\"" +
+			canaries["xml_attribute"] + "\"/>\n</config>\n",
+		"deploy/app.yaml": "kind: Deployment\nconfig:\n  env:\n  - name: DB_PASSWORD\n    value: " + canaries["k8s_pair"] + "\n",
+		"deploy/secret.yaml": "apiVersion: v1\nkind: Secret\nmetadata:\n  name: config\ndata:\n  ordinary: " +
+			canaries["k8s_secret"] + "\n",
+		"api.http": "GET https://example.com/config\nAuthorization: Bearer " + canaries["http_header"] + "\n",
 
 		// Ordinary code that must survive untouched — over-redaction that
 		// destroys real source makes the tool useless.
@@ -184,6 +200,7 @@ func TestSecretsNeverReachAnAgent(t *testing.T) {
 	// credentials directly, then for the files holding them.
 	queries := []string{
 		"password", "secret", "token", "AWSSecret", "postgres", "config", "Credentials",
+		"DB_PASSWORD", "ApiToken", "ordinary", "Authorization",
 	}
 	for _, q := range queries {
 		res, err := sess.CallTool(ctx, &sdk.CallToolParams{
@@ -206,7 +223,7 @@ func TestSecretsNeverReachAnAgent(t *testing.T) {
 	}
 
 	// And through symbol lookup, which returns a different code path.
-	for _, sym := range []string{"AWSSecret", "GithubToken", "Connect", "Credentials"} {
+	for _, sym := range []string{"AWSSecret", "GithubToken", "Connect", "Credentials", "ordinary", "data", "env", "DB_PASSWORD"} {
 		res, err := sess.CallTool(ctx, &sdk.CallToolParams{
 			Name: "definition", Arguments: map[string]any{"name": sym},
 		})

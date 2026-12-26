@@ -3,6 +3,7 @@
 # a class, struct, union or interface; a constructor is the method `this`. A variable at the top of the
 # module is variable, one in an aggregate is field. A template, and the template of a `mixin template`,
 # is package (a named scope its parameters instantiate); a variable in it is variable, a function function.
+# A const or immutable variable or field, and a manifest constant (`enum MAX = 10;`), is constant.
 # Not definitions: parameters, locals, enum members, a destructor, `unittest` blocks, import and module.
 sample.d	7	variable	limit
 sample.d	8	variable	greeting
@@ -41,3 +42,18 @@ templates.d	6	function	get
 templates.d	9	package	Counted
 templates.d	11	variable	count
 templates.d	12	function	bump
+constants.d	3	constant	MAX
+constants.d	4	constant	LIMIT
+constants.d	5	constant	isBig
+constants.d	6	constant	A1
+constants.d	6	constant	B1
+constants.d	8	constant	K
+constants.d	9	constant	PI
+constants.d	10	constant	NAME
+constants.d	11	variable	counter
+constants.d	13	class	S
+constants.d	14	constant	Z
+constants.d	15	constant	c1
+constants.d	16	constant	N
+constants.d	17	field	f
+constants.d	20	function	run

@@ -201,12 +201,13 @@ GraphLume's hooks out.
 
 ## Getting started
 
-### `error: no index at /path/.graphlume/index.db — run 'graphlume init --all' first`
+### `error: no index at /path/.graphlume/index.db — run 'graphlume init --index' first`
 
 **Cause.** `resolve` and `watch` require the database file to exist. `index`
-creates it when it is missing; `init --all` creates it and sets up the rest.
+creates it when it is missing; `init --index` creates it with its configuration
+and fills it. (`init --all` does the same and connects every coding agent it finds.)
 `serve` reports the same condition with a slightly longer message,
-`no index at ... — run 'graphlume init --all' first`, when it
+`no index at ... — run 'graphlume init --index' first`, when it
 is run from a terminal or with `--http`.
 
 A `serve` that an MCP client launched (its standard input is a pipe) does not
@@ -218,7 +219,7 @@ connect time, and the same line is written to its log. Once the index exists
 the running server answers from it; there is nothing to restart. It never
 indexes on its own.
 
-**Fix.** `graphlume init`. If you expected an index to be there, check the path in
+**Fix.** `graphlume init --index`. If you expected an index to be there, check the path in
 the message — you are probably in a subdirectory, or the wrong repository. Use
 `--project /path/to/repo` to be explicit.
 
@@ -424,10 +425,14 @@ the user guide under "Hidden files and directories".
 
 Two more:
 
-- `no grammar for this file type` — the extension is not recognised by the
-  grammar registry. The file is recorded and not indexed. `status` counts it
-  under `Skipped` as `no_grammar`.
-- `text_only: no definition query for "markdown"; …` — the grammar exists but
+- `no grammar for this file type` — neither the name nor the content is
+  recognised, and the file is not small plain text: it is over 64 KiB, holds
+  data, is a lock file or a log, or is named like a credential. The file is
+  recorded and not indexed. `status` counts it under `Skipped` as `no_grammar`.
+  To search one, map it to `text` in `index.language_overrides`.
+- `text_only: plain text; …` — a small text file of no known language. Its text
+  is indexed for `search`.
+- `text_only: no definition query for "dockerfile"; …` — the grammar exists but
   ships no definition query, so no symbols can be extracted. The file's **text is
   indexed**: `graphlume search` finds a name that appears in it, `graphlume
   symbol` does not. 88 of the 202 grammars are in this group, mostly data and
@@ -520,6 +525,8 @@ gave up on kept running. See `budget_exceeded` above for what replaced it.
 input the grammar does not accept: `parse_status = 'partial'`, and the index is
 not degraded by it. An error node is text the parser could not fit into the
 grammar; a missing token is one it had to assume in order to continue.
+When it recovered without leaving either, the text says `the parser recovered
+from an error near line L that it left no error node for`.
 
 This is common in valid code. Grammars do not run the C preprocessor, so a macro
 call at file scope, a `#if` between the cases of a `switch` or a `#define` inside
@@ -1104,7 +1111,7 @@ the fix is described. A check that is `ok` needs nothing.
 | `audit export` | An audit export (`audit.export_file`, `audit.syslog` or OTLP) has an address or file a server would refuse, or offline mode blocks a network export | Fix the path or address it names (syslog takes `udp://`, `tcp://` or `unix:///abs/path`; `unix://` is not supported on Windows; the export file cannot be the audit log itself), or unset `GRAPHLUME_OFFLINE` for a network export. Exports are off unless configured |
 | `cache plugins` | Cache-warming plugins are enabled and send requests | Disable them if you do not want the requests |
 | `semantic model` | The cached semantic model does not match its pin | Remove the cached model and let it download again |
-| `tee ignore rules` | Raw logs of failed commands are not excluded from git | Add the file `doctor` names to the ignore list it names |
+| `tee ignore rules` | Logs of commands under `.graphlume/tee` are not excluded from git | Add the file `doctor` names to the ignore list it names |
 | `guidance` | The agent's memory file has no rule for GraphLume | `graphlume init --all` writes the rule |
 | `tool list` | The MCP tool list changes between runs | See [The client shows only some GraphLume tools](#the-client-shows-only-some-graphlume-tools-tool-cap) |
 | `mcp tools` | The profile exposes more tools than the client loads | See the tool cap entry in [Agents and MCP](#agents-and-mcp) |
@@ -1118,6 +1125,8 @@ the fix is described. A check that is `ok` needs nothing.
 | `hook permissions` | An allow rule covers every `graphlume hook wrap` command | Narrow the rule |
 | `hook ledger` | The hook's record cannot be written or read | Check the permissions of the `.graphlume` directory |
 | `other Bash hooks` | Another hook rewrites the same Bash commands | See [the hooks entry](#the-hook-never-fires-or-every-command-passes-through-unchanged) |
+| `Claude helper agents` | The hooks were written by an earlier version, so GraphLume cannot tell a helper agent's calls from its parent's | `graphlume init --claude` |
+| `instruction file` | `CLAUDE.md` (with its imports) or `AGENTS.md` is over 16 KB, and an agent is sent all of it with every request | Keep what every task needs and move the rest to files the agent opens when it needs them |
 | `git hooks` | The repository's git hooks are missing or out of date | `graphlume hooks install` |
 | `repo build consent` | Repository build consent was withdrawn or is stale | Run `graphlume init` at a terminal to answer again |
 | `status line` | The status line is not set up | `graphlume statusline install` |

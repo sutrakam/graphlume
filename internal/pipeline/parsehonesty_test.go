@@ -62,6 +62,7 @@ func determinismCorpus() map[string]string {
 		"lib/main.tal":       "|0100 @on-reset ( -> )\n    #01 #02 ADD POP\n    BRK\n",
 		"Makefile":           "build:\n\tgo build ./...\n",
 		"notes.unknownext":   "free text that no grammar claims\n",
+		"samples.unknownext": "12.5 88.1 90.25\n",
 		"web/app.ts":         "export class Widget {\n  render(): string { return 'x' }\n}\n",
 		"web/Panel.vue":      "<template><div/></template>\n<script lang=\"ts\">\nexport function panel(): number { return 1 }\n</script>\n",
 	}
@@ -173,7 +174,8 @@ func TestIndexDoesNotDependOnMachineLoad(t *testing.T) {
 		"F src/bitops.c | c | ok | ",
 		"F scripts/report.fth | forth | skipped | text_only: ",
 		"F lib/main.tal | uxntal | skipped | text_only: ",
-		"F notes.unknownext |  | skipped | no grammar",
+		"F notes.unknownext | text | skipped | text_only: ",
+		"F samples.unknownext |  | skipped | no grammar",
 		"S drivers/table.c | function after_table",
 		"S deps/lobject.c | function luaO_ceillog2",
 		"S src/bitops.c | function after_bits",

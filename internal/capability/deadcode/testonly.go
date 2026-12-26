@@ -201,7 +201,7 @@ func findTestOnly(
 				unjudged[s.Language] = true
 				continue
 			}
-			if s.Exported && !opts.IncludeExported {
+			if s.Exported && !opts.IncludeExported && capability.ExportedKnown(s.Language, s.FilePath) {
 				t.Skipped++
 				continue
 			}
@@ -255,7 +255,10 @@ func testOnlyCandidate(s registry.ConfinedSymbol) Candidate {
 		Reasons:        []Reason{ReasonTestOnly},
 		TestReferences: s.Referrers,
 	}
-	if s.Exported {
+	switch {
+	case !capability.ExportedKnown(s.Language, s.FilePath):
+		c.Reasons = append(c.Reasons, ReasonExportUnknown)
+	case s.Exported:
 		c.Reasons = append(c.Reasons, ReasonExported)
 	}
 	if s.NameUnbound {

@@ -24,6 +24,9 @@ type replaceSymbolBodyArgs struct {
 	NewBody     string `json:"new_body" jsonschema:"The new replacement body implementation code."`
 	PreserveSig *bool  `json:"preserve_signature,omitempty" jsonschema:"If true (default), preserves function/method signature and docstring, replacing only the inner body. If false, replaces the entire symbol span."`
 	DryRun      bool   `json:"dry_run,omitempty" jsonschema:"If true, returns diff and preview without writing to disk."`
+
+	// symbolHash is the hash the caller read the symbol at; see checkSymbolHash.
+	symbolHash string
 }
 
 type insertAfterSymbolArgs struct {
@@ -32,6 +35,8 @@ type insertAfterSymbolArgs struct {
 	Line   int    `json:"line,omitempty" jsonschema:"1-indexed line number where definition begins."`
 	Code   string `json:"code" jsonschema:"The code to insert immediately after the symbol."`
 	DryRun bool   `json:"dry_run,omitempty" jsonschema:"If true, returns diff and preview without writing to disk."`
+
+	symbolHash string
 }
 
 type safeDeleteSymbolArgs struct {
@@ -40,6 +45,8 @@ type safeDeleteSymbolArgs struct {
 	Line   int    `json:"line,omitempty" jsonschema:"1-indexed line number where definition begins."`
 	Force  bool   `json:"force,omitempty" jsonschema:"If true, deletes even if callers or dependent relationships exist. If false (default), refuses deletion and reports dependencies."`
 	DryRun bool   `json:"dry_run,omitempty" jsonschema:"If true, returns diff and preview without writing to disk."`
+
+	symbolHash string
 }
 
 func (s *Server) replaceSymbolBody(ctx context.Context, req *sdk.CallToolRequest, args replaceSymbolBodyArgs) (*sdk.CallToolResult, *Response, error) {
@@ -83,9 +90,16 @@ func (s *Server) replaceSymbolBody(ctx context.Context, req *sdk.CallToolRequest
 		return failWith("range_error", "Symbol line boundaries are out of range for current file contents. Re-index and retry.", "line out of range")
 	}
 
+	if refused := checkSymbolHash(args.symbolHash, target.Name, originalText, target.StartLine, target.EndLine); refused != nil {
+		return refused()
+	}
+
 	newText := spliceSymbolBody(originalText, target.FilePath, target.StartLine, target.EndLine, insertedText(args.NewBody), preserve)
 
 	newBytes := text.Bytes(newText)
+	if refused := checkReplaced(ctx, target.FilePath, contentBytes, newBytes); refused != nil {
+		return refused()
+	}
 	diffPreview := generateUnifiedDiff(target.FilePath, string(contentBytes), string(newBytes))
 
 	resp := &Response{
@@ -100,7 +114,7 @@ func (s *Server) replaceSymbolBody(ctx context.Context, req *sdk.CallToolRequest
 			Kind: target.Kind, Name: target.Name, Path: target.FilePath, Line: target.StartLine,
 			Why: "diff_preview", Excerpt: diffPreview,
 		})
-		return s.reply(ctx, req, resp)
+		return s.replyEdit(ctx, req, resp)
 	}
 
 	// Commit safely through internal/edit with lock, hash check, and rollback
@@ -125,7 +139,7 @@ func (s *Server) replaceSymbolBody(ctx context.Context, req *sdk.CallToolRequest
 		Kind: target.Kind, Name: target.Name, Path: target.FilePath, Line: target.StartLine,
 		Why: "replaced_body", Excerpt: diffPreview,
 	})
-	return s.reply(ctx, req, resp)
+	return s.replyEdit(ctx, req, resp)
 }
 
 // spliceSymbolBody returns originalText with the symbol on startLine..endLine
@@ -227,6 +241,9 @@ func (s *Server) insertAfterSymbol(ctx context.Context, req *sdk.CallToolRequest
 	if target.EndLine < 1 || target.EndLine > len(lines) {
 		return failWith("range_error", "Symbol line boundaries are out of range for current file contents. Re-index and retry.", "line out of range")
 	}
+	if refused := checkSymbolHash(args.symbolHash, target.Name, originalText, target.StartLine, target.EndLine); refused != nil {
+		return refused()
+	}
 	insertLine := target.EndLine
 
 	var newLines []string
@@ -236,6 +253,9 @@ func (s *Server) insertAfterSymbol(ctx context.Context, req *sdk.CallToolRequest
 	newText := strings.Join(newLines, "\n")
 
 	newBytes := text.Bytes(newText)
+	if refused := checkEdited(ctx, target.FilePath, contentBytes, newBytes); refused != nil {
+		return refused()
+	}
 	diffPreview := generateUnifiedDiff(target.FilePath, string(contentBytes), string(newBytes))
 
 	resp := &Response{
@@ -250,7 +270,7 @@ func (s *Server) insertAfterSymbol(ctx context.Context, req *sdk.CallToolRequest
 			Kind: target.Kind, Name: target.Name, Path: target.FilePath, Line: target.EndLine,
 			Why: "diff_preview", Excerpt: diffPreview,
 		})
-		return s.reply(ctx, req, resp)
+		return s.replyEdit(ctx, req, resp)
 	}
 
 	ed := edit.New(repoRoot)
@@ -274,7 +294,7 @@ func (s *Server) insertAfterSymbol(ctx context.Context, req *sdk.CallToolRequest
 		Kind: target.Kind, Name: target.Name, Path: target.FilePath, Line: target.EndLine,
 		Why: "inserted_code", Excerpt: diffPreview,
 	})
-	return s.reply(ctx, req, resp)
+	return s.replyEdit(ctx, req, resp)
 }
 
 func (s *Server) safeDeleteSymbol(ctx context.Context, req *sdk.CallToolRequest, args safeDeleteSymbolArgs) (*sdk.CallToolResult, *Response, error) {
@@ -348,6 +368,10 @@ func (s *Server) safeDeleteSymbol(ctx context.Context, req *sdk.CallToolRequest,
 		return failWith("range_error", "Symbol line boundaries are out of range. Re-index and retry.", "line out of range")
 	}
 
+	if refused := checkSymbolHash(args.symbolHash, target.Name, originalText, target.StartLine, target.EndLine); refused != nil {
+		return refused()
+	}
+
 	var remainingLines []string
 	remainingLines = append(remainingLines, lines[:startIdx]...)
 	if endIdx+1 < len(lines) {
@@ -356,6 +380,9 @@ func (s *Server) safeDeleteSymbol(ctx context.Context, req *sdk.CallToolRequest,
 	newText := strings.Join(remainingLines, "\n")
 
 	newBytes := text.Bytes(newText)
+	if refused := checkEdited(ctx, target.FilePath, contentBytes, newBytes); refused != nil {
+		return refused()
+	}
 	diffPreview := generateUnifiedDiff(target.FilePath, string(contentBytes), string(newBytes))
 
 	resp := &Response{
@@ -370,7 +397,7 @@ func (s *Server) safeDeleteSymbol(ctx context.Context, req *sdk.CallToolRequest,
 			Kind: target.Kind, Name: target.Name, Path: target.FilePath, Line: target.StartLine,
 			Why: "diff_preview", Excerpt: diffPreview,
 		})
-		return s.reply(ctx, req, resp)
+		return s.replyEdit(ctx, req, resp)
 	}
 
 	ed := edit.New(repoRoot)
@@ -394,7 +421,7 @@ func (s *Server) safeDeleteSymbol(ctx context.Context, req *sdk.CallToolRequest,
 		Kind: target.Kind, Name: target.Name, Path: target.FilePath, Line: target.StartLine,
 		Why: "deleted_symbol", Excerpt: diffPreview,
 	})
-	return s.reply(ctx, req, resp)
+	return s.replyEdit(ctx, req, resp)
 }
 
 func findGoBodyOffsets(src string, startLine int) (openBrace, closeBrace int, ok bool) {
@@ -618,4 +645,15 @@ func (s *Server) editDeniedHint() string {
 			", and only editor or admin tokens may write. Pass dry_run=true to preview without writing, or ask the server's operator for an editor token."
 	}
 	return "editing disabled: write actions require --allow-edits on 'graphlume serve' or 'allow_edits: true' in user config. Pass dry_run=true to preview without writing."
+}
+
+// replyEdit is reply for an edit or its preview: it says first which of the
+// files another worktree's agent has locked.
+func (s *Server) replyEdit(ctx context.Context, req *sdk.CallToolRequest, r *Response) (*sdk.CallToolResult, *Response, error) {
+	paths := make([]string, len(r.Items))
+	for i, it := range r.Items {
+		paths[i] = it.Path
+	}
+	s.noteLocks(ctx, r, paths)
+	return s.reply(ctx, req, r)
 }

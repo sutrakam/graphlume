@@ -18,26 +18,46 @@ type InvariantBrief struct {
 	Body      string `json:"body"`
 }
 
-func (s *Server) attachInvariants(ctx context.Context, r *Response) {
-	if s.deps.Registry == nil || r == nil || len(r.Items) == 0 || len(r.Invariants) > 0 {
-		return
+// answerTarget is what an answer is about: a definition, or a file when name
+// is empty.
+type answerTarget struct {
+	path, name string
+	id         int64 // the definition's symbol id, 0 when it is not known
+}
+
+// takeTarget is what r is about: the definition the call selected, else the
+// first item that has a path. The first row of callers or impact is a caller,
+// not the definition asked about, so the rows are only the fallback.
+func takeTarget(ctx context.Context, r *Response, scope []string) answerTarget {
+	if sc := scratchFrom(ctx); sc != nil && sc.target != nil {
+		t := *sc.target
+		sc.target = nil // the next answer of a batch is about something else
+		if inPathScope(scope, t.path) {
+			return t
+		}
 	}
-	var primaryFile, primarySymbol string
+	var t answerTarget
 	for _, it := range r.Items {
 		if it.Path == "" {
 			continue
 		}
-		clean := filepath.ToSlash(it.Path)
-		if primaryFile == "" {
-			primaryFile = clean
+		if t.path == "" {
+			t.path = filepath.ToSlash(it.Path)
 		}
-		if it.Name != "" && primarySymbol == "" {
-			primarySymbol = clean + "::" + it.Name
-			break
+		if it.Name != "" {
+			return answerTarget{path: filepath.ToSlash(it.Path), name: it.Name}
 		}
 	}
-	if primaryFile == "" {
+	return t
+}
+
+func (s *Server) attachInvariants(ctx context.Context, r *Response, t answerTarget) {
+	if s.deps.Registry == nil || r == nil || len(r.Invariants) > 0 || t.path == "" {
 		return
+	}
+	primaryFile, primarySymbol := t.path, ""
+	if t.name != "" {
+		primarySymbol = t.path + "::" + t.name
 	}
 	invs, err := s.deps.Registry.ApprovedInvariantsForTargets(
 		ctx,

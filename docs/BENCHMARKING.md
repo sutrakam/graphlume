@@ -964,7 +964,7 @@ say so.
 ## Token claims
 
 A sentence anywhere in the docs that puts a number on tokens saved links here
-or states its `n` (the docs test enforces it). Three kinds of figure are
+or states its `n` (the docs test enforces it). Four kinds of figure are
 allowed, each with its own label:
 
 1. **Paired agent result**: the mean paired difference in total tokens
@@ -975,7 +975,9 @@ allowed, each with its own label:
    followed an outline (the PostToolUse recorder, `hook post-tool`), labelled
    "upper bound, n=<reads>". It counts bytes not read, not tokens the model
    would have spent.
-3. **Schema size**: `graphlume tool list --profile <p>`. A standing cost per
+3. **Repeated output left out**: `graphlume gain`'s figure for shell results,
+   measured in bytes as each result is passed on, less what was shown again.
+4. **Schema size**: `graphlume tool list --profile <p>`. A standing cost per
    request, not a saving, and an upper bound when the client defers schemas.
 
 Not allowed: a saving computed from one task, a figure from a run whose arms
@@ -1027,6 +1029,27 @@ read is bigger than the budget. The review baselines include every file changed
 between the base and the working tree, which is more than the last commits'
 own files (the tree is the batch worktree); the numbers are for this tree, not
 a general ratio.
+
+## Repeated shell output
+
+How much of what shell commands print is text the same agent already has, and
+[`hook post-tool`](CLI.md#hook-post-tool) leaves out. Measured on 2026-12-25 by
+running the hook's own code over the Claude Code transcripts of one developer's
+machine: 563 transcripts of 7 days, n = 45,170 `Bash` results of 190 MB in all.
+
+| | |
+|---|---|
+| Results with a block left out | 2,851 (6.3%) |
+| Bytes left out, net | 20.3 MB, 10.7% of what the commands printed |
+| Results shown whole again because the same command was run once more | 258; their repeated lines are taken off the figure above |
+| Time to compare one result | 0.11 ms on average, 2.9 ms at most |
+
+These are bytes of tool output on one person's projects, not tokens a session
+used, and the transcripts were made without the hook: an agent that is given a
+note may act differently. It is not a paired agent result. They were measured before
+lines that tell of a failure were kept in every result, which leaves out somewhat
+less; the figures have not been taken again since. `graphlume gain` shows
+the figure for your own project.
 
 ## Pitfalls
 

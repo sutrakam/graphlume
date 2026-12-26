@@ -26,7 +26,7 @@ func TestOnlyReadOnlyCommandsMayRunAsReports(t *testing.T) {
 		{"upkeep", "--json"},
 		{"diff", "--json", "--from=1"},
 	} {
-		if err := allowedReport(ok); err != nil {
+		if err := allowedReport(reportCommands, ok); err != nil {
 			t.Errorf("%v refused: %v", ok, err)
 		}
 	}
@@ -46,7 +46,7 @@ func TestOnlyReadOnlyCommandsMayRunAsReports(t *testing.T) {
 		{"arch", "bogus"},
 		{"--project", "/", "deps"},
 	} {
-		if err := allowedReport(bad); err == nil {
+		if err := allowedReport(reportCommands, bad); err == nil {
 			t.Errorf("%v was allowed", bad)
 		}
 	}

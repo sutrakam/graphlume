@@ -257,13 +257,14 @@ func TestTerraformStateIsSuppressedWhole(t *testing.T) {
 // whole, like .env (X8).
 func TestNewSensitivePaths(t *testing.T) {
 	for _, p := range []string{".dev.vars", ".yarnrc.yml", "gradle.properties", "local.properties", ".docker/config.json",
-		"home/.docker/config.json", "credentials.tfrc.json", ".terraformrc", ".vault-token", "office.ovpn", ".flaskenv"} {
+		"home/.docker/config.json", "credentials.tfrc.json", ".terraformrc", ".vault-token", "office.ovpn", ".flaskenv",
+		".bash_history", "home/.zsh_history", ".psql_history", ".local/share/fish/fish_history", "ConsoleHost_history.txt"} {
 		if !IsSensitivePath(p) {
 			t.Errorf("%s should be sensitive", p)
 		}
 	}
 	// A config.json outside .docker is ordinary configuration.
-	for _, p := range []string{"config.json", "web/config.json", "docker/config.json"} {
+	for _, p := range []string{"config.json", "web/config.json", "docker/config.json", "history.go", "src/bash_history_test.go"} {
 		if IsSensitivePath(p) {
 			t.Errorf("%s should not be sensitive", p)
 		}

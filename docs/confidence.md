@@ -35,10 +35,10 @@ resolution tops out at `high`.
 ## Which languages can reach exact
 
 `exact` needs a compiler indexer for the language. Go is always checked by
-the built-in type checker. TypeScript, JavaScript, Python, Java, Scala, Kotlin
+the built-in type checker. TypeScript, JavaScript, Python, Java, Kotlin
 (Gradle builds only), C, C++, C#, Rust and Ruby reach it through their SCIP
 indexers; for Java, C# and C/C++ the indexer runs your build, which GraphLume
-asks about first. PHP, Swift and Dart have no compiler indexer and stay
+asks about first. PHP, Scala, Swift and Dart have no compiler indexer and stay
 heuristic. The [README](../README.md#supported-languages) lists the indexer for each
 language, and `graphlume indexers list` shows what this machine has.
 

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -131,6 +132,12 @@ type HandoffCapsule struct {
 	// Unresolved names the sections that found nothing because nothing could
 	// be looked up, as opposed to looking and finding none.
 	Unresolved []string `json:"unresolved,omitempty"`
+
+	// LastFailure is the last command's kept output, when it reports a
+	// failure, and AgentNotes the notes about the changed files and the
+	// newest others.
+	LastFailure *HandoffOutput `json:"last_failure,omitempty"`
+	AgentNotes  []HandoffNote  `json:"agent_notes,omitempty"`
 
 	// TruncatedCounts is, per section, how many entries the budget left out
 	// of the text. The lists above are complete.
@@ -415,6 +422,8 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 	}
 	s.handoffCallersAndTests(ctx, runID, lookups, &c)
 	c.Unresolved = unresolvedSections(&c)
+	c.LastFailure = s.handoffFailure(time.Now())
+	c.AgentNotes = s.handoffNotes(ctx, runID, c.touched)
 	// handoff does not run the edit check (answersBeforeRefresh), so say
 	// when the index is behind the working tree and what catches it up.
 	if c.behind > 0 && s.deps.Refresher != nil {
@@ -468,9 +477,11 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 		Notes:         append([]string(nil), c.Caveats...),
 		Handoff:       &c,
 		document:      true,
+		repeatable:    true,
 		Provenance:    handoffProvenance(s.provenanceFor(ctx, runID)),
 	}
 	applySiblingAdvisory(resp, siblings(), c.touched)
+	s.noteLocks(ctx, resp, c.touched)
 	// Last, so its notes lead: whether this caller looks stuck, and whether
 	// the change touches hotspots a person should review.
 	s.escalate(ctx, call, "handoff", resp, hotFiles)
@@ -1061,6 +1072,10 @@ func formatHandoffCapsule(c *HandoffCapsule, budgetTokens int) string {
 		{"unindexed_changes", "Changes outside indexed definitions", none("unindexed_changes", "none"), c.UnindexedChanges},
 		{"changed_files", "Changed files", none("changed_files", "none"), c.ChangedFiles},
 	}
+
+	// After the changed definitions and the callers proven: what failed and
+	// what is known rank above leads.
+	sections = slices.Insert(sections, 2, c.moreSections()...)
 
 	header := func(extra []string) string {
 		var b strings.Builder

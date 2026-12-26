@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -20,6 +21,31 @@ type noteArgs struct {
 	Line       int
 	Text       string
 	Kind       string
+	Type       string
+	Tags       []string
+}
+
+// writeNotes runs fn with a registry the notes can be written through.
+func (s *Server) writeNotes(ctx context.Context, fn func(*registry.Registry) error) error {
+	if s.deps.WriteNotes != nil {
+		return s.deps.WriteNotes(ctx, fn)
+	}
+	return fn(s.deps.Registry)
+}
+
+// backfilledKey is the stable key of a symbol of a file indexed before stable
+// keys existed: its run's symbols are given theirs. "" when it has none.
+func (s *Server) backfilledKey(ctx context.Context, sel selection) string {
+	key := ""
+	_ = s.writeNotes(ctx, func(reg *registry.Registry) error {
+		if _, err := reg.BackfillStableKeys(ctx, sel.RunID); err != nil {
+			return err
+		}
+		var err error
+		key, err = reg.SymbolStableKey(ctx, sel.RunID, sel.Target.ID)
+		return err
+	})
+	return key
 }
 
 // noteSymbol stores an agent note about one symbol in agent_notes, against the
@@ -35,8 +61,9 @@ func (s *Server) noteSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 	if kind == "list" {
 		return s.listNotes(ctx, req, args)
 	}
-	if strings.TrimSpace(args.Name) == "" {
-		return failWith("invalid_argument", "Pass name: the symbol the note is about, then call note again.", "name must not be empty")
+	aboutFile := kind == "" && strings.TrimSpace(args.Name) == "" && strings.TrimSpace(args.Path) != ""
+	if strings.TrimSpace(args.Name) == "" && !aboutFile {
+		return failWith("invalid_argument", "Pass name: the symbol the note is about, or path alone for a note about a file, then call note again.", "name must not be empty")
 	}
 	if kind == "" && strings.TrimSpace(args.Text) == "" {
 		return failWith("invalid_argument", "Pass content: what you learned about the symbol, then call note again.", "content must not be empty")
@@ -49,6 +76,9 @@ func (s *Server) noteSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 	if !s.deps.Config.AllowEdits {
 		return failWith("permission_denied", s.editDeniedHint(), "editing is disabled")
 	}
+	if aboutFile {
+		return s.noteFile(ctx, req, args)
+	}
 	sel, sc, scResp := s.selectSymbol(ctx, req, symbolQuery{
 		Tool: "note", Param: "name", PathParam: "path", LineParam: "line",
 		Name: strings.TrimSpace(args.Name), Path: args.Path, Line: args.Line,
@@ -57,7 +87,12 @@ func (s *Server) noteSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 		return sc, scResp, nil
 	}
 	if kind == "confirm" {
-		n, err := s.deps.Registry.ConfirmNotes(ctx, sel.RunID, sel.Target.ID)
+		var n int
+		err := s.writeNotes(ctx, func(reg *registry.Registry) error {
+			var werr error
+			n, werr = reg.ConfirmNotes(ctx, sel.RunID, sel.Target.ID)
+			return werr
+		})
 		if err != nil {
 			return failFrom(err, "confirm the notes about %s: %v", sel.Target.Name, err)
 		}
@@ -74,26 +109,80 @@ func (s *Server) noteSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 		return failFrom(err, "read the identity of %s: %v", sel.Target.Name, err)
 	}
 	if key == "" {
-		// A file indexed before stable keys existed: give its symbols theirs.
-		if _, berr := s.deps.Registry.BackfillStableKeys(ctx, sel.RunID); berr == nil {
-			key, _ = s.deps.Registry.SymbolStableKey(ctx, sel.RunID, sel.Target.ID)
-		}
+		key = s.backfilledKey(ctx, sel)
 	}
 	if key == "" {
 		return failWith("invalid_argument",
 			"This symbol has no stable identity in the index yet, so a note could not follow it. Re-index, then call note again.",
 			"symbol %s has no stable key", sel.Target.Name)
 	}
-	if _, err := s.deps.Registry.AddAgentNote(ctx, sel.RunID, sel.Target.ID, args.Text, s.callIdentity(req).session); err != nil {
-		return failFrom(err, "store the note about %s: %v", sel.Target.Name, err)
+	n, res, resp := s.storeNote(ctx, req, sel.RunID, args, registry.NewNote{SymbolID: sel.Target.ID}, sel.Target.Name)
+	if res != nil {
+		return res, resp, nil
 	}
 	return s.reply(ctx, req, &Response{
 		IndexRevision: sel.RunID,
 		IndexStatus:   sel.Status,
-		Summary:       fmt.Sprintf("Stored a note about %s (%s), shown as %q.", sel.Target.Name, sel.Target.Kind, gctx.AgentNoteFrame),
+		noMemoryHint:  true,
+		Summary:       fmt.Sprintf("Stored note %d (%s) about %s (%s), shown as %q.", n.ID, n.Kind, sel.Target.Name, sel.Target.Kind, gctx.AgentNoteFrame),
 		Notes: []string{fmt.Sprintf(
-			"pack and context show the note after %s. Once %s changes the note is shown marked STALE until you check it and call note with kind 'confirm'; once it is deleted, renamed or moved the note is ORPHANED, listed by note with kind 'list', and deleted after %d days. At most %d notes are kept per symbol, oldest dropped.",
+			"pack and context show the note after %s, other answers about it say that it exists, and memory_search finds it by its words. Once %s changes the note is shown marked STALE until you check it and call note with kind 'confirm'; once it is deleted, renamed or moved the note is ORPHANED, listed by note with kind 'list', and deleted after %d days. At most %d notes are kept per symbol, oldest dropped.",
 			sel.Target.Name, sel.Target.Name, registry.NoteOrphanRetention/86400, registry.MaxAgentNotesPerSymbol)},
+	})
+}
+
+// storeNote writes one note through writeNotes. res is set when it was not
+// stored.
+func (s *Server) storeNote(ctx context.Context, req *sdk.CallToolRequest, runID int64, args noteArgs, in registry.NewNote, about string) (registry.AgentNote, *sdk.CallToolResult, *Response) {
+	in.Text, in.Kind, in.Tags, in.Session = args.Text, args.Type, args.Tags, s.callIdentity(req).session
+	if p := s.provenanceFor(ctx, runID); p != nil {
+		in.Commit = p.BuiltAtSHA
+	}
+	var n registry.AgentNote
+	err := s.writeNotes(ctx, func(reg *registry.Registry) error {
+		var werr error
+		n, werr = reg.AddAgentNote(ctx, runID, in)
+		return werr
+	})
+	switch {
+	case errors.Is(err, registry.ErrNoteRefused):
+		res, r, _ := failEcho("invalid_argument",
+			fmt.Sprintf("Pass type as one of %s, tags as up to 8 single words, and content of at most %d characters, then call note again.",
+				strings.Join(registry.NoteKinds, ", "), registry.MaxAgentNoteLen),
+			"the note was refused"+errEvidenceTail, err.Error())
+		return n, res, r
+	case errors.Is(err, registry.ErrNotFound):
+		res, r, _ := failWith("not_found", "Pass the path of an indexed file, relative to the repository root, then call note again.",
+			"%s is not in the index", about)
+		return n, res, r
+	case err != nil:
+		res, r, _ := failFrom(err, "store the note about %s: %v", about, err)
+		return n, res, r
+	}
+	return n, nil, nil
+}
+
+// noteFile stores a note about a file as a whole.
+func (s *Server) noteFile(ctx context.Context, req *sdk.CallToolRequest, args noteArgs) (*sdk.CallToolResult, *Response, error) {
+	runID, status, err := s.currentRun(ctx)
+	if err != nil {
+		return s.noRun(ctx, req, err)
+	}
+	path := cleanPathHint(args.Path)
+	if !inPathScope(s.deps.PathScope, path) {
+		return failWith("not_found", "Pass the path of an indexed file, relative to the repository root, then call note again.", "%s is not in the index", path)
+	}
+	n, res, resp := s.storeNote(ctx, req, runID, args, registry.NewNote{Path: path}, path)
+	if res != nil {
+		return res, resp, nil
+	}
+	return s.reply(ctx, req, &Response{
+		IndexRevision: runID,
+		IndexStatus:   status,
+		noMemoryHint:  true,
+		Summary:       fmt.Sprintf("Stored note %d (%s) about the file %s, shown as %q.", n.ID, n.Kind, path, gctx.AgentNoteFrame),
+		Notes: []string{"Answers about the file say that the note exists, and memory_search finds it by its words. Any change to the file marks it STALE; " +
+			"a note about one symbol lasts longer, since only a change to that symbol does."},
 	})
 }
 
@@ -116,7 +205,7 @@ func (s *Server) listNotes(ctx context.Context, req *sdk.CallToolRequest, args n
 	counts := map[string]int{}
 	for _, n := range notes {
 		counts[n.State]++
-		name := noteKeyName(n.SymbolKey)
+		name := noteSubject(n)
 		resp.Items = append(resp.Items, Item{
 			Kind: gctx.AgentNoteKind, Name: name, Path: path, NoteState: n.State,
 			Why:     noteWhy(name, n.State),
@@ -126,6 +215,20 @@ func (s *Server) listNotes(ctx context.Context, req *sdk.CallToolRequest, args n
 	resp.Summary = fmt.Sprintf("%d agent note(s) in %s: %d current, %d stale, %d orphaned, %d unverified.", len(notes), path,
 		counts[registry.NoteCurrent], counts[registry.NoteStale], counts[registry.NoteOrphaned], counts[registry.NoteUnverified])
 	return s.reply(ctx, req, resp)
+}
+
+// noteSubject is what a note is about: its symbol's name, or its file's path.
+func noteSubject(n registry.AgentNote) string {
+	if name := noteKeyName(n.SymbolKey); name != "" {
+		return name
+	}
+	return notePath(n)
+}
+
+// notePath is the file a note's subject is in.
+func notePath(n registry.AgentNote) string {
+	path, _, _ := strings.Cut(n.SymbolKey, "\x1f")
+	return path
 }
 
 // noteKeyName is the symbol name a stable key ends with: the last descriptor,

@@ -176,7 +176,8 @@ type gdType struct {
 	members []registry.SymbolIndexEntry
 	// class is the type's own definition, which `T.new()` instantiates.
 	class *registry.SymbolIndexEntry
-	// file and qual identify the type, for the members it inherits.
+	// file is the script's, for the members it inherits. Empty for an inner class: what
+	// that extends is not what the script around it extends.
 	file string
 }
 
@@ -231,11 +232,65 @@ func (r *Resolver) gdTypeNamed(c call, name string) (t gdType, found, ambiguous 
 		if owner := ownerQual(s); owner != "" {
 			qual = owner + "." + name
 		}
-		t.class, t.file = &s, s.FilePath
+		t.class = &s
+		if qual == name {
+			t.file = s.FilePath
+		}
 		t.members = gdMembersOfClass(c, s.FileID, qual)
 		return t, true, false
 	}
 	return gdType{}, false, true
+}
+
+// gdInnerNamed finds the inner class a path denotes: `Script.Inner`, where Script is a
+// class_name, a preload of this file, or an inner class of this file. Every segment is
+// held to: two scripts may each have an Inner, and the last segment alone does not say
+// which is meant.
+func (r *Resolver) gdInnerNamed(c call, segs []string) (t gdType, found, ambiguous bool) {
+	written := strings.Join(segs, ".")
+	script, preloaded := c.factsOf().moduleDirectives().aliases[segs[0]]
+	var outer gdType
+	if !preloaded {
+		var ok bool
+		if outer, ok, ambiguous = r.gdTypeNamed(c, segs[0]); !ok {
+			return gdType{}, false, ambiguous
+		}
+	}
+	name := segs[len(segs)-1]
+	look := c.symbols[name]
+	if len(look) == 0 && c.typesNamed != nil {
+		look = c.typesNamed(name)
+	}
+	n := 0
+	for _, s := range look {
+		owner := ownerQual(s)
+		if owner == "" || s.Kind != string(model.KindClass) || languageOfCandidate(s) != "gdscript" {
+			continue
+		}
+		qual := owner + "." + name
+		_, beneath, _ := strings.Cut(qual, ".")
+		switch {
+		case preloaded:
+			if !fileIsModule(s.FilePath, script) || beneath != strings.Join(segs[1:], ".") {
+				continue
+			}
+		case outer.file != "":
+			if s.FilePath != outer.file || qual != written {
+				continue
+			}
+		default:
+			if s.FileID != c.fr.FileID || beneath != written {
+				continue
+			}
+		}
+		n++
+		class := s
+		t = gdType{class: &class, members: gdMembersOfClass(c, s.FileID, qual)}
+	}
+	if n != 1 {
+		return gdType{}, false, n > 1
+	}
+	return t, true, false
 }
 
 func (r *Resolver) gdQualified(c call, stats *Stats) decision {
@@ -244,15 +299,18 @@ func (r *Resolver) gdQualified(c call, stats *Stats) decision {
 		return unresolvedCall
 	}
 	name := segs[len(segs)-1]
-	if len(segs) > 1 {
-		// `Script.Inner.f()` and `a.b.f()`: a path no rule here reads.
-		if capitalised(segs[0]) && capitalised(name) {
-			name = segs[len(segs)-1]
-		} else {
-			return unresolvedCall
-		}
+	var t gdType
+	var found, ambiguous bool
+	switch {
+	case len(segs) == 1:
+		t, found, ambiguous = r.gdTypeNamed(c, name)
+	case capitalised(segs[0]) && capitalised(name):
+		t, found, ambiguous = r.gdInnerNamed(c, segs)
+	default:
+		// `a.b.f()`: a path no rule here reads.
+		return unresolvedCall
 	}
-	if t, found, ambiguous := r.gdTypeNamed(c, name); found {
+	if found {
 		if c.ref.Name == "new" {
 			if t.class != nil {
 				return bound(candidate{*t.class, model.ConfidenceHigh, ruleConstructs + " (" + name + ")"})

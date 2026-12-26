@@ -43,7 +43,7 @@ var indexerLanguage = map[string]Language{
 	"typescript": LangTypeScript, "tsx": LangTypeScript, "javascript": LangTypeScript, "jsx": LangTypeScript,
 	"vue": LangTypeScript, "svelte": LangTypeScript,
 	"python": LangPython,
-	"java":   LangJava, "kotlin": LangJava, "scala": LangJava,
+	"java":   LangJava, "kotlin": LangJava,
 	"c": LangCPP, "cpp": LangCPP,
 	"rust":   LangRust,
 	"csharp": LangCSharp, "c_sharp": LangCSharp,
@@ -151,4 +151,79 @@ func suggestInstalled(ctx context.Context, prov *Provisioner, r Runner, pin Pin,
 func hasRustup(r Runner) bool {
 	_, err := r.LookPath("rustup")
 	return err == nil
+}
+
+// Unread is a group of languages in the index that no compiler pass can read,
+// and why.
+type Unread struct {
+	Languages []string `json:"languages"`
+	Files     int64    `json:"files"`
+	Reason    string   `json:"reason"`
+}
+
+// projectMarkers names the files that tell Detect a language's project, for
+// the languages whose code is not indexed without one.
+var projectMarkers = map[Language]string{
+	LangJava:       "a Maven, Gradle, sbt or Bazel build file",
+	LangTypeScript: "a tsconfig.json or package.json",
+	LangRust:       "a Cargo.toml",
+	LangCSharp:     "a .csproj or .sln",
+	LangRuby:       "a Gemfile or a gemspec",
+	LangPython:     "a pyproject.toml, setup.py or requirements.txt",
+	LangCPP:        "a compile_commands.json",
+}
+
+// WithoutPass says why languages of the index have no compiler-proven edge:
+// GraphLume has no indexer for them, or it has one and no project was found
+// for it to read. planned holds the languages a compiler step was planned for,
+// whose own line says what became of it; when it is nil the plan is not known
+// yet and only the first reason is given.
+func WithoutPass(langs []LanguageFiles, planned map[Language]bool) []Unread {
+	none := Unread{Reason: "GraphLume has no compiler indexer for it, so its edges are graded high at most"}
+	missing := map[Language]*Unread{}
+	for _, l := range langs {
+		if l.Files == 0 || l.Language == "go" {
+			continue
+		}
+		il, ok := indexerLanguage[l.Language]
+		if !ok {
+			none.Languages = append(none.Languages, l.Language)
+			none.Files += l.Files
+			continue
+		}
+		if planned == nil || planned[il] {
+			continue
+		}
+		u := missing[il]
+		if u == nil {
+			pin, ok := PinFor(il)
+			if !ok || projectMarkers[il] == "" {
+				continue
+			}
+			u = &Unread{Reason: "no project found for " + string(pin.Indexer) + " to read: it needs " + projectMarkers[il]}
+			missing[il] = u
+		}
+		u.Languages = append(u.Languages, l.Language)
+		u.Files += l.Files
+	}
+	out := []Unread{}
+	if len(none.Languages) > 0 {
+		if len(none.Languages) > 1 {
+			none.Reason = "GraphLume has no compiler indexer for them, so their edges are graded high at most"
+		}
+		out = append(out, none)
+	}
+	for _, il := range sortedLanguages(missing) {
+		out = append(out, *missing[il])
+	}
+	return out
+}
+
+func sortedLanguages(m map[Language]*Unread) []Language {
+	out := make([]Language, 0, len(m))
+	for l := range m {
+		out = append(out, l)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
 }

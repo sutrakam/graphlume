@@ -592,7 +592,9 @@ func DefaultFQN(path, name string) string { return path + ":" + name }
 // migration 0001 documents for symbol_references.receiver_kind.
 // The empty string means the shape was not recorded.
 const (
-	// ReceiverBare is `f()`: the source wrote no receiver.
+	// ReceiverBare is `f()`: the source wrote no receiver. A Kotlin bare call
+	// written in a lambda that has a receiver of its own holds what that is as
+	// the reference's receiver: its type, LambdaReceiver or LambdaUnknown.
 	ReceiverBare = "bare"
 	// ReceiverName is `x.f()`: one identifier, as written.
 	ReceiverName = "name"
@@ -625,6 +627,15 @@ const (
 // identifier in any language, so it cannot collide with a real receiver.
 const OpaqueReceiver = "?"
 
+// LambdaReceiver is the receiver text of a bare call in a lambda that is run
+// on a value whose type is not stated (`with(x) { f() }`). LambdaUnknown is that
+// of one in a lambda passed to a function that may do the same. Neither is an
+// identifier in any language.
+const (
+	LambdaReceiver = "{this}"
+	LambdaUnknown  = "{}"
+)
+
 // The bits of symbol_references.flags (migration 0001).
 const (
 	// ReferenceFlagBlock marks a call that passes a block. Read for Ruby.
@@ -637,6 +648,15 @@ const (
 	// Python. At most one of the two is set.
 	ReferenceFlagDecorator = 4
 	ReferenceFlagSignature = 8
+	// ReferenceFlagNested marks a reference whose name means a definition
+	// nested in a function or block around it, which starts at value_line and
+	// value_col. ReferenceFlagNestedOwner marks a call made on a type that is
+	// such a definition, at the same two columns. ReferenceFlagOutside marks a
+	// reference that is outside every nested definition the file has of its
+	// name. Read for the languages of internal/parse/locals.go.
+	ReferenceFlagNested      = 16
+	ReferenceFlagNestedOwner = 32
+	ReferenceFlagOutside     = 64
 )
 
 // HeaderPart says which part of a definition's header a call is written in,

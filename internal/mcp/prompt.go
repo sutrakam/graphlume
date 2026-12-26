@@ -175,6 +175,7 @@ func (s *Server) runPromptGrounding(ctx context.Context, call *sdk.CallToolReque
 		files = append(files, sym.File)
 	}
 	applySiblingAdvisory(resp, siblings(), files)
+	s.noteLocks(ctx, resp, files)
 	return s.reply(ctx, call, resp)
 }
 

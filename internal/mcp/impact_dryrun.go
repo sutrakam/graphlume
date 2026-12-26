@@ -106,7 +106,8 @@ func (s *Server) impactDryRun(ctx stdctx.Context, req *sdk.CallToolRequest, args
 		resp.Notes = append(resp.Notes, "Policy governing the planned files: "+l.Line)
 	}
 	applySiblingAdvisory(resp, edits, rep.Files)
-	resp.Notes = append(resp.Notes, runNotes(rep.TestPlan)...)
+	s.noteLocks(ctx, resp, rep.Files)
+	resp.Notes = append(resp.Notes, s.runNotes(rep.TestPlan, false)...)
 	resp.Notes = append(resp.Notes, rep.Unknowns...)
 	return s.reply(ctx, req, resp)
 }

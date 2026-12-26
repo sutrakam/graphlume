@@ -50,6 +50,7 @@ func seedMixedRepo(t *testing.T) string {
 	write("gen/largest.go", filler(20000))
 	write("gen/large.go", filler(12000))
 	write("LICENSE", "permission is hereby granted\n")
+	write("samples.dat", "12.5 88.1 90.25\n")
 	return root
 }
 
@@ -82,9 +83,10 @@ func TestIndexAndStatusNameWhatWasLeftOut(t *testing.T) {
 			"gen/largest.go",
 			"gen/large.go",
 			"gen/medium.go",
-			"Text only: 2 files searchable by text, no definitions",
+			"Text only: 3 files searchable by text, no definitions",
 			"forth 1",
 			"rst 1",
+			"text 1",
 			"no_grammar",
 		} {
 			if !strings.Contains(flat, want) {
@@ -135,7 +137,7 @@ func TestIndexAndStatusNameWhatWasLeftOut(t *testing.T) {
 	if st.IndexStatus != "ready" || st.ParseFailures != 0 || st.PartialParses != 1 {
 		t.Errorf("index_status=%q parse_failures=%d partial_parses=%d, want ready, 0, 1", st.IndexStatus, st.ParseFailures, st.PartialParses)
 	}
-	if st.Parse.Clean != 3 || st.Parse.SyntaxErrors != 1 || st.Parse.TextOnly != 2 || st.Parse.TooLarge != 3 ||
+	if st.Parse.Clean != 3 || st.Parse.SyntaxErrors != 1 || st.Parse.TextOnly != 3 || st.Parse.TooLarge != 3 ||
 		st.Parse.Incomplete != 0 || st.Parse.Failed != 0 {
 		t.Errorf("parse summary = %+v", st.Parse)
 	}

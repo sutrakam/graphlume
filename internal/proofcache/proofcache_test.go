@@ -27,7 +27,7 @@ func TestLanguageFamily(t *testing.T) {
 	want := map[string][]string{
 		"typescript": {"javascript", "jsx", "svelte", "tsx", "typescript", "vue"},
 		"python":     {"python"},
-		"java":       {"java", "kotlin", "scala"},
+		"java":       {"java", "kotlin"},
 		"go":         {"go"},
 		"cpp":        {"c", "cpp"},
 		"rust":       {"rust"},

@@ -27,7 +27,7 @@ import (
 // the namespace, or the argument count picks one of an overload set in a
 // single file; otherwise it is the overload rule's `low`, or ambiguous.
 func (r *Resolver) cppNamespaceCall(c call, segs []string) (decision, bool) {
-	if (c.spec.Name != "cpp" && c.spec.Name != "cuda") || len(segs) == 0 {
+	if (c.spec.Name != "cpp" && c.spec.Name != "cuda" && c.spec.Name != "hlsl") || len(segs) == 0 {
 		return decision{}, false
 	}
 	ns := segs[len(segs)-1]

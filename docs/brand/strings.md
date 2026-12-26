@@ -56,7 +56,7 @@ consistency tests compare every copy with the code.
 | Profiles | 8 tools by default (`minimal`), 21 (`standard`), 55 (`full`, 56 over stdio or with an estate), or one front-door tool (`compact`). | `graphlume tool list --profile <p>` |
 | Agents | Registers itself with 30 agents and editors, and prints the steps for 16 more. | `graphlume install --list` |
 | Languages | 202 languages in four tiers: 13 typed, 36 resolved, 65 parsed and 88 text only. | `graphlume languages` |
-| Compiler proof | `exact` for Go (built-in type checker), TypeScript, JavaScript, Python, Java, Scala, Kotlin (Gradle builds only), C, C++, C#, Rust and Ruby, through their SCIP indexers. PHP, Swift and Dart have no compiler indexer and stay heuristic. | `graphlume languages`, `graphlume indexers pins` |
+| Compiler proof | `exact` for Go (built-in type checker), TypeScript, JavaScript, Python, Java, Kotlin (Gradle builds only), C, C++, C#, Rust and Ruby, through their SCIP indexers. PHP, Scala, Swift and Dart have no compiler indexer and stay heuristic. | `graphlume languages`, `graphlume indexers pins` |
 
 ## Proof points
 

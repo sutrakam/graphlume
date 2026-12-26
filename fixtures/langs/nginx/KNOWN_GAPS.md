@@ -30,6 +30,15 @@ later one inside a block, so this block yields two classes on its own line,
 name. The fixture has no such block for that reason; a block with one
 server_name is extracted once, by that name.
 
+## Several directives on one line
+
+```
+http { server { listen 80; server_name one.example.com; } }
+```
+
+The grammar reads one directive to a line, so this is a syntax error and gives
+no definition. The same block written over several lines is read.
+
 ## Not definitions (decided, not gaps)
 
 `if`, `map`, `http` and `events` blocks, directives such as `listen` and

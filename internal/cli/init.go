@@ -973,7 +973,7 @@ func writeJavaProofNote(out io.Writer, ctx context.Context, root string) bool {
 	}
 	var java, kotlinWithoutProof bool
 	for _, p := range projects {
-		if p.Language == indexer.LangJava {
+		if p.Language == indexer.LangJava && indexer.JavaBuildCovered(p) {
 			java = true
 			kotlinWithoutProof = kotlinWithoutProof || !indexer.KotlinCovered(p)
 		}

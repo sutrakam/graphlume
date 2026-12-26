@@ -41,7 +41,7 @@ func TestOfIsSharedPlusLanguage(t *testing.T) {
 
 // extractorDirs are the packages whose code decides what a file's rows are.
 var extractorDirs = []string{
-	"internal/parse", "internal/analyze", "internal/security",
+	"internal/parse", "internal/analyze", "internal/security", "internal/langdetect",
 }
 
 func repoRoot(t *testing.T) string {
@@ -121,8 +121,9 @@ func TestVersionsMoveWithTheExtractors(t *testing.T) {
 	}
 }
 
-// A file of no language is versioned only when it is read by its format (a
-// gettext catalogue); any other is never stale by its version.
+// A file of no language is versioned by its format when it is read by one (a
+// gettext catalogue), and by the build's rules for naming files otherwise: one
+// an earlier build could not name is read again once.
 func TestForFileVersionsCataloguesByFormat(t *testing.T) {
 	if ForFile("", "locale/de/messages.PO") != Of("gettext") || ForFile("", "po/app.pot") != Of("gettext") {
 		t.Errorf("a catalogue is not versioned by its format")
@@ -133,7 +134,7 @@ func TestForFileVersionsCataloguesByFormat(t *testing.T) {
 	if !Stale(Of(""), "", "po/de.po") || Stale(Of("gettext"), "", "po/de.po") {
 		t.Errorf("a catalogue's staleness is not decided by its format's version")
 	}
-	if Stale("", "", "notes.txt") || !Stale("0.0", "go", "a.go") {
-		t.Errorf("Stale changed the rule for files of no language or of a language")
+	if !Stale("15.0", "", "notes.txt") || Stale(Of(""), "", "notes.txt") || !Stale("0.0", "go", "a.go") {
+		t.Errorf("Stale is not decided by the version recorded with a file")
 	}
 }

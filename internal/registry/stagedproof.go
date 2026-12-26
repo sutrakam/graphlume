@@ -190,7 +190,7 @@ func (r *Registry) ReferencesInPaths(ctx context.Context, runID int64, paths []s
 		return err
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT sr.id, f.path, sr.start_line, sr.start_col, sr.receiver_kind, sr.name, sr.resolution = 'resolved', sr.resolution_source = 'compiler'
+		SELECT sr.id, f.path, sr.start_line, sr.start_col, sr.receiver_kind, sr.name, sr.resolution = 'resolved', sr.resolution_source = 'compiler', sr.kind
 		  FROM files f
 		  JOIN symbol_references sr ON sr.file_id = f.id
 		 WHERE f.index_run_id = ? AND f.path IN (SELECT value FROM json_each(?))
@@ -202,7 +202,7 @@ func (r *Registry) ReferencesInPaths(ctx context.Context, runID int64, paths []s
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var s RefSite
-		if err := rows.Scan(&s.ID, &s.Path, &s.Line, &s.Col, &s.ReceiverKind, &s.Name, &s.Resolved, &s.ByCompiler); err != nil {
+		if err := rows.Scan(&s.ID, &s.Path, &s.Line, &s.Col, &s.ReceiverKind, &s.Name, &s.Resolved, &s.ByCompiler, &s.Kind); err != nil {
 			return fmt.Errorf("registry: references in paths: scan: %w", err)
 		}
 		if err := fn(s); err != nil {

@@ -33,6 +33,15 @@ const (
 	// (200 a second); a checkpoint is never retried on the tick, only after a
 	// RESTART readers defeated, and then on walGuardBackoff and longer.
 	walGuardInterval = 5 * time.Millisecond
+	// walGuardIdleInterval is how often it looks at a log that nothing
+	// writes: 200 looks a second kept 2% of a core busy in a watch that had
+	// nothing to do. A write by this process ends the pause at once
+	// (beforeWrite), and one by another process is seen within it; that
+	// process has a guard of its own.
+	walGuardIdleInterval = 250 * time.Millisecond
+	// walGuardQuiet is how long a log is left alone before the guard slows
+	// down: longer than the gaps between the commits of one index run.
+	walGuardQuiet = time.Second
 	// walGuardBusy is how long one RESTART waits for readers to leave the log.
 	walGuardBusy = 2 * time.Second
 	// walGuardBackoff is the pause after a RESTART that readers defeated. It
@@ -99,6 +108,12 @@ type walGuard struct {
 	defeats       atomic.Int64
 	guardUntil    atomic.Int64
 	backstopUntil atomic.Int64
+	// asleep is set while the guard waits walGuardIdleInterval, and wake ends
+	// that wait.
+	asleep atomic.Bool
+	wake   chan struct{}
+	// looks counts the times the guard looked at the log.
+	looks atomic.Int64
 	// checkpoints counts the checkpoints the guard and the backstop ran.
 	checkpoints atomic.Int64
 }
@@ -141,7 +156,7 @@ func (g *walGuard) backstopHeldOff() bool {
 // d.guard (checkpointWAL serialises on it), so the field is written before the
 // goroutine exists rather than by the caller after it has started.
 func startWALGuard(d *DB) {
-	g := &walGuard{db: d, quit: make(chan struct{}), done: make(chan struct{})}
+	g := &walGuard{db: d, quit: make(chan struct{}), done: make(chan struct{}), wake: make(chan struct{}, 1)}
 	d.guard = g
 	go g.run()
 }
@@ -157,39 +172,70 @@ func (g *walGuard) stop() {
 
 func (g *walGuard) run() {
 	defer close(g.done)
-	t := time.NewTicker(walGuardInterval)
+	t := time.NewTimer(walGuardInterval)
 	defer t.Stop()
+	var size int64
+	var mod, changed time.Time
 	for {
 		select {
 		case <-g.quit:
 			return
 		case <-t.C:
+		case <-g.wake:
+			changed = time.Now()
 		}
-		// An open write pass holds the write transaction the checkpoint
-		// would need; the pass's own end checkpoints (CheckpointPassive).
-		if g.db.autocheckpointOff.Load() || (g.db.hub != nil && g.db.hub.current() != nil) {
-			continue
-		}
+		g.looks.Add(1)
 		fi, err := os.Stat(g.db.path + "-wal")
-		if err != nil {
-			continue
+		if err == nil {
+			if fi.Size() != size || !fi.ModTime().Equal(mod) {
+				size, mod, changed = fi.Size(), fi.ModTime(), time.Now()
+			}
+			g.look(fi)
 		}
-		if fi.Size() < WALGuardThresholdBytes {
-			// Idle: no write for idleCheckpointAfter and a log left behind.
-			// A TRUNCATE that readers turn away leaves the checkpoint
-			// pending: it is retried on the same backoff, so an oversized
-			// log (past JournalSizeLimitBytes) is not forgotten.
-			if fi.Size() == 0 || time.Since(fi.ModTime()) < idleCheckpointAfter {
-				g.note(true)
-				continue
-			}
-			if !g.heldOff() {
-				g.note(g.idleTruncate())
-			}
-			continue
+		// Slow down only for a log that is small and still: an oversized one
+		// is waiting for a gap between readers, which only a short tick sees.
+		idle := time.Since(changed) >= walGuardQuiet && (err != nil || size < WALGuardThresholdBytes)
+		g.asleep.Store(idle)
+		if idle {
+			t.Reset(walGuardIdleInterval)
+		} else {
+			t.Reset(walGuardInterval)
+		}
+	}
+}
+
+// look checkpoints the log fi describes if it is due.
+func (g *walGuard) look(fi os.FileInfo) {
+	// An open write pass holds the write transaction the checkpoint
+	// would need; the pass's own end checkpoints (CheckpointPassive).
+	if g.db.autocheckpointOff.Load() || (g.db.hub != nil && g.db.hub.current() != nil) {
+		return
+	}
+	if fi.Size() < WALGuardThresholdBytes {
+		// Idle: no write for idleCheckpointAfter and a log left behind.
+		// A TRUNCATE that readers turn away leaves the checkpoint
+		// pending: it is retried on the same backoff, so an oversized
+		// log (past JournalSizeLimitBytes) is not forgotten.
+		if fi.Size() == 0 || time.Since(fi.ModTime()) < idleCheckpointAfter {
+			g.note(true)
+			return
 		}
 		if !g.heldOff() {
-			g.restart()
+			g.note(g.idleTruncate())
+		}
+		return
+	}
+	if !g.heldOff() {
+		g.restart()
+	}
+}
+
+// writing ends the guard's idle pause: this process is about to write.
+func (g *walGuard) writing() {
+	if g.asleep.Load() {
+		select {
+		case g.wake <- struct{}{}:
+		default:
 		}
 	}
 }
@@ -226,7 +272,11 @@ func (g *walGuard) restart() bool {
 // without that, every write past the limit waited two seconds for a
 // checkpoint that could not succeed (30 writes, 61 s).
 func (g *walGuard) beforeWrite() {
-	if g == nil || g.db.autocheckpointOff.Load() || (g.db.hub != nil && g.db.hub.current() != nil) {
+	if g == nil {
+		return
+	}
+	g.writing()
+	if g.db.autocheckpointOff.Load() || (g.db.hub != nil && g.db.hub.current() != nil) {
 		return
 	}
 	if fi, err := os.Stat(g.db.path + "-wal"); err != nil || fi.Size() < walWriterLimitBytes {

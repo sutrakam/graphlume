@@ -109,7 +109,7 @@ and its write-ahead log, and refuses, touching nothing, when it does not.
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			dbPath := g.DBPath()
 			if _, err := os.Stat(dbPath); err != nil {
-				return fmt.Errorf("no index at %s: run 'graphlume init'", dbPath)
+				return fmt.Errorf("no index at %s: run 'graphlume init --index'", dbPath)
 			}
 			checks := compactIndex(cmd.Context(), cmd, g, dbPath)
 			for _, c := range checks {

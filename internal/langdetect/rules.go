@@ -57,6 +57,10 @@ type extRule struct {
 	// all, which is what a plain-text file is.
 	noGrammar bool
 
+	// otherwise is the language when nothing settles it, where the library's
+	// answer is right for a minority of the files.
+	otherwise string
+
 	// quiet marks an extension whose plain reading is safe when no rule
 	// matched, so the file is not reported as ambiguous. A `.h` with no C++ or
 	// Objective-C construct in it is, for the purpose of parsing it, C.
@@ -75,7 +79,7 @@ func (r *extRule) unsettled(byName string) Result {
 	switch {
 	case r.noGrammar, byName == "":
 		return Result{}
-	case r.quiet:
+	case r.quiet, r.otherwise != "":
 		return Result{Language: byName, Method: ByExtension}
 	default:
 		return Result{Language: byName, Method: ByAmbiguousExtension}
@@ -236,6 +240,30 @@ func glslMarkers() []marker {
 		at("#version", `[ \t]+\d`), at("layout", `[ \t]*\(`), at("uniform", `[ \t]+\w`),
 		at("void", `[ \t]+main[ \t]*\(`),
 	}
+}
+
+// flexMarkers: the section divider, a verbatim block or an option line of a
+// flex or bison grammar. None of them starts a line in the languages that
+// share those extensions.
+func flexMarkers() []marker {
+	return []marker{col0("%%", `[ \t]*$`), col0("%{", `[ \t]*$`), col0("%option", `[ \t]`), col0("%token", `[ \t<]`)}
+}
+
+// lispForm is a line that opens a Lisp form or a `;;` comment.
+func lispForm() []marker { return []marker{col0("("), at(";;"), col0("; "), col0("#|")} }
+
+// shaderOnly reads a shared extension as GLSL when the file is a shader, and
+// leaves it with no language when it is not.
+func shaderOnly() *extRule {
+	return &extRule{noGrammar: true, content: []contentRule{is("glsl", glslMarkers()...)}}
+}
+
+// unitOnly reads a shared extension as a systemd unit when it has a section
+// one has.
+func unitOnly() *extRule {
+	return &extRule{noGrammar: true, content: []contentRule{
+		is("desktop", col0("[Unit]"), col0("[Install]"), col0("[Path]"), col0("[Match]"), col0("[Network]"), col0("[NetDev]")),
+	}}
 }
 
 var (
@@ -616,5 +644,112 @@ func buildRules() map[string]*extRule {
 				has(`library("`),
 			),
 		}},
+
+		// .conf — nginx, Hyprland, a sectioned file (supervisord, php-fpm), or
+		// any of the hundred formats a daemon invents. The library says
+		// Hyprland for every one. An nginx directive ends with `;`, which
+		// tells its blocks from HOCON's; a Hyprland file is known by its
+		// keywords.
+		".conf": {otherwise: PlainText, content: []contentRule{
+			is("nginx",
+				at("server", `[ \t]*\{`), at("location", `[ \t]+[^{]*\{`), at("upstream", `[ \t]+[\w.-]+[ \t]*\{`),
+				at("http", `[ \t]*\{`), at("events", `[ \t]*\{`), at("map", `[ \t]+\$\S+[ \t]+\$\w+[ \t]*\{`),
+				at("listen", `[ \t]+[^;]+;`), at("server_name", `[ \t]+[^;]+;`), at("gzip", `(_\w+)?[ \t]+[^;]+;`),
+				at("proxy_", `\w+[ \t]+[^;]+;`), at("fastcgi_", `\w+[ \t]+[^;]+;`), at("uwsgi_", `\w+[ \t]+[^;]+;`),
+				at("ssl_", `\w+[ \t]+[^;]+;`), at("add_header", `[ \t]+[^;]+;`), at("limit_", `\w+[ \t]+[^;]+;`),
+				at("client_", `\w+[ \t]+[^;]+;`), at("access_log", `[ \t]+[^;]+;`), at("log_format", `[ \t]`),
+			).and(onLine(";", `[^#]*;[ \t]*(\}[ \t]*)*(#.*)?$`)),
+			is("hyprlang",
+				at("$mod", `\w*[ \t]*=`), at("$mainMod", `[ \t]*=`), at("monitor", `[ \t]*=[ \t]*[^,]*,`),
+				at("bind", `[a-z]*[ \t]*=[^,]*,`), at("exec-once", `[ \t]*=`), at("windowrule", `(v2)?[ \t]*=`),
+				at("decoration", `[ \t]*\{`), at("animations", `[ \t]*\{`), at("dwindle", `[ \t]*\{`),
+				at("wallpaper", `[ \t]*=[ \t]*[^,]*,`), at("hyprctl"),
+			),
+			is("ini", col0("[", `[A-Za-z][^\]\[{}"]*\][ \t]*([;#].*)?$`)),
+		}},
+
+		// .ll — LLVM assembly, or a flex scanner. After Linguist.
+		".ll": {quiet: true, content: []contentRule{is(PlainText, flexMarkers()...)}},
+
+		// .yy — a GameMaker project file, which is JSON, or a bison grammar.
+		".yy": {quiet: true, content: []contentRule{is(PlainText, flexMarkers()...)}},
+
+		// .l — Lisp, a flex scanner, or a manual page of section l.
+		".l": {quiet: true, content: []contentRule{
+			is(PlainText, append(flexMarkers(), col0(".TH "), col0(".SH "), col0(`.\"`))...),
+		}},
+
+		// .x — a linker script, a Sun RPC (XDR) interface, a Logos tweak, an
+		// Alex scanner. The library says linker script; one is known by the
+		// commands it is made of (after Linguist).
+		".x": {otherwise: PlainText, content: []contentRule{
+			is("linkerscript",
+				at("SECTIONS", `[ \t]*(\{|$)`), at("MEMORY", `[ \t]*(\{|$)`), at("PHDRS", `[ \t]*(\{|$)`),
+				at("ENTRY", `[ \t]*\(`), at("OUTPUT_ARCH", `[ \t]*\(`), at("OUTPUT_FORMAT", `[ \t]*\(`),
+				at("PROVIDE", `(_HIDDEN)?[ \t]*\(`), at("EXTERN", `[ \t]*\(`), at("INCLUDE", `[ \t]+[\w./-]+[ \t]*$`),
+			),
+		}},
+
+		// .rest — reStructuredText, or requests for an HTTP client. A request
+		// line names a full URL or the protocol; one with a bare path is told
+		// from a heading of an API reference by the client's own syntax.
+		".rest": {quiet: true, content: []contentRule{
+			is("http", httpRequest(`[ \t]+(https?://|\{\{|/\S*[ \t]+HTTP/\d)`)...),
+			is("http", httpRequest(`[ \t]+/`)...).and(
+				col0("###", `([ \t]|$)`), col0("@", `\w+[ \t]*=`), col0("Host:"), col0("Content-Type:"), col0("Accept:"), col0("Authorization:")),
+		}},
+
+		// .cl — Common Lisp, or OpenCL C, which the C grammar reads. After
+		// Linguist.
+		".cl": {quiet: true, content: []contentRule{
+			is("commonlisp", lispForm()...),
+			is("c", append(cPreprocessor(),
+				at("__kernel", `[ \t]*`), at("kernel", `[ \t]+void\b`), has("__global", `[ \t]`), has("get_global_id("),
+				at("/*"), at("//"), at("typedef", `[ \t]+struct\b`), at("inline", `[ \t]+\w`))...),
+		}},
+
+		// .cls — an Apex class, a LaTeX document class or a Visual Basic 6
+		// class module.
+		".cls": {quiet: true, content: []contentRule{
+			is(PlainText,
+				at(`\NeedsTeXFormat`), at(`\ProvidesClass`), at(`\LoadClass`), at(`\RequirePackage`), at(`\newcommand`),
+				at(`\DeclareOption`), at(`\def`), at(`\ProvidesExplClass`),
+				opens("VERSION 1.0 CLASS"), at("Attribute VB_Name"), at("Option Explicit"),
+			),
+		}},
+
+		// .d — D, a DTrace script, or the dependency list a C compiler writes
+		// for make. After Linguist.
+		".d": {quiet: true, content: []contentRule{
+			is(PlainText,
+				opens("#!/usr/sbin/dtrace"), at("#pragma D "),
+				col0("BEGIN", `[ \t]*(\{|$)`), col0("END", `[ \t]*(\{|$)`), col0("dtrace:::"),
+				onLine(":", `[A-Za-z_$][\w$*.-]*:[\w.*$-]*:[\w.*+\[\]:-]*:[\w-]*[ \t]*[,/{]?`),
+				at("provider", `[ \t]+\w+[ \t]*\{`), col0("profile:::"),
+				onLine(".o:", `[^:]+\.o:([ \t]|$)`), onLine(".o :", `[^:]+\.o[ \t]:([ \t]|$)`),
+			),
+		}},
+
+		// .vsh — a V script or a GLSL vertex shader.
+		".vsh": {quiet: true, content: []contentRule{
+			is("glsl", join(glslMarkers(), []marker{at("attribute", `[ \t]+\w`), at("varying", `[ \t]+\w`), word("gl_Position")})...),
+		}},
+
+		// Shader stages under extensions other files use as well.
+		".comp": shaderOnly(), ".mesh": shaderOnly(), ".task": shaderOnly(),
+		".vp": shaderOnly(), ".fp": shaderOnly(), ".vs": shaderOnly(),
+
+		// systemd units under extensions other files use as well.
+		".target": unitOnly(), ".path": unitOnly(), ".network": unitOnly(), ".netdev": unitOnly(), ".link": unitOnly(),
 	}
+}
+
+// httpRequest is a request line of an HTTP client file: a method in the first
+// column followed by rest.
+func httpRequest(rest string) []marker {
+	var out []marker
+	for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"} {
+		out = append(out, col0(m, rest))
+	}
+	return out
 }

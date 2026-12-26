@@ -2,7 +2,6 @@ package hookrouter
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -80,8 +79,7 @@ func (r *Router) shellSearch(ctx context.Context, in Input, cmd string) *Output 
 			return nil
 		}
 	}
-	text, ok := r.lookupAnswer(ctx, pattern, fmt.Sprintf("GraphLume: %s is an indexed definition; the index has where it is defined and called. "+
-		"Your search runs as written; this is only added to it. "+callersCaveat+"\n", pattern), true)
+	text, ok := r.lookupAnswer(ctx, pattern, r.searchHead(ctx, in, pattern, "written"), true)
 	if !ok || ctx.Err() != nil {
 		return nil
 	}

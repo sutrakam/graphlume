@@ -10,7 +10,6 @@ package compress
 
 import (
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -58,15 +57,27 @@ func CodeTokens(s string) int {
 
 // Run shortens raw.
 func Run(raw string, o Options) string {
+	out, _ := Shorten(raw, o)
+	return out
+}
+
+// Shorten is Run, and reports whether a part of raw is missing from what it
+// returns. Passing tests and repeated lines, which are counted and carry
+// nothing, are not a part that is missing.
+func Shorten(raw string, o Options) (string, bool) {
 	if o.MaxTokens <= 0 {
 		o.MaxTokens = 1200
 	}
-	s := excerpt(strings.ToValidUTF8(raw, "\uFFFD"))
+	raw = strings.ToValidUTF8(raw, "\uFFFD")
+	diff := isDiff(o.Args)
+	s := excerpt(raw, diff)
+	whole := CollapseBlobs(s)
+	cut := len(s) != len(raw) || whole != s
 	var out string
-	if isDiff(o.Args) {
-		out = CollapseBlobs(clean(s))
+	if diff {
+		out = clean(whole)
 	} else {
-		lines := Filter(CollapseBlobs(s))
+		lines := Filter(whole)
 		lines = Group(lines, o.Symbol)
 		out = strings.Join(Deduplicate(lines), "\n")
 		// Naming the definitions can make a short output longer than it was.
@@ -77,7 +88,21 @@ func Run(raw string, o Options) string {
 		}
 	}
 	out = strings.Trim(ScrubSecrets(out), "\n")
-	return Budget(out, o.MaxTokens)
+	if len(out) <= o.MaxTokens*4 {
+		return out, cut
+	}
+	if diff {
+		return budgetDiff(out, o.MaxTokens*4), true
+	}
+	least := ""
+	if strings.Contains(out, "\n"+skimStopped+"\n") {
+		least = "at least "
+	}
+	out, left := budget(out, o.MaxTokens*4)
+	if left > 0 {
+		out += fmt.Sprintf("\n[%s%d of the lines left out tell of a failure]", least, left)
+	}
+	return out, true
 }
 
 // What is read of an output too long to read whole: far more than any budget
@@ -87,8 +112,9 @@ const (
 	tailBytes = 768 << 10
 )
 
-// excerpt is s's beginning and end, cut at line ends, when s is very long.
-func excerpt(s string) string {
+// excerpt is s's beginning and end, cut at line ends, and what Skim keeps of
+// the part between them, when s is very long.
+func excerpt(s string, diff bool) string {
 	if len(s) <= headBytes+tailBytes {
 		return s
 	}
@@ -103,7 +129,8 @@ func excerpt(s string) string {
 		head = strings.ToValidUTF8(s[:headBytes], "") + "\n"
 		a = headBytes
 	}
-	return head + Gap(strings.Count(s[a:b], "\n"), b-a) + "\n" + tail
+	between, _ := skim(strings.NewReader(s[a:b]), diff) // a string is read without an error
+	return head + between + tail
 }
 
 // Gap is the line that stands for what is left out: how many lines, or how
@@ -129,10 +156,17 @@ var (
 	// the two-character forms.
 	ansi = relazy.New("\x1b\\[[0-?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b\n]*(?:\x07|\x1b\\\\)?|\x1b[PX^_][^\x1b\n]*(?:\x1b\\\\)?|\x1b[ -/]*[0-~]")
 
-	passing = relazy.New(`^\s*(?:--- PASS: |✓ |✔ |√ )|^\S+::\S+ PASSED\b|^test \S.* \.\.\. ok$`)
+	passing = relazy.New(`^\s*(?:--- PASS: |✓ |✔ |√ )|^\S+::\S+ PASSED\b|^test \S.* \.\.\. ok$|` +
+		`^\[INFO\] Tests run: \d+, Failures: 0, Errors: 0, Skipped: \d+, Time elapsed: .* in \S+$`)
 	chatter = relazy.New(`^\s*=== (?:RUN|PAUSE|CONT|NAME)\b|^go: (?:downloading|finding|extracting) |^\?\s+\S+\s+\[no test files\]|` +
-		`^\s*(?:Downloading|Downloaded|Fetching|Resolving|Receiving objects|Counting objects|Compressing objects|Unpacking objects|Resolving deltas)\b.*(?:\d+%|\d+ ?[kMG]i?B)|^npm (?:http|timing|sill|verb) `)
-	skipped = relazy.New(`^\s*--- SKIP: |^\S+::\S+ SKIPPED\b`)
+		`^\s*(?:Downloading|Downloaded|Fetching|Resolving|Receiving objects|Counting objects|Compressing objects|Unpacking objects|Resolving deltas)\b.*(?:\d+%|\d+ ?[kMG]i?B)|^npm (?:http|timing|sill|verb) |` +
+		`^(?:\[INFO\] )?(?:Downloading|Downloaded) from \S+: |^\[INFO\] Running \S+$`)
+	skipped = relazy.New(`^\s*--- SKIP: |^\S+::\S+ SKIPPED\b|^\s*ok \d+\b.*# (?i:skip)`)
+	// tapOK is a test that passed in the Test Anything Protocol. Without the
+	// dash it is one only in an output that has a plan.
+	tapOK      = relazy.New(`^\s*ok \d+(?: - .*| #.*)?$`)
+	tapOKPlain = relazy.New(`^\s*ok \d+\b`)
+	tapPlan    = relazy.New(`(?m)^\s*(?:TAP version \d+|1\.\.\d+)\s*$`)
 	// progress is a line that is only a spinner, or only a bar with how far it
 	// is. A line with words beside the figure says something and is kept.
 	progress = relazy.New(`^\s*[\x{2800}-\x{28FF}◐◓◑◒]\s.*$|` +
@@ -178,17 +212,21 @@ const foldOK = 8
 func Filter(s string) []string {
 	var out []string
 	s, status := overwrite(s)
+	ok := tapOK
+	if tapPlan.MatchString(s) {
+		ok = tapOKPlain
+	}
 	passed, skips, oks, lastOK := 0, 0, 0, -1
 	var slowest string
 	var slow float64
 	for _, l := range strings.Split(s, "\n") {
 		l = strings.TrimRight(l, " \t")
 		switch {
-		case passing.MatchString(l):
-			passed++
-			continue
 		case skipped.MatchString(l):
 			skips++
+			continue
+		case passing.MatchString(l), ok.MatchString(l):
+			passed++
 			continue
 		case chatter.MatchString(l), dots.MatchString(l), isProgress(l):
 			status++
@@ -558,80 +596,129 @@ func Deduplicate(lines []string) []string {
 
 // ---------------------------------------------------------------- 4. budget
 
-// telling is a line worth keeping from the middle of a long output.
-var telling = relazy.New(`(?i)\b(?:error|fail(?:ed|ure)?|panic|fatal|exception|undefined|cannot|assert\w*|expected|traceback)\b|^\s*--- FAIL|^E\s`)
-
 var omitted = relazy.New(`^\[\.\.\. (\d{1,9}) lines omitted \.\.\.\]$`)
 
 const (
-	// maxPicks is how many telling lines are kept from the middle.
+	// maxPicks is how many lines are kept from the middle for what they say.
 	maxPicks = 24
 	// gapCost is room for one "[... N lines omitted ...]" line.
 	gapCost = 36
+	// leftCost is room for the line that counts the failures left out.
+	leftCost = 72
 )
 
 // Budget fits s in maxTokens: the beginning, the end, and between them the
-// lines that name an error, with each gap counted.
+// lines that tell of a failure, then those that may, then warnings, with each
+// gap counted.
 func Budget(s string, maxTokens int) string {
-	limit := maxTokens * 4
-	if len(s) <= limit {
+	if len(s) <= maxTokens*4 {
 		return s
 	}
-	lines := strings.Split(s, "\n")
+	out, _ := budget(s, maxTokens*4)
+	return out
+}
+
+// budget is Budget for an s longer than limit bytes. It says how many lines
+// that tell of a failure are left out all the same, and has kept room for the
+// line that tells the reader.
+func budget(s string, limit int) (string, int) {
+	f := newFit(s, limit)
+	left := f.pick()
+	f.rest()
+	return f.String(), left
+}
+
+// fit is a long output of which some lines are kept.
+type fit struct {
+	lines       []string
+	keep        []bool
+	shortened   []bool // a line of which the end is missing
+	limit, used int
+	head, tail  int // the lines before head and from tail on are kept
+}
+
+// newFit keeps the beginning and the end of s, with room left in limit.
+func newFit(s string, limit int) *fit {
+	f := &fit{lines: strings.Split(s, "\n"), limit: limit, used: gapCost}
+	f.keep, f.shortened = make([]bool, len(f.lines)), make([]bool, len(f.lines))
 	// No one line may take the budget.
 	most := max(limit/4, 80)
-	for i, l := range lines {
+	for i, l := range f.lines {
 		if len(l) > most {
 			cut := strings.ToValidUTF8(l[:most-40], "")
-			lines[i] = fmt.Sprintf("%s [... %d bytes omitted ...]", cut, len(l)-len(cut))
+			f.lines[i], f.shortened[i] = fmt.Sprintf("%s [... %d bytes omitted ...]", cut, len(l)-len(cut)), true
 		}
 	}
-	keep := make([]bool, len(lines))
-	used := gapCost
-	take := func(i, room int) bool {
-		if keep[i] || used+len(lines[i])+1 > room {
-			return false
+	for f.head < len(f.lines) && f.take(f.head, limit*30/100) {
+		f.head++
+	}
+	f.tail = len(f.lines)
+	f.back(limit * 75 / 100)
+	return f
+}
+
+func (f *fit) take(i, room int) bool {
+	if f.keep[i] || f.used+len(f.lines[i])+1 > room {
+		return false
+	}
+	f.keep[i] = true
+	f.used += len(f.lines[i]) + 1
+	return true
+}
+
+func (f *fit) back(room int) {
+	for f.tail > f.head && f.take(f.tail-1, room) {
+		f.tail--
+	}
+}
+
+// rest gives what is left to the end, where a run says how it finished.
+func (f *fit) rest() { f.back(f.limit) }
+
+// pick keeps the lines of the middle that matter most, and says how many that
+// tell of a failure it could not.
+func (f *fit) pick() int {
+	var by [failing + 1][]int
+	for i := f.head; i < f.tail; i++ {
+		if w := weigh(f.lines[i]); w != plain {
+			by[w] = append(by[w], i)
 		}
-		keep[i] = true
-		used += len(lines[i]) + 1
-		return true
 	}
-	head := 0
-	for head < len(lines) && take(head, limit*30/100) {
-		head++
+	if len(by[failing]) > 0 {
+		f.used += leftCost
 	}
-	tail := len(lines)
-	for tail > head && take(tail-1, limit*75/100) {
-		tail--
-	}
-	var picks []int
-	for i := head; i < tail; i++ {
-		if telling.MatchString(lines[i]) {
-			picks = append(picks, i)
+	picks, left := 0, 0
+	for w := failing; w > plain && left == 0; w-- {
+		for _, i := range by[w] {
+			gap := gapCost
+			if i > 0 && f.keep[i-1] || i+1 < len(f.keep) && f.keep[i+1] {
+				gap = 0 // next to a line that is kept: no gap more
+			}
+			if picks == maxPicks || !f.take(i, f.limit-gap) {
+				left++
+				continue
+			}
+			f.used += gap
+			picks++
+		}
+		if w == failing && left > 0 {
+			return left
 		}
 	}
-	if len(picks) > maxPicks {
-		picks = picks[:maxPicks]
-	}
-	sort.Ints(picks)
-	for _, i := range picks {
-		used += gapCost
-		if !take(i, limit) {
-			break
-		}
-	}
-	// What is left goes to the end, where a run says how it finished.
-	for tail > head && take(tail-1, limit) {
-		tail--
-	}
+	return 0
+}
+
+func (f *fit) String() string {
 	var b strings.Builder
-	for i := 0; i < len(lines); {
+	for i := 0; i < len(f.lines); {
 		n, hidden := 0, 0
-		for i+n < len(lines) && !keep[i+n] {
+		for i+n < len(f.lines) && !f.keep[i+n] {
 			// A line standing for others counts as those.
-			if m := omitted.FindStringSubmatch(lines[i+n]); m != nil {
+			if m := omitted.FindStringSubmatch(f.lines[i+n]); m != nil {
 				k, _ := strconv.Atoi(m[1])
 				hidden += k - 1
+			} else if f.lines[i+n] == skimStopped {
+				hidden--
 			}
 			n++
 		}
@@ -640,7 +727,7 @@ func Budget(s string, maxTokens int) string {
 			i += n
 			continue
 		}
-		b.WriteString(lines[i])
+		b.WriteString(f.lines[i])
 		b.WriteByte('\n')
 		i++
 	}

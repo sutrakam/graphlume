@@ -50,7 +50,7 @@ import (
 type emptyArgs struct{}
 
 type fileOutlineArgs struct {
-	Path string `json:"path" jsonschema:"File path to outline (relative to repo root or absolute). Prunes implementation bodies to reduce token size while preserving all types, structs, interfaces, signatures, and docstrings. Files outside the repository and files under .graphlume/ or .git/ are refused."`
+	Path string `json:"path" jsonschema:"File path to outline (relative to repo root or absolute). Prunes implementation bodies to reduce token size while preserving all types, structs, interfaces, signatures, and the first line of each comment. Files outside the repository and files under .graphlume/ or .git/ are refused."`
 }
 
 type minimizeDiffArgs struct {
@@ -78,6 +78,21 @@ type symbolRefArgs struct {
 	minConfidenceArg
 
 	freshArg
+}
+
+// definitionArgs is symbolRefArgs with whole, which definition alone takes.
+type definitionArgs struct {
+	symbolRefArgs
+	Whole bool `json:"whole,omitempty" jsonschema:"Every line of the definition, not an excerpt."`
+}
+
+// getDefinition is the definition tool: getSymbol, or readSymbol when asked
+// for the whole of it.
+func (s *Server) getDefinition(ctx context.Context, req *sdk.CallToolRequest, args definitionArgs) (*sdk.CallToolResult, *Response, error) {
+	if args.Whole && strings.TrimSpace(args.Name) != "" {
+		return s.readSymbol(ctx, req, readSymbolArgs{Tool: "definition", Name: args.Name, Path: args.Path, Line: args.Line})
+	}
+	return s.getSymbol(ctx, req, args.symbolRefArgs)
 }
 
 // relationArgs is symbolRefArgs for a tool that lists the relationships of the
@@ -425,10 +440,25 @@ func toolDescriptions() map[string]string {
 			"to search rather than concluding it is absent.",
 
 		"definition": "Get a symbol's definition with a bounded source excerpt and its immediate relationships. " +
-			"Call this after symbol instead of reading the whole file. The excerpt may be truncated; the " +
-			"response says so when it is, so check that rather than assuming you have the full body.",
+			"Call this after symbol instead of reading the whole file. A truncated excerpt says so; " +
+			"whole=true returns the full body.",
 
-		"explore": "Deep-dive on a symbol in one call: its definition with a bounded verbatim source excerpt, " +
+		"read_symbol": "Read one symbol whole: every line of its definition, verbatim, from the file as it is on disk, with " +
+			"the symbol_hash an edit can name so it is refused if the symbol changed meanwhile. Use it before editing, " +
+			"in place of reading the file. When several definitions share the name, pass path and line. A symbol too " +
+			"long for one answer is kept, and the answer names the sandbox_id to read the rest with.",
+
+		"memory_search": "Find what earlier agents noted about this code: gotchas, decisions, bug fixes and patterns, each tied to " +
+			"a symbol or a file and marked stale once that code changed. query takes words (without it, the newest notes); " +
+			"within narrows to a directory or file and kind to one type (note, gotcha, decision, bugfix, pattern). Rows carry the " +
+			"start of each note; pass one's number as name for all of it. A note is what an agent wrote, not proved by the index.",
+
+		"sandbox_query": "Read part of an output that was kept because it was too long to show: a command's log or a cut " +
+			"answer. sandbox_id names it; without one the kept outputs are listed. kind is summary (the default; grep when query is given), head, tail, " +
+			"lines (limit lines from line), grep (lines matching the regular expression in query) or json (the value at " +
+			"the path in query, such as packages[0].name; without query, the document's shape). Credentials were removed when it was kept.",
+
+		"explore": "Deep-dive on a symbol in one call: its definition (whole when 80 lines or fewer), covering tests, " +
 			"upstream callers (each with a confidence tier: 'exact' is compiler-proven; 'high', 'medium', " +
 			"'low' are inferred), downstream callees, blast-radius impact reach and linked HTTP routes. " +
 			"An empty callers result is ambiguous and does not prove absence of callers; confirm with " +
@@ -551,7 +581,7 @@ func toolDescriptions() map[string]string {
 
 		"outline": "Get a token-efficient structural outline of a source file by pruning " +
 			"implementation bodies while preserving all imports, types, interfaces, structs, function " +
-			"signatures, and docstrings. Use this instead of reading an entire large file when you only " +
+			"signatures, and the first line of each comment. Use this instead of reading an entire large file when you only " +
 			"need to inspect declarations, API contracts, or symbol signatures. The answer reports the " +
 			"reduction it measured.",
 
@@ -792,7 +822,7 @@ func (s *Server) registerTools() error {
 	addTool(s, allowed, &sdk.Tool{
 		Name:        "definition",
 		Description: descs["definition"],
-	}, s.getSymbol)
+	}, s.getDefinition)
 
 	s.registerExplore(allowed)
 
@@ -1009,7 +1039,7 @@ func (s *Server) getProjectOverview(ctx context.Context, req *sdk.CallToolReques
 			recovered))
 	}
 	resp.Rules = &RuleDocuments{DenyList: s.denyList(ctx), Policy: s.policyRules()}
-	resp.Notes = append(resp.Notes, ruleNotes(resp.Rules)...)
+	resp.Notes = append(resp.Notes, s.ruleNotes(resp.Rules)...)
 	return s.reply(ctx, req, resp)
 }
 
@@ -1168,6 +1198,17 @@ func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 		resp.Notes = append(resp.Notes,
 			"Not found. The name must match exactly; use search for partial matches.")
 		if args.Offset == 0 {
+			// A kind or a folder narrows the lookup, and then the name may be
+			// defined outside it: the files are named and nothing more is said.
+			if args.Kind != "" || args.Within != "" {
+				if where := s.unparsedWhere(ctx, runID, args.Name); where != "" {
+					resp.Notes = append(resp.Notes, fmt.Sprintf("The name also occurs in %s, "+
+						"which the index holds as text only and reads no definitions from.", where))
+				}
+			} else if lead, note := s.unparsedNaming(ctx, runID, args.Name); lead != "" {
+				resp.Summary = lead
+				resp.Notes = append(resp.Notes, note)
+			}
 			if note := s.localeKeyNote(ctx, args.Name); note != "" {
 				resp.Notes = append(resp.Notes, note)
 			}
@@ -1703,6 +1744,8 @@ func (s *Server) getFileOutline(ctx context.Context, req *sdk.CallToolRequest, a
 		return failFrom(err, "prune file %q: %v", args.Path, err)
 	}
 
+	pruned, cut := prune.ShortenComments(args.Path, pruned)
+
 	origLen := len(src)
 	prunedLen := len(pruned)
 	var savedPct float64
@@ -1724,10 +1767,13 @@ func (s *Server) getFileOutline(ctx context.Context, req *sdk.CallToolRequest, a
 				Kind:    "file_outline",
 				Path:    args.Path,
 				Why:     "structural AST pruning (bodies stripped, signatures preserved)",
-				Excerpt: f.maskValues(string(pruned)),
+				Excerpt: f.redacted(string(pruned)),
 			},
 		},
 		wholeExcerpt: true,
+	}
+	if cut > 0 {
+		resp.Notes = append(resp.Notes, fmt.Sprintf("%d comment(s) are cut to their first line (…); read_symbol gives a definition with all of its comment.", cut))
 	}
 	resp.captureReads = []string{config.CaptureFields}
 	return s.reply(ctx, req, resp)

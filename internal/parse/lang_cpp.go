@@ -1,6 +1,10 @@
 package parse
 
-import "strings"
+import (
+	"strings"
+
+	ts "github.com/odvcencio/gotreesitter"
+)
 
 // C++: the C declarations plus classes, enums and out-of-line members.
 //
@@ -24,6 +28,11 @@ import "strings"
 //     calls in its body were the enclosing namespace's. The node spans the
 //     parameter list too, so the name is cut before it (cppOperatorName):
 //     `operator bool`, as `operator==` is named.
+//   - A pure virtual member, `virtual int find(int) = 0;`, has no body to be
+//     defined by: the declaration is the only place an abstract class says it
+//     has the member, and a call through a pointer to that class is a call of
+//     it. Other declarations stay out, since their definition is elsewhere,
+//     and so does a pure destructor, which must be defined.
 func init() {
 	registerNameFix("cpp", cppOperatorName)
 	registerDefinitions("cpp", `
@@ -59,6 +68,13 @@ func init() {
   (qualified_identifier (operator_cast) @name .)
   (qualified_identifier (qualified_identifier (operator_cast) @name .) .)
 ] body: (_) @_body (#not-match? @_body "^=")) @definition.method
+
+(field_declaration [
+  (function_declarator [(field_identifier) (operator_name)] @name)
+  (pointer_declarator (function_declarator [(field_identifier) (operator_name)] @name))
+  (pointer_declarator (pointer_declarator (function_declarator [(field_identifier) (operator_name)] @name)))
+  (reference_declarator (function_declarator [(field_identifier) (operator_name)] @name))
+] default_value: (number_literal) @_zero (#eq? @_zero "0")) @definition.method
 
 (type_definition (type_identifier) @name .) @definition.type
 (type_definition (function_declarator (parenthesized_declarator (pointer_declarator (type_identifier) @name)))) @definition.type
@@ -107,4 +123,49 @@ func cppOperatorName(name string) string {
 		return name
 	}
 	return "operator " + strings.Join(strings.Fields(rest[:i]), " ")
+}
+
+// templateParamsOf is the type parameters of the C++ template that a class or
+// function is the body of: `Impl` for `template <class Impl> class P { .. }`.
+func (w *shWalker) templateParamsOf(n *ts.Node) map[string]string {
+	parent := n.Parent()
+	if parent == nil || parent.Type(w.lang) != "template_declaration" {
+		return nil
+	}
+	var out map[string]string
+	params := parent.ChildByFieldName("parameters", w.lang)
+	if params == nil {
+		return nil
+	}
+	for i := 0; i < params.NamedChildCount(); i++ {
+		p := params.NamedChild(i)
+		if p == nil {
+			continue
+		}
+		switch p.Type(w.lang) {
+		case "type_parameter_declaration", "optional_type_parameter_declaration", "variadic_type_parameter_declaration":
+			if name := p.NamedChild(0); name != nil && name.Type(w.lang) == "type_identifier" {
+				if out == nil {
+					out = map[string]string{}
+				}
+				out[w.text(name)] = ""
+			}
+		}
+	}
+	return out
+}
+
+// templateParam reports whether a C++ type name is a parameter of a template
+// the scope is in: any class can stand there, and a class that happens to have
+// the parameter's name is not what a value of that type is.
+func (w *shWalker) templateParam(scope int, name string) bool {
+	if name == "" || (w.language != "cpp" && w.language != "cuda") {
+		return false
+	}
+	for i := scope; i >= 0 && i < len(w.scopes); i = w.scopes[i].parent {
+		if _, ok := w.scopes[i].generics[name]; ok {
+			return true
+		}
+	}
+	return false
 }

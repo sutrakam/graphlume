@@ -313,13 +313,17 @@ func resolveTarget(ctx stdctx.Context, s *session, name, path string) (registry.
 	}
 	if len(syms) == 0 {
 		hint := "use 'graphlume search' for partial matches"
+		held := ""
+		if files := textOnlyNaming(ctx, s, name); len(files) > 0 {
+			held = "; " + textOnlySentence(files)
+		}
 		if near, ferr := s.reg.FuzzySymbols(ctx, s.runID, name, "", 3); ferr == nil {
 			if names := suggestionNames(near); len(names) > 0 {
 				hint = "did you mean " + strings.Join(names, ", ") + "?"
 			}
 		}
 		return registry.SymbolHit{}, nil, classed(errNotFound, fmt.Errorf(
-			"no symbol named %q in the index; names must match exactly — %s", name, hint))
+			"no symbol named %q in the index%s; names must match exactly — %s", name, held, hint))
 	}
 
 	if path != "" {
@@ -332,6 +336,29 @@ func resolveTarget(ctx stdctx.Context, s *session, name, path string) (registry.
 	}
 	mostReferencedFirst(ctx, s, syms)
 	return syms[0], syms, nil
+}
+
+// textOnlyNaming lists up to three files that hold name and that no
+// definition is read from: the definition may be in one of them, so a miss
+// must name them. Nil when there is none, or the lookup fails: the miss is then
+// stated as it was.
+func textOnlyNaming(ctx stdctx.Context, s *session, name string) []registry.FileNote {
+	files, err := s.reg.UnparsedFilesNaming(ctx, s.runID, name, 3)
+	if err != nil {
+		return nil
+	}
+	return files
+}
+
+// textOnlySentence says that the name occurs in files, and why they yielded no
+// definition.
+func textOnlySentence(files []registry.FileNote) string {
+	where := make([]string, len(files))
+	for i, f := range files {
+		where[i] = fmt.Sprintf("%s (%s)", f.Path, f.Detail)
+	}
+	return "the name occurs in " + strings.Join(where, ", ") +
+		", which the index holds as text only and reads no definitions from"
 }
 
 // Kinds an agent tool prefers when a name has several definitions, as
@@ -444,6 +471,10 @@ carry no searchable text, and secrets are redacted before storage.
 
 This searches TEXT. To find a definition by name, use 'graphlume symbol'.
 
+A phrase in plain words ("validate webhook signatures") that few files hold in
+full also lists the definitions whose name, comment or body uses some of the
+words, ranked with the calls between them. No model is used.
+
 --expand adds identifier names you believe the code uses, searched as the
 search tool's expand parameter is: weighted below the query's own words, and a
 file only they find is listed when it matches two of them, tagged
@@ -474,24 +505,42 @@ discovery_mode=agent_expansion.`,
 			if len(expand) > 0 {
 				return searchExpanded(cmd, g, s, query, match, expand, limit)
 			}
-			matches, err := s.reg.SearchFiles(ctx, match, limit)
+			// Enough to tell a search few files answer from a short page.
+			matches, err := s.reg.SearchFiles(ctx, match, max(limit, devmcp.FewFiles))
 			if err != nil {
 				return fmt.Errorf("search: %w", err)
 			}
 			if matches == nil {
 				matches = []registry.FileMatch{}
 			}
+			few := len(matches) < devmcp.FewFiles
+			matches = matches[:min(len(matches), max(limit, 0))]
+			var defs []devctx.BehaviorMatch
+			if room := limit - len(matches); few && room > 0 && devctx.WantsBehavior(query) {
+				if defs, err = devctx.SearchBehavior(ctx, s.reg, s.runID, query, min(room, devmcp.BehaviorItems), nil); err != nil {
+					return fmt.Errorf("search: %w", err)
+				}
+			}
 
 			if g.JSON {
-				return emitJSON(cmd.OutOrStdout(), map[string]any{
-					"query": query, "index_revision": s.runID, "matches": matches,
-				})
+				doc := map[string]any{"query": query, "index_revision": s.runID, "matches": matches}
+				if len(defs) > 0 {
+					doc["definitions"] = defs
+				}
+				return emitJSON(cmd.OutOrStdout(), doc)
 			}
 
 			out := termSafeWriter(cmd.OutOrStdout())
+			if len(defs) > 0 {
+				defer printBehavior(out, defs)
+			}
+			if len(matches) == 0 && len(defs) > 0 {
+				fmt.Fprintf(out, "No file holds every word of %q.\n", query)
+				return nil
+			}
 			if len(matches) == 0 {
 				fmt.Fprintf(out, "No files match %q.\n", query)
-				fmt.Fprintln(out, "\nSearch covers indexed files only; generated and oversized files carry no text.")
+				fmt.Fprintln(out, "\n"+devmcp.SearchCoverage)
 				fmt.Fprintln(out, "Try a shorter term — identifiers are indexed by their parts.")
 				return nil
 			}
@@ -508,6 +557,16 @@ discovery_mode=agent_expansion.`,
 	cmd.Flags().IntVarP(&limit, "limit", "n", 20, "maximum files to report")
 	cmd.Flags().StringSliceVar(&expand, "expand", nil, "identifier names the code may use, comma-separated (at most 12)")
 	return cmd
+}
+
+// printBehavior lists the definitions a search in plain words found.
+func printBehavior(out io.Writer, defs []devctx.BehaviorMatch) {
+	fmt.Fprintln(out, "\nDefinitions that match some of the words, best first:")
+	tw := tabwriter.NewWriter(out, 0, 8, 2, ' ', 0)
+	for _, m := range defs {
+		fmt.Fprintf(tw, "  %s\t%s:%d\t%s\n", m.Name, m.FilePath, m.StartLine, m.Why())
+	}
+	_ = tw.Flush()
 }
 
 // searchExpanded is search with --expand: the query's full-text list fused
@@ -631,12 +690,24 @@ same rule as callers and callees). With --fuzzy an empty answer is exit 0.`,
 			if len(syms) == 0 && !fuzzy {
 				miss = &ExitCodeError{Code: 1, Silent: true, Err: fmt.Errorf("found no definition named %q in the index", name)}
 			}
+			var held []registry.FileNote
+			if len(syms) == 0 {
+				held = textOnlyNaming(ctx, s, name)
+			}
 			if g.JSON {
-				if err := emitJSON(cmd.OutOrStdout(), map[string]any{
+				doc := map[string]any{
 					"name": name, "kind": kind, "index_revision": s.runID, "fuzzy": fuzzy,
 					"symbols": syms, "suggestions": suggestionNames(suggestions),
 					"redirects": redirects,
-				}); err != nil {
+				}
+				if len(held) > 0 {
+					paths := make([]string, len(held))
+					for i, f := range held {
+						paths[i] = f.Path
+					}
+					doc["text_only_files"] = paths
+				}
+				if err := emitJSON(cmd.OutOrStdout(), doc); err != nil {
 					return err
 				}
 				return miss
@@ -647,6 +718,9 @@ same rule as callers and callees). With --fuzzy an empty answer is exit 0.`,
 				fmt.Fprintf(out, "Found no definition named %q in the index.\n", name)
 				if kind != "" {
 					fmt.Fprintf(out, "\nThe --kind filter was %q; try without it.\n", kind)
+				}
+				if len(held) > 0 {
+					fmt.Fprintf(out, "\nThis is not an absence: %s.\n", textOnlySentence(held))
 				}
 				if names := suggestionNames(suggestions); len(names) > 0 {
 					fmt.Fprintf(out, "\nDid you mean: %s\n", strings.Join(names, ", "))
@@ -1120,7 +1194,11 @@ func renderPack(w io.Writer, pack devctx.Pack, showExcluded bool) {
 	fmt.Fprintf(w, "Understood as: %s\n\n", pack.Interpretation)
 
 	if len(pack.Items) == 0 {
-		fmt.Fprintln(w, "Nothing matched this task.")
+		if n := len(pack.TextMatches); n > 0 {
+			fmt.Fprintf(w, "No definition matched this task; %d file(s) hold its words.\n", n)
+		} else {
+			fmt.Fprintln(w, "Nothing matched this task.")
+		}
 	} else {
 		tw := tabwriter.NewWriter(w, 0, 8, 2, ' ', 0)
 		fmt.Fprintln(tw, "KIND\tNAME\tLOCATION\tWHY")

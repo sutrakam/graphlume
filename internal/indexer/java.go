@@ -150,9 +150,11 @@ func javaBuildArgs(p Project) []string {
 func KotlinCovered(p Project) bool { return javaBuildTool(p) == "gradle" }
 
 // JavaLanguageFamily is the file languages scip-java reads for this project:
-// Java and Scala always, Kotlin only where KotlinCovered.
+// Java always, Kotlin only where KotlinCovered. Scala never: the documentation
+// of the pinned release (v0.14.1, docs/getting-started.md) lists Java and
+// Kotlin, and no Scala and no sbt.
 func JavaLanguageFamily(p Project) map[string]bool {
-	fam := map[string]bool{"java": true, "scala": true}
+	fam := map[string]bool{"java": true}
 	if KotlinCovered(p) {
 		fam["kotlin"] = true
 	}

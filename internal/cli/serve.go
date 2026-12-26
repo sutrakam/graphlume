@@ -289,6 +289,7 @@ someone other than you.`,
 				Estate:      estateFile,
 				// Over stdio the client is this machine's own user.
 				ListAllProjects: httpAddr == "",
+				KeepOutputs:     httpAddr == "",
 				SessionMode:     serveSessionMode(httpAddr, stateless),
 			}
 			if profileFlag != "" {

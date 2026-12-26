@@ -15,11 +15,13 @@ import (
 //	new \App\Http\Request(..)     class name as written, its kind scope
 //	Http\Utils::modify(..)        a static call; the receiver is the class
 //	\App\Http\Query::build(..)
+//	\App\Text\slug(..)           a function; the receiver is its namespace as
+//	Text\slug(..)                written, its kind path
 //
 // The name is kept as written, backslashes and all: a relative one is read
 // against the file's `use` declarations and its namespace, and a leading
-// backslash makes it fully qualified, which only the resolver can tell apart.
-// A namespaced function (`Http\helper()`) is left as it was.
+// backslash makes it fully qualified, which only the resolver can tell apart. A
+// function of the global namespace (`\strlen()`) is left without a name.
 func phpQualifiedShape(pre, kind, name string) (callShape, bool) {
 	switch {
 	case strings.HasSuffix(pre, `\`) && isConstruction(kind):
@@ -28,6 +30,8 @@ func phpQualifiedShape(pre, kind, name string) (callShape, bool) {
 			return callShape{}, false
 		}
 		return callShape{kind: model.ReceiverScope, receiver: written}, true
+	case strings.HasSuffix(pre, `\`) && strings.TrimSuffix(pre, `\`) != "" && phpClassName(pre+name):
+		return callShape{kind: model.ReceiverPath, receiver: strings.TrimSuffix(pre, `\`)}, true
 	case strings.HasSuffix(pre, "::"):
 		recv := strings.TrimSpace(pre[:len(pre)-2])
 		if !strings.Contains(recv, `\`) || !phpClassName(recv) {

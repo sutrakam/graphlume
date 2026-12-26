@@ -109,18 +109,18 @@ func (s *Server) registerResources() {
 		Name:     "deny-list",
 		Title:    "Files GraphLume will not offer, and files not to read",
 		MIMEType: "application/json",
-		Description: "The secret-bearing file rules (never listed, excerpted or served) and the " +
+		Description: s.describedFor("The secret-bearing file rules (never listed, excerpted or served) and the " +
 			"do_not_read rules (generated, vendored, lock or oversized), with this index's files " +
-			"that match them. The same document is on overview's structured result under rules.",
+			"that match them. The same document is on overview's structured result under rules."),
 	}, s.readDenyListResource)
 	s.sdk.AddResource(&sdk.Resource{
 		URI:      resourcePolicy,
 		Name:     "policy",
 		Title:    "Active policy rules",
 		MIMEType: "application/json",
-		Description: "The policy: block of .graphlume.yml this server runs with: each configured " +
+		Description: s.describedFor("The policy: block of .graphlume.yml this server runs with: each configured " +
 			"rule type, its SARIF id and its settings. The same document is on overview's " +
-			"structured result under rules.",
+			"structured result under rules."),
 	}, s.readPolicyResource)
 	s.sdk.AddResource(&sdk.Resource{
 		URI:         resourceStatus,
@@ -272,16 +272,22 @@ func (s *Server) policyRules() *PolicyRules {
 }
 
 // ruleNotes are overview's two lines naming the documents.
-func ruleNotes(docs *RuleDocuments) []string {
+func (s *Server) ruleNotes(docs *RuleDocuments) []string {
+	full := func(field, uri string) string {
+		if s.textOnly() {
+			return "Full document: resource " + uri + "."
+		}
+		return "Full document: " + field + " in this answer, or resource " + uri + "."
+	}
 	deny := docs.DenyList
 	files := fmt.Sprintf("%d indexed file(s) not to read (generated, vendored, lock or oversized)", deny.DoNotRead.FilesTotal)
 	if deny.DoNotRead.Unresolved != "" {
 		files = "the indexed files not to read are unresolved: " + deny.DoNotRead.Unresolved
 	}
 	denyNote := fmt.Sprintf("Deny list: %s, and %d file name(s), %d extension(s), %d directory name(s) and %d "+
-		"name pattern(s) GraphLume never offers. Full document: rules.deny_list in this answer, or resource %s.",
+		"name pattern(s) GraphLume never offers. %s",
 		files, len(deny.SecretBearing.Names), len(deny.SecretBearing.Extensions),
-		len(deny.SecretBearing.Directories), len(deny.SecretBearing.Families), resourceDenyList)
+		len(deny.SecretBearing.Directories), len(deny.SecretBearing.Families), full("rules.deny_list", resourceDenyList))
 
 	pol := docs.Policy
 	policyNote := "Policy: no policy: block in .graphlume.yml, so no rule is checked."
@@ -292,6 +298,6 @@ func ruleNotes(docs *RuleDocuments) []string {
 		}
 		policyNote = "Policy: rules configured in .graphlume.yml: " + strings.Join(names, ", ") + "."
 	}
-	policyNote += " Full document: rules.policy in this answer, or resource " + resourcePolicy + "."
+	policyNote += " " + full("rules.policy", resourcePolicy)
 	return []string{denyNote, policyNote}
 }

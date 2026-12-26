@@ -252,7 +252,7 @@ const fileEdgesSQL = `SELECT s.file_id,
 // definitions, through idx_symbols_name. INDEXED BY and CROSS JOIN start each
 // count from the named files.
 func scopedFileDefinitionsSQL(n int) string {
-	return `SELECT s.file_id, COUNT(*) FROM symbols s INDEXED BY idx_symbols_file
+	return `SELECT s.file_id, COUNT(*) FROM symbols s INDEXED BY idx_symbols_file_name
 	 WHERE s.index_run_id = ? AND s.kind IN (` + codeKinds + `)
 	   AND s.file_id IN (` + placeholders(n) + `)
 	 GROUP BY s.file_id`

@@ -9,7 +9,9 @@ not recorded. A namespace itself is (package), and so are `using` aliases
 ## Declarations
 
 A method declared in a class and defined elsewhere is recorded once, where it
-is defined. A prototype without a body is never a definition here.
+is defined. A prototype without a body is not a definition here, except
+a pure virtual function (`virtual int find(int) = 0;`), which is the member an
+interface declares.
 
 ## Conditional compilation
 

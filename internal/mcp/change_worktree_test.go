@@ -120,7 +120,7 @@ func TestDiffAliasStillWorks(t *testing.T) {
 	if a.IsError || b.IsError {
 		t.Fatalf("compress_diff: %s\ndiff: %s", resultText(a), resultText(b))
 	}
-	if resultText(a) != resultText(b) {
+	if withoutStanding(resultText(a)) != withoutStanding(resultText(b)) {
 		t.Errorf("alias answers differently:\n%s\n---\n%s", resultText(a), resultText(b))
 	}
 	door := newFullServer(t, seedChain, withProfile(config.MCPCompact))

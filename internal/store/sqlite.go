@@ -43,6 +43,8 @@ type Options struct {
 	// memName names an in-memory database instead of a fresh name; the
 	// migrated template uses it so new memory stores can copy it.
 	memName string
+	// rolledBack: a dead transaction was undone and this is the second try.
+	rolledBack bool
 }
 
 // DB wraps a *sql.DB with GraphLume's connection policy applied.
@@ -187,6 +189,9 @@ func (d *DB) Close() error {
 	return err
 }
 
+// ErrEmptyFile is the cause of ErrCorrupt for a file with nothing in it.
+var ErrEmptyFile = errors.New("the file is empty")
+
 // Open opens (creating if needed) a store and applies connection pragmas.
 //
 // It does not migrate; call Migrate explicitly so callers decide when schema
@@ -202,6 +207,9 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 		if err := refuseLinks(path); err != nil {
 			return nil, err
 		}
+		if err := refuseForeignJournal(path); err != nil {
+			return nil, err
+		}
 	}
 
 	if path != "" {
@@ -210,7 +218,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 		// legitimately empty (the schema is written when it is created), so
 		// it is a truncated or interrupted one and is reported as corrupt.
 		if fi, err := os.Stat(path); err == nil && fi.Size() == 0 {
-			return nil, &ErrCorrupt{Path: path, Cause: errors.New("the file is empty")}
+			return nil, &ErrCorrupt{Path: path, Cause: ErrEmptyFile}
 		}
 	}
 
@@ -318,6 +326,12 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 			var n int
 			if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master`).Scan(&n); err != nil {
 				_ = db.Close()
+				if opts.ReadOnly && needsRollback(err) && !opts.rolledBack {
+					if rerr := rollBackDeadTransaction(ctx, path); rerr == nil {
+						opts.rolledBack = true
+						return Open(ctx, opts)
+					}
+				}
 				if IsCorrupt(err) {
 					return nil, &ErrCorrupt{Path: path, Cause: err}
 				}
@@ -716,8 +730,8 @@ func (e *ErrLinkedIndexPath) Error() string {
 		"Nothing was opened or written: remove the link and run the command again", e.Path)
 }
 
-// refuseLinks refuses path when its directory, the file itself or its -wal or
-// -shm is a symbolic link. SQLite follows a link at every one of them, and a
+// refuseLinks refuses path when its directory, the file itself or its -wal,
+// -shm or -journal is a symbolic link. SQLite follows a link at every one of them, and a
 // repository can commit .graphlume, or a file in it, as a link to anywhere
 // the user can write. Only the last two levels are checked: the directories
 // above the index's are the user's own path to the repository, which may
@@ -727,7 +741,7 @@ func refuseLinks(path string) error {
 	if fi, err := os.Lstat(dir); err == nil && (fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir()) {
 		return &ErrLinkedIndexPath{Path: dir}
 	}
-	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+	for _, p := range []string{path, path + "-wal", path + "-shm", path + "-journal"} {
 		if fi, err := os.Lstat(p); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 			return &ErrLinkedIndexPath{Path: p}
 		}

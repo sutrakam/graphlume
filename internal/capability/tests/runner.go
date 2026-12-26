@@ -95,6 +95,28 @@ func (root RootWorkspace) ReadFile(rel string) ([]byte, bool) {
 	return b, err == nil
 }
 
+// readOnce is a Workspace that asks ws for each file once, absent files
+// included. It lasts for one plan, so a build file edited afterwards is read
+// again by the next.
+type readOnce struct {
+	ws   Workspace
+	read map[string]readResult
+}
+
+type readResult struct {
+	content []byte
+	ok      bool
+}
+
+func (o readOnce) ReadFile(rel string) ([]byte, bool) {
+	r, done := o.read[rel]
+	if !done {
+		r.content, r.ok = o.ws.ReadFile(rel)
+		o.read[rel] = r
+	}
+	return r.content, r.ok
+}
+
 // MinimalCommands writes the commands that run hits, strongest signal first.
 //
 // Only runnable tests are planned (see TestHit.Runnable): a helper in a test
@@ -123,6 +145,9 @@ func MinimalCommands(hits []TestHit, ws Workspace) TestPlan {
 		wholeFile bool
 	}
 	groups := map[string]*group{}
+	// Every test looks for its runner's build file from its own directory up
+	// to the root, and tests share those directories.
+	ws = readOnce{ws: ws, read: map[string]readResult{}}
 	var plan TestPlan
 	for _, h := range hits {
 		if !h.Runnable {
@@ -454,6 +479,70 @@ func (c RunCommand) CommandLine() string {
 		return c.Command
 	}
 	return "cd " + ShellQuote(c.Dir) + " && " + c.Command
+}
+
+// Wider is the narrowest command line of at most limit bytes that runs every
+// test of c and may run others: its files or their folders, its package or its
+// class. When none fits it is the one that runs everything in Dir.
+func (c RunCommand) Wider(limit int) string {
+	var last string
+	for _, cmd := range c.wider() {
+		w := c
+		w.Command = cmd
+		if last = w.CommandLine(); len(last) <= limit {
+			break
+		}
+	}
+	return last
+}
+
+// wider is the commands Wider chooses from, the narrowest first.
+func (c RunCommand) wider() []string {
+	var files, dirs []string
+	seen := map[string]bool{}
+	for _, f := range c.Files {
+		rel := relTo(c.Dir, f)
+		files = append(files, shellQuote(rel))
+		if d := path.Dir(rel); !seen[d] {
+			seen[d] = true
+			dirs = append(dirs, shellQuote(d))
+		}
+	}
+	inFiles, inDirs := strings.Join(files, " "), strings.Join(dirs, " ")
+	switch c.Runner {
+	case RunnerGo:
+		// One command is one package, so one folder.
+		pkg := "."
+		if inDirs != "." && inDirs != "" {
+			pkg = shellQuote("./" + path.Dir(relTo(c.Dir, c.Files[0])))
+		}
+		cmd := "go test -race " + pkg
+		if strings.Contains(c.Command, " -bench ") {
+			cmd += " -bench ."
+		}
+		return []string{cmd}
+	case RunnerPytest:
+		return []string{"python -m pytest " + inFiles, "python -m pytest " + inDirs, "python -m pytest"}
+	case RunnerJest:
+		return []string{"npx jest --runTestsByPath " + inFiles, "npx jest " + inDirs, "npx jest"}
+	case RunnerVitest:
+		return []string{"npx vitest run " + inFiles, "npx vitest run " + inDirs, "npx vitest run"}
+	case RunnerMaven:
+		// 'Class#method+method' without the methods.
+		_, selection, _ := strings.Cut(c.Command, "-Dtest=")
+		class, _, _ := strings.Cut(strings.Trim(selection, "'"), "#")
+		return []string{"mvn test -Dtest=" + shellQuote(class), "mvn test"}
+	case RunnerGradle:
+		// The first --tests 'Class.method' without the method.
+		gradle, rest, _ := strings.Cut(c.Command, " --tests ")
+		first, _, _ := strings.Cut(rest, " ")
+		class := strings.Trim(first, "'")
+		if i := strings.LastIndexByte(class, '.'); i > 0 {
+			class = class[:i]
+		}
+		return []string{gradle + " --tests " + shellQuote(class), gradle}
+	}
+	return []string{c.Command}
 }
 
 // shellQuote quotes s for a POSIX shell when it needs quoting.

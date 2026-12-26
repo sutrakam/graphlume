@@ -25,16 +25,24 @@ const (
 	PostHookCommand = "graphlume hook post-tool"
 	// PostHookMatcher is a regular expression, anchored because Claude Code
 	// runs matchers unanchored: "Read" alone would also match mcp__x__ReadFile.
-	PostHookMatcher = "^(Read|Edit|Write|MultiEdit|mcp__graphlume__.*)$"
+	PostHookMatcher = "^(Bash|Read|Edit|Write|MultiEdit|mcp__graphlume__.*)$"
 	// PostEditMatcher is the entry an install from before the edit check
 	// gains for the edit tools alone.
 	PostEditMatcher = "^(Edit|Write|MultiEdit)$"
+	// PostBashMatcher is the entry an install from before repeated shell
+	// output was left out gains.
+	PostBashMatcher = "^Bash$"
 	// FreshnessHookCommand is the SessionStart hook, and the PostToolUse hook
 	// after a Bash git commit, merge or rebase, that add a line when the index
 	// is behind HEAD or has diverged from it. They never index.
 	FreshnessHookCommand = "graphlume hook freshness"
 	// FreshnessHookMatcher is anchored for the reason PostHookMatcher is.
 	FreshnessHookMatcher = "^Bash$"
+	// CallerHookCommand tells the server which calls a helper agent makes
+	// (graphlume hook caller): the call itself does not say.
+	CallerHookCommand = "graphlume hook caller"
+	// CallerHookMatcher is anchored for the reason PostHookMatcher is.
+	CallerHookMatcher = "^mcp__graphlume__.*$"
 	// HookMCPServer and HookMCPTool are what the mcp_tool form of the hook
 	// calls: the server init registers, and the tool serve adds for it.
 	HookMCPServer = "graphlume"
@@ -77,6 +85,9 @@ func (h Hook) OursSession() bool {
 // OursFreshness reports whether h runs GraphLume's freshness hook, as a
 // SessionStart or PostToolUse entry.
 func (h Hook) OursFreshness() bool { return h.runs("freshness") }
+
+// OursCaller reports whether h runs GraphLume's caller hook.
+func (h Hook) OursCaller() bool { return h.runs("caller") }
 
 func (h Hook) runs(sub string) bool {
 	f := strings.Fields(h.Command)
@@ -232,7 +243,7 @@ const HookMCPKeys = "2"
 // substitution from the hook input.
 func hookMCPEntry() string {
 	return fmt.Sprintf(`{"matcher": %q, "hooks": [{"type": "mcp_tool", "server": %q, "tool": %q, "input": {`+
-		`"tool_name": "${tool_name}", "cwd": "${cwd}", "session_id": "${session_id}", `+
+		`"tool_name": "${tool_name}", "cwd": "${cwd}", "session_id": "${session_id}", "agent_id": "${agent_id}", `+
 		`"file_path": "${tool_input.file_path}", "pattern": "${tool_input.pattern}", "path": "${tool_input.path}", `+
 		`"command": "${tool_input.command}", "offset": "${tool_input.offset}", "limit": "${tool_input.limit}", `+
 		`"pages": "${tool_input.pages}", "glob": "${tool_input.glob}", "type": "${tool_input.type}", `+
@@ -263,7 +274,20 @@ func SetHookMCP(data []byte) ([]byte, error) {
 	return addEntry(data, preTool, hookMCPEntry())
 }
 
-// SetHooksMCP is SetHookMCP then SetPostHook: what `init --claude --hook=mcp`
+// SetCallerHook returns data with the caller hook added to PreToolUse; a file
+// that already has it comes back as it is.
+func SetCallerHook(data []byte) ([]byte, error) {
+	have, err := PreToolHooks(data)
+	if err != nil {
+		return nil, err
+	}
+	if slices.ContainsFunc(have, Hook.OursCaller) {
+		return data, nil
+	}
+	return addEntry(data, preTool, hookEntry(CallerHookMatcher, CallerHookCommand))
+}
+
+// SetHooksMCP is SetHookMCP and the three command hooks: what `init --claude --hook=mcp`
 // writes.
 func SetHooksMCP(data []byte) ([]byte, error) {
 	data, err := SetHookMCP(data)
@@ -273,32 +297,41 @@ func SetHooksMCP(data []byte) ([]byte, error) {
 	if data, err = SetPostHook(data); err != nil {
 		return nil, err
 	}
-	return SetFreshnessHook(data)
+	if data, err = SetFreshnessHook(data); err != nil {
+		return nil, err
+	}
+	return SetCallerHook(data)
 }
 
 // SetPostHook returns data with GraphLume's PostToolUse recorder added after
-// every other. A file that already has one covering Edit comes back as it
-// is; one from before the edit check gains a second entry for the edit tools
-// alone, so nothing of the user's is rewritten.
+// every other. A file that already has one covering Edit and Bash comes back
+// as it is; an older one gains an entry for the tools it lacks, so nothing of
+// the user's is rewritten.
 func SetPostHook(data []byte) ([]byte, error) {
 	have, err := PostToolHooks(data)
 	if err != nil {
 		return nil, err
 	}
-	ours, edit := false, false
+	ours, edit, bash := false, false, false
 	for _, h := range have {
 		if h.OursPost() {
 			ours = true
 			edit = edit || h.Covers("Edit")
+			bash = bash || h.Covers("Bash")
 		}
 	}
-	switch {
-	case ours && edit:
-		return data, nil
-	case ours:
-		return addEntry(data, postTool, hookEntry(PostEditMatcher, PostHookCommand))
+	if !ours {
+		return addEntry(data, postTool, hookEntry(PostHookMatcher, PostHookCommand))
 	}
-	return addEntry(data, postTool, hookEntry(PostHookMatcher, PostHookCommand))
+	if !edit {
+		if data, err = addEntry(data, postTool, hookEntry(PostEditMatcher, PostHookCommand)); err != nil {
+			return nil, err
+		}
+	}
+	if !bash {
+		return addEntry(data, postTool, hookEntry(PostBashMatcher, PostHookCommand))
+	}
+	return data, nil
 }
 
 // SetFreshnessHook returns data with the freshness hook added to SessionStart
@@ -324,7 +357,7 @@ func SetFreshnessHook(data []byte) ([]byte, error) {
 	return addEntry(data, postTool, hookEntry(FreshnessHookMatcher, FreshnessHookCommand))
 }
 
-// SetHooks is SetHook, SetPostHook and SetFreshnessHook: what `init --claude`
+// SetHooks is SetHook, SetPostHook, SetFreshnessHook and SetCallerHook: what `init --claude`
 // writes.
 func SetHooks(data []byte) ([]byte, error) {
 	data, err := SetHook(data)
@@ -334,7 +367,10 @@ func SetHooks(data []byte) ([]byte, error) {
 	if data, err = SetPostHook(data); err != nil {
 		return nil, err
 	}
-	return SetFreshnessHook(data)
+	if data, err = SetFreshnessHook(data); err != nil {
+		return nil, err
+	}
+	return SetCallerHook(data)
 }
 
 // addEntry appends entry to hooks.<event>, creating what is missing.
@@ -378,6 +414,9 @@ func addEntry(data []byte, event, entry string) ([]byte, error) {
 func RemoveHook(data []byte) ([]byte, error) {
 	data, err := removeOurs(data, preTool, PreToolHooks, Hook.Ours)
 	if err != nil {
+		return nil, err
+	}
+	if data, err = removeOurs(data, preTool, PreToolHooks, Hook.OursCaller); err != nil {
 		return nil, err
 	}
 	if data, err = removeOurs(data, postTool, PostToolHooks, Hook.OursPost); err != nil {

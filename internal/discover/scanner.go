@@ -107,10 +107,14 @@ type Report struct {
 	SkippedLines int64  `json:"skipped_lines"`
 	Indexed      bool   `json:"indexed"`
 	// HookRegistered is Options.HookRegistered.
-	HookRegistered bool         `json:"hook_registered"`
-	Already        Optimized    `json:"already_optimized"`
-	Shell          []Family     `json:"missed_shell"`
-	Navigation     []Navigation `json:"missed_navigation"`
+	HookRegistered bool      `json:"hook_registered"`
+	Already        Optimized `json:"already_optimized"`
+	// Sources is where the text of the counted calls came from, the largest
+	// first. Repeated is how much of it the same agent already had.
+	Sources    []Source     `json:"sources"`
+	Repeated   int64        `json:"repeated_tokens"`
+	Shell      []Family     `json:"missed_shell"`
+	Navigation []Navigation `json:"missed_navigation"`
 	// Missed is the sum of every estimated saving, listed or not.
 	Missed int64  `json:"estimated_tokens_missed"`
 	Basis  string `json:"basis"`
@@ -172,6 +176,8 @@ func globEscape(p string) string {
 type call struct {
 	session, tool, target string
 	whole                 bool // a Read of a whole file, a Grep nothing narrows
+	chained               bool // a Bash command with more than one program in it
+	counted               bool // only its size is of interest: the hook answered it, or could not
 }
 
 type scan struct {
@@ -186,12 +192,14 @@ type scan struct {
 	reads   map[string]*Navigation
 	greps   map[[2]string]*Navigation // session, pattern
 	files   map[string]*hookindex.File
+	sources map[string]*Source
+	shown   shownLines
 }
 
 // Scan reads the transcripts and reports.
 func Scan(ctx context.Context, o Options) (*Report, error) {
 	s := &scan{
-		o: o, rep: &Report{Repo: o.Root, Indexed: o.Index != nil, HookRegistered: o.HookRegistered, Basis: basis, Shell: []Family{}, Navigation: []Navigation{}},
+		o: o, rep: &Report{Repo: o.Root, Indexed: o.Index != nil, HookRegistered: o.HookRegistered, Basis: basis, Shell: []Family{}, Navigation: []Navigation{}, Sources: []Source{}},
 		router:  &hookrouter.Router{Root: o.Root, Config: o.Config, Binary: "graphlume"},
 		rewrote: map[[2]string]string{}, seen: map[string]bool{}, pending: map[string]call{},
 		shell: map[string]*Family{}, reads: map[string]*Navigation{}, greps: map[[2]string]*Navigation{}, files: map[string]*hookindex.File{},
@@ -203,7 +211,7 @@ func Scan(ctx context.Context, o Options) (*Report, error) {
 		// A row with an exit code is a wrapped command's own, under a hash of
 		// its words; the routing decision is the one that names the call.
 		if r.ExitCode == nil && r.Route != hookledger.RoutePassthrough {
-			s.rewrote[[2]string{r.Session, r.Hash}] = r.Route
+			s.rewrote[[2]string{hookledger.MainSession(r.Session), r.Hash}] = r.Route
 		}
 		s.rep.Already.Saved += saved(r)
 	}
@@ -244,6 +252,7 @@ func (s *scan) file(ctx context.Context, path string) error {
 		return err
 	}
 	defer func() { _ = f.Close() }()
+	s.shown = shownLines{} // each transcript is one agent's, with a context of its own
 	r := bufio.NewReaderSize(f, 64<<10)
 	for {
 		line, skipped, err := readLine(r)
@@ -384,7 +393,7 @@ func (s *scan) use(session string, b block) {
 	}
 	switch b.Name {
 	case "Bash":
-		c.target, c.whole = in.Command, !in.Background
+		c.target, c.whole, c.chained = in.Command, !in.Background, hookrouter.Chained(in.Command)
 	case "Read":
 		c.target, c.whole = in.FilePath, none(in.Offset, in.Limit, in.Pages)
 	case "Grep":
@@ -404,19 +413,17 @@ func (s *scan) use(session string, b block) {
 	switch route {
 	case hookledger.RouteWrap, hookledger.RouteDiff:
 		s.rep.Already.Commands++
-		return
+		c.counted = true
 	case hookledger.RouteRead:
 		if c.whole {
 			s.rep.Already.Reads++
-			return
+			c.counted = true
 		}
 	case hookledger.RouteGrep:
 		s.rep.Already.Greps++
-		return
+		c.counted = true
 	}
-	if !c.whole {
-		return
-	}
+	c.counted = c.counted || !c.whole
 	// A result that never comes (a call that was interrupted) must not hold
 	// its place for ever.
 	s.pending[b.ID] = c
@@ -428,6 +435,10 @@ func (s *scan) use(session string, b block) {
 }
 
 func (s *scan) result(ctx context.Context, c call, out string) {
+	s.where(c, out)
+	if c.counted {
+		return
+	}
 	switch c.tool {
 	case "Bash":
 		s.bash(c, out)
@@ -507,6 +518,7 @@ func (s *scan) grep(ctx context.Context, c call, out string) {
 func (s *scan) finish() {
 	rep := s.rep
 	rep.Already.Saved /= 4
+	s.finishSources()
 	for _, f := range s.shell {
 		f.Tokens, f.Saving = f.Tokens/4, f.Saving/4
 		if !f.Configured {

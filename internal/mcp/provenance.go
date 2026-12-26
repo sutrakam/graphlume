@@ -101,6 +101,9 @@ type Provenance struct {
 	// commit comparison, which applyDisk restates once the files on disk
 	// were compared; what applyRefresh put around it stays.
 	commitCaveat string
+
+	// staleCaveat is the part of Caveat that names the files changed on disk.
+	staleCaveat string
 }
 
 // Freshness values.

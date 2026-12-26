@@ -152,7 +152,17 @@ func checkResult(res *Result, src []byte) error {
 	for _, r := range res.References {
 		starts[r.Range.Start] = true
 	}
+	defs := map[model.Position]bool{}
+	for _, s := range res.Symbols {
+		defs[s.Range.Start] = true
+	}
 	for _, r := range res.References {
+		if r.Nested || r.NestedOwner {
+			if !defs[r.Value] {
+				return fmt.Errorf("reference %q value %+v is the start of no definition", r.Name, r.Value)
+			}
+			continue
+		}
 		if r.Value != (model.Position{}) && !starts[r.Value] {
 			return fmt.Errorf("reference %q value %+v is the start of no reference", r.Name, r.Value)
 		}

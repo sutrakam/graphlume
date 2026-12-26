@@ -97,8 +97,9 @@ func init() {
 
 // sourceNormalizers are rewrites made before the first parse, for a construct
 // that costs more than a mask can save: the plain parse itself is the harm. A
-// normalizer returns text of the same length with the same line feeds, and
-// changes only comments and the carriage return of a "\r\n" (crlf.go).
+// normalizer returns text of the same length with the same line feeds. It
+// changes only comments and the carriage return of a "\r\n" (crlf.go), except
+// in a language listed in readsWritten (mask_written.go).
 var sourceNormalizers = map[string]func([]byte) []byte{
 	"fsharp":   func(src []byte) []byte { return fsNormalizeBareDocComments(blankCRBeforeLF(src)) },
 	"rescript": blankCRBeforeLF,

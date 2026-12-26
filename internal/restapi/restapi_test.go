@@ -8,9 +8,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/sutrakam/graphlume/internal/config"
 	"github.com/sutrakam/graphlume/internal/mcp"
 )
 
@@ -141,9 +143,18 @@ func TestToolsListsEveryToolWithItsCost(t *testing.T) {
 	got := decode[struct {
 		Tools []mcp.ToolInfo `json:"tools"`
 		Total int            `json:"total_estimated_tokens"`
+
+		Default struct {
+			Name  string   `json:"name"`
+			Tools []string `json:"tools"`
+		} `json:"default_profile"`
 	}](t, body)
 	if len(got.Tools) != 2 || got.Total != 70 {
 		t.Errorf("tools %d, total %d; want 2 and 70", len(got.Tools), got.Total)
+	}
+	// The Agents page says how small the default is; it reads the figure here.
+	if got.Default.Name != string(config.DefaultProfile) || len(got.Default.Tools) != mcp.ProfileToolCount(config.DefaultProfile) {
+		t.Errorf("default profile = %+v, want %s with %d tools", got.Default, config.DefaultProfile, mcp.ProfileToolCount(config.DefaultProfile))
 	}
 }
 
@@ -381,6 +392,48 @@ func TestFirstSentence(t *testing.T) {
 	} {
 		if got := firstSentence(in); got != want {
 			t.Errorf("firstSentence(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The owner's own routes exist only where the server was given them, and a
+// report's own reason reaches the page.
+func TestCommandsAndReportsAreServedOnlyWhenGiven(t *testing.T) {
+	bare := serve(t, newFake())
+	for _, path := range []string{"/commands", "/reports/languages"} {
+		if resp, _ := do(t, http.MethodGet, bare.URL+BasePath+path, ""); resp.StatusCode != http.StatusNotFound {
+			t.Errorf("%s = %d on a server without it, want 404", path, resp.StatusCode)
+		}
+	}
+
+	srv := httptest.NewServer(Handler(newFake(), Info{
+		Commands: func() any { return map[string]any{"commands": []string{"index"}} },
+		Report: func(_ context.Context, name string, q url.Values) (any, error) {
+			switch {
+			case name != "notes":
+				return nil, ErrNoReport
+			case q.Get("q") == "bad":
+				return nil, errors.New("that cannot be read")
+			}
+			return map[string]any{"q": q.Get("q")}, nil
+		},
+	}))
+	defer srv.Close()
+	for _, c := range []struct {
+		method, path string
+		status       int
+		body         string
+	}{
+		{http.MethodGet, "/commands", http.StatusOK, `"index"`},
+		{http.MethodGet, "/reports/notes?q=pay", http.StatusOK, `"pay"`},
+		{http.MethodGet, "/reports/notes?q=bad", http.StatusUnprocessableEntity, "that cannot be read"},
+		{http.MethodGet, "/reports/other", http.StatusNotFound, "unknown_report"},
+		{http.MethodPost, "/reports/notes", http.StatusMethodNotAllowed, ""},
+		{http.MethodPost, "/commands", http.StatusMethodNotAllowed, ""},
+	} {
+		resp, body := do(t, c.method, srv.URL+BasePath+c.path, "")
+		if resp.StatusCode != c.status || !strings.Contains(body, c.body) {
+			t.Errorf("%s %s = %d %s; want %d with %q", c.method, c.path, resp.StatusCode, body, c.status, c.body)
 		}
 	}
 }

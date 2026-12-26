@@ -119,9 +119,24 @@ type shapeFacts struct {
 	// something, keyed the same way. A top-level definition is absent.
 	quals map[uint32]string
 
+	// within is, for a definition in an anonymous function that was given a
+	// name (nameAnonymousScopes), what qualifies it: `<it>.<locals>.`. A
+	// method written as `Foo.prototype.bar = ...` is Foo's by that text and
+	// takes this in front, as Foo itself does.
+	within map[uint32]string
+
 	// producers is true when some call's shape names the call its receiver's
 	// value came from (callShape.from).
 	producers bool
+
+	// links says, for a reference written with a name the file also declares in
+	// some function or block, which of those declarations it means. Keyed as
+	// calls is. See locals.go.
+	links map[uint32]localLink
+
+	// requires are the JavaScript declarations in functions and blocks that
+	// hold a require (nestedRequires).
+	requires []nestedRequire
 }
 
 type shScopeKind uint8
@@ -181,6 +196,10 @@ type shScope struct {
 	// generics maps the type parameters a Rust function, impl or trait declares
 	// to the trait that bounds each (shape_rust_bounds.go); nil elsewhere.
 	generics map[string]string
+
+	// fn is the function a scope is, when it has no name of its own, in the
+	// languages that may give it one (nameAnonymousScopes); nil elsewhere.
+	fn *ts.Node
 }
 
 type shWalker struct {
@@ -240,6 +259,18 @@ type shWalker struct {
 	// one switch prong and `const ty: InternPool.Index = ...` in another are
 	// one name of one function, and the stated type is not every ty's.
 	zigUnsure map[int]map[string]bool
+
+	// locals places the declarations made in functions and blocks; nil for a
+	// language it does not read. declAt holds where the declaration each scope
+	// keeps is written, for the names it places. See locals.go.
+	locals *localTracker
+	declAt map[scopedName]uint32
+
+	// anonymous is true when some scope is a function with no name (shScope.fn).
+	anonymous bool
+
+	// clock is the time left to read the tree. See readclock.go.
+	clock *readClock
 }
 
 type shFlags uint8
@@ -294,8 +325,9 @@ func (p *genericParser) analyzeShapes(tree *ts.Tree, src []byte, tags []ts.Tag) 
 		return nil
 	}
 	facts = &shapeFacts{
-		calls: make(map[uint32]callShape, len(tags)),
-		quals: make(map[uint32]string, 16),
+		calls:  make(map[uint32]callShape, len(tags)),
+		quals:  make(map[uint32]string, 16),
+		within: map[uint32]string{},
 	}
 	defer func() {
 		// The walk reads a tree built from untrusted input; contain it exactly
@@ -315,6 +347,7 @@ func (p *genericParser) analyzeShapes(tree *ts.Tree, src []byte, tags []ts.Tag) 
 		declared: make(map[uint32]struct{}, 64),
 		fields:   make(map[string]map[string]shBinding, 8),
 		flags:    make(map[ts.Symbol]shFlags, 64),
+		clock:    readClockOf(tree.RootNode()),
 	}
 	for _, tag := range tags {
 		w.want[tag.NameRange.StartByte] = struct{}{}
@@ -339,16 +372,27 @@ func (p *genericParser) analyzeShapes(tree *ts.Tree, src []byte, tags []ts.Tag) 
 		}
 		facts.calls[tag.NameRange.StartByte] = w.textualShape(tag)
 	}
+	if w.locals = newLocalTracker(w, tags); w.locals != nil {
+		for _, sh := range facts.calls {
+			w.locals.used[sh.receiver] = true
+		}
+	}
 
+	if w.language == "dart" {
+		w.dartCascades(tree.RootNode(), facts)
+	}
 	w.visit(tree.RootNode(), 0, 0, "", 0, false)
 	w.indexCallRanges(tags, facts)
 
 	byRange := newDescIndex(tree.RootNode())
 	for _, tag := range tags {
+		if w.clock.out() {
+			return facts
+		}
 		at := tag.NameRange.StartByte
 		switch {
 		case isCallTag(tag.Kind):
-			facts.calls[at] = w.typedShape(facts.calls[at], w.scopeOf(at), tag.Name)
+			facts.calls[at] = w.placeCall(tag, w.typedShape(facts.calls[at], w.scopeOf(at), tag.Name), facts)
 			if sh := facts.calls[at]; sh.kind == model.ReceiverExpr && sh.from == 0 {
 				if inner := w.chainOf(tag); inner != 0 {
 					sh.from, sh.chain = inner, true
@@ -374,15 +418,41 @@ func (p *genericParser) analyzeShapes(tree *ts.Tree, src []byte, tags []ts.Tag) 
 			if typ, ok := w.zigLiterals[at]; ok {
 				facts.calls[at] = callShape{kind: model.ReceiverType, receiver: typ}
 			}
+			if w.language == "kotlin" && facts.calls[at].kind == model.ReceiverBare {
+				sh := facts.calls[at]
+				sh.receiver = w.kotlinLambdaReceiver(byRange.named(at, tag.NameRange.EndByte), w.scopeOf(at))
+				facts.calls[at] = sh
+			}
+			if w.language == "fsharp" && facts.calls[at].kind == model.ReceiverName &&
+				facts.calls[at].receiver == fsharpSelfName(byRange.named(at, tag.NameRange.EndByte), w.lang, src) {
+				facts.calls[at] = callShape{kind: model.ReceiverSelf, receiver: facts.calls[at].receiver}
+			}
+			if w.language == "clojure" && facts.calls[at].kind == model.ReceiverBare &&
+				clojureMethodHead(byRange.named(at, tag.NameRange.EndByte), w.lang, src) {
+				facts.calls[at] = callShape{notCall: true}
+			}
 			if shadowLanguages[p.entry.Name] && facts.calls[at].kind == model.ReceiverBare &&
 				shadowedByLocal(p.entry.Name, byRange, p.lang, src, at, tag.NameRange.EndByte, tag.Name) {
 				sh := facts.calls[at]
 				sh.indirect = true
 				facts.calls[at] = sh
 			}
-		case strings.HasPrefix(tag.Kind, "definition"):
-			if q := w.qualifiedName(tag, w.scopeOf(at)); q != "" && q != tag.Name {
+		case strings.HasPrefix(tag.Kind, "reference"):
+			w.placeUse(tag, facts)
+		}
+	}
+	if w.locals != nil {
+		facts.requires = w.locals.requires
+	}
+	w.nameAnonymousScopes(tags, facts)
+	for _, tag := range tags {
+		if at := tag.NameRange.StartByte; strings.HasPrefix(tag.Kind, "definition") {
+			scope := w.scopeOf(at)
+			if q := w.qualifiedName(tag, scope); q != "" && q != tag.Name {
 				facts.quals[at] = q
+				if w.inNamedAnonymous(scope) {
+					facts.within[at] = strings.TrimSuffix(q, tag.Name)
+				}
 			}
 		}
 	}
@@ -1082,6 +1152,9 @@ func classifyNodeType(language, typ string) shFlags {
 		// field or a variable declared elsewhere.
 		return shMaybeDecl
 	}
+	if writtenBindings[language][typ] {
+		return shMaybeDecl
+	}
 	if language == "objc" && typ == "method_parameter" {
 		// Its name says "method", which reads as a function; it is a declaration.
 		return shMaybeDecl
@@ -1136,7 +1209,7 @@ func classifyNodeType(language, typ string) shFlags {
 // for an anonymous function that is the value of a named declaration, so
 // `const run = () => {...}` scopes what it defines under `run`.
 func (w *shWalker) visit(n *ts.Node, scope, depth int, hint string, hintStart uint32, hasHint bool) {
-	if n == nil || depth > shapeMaxDepth {
+	if n == nil || depth > shapeMaxDepth || w.clock.out() {
 		return
 	}
 	if n.NamedChildCount() == 0 {
@@ -1157,13 +1230,28 @@ func (w *shWalker) visit(n *ts.Node, scope, depth int, hint string, hintStart ui
 		}
 	}
 
+	if w.locals != nil {
+		w.locals.visit(n)
+	}
+
 	flags := w.flagsOf(n)
+	if typ := n.Type(w.lang); typedLoops[typ] && writtenBindings[w.language][typ] {
+		// The loop's variable holds in the loop. A nameless function scope
+		// takes no part in what a definition inside is called.
+		scope = w.push(shScope{parent: scope, kind: shFunc})
+	}
 	if w.language == "dart" && n.Type(w.lang) == "function_body" {
 		// Dart writes a function's signature and its body as siblings, so no
 		// node has a `body` field to open a scope. The body is one: what is
 		// declared in it is local, which is what lets a local carry the call it
 		// was initialised from, and keeps it out of the class's fields.
-		scope = w.push(shScope{parent: scope, kind: shFunc})
+		s := shScope{parent: scope, kind: shFunc}
+		if name := w.dartBodyName(n); name != nil {
+			s.name, s.nameStart, s.hasName = w.text(name), name.StartByte(), true
+		} else {
+			s.fn, w.anonymous = n, true
+		}
+		scope = w.push(s)
 		w.declareDartParameters(n, scope)
 	}
 	switch {
@@ -1177,18 +1265,21 @@ func (w *shWalker) visit(n *ts.Node, scope, depth int, hint string, hintStart ui
 			scope = w.push(shScope{parent: scope, kind: shClass, name: name, nameStart: at, hasName: true, generics: w.genericsOf(n)})
 		}
 	case flags&shMaybeFunc != 0:
-		if w.field(n, "body") != nil {
+		if w.field(n, "body") != nil && !w.dartSigned(n) {
 			s := shScope{parent: scope, kind: shFunc}
 			if name := w.field(n, "name"); name != nil && name.NamedChildCount() == 0 {
 				s.name, s.nameStart, s.hasName = w.text(name), name.StartByte(), true
 			} else if hasHint {
 				s.name, s.nameStart, s.hasName = hint, hintStart, true
+			} else if namedAnonymous[w.language] {
+				s.fn, w.anonymous = n, true
 			}
 			if recv := w.field(n, "receiver"); recv != nil {
 				s.owner = w.receiverType(recv)
 			}
 			s.generics = w.genericsOf(n)
 			scope = w.push(s)
+			w.declareLambdaParameters(n, scope)
 		}
 	case flags&shMaybeDecl != 0:
 		w.declare(n, scope, flags&shIsField != 0)
@@ -1207,9 +1298,10 @@ func (w *shWalker) visit(n *ts.Node, scope, depth int, hint string, hintStart ui
 
 	for _, c := range n.Children() {
 		if c == nil || !c.IsNamed() {
-			if c != nil && w.language == "swift" {
-				// `init`, `deinit` and `subscript` are named by their keyword,
-				// a token: without this they were members of no type.
+			if c != nil && (w.language == "swift" || w.language == "solidity" || w.language == "c_sharp") {
+				// Swift's `init`, `deinit` and `subscript`, Solidity's
+				// `constructor` and a C# indexer's `this` are named by their
+				// keyword, a token: without this they were members of no type.
 				if _, wanted := w.want[c.StartByte()]; wanted {
 					if _, seen := w.scopeAt[c.StartByte()]; !seen {
 						w.scopeAt[c.StartByte()] = scope
@@ -1380,6 +1472,10 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 		w.declareDart(n, scope)
 		return
 	}
+	if writtenBindings[w.language][n.Type(w.lang)] {
+		w.declareWritten(n, scope)
+		return
+	}
 	if w.language == "zig" && w.declareZig(n, scope) {
 		return
 	}
@@ -1488,6 +1584,14 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 		return
 	}
 
+	if returnedCallLanguages[w.language] {
+		if _, _, ok := requireTarget(n.ChildByFieldName("value", w.lang), w.lang, w.src); ok {
+			// `const { send } = require("./a")` is an import, whatever it is
+			// written as: send is the module's, and holds no call's result.
+			return
+		}
+	}
+
 	typ, args := "", ""
 	if typeNode != nil {
 		typ = normalizeType(w.text(typeNode))
@@ -1548,6 +1652,7 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 			continue
 		}
 		w.declared[name.at] = struct{}{}
+		w.noteDeclaration(target, name)
 		if len(names) == 1 {
 			w.bindFrom(target, name.text, typ, from)
 			if member || once {
@@ -1877,6 +1982,7 @@ func (w *shWalker) declareGoValues(n *ts.Node, names []shName, scope int, isFiel
 			continue
 		}
 		w.declared[name.at] = struct{}{}
+		w.noteDeclaration(target, name)
 		typ, from := "", uint32(0)
 		switch {
 		case len(values) == len(names):
@@ -2184,6 +2290,10 @@ func (w *shWalker) typedShape(shape callShape, scope int, name string) callShape
 		case b.typ != "" && w.language == "kotlin" && w.genericBound(scope, b.typ) != "":
 			// `root: T` where the function declares `<T : Cmd>`: a Cmd.
 			return callShape{kind: model.ReceiverType, receiver: w.genericBound(scope, b.typ)}
+		case w.templateParam(scope, b.typ):
+			// `Impl impl_` in `template <class Impl>`: of no class that is known,
+			// and not of one named Impl.
+			return callShape{kind: model.ReceiverExpr, receiver: model.OpaqueReceiver}
 		case b.typ != "":
 			return callShape{kind: model.ReceiverType, receiver: b.typ, typeArgs: b.args}
 		case found:
@@ -2714,8 +2824,9 @@ func (w *shWalker) declareDartNames(n *ts.Node, scope int) {
 				// `var cart = Cart(store)`: a capitalised name called at once, with
 				// nothing chained after the argument list, constructs that type. The
 				// grammar spreads the call over siblings (the name, then a selector
-				// holding the arguments), so it is read from them.
-				if sel := c.NextSibling(); sel != nil && sel.Type(w.lang) == "selector" && sel.NextSibling() == nil &&
+				// holding the arguments), so it is read from them. A cascade after it
+				// (`Cart(store)..open()`) leaves the value what it was.
+				if sel := c.NextSibling(); sel != nil && sel.Type(w.lang) == "selector" && dartEndsValue(sel, w.lang) &&
 					isCapitalised(w.text(c)) && sel.NamedChildCount() > 0 && sel.NamedChild(0).Type(w.lang) == "argument_part" {
 					constructed = w.text(c)
 				} else if sel != nil && sel.Type(w.lang) == "selector" && sel.NextSibling() == nil &&

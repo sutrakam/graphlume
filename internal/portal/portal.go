@@ -3,12 +3,14 @@
 //
 // # Why it has no routes of its own
 //
-// Six sections, a page for each symbol, file, route and table, and NO data
-// routes (see docs/guides/portal-guide.md). Every figure on every page comes
-// from a tool call to the REST surface in internal/restapi, which in turn calls
-// the MCP server in-process. So a page and an agent cannot disagree about an
+// This package serves the page and nothing else (docs/guides/portal-guide.md
+// lists what it shows). Whatever an agent can ask, the page asks the same way:
+// a tool call to the REST surface in internal/restapi, which in turn calls the
+// MCP server in-process. So a page and an agent cannot disagree about an
 // answer, because there is one implementation of each answer, and "ask your
-// agent the same thing" beside a table is literally true.
+// agent the same thing" beside a table is literally true. What no agent asks
+// (savings, settings, the reports and the command list) the hub hands to
+// restapi as read-only sources; see restapi.Info.
 //
 // `graphlume ui` serves it.
 //

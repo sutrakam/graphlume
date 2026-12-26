@@ -191,14 +191,15 @@ func TestLargeFailureIsKeptWhole(t *testing.T) {
 	}
 }
 
-func TestLargeSuccessLeavesNoFile(t *testing.T) {
+// A long success leaves its log and nothing else.
+func TestLargeSuccessLeavesOnlyItsLog(t *testing.T) {
 	root := t.TempDir()
 	r := tryRun(t, root, "head -c 6000000 /dev/zero | tr '\\0' 'x' | fold -w 100")
-	if r.ExitCode != 0 || r.Log != "" || r.RawBytes < 6000000 {
+	if r.ExitCode != 0 || r.RawBytes < 6000000 {
 		t.Skipf("no such tools here: %+v", r.ExitCode)
 	}
-	if got := logs(t, root); len(got) != 0 {
-		t.Errorf("files left: %v", got)
+	if got := logs(t, root); len(got) != 1 || r.Log == "" || filepath.Base(got[0]) != filepath.Base(r.Log) {
+		t.Errorf("files left: %v, log %q", got, r.Log)
 	}
 }
 
@@ -344,7 +345,7 @@ func TestShortenedOutputSaysSoOnce(t *testing.T) {
 		cut           bool
 		rest          string
 	}{
-		{"passed, cut", "seq 1 5000", false, true, "--always-tee"},
+		{"passed, cut", "seq 1 5000", false, true, ".graphlume/tee/"},
 		{"failed, cut", "seq 1 5000; exit 1", false, true, ".graphlume/tee/"},
 		{"kept, cut", "seq 1 5000", true, true, ".graphlume/tee/"},
 		{"failed, whole", "echo one; exit 1", false, false, ""},

@@ -49,14 +49,16 @@ type frontdoorArgs struct {
 	Async bool   `json:"async,omitempty" jsonschema:"'index': run in the background, answer with a job id."`
 	Job   string `json:"job,omitempty" jsonschema:"'status': job id (default: latest)."`
 
+	SandboxID string `json:"sandbox_id,omitempty" jsonschema:"'sandbox_query': id of a kept output (none: list them)."`
+
 	Files   []string `json:"files,omitempty" jsonschema:"'pack': files to outline."`
 	Symbols []string `json:"symbols,omitempty" jsonschema:"'pack': symbols to include."`
 
-	Items []batchItem `json:"items,omitempty" jsonschema:"'batch': up to 8 read-only {action, args} items."`
+	Items []batchItem `json:"items,omitempty" jsonschema:"'batch': up to 8 read-only {action, args, as} items. An arg '$hits[0].name' is a field of a row the item named hits answered."`
 
 	At string `json:"at,omitempty" jsonschema:"Lookups and graph walks: answer at this commit or tag."`
 
-	Budget int `json:"budget,omitempty" jsonschema:"Most tokens the answer may use: search, callers, callees, impact, context, pack, handoff, changes."`
+	Budget int `json:"budget,omitempty" jsonschema:"Most tokens the answer may use, for actions that read code."`
 
 	View string `json:"view,omitempty" jsonschema:"'changes': review; context, pack: signatures (or outline) or bodies."`
 
@@ -72,9 +74,9 @@ type frontdoorArgs struct {
 // together.
 var frontdoorActions = []string{
 	"explore", "context", "search", "symbol", "callers", "callees", "references", "writers", "impact", "tests",
-	"diff", "compress_diff", "changes", "compare", "compat", "implementations", "overview", "query", "outline", "skeleton", "handoff", "pack", "endpoints", "outbound", "tables", "blindspots",
+	"diff", "compress_diff", "changes", "compare", "compat", "implementations", "overview", "query", "outline", "skeleton", "read_symbol", "sandbox_query", "handoff", "pack", "endpoints", "outbound", "tables", "blindspots",
 	"plan", "rename", "config", "patch", "paths", "flow_verdict", "traceback",
-	"mentions", "history", "projects", "estate", "pattern", "flows", "gates", "flows_to", "shape_check", "api_impact", "index", "status", "batch", "describe",
+	"mentions", "memory_search", "history", "projects", "estate", "pattern", "flows", "gates", "flows_to", "shape_check", "api_impact", "index", "status", "batch", "describe",
 }
 
 // frontdoorActionList is frontdoorActions as a refusal names them.
@@ -106,11 +108,14 @@ func (s *Server) registerFrontdoor(allowed map[string]bool) {
 			Name: "graphlume_edit",
 			Description: "Change code by symbol: replace_body (swap a symbol's body), insert_after (add code after a symbol) " +
 				"safe_delete (remove a symbol nothing depends on), edit_symbol (replace a body, refused if the result does not parse) " +
-				"or batch_edit (several such edits, all or none). Writes to disk unless dry_run is true; the index " +
+				"or batch_edit (several such edits, all or none). An edit that would leave the file unparseable, or that holds " +
+				"a placeholder such as '... existing code ...', is refused. Writes to disk unless dry_run is true; the index " +
 				"catches up with the edit before the next answer. annotate stores a summary or remark you wrote about a symbol " +
 				"(content, kind, model); it changes no file, and the symbol answer shows it labelled llm, never as a proved fact. " +
-				"note stores what you learned about a symbol (content, at most 500 characters) for the next agent; pack and " +
-				"context show it as an unverified agent note while the symbol is unchanged.",
+				"note stores what you learned about a symbol, or with path alone about a file (content, at most 500 characters; type, tags), " +
+				"for the next agent; answers about it say the note exists, and graphlume action='memory_search' finds it. " +
+				"lock tells the agents in the repository's other worktrees what you are about to change (path, optional name, content: why): " +
+				"advice that expires in 30 minutes.",
 		}, s.graphlumeEdit)
 	}
 }
@@ -431,6 +436,20 @@ func (s *Server) frontdoorDispatch(ctx context.Context, req *sdk.CallToolRequest
 			Path: args.Path,
 		})
 
+	case "read_symbol":
+		name := args.Name
+		if name == "" {
+			name = args.Query
+		}
+		if strings.TrimSpace(name) == "" {
+			return frontdoorNeeds(action, "name must not be empty", "Pass name: the symbol to read whole")
+		}
+		return s.readSymbol(ctx, req, readSymbolArgs{Tool: action, Name: name, Path: args.Path, Line: args.Line})
+
+	case "sandbox_query":
+		return s.sandboxQuery(ctx, req, sandboxArgs{ID: args.SandboxID, Mode: args.Kind, Pattern: args.Query,
+			Line: args.Line, Limit: args.Limit})
+
 	case "pack":
 		return s.packAction(ctx, req, packArgs{Task: args.Query, Files: args.Files, Symbols: args.Symbols, Budget: answerBudget(args),
 			MinConfidence: args.MinConfidence, View: args.View})
@@ -691,6 +710,13 @@ func (s *Server) frontdoorDispatch(ctx context.Context, req *sdk.CallToolRequest
 		}
 		return s.apiImpactAction(ctx, req, a)
 
+	case "memory_search":
+		within := args.Within
+		if within == "" {
+			within = args.Path
+		}
+		return s.memorySearch(ctx, req, memoryArgs{ID: args.Name, Query: args.Query, Within: within, Type: args.Kind, Limit: args.Limit})
+
 	case "history", "symbol_history", "git_history":
 		name := args.Name
 		if name == "" {
@@ -833,6 +859,9 @@ func mergeParams(args *frontdoorArgs) error {
 	if args.Job == "" {
 		args.Job = overlay.Job
 	}
+	if args.SandboxID == "" {
+		args.SandboxID = overlay.SandboxID
+	}
 	if len(args.Files) == 0 {
 		args.Files = overlay.Files
 	}
@@ -869,7 +898,7 @@ func (s *Server) describeFrontdoorAction(ctx context.Context, req *sdk.CallToolR
 			items = append(items, Item{
 				Kind: "action",
 				Name: a,
-				Why:  descs[a],
+				Why:  s.describedFor(descs[a]),
 			})
 		}
 		return s.reply(ctx, req, &Response{
@@ -893,12 +922,12 @@ func (s *Server) describeFrontdoorAction(ctx context.Context, req *sdk.CallToolR
 	}
 	exJSON, _ := json.Marshal(exArgs)
 	return s.reply(ctx, req, &Response{
-		Summary: fmt.Sprintf("Action %q: %s", target, descs[target]),
+		Summary: fmt.Sprintf("Action %q: %s", target, s.describedFor(descs[target])),
 		Items: []Item{{
 			Kind:    "action",
 			Name:    target,
 			Why:     fmt.Sprintf("example args: %s", string(exJSON)),
-			Excerpt: descs[target],
+			Excerpt: s.describedFor(descs[target]),
 		}},
 		wholeExcerpt: true,
 	})
@@ -931,16 +960,20 @@ func diffFilePaths(diff string) []string {
 }
 
 type editArgs struct {
-	Action  string          `json:"action" jsonschema:"'replace_body', 'insert_after', 'safe_delete', 'edit_symbol', 'batch_edit', 'annotate' or 'note'."`
+	Action  string          `json:"action" jsonschema:"'replace_body', 'insert_after', 'safe_delete', 'edit_symbol', 'batch_edit', 'annotate', 'note' or 'lock'."`
 	Name    string          `json:"name,omitempty" jsonschema:"The symbol to edit."`
 	Query   string          `json:"query,omitempty" jsonschema:"Alias of name."`
 	Path    string          `json:"path,omitempty" jsonschema:"File path to disambiguate the symbol."`
 	Line    int             `json:"line,omitempty" jsonschema:"1-based line number for precise symbol selection."`
 	Content string          `json:"content,omitempty" jsonschema:"The new body for 'replace_body', or the code to insert for 'insert_after'."`
 	Edits   []batchEditItem `json:"edits,omitempty" jsonschema:"For 'batch_edit': the symbols to change, each {name, path, line, content}. Applied together or not at all."`
+	Hash    string          `json:"symbol_hash,omitempty" jsonschema:"symbol_hash from read_symbol: refuse the edit if the symbol changed since."`
 	DryRun  bool            `json:"dry_run,omitempty" jsonschema:"If true, returns the diff without modifying files on disk."`
-	Kind    string          `json:"kind,omitempty" jsonschema:"'annotate': 'summary' (default) or 'remark'. 'note': 'confirm' re-confirms the symbol's notes against its code now; 'list' shows the notes in path with their state (current, stale, orphaned, unverified)."`
+	Kind    string          `json:"kind,omitempty" jsonschema:"'annotate': 'summary' (default) or 'remark'. 'note': 'confirm' re-confirms the symbol's notes against its code now; 'list' shows the notes in path with their state (current, stale, orphaned, unverified). 'lock': 'release' or 'list'."`
+	Type    string          `json:"type,omitempty" jsonschema:"'note': what it records: note (default), gotcha, decision, bugfix or pattern."`
+	Tags    []string        `json:"tags,omitempty" jsonschema:"'note': up to 8 single words to find it by."`
 	Model   string          `json:"model,omitempty" jsonschema:"'annotate': the name of the model that wrote the content."`
+	LockID  string          `json:"lock_id,omitempty" jsonschema:"'lock': the id it answered with, to extend, add to or release that lock."`
 }
 
 // editActionName returns the primary name of a write action, or "".
@@ -960,6 +993,8 @@ func editActionName(action string) string {
 		return "annotate"
 	case "note":
 		return "note"
+	case "lock":
+		return "lock"
 	}
 	return ""
 }
@@ -978,22 +1013,24 @@ func (s *Server) graphlumeEdit(ctx context.Context, req *sdk.CallToolRequest, ar
 		if strings.TrimSpace(name) != "" && strings.TrimSpace(args.Content) == "" {
 			return frontdoorNeeds(action, "content must not be empty", "Pass content: the symbol's new body")
 		}
-		return s.replaceSymbolBody(ctx, req, replaceSymbolBodyArgs{Name: name, Path: args.Path, Line: args.Line, NewBody: args.Content, DryRun: args.DryRun})
+		return s.replaceSymbolBody(ctx, req, replaceSymbolBodyArgs{Name: name, Path: args.Path, Line: args.Line, NewBody: args.Content, DryRun: args.DryRun, symbolHash: args.Hash})
 	case "insert_after":
 		if strings.TrimSpace(name) != "" && strings.TrimSpace(args.Content) == "" {
 			return frontdoorNeeds(action, "content must not be empty", "Pass content: the code to insert")
 		}
-		return s.insertAfterSymbol(ctx, req, insertAfterSymbolArgs{Name: name, Path: args.Path, Line: args.Line, Code: args.Content, DryRun: args.DryRun})
+		return s.insertAfterSymbol(ctx, req, insertAfterSymbolArgs{Name: name, Path: args.Path, Line: args.Line, Code: args.Content, DryRun: args.DryRun, symbolHash: args.Hash})
 	case "safe_delete":
-		return s.safeDeleteSymbol(ctx, req, safeDeleteSymbolArgs{Name: name, Path: args.Path, Line: args.Line, DryRun: args.DryRun})
+		return s.safeDeleteSymbol(ctx, req, safeDeleteSymbolArgs{Name: name, Path: args.Path, Line: args.Line, DryRun: args.DryRun, symbolHash: args.Hash})
 	case "edit_symbol":
-		return s.editSymbol(ctx, req, batchEditItem{Name: name, Path: args.Path, Line: args.Line, Content: args.Content}, args.DryRun)
+		return s.editSymbol(ctx, req, batchEditItem{Name: name, Path: args.Path, Line: args.Line, Content: args.Content, Hash: args.Hash}, args.DryRun)
 	case "batch_edit":
 		return s.batchEdit(ctx, req, args.Edits, args.DryRun)
 	case "annotate":
 		return s.annotateSymbol(ctx, req, annotateArgs{Name: name, Path: args.Path, Line: args.Line, Text: args.Content, Kind: args.Kind, Model: args.Model})
 	case "note":
-		return s.noteSymbol(ctx, req, noteArgs{Name: name, Path: args.Path, Line: args.Line, Text: args.Content, Kind: args.Kind})
+		return s.noteSymbol(ctx, req, noteArgs{Name: name, Path: args.Path, Line: args.Line, Text: args.Content, Kind: args.Kind, Type: args.Type, Tags: args.Tags})
+	case "lock":
+		return s.lockCode(ctx, req, lockArgs{Path: args.Path, Name: name, Note: args.Content, Kind: args.Kind, LockID: args.LockID})
 	}
-	return failWith("invalid_argument", "Pass action: 'replace_body', 'insert_after', 'safe_delete', 'edit_symbol', 'batch_edit', 'annotate' or 'note'.", "unknown action: %s", action)
+	return failWith("invalid_argument", "Pass action: 'replace_body', 'insert_after', 'safe_delete', 'edit_symbol', 'batch_edit', 'annotate', 'note' or 'lock'.", "unknown action: %s", action)
 }

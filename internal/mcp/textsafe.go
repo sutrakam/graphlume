@@ -72,6 +72,9 @@ func (r *Response) splitSummaryLines() {
 // is the summary and the rest are notes ahead of the others, so its line
 // breaks do not print as U+FFFD (E2E D19). Any other response is itself.
 func (r *Response) textForm() *Response {
+	if r.terse {
+		r = r.terseForm()
+	}
 	if !r.document {
 		return r
 	}

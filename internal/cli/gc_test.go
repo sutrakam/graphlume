@@ -15,6 +15,7 @@ import (
 	"github.com/sutrakam/graphlume/internal/lease"
 	"github.com/sutrakam/graphlume/internal/multirepo"
 	"github.com/sutrakam/graphlume/internal/pipeline"
+	"github.com/sutrakam/graphlume/internal/sharedstore"
 )
 
 // gcFixture is a home with one of everything du counts, every base pointed
@@ -46,6 +47,7 @@ func newGCFixture(t *testing.T) gcFixture {
 	storageBases = storageDirs{
 		Temp:          func() string { return temp },
 		CompilerCache: func() (string, error) { return caches, nil },
+		GoExports:     func() string { return filepath.Join(base, "cache", "gotypes") },
 		Toolchains:    func() string { return tools },
 		Stores:        func() string { return stores },
 	}
@@ -67,6 +69,7 @@ func newGCFixture(t *testing.T) gcFixture {
 
 	writeBytes(t, filepath.Join(temp, "graphlume-work-1", "x"), 20)
 	writeBytes(t, filepath.Join(tools, "scip-go@1.0", "bin"), 30)
+	writeBytes(t, filepath.Join(base, "cache", "gotypes", "0123456789abcdef", "fmt.a"), 25)
 	writeBytes(t, filepath.Join(stores, "abc", "parse", "p.bin"), 40)
 	writeBytes(t, filepath.Join(stores, "abc", "commits", "c", "index.db"), 60)
 
@@ -102,7 +105,7 @@ func TestDuCategories(t *testing.T) {
 	}
 	want := map[string]int64{
 		"temp": 20, "set-aside": 100, "parse-cache": 40, "compiler-cache": 120,
-		"toolchains": 30, "shared-store": 60, "dead-registry": 0,
+		"go-export-cache": 25, "toolchains": 30, "shared-store": 60, "dead-registry": 0,
 	}
 	got := map[string]duCategory{}
 	for _, c := range rep.Categories {
@@ -118,8 +121,8 @@ func TestDuCategories(t *testing.T) {
 			t.Errorf("%s: %d bytes in %d entries, want %d bytes in at least one", name, c.Bytes, c.Entries, bytes)
 		}
 	}
-	if rep.TotalBytes != 370 {
-		t.Errorf("total %d, want 370", rep.TotalBytes)
+	if rep.TotalBytes != 395 {
+		t.Errorf("total %d, want 395", rep.TotalBytes)
 	}
 
 	text := runStorageCmd(t, newDuCmd(&Global{}))
@@ -249,5 +252,87 @@ func TestGCCompilerCacheAge(t *testing.T) {
 	out = runStorageCmd(t, newGCCmd(&Global{}), "--apply", "--older-than", "720h")
 	if _, err := os.Stat(f.orphanCache); !os.IsNotExist(err) {
 		t.Errorf("--older-than 720h kept a cache whose files are all old:\n%s", out)
+	}
+}
+
+// A store no registered project on disk uses is reported by du and listed by
+// gc --stores, and goes only with --stores --apply. One a live project uses,
+// by its store.json or because its index is kept there, is never offered.
+func TestGCRemovesUnusedStoresOnlyWhenAsked(t *testing.T) {
+	f := newGCFixture(t)
+	stores := storageBases.Stores()
+	pointed, holding, dead := filepath.Join(stores, "pointed"), filepath.Join(stores, "holding"), filepath.Join(stores, "abc")
+	writeBytes(t, filepath.Join(pointed, "commits", "c", "index.db"), 5)
+	writeBytes(t, filepath.Join(holding, IndexFile), 5)
+	if err := (&sharedstore.Store{Dir: pointed, Key: "pointed"}).WritePointer(f.live, ""); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := multirepo.LoadGlobalRegistry(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(filepath.Dir(f.live), "other")
+	if err := os.MkdirAll(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	reg.Projects = append(reg.Projects, multirepo.ProjectEntry{ID: "other", RootPath: other, DBPath: filepath.Join(holding, IndexFile)})
+	if err := multirepo.SaveGlobalRegistry(f.home, reg); err != nil {
+		t.Fatal(err)
+	}
+	// Committed indexes are read-only, as the store publishes them.
+	if err := os.Chmod(filepath.Join(dead, "commits", "c", "index.db"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+
+	var rep duReport
+	if err := json.Unmarshal([]byte(runStorageCmd(t, newDuCmd(&Global{JSON: true}))), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.UnusedStores != 1 || rep.UnusedStoreBytes != 100 {
+		t.Errorf("du reports %d unused stores of %d bytes, want 1 of 100", rep.UnusedStores, rep.UnusedStoreBytes)
+	}
+	if out := runStorageCmd(t, newDuCmd(&Global{})); !strings.Contains(out, "1 shared store (") || !strings.Contains(out, "gc --stores") {
+		t.Errorf("du does not mention the unused store:\n%s", out)
+	}
+
+	if out := runStorageCmd(t, newGCCmd(&Global{}), "--stores"); !strings.Contains(out, dead) || !strings.Contains(out, "gc --stores --apply") ||
+		strings.Contains(out, pointed) || strings.Contains(out, holding) {
+		t.Errorf("gc --stores lists the wrong stores:\n%s", out)
+	}
+	if out := runStorageCmd(t, newGCCmd(&Global{}), "--stores", "--apply", "--older-than", "24h"); strings.Contains(out, dead) {
+		t.Errorf("--older-than 24h took a store written just now:\n%s", out)
+	}
+	runStorageCmd(t, newGCCmd(&Global{}), "--apply")
+	for _, p := range []string{dead, pointed, holding} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("%s was removed without --stores --apply", p)
+		}
+	}
+	runStorageCmd(t, newGCCmd(&Global{}), "--stores", "--apply")
+	if _, err := os.Stat(dead); !os.IsNotExist(err) {
+		t.Errorf("--stores --apply left %s", dead)
+	}
+	for _, p := range []string{pointed, holding} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("--stores --apply removed %s, which a project uses", p)
+		}
+	}
+}
+
+// With a registry that cannot be read, or that names no project, nothing says
+// which stores are in use, so none is called unused.
+func TestNoStoreIsUnusedWithoutARegistryToCompare(t *testing.T) {
+	f := newGCFixture(t)
+	if n := len(unusedStores(f.home)); n != 1 {
+		t.Fatalf("%d unused stores, want the fixture's 1", n)
+	}
+	path := multirepo.GlobalRegistryPath(f.home)
+	for name, content := range map[string]string{"unreadable": "{not json", "empty": `{"schema_version":1,"projects":[]}`} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := unusedStores(f.home); len(got) != 0 {
+			t.Errorf("%s registry: %d stores called unused", name, len(got))
+		}
 	}
 }

@@ -122,6 +122,10 @@ func jsonKeyWriteRuns(in jsonKeyInputs) []jsonKeyRun {
 	}
 	return []jsonKeyRun{
 		r("coverage import", "coverage", "import", in.lcov),
+		r("note add", "note", "add", "src/main/java/com/pay/service/TransactionService.java", "retries once"),
+		r("lock acquire", "lock", "acquire", "README.md"), r("lock list", "lock", "list"),
+		r("note search", "note", "search", "retries"), r("note show", "note", "show", "1"),
+		r("note confirm", "note", "confirm", "src/main/java/com/pay/service/TransactionService.java::updateStatus"),
 		r("invariant add", "invariant", "add", "--pending", "--title", "t", "--body", "b", "--target", "*"),
 		r("invariant approve", "invariant", "approve", in.invariants[0]),
 		r("invariant reject", "invariant", "reject", in.invariants[1]),
@@ -160,7 +164,9 @@ var jsonKeySkipped = map[string]string{
 	"completion":            "prints a shell completion script",
 	"hook pre-tool":         "answers an agent's hook in the agent's own protocol, whose field names the agent fixes",
 	"hook post-tool":        "answers an agent's hook in the agent's own protocol, whose field names the agent fixes",
+	"hook caller":           "prints nothing: it tells the MCP server which agent makes a call",
 	"hook freshness":        "answers an agent's hook in the agent's own protocol, whose field names the agent fixes",
+	"lock release":          "needs the id of a lock the walk took; TestLockAcrossWorktrees decodes its JSON, whose key is released",
 	"ps profile":            "needs a running GraphLume process to profile; TestPsProfileHeapWritten covers it, and its keys are pid, kind, path, project",
 	"traces import":         "needs a profile file of its own; TestImportPprofEdges covers it, and its keys are format, tier, calls, edges, unresolved",
 	"serve":                 "speaks MCP on standard input and output",

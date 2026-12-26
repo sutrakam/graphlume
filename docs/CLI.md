@@ -769,10 +769,11 @@ the call through.
 
 | Call | Answer |
 |---|---|
-| `Bash`, a noisy command | `updatedInput.command` runs it under `graphlume hook wrap --`; every other key of the input is kept. Noisy is `wrap_commands` in `.graphlume/pipeline.toml`, and `git diff` unless it prints a summary (`--stat`, `--name-only`, …) |
-| `Read` of a whole indexed file over `read_guard_min_lines` (250) | narrowed (`updatedInput`) to the lines before the first definition, at most 40, with the file's outline added as context: each definition's kind, signature and line range, under one line saying the Read was shortened and that `offset=1 limit=<lines>` reads all of it. The Read runs, so Claude Code counts the file as read and a later `Edit` of it is accepted; a whole-file `Write` is refused once, until the file has been read in full; the same `Write` asked a second time goes through with a note that the file was only read in part. The file is the same file whether a call names it by a relative or an absolute path. When the session's last GraphLume answer named a place in that file, the outline opens with that definition's range as `offset` and `limit`. A second whole-file `Read` of the same file in the same session goes through. A `Read` with `offset`, `limit` or `pages` always goes through, and so does any `Read` of Markdown (AGENTS.md, CLAUDE.md, skills), JSON, YAML, TOML, text, a notebook, a PDF or a picture |
+| `Bash`, a noisy command | `updatedInput.command` runs it under `graphlume hook wrap --`; every other key of the input is kept. Noisy is `wrap_commands` in `.graphlume/pipeline.toml`, and `git diff` unless it prints a summary (`--stat`, `--name-only`, …). A program that only starts another is seen through: `python -m pytest`, `uv run pytest` and `poetry run pytest` are `pytest`, `npx jest` and `yarn jest` are `jest`, `./gradlew :app:test` is `gradle test`, `mvn -q test` is `mvn test`. A command that watches files (`vitest` without `run`, `--watch`), reads its standard input (`docker build -`) or prints a file (`git show HEAD:a.go`) is left alone |
+| `Read` of a whole indexed file over `read_guard_min_lines` (250) | narrowed (`updatedInput`) to the lines before the first definition, at most 40, with the file's outline added as context: each definition's kind, signature and line range, under one line saying the Read was shortened and that `offset=1 limit=<lines>` reads all of it. The Read runs, so Claude Code counts the file as read and a later `Edit` of it is accepted; a whole-file `Write` is refused once, until the file has been read in full; the same `Write` asked a second time goes through with a note that the file was only read in part. The file is the same file whether a call names it by a relative or an absolute path. When the session's last GraphLume answer named a place in that file, the outline opens with that definition's range as `offset` and `limit`. A second whole-file `Read` of the same file in the same session goes through. Any other `Read` with `offset`, `limit` or `pages` goes through, and so does every `Read` of Markdown (AGENTS.md, CLAUDE.md, skills), JSON, YAML, TOML, text, a notebook, a PDF or a picture |
+| `Read` of 8 KB or more that the same conversation made in the last 30 minutes, with the same `offset` and `limit`, of lines that have not changed | narrowed (`updatedInput`) to its first line, with a note that the agent has the text already. Made once more, the same `Read` goes through whole, and it also does after a compaction. A helper agent has a conversation of its own, so what its parent read does not count. Not done in `hook_mode = "enrich"` |
 | `Grep` of the whole project for one exact indexed identifier | runs as asked, with its definitions and callers as `file:line` and confidence added as context. It is never denied: a deny cost a second tool call whenever the agent wanted the text itself. Nothing is added for a regular expression, `-i`, `multiline`, a `glob` or `type` filter, a `count`, or a search of part of the project |
-| `Bash`, a `grep` or `rg` for one exact indexed identifier, inside the project | runs as written, with the identifier's definitions, callers count and callers as `file:line` added as context in either `hook_mode`. Nothing is added for a regular expression, more than one pattern or a pattern file, `-i` or `-v`, a path outside the project, a pipe or list, or past the decision bound |
+| `Bash`, a `grep` or `rg` for one exact indexed identifier, inside the project | runs as written, with the identifier's definitions, callers count and callers as `file:line` added as context in either `hook_mode`. Nothing is added for a regular expression, more than one pattern or a pattern file, `-i` or `-v`, a path outside the project, a pipe or list, or past the decision bound. The first answer added in a conversation explains how to read it; later ones, until a compaction or 12 hours later, do so in one short line |
 
 With `read_rewrite = "targeted"` in `.graphlume/pipeline.toml` (experimental, off by
 default), a whole-file `Read` of a long file in which the session's last
@@ -819,7 +820,8 @@ names to be unchanged.
 
 Whatever `pipeline.toml` says, which a checkout can bring, the hook never wraps a
 program that runs another (`timeout`, `env`, `xargs`, shells, `sudo`), removes or
-changes files, fetches, or shows a file: Claude Code checks those by name. Nor a
+changes files, fetches, or shows a file, and not behind a runner either
+(`uv run curl`): Claude Code checks those by name. Nor a
 `git` command after a `cd`, after an assignment, in a bare repository or with
 `--no-index` or `--output`, nor a command after an assignment a shell reads
 (`PATH`, `HOME`, `LD_*`, …).
@@ -836,20 +838,51 @@ after a `Bash` command with a `git commit`, `git merge` or `git rebase` in it, i
 prints one line when the index was built at a commit that is behind HEAD, or is
 not in HEAD's history (diverged), and nothing otherwise. It only reads the
 commit the index recorded and asks Git about it: it never starts an index,
-resolve or watch and writes nothing. It always exits 0. `init --claude` registers
+resolve or watch. After a compaction or `/clear` it also drops the record of what
+the session was shown, so the next `Read` of a file is sent in full, and leaves a
+mark in `~/.graphlume/forgets` (a hash of the session's id and a time, removed
+after 30 days). `hook caller` passes the mark on, so that GraphLume's server
+sends source and explanations again; a resumed session is marked too. It always exits 0. `init --claude` registers
 it; `clean --agents` takes it out.
+
+### `hook caller`
+
+What Claude Code's PreToolUse hook runs for `mcp__graphlume__*` tools.
+GraphLume's server sends a conversation each explanation once, and points back to
+source it already sent. A helper agent shares its parent's connection but starts
+with an empty context, and a conversation that was compacted or cleared has lost
+what it was sent; the call the server receives says neither. For a helper's call,
+and for a call of a conversation `hook freshness` marked, this keeps a note in
+`~/.graphlume/callers` for a few minutes: a hash of the call's id, with a hash of
+the agent's id or the time of the mark. For any other call it keeps nothing. It prints nothing, decides nothing about the call
+and always exits 0. `init --claude` registers it; run that again in a project set
+up by an earlier version. `clean --agents` takes it out.
 
 ### `hook post-tool`
 
 What Claude Code's PostToolUse hook runs, for `mcp__graphlume__*` tools,
-`Read`, `Edit`, `Write` and `MultiEdit`. It reads the event as JSON on standard
+`Bash`, `Read`, `Edit`, `Write` and `MultiEdit`. It reads the event as JSON on standard
 input and always exits 0.
 
 - For a GraphLume answer it keeps the files and lines the answer named, per
   session, so the Read guard can point at the part of a file the agent just
   asked about.
 - For a `Read` it keeps the size of what the Read returned, and whether the Read
-  named a range, so `gain` can subtract the reads that followed an outline.
+  named a range, and a SHA-256 of the file as it was, so `gain` can subtract the
+  reads of the same text that followed an outline. Of a
+  `Read` of 8 KB or more it also keeps a SHA-256 of the lines, so `hook pre-tool`
+  can tell the same `Read` of unchanged lines.
+- For a `Bash` result, of any command, pipe or script, it leaves out the lines the
+  same agent was already shown by a `Bash` command or a `Read` in the last 30
+  minutes: blocks of 20 lines and 1 KB or more, exactly the same and in the same
+  order. The first and last line of a block stay, with a note between them, so a
+  changed line is always shown, and so is a line that tells of a failure. The same command run again is answered whole. A
+  compaction or `/clear` clears what counts as shown. The hook needs Claude Code
+  2.1.355 or later (an earlier one may ignore a changed result, so nothing is
+  changed or counted), and does nothing with `repeat_guard_enabled = false` or
+  `hook_mode = "enrich"`. A failed command, and an output too long for Claude Code
+  to show, are left as they are. What was shown is kept as salted hashes of its
+  lines in `~/.graphlume/shown`, for a day at most.
 - For an `Edit`, `Write` or `MultiEdit` of an indexed file it parses that one
   file, as it is now, and compares its definitions with the ones the index
   recorded for it, with the check `verify` uses for broken callers. A function
@@ -863,10 +896,14 @@ input and always exits 0.
   ```
 
   It prints nothing when nothing may be broken, for a file the index does not
-  hold or did not parse cleanly, for a call site in a file changed since it was
-  indexed, on any error, and past its 1 s bound. It never blocks or changes the
+  hold, for one that did not parse cleanly, for a call site in a file changed
+  since it was indexed, on any error, and past its 1 s bound. It never blocks or changes the
   edit and never re-indexes. The comparison is with the indexed version, so
   edits made since the last index count too.
+
+  The same note names the approved [invariants](#invariant) about the file or a
+  definition the edit changed (up to 3), and the [locks](#lock) agents in other
+  worktrees hold on the file (up to 3).
 
 It keeps path hashes, line numbers, byte counts and the session id in
 `.graphlume/hooks.db`: never a path, a name or file contents; the edit check
@@ -880,34 +917,54 @@ a command with `sh`, prints its output shortened, and exits with its code
 (128 and the signal, when one ended it). One quoted argument is a whole command
 line: `graphlume hook wrap -- 'make check | tee log'`.
 
-1. **Filter**: colour, spinners, progress bars, download lines, passing and skipped tests, runs of blank lines. What is dropped is counted at the end: `[not shown: 80 passing tests, 121 status lines]`.
+1. **Filter**: colour, spinners, progress bars, download lines, passing and skipped tests (TAP's `ok N` among them), runs of blank lines. What is dropped is counted at the end: `[not shown: 80 passing tests, 121 status lines]`.
 2. **Group**: neighbouring diagnostics under their file, each with the definition the index says it is in; an index of failing places first when there are several. Nothing else is moved.
 3. **Deduplicate**: identical neighbours, and identical log, warning and stack lines anywhere, become one `<line> [repeated Nx]`.
-4. **Budget**: `max_output_tokens` (bytes / 4), keeping the beginning, the lines that name an error and the end; each gap is counted: `[... N lines omitted ...]`.
+4. **Budget**: `max_output_tokens` (bytes / 4), keeping the beginning, the end, and from the middle up to 24 lines: first those that tell of a failure (`not ok 12`, `ValueError:`, `npm ERR!`, `CONFLICT`, `panicked at`, `3 errors`; not `0 errors` or a file called `error_test.go`), then those that may, then warnings. Each gap is counted, `[... N lines omitted ...]`, and failures that did not fit are too: `[N of the lines left out tell of a failure]`.
 
 Credentials become `[REDACTED_SECRET]` (a token of 20 characters or more with at
 least 4.75 bits of entropy that a key prefix, a JWT's shape or the text before it
 marks as one) or the index's own `[REDACTED:kind]`. Unbroken runs over 2 KB become
 `[COLLAPSED_BLOB: NKB]`. A `git diff`, `show` or `log` keeps every line up to the
-budget.
+budget, and past it names the files whose changes were left out:
+`[changes left out of 3 files: a.go, b.go, c.go]`.
 
-When the command fails, or with `--always-tee`, everything it printed is saved to
-`.graphlume/tee/<YYYYMMDD-HHMMSS>-<hash>.log` (mode 0600), with credentials
-redacted as it is written by the same redactor as the output shown; the code of
-the first failing definitions follows (3 at most, 35 lines together), and the
-last line names the log (by its full path when the command did not run in the
-project's root), opening with `shortened;` when lines were left out. `--keep-raw` also keeps an unredacted copy under
-`.graphlume/tee/raw/` for a person: the output never names it, and the Read
+When the command fails, when a part of its output is not shown, or with
+`--always-tee`, everything it printed is saved to
+`.graphlume/tee/<YYYYMMDD-HHMMSS>-<hash>.log` (`-ok.log` for a command that
+succeeded; mode 0600), with credentials
+redacted as it is written by the same redactor as the output shown. So a command
+need not be run a second time, which a build or a migration may not allow, to see
+what was left out. After a failure the code of the first failing definitions
+follows (3 at most, 35 lines together), and the last line names the log (by its full path when the command did not run in the
+project's root), opening with `shortened;` when lines were left out. `--keep-raw` also keeps an unredacted copy, of a
+failure or with `--always-tee`, under `.graphlume/tee/raw/` for a person: the output never names it, and the Read
 guard denies an agent's Read of anything under `.graphlume/tee/` except a log
-with nothing left for the redactor to find. Logs are kept 7 days, 50 at most. Output that cannot be saved is
-shown whole, as is a failure's outside a project, where nothing is created. A
-command that succeeds leaves no file; when lines were left out, the last line says
-how to keep all of them.
+with nothing left for the redactor to find. Logs are kept 7 days, 50 and 512 MB at most (the
+latest is kept whatever its size). Output that cannot be saved is shown whole and
+the last line says why, as it is outside a project, where nothing is created; of
+more than 4 MB only the beginning, the end and the failures between them are, and
+that line says the rest is lost. A command that succeeds and is shown whole
+leaves no file.
 
 `sh` reads no startup file, so a `.zshenv` cannot change what runs; shell functions
 and aliases are not seen. If the wrapper itself is killed, what was printed until
 then is left in `.graphlume/tee` (`*.partial`, for a day) once that directory
 exists, and before that in the system's temporary files.
+
+### `exec`
+
+`graphlume exec [--always-tee] [--keep-raw] [--max-tokens N] -- <command> [args...]` is
+[`hook wrap`](#hook-wrap) under a shorter name, for a person or for an agent that has no hook:
+
+```bash
+graphlume exec -- cargo test
+graphlume exec --max-tokens 400 -- golangci-lint run ./...
+```
+
+It exits with the command's code, needs no index and works outside a project. Test
+and build output of any tool is shortened; passing tests are dropped by name for Go,
+pytest, vitest, Cargo and Maven.
 
 ### `discover`
 
@@ -924,22 +981,49 @@ transcript holds. A line that is not JSON, or is over 16 MB, is skipped and
 counted. The report names programs, files and identifiers, never arguments,
 prompts or contents. Nothing is stored or sent.
 
+The last part says where the text came from: every Bash, Read and Grep result by
+how it was asked for (source files printed by a shell command, chains and
+pipes, single commands, Read, Grep), and how much of it the same agent had
+already been shown. The hook shortens single commands and Reads, so a project
+whose agents work through `cat`, `sed` and pipes saves little, and this shows it.
+
 ### `gain`
 
 `graphlume gain [--days 7] [--json]` adds up `.graphlume/hooks.db`. Wrapped
-commands are measured (what they printed, what was shown). The Read guard's
+commands are measured: what they printed, up to the 30,000 bytes Claude Code shows
+of one output by default (of a longer one it shows a preview), and what was
+shown. The Read guard's
 figure is what the Read would have returned (at most a file's first 2,000 lines,
 and nothing of a file Claude Code refuses for its size) less the lines read and
 the outline; with the PostToolUse recorder registered it is net of what the
-session read of that file afterwards, up to what was kept out of that file, and
-an upper bound otherwise. The Grep guard adds its answer to a search that runs,
+session read of that file afterwards while it was unchanged, up to what was kept
+out of that file, and an upper bound otherwise. A Read after an edit is of new
+text, so it is not subtracted. The Grep guard adds its answer to a search that runs,
 so it keeps nothing out and its line is the size of what it added, as a cost. A
 row from an earlier build, which denied the search, is an estimate of what the
 search would have printed (the matching files, or the lines when it asked for
 them), and nothing when the same session followed it with the search as text
-(`searched_anyway`). Each line carries its basis. A source can be negative: a short failure
+(`searched_anyway`). What `sandbox_query` then read back of a wrapped command's kept output was
+shown after all, so it is a cost line. The definitions `read_symbol` returned
+are set beside the most that reading their files would have cost, each file
+once a day, and are not added. The server records those two as sizes, a label,
+a time and a hash of the path (`telemetry_events` in `hooks.db`); nothing leaves
+the machine, and a server started with `--read-only` records nothing. Each
+line carries its basis. A source can be negative: a short failure
 shown with its code is longer than it was. Rows are kept 90 days. GraphLume's MCP
 answers are listed, from `.graphlume/audit.jsonl`, and not added.
+
+Shell output is counted less the lines the same agent already had. When the agent
+runs the command again and gets them after all, they come off the figure. When the
+command was a wrapped one, the total counts what it printed once, and the day one
+call. The days add up to the total: a day with nothing but a cost, such as a kept
+log read back, is listed with that cost.
+
+`Held back` lines name what keeps the figure low in this project, each with what
+to do: no hook registered, no index, no PostToolUse recorder, another program's
+hook on the same commands, or nearly every call passing through unchanged. The
+**Savings** page of `graphlume ui` shows the same report every 5 seconds, every
+minute or on demand; it is served only by the hub, on this machine.
 
 ### `snapshot pack`, `snapshot pull`
 
@@ -993,7 +1077,7 @@ which does not exist until every file has been parsed.
 | `--re-resolve` | reset every binding that is not compiler-proved and resolve all references again; `--json` adds `heuristic_references_reset` and `heuristic_edges_dropped` |
 | `--lsp` | also run the language servers configured for the project to resolve references the heuristics left ambiguous |
 | `--foreground` | run the compiler indexers before returning, even at a terminal, instead of leaving them to a background [`enrich`](#enrich) |
-| `--timeout DURATION` | bound on each indexer subprocess (default `10m`) |
+| `--timeout DURATION` | bound on each indexer subprocess, over `accuracy.indexers.timeout` (default `10m`) |
 | `--workers N` | Go packages type-checked at once (default `GRAPHLUME_GOTYPES_WORKERS`, else the CPUs); the machine memory budget may hold it lower |
 | `--memory-limit SIZE` | memory limit for this run, such as `1GiB`, or `off`, as for `index`; a limit above the machine memory budget, from the flag or `GRAPHLUME_MEMORY_LIMIT`, is refused with `ErrOverBudget` |
 | `--accuracy fast\|auto\|exact` | override the configured accuracy mode for this run; `fast` skips the Go type check and the compiler indexers below |
@@ -1056,7 +1140,10 @@ C++ source lies beneath it that no CMake or Meson project claims); without one
 it is reported as "cannot run, because there is no compile_commands.json",
 with the command that makes one, and nothing is run. For Rust,
 `rust-analyzer` runs safely by default without running the repository's build scripts or procedural
-macros (and keeping cargo offline); re-running with `--allow-repo-build` runs them. A Cargo
+macros (and keeping cargo offline); re-running with `--allow-repo-build` runs them. The safe run
+reads a private copy of the `.rs` files and Cargo manifests, so a `.cargo/config.toml` (compiler
+wrappers, environment), a `rust-project.json`, a `rust-analyzer.toml` or a toolchain directory in the
+repository has no effect on it, and it writes nothing into the repository. A Cargo
 workspace is indexed in a single run from its workspace root covering every member crate. `scip-dotnet`
 is pinned by version and checksum from NuGet, installed into `~/.graphlume/dotnet`; indexing C# projects
 requires `--allow-repo-build` because scip-dotnet evaluates projects through MSBuild and restores packages.
@@ -1069,20 +1156,56 @@ tool's own install line for the rest). It installs nothing. It is not printed
 with `--quiet` or `--accuracy fast`, and the same entries are under
 `suggested_indexers` in `--json` output of both commands.
 
+A language no compiler pass can read is said too. `resolve` prints one line for
+the languages GraphLume has no indexer for (PHP, Swift and Dart among them), and
+one for a language whose indexer found no project to read, such as Java with no
+Maven, Gradle, sbt or Bazel build file. Their edges are graded `high` at most.
+The same entries are under `no_compiler_pass` in `--json`.
+
 An index is reused, and the tool not run again, while nothing it reads has
 changed. The key beside each file (`<project>.key` in that directory) is a digest of
 the indexer's name, version and runner; the content hash of every indexed source
-file of its languages under the project; the content of the project's
+file of its languages under the project and of the projects beside it that it
+uses; the content of the project's
 configuration and lock files (`package.json`, `tsconfig*.json`, `pyproject.toml`,
 `requirements*.txt`, `pom.xml`, the lock files); and the modification time of
 `node_modules`, `.venv` and `venv`, which the indexers read dependencies from. A
-dependency changed in place, without touching the directory, is the one change
-the key does not see. A reused index is still imported into the current index
+dependency changed in place, without touching the directory, is a change the key
+does not see. A reused index is still imported into the current index
 run, which is what makes `index` followed by `resolve` correct after a change:
 the files whose hash moved re-run their project's indexer, and the rest are
 re-imported from disk. Every import first checks the `.scip` file's SHA-256
 against the one recorded when it was written; a file that does not match is
 discarded and its indexer runs again.
+
+A declaration changed in one project can move a call inside another to a
+different definition, so an edit runs the indexer again on each project that uses
+the edited one, directly or through others, and on no other. What a project uses
+is read from:
+
+| Language | Source |
+|---|---|
+| TypeScript, JavaScript | the packages its `package.json` declares, its files import (by name, by a relative path, or through a tsconfig's `paths` and `baseUrl`) and its `tsconfig.json` names in `references`, `include` or `files` |
+| Python | the modules its files import, wherever in the repository a module of that name lies, unless the project has one itself |
+| Rust | the crates of the repository its `Cargo.toml` depends on |
+| C# | the projects and files outside it that its project files, solution and `Directory.Build` files name |
+| Java, Kotlin with Gradle | the projects its scripts name; the whole build when a name is not written out, or is a typed accessor (`projects.core`) |
+| Java with Maven | the installed artifact (`~/.m2/repository`, or the `localRepository` of `~/.m2/settings.xml`) of each module of the repository it depends on. A module indexed on its own is compiled against what was last installed, so `mvn install` makes its index stale and an edit does not |
+
+Projects one build covers (a Cargo workspace, a solution, a Maven or Gradle build
+that lists its modules) are indexed together and need none of this. In a
+TypeScript workspace of 17 packages, one edited package ran the indexer on 5.9
+projects on average where 3 ran before, and `resolve` took 26.5 s instead of
+25.2 s; the package that nearly all the others use ran it on 16.
+
+Some changes are still not seen, and `resolve` can then keep an outdated `exact`
+edge: in a TypeScript package that is not declared and is only reached by
+`import("x")`, `import x = require("x")` or a type written as `import("x").T`; in
+build output the index leaves out, such as `dist/*.d.ts`; in a Rust file taken in
+by `#[path]` or `include!`; in a Maven repository named on the command line or in
+`MAVEN_OPTS`; and in a C, C++, Ruby, sbt or Bazel project beside this one.
+`graphlume clean --only cache`
+removes the cached indexes, and the next `resolve` runs every indexer again.
 
 What an import proves is written beside the edges. The files the indexer read
 are recorded (`compiler_coverage`; a file the indexer skipped is not in it), and
@@ -1450,6 +1573,7 @@ said on stderr, not as an error document after it.
 | `semantic model` | the cached model checked offline against its pinned SHA-256 and the policy's `allowed_model_sha256`. A file that is not the pinned asset fails; one the policy does not allow, or a consented model missing from the cache, is a warning |
 | `audit redaction` | only under `enforce_audit_redaction`: fails when the project's audit log still holds the arguments of calls recorded before 1.1.0 |
 | `audit export` | only when `audit.syslog`, `audit.otlp_endpoint`, `audit.export_file` or `GRAPHLUME_AUDIT_EXPORT_FILE` is set: the outputs in force (the file with its schema id, `graphlume.audit/v1`). Fails on an address or file a server would refuse to start with, warns when `GRAPHLUME_OFFLINE` forbids a network output; it sends nothing and creates nothing. See [audit fields](audit-fields.md#sending-the-log-elsewhere) |
+| `instruction file` | only when a `CLAUDE.md` (with the files it imports), `.claude/CLAUDE.md`, `CLAUDE.local.md` or `AGENTS.md` of the project is over 16 KB, about 4,000 tokens: an agent that loads it is sent all of it with every request |
 
 doctor never makes a network request. See [security](security.md#the-os-policy-lock)
 for the policy file and the layers.
@@ -5392,7 +5516,7 @@ exposing the index to a coding agent.
 | Started by | Behaviour |
 |---|---|
 | An MCP client, over a pipe (Claude Desktop, an editor, any agent) | Starts. Lists its tools. Every call is answered, not as an error, with the project directory and the commands to run in it (`graphlume init`, `graphlume index`, `graphlume resolve`) and `index_status: absent`. The server's `instructions` say the same at connect time. When the index exists, the same process answers from it. |
-| A person at a terminal (standard input is a terminal) | Exits 1 with `no index at ... run 'graphlume init --all' first` |
+| A person at a terminal (standard input is a terminal) | Exits 1 with `no index at ... run 'graphlume init --index' first` |
 | `--http` | Exits 1 with the same message |
 
 It does not index implicitly in any of the three, and writes nothing to the
@@ -5438,7 +5562,7 @@ worktree of one.
 
 | Flag | Effect |
 |---|---|
-| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~1,410 tokens), `minimal` (8 tools, ~3.2k tokens, the default), `standard` (21 tools, ~9.1k tokens), `full` (55 tools, 56 over stdio or with an estate, ~18.5k tokens) |
+| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~1,470 tokens), `minimal` (8 tools, ~3.2k tokens, the default), `standard` (21 tools, ~9.1k tokens), `full` (55 tools, 56 over stdio or with an estate, ~18.5k tokens) |
 
 | `--list-tools` | print the exposed tools and exit |
 | `--workspace <name\|dir>` | narrow the index the server keeps current to one monorepo workspace; see [Sparse workspaces](#sparse-workspaces) |
@@ -5638,18 +5762,25 @@ reads the file again within 5 seconds of the change (at once on
 ### `ui`
 
 **Answers:** a local, read-only web portal over the index. One page for every
-function, type, file, route and table, and five sections to start from:
+function, type, file, route and table, and pages in six groups:
 
-- **Home** — the state of the index and how to read an answer.
-- **Explore** — the routes the code exposes and the tables it uses.
-- **Change** — review a branch, or plan a change to one thing.
-- **Health** — how complete the index is, hotspots, unused code and blind spots.
-- **Agents** — how to connect an agent, and what each tool costs in context.
+- **Architecture:** the visual graph, paths between two symbols, stack traces.
+- **Change and risk:** review a branch, plan a change to one thing, contract
+  changes and deprecated code.
+- **Surface inventory:** routes, tables, events, configuration, dependencies.
+- **Health and quality:** blind spots, how complete the index is per language,
+  hotspots, unused code, invariants and policy.
+- **Agents:** savings, activity, SQL, how to connect an agent, notes.
+- **This machine:** every index, the settings in force, and what each command
+  does.
+
+It prints the address; add `--open` to open it in your browser too.
 
 A symbol page has tabs for Callers, Calls, What could break, Tests and Type
-hierarchy; route and table pages follow the same pattern. Every figure is a
-call to the same tool endpoint under `/api/v1` that an agent uses, so a page
-and an agent cannot disagree. Each answer shows "What this answer cannot see"
+hierarchy; route and table pages follow the same pattern. A page asks the same
+tools under `/api/v1` that an agent does, so the two cannot disagree; what no
+agent asks (savings, settings, notes, languages, contract changes) comes from the
+command of the same name. Each answer shows "What this answer cannot see"
 and "Ask your agent the same thing", the exact `graphlume tool call ...`
 command that returns it. Confidence reads as a word: proven, very likely,
 uncertain or a guess. There is a Light and Dark theme toggle. See the
@@ -5700,8 +5831,8 @@ within seconds. Run `graphlume index` or keep `graphlume watch` running to
 refresh an index.
 
 The portal opens every index read-only. Its writes are the hub's attached
-list (the Indexes view's Add and Remove), cleanup and enrichment from the
-Indexes view. They need the token the hub makes at start, take a registry ID
+list (the Indexes view's Add and Remove), cleanup from the same view, a run of
+the compiler indexers from Index Health, and stopping the hub. They need the token the hub makes at start, take a registry ID
 (never a path), and pass the same loopback and same-origin checks as every
 other request. The token is in the URL `graphlume ui` prints (and `--open`
 opens) as `?hub_token=…`; with `--json`, `url` is the page and `login_url` the
@@ -5870,22 +6001,30 @@ to remove.
 **Answers:** how much disk does GraphLume use outside the project indexes, and
 what can go? `du` sizes, by category: `temp` (temporary directories indexing
 made), `set-aside` (index copies moved aside as damaged or untrusted),
-`parse-cache`, `compiler-cache`, `toolchains` (provisioned indexers),
+`parse-cache`, `compiler-cache`, `go-export-cache` (checked Go dependencies),
+`toolchains` (provisioned indexers),
 `shared-store` (committed indexes, without the parse cache) and
 `dead-registry` (registry entries whose project directory is gone). Each line
-also says how much of it `gc` would reclaim. With `--json` it prints
-`{"categories": [{"name", "entries", "bytes", "reclaimable_bytes"}], "total_bytes", "reclaimable_bytes"}`.
+also says how much of it `gc` would reclaim, and a last line counts the shared
+stores that no registered project on disk uses. With `--json` it prints
+`{"categories": [{"name", "entries", "bytes", "reclaimable_bytes"}], "total_bytes", "reclaimable_bytes", "unused_stores", "unused_store_bytes"}`.
 
 `gc` lists what no registered project uses: temporary directories whose
 process is gone, set-aside copies, compiler caches of repositories no longer
 registered, and dead registry entries. It is a dry run unless `--apply` is
 given. An item whose index's writer lease is held (a `serve` or `watch` is
-running on it) is left and listed as skipped. Parse caches, toolchains and
-shared stores are counted by `du` but never removed by `gc`.
+running on it) is left and listed as skipped. Parse caches, the Go export
+cache and toolchains are counted by `du` but never removed by `gc`.
+
+`gc --stores` also lists the shared stores that no registered project on disk
+uses, and `gc --stores --apply` removes them, each with its parse cache and any
+index kept in it, notes included. A project on a disk that is not mounted now
+counts as gone, so read the list first.
 
 | Flag | Effect |
 |---|---|
 | `--apply` | remove the items; without it `gc` only lists them |
+| `--stores` | also the shared stores no registered project on disk uses |
 | `--older-than <duration>` | only items unchanged for at least this long, e.g. `72h` |
 
 With `--json`, `gc` prints `{"applied", "remove", "skipped", "bytes"}`.
@@ -5975,10 +6114,11 @@ clock, so `--check` reports drift only when what the brief says has changed.
 
 ### `guard`
 
-Runs tree-sitter AST and call-graph structural anti-slop checks on working-tree changes (`guard diff`).
+Runs tree-sitter AST and call-graph structural anti-slop checks on working-tree changes (`guard diff`), or with `--staged` on what the next commit would hold, which suits a pre-commit hook.
 
 ```bash
 graphlume guard diff --base HEAD
+graphlume guard diff --staged
 graphlume guard diff --base HEAD --format json
 graphlume guard diff --base HEAD --format sarif
 ```
@@ -5987,11 +6127,57 @@ graphlume guard diff --base HEAD --format sarif
 |---|---|
 | `--base REV` | base git revision to compare against (default `HEAD`) |
 | `--format FMT` | output format: `text`, `json`, or `sarif` |
+| `--staged` | check the staged changes against `HEAD` instead of the working tree; what is not staged is not read |
 | `--threshold N` | caller in-degree threshold for `AST004_UNCOVERED_BLAST_RADIUS` warnings (default `5`) |
 
 A changed file in a language with no structural queries (anything but Go, Python, JavaScript, TypeScript and Java) is skipped, never failed: the text output ends with `skipped: unsupported language: <paths>`, and `--json` lists it under `skipped` with `"reason": "unsupported language"`.
 
-Exits `1` (`2` under `--exit-codes legacy`) if any blocking finding (`AST001_ASSERTION_EROSION`, `AST002_TEST_WEAKENING`, `AST003_SILENT_ERROR_SWALLOWING`, or `AST005_BOUNDARY_VIOLATION`) is detected.
+With an index, `AST004` is about the functions the change edited, added or removed, not every function of a changed file, and is cleared by a change to a test linked to the function. `AST007_INVARIANT_IN_SCOPE` (a warning) names each approved [invariant](#invariant) about a changed file or an edited function. `AST006_SECRET_ADDED` is a credential on a line the change added, in a file of any language; it names the line and never the value. A value in an issuer's own format (a private key, an AWS, GitHub or Stripe key) blocks, and so does a credential in an added `.env` or key file; a value known only by the name beside it, such as a password, is a warning, as everything in a test file is. A moved line, a renamed file and an example file's placeholders are not reported.
+
+Exits `1` (`2` under `--exit-codes legacy`) if any blocking finding (`AST001_ASSERTION_EROSION`, `AST002_TEST_WEAKENING`, `AST003_SILENT_ERROR_SWALLOWING`, `AST005_BOUNDARY_VIOLATION`, or `AST006_SECRET_ADDED`) is detected.
+
+### `lock`
+
+Tells the agents and people in the repository's other worktrees what you are changing. A lock is advice and stops nothing: an edit of locked code, from Claude Code's own tools (through [`hook post-tool`](#hook-post-tool)) or through GraphLume's, and the `context`, `handoff` and `prompt` answers about it say which worktree holds the lock and until when.
+
+```bash
+graphlume lock acquire internal/pay/settle.go::Settle --note "changing the retry"
+graphlume lock acquire internal/pay/ --ttl 2h
+graphlume lock list
+graphlume lock acquire --id lock-4be1f0a29c33d871
+graphlume lock release lock-4be1f0a29c33d871
+```
+
+A relative path is one from the folder you are in, as for any command.
+
+| Subcommand / Flag | Effect |
+|---|---|
+| `acquire <file, directory/ or file::symbol>...` | lock every target, or none when another lock covers one of them (exit `1`, with the locks in the way). `--ttl` is from `1m` to `24h` (default `30m`); `--note` says why, in at most 200 characters; `--id` extends a lock you hold and adds what you name to it |
+| `release <lock id>` | give the lock up |
+| `list` | the locks held now, in every worktree |
+
+Two symbols of one file can be locked apart. A lock expires by itself. Locks are kept on this machine, in one file per repository under `~/.graphlume/stores/locks`, shared by its worktrees and not by its other clones. An answer about locked code never repeats the note. Agents take locks with `graphlume_edit`'s `lock` action.
+
+### `note`
+
+Keeps short notes about a symbol or a file for the next agent or person: a gotcha, a decision and its reason, how a bug was fixed. A note is `current` until the code it is about changes, then `stale`; it is current again if the change is undone, or when you confirm it. A note about code that is gone is `orphaned`. Nothing leaves this machine.
+
+```bash
+graphlume note add internal/pay/settle.go::Settle --type gotcha --tag retries "retries twice, so callers must be idempotent"
+graphlume note add internal/pay/settle.go --type decision "one file on purpose: the ledger lock spans it"
+graphlume note search idempotent retries --within internal/pay
+graphlume note show 12
+graphlume note confirm internal/pay/settle.go::Settle
+```
+
+| Subcommand / Flag | Effect |
+|---|---|
+| `add <file[::symbol]> <text>` | write a note. `--type` is `note` (default), `gotcha`, `decision`, `bugfix` or `pattern`; `--tag WORD` can be repeated |
+| `search [words]` | notes that match any word, in their text, tags or the code's name, best first, with notes that are not current ranked lower; without words, the newest. `--type`, `--within PATH`, `--limit N` (default `10`) |
+| `show <number>` | one note |
+| `confirm <file::symbol>` | mark every note about the symbol current for its code as it is now |
+
+Agents find the same notes with the `memory_search` action, and an answer about code that has notes says so. A rebuild keeps them.
 
 ### `invariant`
 

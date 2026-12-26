@@ -3,6 +3,7 @@ package api
 import (
 	"github.com/sutrakam/graphlume/internal/relazy"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -111,15 +112,16 @@ func extractGRPCCalls(lang string, lines []string) []Call {
 	// `XStub(`): every C# `new HttpClient()` read as a gRPC stub, and each
 	// call on it as an RPC. A generated stub is only taken where gRPC is
 	// named in the file (its package, a channel, a *_grpc module), or, in
-	// C#, in the generated spelling Service.ServiceClient.
-	grpcFile := mentionsGRPC(lines)
+	// C#, in the generated spelling Service.ServiceClient. The file is read
+	// for that name only once a line looks like a stub: most have none.
+	grpcFile := sync.OnceValue(func() bool { return mentionsGRPC(lines) })
 	stubs := map[string]string{} // receiver's last identifier -> service
 	for _, line := range lines {
 		for _, m := range stubRe.FindAllStringSubmatch(line, -1) {
 			if notGRPCClient[m[2]] {
 				continue
 			}
-			if !grpcFile && (lang != "csharp" || !strings.Contains(m[0], m[2]+"."+m[2]+"Client")) {
+			if !grpcFile() && (lang != "csharp" || !strings.Contains(m[0], m[2]+"."+m[2]+"Client")) {
 				continue
 			}
 			stubs[lastIdent(m[1])] = m[2]

@@ -14,6 +14,7 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	afs "github.com/sutrakam/graphlume/internal/acquire/fs"
 	"github.com/sutrakam/graphlume/internal/config"
 	"github.com/sutrakam/graphlume/internal/graph"
 	"github.com/sutrakam/graphlume/internal/registry"
@@ -124,6 +125,8 @@ const exemptProjectsIndex = "projects lists the global project registry, not any
 
 const exemptSkeletonNoIndex = "skeleton reads the file from the working tree, not from the index, and says so in " +
 	"its provenance (skeleton.go), so it answers without an index"
+
+const exemptSandboxNoIndex = "sandbox_query reads outputs kept under .graphlume/tee, not the index, and says so in its provenance (sandbox.go)"
 
 const exemptReportNoIndex = "a report tool runs a CLI command through the report runner, which opens the index " +
 	"itself and prints its own no-index message; the tool frames whatever the command printed"
@@ -236,27 +239,31 @@ func contractActionCases() map[string]contractCase {
 		"outline":         a("outline", map[string]any{"path": "pkg/service.go"}),
 		"skeleton": a("skeleton", map[string]any{"path": contractBigFile},
 			map[contractCheck]string{checkNoIndex: exemptSkeletonNoIndex}),
-		"handoff":      a("handoff", map[string]any{"query": "rename Service"}),
-		"pack":         a("pack", map[string]any{"query": "change how Service handles a call", "symbols": []string{"Service"}}),
-		"endpoints":    a("endpoints", map[string]any{"limit": 500}),
-		"outbound":     a("outbound", map[string]any{"limit": 500}),
-		"tables":       a("tables", map[string]any{"limit": 500}),
-		"blindspots":   a("blindspots", map[string]any{"limit": 500}),
-		"plan":         a("plan", map[string]any{"name": "Service", "limit": 500}),
-		"rename":       a("rename", map[string]any{"name": "Service", "new_name": "Svc", "limit": 500}),
-		"config":       a("config", map[string]any{"limit": 500}),
-		"patch":        a("patch", map[string]any{"path": "pkg/service.go", "content": "package pkg\n" + big, "dry_run": true}),
-		"paths":        a("paths", map[string]any{"name": "Caller00", "query": "Service"}),
-		"flow_verdict": a("flow_verdict", map[string]any{"name": "Caller00", "query": "Service"}),
-		"traceback":    a("traceback", map[string]any{"content": "panic: x\n\ngoroutine 1 [running]:\nexample.com/pkg.Service()\n\t/app/pkg/service.go:3 +0x1\n"}),
-		"mentions":     a("mentions", map[string]any{"name": "Service", "limit": 500}),
-		"history":      a("history", map[string]any{"name": "Service", "limit": 500}),
-		"flows":        a("flows", map[string]any{"limit": 500}),
-		"gates":        a("gates", map[string]any{"path": "pkg/service.go", "line": 2, "limit": 500}),
-		"flows_to":     a("flows_to", map[string]any{"path": "pkg/service.go", "line": 2, "limit": 500}),
-		"shape_check":  a("shape_check", map[string]any{"name": "GET /x", "limit": 500}),
-		"api_impact":   a("api_impact", map[string]any{"name": "GET /x", "limit": 500}),
-		"pattern":      a("pattern", map[string]any{"query": "Service($$$A)", "lang": "go", "limit": 500}),
+		"read_symbol": a("read_symbol", map[string]any{"name": "Service"}),
+		"sandbox_query": a("sandbox_query", nil,
+			map[contractCheck]string{checkNoIndex: exemptSandboxNoIndex, checkPending: exemptSandboxNoIndex}),
+		"memory_search": a("memory_search", map[string]any{"query": "service"}),
+		"handoff":       a("handoff", map[string]any{"query": "rename Service"}),
+		"pack":          a("pack", map[string]any{"query": "change how Service handles a call", "symbols": []string{"Service"}}),
+		"endpoints":     a("endpoints", map[string]any{"limit": 500}),
+		"outbound":      a("outbound", map[string]any{"limit": 500}),
+		"tables":        a("tables", map[string]any{"limit": 500}),
+		"blindspots":    a("blindspots", map[string]any{"limit": 500}),
+		"plan":          a("plan", map[string]any{"name": "Service", "limit": 500}),
+		"rename":        a("rename", map[string]any{"name": "Service", "new_name": "Svc", "limit": 500}),
+		"config":        a("config", map[string]any{"limit": 500}),
+		"patch":         a("patch", map[string]any{"path": "pkg/service.go", "content": "package pkg\n" + big, "dry_run": true}),
+		"paths":         a("paths", map[string]any{"name": "Caller00", "query": "Service"}),
+		"flow_verdict":  a("flow_verdict", map[string]any{"name": "Caller00", "query": "Service"}),
+		"traceback":     a("traceback", map[string]any{"content": "panic: x\n\ngoroutine 1 [running]:\nexample.com/pkg.Service()\n\t/app/pkg/service.go:3 +0x1\n"}),
+		"mentions":      a("mentions", map[string]any{"name": "Service", "limit": 500}),
+		"history":       a("history", map[string]any{"name": "Service", "limit": 500}),
+		"flows":         a("flows", map[string]any{"limit": 500}),
+		"gates":         a("gates", map[string]any{"path": "pkg/service.go", "line": 2, "limit": 500}),
+		"flows_to":      a("flows_to", map[string]any{"path": "pkg/service.go", "line": 2, "limit": 500}),
+		"shape_check":   a("shape_check", map[string]any{"name": "GET /x", "limit": 500}),
+		"api_impact":    a("api_impact", map[string]any{"name": "GET /x", "limit": 500}),
+		"pattern":       a("pattern", map[string]any{"query": "Service($$$A)", "lang": "go", "limit": 500}),
 		"projects": a("projects", nil,
 			map[contractCheck]string{checkPending: exemptProjectsIndex, checkNoIndex: exemptProjectsIndex}),
 		"index":    a("index", nil, jobExempt),
@@ -296,6 +303,8 @@ const (
 	indexBuilding                      // the first run begun, not committed
 )
 
+const contractService = "package pkg\ntype Service struct{}\n"
+
 func seedContract(ctx context.Context, reg *registry.Registry, runID int64) {
 	seedWideService(ctx, reg, runID)
 	seedChain(ctx, reg, runID)
@@ -315,7 +324,7 @@ func writeContractRepo(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	write("pkg/service.go", "package pkg\ntype Service struct{}\n")
+	write("pkg/service.go", contractService)
 	for i := 0; i < 60; i++ {
 		name := fmt.Sprintf("Caller%02d", i)
 		var body strings.Builder
@@ -352,7 +361,7 @@ const contractBigFile = "pkg/generated.go"
 
 // contractServer builds a server with every optional dependency over an index
 // in the given state.
-func contractServer(t *testing.T, state contractIndex, profile config.MCPProfile) *sdk.ClientSession {
+func contractServer(t *testing.T, state contractIndex, profile config.MCPProfile, change ...func(*config.Config)) *sdk.ClientSession {
 	t.Helper()
 	ctx := context.Background()
 	db, err := store.OpenMemory(ctx)
@@ -368,6 +377,11 @@ func contractServer(t *testing.T, state contractIndex, profile config.MCPProfile
 			t.Fatal(err)
 		}
 		seedContract(ctx, reg, run.ID)
+		// read_symbol serves only a file whose bytes are the ones indexed.
+		if _, err := db.ExecContext(ctx, "UPDATE files SET content_hash = ? WHERE path = 'pkg/service.go'",
+			afs.HashBytes([]byte(contractService))); err != nil {
+			t.Fatal(err)
+		}
 		if state == indexPending {
 			if err := reg.SetPendingChanges(ctx, run.ID, []registry.PendingChange{
 				{Path: "other/x.go", Kind: "modified"}, {Path: contractPendingPath, Kind: "modified"},
@@ -388,6 +402,9 @@ func contractServer(t *testing.T, state contractIndex, profile config.MCPProfile
 	cfg.RepoRoot = writeContractRepo(t)
 	cfg.MCPProfile = profile
 	cfg.MCPStructuredContent = true // the contract checks read the envelope
+	for _, f := range change {
+		f(&cfg)
+	}
 	srv, err := New(Deps{
 		Registry:    reg,
 		Graph:       graph.New(db),
@@ -396,6 +413,7 @@ func contractServer(t *testing.T, state contractIndex, profile config.MCPProfile
 		Indexer:     func(context.Context, func(int, int)) error { return nil },
 		Reports:     contractReports{},
 		HookPreTool: func(context.Context, HookInput) []byte { return nil },
+		KeepOutputs: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -559,8 +577,8 @@ func runContract(t *testing.T, cs contractSessions, tg contractTarget) {
 			}
 		}
 		if !exempt(checkProvenance) {
-			if !strings.Contains(metadataOf(text), "provenance: ") {
-				t.Errorf("[%s] no provenance line above the evidence:\n%s", checkProvenance, clipRunes(text, 600))
+			if m := metadataOf(text); !strings.Contains(m, "freshness: ") && !strings.Contains(m, "provenance: ") {
+				t.Errorf("[%s] no freshness or provenance line above the evidence:\n%s", checkProvenance, clipRunes(text, 600))
 			}
 			raw, _ := json.Marshal(res.StructuredContent)
 			if !strings.Contains(string(raw), `"provenance"`) && res.Meta["provenance"] == nil {

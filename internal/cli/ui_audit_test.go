@@ -56,7 +56,7 @@ func TestUIPrintURLSaysWhenTheRepositoryIsNotIndexedOrAttached(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "no index") || !strings.Contains(out, "graphlume index") {
+	if !strings.Contains(out, "no index") || !strings.Contains(out, "graphlume init --index") {
 		t.Errorf("an unindexed repository's URL was printed without saying so:\n%s", out)
 	}
 

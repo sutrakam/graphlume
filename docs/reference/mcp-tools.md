@@ -29,7 +29,7 @@ mcp:
 
 | Profile | Tools |
 |---|---|
-| `compact` | 1: `graphlume` (front-door interface of about 1,410 tokens of schema; actions: explore, context, search, symbol, callers, callees, references, writers, impact, tests, diff, compress_diff, changes, implementations, overview, query, outline, skeleton, handoff, pack, endpoints, outbound, tables, blindspots, plan, rename, config, patch, paths, flow_verdict (FOUND, NO_FLOW or UNKNOWN, naming the coverage gaps), traceback (a pasted stack trace mapped to ranked suspects), mentions, history, flows (the ordered call steps from each entry point, grouped by community), gates (the conditions that decide whether a line runs) and flows_to (the assignments whose values may reach a line), shape_check (the fields a route's handler sends against the properties its consumers read), api_impact (a route's consumers), both from the program dependence graph `index --pdg` turns on, pattern (structural search with a code snippet; a rewrite comes back as a plan applied by `plan_token`), projects, and estate when an estate is configured) |
+| `compact` | 1: `graphlume` (front-door interface of about 1,470 tokens of schema; actions: explore, context, search, symbol, callers, callees, references, writers, impact, tests, diff, compress_diff, changes, implementations, overview, query, outline, skeleton, read_symbol, sandbox_query, memory_search, handoff, pack, endpoints, outbound, tables, blindspots, plan, rename, config, patch, paths, flow_verdict (FOUND, NO_FLOW or UNKNOWN, naming the coverage gaps), traceback (a pasted stack trace mapped to ranked suspects), mentions, history, flows (the ordered call steps from each entry point, grouped by community), gates (the conditions that decide whether a line runs) and flows_to (the assignments whose values may reach a line), shape_check (the fields a route's handler sends against the properties its consumers read), api_impact (a route's consumers), both from the program dependence graph `index --pdg` turns on, pattern (structural search with a code snippet; a rewrite comes back as a plan applied by `plan_token`), projects, and estate when an estate is configured) |
 | `minimal` (default) | 8: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 21: the 8 above and `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `compress_diff`, `plan`, `blindspots`, `changes`, `implementations` |
 | `full` | 56: the 21 above and `dependency`, `diff` (the old name of `compress_diff`, kept for one release), `patch`, `preview_edit`, `owners`, `callees`, `trace`, `deadcode`, `deprecated`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint`, `skeleton`, `precheck`, `scope`, `stacktrace`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events`, `upkeep`, `rundiff` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 55 without an estate |
@@ -48,7 +48,7 @@ The front door's `at` argument answers `symbol`, `search`, `callers`, `callees`,
 | `overview` | minimal (default) | none | Call this to ORIENT in a repository you do not know yet; to start a task, call context instead. |
 | `search` | minimal (default) | `query` (required), `expand`, `limit`, `offset`, `within`, `lang`, `mode`, `fields` | Full-text search across indexed source, and by meaning when semantic search is enabled. |
 | `symbol` | minimal (default) | `name` (required), `kind`, `min_confidence`, `offset`, `match`, `within`, `fields` | Locate a symbol's definition by name. |
-| `definition` | minimal (default) | `name` (required), `fresh`, `line`, `min_confidence`, `path` | Get a symbol's definition with a bounded source excerpt and its immediate relationships. |
+| `definition` | minimal (default) | `name` (required), `fresh`, `line`, `min_confidence`, `path`, `whole` | Get a symbol's definition with a bounded source excerpt and its immediate relationships. |
 | `references` | minimal (default) | `name` (required), `count_only`, `cursor`, `exclude_tests`, `limit`, `line`, `min_confidence`, `offset`, `path`, `within`, `fields` | Find where a symbol is used. |
 | `callers` | minimal (default) | `name` (required), `count_only`, `cursor`, `exclude_tests`, `limit`, `line`, `min_confidence`, `offset`, `path`, `within`, `fields` | Find the functions and methods that call a symbol — the callers, not merely the files mentioning it. |
 | `tests` | standard | `changed`, `count_only`, `cursor`, `files`, `hub_degree_limit`, `limit`, `line`, `max_depth`, `min_confidence`, `offset`, `path`, `symbol` | Find the tests covering a symbol, and which signal found each one — a proven call edge is far stronger evidence than a matching filename, and the response names which you got. |
@@ -58,12 +58,12 @@ The front door's `at` argument answers `symbol`, `search`, `callers`, `callees`,
 | `endpoints` | standard | `count_only`, `cursor`, `limit`, `method`, `offset`, `query`, `within` | List the HTTP endpoints this service exposes, with the handler that serves each one and where it is declared. |
 | `tables` | standard | `count_only`, `cursor`, `limit`, `offset`, `query`, `table`, `within` | Report which code reads and which code writes each database table, with per-table read/write counts. |
 | `config` | standard | `count_only`, `cursor`, `key`, `limit`, `offset`, `query`, `status` | Look up one configuration key by name: where it is declared and how many places read it, joined into a single mismatch check; without a key, list every key a page at a time. |
-| `outline` | standard | `path` (required) | Get a token-efficient structural outline of a source file by pruning implementation bodies while preserving all imports, types, interfaces, structs, function signatures, and docstrings. |
+| `outline` | standard | `path` (required) | Get a token-efficient structural outline of a source file by pruning implementation bodies while preserving all imports, types, interfaces, structs, function signatures, and the first line of each comment. |
 | `compress_diff` | standard | `diff` (required) | Compress unified git diffs into structured, token-efficient representations. |
 | `diff` | full | `diff` (required) | Alias of compress_diff, kept for one release so a client that learnt the old name keeps working: it compresses a unified git diff in the same way. |
 | `plan` | standard | `symbol` (required), `count_only`, `cursor`, `hub_degree_limit`, `limit`, `line`, `min_confidence`, `offset`, `path` | Generate an ordered change plan for a symbol: the direct callers the index bound, a risk level, the test files found to cover it, and the steps in order. |
 | `blindspots` | standard | `count_only`, `cursor`, `kind`, `limit`, `offset` | Audit the repository for code intelligence blindspots and hidden risks. |
-| `explore` | minimal (default) | `name` (required), `fresh`, `limit`, `line`, `min_confidence`, `path`, `fields` | Deep-dive on a symbol in one call: returns its definition with verbatim line-numbered source excerpt, upstream callers, downstream callees, blast-radius impact summary, and linked HTTP routes. |
+| `explore` | minimal (default) | `name` (required), `fresh`, `limit`, `line`, `min_confidence`, `path`, `fields` | Deep-dive on a symbol in one call: returns its definition (whole when 80 lines or fewer), upstream callers, downstream callees, covering tests, blast-radius impact summary, and linked HTTP routes. |
 | `changes` | standard | `base`, `budget`, `count_only`, `cursor`, `head`, `kind`, `limit`, `min_confidence`, `offset`, `view` | Find out what a range of commits puts at risk: the symbols the change touched, everything those can reach, and the tests among them. |
 | `patch` | full | `content`, `diff`, `path` | Dry-run a change before writing it: pass a unified diff (one or more files), or one file's path and full new content. |
 | `preview_edit` | full | `content` (required), `path` (required) | Preview one file's edit before writing it: pass the file's path and the full content you propose. |
@@ -94,7 +94,8 @@ The front door's `at` argument answers `symbol`, `search`, `callers`, `callees`,
 | `prompt` | full | `contract`, `expand`, `include_diff`, `max_tokens`, `mode`, `scope_dir`, `task` (required) | Opt-in automatic prompt grounding against the index. |
 | `handoff` | full; compact as `action: handoff` | `base`, `budget`, `goal`, `from_pr`, `client` | Token-budgeted handoff from the working tree's diff (or a task brief with `from_pr`): changed definitions (deleted first), their callers, tests to run, and every changed file. |
 | `pack` | compact as `action: pack` | `query` (task), `files`, `symbols`, `budget` (older name `max_tokens`), `min_confidence`, `view` | Task context filled to a token budget (default 4000, 200 to 20000) in a fixed order: lines the task cites (`file.go:10-20`, read as they are today), declarations of the touched files, exact and high callers and callees (medium too, low only when `min_confidence` names it), then each symbol's line range (its condensed body with `view: bodies`), then the agent notes about those symbols. Ends with a parts table of what was included and cut, and INCOMPLETE when anything was cut. |
-| `note` | `graphlume_edit` as `action: note` (needs edits allowed) | `name` (required, except for `kind: list`), `path`, `line`, `content` (required to store, at most 500 characters), `kind` (`confirm` or `list`) | Store what you learned about a symbol for the next agent, against the symbol's stable identity and the digest of its content today. `pack` and `context` show it after the symbol, framed "agent note, unverified", with a state compared against the symbol on every read (`note_state`): `current` while the symbol is unchanged; `stale` once its body or signature changed, shown led by `[STALE: ...]` and never as current; `orphaned` once no symbol has its identity (deleted, renamed or moved), led by `[ORPHANED: ...]`; `unverified` for a note stored without a digest. `kind: confirm` re-confirms every note (and every `annotate` note) about the symbol against its code now, so a stale note reads current again; check the note first. `kind: list` with `path` lists the notes in that file with their state, orphaned ones included. An index pass keeps a stale note and deletes an orphaned one after 30 days. Notes are carried into an index rebuilt with `init --force` or installed by a pull or import (from an index built on this machine only); the notes a pulled index brings are dropped. At most 20 notes per symbol, oldest dropped. The text is redacted with the stored-text secret filter. A note written with `annotate` carries the same digest and is shown in the `symbol` answer with the same markers; one stored before notes kept digests reads `unverified` until confirmed. |
+| `note` | `graphlume_edit` as `action: note` (needs edits allowed) | `name` (a symbol; without it the note is about the file in `path`), `path`, `line`, `type` (`note`, `gotcha`, `decision`, `bugfix` or `pattern`), `tags`, `content` (required to store, at most 500 characters), `kind` (`confirm` or `list`) | Store what you learned about a symbol for the next agent, against the symbol's stable identity and the digest of its content today. `pack` and `context` show it after the symbol, framed "agent note, unverified", with a state compared against the symbol on every read (`note_state`): `current` while the symbol is unchanged; `stale` once its body or signature changed, shown led by `[STALE: ...]` and never as current; `orphaned` once no symbol has its identity (deleted, renamed or moved), led by `[ORPHANED: ...]`; `unverified` for a note stored without a digest. `kind: confirm` re-confirms every note (and every `annotate` note) about the symbol against its code now, so a stale note reads current again; check the note first. `kind: list` with `path` lists the notes in that file with their state, orphaned ones included. An index pass keeps a stale note and deletes an orphaned one after 30 days. Notes are carried into an index rebuilt with `init --force` or installed by a pull or import (from an index built on this machine only); the notes a pulled index brings are dropped. At most 20 notes per symbol, oldest dropped. The text is redacted with the stored-text secret filter. A note written with `annotate` carries the same digest and is shown in the `symbol` answer with the same markers; one stored before notes kept digests reads `unverified` until confirmed. |
+| `lock` | `graphlume_edit` as `action: lock` (needs edits allowed) | `path` (a file, or a directory ending in `/`), `name` (one symbol of the file), `content` (why, at most 200 characters), `lock_id`, `kind` (`release` or `list`) | Tell the agents in the repository's other worktrees what you are about to change. The answer gives a `lock_id`, which extends the lock, adds a path to it or releases it; no session is kept. A lock covered by another's is refused with the locks in the way. It lasts 30 minutes and is advice: edits, `context`, `handoff`, `prompt` and `impact` with a diff say that code is locked in another worktree, without its note. `graphlume lock` is the same on the command line. |
 | `taint` | full | `files`, `max_call_depth`, `max_states_per_source`, `scope` | Call paths from route-bound handlers to command or SQL execution with no sanitizer on the way; leads, never exact. |
 | `skeleton` | full; compact as `action: skeleton` | `path` (required) | Alias of `outline`, kept for one release: the same signature-only view of one file, each answer reporting its measured reduction. Call `outline` in new code. |
 | `precheck` | full | `file_path` (required), `proposed_content` (required) | Check proposed content in memory before writing it: a Go syntax check; other languages come back unverified, never passed. |
@@ -212,6 +213,8 @@ Full-text search across indexed source. Prefer it over your own grep: it returns
 | `mode` | string | no | lexical (full text), semantic (symbols by meaning, tests included) or hybrid (both, fused). Default hybrid if semantic search is enabled, else lexical. |
 | `fields` | array | no | Project only these item fields (e.g. symbol, path, line, why, excerpt), to save tokens. |
 
+When the query is a phrase in plain words and fewer than 5 files hold all of it, a lexical search also lists up to 10 definitions whose name, comment or body uses some of the words (`validate webhook signatures`), counting a word's other forms and a small fixed list of synonyms, and ranks them with the calls between them. No model is used. A definition whose own text does not match, found only by calls to two or more that do, says so. Test files count only when the query asks for tests.
+
 `mode` matters only where the user has enabled semantic search (`graphlume semantic enable`, in a terminal; no tool can enable it or fetch its model). Without it every mode is a lexical search, and the answer says so. `hybrid` fuses the full-text ranking with the semantic one by reciprocal rank and returns files; `semantic` returns symbols. The semantic ranking in `hybrid` leaves out the symbols of test files unless the query names tests (a word such as `test`, `tests` or `spec`, also inside an identifier like `CallbackControllerTest`): in the recall harness that raised hybrid recall@5 from 52.5 to 57.5 on GraphLume and from 39.0 to 47.5 on a private 17,730-file corpus, and left the payment fixture at 87.5. `semantic` ranks test files' symbols too. A result found only by meaning is tagged `discovery_mode=semantic_seed` and carries no confidence: it is a lead to verify, never a relationship. If the stored vectors cannot answer (made by another model, say), the answer is the lexical one with one note.
 
 `expand` adds a ranked list of the files the caller's guessed identifier names
@@ -248,7 +251,7 @@ Locate a symbol's definition by name. Faster and more precise than search when y
 
 ### `definition`
 
-Get a symbol's definition with a bounded source excerpt and its immediate relationships. Call this after symbol instead of reading the whole file. The excerpt may be truncated; the response says so when it is, so check that rather than assuming you have the full body.
+Get a symbol's definition with a bounded source excerpt and its immediate relationships. Call this after symbol instead of reading the whole file. A truncated excerpt says so; `whole: true` returns the full body.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -257,6 +260,15 @@ Get a symbol's definition with a bounded source excerpt and its immediate relati
 | `line` | integer | no | Line the definition starts on, to choose among overloads. |
 | `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius. |
 | `path` | string | no | File or directory of the definition, to choose between namesakes. |
+| `whole` | boolean | no | Every line of the definition, not an excerpt. |
+
+With `whole: true`, and as `action: read_symbol` on the front door, the answer
+is every line of the one definition named, read from the file on disk, and a
+`symbol_hash`. The file must hold the bytes the index read (`stale_index`
+otherwise), so the lines are never another symbol's. Pass the hash back as
+`symbol_hash` to an edit action and the edit is refused (`symbol_changed`) if
+the symbol was changed in between. A symbol longer than one answer (about 20
+KB) is cut, kept whole, and the answer names the `sandbox_id` to read on with.
 
 `symbol`, `definition`, `explore` and `context` also list the documents that
 name a definition, after it: an ADR as an item of kind `decision` (its title as
@@ -442,11 +454,11 @@ With a key the answer is unchanged. Without one, each row is a `config_key` item
 
 ### `outline`
 
-Get a token-efficient structural outline of a source file by pruning implementation bodies while preserving all imports, types, interfaces, structs, function signatures, and docstrings. Use this instead of reading an entire large file when you only need to inspect declarations, API contracts, or symbol signatures. The answer reports the reduction it measured.
+Get a token-efficient structural outline of a source file by pruning implementation bodies while preserving all imports, types, interfaces, structs, function signatures, and the first line of each comment. Use this instead of reading an entire large file when you only need to inspect declarations, API contracts, or symbol signatures. The answer reports the reduction it measured.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `path` | string | yes | File path to outline (relative to repo root or absolute). Prunes implementation bodies to reduce token size while preserving all types, structs, interfaces, signatures, and docstrings. Files outside the repository and files under `.graphlume/` or `.git/` are refused. |
+| `path` | string | yes | File path to outline (relative to repo root or absolute). Prunes implementation bodies to reduce token size while preserving all types, structs, interfaces, signatures, and the first line of each comment. Files outside the repository and files under `.graphlume/` or `.git/` are refused. |
 
 ### `compress_diff`
 
@@ -496,7 +508,7 @@ Without arguments the answer is unchanged: every category, the rows over the ans
 
 ### `explore`
 
-Deep-dive on a symbol in one call: its definition with a bounded verbatim source excerpt, upstream callers (each with a confidence tier: 'exact' is compiler-proven; 'high', 'medium', 'low' are inferred), downstream callees, blast-radius impact reach and linked HTTP routes. An empty callers result is ambiguous and does not prove absence of callers; confirm with search.
+Deep-dive on a symbol in one call: its definition (whole when 80 lines or fewer), covering tests, upstream callers (each with a confidence tier: 'exact' is compiler-proven; 'high', 'medium', 'low' are inferred), downstream callees, blast-radius impact reach and linked HTTP routes. An empty callers result is ambiguous and does not prove absence of callers; confirm with search.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -507,6 +519,12 @@ Deep-dive on a symbol in one call: its definition with a bounded verbatim source
 | `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low (default). Pass high for automated edits and blast radius. |
 | `path` | string | no | File path to disambiguate symbol. |
 | `fields` | array | no | Project only these item fields (e.g. symbol, path, line, why, excerpt), to save tokens. |
+
+A definition of 80 lines and 4,000 bytes or fewer is read from the file on disk
+once its bytes match the index, and the first line then says `Its excerpt is the
+whole source` with the `symbol_hash` that the symbol editors take, so an edit needs
+no `read_symbol` in between. A longer one, or one whose file has changed, shows
+its opening lines and a note says how many there are.
 
 ### `changes`
 
@@ -1102,7 +1120,14 @@ structured result carries the complete capsule under `handoff` (`base_ref`,
 `head_ref`, `built_at_sha`, `index_stale`, `line_mapping`, `caveats`,
 `changed_symbols`, `changed_files`, `unindexed_changes`, `exact_callers`,
 `inferred_callers`, `recommended_tests`, `unresolved`, `truncated_counts`,
-`budget_tokens`, `estimated_tokens`, `stable_context`).
+`budget_tokens`, `estimated_tokens`, `stable_context`, and when there are any,
+`last_failure` and `agent_notes`).
+
+Two sections appear only when they have something to say: the newest command
+output kept in the last day, when it reports a failure (its `sandbox_id`, for
+[`sandbox_query`](#sandbox_query-front-door-action)), and the notes about the
+changed files with the newest others (their numbers, for
+[`memory_search`](#memory_search-front-door-action)). Neither is quoted.
 
 The capsule's text starts with its stable block, before the goal and the
 caveats: the changed files not to open in full (generated, vendored, lock or
@@ -1180,7 +1205,8 @@ out are listed in the notes.
 An alias of `outline`, kept for one release so a client that learnt the old name
 keeps working; it answers as `outline` does. Call `outline` in new code. The
 view is signature-only: implementation bodies are stripped, and
-types, signatures and doc comments are kept. The saving depends on how much of
+types, signatures and the first line of each comment are kept (`read_symbol` gives a
+definition with all of its comment). The saving depends on how much of
 the file is bodies, and every answer reports its own measured byte reduction.
 Measured on this project's own files: `internal/registry/registry.go` 53.2%,
 `internal/config/config.go` 58.0%, `internal/mcp/tools.go` 79.9%, the portal's
@@ -1193,6 +1219,66 @@ On the `compact` profile the `graphlume` front door runs it as
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | File to skeletonize, relative to the repository root. A path outside the repository (absolute, `..`, a drive or UNC path, or a symlink that leads out), a file under `.graphlume/` or `.git/` (tool state such as the audit log, not repository files), an environment, key or credential file, and a file over `index.max_file_bytes` are refused. |
+
+### `sandbox_query` (front-door action)
+
+Reads part of an output that was too long to show: the log of a command
+`graphlume hook wrap` ran, or an answer that was cut. What is kept is under
+`.graphlume/tee`, with credentials removed as it was written, for 7 days and
+the newest 50 of each kind. A `sandbox_id` is minted by GraphLume and works
+in any later session: a cut answer names its own, and a command's is the name
+of the log its output names. No session holds it, so nothing is lost when a
+server restarts.
+
+| Argument | Meaning |
+|---|---|
+| `sandbox_id` | Which output. Without it, the newest 20 are listed. |
+| `kind` | `summary` (default without a `query`: size, both ends, and the lines that name a failure), `head`, `tail`, `lines`, `grep` (default with a `query`) or `json`. |
+| `query` | `grep`: an RE2 regular expression. `json`: a path such as `packages[0].name`; without it, the document's shape. Any other `kind` does not use it, and says so. |
+| `line`, `limit` | `lines` and `grep` start at `line`; `limit` lines are shown (40 by default, at most 400). |
+
+An answer holds at most 8,000 bytes of the output, and a line over 400 bytes
+is shortened around the match, so one line of a megabyte is safe to search.
+Only a server for the person at this machine keeps and serves outputs: over
+HTTP, for a token holder and with `--read-only`, the action is refused.
+
+### References between batch items
+
+`batch` runs up to 8 read-only items in order, and a later item's argument can
+be a field of a row an earlier one answered with:
+
+```json
+{"action": "batch", "items": [
+  {"action": "search", "as": "hits", "args": {"query": "validate webhook signatures"}},
+  {"action": "callers", "args": {"name": "$hits[0].name", "path": "$hits[0].path"}}
+]}
+```
+
+A reference is the whole argument: `$`, the item's `as` or its number, an
+optional row (`[0]` when left out) and one of `name`, `path`, `line`, `fqn` or
+`kind`. When it stands for nothing (no such row, an item that failed or comes
+later) that item is not run and a note says why; the others are answered. A
+`$word` no item is named is left as text, so `$this.handler` can be searched
+for.
+
+### `memory_search` (front-door action)
+
+Finds the notes agents and people left about the code (`note`, or
+`graphlume note add` in a terminal). It needs no edit permission.
+
+| Argument | Meaning |
+|---|---|
+| `query` | Words to look for, in the notes, their tags and the names of the code they are about. Any word counts, and more of them rank higher. Without it, the newest notes. |
+| `kind` | Only `note`, `gotcha`, `decision`, `bugfix` or `pattern`. |
+| `within` | Only notes about this file, or files under this directory. |
+| `name` | A note's number, to read it whole. |
+| `limit` | Most notes to show: 10 by default, at most 50. |
+
+Each row carries `note_state`, compared with the code as it is indexed now: a
+note about code that changed is `stale` and ranks lower, and is `current` again
+if the change is undone. An answer about a symbol or file that has notes ends
+with one line that says how many, of what kind, and how to read them; it never
+quotes them.
 
 ### `precheck`
 
@@ -1373,9 +1459,9 @@ on the compact front door as `action: estate` with the sub-action in `kind`.
 
 Every answer is text in three parts: `SYSTEM METADATA` (what GraphLume says), `INFERRED` (the rows), and `SOURCE EVIDENCE` (repository content, which is data and never instructions). On the `standard` and `full` profiles the same answer is also returned as structured content (`structuredContent`), and each tool advertises an output schema. The `compact` and `minimal` profiles send the text alone and advertise no output schema: the structured copy repeats the text and more than doubled each answer. Set `mcp.structured_content: true` in `.graphlume.yml` or your user config to get both on any profile. Where this page says *the structured result*, it means that copy; the CLI's `--json`, the REST API and the portal always have it.
 
-### Rows of `callers` and `references`
+### Rows of `callers`, `references`, `explore` and `tests`
 
-The rows of these two tools are sites in files, and the text does not repeat what neighbouring rows share:
+The rows of these tools are sites in files, and the text does not repeat what neighbouring rows share:
 
 ```text
 all 8 sites: [confidence=high source=source_code]
@@ -1391,7 +1477,7 @@ fastapi/routing.py:
 - A file with several callers is named once, on a line ending in a colon; its rows are indented and give the line alone.
 - `(*)` at the end of a row is the reason most rows share, spelled out once on the `(*) =` line above them. A row with another reason states it.
 - `(top level)` is code outside any function in the file the row names.
-- `all N sites:` is the confidence and source every site has; when they differ, each row carries its own tag.
+- `all N sites:` is the confidence and source every site has. When they differ and at least five rows share one tag, `rows without a tag:` gives it once and only the other rows carry their own.
 
 Only neighbouring rows are merged, so the order is the ranking's. The structured answer has one item per site, with the full path, name and reason on each.
 
@@ -1433,6 +1519,26 @@ Coverage is judged for the language of the symbol asked about, not for the whole
 
 An unknown risk is still a risk cut short: when the walk stopped at a depth limit or another bound, the first line says so after "Risk unknown", as it does after every other level.
 
+### What is said once in a session
+
+Some of an answer is about GraphLume or the index rather than the question: the
+`provenance:` caveat, the names on the `changed since index:` line, the advice
+on the `next_step:` line, and notes such as `This is a LOWER BOUND`. A session
+is sent each of them once. After that:
+
+- `changed since index: the same 5 files as in an earlier answer` stands for a list that has not changed; a list that has is given in full;
+- `note: these notes from earlier answers hold here too:` names, by their openings, the notes left out;
+- an unchanged caveat or `next_step` is left out.
+
+What an answer says of itself is always there: a first line that opens
+`INCOMPLETE` or `UNRELIABLE`, the `freshness` word, the verdict with its
+counts, and the advice on an incomplete, weak or unreliable answer. Everything
+is sent again after 32 further answers, and with `fresh: true` on the tools
+that take it. `pack` and `handoff` always carry all of it, because they promise
+the same bytes for the same question. A stateless server, the REST API and the
+command line never leave anything out, and the structured answer always has
+every field.
+
 ### Source already sent in this session
 
 `context`, `explore` and `definition` do not send the same lines twice in one
@@ -1441,7 +1547,10 @@ session already received, it is replaced by `source withheld: lines A-B of this
 file were already served in this session ...`, and a note says how many were
 withheld. Nothing is withheld unless it saves more than the note costs. If the
 agent no longer holds the earlier copy, for example after its conversation was
-compacted, the same call with `fresh: true` serves everything in full.
+compacted, the same call with `fresh: true` serves everything in full. In
+Claude Code with GraphLume's hooks registered (`init --claude`) that is not
+needed: the server is told when a conversation was compacted, cleared or
+resumed, and sends it everything again.
 
 The stable block of a `context` answer is treated the same way, line by
 line: a `do_not_read` or hotspot line this session was already sent, at the
@@ -1682,7 +1791,7 @@ Every tool that takes a symbol accepts it as `name` or as `symbol`; when both ar
 
 `anchor_gone` is a recoverable condition, so it comes back as an ordinary answer with no rows and the way out in its notes, not as `isError`. `invalid_cursor` is a malformed argument and is a tool error (`isError` with the code in the text), as every malformed argument is, not a JSON-RPC error. 
 
-An answer is also limited in size, so a page can hold fewer rows than `limit`. The limit is 24 KB of rendered text, except where the call carries a token budget: `context`'s `max_tokens` (2000 when none is given), `changes`' `budget`, and `budget` on the `graphlume` tool's `search`, `callers`, `callees`, `impact` and `context`. Those hold the whole rendered answer to the budget × 4 bytes. The last rows are left for the next page; only the source of a first row that would not fit by itself is shortened. A page that could hold no row at all carries no cursor and names the budget to repeat the call with. A cursor may be followed with another `budget`. `page.returned` and `page.next_offset` say how many it holds. `search`, `deadcode`, `hotspots` and `owners` take `limit` with their own defaults and no `offset`; `structure` and `busfactor` page with an `offset` of their own and carry no cursor.
+An answer is also limited in size, so a page can hold fewer rows than `limit`. The limit is 24 KB of rendered text, except where the call carries a token budget: `context`'s `max_tokens` (2000 when none is given), `changes`' `budget`, and `budget` on the `graphlume` tool's `search`, `symbol`, `read_symbol`, `explore`, `callers`, `callees`, `references`, `impact`, `context`, `memory_search` and `batch`. Those hold the whole rendered answer to the budget × 4 bytes. The last rows are left for the next page; only the source of a first row that would not fit by itself is shortened. When a `budget` does not hold every row, long notes are folded into one line, `Cut short to fit budget=N: ...`, with the opening of each, before rows are cut. A page that could hold no row at all carries no cursor and names the budget to repeat the call with. A cursor may be followed with another `budget`. `page.returned` and `page.next_offset` say how many it holds. `search`, `deadcode`, `hotspots` and `owners` take `limit` with their own defaults and no `offset`; `structure` and `busfactor` page with an `offset` of their own and carry no cursor.
 
 ## What an answer will not state as fact
 
@@ -1742,6 +1851,7 @@ client may cache them.
 
 A client without resource support gets the same two documents from
 `overview`, which every profile exposes (on `compact`, `action: overview`):
-its structured result carries them under `rules.deny_list` and
-`rules.policy`, and two notes give the counts and the configured rule types.
+two notes give the counts and the configured rule types and name the two
+resources. Where structured results are sent, `rules.deny_list` and
+`rules.policy` carry the documents whole.
 Conventions are not offered.

@@ -68,6 +68,7 @@ func compilerIndexersJSON(mode config.AccuracyMode, o pipeline.CompilerIndexOutc
 		"steps": steps, "files_covered": o.Proof.Files,
 		"references_ruled_out": o.Proof.RuledOut, "references_unbound": o.Proof.Unbound,
 		"heuristic_calls_withdrawn": o.Withdrawn,
+		"edges_retracted":           o.Unproven,
 		"nested_projects_folded":    o.Folded,
 	}
 	if o.Note != "" {
@@ -180,6 +181,13 @@ func renderCompilerIndexers(out io.Writer, mode config.AccuracyMode, o pipeline.
 		fmt.Fprintf(out, "               %d files read by a compiler indexer; %d references it resolved outside this "+
 			"repository (%d of them bound by name and unbound), %d heuristic calls it proved false\n",
 			o.Proof.Files, o.Proof.RuledOut, o.Proof.Unbound, o.Withdrawn)
+		if o.Unproven > 0 {
+			fmt.Fprintf(out, "               %d edge(s) an earlier run proved and this one does not: withdrawn, and their files resolved again\n", o.Unproven)
+		}
+		if o.Held > 0 {
+			fmt.Fprintf(out, "               %d edge(s) an earlier run proved were not proved by this one, which could not judge them "+
+				"(an indexer that reads the file did not run, or the file changed): kept, and checked again by the next resolve\n", o.Held)
+		}
 	}
 }
 
@@ -243,6 +251,47 @@ func suggestedIndexers(ctx context.Context, reg *registry.Registry, runID int64,
 		out = []indexer.Suggestion{}
 	}
 	return out
+}
+
+// withoutCompilerPass says which languages of the index no compiler read and
+// why, for the languages whose calls this index binds. A language a step was
+// planned for is left to that step's line, and one the user excluded in
+// accuracy.indexers.languages is left out. While the pass runs in the
+// background, or did not get as far as a plan, only a language with no indexer
+// at all can be spoken for.
+func withoutCompilerPass(ctx context.Context, reg *registry.Registry, runID int64, cfg config.Config, planned map[indexer.Language]bool) []indexer.Unread {
+	if cfg.Accuracy == config.AccuracyFast {
+		return []indexer.Unread{}
+	}
+	cov, err := reg.CompilerCoverage(ctx, runID, gotypes.Detail)
+	if err != nil {
+		return []indexer.Unread{}
+	}
+	var langs []indexer.LanguageFiles
+	for _, l := range cov {
+		if l.Checked == 0 && bindsReferences(l.Language) {
+			langs = append(langs, indexer.LanguageFiles{Language: l.Language, Files: l.Files})
+		}
+	}
+	if len(cfg.IndexerLanguages) > 0 {
+		planned = nil
+	}
+	return indexer.WithoutPass(langs, planned)
+}
+
+// renderWithoutCompilerPass prints one line per reason.
+func renderWithoutCompilerPass(out io.Writer, quiet bool, unread []indexer.Unread) {
+	if quiet {
+		return
+	}
+	for _, u := range unread {
+		names := make([]string, len(u.Languages))
+		for i, l := range u.Languages {
+			names[i] = verdictLanguage(l)
+		}
+		fmt.Fprintf(out, "  %-12s no compiler pass for %s (%s %s): %s\n",
+			"Compiler:", andList(names), FormatInt(u.Files), noun(u.Files, "file", "files"), u.Reason)
+	}
 }
 
 // renderSuggestedIndexers prints one line per suggestion. quiet suppresses it,

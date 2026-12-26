@@ -27,6 +27,7 @@ import (
 	"github.com/sutrakam/graphlume/internal/analyze/api"
 	"github.com/sutrakam/graphlume/internal/analyze/infra"
 	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/langdetect"
 	"github.com/sutrakam/graphlume/internal/parse"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
@@ -906,6 +907,16 @@ func noGrammarReason(recognised string) string {
 	return "no grammar for " + recognised
 }
 
+// parseReason is the parse_error of a file the parser has something to say
+// about. A file held as plain text because its language has no grammar names
+// that language, as noGrammarReason does.
+func parseReason(res *parse.Result, recognised string) string {
+	if res.Reason == model.ParseReasonTextOnly && res.Language == langdetect.PlainText && recognised != "" {
+		return model.FormatParseError(model.ParseReasonTextOnly, noGrammarReason(recognised)+"; indexed for search, no symbols are extracted")
+	}
+	return res.Err.Error()
+}
+
 type outcome int
 
 const (
@@ -1042,7 +1053,7 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 
 	facts.File.ParseStatus = string(res.Status)
 	if res.Err != nil {
-		facts.File.ParseError = res.Err.Error()
+		facts.File.ParseError = parseReason(res, d.Recognised)
 	}
 	facts.ClockLimit = res.ClockLimit
 	facts.Symbols = res.Symbols

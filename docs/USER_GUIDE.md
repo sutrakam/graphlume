@@ -298,7 +298,7 @@ A profile decides how many tools, and how much tool schema, enter the agent's co
 
 | Profile | Tools | Use it when |
 |---|---:|---|
-| `compact` | 1 | Context is tight. A single front-door tool of about 1,410 tokens routes the common questions, `skeleton` and `handoff` included. The rest, such as `changes`, `owners`, `hotspots`, `coverage` and the reports, need `standard` or `full`; asking the front door for one names the profile that has it |
+| `compact` | 1 | Context is tight. A single front-door tool of about 1,470 tokens routes the common questions, `skeleton` and `handoff` included. The rest, such as `changes`, `owners`, `hotspots`, `coverage` and the reports, need `standard` or `full`; asking the front door for one names the profile that has it |
 | `minimal` | 8 | You want the core reads: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 21 | The agent also edits code: adds `impact`, `tests`, `plan`, `rename`, `blindspots`, `changes`, `implementations` and the API, database and config tools |
 | `full` | 55 | You want everything, including history, architecture, policy, dependencies, events and the session tools `scope`, `prompt` and `handoff` (about 18,540 tokens of schema) |
@@ -878,7 +878,7 @@ The full key list is in the [CLI reference](CLI.md).
 graphlume ui
 ```
 
-The portal opens at `http://127.0.0.1:7777`: search, a page for every function, type, file, route and table, branch review, change planning, health reports and tool activity. It is read-only, has no login and listens only on loopback; `--port 0` picks a free port. Every answer shows the `graphlume tool call …` command that returns the same data, so anything you find there can be scripted or handed to an agent.
+The command prints the portal's address, `http://127.0.0.1:7777` (`--open` opens it in your browser too): search, a page for every function, type, file, route and table, branch review, change planning, contract changes, health reports, notes, tool activity and what every command does. It is read-only over your code and your indexes, has no login and listens only on loopback; `--port 0` picks a free port. Every answer shows the `graphlume tool call …` command that returns the same data, so anything you find there can be scripted or handed to an agent.
 
 See the [portal guide](guides/portal-guide.md).
 
@@ -1032,7 +1032,7 @@ All environment variables are optional:
 | Variable | Effect |
 |---|---|
 | `GRAPHLUME_CONFIG_HOME` | Where machine-wide configuration lives (default: the platform's config directory, or `XDG_CONFIG_HOME`) |
-| `GRAPHLUME_OFFLINE` | `1` (or `true`, `yes`, `on`) forbids every download: indexers, toolchains, the semantic model, `index pull`. `0` asks to allow them, which the OS policy file or a `restrictions:` block may still refuse |
+| `GRAPHLUME_OFFLINE` | `1` (or `true`, `yes`, `on`) forbids every download: indexers, toolchains, the semantic model, `index pull`. The builds `scip-java` and `scip-dotnet` run are told to work offline too, so their packages must have been fetched before. `0` asks to allow them, which the OS policy file or a `restrictions:` block may still refuse |
 | `GRAPHLUME_CA_FILE` | A PEM file of extra root certificates trusted for GraphLume's own downloads, on top of the system roots (a TLS-inspecting proxy's certificate). Node indexers get it as `NODE_EXTRA_CA_CERTS` unless that is already set. A file that cannot be read is an error, not a fallback |
 | `GRAPHLUME_MODEL_MIRROR` | A base URL to download the semantic model from, for a build without it built in: `<mirror>/<asset name>`. There is no default; release binaries carry the model. The pinned SHA-256 and size still apply |
 | `GRAPHLUME_TOOLCHAIN_DIR` | Where GraphLume installs compiler indexers and toolchains (default: under the user cache directory) |
@@ -1235,9 +1235,9 @@ not.
 | `control_char_in_path` | The path holds a control character (newline, tab, escape, DEL or a C1 control); the file is never opened. See [security.md](security.md) |
 
 Additionally, a file whose language has no definition query is recorded as
-skipped with `text_only: no definition query for "markdown"; …`. Its text is
+skipped with `text_only: no definition query for "dockerfile"; …`. Its text is
 indexed for `search`; it has no symbols. 88 of the 202 grammars are in this
-group, and 115 have a definition query.
+group, and 114 have a definition query.
 
 `graphlume index` and `graphlume status` print the totals: how many files
 parsed cleanly, with syntax errors or incompletely, how many are text only, how
@@ -1254,10 +1254,12 @@ classes in a C++ header would be lost; every `.fs` Forth, which has no
 definition query, so F# would be skipped. Detection looks at the file. In order:
 
 1. **An override** in `.graphlume.yml` (`index.language_overrides`, below).
-2. **An exact file name or compound suffix**: `Makefile`, `Dockerfile`,
-   `CMakeLists.txt`, `Rakefile`, `Gemfile`, `BUILD`, `WORKSPACE`, `Jenkinsfile`,
-   `Vagrantfile`, `.blade.php`. `Makefile.inc` is a makefile, not whatever
-   `.inc` is.
+2. **A file name or compound suffix**: `Makefile`, `Dockerfile` and its
+   variants (`Dockerfile.dev`, `Containerfile-prod`), `CMakeLists.txt`,
+   `Rakefile`, `Gemfile`, `BUILD`, `WORKSPACE`, `Jenkinsfile`, `Vagrantfile`,
+   `go.work`, `requirements-prod.txt`, `requirements/base.txt`,
+   `constraints.txt`, `Kconfig.debug`, `.gitignore`, `.blade.php`.
+   `Makefile.inc` is a makefile, not whatever `.inc` is.
 3. **For an extension several languages share**, the `#!` line, then the content
    rules in the table below, then, for `.h` only, the neighbouring files.
 4. **The extension**, for the great majority of files that have an unambiguous
@@ -1266,6 +1268,7 @@ definition query, so F# would be skipped. Detection looks at the file. In order:
    in a file called `sbt` is a shell script; `python3.11`, `python2.7` and
    `ruby2.7` are found under `python` and `ruby`; `exec scala "$0" "$@"` under
    `#!/bin/sh` is Scala. The interpreter must match exactly: `shx` is not `sh`.
+6. **Plain text**, for what is left. See below.
 
 Content rules read the first 8 KiB of the file and nothing else. They are tried
 top to bottom and the first that matches decides; each is a literal marker,
@@ -1292,6 +1295,16 @@ statistical classifier: the same bytes always give the same language.
 | `.mat` | MATLAB | YAML (a Unity material): starts with `%YAML` or `--- !u!` |
 | `.rd` | R | R documentation, which is markup and not R: `\name{`, `\title{`, `% Generated by roxygen2` |
 | `.re` | C++ | C++ (a re2c scanner): a preprocessor line, `template <`, `/*!re2c`. Reason: `module`, `open X;`, `let`, `type` |
+| `.conf` | Hyprland | nginx: a `server`, `location`, `upstream` or `http` block or an nginx directive, with a line that ends in `;`. Hyprland: `bind = ...,`, `monitor = ...,`, `$mod =`, `exec-once =`. INI: a `[section]` line (supervisord, php-fpm). Otherwise plain text (Redis, HOCON, Apache) |
+| `.ll`, `.l`, `.yy` | LLVM, Common Lisp, JSON | Plain text (a flex or bison file): `%%`, `%{`, `%option`, `%token`; for `.l` also a manual page (`.TH`). Otherwise the language on the left |
+| `.x` | linker script | Linker script: `SECTIONS`, `MEMORY`, `ENTRY(`, `PROVIDE(`. Otherwise plain text (XDR, Logos, Alex) |
+| `.rest` | reStructuredText | HTTP requests: a line such as `GET https://...`, or `POST /path` beside a `###`, `@name =` or header line. Otherwise reStructuredText |
+| `.cl` | Common Lisp | Common Lisp: a line starting with `(` or `;;`. C (OpenCL): `__kernel`, `__global`, a preprocessor line, a C comment. Otherwise Common Lisp |
+| `.cls` | Apex | Plain text: a LaTeX class (`\NeedsTeXFormat`, `\ProvidesClass`) or a Visual Basic 6 class (`VERSION 1.0 CLASS`). Otherwise Apex |
+| `.d` | D | Plain text: a DTrace script (`#!/usr/sbin/dtrace`, a `provider:module:function:name` probe) or a compiler's dependency list (`x.o: x.c`). Otherwise D |
+| `.vsh` | V | GLSL: `attribute`, `varying`, `gl_Position`, `#version N`, `void main(`. Otherwise V |
+| `.comp`, `.mesh`, `.task`, `.vp`, `.fp`, `.vs` | nothing | GLSL: `#version N`, `layout(`, `uniform`, `void main(`. Anything else is not a shader |
+| `.target`, `.path`, `.network`, `.netdev`, `.link` | nothing | A systemd unit: `[Unit]`, `[Install]`, `[Match]`, `[Network]` |
 | `.lib` | nothing | Faust: `import("x.lib")`, `declare name "..."`, `library("`. Anything else stays unrecognised |
 
 `.pkb`, `.pks`, `.plsql` and `.pgsql` had no mapping and now go to the SQL
@@ -1303,11 +1316,42 @@ languages apart, and several rules follow it; each one that does says so in
 `internal/langdetect/rules.go`. They are not a copy: Linguist ranks several
 hundred languages, and these choose between the grammars compiled in here.
 
-**A language with no grammar is skipped under its own name.** Coq, MUMPS,
+**A small text file nothing recognises is plain text.** A licence, a
+`Procfile`, `CODEOWNERS`, notes in `.txt`, a diagram in `.svg`, or a source file
+in a language with no grammar has the language `text` and
+`parse_error = 'text_only: plain text; ...'`: `search` finds its words, and it
+has no symbols. The file must be UTF-8, at most 64 KiB, and read like
+something a person wrote. Left out, and still recorded with `no grammar for
+this file type`:
+
+- lock files, checksum lists, source maps, snapshots, logs and minified files;
+- content that is data: more digits than letters (a table of numbers, the path
+  data of an icon), base64, one unbroken run of over 512 bytes;
+- a file the root `.gitattributes` marks `linguist-generated` or
+  `linguist-vendored`;
+- any file whose name says it holds a credential: `.npmrc`, `id_rsa`, `*.env*`,
+  or a name with `password`, `passphrase`, `pwd`, `creds`, `credential`,
+  `token`, `secret`, `vault`, `history`, `api_key` or the like in it;
+- any file in a folder named `secrets`, `credentials`, `creds`, `passwords`
+  (also as one word of the name: `prod-secrets`), `vault`, `private`, `keys` or
+  `tokens`;
+- a file whose whole content is one word, which is what a stored secret looks
+  like, unless its name says otherwise (`VERSION`, `.nvmrc`, `CNAME`).
+
+What is indexed passes through the same redaction as every other file. These
+rules decide only what becomes plain text: a `Dockerfile.dev` or `.gitignore` in
+a `private/` folder is indexed.
+
+`"*.txt": none` in `index.language_overrides` turns it off for the files it
+matches, and `"docs/big-notes.txt": text` turns it on for a file the rules
+leave out.
+
+**A language with no grammar is recognised by name.** Coq, MUMPS,
 Mercury, Type Language, Pawn and a few others are recognised so that they are
-*not* parsed as V, MATLAB or Teal. Such a file has an empty `language`,
-`parse_status = 'skipped'` and `parse_error = 'no grammar for coq'`. Before, a
-243 KB Coq proof was parsed as V for 2.5 seconds to produce nothing.
+*not* parsed as V, MATLAB or Teal. A small one is plain text; a larger one has
+an empty `language`, `parse_status = 'skipped'` and
+`parse_error = 'no grammar for coq'`. Before, a 243 KB Coq proof was parsed as V
+for 2.5 seconds to produce nothing.
 
 **When detection cannot tell, it says so.** A file whose extension is ambiguous
 and whose content matches no rule keeps the old default and is recorded with
@@ -1329,8 +1373,8 @@ What still cannot be settled from content, and needs an override if it matters:
   source file beside it. It is read as C, which parses it correctly.
 - A file whose only marker lies beyond the first 8 KiB, typically after a very
   long licence or a generated table.
-- Extensions with no rule here. `.cls`, `.d`, `.sc`, `.rs`, `.gd`, `.ex`,
-  `.cs`, `.sls`, `.pm`, `.t`, `.pro`, `.md`, `.x`, `.mod` and `.sql` dialects
+- Extensions with no rule here. `.sc`, `.rs`, `.gd`, `.ex`,
+  `.cs`, `.sls`, `.pm`, `.t`, `.md`, `.mod` and `.sql` dialects
   are each used by more than one language and still follow the extension.
 - Angular templates. The Angular grammar has no extension, and a
   `*.component.html` rule was considered and left out: the name is a
@@ -2142,7 +2186,8 @@ index:
 - **A language** is a grammar name as `graphlume languages --verbose` prints it
   (`cpp`, `objc`, `fsharp`, `c_sharp`), or a common spelling of one (`C++`,
   `Objective-C`, `F#`). `none` marks the files as having no grammar: they are
-  recorded as skipped and never parsed.
+  recorded as skipped and never parsed. `text` indexes them for `search`
+  alone.
 - An override **beats everything else**, including an unambiguous extension, and
   the file's content is not consulted. The file is recorded with
   `detected_by = 'override'`.

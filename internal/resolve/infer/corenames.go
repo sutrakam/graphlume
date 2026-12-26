@@ -56,7 +56,7 @@ func buildCoreMembers() map[string]map[string]struct{} {
 		clone text json arrayBuffer blob formData getAll abort addEventListener
 		removeEventListener dispatchEvent preventDefault stopPropagation
 		emit once addListener removeListener removeAllListeners`))
-	for _, lang := range []string{"javascript", "typescript", "tsx", "vue", "svelte", "astro"} {
+	for _, lang := range []string{"javascript", "typescript", "tsx", "vue", "svelte", "astro", "html"} {
 		coreMembers[lang] = script
 	}
 

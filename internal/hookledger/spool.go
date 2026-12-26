@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sutrakam/graphlume/internal/lockfile"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // The spool is how `graphlume hook pre-tool` records a decision without
@@ -42,6 +43,9 @@ const (
 	maxSpoolBytes = 4 << 20
 	// maxSpoolLine bounds one line read back.
 	maxSpoolLine = 64 << 10
+	// drainBatch is how many spooled rows one transaction moves. A move that
+	// runs out of time keeps the batches before it.
+	drainBatch = 500
 )
 
 // SpoolPath is where the spool of the project at root lives.
@@ -95,7 +99,12 @@ func lockSpool(root string, wait time.Duration) (*lockfile.Lock, error) {
 // opens no database. Like Record it is best effort: without a .graphlume
 // directory, with the lock held too long or on any other failure the row is
 // dropped.
-func Spool(root string, r Row) bool {
+func Spool(root string, r Row) bool { return SpoolWithin(root, r, spoolWait) }
+
+// SpoolWithin is Spool, waiting up to wait for a move to let go of the lock. A
+// command that has run and been answered can wait longer than a decision that
+// holds up a call.
+func SpoolWithin(root string, r Row, wait time.Duration) bool {
 	if fi, err := os.Lstat(filepath.Dir(SpoolPath(root))); err != nil || !fi.IsDir() {
 		return false
 	}
@@ -110,7 +119,7 @@ func Spool(root string, r Row) bool {
 	if err != nil || len(line) >= maxSpoolLine {
 		return false
 	}
-	lock, err := lockSpool(root, spoolWait)
+	lock, err := lockSpool(root, wait)
 	if err != nil {
 		return false
 	}
@@ -130,6 +139,13 @@ func spoolPending(root string) bool {
 	return err == nil && fi.Mode().IsRegular() && fi.Size() > 0
 }
 
+// SpoolFilling reports a spool that has gone long without a reader, and that
+// somebody should open the ledger to empty before it takes no more.
+func SpoolFilling(root string) bool {
+	fi, err := os.Lstat(SpoolPath(root))
+	return err == nil && fi.Size() > maxSpoolBytes/8
+}
+
 // drain moves the spooled rows into the ledger, oldest first, and empties
 // the spool. Best effort: a spool that cannot be locked or read is left for
 // the next open, and a line that is not a row is skipped.
@@ -147,26 +163,19 @@ func (l *Ledger) drain(ctx context.Context, root string) {
 	if err != nil || len(b) == 0 {
 		return
 	}
-	// Rows are moved one line at a time; rest is what has not been moved.
+	// rest is what has not been moved.
 	rest := b
-	applied := false
 	for len(rest) > 0 {
-		line, after, _ := bytes.Cut(rest, []byte{'\n'})
-		var s spooledRow
-		if json.Unmarshal(line, &s) == nil {
-			err := l.apply(ctx, Row{
-				Session: s.Session, Time: time.Unix(s.TS, 0), Tool: s.Tool, Hash: s.Hash, Route: s.Route,
-				Raw: s.Raw, Compressed: s.Compressed, ExitCode: s.ExitCode, TeePath: s.TeePath,
-				Rewritten: s.Rewritten, WriteDenied: s.WriteDenied, Search: s.Search,
-			})
-			if err != nil && (!applied || ctx.Err() != nil) {
-				// The ledger takes no write now (another process holds it,
-				// or time is up): this row and those after it stay spooled
-				// for the next open. Once a row has gone in, a failure that
-				// is not the clock loses that row only, as Record loses it.
-				break
-			}
-			applied = applied || err == nil
+		after := rest
+		if err := l.inTx(ctx, func(l *Ledger) error {
+			var err error
+			after, err = l.applySpooled(ctx, rest)
+			return err
+		}); err != nil {
+			// The ledger takes no write now (another process holds it, or
+			// time is up): this batch and those after it stay spooled for
+			// the next open.
+			break
 		}
 		rest = after
 	}
@@ -177,4 +186,27 @@ func (l *Ledger) drain(ctx context.Context, root string) {
 	if len(rest) > 0 {
 		_, _ = f.WriteAt(rest, 0)
 	}
+}
+
+// applySpooled writes the rows of b's first drainBatch lines and returns the
+// rest of b. A line that is not a row, and a row the ledger refuses, are
+// passed over, as Record drops one.
+func (l *Ledger) applySpooled(ctx context.Context, b []byte) (rest []byte, err error) {
+	for n := 0; len(b) > 0 && n < drainBatch; n++ {
+		line, after, _ := bytes.Cut(b, []byte{'\n'})
+		b = after
+		var s spooledRow
+		if json.Unmarshal(line, &s) != nil {
+			continue
+		}
+		err := l.apply(ctx, Row{
+			Session: s.Session, Time: time.Unix(s.TS, 0), Tool: s.Tool, Hash: s.Hash, Route: s.Route,
+			Raw: s.Raw, Compressed: s.Compressed, ExitCode: s.ExitCode, TeePath: s.TeePath,
+			Rewritten: s.Rewritten, WriteDenied: s.WriteDenied, Search: s.Search,
+		})
+		if err != nil && (ctx.Err() != nil || store.IsBusy(err)) {
+			return nil, err
+		}
+	}
+	return b, nil
 }

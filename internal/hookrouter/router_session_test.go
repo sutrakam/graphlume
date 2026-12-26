@@ -2,6 +2,7 @@ package hookrouter
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -10,10 +11,11 @@ import (
 )
 
 type fakeLedger struct {
-	denied   map[string]bool // hash
-	focus    map[string]int  // path key -> line
-	narrowed map[string]bool // hash
-	wdenied  map[string]bool // hash
+	denied   map[string]bool   // hash
+	focus    map[string]int    // path key -> line
+	narrowed map[string]bool   // hash
+	wdenied  map[string]bool   // hash
+	shown    map[string]string // hash and range -> content hash
 }
 
 // key is the ledger's name for path as a call of r with no cwd gives it.
@@ -26,6 +28,11 @@ func (f *fakeLedger) Focus(_ context.Context, _, key string) (int, bool) {
 }
 func (f *fakeLedger) NarrowedUnread(_ context.Context, _, hash string) bool { return f.narrowed[hash] }
 func (f *fakeLedger) WriteDenied(_ context.Context, _, hash string) bool    { return f.wdenied[hash] }
+
+func (f *fakeLedger) Shown(_ context.Context, _, hash string, offset, limit int) (string, int64, bool) {
+	c, ok := f.shown[fmt.Sprint(hash, offset, limit)]
+	return c, 20_000, ok
+}
 
 func sessionRouter(t *testing.T, l *fakeLedger) *Router {
 	r := router(t, &fakeIndex{files: map[string]*hookindex.File{"big.go": longFile(900)}}, Rules{})

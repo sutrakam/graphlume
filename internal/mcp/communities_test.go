@@ -74,6 +74,51 @@ func seedGroupsUnder(root string, groups, size int, bridge model.Confidence) fun
 
 func withLimits(l Limits) fullOption { return func(d *Deps) { d.Limits = l } }
 
+// TestCommunitiesAreWorkedOutOncePerIndexState: the same question over the same
+// index answers from the report already made, and a change to the run in place,
+// or another question, does not.
+func TestCommunitiesAreWorkedOutOncePerIndexState(t *testing.T) {
+	parallelTest(t)
+	fs := newFullServer(t, seedGroups(2, 3, model.ConfidenceHigh))
+	ctx := context.Background()
+	run, err := fs.reg.CurrentRun(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := func(opts communities.Options) *communities.Report {
+		t.Helper()
+		rep, err := fs.srv.communitiesReport(ctx, run.ID, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+	// The rows: what is said above them about the index can differ by call.
+	rows := func() string {
+		t.Helper()
+		_, rows, ok := strings.Cut(resultText(callTool(t, fs.sess, "communities", map[string]any{})), "=== INFERRED ===")
+		if !ok {
+			t.Fatal("the answer has no rows")
+		}
+		return rows
+	}
+	if a, b := rows(), rows(); a != b {
+		t.Errorf("a repeated call answers differently:\n%s\n---\n%s", a, b)
+	}
+	first := report(communities.Options{Limit: 5})
+	if report(communities.Options{Limit: 5}) != first {
+		t.Error("the same question over the same index was worked out again")
+	}
+	if report(communities.Options{Limit: 1}) == first {
+		t.Error("another question got the first one's report")
+	}
+	first = report(communities.Options{Limit: 5})
+	fs.reg.MarkMutated(ctx, run.ID)
+	if report(communities.Options{Limit: 5}) == first {
+		t.Error("the report outlived the index state it was made from")
+	}
+}
+
 func TestFindCommunitiesGroupsFilesAndListsTheirMembers(t *testing.T) {
 	parallelTest(t)
 	fs := newFullServer(t, seedGroups(2, 3, model.ConfidenceHigh))
@@ -122,7 +167,7 @@ func TestFindCommunitiesIsTheSameOnEveryCall(t *testing.T) {
 	fs := newFullServer(t, seedGroups(4, 3, model.ConfidenceHigh))
 	first := resultText(callTool(t, fs.sess, "communities", map[string]any{}))
 	for i := 0; i < 5; i++ {
-		if again := resultText(callTool(t, fs.sess, "communities", map[string]any{})); again != first {
+		if again := resultText(callTool(t, fs.sess, "communities", map[string]any{})); withoutStanding(again) != withoutStanding(first) {
 			t.Fatalf("call %d answered differently:\n%s\n---\n%s", i+2, again, first)
 		}
 	}

@@ -160,3 +160,53 @@ func TestShellSearchPastItsDeadline(t *testing.T) {
 		t.Errorf("answered past the deadline: %+v", out)
 	}
 }
+
+// explainedLedger is a session that was already given an answer to a search.
+type explainedLedger struct {
+	fakeLedger
+	session string
+}
+
+func (l *explainedLedger) SearchExplained(_ context.Context, session string) bool {
+	return session == l.session
+}
+
+// What the index's answer to a search is, and what its callers cannot say, is
+// told a session whole once. The short form still says how far to trust it,
+// and an agent that was not told, or is not known, is told whole.
+func TestSearchAnswerIsExplainedOnce(t *testing.T) {
+	for _, tool := range []string{"Bash", "Grep"} {
+		ask := func(session string, unknown bool) string {
+			t.Helper()
+			r := router(t, shellSearchIndex(), Rules{})
+			r.Ledger = func(context.Context) SessionLedger { return &explainedLedger{session: "told"} }
+			in := Input{ToolName: "Grep", ToolInput: map[string]any{"pattern": "ChargeCard"}}
+			if tool == "Bash" {
+				in = bash("rg ChargeCard")
+			}
+			in.CWD, in.SessionID, in.AgentUnknown = r.Root, session, unknown
+			out, _, _ := r.Dispatch(context.Background(), in)
+			if out == nil {
+				t.Fatalf("%s: not answered", tool)
+			}
+			for _, want := range []string{"ChargeCard is an indexed definition", "unresolved, not unused", evidence, "billing/charge.go:4"} {
+				if !strings.Contains(out.Hook.Context, want) {
+					t.Errorf("%s: lacks %q:\n%s", tool, want, out.Hook.Context)
+				}
+			}
+			return out.Hook.Context
+		}
+		whole := ask("new", false)
+		if !strings.Contains(whole, callersCaveat) {
+			t.Errorf("%s: the first answer is not explained:\n%s", tool, whole)
+		}
+		if again := ask("told", false); strings.Contains(again, callersCaveat) || len(again) > len(whole)-200 {
+			t.Errorf("%s: %d bytes after %d, want the explanation left out:\n%s", tool, len(again), len(whole), again)
+		}
+		for name, got := range map[string]string{"no session": ask("", false), "agent not known": ask("told", true)} {
+			if got != whole {
+				t.Errorf("%s, %s: not explained:\n%s", tool, name, got)
+			}
+		}
+	}
+}

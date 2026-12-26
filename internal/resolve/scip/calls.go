@@ -2,6 +2,7 @@ package scip
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -63,7 +64,8 @@ import (
 // radius, exact means a compiler proved it, and no compiler proved that `svc`
 // is called.
 //
-// AND ONE CONSTRAINT THE ADJUDICATOR DOES NOT NEED: the name must agree. The
+// AND ONE CONSTRAINT THE ADJUDICATOR DOES NOT NEED: the name must agree, or,
+// for a call written under an import's alias, the position (aliasedCalls). The
 // parser records WHAT each call is written as; a promoted edge is kept only
 // where the compiler's single target on that line is a symbol GraphLume indexed
 // under exactly that name. accuracy.go can do without this because it scores a
@@ -135,6 +137,9 @@ type CallSites interface {
 	// call written as name starts on this line. A column of -1 means the
 	// parser's column was not recorded.
 	CallColumns(path string, line int, name string) []int
+	// BareCallAt returns the name a call with no receiver is written as, when
+	// one is written at exactly this column.
+	BareCallAt(path string, line, col int) (name string, ok bool)
 }
 
 // callSite is one parser-recorded call position.
@@ -163,6 +168,13 @@ type CallSiteSet struct {
 	named     map[namedCallSite]struct{}
 	receivers map[namedCallSite]struct{}
 	cols      map[namedCallSite][]int
+	bare      map[callColumn]string
+}
+
+// callColumn is one parser-recorded call position with its column.
+type callColumn struct {
+	callSite
+	col int
 }
 
 // NewCallSiteSet returns an empty set sized for n entries.
@@ -175,6 +187,15 @@ func NewCallSiteSet(n int) *CallSiteSet {
 		named:     make(map[namedCallSite]struct{}, n),
 		receivers: make(map[namedCallSite]struct{}, n),
 		cols:      make(map[namedCallSite][]int, n),
+		bare:      make(map[callColumn]string),
+	}
+}
+
+// AddBare records that the call written as name at path:line:col has no
+// receiver, so that the column is where the called name itself starts.
+func (s *CallSiteSet) AddBare(path string, line, col int, name string) {
+	if s != nil && line > 0 && col >= 0 && name != "" {
+		s.bare[callColumn{callSite{path: path, line: line}, col}] = name
 	}
 }
 
@@ -242,6 +263,15 @@ func (s *CallSiteSet) CallColumns(path string, line int, name string) []int {
 		return nil
 	}
 	return s.cols[namedCallSite{path: path, line: line, name: name}]
+}
+
+// BareCallAt implements CallSites.
+func (s *CallSiteSet) BareCallAt(path string, line, col int) (string, bool) {
+	if s == nil {
+		return "", false
+	}
+	name, ok := s.bare[callColumn{callSite{path: path, line: line}, col}]
+	return name, ok
 }
 
 // Len is how many distinct positions the set holds. Positions, not names: it
@@ -382,6 +412,20 @@ func PromoteCalls(
 			st.CallLines++
 			lastLine = k.line
 		}
+		idx := groups[k]
+		if aliased := aliasedCalls(path, edges, idx, k.name, calls); len(aliased) > 0 {
+			rest := make([]int, 0, len(idx)-len(aliased))
+			for _, i := range idx {
+				if aliased[i] {
+					promote[i] = true
+				} else {
+					rest = append(rest, i)
+				}
+			}
+			if idx = rest; len(idx) == 0 {
+				continue
+			}
+		}
 		callCols := calls.CallColumns(path, k.line, k.name)
 		if len(callCols) == 0 {
 			st.NameMismatch++
@@ -391,12 +435,12 @@ func PromoteCalls(
 			st.Receivers++
 			continue
 		}
-		idx := groups[k]
-		if !pairsOneToOne(edges, idx, callCols) {
+		paired, ok := pairsOneToOne(edges, idx, callCols)
+		if !ok {
 			st.Ambiguous++
 			continue
 		}
-		for _, i := range idx {
+		for _, i := range paired {
 			promote[i] = true
 		}
 	}
@@ -418,6 +462,43 @@ func PromoteCalls(
 	}
 
 	return st, nil
+}
+
+// aliasedCalls returns those of the compiler's occurrences idx of a definition
+// called target that are the callee of a call written under another name:
+//
+//	from b import main as m
+//	m()
+//
+// The parser's call is written m and the definition is called main, so the
+// names cannot agree. The position can: a call with no receiver starts where
+// its callee does, and the occurrence the compiler resolved starts there too
+// and is as long as the name the parser read. The two sides then speak of one
+// identifier. A column the compiler resolved to two targets settles nothing.
+func aliasedCalls(path string, edges []model.Edge, idx []int, target string, calls CallSites) map[int]bool {
+	var out map[int]bool
+	for _, i := range idx {
+		at := edges[i].Evidence.Range
+		written, ok := calls.BareCallAt(path, at.Start.Line, at.Start.Col)
+		if !ok || written == target || at.End.Line != at.Start.Line || at.End.Col-at.Start.Col != len(written) ||
+			calls.IsReceiver(path, at.Start.Line, written) {
+			continue
+		}
+		for j := range edges {
+			if e := &edges[j]; j != i && e.Kind == model.EdgeReferences && e.Evidence.Range.Start == at.Start && e.DstID != edges[i].DstID {
+				ok = false
+				break
+			}
+		}
+		if !ok {
+			continue
+		}
+		if out == nil {
+			out = make(map[int]bool, 1)
+		}
+		out[i] = true
+	}
+	return out
 }
 
 // InstantiateTypes rewrites each CALLS edge whose target is a type (kindOf
@@ -448,41 +529,57 @@ func InstantiateTypes(edges []model.Edge, kindOf func(id int64) model.EntityKind
 // `Validate` are separate groups, each with one occurrence and one call, and
 // each is promoted on its own.
 //
+// An occurrence written before every call of the name is none of them, since a
+// call starts at the beginning of its callee expression, at or before the
+// identifier the compiler resolved. In
+//
+//	api.Event e = new Event();
+//
+// the first Event is the type of the variable, possibly another type than the
+// one constructed. Such an occurrence is left out, and stays a REFERENCES edge.
+//
 // Equal counts are necessary but not sufficient when a name occurs more than
-// once, so occurrences are also matched to calls by position: a call starts at
-// the beginning of its callee expression, at or before the identifier the
-// compiler resolved. Each occurrence takes the nearest call at or before it,
-// and the pairing must be a bijection. Anything else (a method value
-// `f(x.Foo)` beside the call `Foo(...)`, a call the compiler resolved outside
-// the repository) is declined as ambiguous, which costs recall and never
-// precision.
-func pairsOneToOne(edges []model.Edge, idx []int, callCols []int) bool {
+// once, so occurrences are also matched to calls by position: each occurrence
+// takes the nearest call at or before it, and the pairing must be a bijection.
+// Anything else (a method value `f(x.Foo)` beside the call `Foo(...)`, a call
+// the compiler resolved outside the repository) is declined as ambiguous,
+// which costs recall and never precision.
+//
+// The edges returned are those of the paired occurrences.
+func pairsOneToOne(edges []model.Edge, idx []int, callCols []int) ([]int, bool) {
+	// A negative column was not recorded, and rules nothing out.
+	first := slices.Min(callCols)
+	paired := make([]int, 0, len(idx))
 	occ := make([]int, 0, len(idx))
 	targetAt := make(map[int]int64, len(idx))
 	for _, i := range idx {
 		c := edges[i].Evidence.Range.Start.Col
+		if c < first {
+			continue
+		}
 		if prev, ok := targetAt[c]; ok && prev != edges[i].DstID {
-			return false // two targets on one occurrence: nothing to pair
+			return nil, false // two targets on one occurrence: nothing to pair
 		}
 		if _, ok := targetAt[c]; !ok {
 			occ = append(occ, c)
 		}
 		targetAt[c] = edges[i].DstID
+		paired = append(paired, i)
 	}
 	if len(occ) != len(callCols) {
-		return false
+		return nil, false
 	}
 	if len(occ) == 1 {
-		return true
+		return paired, true
 	}
 	sort.Ints(occ)
 	taken := make(map[int]bool, len(occ))
 	for _, c := range occ {
 		j := sort.SearchInts(callCols, c+1) - 1 // nearest call at or before c
 		if j < 0 || callCols[j] < 0 || taken[j] {
-			return false
+			return nil, false
 		}
 		taken[j] = true
 	}
-	return true
+	return paired, true
 }

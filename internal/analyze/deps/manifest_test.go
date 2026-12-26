@@ -304,3 +304,68 @@ func firstModuleLine(t *testing.T, src []byte) string {
 	t.Fatal("no module line in go.mod")
 	return ""
 }
+
+// A manifest read twice lists its dependencies in one order: what the index
+// keeps of the file is hashed to tell whether it changed.
+func TestPackageJSONDependenciesHaveOneOrder(t *testing.T) {
+	src := []byte(`{"dependencies":{"e":"1","b":"1","d":"1","a":"1","c":"1"},"devDependencies":{"z":"1","x":"1","y":"1"}}`)
+	for range 20 {
+		_, deps := parsePackageJSON(src)
+		var got string
+		for _, d := range deps {
+			got += d.Name
+		}
+		if got != "abcdexyz" {
+			t.Fatalf("dependencies in the order %q", got)
+		}
+	}
+}
+
+// A repository splits its requirements over several files, and names them in
+// one of a few conventional ways.
+func TestRequirementsFilesUnderTheirUsualNames(t *testing.T) {
+	src := []byte("flask==3.0.0\nrequests>=2\n")
+	for path, scope := range map[string]Scope{
+		"requirements.txt": ScopeRuntime, "requirements-prod.txt": ScopeRuntime, "requirements.in": ScopeRuntime,
+		"svc/requirements/base.txt": ScopeRuntime, "requirements/dev.in": ScopeDev, "requirements_dev.txt": ScopeDev,
+		"dev-requirements.txt": ScopeDev,
+	} {
+		m, ok := Parse(path, src)
+		if !ok || !IsManifest(path) || len(m.Dependencies) != 2 {
+			t.Errorf("%s: %d dependencies, manifest %v, want 2", path, len(m.Dependencies), IsManifest(path))
+			continue
+		}
+		if m.Dependencies[0].Scope != scope {
+			t.Errorf("%s: scope %q, want %q", path, m.Dependencies[0].Scope, scope)
+		}
+	}
+	for _, path := range []string{"constraints.txt", "requirements/constraints.txt", "notes.txt", "requirements/README.md"} {
+		if IsManifest(path) {
+			t.Errorf("%s is called a manifest", path)
+		}
+	}
+	prose := []byte("Hardware\n\nThe server needs 16 GB of memory.\nA fast disk is recommended.\n")
+	if m, ok := Parse("docs/system-requirements.txt", prose); ok {
+		t.Errorf("prose was read as requirements: %+v", m.Dependencies)
+	}
+}
+
+// pip-compile lists every package it resolved and says which file or package
+// asked for each. One only a package asked for is not declared by a person.
+func TestCompiledRequirementsMarkWhatOnlyAPackageAskedFor(t *testing.T) {
+	src := "certifi==2024.1.1 \\\n    --hash=sha256:aa \\\n    --hash=sha256:bb\n    # via requests\n" +
+		"requests==2.31.0\n    # via\n    #   -r requirements.in\n    #   docker\n" +
+		"six==1.16.0  # via python-dateutil\n" +
+		"urllib3==2.0.0\n    # via\n    #   docker\n    #   requests\n" +
+		"flask==3.0.0  # the web server\n"
+	m, _ := Parse("requirements.txt", []byte(src))
+	want := map[string]bool{"certifi": true, "requests": false, "six": true, "urllib3": true, "flask": false}
+	if len(m.Dependencies) != len(want) {
+		t.Fatalf("%d dependencies, want %d", len(m.Dependencies), len(want))
+	}
+	for _, d := range m.Dependencies {
+		if d.Indirect != want[d.Name] {
+			t.Errorf("%s: indirect = %v, want %v", d.Name, d.Indirect, want[d.Name])
+		}
+	}
+}

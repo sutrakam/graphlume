@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/registry"
@@ -500,6 +501,11 @@ func reresolveIncremental(
 			for _, k := range importKeysOf(rel) {
 				importKeys[k] = struct{}{}
 			}
+			if before.Language == "cmake" || after.Language == "cmake" {
+				// What a CMakeLists.txt includes is run before every directory
+				// below it, and nothing in those files names it.
+				classes["cmake"] = struct{}{}
+			}
 		}
 		if kind == ChangeModified {
 			continue
@@ -926,7 +932,9 @@ func sameImports(a, b []registry.Import) bool {
 	key := func(imps []registry.Import) []string {
 		out := make([]string, 0, len(imps))
 		for _, i := range imps {
-			out = append(out, i.Path+"\x00"+i.Alias)
+			// Where an import holds is part of it: one moved from a function to
+			// the top of the file binds the calls of every other function.
+			out = append(out, i.Path+"\x00"+i.Alias+"\x00"+strconv.Itoa(len(i.Scopes)))
 		}
 		sort.Strings(out)
 		return out

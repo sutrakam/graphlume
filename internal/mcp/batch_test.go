@@ -170,3 +170,61 @@ func TestBatchItemArgsAndCursor(t *testing.T) {
 		t.Fatalf("the item's own cursor was refused inside a batch: %q", second.Notes)
 	}
 }
+
+// TestBatchReferences: an item takes a field of a row an earlier item
+// answered with, by name or number, and one whose reference stands for
+// nothing is skipped without failing the rest.
+func TestBatchReferences(t *testing.T) {
+	parallelTest(t)
+	_, fs := listedToolNames(t, withProfile(config.MCPCompact))
+	ask := func(items ...any) string {
+		t.Helper()
+		return resultText(callTool(t, fs.sess, "graphlume", map[string]any{"action": "batch", "items": items}))
+	}
+	// How far the lexical scan gets in its time is the machine's business.
+	timeless := func(text string) string {
+		var out []string
+		for _, l := range strings.Split(text, "\n") {
+			if !strings.Contains(l, "exical scan") && !strings.Contains(l, " tokens (estimate)") {
+				out = append(out, l)
+			}
+		}
+		return strings.Join(out, "\n")
+	}
+	item := func(action, as string, args map[string]any) map[string]any {
+		return map[string]any{"action": action, "as": as, "args": args}
+	}
+	direct := ask(item("symbol", "", map[string]any{"name": "leaf"}), item("callers", "", map[string]any{"name": "leaf"}))
+	for _, ref := range []string{"$found.name", "$found[0].name", "$1.name"} {
+		got := ask(item("symbol", "found", map[string]any{"name": "leaf"}), item("callers", "", map[string]any{"name": ref}))
+		if withoutStanding(timeless(got)) != withoutStanding(timeless(direct)) {
+			t.Errorf("%s does not answer as the name itself does:\n%s\nwant:\n%s", ref, got, direct)
+		}
+	}
+	for name, c := range map[string]struct {
+		arg, want string
+	}{
+		"past the rows": {"$found[99].name", "refers to row 99 of item 1"},
+		"a later item":  {"$3.name", "not before it"},
+		"itself":        {"$2.name", "not before it"},
+		"no such field": {"$found.why", "a reference takes name, path, line, fqn or kind"},
+	} {
+		got := ask(item("symbol", "found", map[string]any{"name": "leaf"}), item("callers", "", map[string]any{"name": c.arg}),
+			item("callees", "", map[string]any{"name": "leaf"}))
+		if !strings.Contains(got, "[2] callers: not run; ") || !strings.Contains(got, c.want) || !strings.Contains(got, "2 answered") {
+			t.Errorf("%s: want %q and the other two answered:\n%s", name, c.want, got)
+		}
+	}
+	// A value of the wrong type costs its own item, not the others.
+	got := ask(item("symbol", "found", map[string]any{"name": "leaf"}), item("callers", "", map[string]any{"name": "$found.line"}))
+	if !strings.Contains(got, "[2] callers: not run; ") || !strings.Contains(got, "1 answered") {
+		t.Errorf("a line given for a name:\n%s", got)
+	}
+	// A dollar word this batch did not name is text to look for.
+	if got := ask(item("search", "", map[string]any{"query": "$this.handler"})); strings.Contains(got, "not run") {
+		t.Errorf("a search for code was taken for a reference:\n%s", got)
+	}
+	if got := ask(item("symbol", "a", map[string]any{"name": "leaf"}), item("symbol", "a", map[string]any{"name": "leaf"})); !strings.Contains(got, "invalid_argument") {
+		t.Errorf("two items with one name are not refused:\n%s", got)
+	}
+}

@@ -42,10 +42,10 @@ func TestLanguageRowsCoverEveryLanguageOnce(t *testing.T) {
 		by[r.Language] = r
 	}
 	for lang, want := range map[string]string{
-		// scip-java proves Java, Kotlin and Scala only by running the
+		// scip-java proves Java and Kotlin only by running the
 		// repository's build, and the cell says so
 		// (TestTheLanguageReportSaysWhichProofsNeedTheRepositorysBuild).
-		"go": "go/types", "kotlin": scipJavaCell, "java": scipJavaCell, "scala": scipJavaCell,
+		"go": "go/types", "kotlin": scipJavaCell, "java": scipJavaCell, "scala": "none (heuristic only)",
 		"c": "scip-clang", "vue": "scip-typescript",
 		"c_sharp": "scip-dotnet", "rust": "rust-analyzer", "ruby": "scip-ruby", "python": "scip-python",
 		"php": "none (heuristic only)",

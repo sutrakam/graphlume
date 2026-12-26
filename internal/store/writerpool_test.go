@@ -47,7 +47,7 @@ func TestBeginWriteTakesTheLockAtBegin(t *testing.T) {
 		_ = tx2.Rollback()
 		t.Fatal("a second BeginWrite succeeded while another connection held the write lock")
 	}
-	if !isBusy(err) {
+	if !IsBusy(err) {
 		t.Fatalf("second BeginWrite: %v, want SQLITE_BUSY", err)
 	}
 	if time.Since(start) > 5*time.Second {

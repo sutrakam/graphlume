@@ -296,6 +296,11 @@ type Resolver struct {
 	reachGraphs map[string]*reexportGraph
 	reachMemo   map[string][]string
 
+	// cmakeRows are the files each CMake file runs (loadCMakeRuns), and
+	// cmakeReach what a CMakeLists.txt runs, followed.
+	cmakeRows  map[string]*cmakeRunSet
+	cmakeReach map[string][]*cmakeRunSet
+
 	// esBarrels is every ECMAScript file's re-export rows, keyed by its path
 	// without extension, read on the first file that needs them. See esbarrel.go.
 	esBarrels       map[string]registry.FileDirectives
@@ -580,7 +585,7 @@ func (r *Resolver) ResolveFile(
 	// Select this file's language strategy once. Every per-language question
 	// below reads a field of it rather than re-switching on the name, which is
 	// what stops the three switches this replaced from drifting apart again.
-	spec := r.specs.For(languageOfFile(fr))
+	spec := r.specs.forFile(fr)
 
 	// Index this file's imports once; every reference in the file consults them.
 	fileImports := fr.Imports
@@ -598,6 +603,9 @@ func (r *Resolver) ResolveFile(
 		// What a module re-exports, a script extends, or a directory's module blocks name
 		// (filemodules.go, gdscript.go, hcl.go).
 		r.loadReach(ctx, spec.Name)
+	}
+	if spec.Name == "cmake" {
+		r.loadCMakeRuns(ctx)
 	}
 	if spec.Name == "haskell" {
 		// What a module's export list passes on, and what the module imports
@@ -621,6 +629,15 @@ func (r *Resolver) ResolveFile(
 	if spec.QualifiedMembers {
 		imports.base = pathSegments(path.Dir(fr.Path))
 	}
+	facts := newFileFacts(fr)
+	// An import written in a function holds there only: each reference is read
+	// with the imports in scope where it is written (importview.go).
+	views := newFileViews(spec, fr, fileImports, imports, facts, func(rows []registry.Import) importSet {
+		s := buildImportSet(spec, rows)
+		s.from, s.layout, s.base = imports.from, imports.layout, imports.base
+		s.reached, s.implementers = imports.reached, imports.implementers
+		return s
+	})
 
 	// Ask for this file's names in ONE request, before resolving any of them.
 	// Per-reference lookups would be a query per reference, which is the design
@@ -651,7 +668,6 @@ func (r *Resolver) ResolveFile(
 		r.hideCandidates(spec, fr, routes, symbols)
 	}
 
-	facts := newFileFacts(fr)
 	edges := make([]model.Edge, 0, len(fr.Refs))
 	outcomes := make([]registry.RefOutcome, 0, len(fr.Refs))
 
@@ -760,6 +776,13 @@ func (r *Resolver) ResolveFile(
 			if id, found := headerOwner(fr.Symbols, ref.Line, ref.Col); found {
 				src, ok = id, true
 			}
+			if spec.Name == "fsharp" {
+				// `interface I with` is written after a type's members, and the
+				// member above it runs up to it.
+				if id, found := typeAround(fr.Symbols, ref.Line); found {
+					src, ok = id, true
+				}
+			}
 		}
 		if implementer != "" {
 			// `impl Trait for Type`: the edge starts at Type, which is not
@@ -839,6 +862,8 @@ func (r *Resolver) ResolveFile(
 	// the guided second look (guided.go) can run the very same rules again over a
 	// different candidate set.
 	resolveRef := func(ref registry.Reference) {
+		view := views.at(ref)
+		fr, imports, facts := view.fr, view.imports, view.facts
 
 		// A call the compiler proved leaves the repository has no repository
 		// target, whatever shares its name (external_sites).
@@ -862,6 +887,16 @@ func (r *Resolver) ResolveFile(
 		// are not filtered before the tiers" above for the two guards that
 		// tried, and what they cost.
 		cands := symbols[ref.Name]
+
+		// The parser may have read which definition of this file the name means,
+		// one nested in the function or block around it (nested.go).
+		if ref.Nested || ref.NestedOwner {
+			if best, ok := nestedDefinition(fr, ref, cands); ok && best.confidence.AtLeast(r.opts.MinConfidence) {
+				bind(ref, best)
+				return
+			}
+			ref.ValueLine, ref.ValueCol = 0, 0
+		}
 
 		// A test function's parameter names the fixture it asks for: no call
 		// exists, and none of the rules below apply (pytestfixture.go).
@@ -945,10 +980,26 @@ func (r *Resolver) ResolveFile(
 			cands = withoutMacros(cands)
 		}
 
+		// A name an import of the enclosing function binds is not the one the
+		// file defines at its top. A Rust path may lead back to this very file
+		// (`use super::f`), so callBare follows it first instead.
+		if edgeKind == model.EdgeCalls && ref.Receiver == "" && imports.inner[ref.Name] && spec.Name != "rust" {
+			cands = withoutFileLevel(fr.FileID, cands)
+		}
+		if ref.Outside {
+			cands = withoutNested(fr.FileID, cands)
+		}
+
 		// A type written as a field's, a parameter's or a variable's type
 		// names a type, never the constructor indexed under the same name.
 		if isTypeUse(ref.Kind) {
 			cands = typeCandidates(cands)
+		}
+
+		// Swift: an extension adds to a type and is not one, so a conformance or
+		// a written type names the declaration.
+		if spec.Name == "swift" && edgeKind != model.EdgeCalls {
+			cands = withoutSwiftExtensions(cands)
 		}
 
 		// A type is not its own supertype. `class Flask(flask.Flask)` declares
@@ -988,6 +1039,30 @@ func (r *Resolver) ResolveFile(
 			// The marker has said what it had to; what follows reads the
 			// qualifier as a path.
 			ref.Receiver = strings.TrimPrefix(ref.Receiver, rootedQualifier)
+		}
+
+		// A type the file imports is the one the import names, before any tier
+		// weighs where its namesakes are (aliastype.go).
+		if edgeKind == model.EdgeExtends || edgeKind == model.EdgeImplements || isTypeUse(ref.Kind) {
+			cl := call{spec: spec, fr: fr, imports: imports, ref: ref, cands: cands, symbols: symbols, typesNamed: typesNamed, facts: facts}
+			if d, ok := r.typeByImport(cl); ok {
+				switch {
+				case d.verdict == verdictBound:
+					if len(cands) > spec.MaxCandidates {
+						// Counted as any reference the source narrowed is.
+						stats.CapExceeded++
+						stats.CapGuided++
+					}
+					bind(ref, d.best)
+				case isTypeUse(ref.Kind):
+					// Not a type of the repository: nothing to record, as for
+					// any library type.
+					outcomes = append(outcomes, registry.RefOutcome{RefID: ref.ID, Resolution: registry.ResolutionIgnored})
+				default:
+					unresolved(ref, d.verdict == verdictExternal)
+				}
+				return
+			}
 		}
 
 		// A call through a local value — a parameter, a loop variable — names no
@@ -1501,7 +1576,7 @@ func (r *Resolver) AppendNames(dst []string, seen map[string]struct{}, fr regist
 		seen[name] = struct{}{}
 		dst = append(dst, name)
 	}
-	spec := r.specs.For(languageOfFile(fr))
+	spec := r.specs.forFile(fr)
 	if spec.Calls.ObjectsAreCallable && len(fr.Refs) > 0 {
 		// An object is called through its apply (object.go).
 		add("apply")
@@ -1547,7 +1622,7 @@ func (r *Resolver) AppendNames(dst []string, seen map[string]struct{}, fr regist
 	for _, imp := range fr.Imports {
 		if local, exported, ok := renamedAlias(imp.Alias); ok {
 			for _, ref := range fr.Refs {
-				if ref.Name == local {
+				if ref.Name == local || spec.Name == "zig" && lastSegment(ref.Receiver) == local {
 					add(exported)
 					break
 				}
@@ -2013,6 +2088,11 @@ type importSet struct {
 	// local may hold a function or any other value, and only a bare call of
 	// it is bound through it (luaFieldCall).
 	luaFields map[string]luaField
+
+	// inner holds the names bound by the imports of a function or block the
+	// reference is written in. Such a name is nearer than anything the file
+	// defines at its top. See importview.go.
+	inner map[string]bool
 }
 
 // luaField is one Lua local taken from a required module's table.
@@ -2062,6 +2142,10 @@ type importEntry struct {
 	// import tier ignores it, as it always did; the rules that know the
 	// referencing file use it to anchor the path. See importSet.locate.
 	relative int
+
+	// scoped is true for an import that holds in a part of the file only
+	// (registry.Import.Scopes).
+	scoped bool
 }
 
 // leadingDots counts the dots a relative import path begins with. A path that
@@ -2150,7 +2234,7 @@ func buildImportSet(spec LanguageSpec, imports []registry.Import) importSet {
 		if p == "" {
 			continue
 		}
-		e := importEntry{alias: imp.Alias, segments: importSegments(spec, p), relative: leadingDots(imp.Path), raw: imp.Path}
+		e := importEntry{alias: imp.Alias, segments: importSegments(spec, p), relative: leadingDots(imp.Path), raw: imp.Path, scoped: len(imp.Scopes) > 0}
 		if len(e.segments) == 0 {
 			continue
 		}
@@ -2777,6 +2861,17 @@ func enclosingAt(symbols []registry.EnclosingSymbol, line, col int) (int64, bool
 	return registry.EnclosingAt(symbols, line, col)
 }
 
+// typeAround is the innermost type whose lines hold a line.
+func typeAround(symbols []registry.EnclosingSymbol, line int) (int64, bool) {
+	var id int64
+	for _, s := range symbols {
+		if s.StartLine <= line && line <= s.EndLine && (s.Kind == string(model.KindClass) || s.Kind == string(model.KindInterface)) {
+			id = s.ID
+		}
+	}
+	return id, id != 0
+}
+
 // headerOwner finds the symbol whose span contains a position, by line and
 // column: of those that do, the one that starts last. `class A extends B {
 // void m() {} void k() {} }` on one line holds A, m and k by line alone, and
@@ -3019,6 +3114,22 @@ func localClassFunction(fr registry.FileRefs, id int64) (int64, bool) {
 		outer = s.ID
 	}
 	return outer, outer != 0
+}
+
+// withoutSwiftExtensions drops the extension records among a type name's
+// candidates where a declaration of the type is there. With none (an extension
+// of a library type) they are kept.
+func withoutSwiftExtensions(cands []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
+	var kept []registry.SymbolIndexEntry
+	for _, c := range cands {
+		if !c.SwiftExtension {
+			kept = append(kept, c)
+		}
+	}
+	if len(kept) == 0 {
+		return cands
+	}
+	return kept
 }
 
 // swiftExtendedType finds the one declaration of the type a Swift extension

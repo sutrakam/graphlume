@@ -297,7 +297,7 @@ func TestOmittingMinConfidenceChangesNothing(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			absent := callTool(t, sess, name, argsFor(t, name, nil))
 			explicit := callTool(t, sess, name, argsFor(t, name, map[string]any{"min_confidence": floor}))
-			if got, want := resultText(absent), resultText(explicit); got != want {
+			if got, want := withoutStanding(resultText(absent)), withoutStanding(resultText(explicit)); got != want {
 				t.Errorf("omitting min_confidence differs from min_confidence=%q\nabsent:\n%s\nexplicit:\n%s",
 					floor, got, want)
 			}
@@ -484,6 +484,7 @@ func TestWeakConfidenceWarningAdvisoryNote(t *testing.T) {
 	})
 
 	t.Run("references warns when low confidence references are included", func(t *testing.T) {
+		sess := newGraphTestServer(t, seedMixedConfidence) // a new conversation: the warning is sent once in each
 		res := resultText(callTool(t, sess, "references", argsFor(t, "references", nil)))
 		want := "Note: 2 result(s) are medium or low confidence (heuristic inference with higher error rates). Pass min_confidence='high' to restrict to compiler-verified and high-precision edges."
 		if !strings.Contains(res, want) {

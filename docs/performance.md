@@ -938,6 +938,11 @@ stops is recorded the same way, and its text says the limit is the clock,
 because that verdict can differ between machines. The slowest file measured
 takes 4.2 s.
 
+What is read from the tree after the parse (scopes, owners, local names) has a
+ceiling of the same size, in every language. A file that passes it is recorded
+as `partial` with `budget_exceeded:` and no definitions or references, because a
+half-read scope would bind calls to the wrong function.
+
 A clock alone is not a sufficient bound. With five seconds of wall-clock time,
 enforced by returning from the call and leaving the parse running, two
 consequences are measured: the files that fail depend on the load (six, then

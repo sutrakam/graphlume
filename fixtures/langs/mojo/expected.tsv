@@ -1,0 +1,16 @@
+# Mojo definitions. Rule: struct is class and trait interface; fn and def are method in one and function elsewhere; alias and comptime at the top of the file, in a struct or in a trait are constant. A struct's fields, var, locals and parameters are not definitions.
+shapes.mojo	3	constant	MAX
+shapes.mojo	4	constant	Size
+shapes.mojo	5	constant	DEPTH
+shapes.mojo	9	interface	Shape
+shapes.mojo	10	constant	Unit
+shapes.mojo	12	method	area
+shapes.mojo	16	class	Point
+shapes.mojo	17	constant	Unit
+shapes.mojo	21	method	__init__
+shapes.mojo	25	method	area
+shapes.mojo	29	method	make
+shapes.mojo	33	class	Box
+shapes.mojo	36	method	get
+shapes.mojo	40	function	helper
+shapes.mojo	45	function	main

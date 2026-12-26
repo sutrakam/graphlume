@@ -169,11 +169,13 @@ three times as long.
 ### Coverage
 
 Every CI run measures coverage in the `test` job (`go test -race
--covermode=atomic`, every package but `internal/cli`, `internal/mcp` and
-`internal/pipeline`) and in the `test-sharded` jobs: three for `internal/mcp` and six for `internal/pipeline`. The `coverage` job joins those profiles, lists each
+-covermode=atomic`, every package but `internal/cli`, `internal/mcp`,
+`internal/parse` and `internal/pipeline`) and in the `test-sharded` jobs: two
+for `internal/mcp`, four for `internal/parse` and twelve for
+`internal/pipeline`. The `coverage` job joins those profiles, lists each
 package's figure in its summary and keeps the joined profile as the `coverage`
-artifact for 7 days. `internal/cli` runs sharded without a profile. These figures credit a
-package only with its own tests.
+artifact for 7 days. `internal/cli` runs sharded without a profile. These
+figures credit a package only with its own tests.
 
 `tests/coverage/ci-floors.txt` holds floors for some packages; a run fails when
 one of them is more than two points below its floor

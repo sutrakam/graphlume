@@ -144,6 +144,13 @@ func findWorkspaceRoot(repoRoot, projectDir string) (root string, patterns []str
 	}
 }
 
+// WorkspaceRoot is the nearest directory from projectDir up to repoRoot (both
+// included) that declares an npm, pnpm or yarn workspace.
+func WorkspaceRoot(repoRoot, projectDir string) (string, bool) {
+	root, _, ok := findWorkspaceRoot(repoRoot, projectDir)
+	return root, ok
+}
+
 // isWithin reports whether p is base or lies beneath it, lexically.
 func isWithin(base, p string) bool {
 	rel, err := filepath.Rel(base, p)
@@ -924,5 +931,74 @@ func ScriptAliases(repoRoot string, files []string) []ScriptAlias {
 			}
 		}
 	}
+	return out
+}
+
+// TsconfigOutside is what the tsconfig.json (or jsconfig.json) of a project
+// names outside the project's own directory, as repository-relative,
+// forward-slash paths.
+type TsconfigOutside struct {
+	// BaseURL is the directory a bare specifier may be read from, when the
+	// tsconfig chain sets one; "." is the repository root and "" none.
+	BaseURL string
+	// Reads are the files and directories of "files", "include" and
+	// "references"; a pattern is cut at its first wildcard.
+	Reads []string
+}
+
+// ReadTsconfigOutside reads it for the project at dir (repository-relative).
+// A path that leaves the repository is dropped, and a file that is missing or
+// does not parse contributes nothing.
+func ReadTsconfigOutside(repoRoot, dir string) TsconfigOutside {
+	var out TsconfigOutside
+	projectDir := filepath.Join(repoRoot, filepath.FromSlash(dir))
+	rel := func(abs string) (string, bool) {
+		if !isWithin(repoRoot, abs) {
+			return "", false
+		}
+		r, err := filepath.Rel(repoRoot, abs)
+		return filepath.ToSlash(r), err == nil
+	}
+	if base := readTsconfigPaths(repoRoot, projectDir, nil).BaseURL; base != "" {
+		out.BaseURL, _ = rel(base)
+	}
+	for _, name := range []string{"tsconfig.json", "jsconfig.json"} {
+		raw, ok := readLimited(filepath.Join(projectDir, name), maxWorkspaceFile)
+		if !ok {
+			continue
+		}
+		var cfg struct {
+			Files      []string `json:"files"`
+			Include    []string `json:"include"`
+			References []struct {
+				Path string `json:"path"`
+			} `json:"references"`
+		}
+		if json.Unmarshal(stripJSONC(raw), &cfg) != nil {
+			break
+		}
+		named := append(cfg.Files, cfg.Include...)
+		for _, r := range cfg.References {
+			named = append(named, r.Path)
+		}
+		for _, n := range named {
+			n = strings.ReplaceAll(n, "\\", "/")
+			if i := strings.IndexAny(n, "*?"); i >= 0 {
+				n = n[:strings.LastIndex(n[:i], "/")+1]
+			}
+			if n == "" || path.IsAbs(n) {
+				continue
+			}
+			abs := filepath.Join(projectDir, filepath.FromSlash(n))
+			if isWithin(projectDir, abs) {
+				continue
+			}
+			if r, ok := rel(abs); ok {
+				out.Reads = append(out.Reads, r)
+			}
+		}
+		break
+	}
+	sort.Strings(out.Reads)
 	return out
 }

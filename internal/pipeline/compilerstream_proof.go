@@ -33,6 +33,10 @@ func importStreamed(ctx context.Context, reg *registry.Registry, runID int64, op
 	}
 	shared := &scipimport.SharedTables{}
 	marks := &scipimport.MarkScope{}
+	// Read under the first lock, for the run imported into. It stays good
+	// whatever another writer does between two locks: an edge or a symbol that
+	// writer replaced has a new id, and an id that is gone is passed over.
+	var unproven *scipimport.Unproven
 	var target int64
 	lastSeq := int64(-1)
 	coveredBy := map[string]bool{} // paths some earlier project already covered
@@ -125,7 +129,16 @@ func importStreamed(ctx context.Context, reg *registry.Registry, runID int64, op
 			impOpts.PathPrefix = cs.Dir
 		}
 		stream.importing(i)
-		imp := scipimport.NewImporter(reg, target, impOpts).Collect(proof).ShareTables(shared).ShareMarkScope(marks)
+		if unproven == nil {
+			u, err := scipimport.LoadUnproven(ctx, reg, target)
+			if err != nil {
+				out.Err = err
+				unlock(release)
+				return
+			}
+			unproven = u
+		}
+		imp := scipimport.NewImporter(reg, target, impOpts).Collect(proof).ShareTables(shared).ShareMarkScope(marks).Follow(unproven)
 		res, err := imp.Import(ctx, cs.Output)
 		cs.ImportTime, cs.Import = time.Since(start), res
 		if err != nil {
@@ -189,11 +202,14 @@ func importStreamed(ctx context.Context, reg *registry.Registry, runID int64, op
 	if opts.OnPhase != nil {
 		opts.OnPhase("Applying what the compilers proved to the graph")
 	}
+	if !out.withdrawUnproven(ctx, reg, target, opts.Root, func(p string) bool { return changed[p] }, unproven) {
+		return
+	}
 	// Exactly the batch sequence (the end of RunCompilerIndexers). What the
 	// scoped passes withdrew is already gone; the counts add to theirs.
 	st, withdrawn, err := proof.Apply(ctx, reg, target)
 	out.Proof = st
-	out.Withdrawn += withdrawn
+	out.Withdrawn += withdrawn + out.overturned()
 	if err != nil {
 		out.Err = err
 	} else if w, rb, cerr := reg.WithdrawContradictedCalls(ctx, target); cerr != nil {
@@ -205,7 +221,7 @@ func importStreamed(ctx context.Context, reg *registry.Registry, runID int64, op
 	if _, err := reg.PruneFileCallers(ctx, target); err != nil && out.Err == nil {
 		out.Err = err
 	}
-	if out.Err == nil {
+	if out.Err == nil && out.Held == 0 {
 		// As the batch path does, after PruneFileCallers so the digest is of
 		// the final state: without it the next resolve has no record of
 		// these imports and imports every unchanged index again.

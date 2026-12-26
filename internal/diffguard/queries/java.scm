@@ -2,6 +2,11 @@
 (method_declaration
   name: (identifier) @func.name) @func.def
 
+; Constructors, which the index stores as methods. Read only to tell which
+; functions changed.
+(constructor_declaration
+  name: (identifier) @change.name) @change.def
+
 ; Calls (Assert.*, assertEquals, etc.)
 (method_invocation
   name: (identifier) @call.fn) @call.expr

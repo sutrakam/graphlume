@@ -178,6 +178,14 @@ type sessionLedger struct {
 	// stable is what of the stable block (StableContext) this conversation
 	// holds, per project.
 	stable map[string]*stableSent
+
+	// standing is the standing text (standing.go) this conversation was sent,
+	// with the answer that last carried it; answers counts every answer.
+	standing map[standingKey]int64
+	answers  int64
+
+	// forgotten is the mark of the last compaction this ledger was told of.
+	forgotten string
 }
 
 // stableSent is the stable block's lines a conversation was sent for one
@@ -253,6 +261,24 @@ func (l *sessionLedger) deliverStable(project string, r *Response, mayWithhold b
 
 func newSessionLedger() *sessionLedger {
 	return &sessionLedger{seen: make(map[rangeKey]servedRange)}
+}
+
+// forget drops what the conversation was sent when mark, the one its calls
+// carry since its last compaction, is new to this ledger. No mark is no news:
+// the note that carries it is best effort.
+func (l *sessionLedger) forget(mark string) {
+	if l == nil || mark == "" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if mark == l.forgotten {
+		return
+	}
+	l.forgotten = mark
+	l.evicted += int64(len(l.seen))
+	l.seen = make(map[rangeKey]servedRange)
+	l.order, l.projects, l.stable, l.standing = nil, nil, nil, nil
 }
 
 // stats reports the counters. For tests and for future telemetry; the numbers
@@ -592,7 +618,7 @@ func (s *Server) changedSinceSent(ctx context.Context, req *sdk.CallToolRequest,
 		if err != nil {
 			continue
 		}
-		text, _ = security.Redact(text)
+		text, _ = security.RedactExcerpt(c.key.path, text)
 		text = boundExcerpt(text, s.limits)
 		if sha256.Sum256([]byte(c.key.path+"\x00"+text)) == c.fp {
 			same = append(same, c)
@@ -667,7 +693,14 @@ func (l *sessionLedger) pruneByCall() {
 	}
 }
 
-// ledgerBook holds one ledger per live session.
+// caller is one conversation: a session's own, or that of a helper agent that
+// shares the session's connection and none of its context.
+type caller struct {
+	session *sdk.ServerSession
+	agent   string
+}
+
+// ledgerBook holds one ledger per live conversation.
 //
 // Keyed by the session POINTER rather than by ServerSession.ID(), because ID()
 // is empty for every stdio session — the transport GraphLume actually ships on.
@@ -678,32 +711,34 @@ func (l *sessionLedger) pruneByCall() {
 // underneath us while an entry exists.
 type ledgerBook struct {
 	mu    sync.Mutex
-	byID  map[*sdk.ServerSession]*sessionLedger
-	order []*sdk.ServerSession
+	byID  map[caller]*sessionLedger
+	order []caller
 }
 
 func newLedgerBook() *ledgerBook {
-	return &ledgerBook{byID: make(map[*sdk.ServerSession]*sessionLedger)}
+	return &ledgerBook{byID: make(map[caller]*sessionLedger)}
 }
 
-// forSession returns the ledger for a session, creating it on first use.
+// forCaller returns the ledger for an agent of a session ("" for the main
+// conversation), creating it on first use.
 //
 // A nil session — a direct handler call, or a transport that does not supply
 // one — gets a nil ledger, and a nil ledger serves everything. Unknown session
 // means fresh session, always.
-func (b *ledgerBook) forSession(ss *sdk.ServerSession) *sessionLedger {
+func (b *ledgerBook) forCaller(ss *sdk.ServerSession, agent string) *sessionLedger {
 	if b == nil || ss == nil {
 		return nil
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	if l, ok := b.byID[ss]; ok {
+	c := caller{ss, agent}
+	if l, ok := b.byID[c]; ok {
 		return l
 	}
 	l := newSessionLedger()
-	b.byID[ss] = l
-	b.order = append(b.order, ss)
+	b.byID[c] = l
+	b.order = append(b.order, c)
 	for len(b.order) > maxSessions {
 		oldest := b.order[0]
 		b.order = b.order[1:]

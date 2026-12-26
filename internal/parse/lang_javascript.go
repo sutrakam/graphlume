@@ -943,6 +943,14 @@ func refineScriptDefinitions(root *ts.Node, lang *ts.Language, file string, src 
 			fixes[tag.NameRange.StartByte] = fix
 		case "pair":
 			fixes[tag.NameRange.StartByte] = r.refinePair(sn)
+		case "method_definition":
+			// `const svc = { list() {} }`: the same as `list: function () {}`. One
+			// in any other object literal stays a definition with no owner.
+			if n := len(sn.path); n >= 3 && r.typ(sn.path[n-2]) == "object" && r.typ(sn.path[n-3]) == "variable_declarator" {
+				if fix := r.refineConstantPair(sn, sn.path[n-2], sn.path[n-3]); !fix.drop {
+					fixes[tag.NameRange.StartByte] = fix
+				}
+			}
 		case "lexical_declaration", "variable_declaration":
 			decls = append(decls, pending{tag: tag, sn: sn})
 		case "function_declaration", "generator_function_declaration":

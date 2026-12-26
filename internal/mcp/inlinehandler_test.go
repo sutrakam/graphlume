@@ -41,9 +41,9 @@ func TestTheCallsOfAnInlineHandlerAreListedWithItsRouteAndItsDeclaringFunction(t
 
 	text, _ = answer(t, fs.sess, "explore", map[string]any{"name": "configureRouting"})
 	for _, want := range []string{
-		callee,
+		"deleteFromWishList  :39",
 		"called by the inline handler of POST /wish/cancel, a route configureRouting declares",
-		"endpoint POST /wish/cancel  Routing.kt:36",
+		"endpoint POST /wish/cancel  :36",
 		"and 1 more in the inline handlers of the routes it declares",
 	} {
 		if !strings.Contains(text, want) {

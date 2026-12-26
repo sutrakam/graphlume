@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -11,6 +12,7 @@ import (
 	"github.com/sutrakam/graphlume/internal/hookindex"
 	"github.com/sutrakam/graphlume/internal/hookledger"
 	"github.com/sutrakam/graphlume/internal/hookrouter"
+	"github.com/sutrakam/graphlume/internal/repeats"
 )
 
 func newHookPostToolCmd(g *Global) *cobra.Command {
@@ -23,7 +25,15 @@ func newHookPostToolCmd(g *Global) *cobra.Command {
                      session, so the Read guard can point at the part of a
                      file the agent just asked about.
   Read               The size of what the Read returned is kept, so 'gain'
-                     can subtract the reads that followed an outline.
+                     can subtract the reads that followed an outline. Of a
+                     large one, a hash of the lines is kept too, so the
+                     same Read of unchanged lines is not sent twice.
+  Bash               Lines the same agent was already shown in the last 30
+                     minutes, 20 or more in a row and unchanged, are left out
+                     of the result with a note in their place. The same
+                     command run again is answered whole. Only for a Claude
+                     Code version known to accept a changed result, and off
+                     with repeat_guard_enabled = false.
   Edit, Write,       The edited file is parsed once and its definitions
   MultiEdit          compared with the ones the index recorded. A definition
                      whose parameter count or signature changed, or that is
@@ -33,8 +43,9 @@ func newHookPostToolCmd(g *Global) *cobra.Command {
                      printed when nothing may be broken. Nothing is
                      re-indexed.
 
-It keeps hashes, line numbers and byte counts in .graphlume/hooks.db: never a
-path, a name or file contents. It never blocks or changes a call, prints
+It keeps hashes, line numbers and byte counts in .graphlume/hooks.db, and
+salted hashes of the lines shown in ~/.graphlume/shown for a day at most: never
+a path, a name or file contents. It never blocks or changes a call, prints
 nothing on any error or past its time bound, and always exits 0.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -92,13 +103,19 @@ func postTool(ctx context.Context, g *Global, stdin io.Reader, now time.Time) (a
 		hookledger.RecordFocus(ctx, root, fs)
 	case in.ToolName == "Read":
 		captureReadResponse(root, in, now)
+		if text := hookrouter.ReadText(in.ToolResponse); strings.Count(text, "\n") >= repeats.MinLines-1 && repeatsLeftOut(root) {
+			repeats.Update(ctx, in.SessionID, now, func(m *repeats.Memory) bool { m.Shown(text, now); return true })
+		}
 		p, ok := in.ToolInput["file_path"].(string)
 		if !ok || p == "" {
 			return nil
 		}
 		hookledger.RecordRead(ctx, root, hookledger.ReadRow{Session: in.SessionID, Time: now,
-			Hash: hookledger.FileKey(cmpOr(in.CWD, root), p), Bytes: hookrouter.ReadResponseBytes(in.ToolResponse), Ranged: hookrouter.Ranged(in.ToolInput)})
+			Hash: hookledger.FileKey(cmpOr(in.CWD, root), p), Bytes: hookrouter.ReadResponseBytes(in.ToolResponse), Ranged: hookrouter.Ranged(in.ToolInput),
+			Part: hookrouter.ShownBy(root, in), FileHash: hookrouter.FileHash(root, in)})
 		return readCoverageAnswer(ctx, root, in)
+	case in.ToolName == "Bash":
+		return repeatAnswer(ctx, root, in, now)
 	}
 	return nil
 }

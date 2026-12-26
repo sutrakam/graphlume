@@ -16,6 +16,15 @@ nothing. Each checkout still has its own writable `.graphlume/index.db`, and
 The store is on by default. To turn it off for a user, set `storage.shared: false`
 in the user config.
 
+## Agents say what they are changing
+
+Two agents in two worktrees can start on the same function without knowing it.
+`graphlume lock acquire internal/pay/settle.go::Settle` (or the `lock` action of
+`graphlume_edit`) tells the others. A lock is advice: an edit of that code in
+another worktree is told about it, and nothing is refused. It expires after 30
+minutes unless it is extended, so an agent that dies leaves nothing behind. See
+[`lock`](../CLI.md#lock).
+
 ## One process for many repositories
 
 `graphlume watch --all` runs one watcher for every repository that `init`

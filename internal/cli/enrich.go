@@ -515,13 +515,14 @@ func refreshFiguresLocked(ctx stdctx.Context, reg *registry.Registry, dbPath str
 
 // spawnEnricher starts `graphlume enrich` detached from this terminal, its
 // output in .graphlume/logs/enrich.log.
-func spawnEnricher(g *Global, allowBuild bool) error {
-	return spawnEnricherAt(g.Config().RepoRoot, filepath.Dir(g.DBPath()), allowBuild)
+func spawnEnricher(g *Global, allowBuild bool, timeout time.Duration) error {
+	return spawnEnricherAt(g.Config().RepoRoot, filepath.Dir(g.DBPath()), allowBuild, timeout)
 }
 
 // spawnEnricherAt starts `graphlume enrich` detached for the project at root,
 // whose index directory is indexDir, its output in indexDir/logs/enrich.log.
-func spawnEnricherAt(root, indexDir string, allowBuild bool) error {
+// A timeout above zero is the bound on each indexer that was asked for.
+func spawnEnricherAt(root, indexDir string, allowBuild bool, timeout time.Duration) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -538,6 +539,9 @@ func spawnEnricherAt(root, indexDir string, allowBuild bool) error {
 	args := []string{"enrich", "--detached", "--project", root}
 	if allowBuild {
 		args = append(args, "--allow-repo-build")
+	}
+	if timeout > 0 {
+		args = append(args, "--timeout", timeout.String())
 	}
 	c := exec.Command(exe, args...) //nolint:gosec // G204: this binary, re-run with fixed arguments
 	c.Dir = root
@@ -591,8 +595,8 @@ func openLogFile(path string) (*os.File, error) {
 
 // startBackgroundEnrichment starts the enricher and says so; a failure to
 // start is reported with the command that does the same in the foreground.
-func startBackgroundEnrichment(g *Global, ui *UI, out io.Writer, allowBuild bool) {
-	if err := spawnEnricher(g, allowBuild); err != nil {
+func startBackgroundEnrichment(g *Global, ui *UI, out io.Writer, allowBuild bool, timeout time.Duration) {
+	if err := spawnEnricher(g, allowBuild, timeout); err != nil {
 		ui.Warn("Could not start compiler enrichment in the background (%v). Run graphlume enrich to add compiler proof now.", err)
 		return
 	}

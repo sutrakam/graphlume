@@ -21,6 +21,18 @@ import (
 // hookSessionEnv is the session Claude Code runs a command for.
 const hookSessionEnv = "CLAUDE_CODE_SESSION_ID"
 
+// newExecCmd is 'hook wrap' under a name a person or an agent without the hook
+// would type.
+func newExecCmd(g *Global) *cobra.Command {
+	cmd := newHookWrapCmd(g)
+	cmd.Use = "exec [flags] -- <command> [args...]"
+	cmd.Long = strings.ReplaceAll(cmd.Long, "graphlume hook wrap", "graphlume exec") +
+		"\n\nThe same as 'graphlume hook wrap', which Claude Code's hook puts before a noisy\ncommand by itself."
+	// As for the hook group: it runs anywhere, and as root it keeps nothing.
+	cmd.PersistentPreRunE = hookRootGuard(g)
+	return cmd
+}
+
 func newHookWrapCmd(g *Global) *cobra.Command {
 	var alwaysTee, keepRaw bool
 	var maxTokens int
@@ -34,12 +46,15 @@ repeated lines folded, credentials hidden, and the rest held to
 max_output_tokens (.graphlume/pipeline.toml) with the beginning, the errors and
 the end kept.
 
-When the command fails, everything it printed is saved under .graphlume/tee,
-credentials redacted as it is written, and the code of the first failing
-definitions follows. --keep-raw also keeps an unredacted copy under
-.graphlume/tee/raw for a person; the output printed never names it, and the
-hook denies an agent's Read of it. Logs are kept for 7 days, 50 at most. The
-exit code is the command's own.
+When the command fails, or a part of its output is not shown, everything it
+printed is saved under .graphlume/tee, credentials redacted as it is written,
+and the last line names the file, so the command need not be run again to see
+the rest. After a failure the code of the first failing definitions follows.
+Outside a project nothing can be saved, and the output is shown whole.
+--keep-raw also keeps an unredacted copy, of a failure or with --always-tee,
+under .graphlume/tee/raw for a person; the output printed never names it, and
+the hook denies an agent's Read of it. Logs are kept for 7 days, 50 and 512 MB
+at most. The exit code is the command's own.
 
   graphlume hook wrap -- go test ./...
   graphlume hook wrap --always-tee -- make check
@@ -57,8 +72,8 @@ exit code is the command's own.
 			return runHookWrap(cmd, g, args, alwaysTee, keepRaw, maxTokens)
 		},
 	}
-	cmd.Flags().BoolVar(&alwaysTee, "always-tee", false, "save the whole output even when the command succeeds")
-	cmd.Flags().BoolVar(&keepRaw, "keep-raw", false, "also keep an unredacted copy of a saved log under .graphlume/tee/raw")
+	cmd.Flags().BoolVar(&alwaysTee, "always-tee", false, "save the whole output even when the command succeeds and all of it is shown")
+	cmd.Flags().BoolVar(&keepRaw, "keep-raw", false, "also keep an unredacted copy of the log of a failure, or of one --always-tee saved, under .graphlume/tee/raw")
 	cmd.Flags().IntVar(&maxTokens, "max-tokens", 0, "most of the output to print, in tokens of 4 bytes (default: max_output_tokens)")
 	// Everything from the command on is the command's, with or without --.
 	cmd.Flags().SetInterspersed(false)
@@ -143,30 +158,30 @@ func sameDir(a, b string) bool {
 	return errA == nil && errB == nil && os.SameFile(x, y)
 }
 
+// spoolRecord is how long a run that is over waits to be counted. The row is
+// one line added to a file; the wait is for another process that is emptying it.
+const spoolRecord = 2 * time.Second
+
 // recordWrap adds the run to the ledger of a project that has a .graphlume
-// directory; a run never creates one to keep a count in.
+// directory; a run never creates one to keep a count in. The row goes to the
+// ledger's spool and not to its database, which a busy machine may take longer
+// to open than a command should be held up for.
 func recordWrap(root, line string, res tee.Result, shown int64) {
 	if fi, err := os.Stat(filepath.Join(root, IndexDir)); root == "" || err != nil || !fi.IsDir() {
 		return
 	}
-	recDone := make(chan struct{})
-	go func() {
-		defer close(recDone)
-		ctx, cancel := context.WithTimeout(context.Background(), hookRecord)
-		defer cancel()
-		now := time.Now()
-		l, err := hookledger.Open(ctx, root)
-		if err != nil {
-			return
-		}
-		defer func() { _ = l.Close() }()
-		_ = l.Add(ctx, hookledger.Row{Session: os.Getenv(hookSessionEnv), Time: now, Tool: "Bash", Hash: hookledger.Hash(line),
-			Route: hookledger.RouteWrap, Raw: res.RawBytes, Compressed: shown, ExitCode: &res.ExitCode, TeePath: res.Log})
+	now := time.Now()
+	hookledger.SpoolWithin(root, hookledger.Row{Session: os.Getenv(hookSessionEnv), Time: now, Tool: "Bash", Hash: hookledger.Hash(line),
+		Route: hookledger.RouteWrap, Raw: res.RawBytes, Compressed: shown, ExitCode: &res.ExitCode, TeePath: res.Log}, spoolRecord)
+	if !hookledger.SpoolFilling(root) {
+		return
+	}
+	// Nobody has read the ledger for long: empty the spool while there is room.
+	ctx, cancel := context.WithTimeout(context.Background(), hookRecord)
+	defer cancel()
+	if l, err := hookledger.Open(ctx, root); err == nil {
 		_ = l.Prune(ctx, now)
-	}()
-	select {
-	case <-recDone:
-	case <-time.After(hookRecord):
+		_ = l.Close()
 	}
 }
 

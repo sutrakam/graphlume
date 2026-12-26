@@ -239,7 +239,7 @@ Agents get the same view with `graphlume serve --profile full --estate graphlume
 </tr>
 </table>
 
-The portal also has pages for routes, tables, events, dependencies, policy, blind spots and agent activity. It is read-only over your code and answers only on this machine. Tour: [portal guide](docs/guides/portal-guide.md).
+The portal also has pages for routes, tables, events, dependencies, contract changes, languages, notes, policy, blind spots and agent activity, and one that says what each command does. It is read-only over your code and answers only on this machine. Tour: [portal guide](docs/guides/portal-guide.md).
 
 ### Use it wherever you work
 
@@ -348,7 +348,7 @@ Details for each agent: [coding agents](docs/guides/coding-agents.md).
 | `minimal` | 8 | The default: search, symbols, callers and task context |
 | `standard` | 21 | Adds impact, tests, planning, rename, routes and tables |
 | `full` | 55 | Everything, including policy, dependencies, events and tracing |
-| `compact` | 1 | One front-door tool of about 1,410 tokens |
+| `compact` | 1 | One front-door tool of about 1,470 tokens |
 
 Change it with `--profile <name>` or `mcp.profile` in `.graphlume.yml`. Reference: [MCP tools](docs/reference/mcp-tools.md).
 
@@ -363,13 +363,13 @@ GraphLume reads 202 languages in four tiers. In these, a compiler can prove the 
 | Go | the Go type checker built into GraphLume |
 | TypeScript, JavaScript, TSX, JSX, Vue, Svelte | `scip-typescript` |
 | Python | `scip-python` |
-| Java, Scala, Kotlin (Gradle builds only) | `scip-java` |
+| Java, Kotlin (Gradle builds only) | `scip-java` |
 | C, C++ | `scip-clang` (runs your build; asked first) |
 | C# | `scip-dotnet` (runs your build; asked first) |
 | Rust | `rust-analyzer` |
 | Ruby | `scip-ruby` |
 
-PHP, Swift and Dart have no compiler indexer, so their edges stay graded.
+PHP, Scala, Swift and Dart have no compiler indexer, so their edges stay graded.
 
 <details>
 <summary><b>The four language tiers</b></summary>

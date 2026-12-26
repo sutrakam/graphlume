@@ -88,7 +88,10 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 	runID, status, target := sel.RunID, sel.Status, sel.Target
 
 	// 1. Definition excerpt.
-	excerpt := s.symbolExcerpt(ctx, runID, target.SymbolHit)
+	excerpt, symHash, masked, whole := s.wholeSource(ctx, runID, target.SymbolHit)
+	if !whole {
+		excerpt = s.symbolExcerpt(ctx, runID, target.SymbolHit)
+	}
 
 	edgePage := s.deps.Registry.EdgePage
 	if s.exploreEdgePageHook != nil {
@@ -141,6 +144,20 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 			target.Name, target.Kind, centralityTier, target.FilePath, target.StartLine, callerCountText, calleeCountText),
 		Notes: sectionNotes,
 	}
+	if whole {
+		resp.Summary += fmt.Sprintf(" Its excerpt is the whole source, lines %d-%d; symbol_hash: %s.", target.StartLine, target.EndLine, symHash)
+		if masked {
+			resp.Notes = append(resp.Notes, maskedSourceNote)
+		}
+	} else if n := target.EndLine - target.StartLine + 1; excerpt != "" && s.limits.MaxExcerptLines > 0 && n > s.limits.MaxExcerptLines {
+		hint := ""
+		if s.hasTool("definition") {
+			hint = " Call 'definition' with whole: true for all of them."
+		} else if s.hasTool("graphlume") {
+			hint = " " + s.callHint("read_symbol", "for all of them")
+		}
+		resp.Notes = append(resp.Notes, fmt.Sprintf("Only the opening of its %d lines is shown.%s", n, hint))
+	}
 
 	// Attach target definition item first.
 	resp.Items = append(resp.Items, Item{
@@ -153,6 +170,7 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 		Source:     target.Source,
 		Why:        "definition",
 		Excerpt:    excerpt,
+		whole:      whole,
 	})
 	// What the source itself says not to break, beside the definition so a
 	// bounded answer drops callers before it drops the warning.
@@ -169,7 +187,6 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 			Line:       e.EvidenceLine,
 			Confidence: e.Confidence,
 			Source:     e.Source,
-			Why:        fmt.Sprintf("calls %s (%s)", target.Name, e.Confidence),
 		})
 	}
 	if callerErr == nil && callerTotal > len(callerEdges) {
@@ -204,7 +221,6 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 			Line:       e.EvidenceLine,
 			Confidence: e.Confidence,
 			Source:     e.Source,
-			Why:        fmt.Sprintf("called by %s (%s)", target.Name, e.Confidence),
 		})
 	}
 	resp.Items = append(resp.Items, inlineCallees...)
@@ -323,7 +339,7 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 			resp.Items = append(resp.Items, Item{
 				Kind: "test", Name: t.Name, Path: t.FilePath,
 				Confidence: string(t.Confidence),
-				Why:        fmt.Sprintf("test reaching %s (%s)", target.Name, t.Strongest),
+				Why:        fmt.Sprintf("found by %s", t.Strongest),
 			})
 		}
 		if len(runnable) == 0 {
@@ -351,6 +367,7 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 	}
 	resp.Items = append(resp.Items, s.docItems(ctx, runID, target.SymbolHit, model.ConfidenceMedium)...)
 
+	resp.groupSites = true
 	return s.replyDeduped(ctx, req, resp, args.freshArg)
 }
 

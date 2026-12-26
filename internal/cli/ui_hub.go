@@ -252,7 +252,7 @@ func ensureAttached(ctx stdctx.Context, g *Global, home string) (uihub.Project, 
 		dbPath = cat.IndexFor(p)
 	}
 	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
-		return uihub.Project{}, fmt.Errorf("no index at %s — run 'graphlume init' and 'graphlume index' first", dbPath)
+		return uihub.Project{}, fmt.Errorf("no index at %s — run 'graphlume init --index' first", dbPath)
 	}
 	if !ok {
 		// The same repository, moved: offer to keep its ID and attachment
@@ -363,10 +363,13 @@ func portalRuntime(parent *Global) uihub.Builder {
 			return nil, nil, err
 		}
 		api := restapi.Handler(inv, restapi.Info{
-			Project: pg.Config().ProjectName,
-			Version: Version,
-			Profile: string(config.MCPFull),
-			Log:     pg.Log(),
+			Project:  pg.Config().ProjectName,
+			Version:  Version,
+			Profile:  string(config.MCPFull),
+			Log:      pg.Log(),
+			Savings:  newSavingsSource(pg.Config().RepoRoot).report,
+			Commands: sync.OnceValue(func() any { return buildCommandGuide(NewRoot()) }),
+			Report:   newPortalReports(pg.Config().RepoRoot).report,
 		})
 		// The answer cache Studio uses: on a large index overview, coverage
 		// and blindspots each take seconds, and every page asks for them.
@@ -619,7 +622,7 @@ and whether it has an index. 'graphlume ui attach <id>' adds one.`,
 
 func printProjects(out io.Writer, home string, ps []uihub.Project) error {
 	if len(ps) == 0 {
-		_, _ = fmt.Fprintln(out, "No projects. Run 'graphlume init' and 'graphlume index' in a repository to add one.")
+		_, _ = fmt.Fprintln(out, "No projects. Run 'graphlume init --index' in a repository to add one.")
 		return nil
 	}
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
@@ -684,7 +687,7 @@ Only an indexed repository can be attached; registering a new one is
 				return err
 			}
 			if p.Status != uihub.StatusIndexed {
-				return fmt.Errorf("%s is %s; run 'graphlume init' and 'graphlume index' in %s first", p.ID, p.Status, p.Path)
+				return fmt.Errorf("%s is %s; run 'graphlume init --index' in %s first", p.ID, p.Status, p.Path)
 			}
 			if err := multirepo.MutateHubState(cmd.Context(), home, func(s *multirepo.HubState) error {
 				s.Attach(p.ID)

@@ -90,8 +90,8 @@ func (p *genericParser) definitionReturnTypes(tree *ts.Tree, src []byte, tags []
 	root := tree.RootNode()
 	byRange := newDescIndex(root)
 	for _, tag := range tags {
-		if p.entry.Name == "kotlin" && strings.HasPrefix(tag.Kind, "definition") {
-			if typ := kotlinAliasTarget(byRange, tag, p.lang, src); typ != "" {
+		if aliasNodes[p.entry.Name] != "" && strings.HasPrefix(tag.Kind, "definition") {
+			if typ := aliasTarget(p.entry.Name, byRange, tag, p.lang, src); typ != "" {
 				if out == nil {
 					out = make(map[uint32]string, 16)
 				}
@@ -236,26 +236,48 @@ func dartReturnType(def *ts.Node, lang *ts.Language) *ts.Node {
 	return nil
 }
 
-// kotlinAliasTarget is the type a Kotlin type alias stands for, stored as the
-// alias's return type: `typealias RawOption = NullableOption<String, String>`
-// is NullableOption. A value of the alias is a value of that type, so a call
-// on what `option()` returns (a RawOption) reaches what NullableOption
-// declares, and what is declared on its own alias in turn
-// (internal/resolve/infer/kotlinext.go). A function type
-// (`typealias Echo = (String) -> Unit`) names no type and is "".
-func kotlinAliasTarget(byRange *descIndex, tag ts.Tag, lang *ts.Language, src []byte) string {
+// aliasNodes are, per language, the node that declares another name for a type.
+var aliasNodes = map[string]string{
+	"kotlin": "type_alias", "go": "type_alias", "typescript": "type_alias_declaration", "tsx": "type_alias_declaration",
+	"rust": "type_item", "swift": "typealias_declaration", "scala": "type_definition",
+}
+
+// aliasTargetNodes are the nodes that name one type, with or without type
+// arguments. A union, a function type, an object type or a tuple is no type an
+// alias can stand for here.
+var aliasTargetNodes = map[string]bool{
+	"user_type": true, "type_identifier": true, "generic_type": true,
+	"qualified_type": true, "nested_type_identifier": true, "scoped_type_identifier": true, "stable_type_identifier": true,
+}
+
+// aliasTarget is the type a type alias stands for, stored as the alias's
+// return type: `typealias RawOption = NullableOption<String, String>` is
+// NullableOption, and `type Store = db.Repo` is db.Repo. A value of the alias
+// is a value of that type, so a call on it reaches what the type declares
+// (internal/resolve/infer/aliastype.go, kotlinext.go). An alias of a function
+// type (`typealias Echo = (String) -> Unit`) names no type and is "". So is
+// Go's `type T Repo`, which is a new type with none of Repo's methods.
+func aliasTarget(language string, byRange *descIndex, tag ts.Tag, lang *ts.Language, src []byte) string {
 	name := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 	if name == nil {
 		return ""
 	}
 	def := name.Parent()
-	if def == nil || def.Type(lang) != "type_alias" {
+	if def == nil || def.Type(lang) != aliasNodes[language] {
 		return ""
 	}
 	for _, c := range def.Children() {
-		if c != nil && c.IsNamed() && c.Type(lang) == "user_type" {
-			return plainReturnType(c.Text(src), typeParameters(def, lang, src))
+		if c == nil || !c.IsNamed() || c.StartByte() <= name.StartByte() || !aliasTargetNodes[c.Type(lang)] {
+			continue
 		}
+		if language == "go" {
+			t := normalizeType(c.Text(src))
+			if t == "" || goPredeclared[t] || containsWord(typeParameters(def, lang, src), t) {
+				return ""
+			}
+			return t
+		}
+		return plainReturnType(c.Text(src), typeParameters(def, lang, src))
 	}
 	return ""
 }

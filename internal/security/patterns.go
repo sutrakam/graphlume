@@ -367,7 +367,7 @@ var dottedIdentRE = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$]
 // schemeRE spots a bare URL. A URL with no "@" carries no credential, and
 // endpoints are architecture worth showing; the credential-bearing form is
 // handled by CategoryConnectionString above.
-var schemeRE = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.\-]*://`)
+var schemeRE = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.\-]{0,14}://`)
 
 // upperAlnum and b64Byte back the run-length signals in prescan.
 var upperAlnum, b64Byte = func() (u, b [256]bool) {

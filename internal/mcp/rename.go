@@ -1090,6 +1090,7 @@ func (s *Server) fillSiteText(p *RenamePlan, name string) {
 		return
 	}
 	files := map[string][]string{}
+	served := map[string][]string{} // the same lines, redacted as one text
 	sources := map[string][]byte{}
 	read := func(path string) []string {
 		if lines, ok := files[path]; ok {
@@ -1099,6 +1100,8 @@ func (s *Server) fillSiteText(p *RenamePlan, name string) {
 		if path != "" && !security.IsSecretBearingPath(path) {
 			if src, resolved, err := security.ReadFileContained(root, path, security.WithMaxBytes(s.maxServedFileBytes())); err == nil && !security.IsSecretBearingPath(resolved) {
 				lines = strings.Split(string(src), "\n")
+				red, _ := security.RedactExcerpt(path, string(src))
+				served[path] = strings.Split(red, "\n")
 				sources[path] = src
 			}
 		}
@@ -1110,8 +1113,7 @@ func (s *Server) fillSiteText(p *RenamePlan, name string) {
 		if e.Line < 1 || e.Line > len(lines) {
 			return
 		}
-		text, _ := security.Redact(strings.TrimRight(lines[e.Line-1], "\r"))
-		e.Text = clip(text, maxSiteTextBytes)
+		e.Text = clip(strings.TrimRight(served[e.Path][e.Line-1], "\r"), maxSiteTextBytes)
 		if name == "" {
 			return
 		}

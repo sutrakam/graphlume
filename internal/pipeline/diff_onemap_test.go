@@ -12,7 +12,6 @@ import (
 
 	"github.com/sutrakam/graphlume/internal/acquire/fs"
 	"github.com/sutrakam/graphlume/internal/config"
-	"github.com/sutrakam/graphlume/internal/extractver"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
@@ -38,7 +37,7 @@ func diffAgainstMaps(ctx context.Context, reg *registry.Registry, runID int64, w
 		if f.ContentHash == "" {
 			unhashed[f.Path] = skipRecord{reason: f.ParseError, size: f.SizeBytes}
 		}
-		if extractver.Stale(f.ExtractorVersion, f.Language, f.Path) || model.ParseErrorDependsOnRun(f.ParseError) {
+		if extractorStale(&f) || model.ParseErrorDependsOnRun(f.ParseError) {
 			prior[f.Path] = ""
 			continue
 		}

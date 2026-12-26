@@ -25,6 +25,9 @@ func TestKotlinCoverageClaimMatchesIndexer(t *testing.T) {
 	if fam := JavaLanguageFamily(maven); fam["kotlin"] || !fam["java"] {
 		t.Errorf("maven family = %v", fam)
 	}
+	if JavaLanguageFamily(gradle)["scala"] || JavaLanguageFamily(maven)["scala"] {
+		t.Error("the pinned scip-java indexes no Scala")
+	}
 	if fam := JavaLanguageFamily(gradle); !fam["kotlin"] {
 		t.Errorf("gradle family = %v", fam)
 	}

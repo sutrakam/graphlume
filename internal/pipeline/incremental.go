@@ -211,7 +211,7 @@ func DiffWith(
 //
 // THE RULE: a file is reused when its content hash matches AND the extractor
 // version recorded on it equals extractver.ForFile(its language, its path)
-// for this build (extractver.Stale).
+// for this build (extractorStale).
 //
 // The hash answers "did the source change". The recorded version answers
 // "would this build extract the same rows from it". A file indexed before the
@@ -258,7 +258,7 @@ func diffAgainst(
 		if f.ContentHash == "" {
 			pf.unhashed = skipRecord{reason: f.ParseError, size: f.SizeBytes}
 		}
-		if extractver.Stale(f.ExtractorVersion, f.Language, f.Path) || model.ParseErrorDependsOnRun(f.ParseError) {
+		if extractorStale(&f) || model.ParseErrorDependsOnRun(f.ParseError) {
 			// Present, so neither added nor deleted, but never equal: this
 			// build's extractor for the language may read it differently, or
 			// the last parse was stopped by a limit that depends on the run
@@ -330,6 +330,17 @@ func diffAgainst(
 	// registry digest depends on.
 	sort.Slice(changes, func(i, j int) bool { return changes[i].Path < changes[j].Path })
 	return changes, nil
+}
+
+// extractorStale reports whether an indexed file must be read again because
+// this build's extractor is not the one that read it. A file the walk skipped
+// without naming a language (binary, over the size limit) was not read, and
+// its record says nothing an extractor could change.
+func extractorStale(f *model.File) bool {
+	if f.Language == "" && f.ContentHash == "" {
+		return false
+	}
+	return extractver.Stale(f.ExtractorVersion, f.Language, f.Path)
 }
 
 // placedElsewhere reports whether d, a file whose content is unchanged, was
@@ -1656,7 +1667,7 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 	}
 	facts.File.ParseStatus = string(res.Status)
 	if res.Err != nil {
-		facts.File.ParseError = res.Err.Error()
+		facts.File.ParseError = parseReason(res, det.Recognised)
 	}
 	facts.ClockLimit = res.ClockLimit
 	facts.Symbols = res.Symbols
@@ -1899,7 +1910,7 @@ func writeIncrementalAnalysis(
 func registryImports(facts FileFacts) []registry.Import {
 	imports := make([]registry.Import, 0, len(facts.Imports))
 	for _, imp := range facts.Imports {
-		imports = append(imports, registry.Import{Path: imp.Path, Alias: imp.Alias, Line: imp.Range.Start.Line})
+		imports = append(imports, registry.Import{Path: imp.Path, Alias: imp.Alias, Line: imp.Range.Start.Line, Scopes: imp.Scopes})
 	}
 	return imports
 }
@@ -1933,6 +1944,9 @@ func writeIncrementalReferences(
 			ReceiverGeneric: ref.ReceiverGeneric,
 			Header:          ref.Header,
 			TypeArgs:        ref.TypeArgs,
+			Nested:          ref.Nested,
+			NestedOwner:     ref.NestedOwner,
+			Outside:         ref.Outside,
 		})
 	}
 	// The full path writes a doc file's backticked mentions as "documents"

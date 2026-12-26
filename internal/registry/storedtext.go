@@ -86,6 +86,11 @@ func storedFileTexts(ctx context.Context, q querier, rewrite func(path, text str
 // only be replaced, not updated), file_blobs holds the
 // new text, and when the index has definition rows, those of the file's
 // functions and methods are rebuilt from the new text.
+//
+// The same transaction negates the committed run's redactor version, as
+// RewriteStoredText does: what the rows held is still in the database file
+// until the caller has dropped it and calls ConfirmRedactorVersion. It also
+// moves the run's sequence, so that a reader drops answers it has cached.
 func (r *Registry) RewriteStoredFileText(ctx context.Context, changes []StoredFileText) error {
 	if len(changes) == 0 {
 		return nil
@@ -97,6 +102,10 @@ func (r *Registry) RewriteStoredFileText(ctx context.Context, changes []StoredFi
 	defer func() { _ = tx.Rollback() }()
 	if err := rewriteStoredFileTextTx(ctx, tx, changes, false); err != nil {
 		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE index_runs SET redactor_version = -ABS(redactor_version), mutation_seq = mutation_seq + 1 WHERE committed = 1`); err != nil {
+		return fmt.Errorf("registry: rewrite file text: record the clean-up: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("registry: rewrite file text: commit: %w", err)
@@ -238,7 +247,9 @@ func fileDefinitionSpans(ctx context.Context, tx *sql.Tx, fileID int64) ([]Defin
 }
 
 // CommittedRedactorVersion returns the redaction rules version the committed
-// run's stored text was written under, or ErrNoCommittedRun.
+// run's stored text was written under, or ErrNoCommittedRun. It is negative
+// while text that was replaced may still be in the file: the rows
+// are redacted, and what they held is on pages SQLite has only marked free.
 func (r *Registry) CommittedRedactorVersion(ctx context.Context) (int, error) {
 	v, err := committedRedactorVersion(ctx, r.db)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -264,6 +275,11 @@ func committedRedactorVersion(ctx context.Context, q querier) (int, error) {
 // through the installed symbol text redactor. It returns how many files'
 // text changed; a run already at version or later is left alone and reads 0.
 // With no committed run there is nothing to rewrite.
+//
+// When text changed the version is recorded negated: the caller drops what
+// the database file still holds of the old text and then calls
+// ConfirmRedactorVersion. A process that dies in between leaves the negated
+// version, and the next writable open finishes the work.
 func (r *Registry) RewriteStoredText(ctx context.Context, redact func(path, text string) string, version int) (int, error) {
 	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
@@ -295,19 +311,32 @@ func (r *Registry) RewriteStoredText(ctx context.Context, redact func(path, text
 	}
 	// The version is recorded even when nothing changed; the sequence moves
 	// only when text did, so a reader's cached answers are dropped then.
-	bump := 0
+	bump, stamp := 0, version
 	if len(changes) > 0 || symbols > 0 {
-		bump = 1
+		bump, stamp = 1, -version
+	}
+	if current < 0 {
+		stamp = -version // an earlier rewrite's leavings are still there
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE index_runs SET redactor_version = ?, mutation_seq = mutation_seq + ? WHERE committed = 1`,
-		version, bump); err != nil {
+		stamp, bump); err != nil {
 		return 0, fmt.Errorf("registry: rewrite stored text: record version: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("registry: rewrite stored text: commit: %w", err)
 	}
 	return len(changes), nil
+}
+
+// ConfirmRedactorVersion records that nothing of the text RewriteStoredText
+// replaced is left in the database file.
+func (r *Registry) ConfirmRedactorVersion(ctx context.Context, version int) error {
+	if _, err := r.db.ExecWrite(ctx,
+		`UPDATE index_runs SET redactor_version = ? WHERE committed = 1 AND redactor_version = ?`, version, -version); err != nil {
+		return fmt.Errorf("registry: record redactor version: %w", err)
+	}
+	return nil
 }
 
 // rewriteSymbolTextTx passes every stored signature and doc through

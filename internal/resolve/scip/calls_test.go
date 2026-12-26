@@ -465,3 +465,45 @@ func TestPromoteCallsDeclinesAReceiver(t *testing.T) {
 		t.Errorf("line 7 is %s, want REFERENCES: a receiver is not a callee", got.Kind)
 	}
 }
+
+// TestPromoteCallsPairsAnAliasByColumn: a call written under an import's alias
+// is not spelled like its definition. The compiler's occurrence at the call's
+// own column, as long as the alias, is the callee; any less is left alone.
+func TestPromoteCallsPairsAnAliasByColumn(t *testing.T) {
+	alias := func(dst int64, col, length int) model.Edge {
+		e := refEdge(dst, 5, col)
+		e.Evidence.Range.End = model.Position{Line: 5, Col: col + length}
+		return e
+	}
+	names := map[int64]string{1: "caller", 20: "send", 21: "stop"}
+	for _, c := range []struct {
+		name  string
+		edges []model.Edge
+		add   func(*CallSiteSet)
+		want  int
+	}{
+		{"alias", []model.Edge{alias(20, 4, 3)}, func(s *CallSiteSet) { s.AddBare(callerPath, 5, 4, "snd") }, 1},
+		{"alias beside its own name", []model.Edge{alias(20, 4, 3), alias(20, 12, 4)}, func(s *CallSiteSet) {
+			s.AddBare(callerPath, 5, 4, "snd")
+			s.AddAt(callerPath, 5, 12, "send", "")
+		}, 2},
+		{"another column", []model.Edge{alias(20, 9, 3)}, func(s *CallSiteSet) { s.AddBare(callerPath, 5, 4, "snd") }, 0},
+		{"another length", []model.Edge{alias(20, 4, 8)}, func(s *CallSiteSet) { s.AddBare(callerPath, 5, 4, "snd") }, 0},
+		{"two targets", []model.Edge{alias(20, 4, 3), alias(21, 4, 3)}, func(s *CallSiteSet) { s.AddBare(callerPath, 5, 4, "snd") }, 0},
+		{"a receiver", []model.Edge{alias(20, 4, 3)}, func(s *CallSiteSet) {
+			s.AddBare(callerPath, 5, 4, "snd")
+			s.AddAt(callerPath, 5, 4, "now", "snd")
+		}, 0},
+	} {
+		calls := NewCallSiteSet(1)
+		calls.AddAt(callerPath, 5, 4, "snd", "")
+		c.add(calls)
+		st, err := PromoteCalls(callerPath, c.edges, names, calls)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if st.Promoted != c.want {
+			t.Errorf("%s: promoted %d edge(s), want %d: %+v", c.name, st.Promoted, c.want, st)
+		}
+	}
+}

@@ -342,17 +342,22 @@ func TestProofUnbindsAResolverBindingOnlyWhereTheCompilerNamedAnotherDefinition(
 	u := unindexedFixture(t)
 	if _, err := dbOf(u.reg).ExecContext(context.Background(), `
 		UPDATE symbol_references SET resolution = 'resolved', resolved_symbol_id = ?
-		 WHERE start_line IN (10, 18) AND file_id = (SELECT id FROM files WHERE path = ?)`, u.get, usePathU); err != nil {
+		 WHERE start_line IN (10, 18, 26) AND file_id = (SELECT id FROM files WHERE path = ?)`, u.get, usePathU); err != nil {
 		t.Fatal(err)
 	}
 	st := importUnindexed(t, u)
-	if st.Unbound != 1 {
-		t.Errorf("Unbound = %d, want 1 (use.ts:10)", st.Unbound)
+	if st.Unbound != 2 {
+		t.Errorf("Unbound = %d, want 2 (use.ts:10 and use.ts:18)", st.Unbound)
 	}
-	if res, src := resolutionAt(t, u, usePathU, 10); res != "unresolved" || src != registry.ResolutionSourceRuledOut {
-		t.Errorf("use.ts:10 is %q by %q, want unresolved, ruled out", res, src)
+	// Line 18 calls a constant of the same file: not the method the resolver
+	// bound it to, unless an import binds the constant (proof_alias_test.go).
+	for _, line := range []int{10, 18} {
+		if res, src := resolutionAt(t, u, usePathU, line); res != "unresolved" || src != registry.ResolutionSourceRuledOut {
+			t.Errorf("use.ts:%d is %q by %q, want unresolved, ruled out", line, res, src)
+		}
 	}
-	if res, src := resolutionAt(t, u, usePathU, 18); res != "resolved" || src == registry.ResolutionSourceRuledOut {
-		t.Errorf("use.ts:18 is %q by %q, want the resolver's binding kept", res, src)
+	// Line 26 calls a top-level constant, which may hold the method.
+	if res, src := resolutionAt(t, u, usePathU, 26); res != "resolved" || src == registry.ResolutionSourceRuledOut {
+		t.Errorf("use.ts:26 is %q by %q, want the resolver's binding kept", res, src)
 	}
 }

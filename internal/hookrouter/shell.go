@@ -1,6 +1,9 @@
 package hookrouter
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // command is a shell command this package understands: an optional
 // `cd DIR &&`, environment assignments, and one simple command. Anything else
@@ -23,7 +26,8 @@ type word struct {
 	start, end int
 }
 
-// parse reads a command, or reports that it is not one this package touches.
+// parse reads a command, or reports that it is not one this package touches:
+// one of another form, and one that stays open (staysOpen).
 func parse(s string) (command, bool) {
 	var c command
 	if head, rest, found := cutAnd(s); found {
@@ -58,7 +62,7 @@ func parse(s string) (command, bool) {
 	for _, w := range ws[first:] {
 		c.args = append(c.args, w.text)
 	}
-	return c, true
+	return c, !staysOpen(c.args)
 }
 
 // assignment reports NAME=... as the shell reads it: the name is unquoted.
@@ -207,9 +211,10 @@ func Join(argv []string) string {
 	return strings.Join(q, " ")
 }
 
-// prefixed reports a command that begins with entry's words. An entry ending
-// in a space, as in "rm ", is the same.
+// prefixed reports a command that begins with entry's words, or that starts
+// one that does (leads). An entry ending in a space, as in "rm ", is the same.
 func prefixed(body, entry string) bool {
 	entry = strings.TrimSpace(entry)
-	return entry != "" && (body == entry || strings.HasPrefix(body, entry+" "))
+	begins := func(s string) bool { return s == entry || strings.HasPrefix(s, entry+" ") }
+	return entry != "" && (begins(body) || slices.ContainsFunc(leads(body), begins))
 }
