@@ -319,6 +319,9 @@ type Importer struct {
 	// protect, when set, names the stale edges the pass could not judge; they
 	// stand with a note instead of being retracted. See Protect.
 	protect registry.Protector
+
+	// unproven, when set, is told every edge the import writes. See Follow.
+	unproven *Unproven
 }
 
 // Protect makes the import leave standing an edge it did not write again when
@@ -777,8 +780,9 @@ func (imp *Importer) loadTables(ctx context.Context, mode runMode) (*tables, err
 	return tb, nil
 }
 
-func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error) {
-	var res ImportResult
+func (imp *Importer) run(ctx context.Context, mode runMode) (res ImportResult, err error) {
+	checked := map[string]bool{}
+	defer func() { imp.unproven.ended(checked, err) }()
 
 	tb, err := imp.loadTables(ctx, mode)
 	if err != nil {
@@ -806,7 +810,6 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 	// whether the definition around a use is the compiler's too (enclosedBy).
 	direct := map[int64]struct{}{}
 	unheld := map[string][]int{}
-	checked := map[string]bool{}
 	// Restore only: the definitions of documents that are no longer fresh, which
 	// are the targets whose incoming edges may have been deleted.
 	var restoreDst map[int64]struct{}
@@ -1181,6 +1184,7 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 			edges = offered
 		}
 
+		imp.unproven.wrote(edges)
 		pending = append(pending, edges...)
 
 		if len(pending) >= edgeFlushBatch {

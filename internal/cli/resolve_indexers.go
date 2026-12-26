@@ -68,6 +68,7 @@ func compilerIndexersJSON(mode config.AccuracyMode, o pipeline.CompilerIndexOutc
 		"steps": steps, "files_covered": o.Proof.Files,
 		"references_ruled_out": o.Proof.RuledOut, "references_unbound": o.Proof.Unbound,
 		"heuristic_calls_withdrawn": o.Withdrawn,
+		"edges_retracted":           o.Unproven,
 		"nested_projects_folded":    o.Folded,
 	}
 	if o.Note != "" {
@@ -180,6 +181,13 @@ func renderCompilerIndexers(out io.Writer, mode config.AccuracyMode, o pipeline.
 		fmt.Fprintf(out, "               %d files read by a compiler indexer; %d references it resolved outside this "+
 			"repository (%d of them bound by name and unbound), %d heuristic calls it proved false\n",
 			o.Proof.Files, o.Proof.RuledOut, o.Proof.Unbound, o.Withdrawn)
+		if o.Unproven > 0 {
+			fmt.Fprintf(out, "               %d edge(s) an earlier run proved and this one does not: withdrawn, and their files resolved again\n", o.Unproven)
+		}
+		if o.Held > 0 {
+			fmt.Fprintf(out, "               %d edge(s) an earlier run proved were not proved by this one, which could not judge them "+
+				"(an indexer that reads the file did not run, or the file changed): kept, and checked again by the next resolve\n", o.Held)
+		}
 	}
 }
 
