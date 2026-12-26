@@ -1667,7 +1667,7 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 	}
 	facts.File.ParseStatus = string(res.Status)
 	if res.Err != nil {
-		facts.File.ParseError = res.Err.Error()
+		facts.File.ParseError = parseReason(res, det.Recognised)
 	}
 	facts.ClockLimit = res.ClockLimit
 	facts.Symbols = res.Symbols

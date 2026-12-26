@@ -43,7 +43,7 @@ func (r *Resolver) importRenames(c call, name string) (renamedType, bool) {
 	if len(c.imports.imports) == 0 || name == "" {
 		return renamedType{}, false
 	}
-	if ren, ok := c.imports.renamed[name]; ok {
+	if ren, ok := c.imports.renamed[name]; ok && followsRenamedMember(c.spec.Name) {
 		return r.renamedMember(c, ren), true
 	}
 	switch c.spec.Name {
@@ -96,6 +96,12 @@ func (c call) named(name string) []registry.SymbolIndexEntry {
 	return c.symbols[name]
 }
 
+// followsRenamedMember reports whether renamedMember reads the imports of a
+// language. The renames of any other (Zig, Fortran) are left to its own rules.
+func followsRenamedMember(language string) bool {
+	return language == "rust" || language == "python" || esLanguage(language)
+}
+
 // renamedMember is importRenames for a language whose import row says which
 // member of a module is renamed (`import { Repo as R2 } from "./two"`,
 // `use crate::two::Repo as R2`).
@@ -117,9 +123,6 @@ func (r *Resolver) renamedMember(c call, ren renamedImport) renamedType {
 		as.imports.imports = []importEntry{{raw: raw + "::" + ren.exported}}
 		used, _ := r.rustUsedTypes(as, ren.exported, types)
 		return renamedTo(c.spec, used)
-	}
-	if !esLanguage(c.spec.Name) && c.spec.Name != "python" {
-		return renamedType{}
 	}
 	m := r.moduleOf(c.spec, c.fr.Path, raw)
 	if m.where == presenceExternal {
