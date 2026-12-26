@@ -944,9 +944,11 @@ whatever its case and separators. What counts as beside depends on the file:
 | Where | What is read as a value |
 |---|---|
 | Any text | `name = x`, `name: x`, `name => x`; a second literal on the line after the name (`getenv("DB_PASSWORD", "x")`); `${NAME:-x}`; a quoted literal after `?=`, `+=`, `::`, `+:` or a type (`password: String = "x"`), and inside `Some("x")`; `Authorization: Bearer x` and `Basic x`; `<password>x</password>`; `--password x` when `x` mixes letters with digits or symbols |
+| Any text, away from the name | SQL: `PASSWORD 'x'` in a statement about users or roles, `ENCRYPTED PASSWORD 'x'`, `IDENTIFIED BY 'x'` and `IDENTIFIED WITH plugin BY 'x'`, in single or double quotes; a quoted literal on the line after `"client_secret":` or `token =`; the block after `password: \|` or `password: >-`; `d['password'] = 'x'`; a URL's password up to the last `@` before its host, with any `/`, `?`, `#`, `:` or `@` in it |
+| YAML | all of a value under the name: the rest of its line up to a comment, the lines that continue it, a scalar on the lines below |
 | Text with no file name (command output, kept logs), and YAML | `name: DB_PASSWORD` with a sibling `value: x`, in either order; every entry under `data` and `stringData` of a `kind: Secret`, whatever it is called. JSON files are read for the same two |
 | Scripts, Dockerfiles, makefiles, YAML, unit and `.desktop` files | the word after `--password` or `--token`, whatever it looks like; `setenv NAME x`; in a Dockerfile, `ENV NAME x`; in a makefile, a bare word after `?=` and `+=` |
-| `.ini`, `.cfg`, `.cnf`, `.conf` | a line that is a name and one value; redis' `requirepass`, `masterauth`, sentinel's `auth-pass` and an ACL user's `>password` |
+| `.ini`, `.cfg`, `.cnf`, `.conf` | a line that is a name and a value, to the end of the line, a comment there included; redis' `requirepass`, `masterauth`, sentinel's `auth-pass` and an ACL user's `>password` |
 | `.properties` | the same, and a value a trailing backslash carries onto the next line |
 | `.kdl`, Gradle, Groovy, Ruby | a line or block that opens with `password "x"` |
 | `.http`, `.rest`, `.hurl` | everything after an `Authorization` header's scheme; Hurl's `[BasicAuth]` entries |
@@ -964,6 +966,18 @@ does not let one through. A vendor's token, or a placeholder written by an
 older version, with text right against it is read as one piece of the value it
 is in: `hunter2-AKIA...-tail` is redacted whole.
 
+Where the format says that several words are one value (a block or a plain
+scalar in YAML, a line of an `.ini` file, an element's or an
+attribute's text, `d['password'] = '...'`, the literal right after
+`"db.password",`), all of it is redacted, every line and what stands beside a
+placeholder too. Nothing is judged line by line or word by word. One kind of
+text stays: a value that as a whole only names the credential, such as
+`Password`, `Your password`, `Please enter your new password:` or the name's own
+words. Any other text there is redacted, harmless or not: `password: Must have
+8 characters` loses its text, and so do the lines of a `secrets: |` list. A list
+or a mapping under the name is not one value; what is in it is read by the rules
+for its own names.
+
 A name that describes a credential instead of holding one (`TOKEN_LIMIT`,
 `--password-file`, `max_tokens`, `SecretArn`, a page's `NextToken`) is not read
 by the forms that have no `=` or `:`. Placeholders and references stay visible
@@ -979,12 +993,26 @@ knows (`curl -u user:x`, `mysql -px`, a `-p x` flag, a third argument); a
 credential under a name that says nothing (`value2: x`) outside a Secret; a
 bare word after a flag in prose when it is letters only; the entries of a
 kustomize `secretGenerator`, and YAML arguments split over two list items;
-several words as an unquoted value, of which only the first is taken; a
-password that is itself written like a variable (`$name`), or that is letters
-only and stands among other words beside a reference; what follows `</password>`
-on its line; a value after a separator no format uses (`token ::=> x`,
-`token ::|x`) or after a stray escaped quote and a bar (`` password=\`|x ``);
-and any name in a language other than English. An excerpt cut from a file is
+the items of a list (`passwords: [x]`, `- x`) and the values of a mapping
+(`credentials:` over `admin: x`) under a credential's name; several unquoted
+words in prose, Markdown, code, TOML, a `.properties` file and a YAML
+`{password: a b c}`, of which at most the first is taken; a second literal after
+an unquoted value (`pwd=x "y"`); a value of several words, or of digits only,
+that follows a name in a JSON or YAML array (`["--password", "a b c"]`), or that
+is a keyword argument (`config("DB_PASSWORD", default="84629175")`) or has only a
+blank before it (`(setenv "DB_PASSWORD" "84629175")`); a
+passphrase that
+reads as a label (`your secret`); a letters-only word that follows a name in a
+list of arguments (`set("password", "battery")`) or is the text of a
+`<string name="password">`, as translations are; an unquoted password written
+like a variable (`$name`) or like a dotted name with no digit (`horse.lamp`), or
+one of the words `true`, `null` and the like; what follows `</password>` on its
+line; a value after a separator no format uses (`token ::=> x`, `token ::|x`,
+`::'password'x`) or after a stray escaped quote and a bar
+(`` password=\`|x ``); a URL's password that starts with digits and a slash
+(`bob:123/x@host`), which reads as a port, or that has a blank in it because
+the URL's quote never closes; `identified by 'x'` in a sentence, outside a
+statement; and any name in a language other than English. An excerpt cut from a file is
 redacted as part of the whole file where the file is at hand, and by its own
 lines where it is not.
 

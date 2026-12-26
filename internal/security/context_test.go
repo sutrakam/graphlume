@@ -35,6 +35,11 @@ var (
 		{[]string{"a.sh", "a.yaml", "Dockerfile", ""}, "${A:-${DB_PASSWORD:-", "}}", nil},
 		{[]string{"a.sh", "a.yaml", ""}, "${DB_PASSWORD:-${A:-${B}}", "}", nil},
 		{[]string{"a.sh", "a.yaml", ""}, "${A:-${B:-x} ${API_TOKEN=", "}}", nil},
+		{[]string{"a.sql", "a.go", "a.sh", "a.md", ""}, "CREATE USER bob WITH PASSWORD '", "'", sqlInside},
+		{[]string{"a.sql", "a.go", "a.sh", "a.md", ""}, "ALTER USER bob IDENTIFIED BY '", "'", sqlInside},
+		{[]string{"a.sql"}, "ALTER USER bob IDENTIFIED WITH plug BY ", " REPLACE 'x1'", doubled},
+		{[]string{"a.yaml", "a.go", "a.sh", "a.md", "a.json", ""}, "postgres://admin:", "@db.example/x", inURL},
+		{[]string{"a.py", "a.rb", "a.js", "a.php"}, "d['password'] = ", "", jsEscaped},
 	}
 
 	linePrefixes = []string{

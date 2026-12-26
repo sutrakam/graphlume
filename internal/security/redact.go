@@ -212,7 +212,17 @@ func (s span) rank() int {
 
 func candidates(text string) []span { return candidatesIn(text, formatUnknown) }
 
+// candidatesIn unites what the rules for one value find with the values that
+// end where their format says (wording.go, statements.go). The second only
+// adds: neither changes what the other hides.
 func candidatesIn(text string, f format) []span {
+	if f == formatUnknown {
+		f = sniffFormat(text)
+	}
+	return union(candidatesOf(text, f, scan), candidatesOf(text, f, scanWhole))
+}
+
+func candidatesOf(text string, f format, scan func(string, format) []span) []span {
 	var joined []span
 	if strings.Contains(text, redactPrefix) {
 		text, joined = joinPlaceholders(text)
@@ -273,6 +283,9 @@ func beyond(spans, known []span) []span {
 // union is the spans of both, in order, with those that overlap made one that
 // is called what the widest of them is.
 func union(a, b []span) []span {
+	if len(b) == 0 {
+		return a
+	}
 	all := append(slices.Clone(a), b...)
 	slices.SortStableFunc(all, func(x, y span) int { return x.start - y.start })
 	out := all[:0]
@@ -290,21 +303,21 @@ func union(a, b []span) []span {
 	return out
 }
 
+// sniffFormat reads the format of text with no path. A manifest or a settings
+// file printed by a command says what it is by how it opens.
+func sniffFormat(text string) format {
+	switch t := strings.TrimLeft(text, " \t\r\n"); {
+	case t == "":
+	case t[0] == '{' || t[0] == '[':
+		return formatUnknown | formatJSON
+	case t[0] == '<':
+		return formatUnknown | formatXML
+	}
+	return formatUnknown
+}
+
 func scan(text string, f format) []span {
 	sig := prescan(text)
-	if f == formatUnknown {
-		// A manifest or a settings file printed by a command says what it is
-		// by how it opens.
-		switch t := strings.TrimLeft(text, " \t\r\n"); {
-		case t == "":
-			return nil
-		case t[0] == '{' || t[0] == '[':
-			f |= formatJSON
-		case t[0] == '<':
-			f |= formatXML
-		}
-	}
-
 	var out []span
 	for i := range detectors {
 		d := &detectors[i]
@@ -336,10 +349,10 @@ func scan(text string, f format) []span {
 	}
 	out = appendAuthorization(out, text, f)
 	out = appendFlags(out, text, f)
-	out = appendElements(out, text)
+	out = appendElements(out, text, false)
 	out = appendLineForms(out, text, f)
 	if f.has(formatXML) {
-		out = appendMarkup(out, text)
+		out = appendMarkup(out, text, false)
 	}
 	if f.has(formatYAML | formatUnknown) {
 		out = appendManifests(out, text, f)
@@ -347,6 +360,11 @@ func scan(text string, f format) []span {
 	if f.has(formatJSON) && (manifestPair(text) || manifestSecret(text)) {
 		out = appendObjects(out, text, 0, len(text), false, formatJSON)
 	}
+	return fold(out, text)
+}
+
+// fold puts the candidates in order and joins those that overlap.
+func fold(out []span, text string) []span {
 	if len(out) < 2 {
 		return out
 	}
@@ -503,10 +521,7 @@ func appendAssignments(out []span, text string, f format) []span {
 			ve = vs + len(val)
 		}
 
-		tail := text[ve:]
-		if n := strings.IndexByte(tail, '\n'); n >= 0 {
-			tail = tail[:n]
-		}
+		tail := text[ve:] // its first line is what counts
 		inString := false
 		if !quoted && strings.IndexByte(val, '(') < 0 {
 			inString = strings.IndexByte(val, '"') >= 0
@@ -1208,10 +1223,12 @@ func plausibleValue(key, val string, quoted, assigns bool, tail string) bool {
 	return tailIsQuiet(tail)
 }
 
+// tailIsQuiet reports that nothing but a comment follows a value on its line.
+// Only the first signs are read: a line can hold many values.
 func tailIsQuiet(tail string) bool {
 	t := strings.TrimLeft(tail, " \t,;)}]")
 	switch {
-	case t == "":
+	case t == "" || t[0] == '\n':
 		return true
 	case strings.HasPrefix(t, "#"), strings.HasPrefix(t, "//"), strings.HasPrefix(t, "/*"),
 		strings.HasPrefix(t, "--"), strings.HasPrefix(t, "<!--"):
