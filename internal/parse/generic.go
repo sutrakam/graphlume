@@ -986,7 +986,7 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 	// method belongs to) reads it here, from the same tree, for the same
 	// reason. Nil for every language without a refiner. See lang_javascript.go.
 	if by.entry.Name == "rust" {
-		tags = appendRustNestedMacroTags(tree.RootNode(), by.lang, src, tags)
+		tags = appendRustMacroTags(tree.RootNode(), by.lang, src, tags)
 	}
 	fixes := by.refineDefinitions(tree, src, path, tags)
 
