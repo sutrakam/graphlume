@@ -314,7 +314,7 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 	enclosing := newEnclosureIndex(path, append(append([]model.Symbol(nil), symbols...), inlineSymbols...))
 
 	for _, stmt := range statementsIn(path, src) {
-		for _, table := range stmt.Tables {
+		for i, table := range stmt.Tables {
 			if stmt.Access == db.AccessDDL && !stmt.Existing {
 				// A CREATE TABLE DECLARES the table, so this file is where the
 				// node lives. Declaring it from a query instead would put the
@@ -330,7 +330,7 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 			}
 			res.Accesses = append(res.Accesses, Access{
 				Table:        table,
-				Mode:         stmt.Access,
+				Mode:         stmt.AccessOf(i),
 				Verb:         stmt.Verb,
 				SrcSymbolFQN: src,
 				Line:         stmt.Line,

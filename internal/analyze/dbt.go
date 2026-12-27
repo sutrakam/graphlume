@@ -114,16 +114,10 @@ func dbtStatements(p, src string) []located {
 		ctes[strings.ToLower(m[1])] = true
 	}
 	for _, st := range sqlFileStatements(plain) {
-		var tables []string
-		for _, t := range st.Tables {
-			if !ctes[strings.ToLower(t)] {
-				tables = append(tables, t)
-			}
-		}
-		if len(tables) == 0 {
+		st.KeepTables(func(t string) bool { return !ctes[strings.ToLower(t)] })
+		if len(st.Tables) == 0 {
 			continue
 		}
-		st.Tables = tables
 		st.Owner = model
 		out = append(out, st)
 	}

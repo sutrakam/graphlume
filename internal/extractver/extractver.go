@@ -109,7 +109,12 @@ import (
 // Also 15: a route handler written as a function literal records the
 // literal's columns, so its symbol holds the literal and not the route call
 // around it (analyze/api Route.InlineStartCol).
-const Shared = "15"
+//
+// 16: a SQL statement that writes one table and reads others records a write
+// of the first and a read of the rest, not both of every one (analyze/db
+// Statement.AccessOf). SQL is read in every language's string literals, so
+// every file is re-read once.
+const Shared = "16"
 
 // perLanguage is each language's own version; a language not listed is 0.
 // Keys are the language names files are stored with (model.File.Language).

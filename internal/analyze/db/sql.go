@@ -64,13 +64,17 @@ const (
 type Statement struct {
 	// Verb is the leading keyword, uppercased ("SELECT", "INSERT").
 	Verb string
-	// Access is how the statement uses Tables.
+	// Access is how the statement as a whole uses Tables. AccessOf says how it
+	// uses one of them.
 	Access Access
 	// Tables are the table names the statement names, lowercased and
 	// unqualified — a schema prefix is stripped, because `public.transactions`
 	// and `transactions` are the same table and splitting them would split the
 	// graph.
 	Tables []string
+	// modes is the access of each of Tables, in their order, for a statement
+	// that writes some and reads others; nil when Access holds for them all.
+	modes []Access
 	// Columns are column names where the statement declares them: CREATE TABLE
 	// definitions and INSERT column lists. Empty elsewhere — inferring the
 	// columns a SELECT * touches would be a guess.
@@ -90,6 +94,31 @@ type Statement struct {
 	// (unbalanced quotes or parens, a trailing conjunction, an interpolation
 	// marker). Callers downgrade confidence rather than dropping the fact.
 	Certain bool
+}
+
+// AccessOf is how the statement uses Tables[i]: an UPDATE writes its target
+// and only reads the table its WHERE looks in.
+func (s Statement) AccessOf(i int) Access {
+	if i < len(s.modes) {
+		return s.modes[i]
+	}
+	return s.Access
+}
+
+// KeepTables drops the tables keep refuses, with their access.
+func (s *Statement) KeepTables(keep func(table string) bool) {
+	var tables []string
+	var modes []Access
+	for i, t := range s.Tables {
+		if !keep(t) {
+			continue
+		}
+		tables = append(tables, t)
+		if s.modes != nil {
+			modes = append(modes, s.modes[i])
+		}
+	}
+	s.Tables, s.modes = tables, modes
 }
 
 // scanState tracks quoting while walking a statement, so a table name inside a
@@ -464,38 +493,14 @@ func Parse(sql string) (Statement, bool) {
 	st.Verb = verb
 
 	switch verb {
-	case "SELECT":
-		st.Access = AccessRead
-		st.Tables = tablesAfter(toks, "FROM", "JOIN")
-	case "INSERT":
-		st.Access = AccessWrite
-		st.Tables = tablesAfter(toks, "INTO")
-		st.Columns = insertColumns(norm)
-		// INSERT ... SELECT reads its source tables in the same statement.
-		if src := tablesAfter(toks, "FROM", "JOIN"); len(src) > 0 {
-			st.Access = AccessReadWrite
-			st.Tables = append(st.Tables, src...)
-		}
-	case "UPDATE":
-		st.Access = AccessWrite
-		st.Tables = tablesAfter(toks, "UPDATE")
-		if src := tablesAfter(toks, "FROM", "JOIN"); len(src) > 0 {
-			st.Access = AccessReadWrite
-			st.Tables = append(st.Tables, src...)
-		}
-	case "DELETE":
-		st.Access = AccessWrite
-		st.Tables = tablesAfter(toks, "FROM")
-		if src := tablesAfter(toks, "USING", "JOIN"); len(src) > 0 {
-			st.Access = AccessReadWrite
-			st.Tables = append(st.Tables, src...)
+	case "SELECT", "INSERT", "UPDATE", "DELETE", "MERGE":
+		st.setAccess(statementAccess(verb, toks))
+		if verb == "INSERT" {
+			st.Columns = insertColumns(norm)
 		}
 	case "TRUNCATE":
 		st.Access = AccessWrite
 		st.Tables = tablesAfter(toks, "TRUNCATE", "TABLE")
-	case "MERGE":
-		st.Access = AccessReadWrite
-		st.Tables = tablesAfter(toks, "INTO", "USING")
 	case "CREATE", "ALTER", "DROP":
 		st.Access = AccessDDL
 		// An index's own name is not a table. `CREATE INDEX idx_x ON t (...)`
@@ -528,7 +533,9 @@ func Parse(sql string) (Statement, bool) {
 		st.Access = AccessUnknown
 	}
 
-	st.Tables = dedupeLower(st.Tables)
+	if st.modes == nil { // setAccess has already done it, and paired the two
+		st.Tables = dedupeLower(st.Tables)
+	}
 	if len(st.Tables) == 0 && st.Access != AccessUnknown {
 		// Recognised the verb, found nothing to attribute it to. Saying UNKNOWN
 		// is the honest outcome; reporting a verb with no table would put a
@@ -706,6 +713,15 @@ func dollarQuoteEnd(s string, i int) int {
 //     (`WITH recent AS (...) SELECT * FROM recent`): the statement defines it.
 //   - DUAL, the one-row dummy Oracle and MySQL select constants from.
 func tablesAfter(toks []string, keywords ...string) []string {
+	var out []string
+	for _, r := range tableRefsAfter(toks, keywords...) {
+		out = append(out, r.name)
+	}
+	return out
+}
+
+// tableRefsAfter is tablesAfter with each table's alias and place.
+func tableRefsAfter(toks []string, keywords ...string) []tableRef {
 	want := make(map[string]bool, len(keywords))
 	for _, k := range keywords {
 		want[k] = true
@@ -718,7 +734,7 @@ func tablesAfter(toks []string, keywords ...string) []string {
 	// opener[d] is the word written before the parenthesis that opened
 	// nesting depth d+1: a function's name, or a keyword.
 	var opener []string
-	var out []string
+	var out []tableRef
 	for i := 0; i < len(toks)-1; i++ {
 		switch toks[i] {
 		case "(":
@@ -756,7 +772,7 @@ func tablesAfter(toks []string, keywords ...string) []string {
 				continue
 			}
 		}
-		out = append(out, name)
+		out = append(out, tableRef{name: strings.ToLower(name), alias: aliasAfter(toks, at), at: at})
 	}
 	return out
 }
