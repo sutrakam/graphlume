@@ -1160,6 +1160,18 @@ func hashFile(root *os.Root, rel string, limit int64) (sum string, binary bool, 
 	return hashFileHead(root, rel, limit, nil)
 }
 
+// ContentHash is the hash the walk records for the file at rel, and whether
+// its content is binary, which is not hashed. The file is opened through the
+// repository's root and refused unless regular.
+func (w *Walker) ContentHash(rel string) (sum string, binary bool, err error) {
+	root, err := os.OpenRoot(w.root)
+	if err != nil {
+		return "", false, err
+	}
+	defer func() { _ = root.Close() }()
+	return hashFile(root, rel, w.ScanLimit())
+}
+
 // readBufPool recycles the 32 KB streaming read buffers used during file hashing
 // to avoid allocating a fresh 32 KB slice on every indexed file.
 var readBufPool = sync.Pool{New: func() any {

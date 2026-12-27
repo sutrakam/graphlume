@@ -1596,6 +1596,10 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 		return unopened(walker, relPath, fs.SkipSymlinkEscape, info.ModTime().Unix()), nil
 	case errors.Is(err, security.ErrNotRegular):
 		return unopened(walker, relPath, fs.SkipIrregular, info.ModTime().Unix()), nil
+	case errors.Is(err, security.ErrAmbiguousPath):
+		// A name the reader refuses, and will refuse on every pass. One such
+		// file must not stop the update of all the others.
+		return unreadableName(walker, parsers, relPath, info, err), nil
 	case err != nil:
 		return FileFacts{}, err
 	}
@@ -1986,6 +1990,29 @@ func contentSkipped(walker *fs.Walker, relPath string, info iofs.FileInfo, head 
 		facts.File.ParseError = lfsPointerError()
 	}
 	return facts, true
+}
+
+// unreadableName is the record of a file whose name the reader refuses with
+// err, as Runner.processFile writes it: failed, with the reason, or skipped
+// when no grammar would have read it.
+//
+// The walk hashes such a file, so its hash is recorded: without it every pass
+// would find the file changed.
+func unreadableName(walker *fs.Walker, parsers parse.Registry, relPath string, info iofs.FileInfo, err error) FileFacts {
+	sum, binary, herr := walker.ContentHash(relPath)
+	if herr == nil && binary {
+		return unopened(walker, relPath, fs.SkipBinary, info.ModTime().Unix())
+	}
+	facts := unopened(walker, relPath, "", info.ModTime().Unix())
+	facts.File.SizeBytes = info.Size()
+	facts.File.ContentHash = sum
+	if parsers.ForLanguage(facts.File.Language) == nil {
+		facts.File.ParseError = noGrammarReason(walker.DetectUnread(relPath).Recognised)
+		return facts
+	}
+	facts.File.ParseStatus = string(parse.StatusFailed)
+	facts.File.ParseError = "read: " + err.Error()
+	return facts
 }
 
 func unopened(walker *fs.Walker, relPath, reason string, modTime int64) FileFacts {
