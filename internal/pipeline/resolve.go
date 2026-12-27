@@ -494,6 +494,15 @@ func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, op
 		mounts.Mounts += phpMounts.Mounts
 		mounts.Renamed += phpMounts.Renamed
 		mounts.Ambiguous += phpMounts.Ambiguous
+		for _, mount := range []func(context.Context, *registry.Registry, int64) (RouteMountStats, error){MountRustRouters, MountKtorRouters} {
+			st, err := mount(ctx, reg, runID)
+			if err != nil {
+				return fmt.Errorf("mount rust and ktor routers: %w", err)
+			}
+			mounts.Mounts += st.Mounts
+			mounts.Renamed += st.Renamed
+			mounts.Ambiguous += st.Ambiguous
+		}
 	}
 	if !opts.SkipGoMounts {
 		goMounts, err := MountGoRouters(ctx, reg, runID)

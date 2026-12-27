@@ -606,6 +606,9 @@ type Endpoint struct {
 	// call such as sseAware(x), or `func` for a function literal written in
 	// place. It is there to say why a route has no bound handler.
 	Written string `json:"written,omitempty"`
+	// Note says what part of the route the index could not read, "" when it
+	// read all of it. Confidence is then medium at most.
+	Note string `json:"note,omitempty"`
 	// Middleware names the guards and dependencies that run before the
 	// handler (FastAPI Depends, router middleware). They are recorded as
 	// further EXPOSES edges from the route, but they are not what answers it:
@@ -624,7 +627,7 @@ func (r *Registry) EndpointReport(ctx context.Context, runID int64) ([]Endpoint,
 		SELECT e.id, e.name, ef.path, e.start_line,
 		       COALESCE(h.name, ''), COALESCE(h.id, 0), COALESCE(hf.path, ''),
 		       COALESCE(edge.detail, ''), COALESCE(h.fqn, ''), COALESCE(edge.confidence, ''),
-		       COALESCE(e.signature, '')
+		       COALESCE(e.signature, ''), COALESCE(e.doc, '')
 		  FROM symbols e
 		  JOIN files   ef   ON ef.id = e.file_id
 		  LEFT JOIN edges_v   edge ON edge.src_id = e.id AND edge.kind = ?
@@ -643,10 +646,17 @@ func (r *Registry) EndpointReport(ctx context.Context, runID int64) ([]Endpoint,
 	guards := map[int64][]string{}
 	for rows.Next() {
 		var e Endpoint
-		var fqn string
+		var fqn, doc string
 		if err := rows.Scan(&e.SymbolID, &e.Signature, &e.FilePath, &e.Line,
-			&e.Handler, &e.HandlerID, &e.HandlerPath, &e.Detail, &fqn, &e.Confidence, &e.Written); err != nil {
+			&e.Handler, &e.HandlerID, &e.HandlerPath, &e.Detail, &fqn, &e.Confidence, &e.Written, &doc); err != nil {
 			return nil, err
+		}
+		if strings.HasPrefix(doc, model.UnreadRouteDoc) {
+			// The handler may be certain; the row as a whole is not.
+			e.Note = doc
+			if e.Confidence == string(model.ConfidenceHigh) || e.Confidence == string(model.ConfidenceExact) {
+				e.Confidence = string(model.ConfidenceMedium)
+			}
 		}
 		e.HandlerOwner = e.Handler
 		if owner, ok := strings.CutPrefix(fqn, e.HandlerPath+":"); ok && e.HandlerPath != "" && strings.HasSuffix(owner, e.Handler) {

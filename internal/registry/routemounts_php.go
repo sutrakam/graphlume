@@ -46,7 +46,7 @@ func (r *Registry) PHPMountFiles(ctx context.Context, runID int64) ([]FileText, 
 // PHPEndpoints returns every endpoint the run's PHP files declare.
 func (r *Registry) PHPEndpoints(ctx context.Context, runID int64) ([]EndpointRow, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT s.id, s.name, s.fqn, f.path, s.start_line, COALESCE(s.confidence, '')
+		SELECT s.id, s.name, s.fqn, f.path, s.start_line, COALESCE(s.doc, ''), COALESCE(s.confidence, '')
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
 		 WHERE s.index_run_id = ? AND s.kind = ? AND f.path LIKE '%.php'
@@ -59,7 +59,7 @@ func (r *Registry) PHPEndpoints(ctx context.Context, runID int64) ([]EndpointRow
 	var out []EndpointRow
 	for rows.Next() {
 		var e EndpointRow
-		if err := rows.Scan(&e.ID, &e.Name, &e.FQN, &e.Path, &e.Line, &e.Confidence); err != nil {
+		if err := rows.Scan(&e.ID, &e.Name, &e.FQN, &e.Path, &e.Line, &e.Doc, &e.Confidence); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
