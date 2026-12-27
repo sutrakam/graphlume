@@ -125,14 +125,22 @@ var (
 	goRouterType     = relazy.New(`^\*?(?:gin\.(?:RouterGroup|Engine|IRouter|IRoutes)|chi\.(?:Router|Mux)|echo\.(?:Group|Echo)|fiber\.(?:Router|App)|mux\.Router)\b`)
 	goNewRouter      = relazy.New(`\b(\w+)\s*:?=\s*(?:gin\.(?:Default|New)|chi\.NewRouter|chi\.NewMux|echo\.New|fiber\.New|mux\.NewRouter)\s*\(`)
 	goWrapperNew     = relazy.New(`^(\w+)\s*:?=\s*\w+\s*\.\s*New\w*\s*\(\s*\)`)
-	goGroupVar       = relazy.New(`\b(\w+)\s*:?=\s*(\w+)\s*\.\s*Group\s*\(\s*"([^"]*)"`)
-	goSubrouter      = relazy.New(`\b(\w+)\s*:?=\s*(\w+)\s*\.\s*PathPrefix\s*\(\s*"([^"]*)"\s*\)\s*\.\s*Subrouter\s*\(`)
-	goClosure        = relazy.New(`\b(\w+)\s*\.\s*(?:Route|Group)\s*\(\s*(?:"([^"]*)"\s*,\s*)?func\s*\(\s*(\w+)\s`)
-	goMountCall      = relazy.New(`\b(\w+)\s*\.\s*Mount\s*\(\s*"([^"]*)"\s*,\s*(?:(?:\w+\s*\.\s*)*(\w+)\s*\.\s*)?(\w+)\s*\(\s*\)\s*\)`)
-	goRouteFunc      = relazy.New(`\b(\w+)\s*\.\s*Route\s*\(\s*"([^"]*)"\s*,\s*(?:(?:\w+\s*\.\s*)*(\w+)\s*\.\s*)?(\w+)\s*\)`)
-	goPassRouter     = relazy.New(`(?:^|[^\w.])(?:(?:\w+\s*\.\s*)*(\w+)\s*\.\s*)?(\w+)\s*\(\s*(\w+)(?:\s*\.\s*Group\s*\(\s*"([^"]*)"\s*\))?\s*\)`)
-	goReturnIdent    = relazy.New(`^return\s+(\w+)\s*$`)
-	goStringLit      = relazy.New("\"(?:[^\"\\\\]|\\\\.)*\"|`[^`]*`|'(?:[^'\\\\]|\\\\.)*'")
+	// The prefix is read from the text after each of these up to the next
+	// top-level comma (goFirstArg): a literal, a constant, or a value that is
+	// not known and must not be dropped in silence.
+	goGroupVar  = relazy.New(`\b(\w+)\s*:?=\s*(\w+)\s*\.\s*Group\s*\(`)
+	goSubrouter = relazy.New(`\b(\w+)\s*:?=\s*(\w+)\s*\.\s*PathPrefix\s*\(`)
+	goSubTail   = relazy.New(`^\s*\)\s*\.\s*Subrouter\s*\(`)
+	goClosure   = relazy.New(`\b(\w+)\s*\.\s*(?:Route|Group)\s*\(`)
+	goFuncParam = relazy.New(`^\s*func\s*\(\s*(\w+)\s`)
+	goMountCall = relazy.New(`\b(\w+)\s*\.\s*(Mount|Route)\s*\(`)
+	goMounted   = relazy.New(`^\s*(?:(?:\w+\s*\.\s*)*(\w+)\s*\.\s*)?(\w+)\s*(\(\s*\)\s*)?\)`)
+	// The argument of the Group may itself hold one level of calls.
+	goPassRouter = relazy.New(`(?:^|[^\w.])(?:(?:\w+\s*\.\s*)*(\w+)\s*\.\s*)?(\w+)\s*\(\s*(\w+)(?:\s*\.\s*Group\s*\(((?:[^()]|\([^()]*\))*)\))?\s*\)`)
+	// A registration by any of the routers' own methods, for the receiver.
+	goRegister    = relazy.New(`(?:^|[^\w.])(?:\w+\s*\.\s*)*(\w+)\s*\.\s*(?:Get|Post|Put|Patch|Delete|GET|POST|PUT|PATCH|DELETE|Handle|HandleFunc|Any|All|Add|Match|Method|MethodFunc)\s*\(`)
+	goReturnIdent = relazy.New(`^return\s+(\w+)\s*$`)
+	goStringLit   = relazy.New("\"(?:[^\"\\\\]|\\\\.)*\"|`[^`]*`|'(?:[^'\\\\]|\\\\.)*'")
 )
 
 // GoRouters reads one Go file's router functions, route sites and calls.
@@ -162,6 +170,18 @@ func walkGoRouterScopes(lines []string, hook func(i int, fn string, resolve func
 	}
 	var closures []scope
 	depth := 0
+
+	// The file's constants, read once a prefix is not a literal.
+	var consts *constSet
+	prefixOf := func(expr string) string {
+		if lit, ok := stringLiteral(expr, scanGo); ok {
+			return lit
+		}
+		if consts == nil {
+			consts = readConsts(newCodeView(strings.Join(lines, "\n"), scanGo))
+		}
+		return consts.path(expr).val
+	}
 
 	resolve := func(name string) (GoRouterVar, bool) {
 		for i := len(closures) - 1; i >= 0; i-- {
@@ -226,11 +246,29 @@ func walkGoRouterScopes(lines []string, hook func(i int, fn string, resolve func
 		// Each pattern is tried only on a line holding a literal it requires;
 		// they ran on every line of every Go file and were most of the cost.
 		hasQuote := strings.Contains(line, `"`)
-		if m := findIf(strings.Contains(line, "func") && (strings.Contains(line, "Route") || strings.Contains(line, "Group")), goClosure, line); m != nil {
-			if parent, ok := resolve(m[1]); ok {
-				closures = append(closures, scope{name: m[3],
-					v: GoRouterVar{Root: parent.Root, Prefix: joinRoutePath(parent.Prefix, m[2]),
-						Chain: parent.derive(m[3] + "@" + strconv.Itoa(i+1))}, depth: depth})
+		if strings.Contains(line, "func") && (strings.Contains(line, "Route") || strings.Contains(line, "Group")) {
+			for _, m := range goClosure.FindAllStringSubmatchIndex(line, -1) {
+				prefix, rest := "", line[m[1]:]
+				if !goFuncParam.MatchString(rest) {
+					expr, after, more := goFirstArg(rest)
+					if !more {
+						continue
+					}
+					prefix, rest = expr, after
+				}
+				fp := goFuncParam.FindStringSubmatch(rest)
+				if fp == nil {
+					continue
+				}
+				if parent, ok := resolve(line[m[2]:m[3]]); ok {
+					if prefix != "" {
+						prefix = prefixOf(prefix)
+					}
+					closures = append(closures, scope{name: fp[1],
+						v: GoRouterVar{Root: parent.Root, Prefix: joinRoutePath(parent.Prefix, prefix),
+							Chain: parent.derive(fp[1] + "@" + strconv.Itoa(i+1))}, depth: depth})
+				}
+				break
 			}
 		}
 		if m := findIf(strings.Contains(line, "New") || strings.Contains(line, "Default"), goNewRouter, line); m != nil {
@@ -239,17 +277,25 @@ func walkGoRouterScopes(lines []string, hook func(i int, fn string, resolve func
 		if m := findIf(strings.Contains(line, "New"), goWrapperNew, line); m != nil {
 			made[m[1]] = true
 		}
-		if m := findIf(hasQuote && strings.Contains(line, "Group"), goGroupVar, line); m != nil {
-			if _, ok := resolve(m[2]); !ok && made[m[2]] {
-				vars[m[2]] = GoRouterVar{Root: m[2]}
-			}
-			if parent, ok := resolve(m[2]); ok {
-				vars[m[1]] = GoRouterVar{Root: parent.Root, Prefix: joinRoutePath(parent.Prefix, m[3]), Chain: parent.derive(m[1])}
+		if strings.Contains(line, "Group") {
+			if m := goGroupVar.FindStringSubmatchIndex(line); m != nil {
+				name, from := line[m[2]:m[3]], line[m[4]:m[5]]
+				expr, _, _ := goFirstArg(line[m[1]:])
+				if _, ok := resolve(from); !ok && made[from] && strings.HasPrefix(expr, `"`) {
+					vars[from] = GoRouterVar{Root: from}
+				}
+				if parent, ok := resolve(from); ok && expr != "" {
+					vars[name] = GoRouterVar{Root: parent.Root, Prefix: joinRoutePath(parent.Prefix, prefixOf(expr)), Chain: parent.derive(name)}
+				}
 			}
 		}
-		if m := findIf(strings.Contains(line, "Subrouter"), goSubrouter, line); m != nil {
-			if parent, ok := resolve(m[2]); ok {
-				vars[m[1]] = GoRouterVar{Root: parent.Root, Prefix: joinRoutePath(parent.Prefix, m[3]), Chain: parent.derive(m[1])}
+		if strings.Contains(line, "Subrouter") {
+			if m := goSubrouter.FindStringSubmatchIndex(line); m != nil {
+				name := line[m[2]:m[3]]
+				expr, after, _ := goFirstArg(line[m[1]:])
+				if parent, ok := resolve(line[m[4]:m[5]]); ok && goSubTail.MatchString(after) {
+					vars[name] = GoRouterVar{Root: parent.Root, Prefix: joinRoutePath(parent.Prefix, prefixOf(expr)), Chain: parent.derive(name)}
+				}
 			}
 		}
 		if hook != nil {
@@ -263,17 +309,19 @@ func walkGoRouterScopes(lines []string, hook func(i int, fn string, resolve func
 				out.Routes[i+1] = GoRouteSite{Func: fn.Key(), Var: v}
 			}
 		}
-		if m := findIf(hasQuote && strings.Contains(line, "Mount"), goMountCall, line); m != nil {
-			if v, ok := resolve(m[1]); ok {
-				fn.Calls = append(fn.Calls, GoRouterCall{Qual: m[3], Func: m[4], Mounted: true,
-					Arg: GoRouterVar{Root: v.Root, Prefix: joinRoutePath(v.Prefix, m[2]), Chain: v.Chain}, Line: i + 1})
+		inScope := len(vars) > 0 || len(closures) > 0 || fn.Param != ""
+		if _, seen := out.Routes[i+1]; !seen && inScope {
+			for _, m := range goRegister.FindAllStringSubmatch(line, -1) {
+				if v, ok := resolve(m[1]); ok {
+					out.Routes[i+1] = GoRouteSite{Func: fn.Key(), Var: v}
+					break
+				}
 			}
-		} else if m := findIf(hasQuote && strings.Contains(line, "Route"), goRouteFunc, line); m != nil && m[4] != "func" {
-			if v, ok := resolve(m[1]); ok {
-				fn.Calls = append(fn.Calls, GoRouterCall{Qual: m[3], Func: m[4],
-					Arg: GoRouterVar{Root: v.Root, Prefix: joinRoutePath(v.Prefix, m[2]), Chain: v.Chain}, Line: i + 1})
-			}
-		} else if len(vars) > 0 || len(closures) > 0 || (fn != nil && fn.Param != "") {
+		}
+		if c, ok := goMountOf(line, resolve, prefixOf); ok {
+			c.Line = i + 1
+			fn.Calls = append(fn.Calls, c)
+		} else if inScope {
 			// A call passes a router on only if its argument resolves to one,
 			// and nothing resolves while no router is in scope.
 			for _, m := range goPassRouter.FindAllStringSubmatch(line, -1) {
@@ -287,8 +335,12 @@ func walkGoRouterScopes(lines []string, hook func(i int, fn string, resolve func
 				if !ok {
 					continue
 				}
+				group := ""
+				if expr, _, _ := goFirstArg(m[4] + ")"); expr != "" {
+					group = prefixOf(expr)
+				}
 				fn.Calls = append(fn.Calls, GoRouterCall{Qual: qual, Func: callee,
-					Arg: GoRouterVar{Root: v.Root, Prefix: joinRoutePath(v.Prefix, m[4]), Chain: v.Chain}, Line: i + 1})
+					Arg: GoRouterVar{Root: v.Root, Prefix: joinRoutePath(v.Prefix, group), Chain: v.Chain}, Line: i + 1})
 			}
 		}
 		if m := goReturnIdent.FindStringSubmatch(line); m != nil {
@@ -306,6 +358,67 @@ func walkGoRouterScopes(lines []string, hook func(i int, fn string, resolve func
 		}
 	}
 	return out
+}
+
+// goMountOf reads `r.Mount("/x", pkg.Routes())` and `r.Route("/x", pkg.Routes)`.
+func goMountOf(line string, resolve func(string) (GoRouterVar, bool), prefixOf func(string) string) (GoRouterCall, bool) {
+	if !strings.Contains(line, "Mount") && !strings.Contains(line, "Route") {
+		return GoRouterCall{}, false
+	}
+	for _, m := range goMountCall.FindAllStringSubmatchIndex(line, -1) {
+		mounted := line[m[4]:m[5]] == "Mount"
+		expr, after, more := goFirstArg(line[m[1]:])
+		if !more {
+			continue
+		}
+		t := goMounted.FindStringSubmatch(after)
+		if t == nil || t[2] == "func" || mounted != (t[3] != "") {
+			continue
+		}
+		v, ok := resolve(line[m[2]:m[3]])
+		if !ok {
+			continue
+		}
+		return GoRouterCall{Qual: t[1], Func: t[2], Mounted: mounted,
+			Arg: GoRouterVar{Root: v.Root, Prefix: joinRoutePath(v.Prefix, prefixOf(expr)), Chain: v.Chain}}, true
+	}
+	return GoRouterCall{}, false
+}
+
+// goFirstArg is the first argument of the call whose "(" ends just before s,
+// and the text after it: after the comma when more is true, from the closing
+// parenthesis (or the end of the line) otherwise.
+func goFirstArg(s string) (arg, rest string, more bool) {
+	depth := 0
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			switch {
+			case c == '\\' && quote != '`':
+				i++
+			case c == quote:
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '`', '\'':
+			quote = c
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth == 0 {
+				return strings.TrimSpace(s[:i]), s[i:], false
+			}
+			depth--
+		case ',':
+			if depth == 0 {
+				return strings.TrimSpace(s[:i]), s[i+1:], true
+			}
+		}
+	}
+	return strings.TrimSpace(s), "", false
 }
 
 // Key is how GoRouterFile.Funcs and GoRouteSite.Func name the function:

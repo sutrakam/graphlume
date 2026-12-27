@@ -24,6 +24,7 @@ var (
 type mountHelper struct {
 	parent, prefix, child int // parameter positions
 	line                  int // the definition's line, skipped at call sites
+	use                   int // the line of its use(), no mount of its own
 }
 
 func readMountHelpers(lines []string) map[string]mountHelper {
@@ -50,7 +51,7 @@ func readMountHelpers(lines []string) map[string]mountHelper {
 			pf, ok2 := pos[um[2]]
 			pc, ok3 := pos[um[3]]
 			if ok1 && ok2 && ok3 {
-				out[name] = mountHelper{parent: pp, prefix: pf, child: pc, line: i}
+				out[name] = mountHelper{parent: pp, prefix: pf, child: pc, line: i, use: k}
 			}
 			break
 		}
@@ -58,8 +59,24 @@ func readMountHelpers(lines []string) map[string]mountHelper {
 	return out
 }
 
+// withoutHelperBodies drops the use() of each mount helper's body, whose
+// prefix and router are its parameters: its call sites are the mounts.
+func withoutHelperBodies(mounts []JSMount, lines []string) []JSMount {
+	body := map[int]bool{}
+	for _, h := range readMountHelpers(lines) {
+		body[h.use+1] = true
+	}
+	kept := mounts[:0]
+	for _, m := range mounts {
+		if m.Expr == "" || !body[m.Line] {
+			kept = append(kept, m)
+		}
+	}
+	return kept
+}
+
 // helperMounts returns the mounts the helper's call sites make.
-func helperMounts(lines []string) []JSMount {
+func helperMounts(lines []string, consts *constSet) []JSMount {
 	helpers := readMountHelpers(lines)
 	if len(helpers) == 0 {
 		return nil
@@ -87,12 +104,16 @@ func helperMounts(lines []string) []JSMount {
 		if h.parent >= len(args) || h.prefix >= len(args) || h.child >= len(args) {
 			continue
 		}
-		q := jsQuoted.FindStringSubmatch(strings.TrimSpace(args[h.prefix]))
 		child := strings.TrimSpace(args[h.child])
-		if q == nil || !jsIdentPath.MatchString(child) {
+		if !jsIdentPath.MatchString(child) {
 			continue
 		}
-		out = append(out, JSMount{Parent: strings.TrimSpace(args[h.parent]), Child: child, Prefix: q[1], Line: i + 1})
+		m := JSMount{Parent: strings.TrimSpace(args[h.parent]), Child: child, Line: i + 1}
+		p := consts.path(args[h.prefix])
+		if m.Prefix = p.val; !p.full {
+			m.Expr = args[h.prefix]
+		}
+		out = append(out, m)
 	}
 	return out
 }

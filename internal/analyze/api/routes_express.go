@@ -106,6 +106,7 @@ var expressVerbs = map[string]string{
 type expressRouteCall struct {
 	Receiver string
 	Line     int
+	At       int // the offset of the call's name
 	Route    Route
 }
 
@@ -117,6 +118,7 @@ func expressRouteCalls(src string) []expressRouteCall {
 		return nil
 	}
 	kinds := expressReceiverKinds(src)
+	var consts *constSet
 	var out []expressRouteCall
 	for i, c := range calls {
 		verb, isVerb := expressVerbs[c.Name]
@@ -127,18 +129,37 @@ func expressRouteCalls(src string) []expressRouteCall {
 		if kind == recvClient || receiver == "" {
 			continue
 		}
-		path, ok := expressPathArg(v, c.Args[0])
-		if !ok || strings.Contains(path, "://") {
+		paths := []readPath{}
+		literalPath := true
+		if path, ok := expressPathArg(v, c.Args[0]); ok && !strings.Contains(path, "${") {
+			paths = append(paths, readPath{val: path, full: true})
+		} else {
+			if consts == nil {
+				consts = readConsts(v)
+			}
+			literalPath = ok
+			paths = expressNamedPaths(v.arg(c.Args[0]), path, kind, consts)
+		}
+		if len(paths) == 0 || strings.Contains(paths[0].val, "://") {
 			continue // a URL is something this code requests, never a route it serves
+		}
+		if !strings.HasPrefix(paths[0].val, "/") && len(c.Args) > 2 {
+			// koa-router's named route: router.get('user', '/users/:id', h).
+			if p, ok := v.literal(c.Args[1]); ok && strings.HasPrefix(p, "/") {
+				paths = []readPath{{val: p, full: true}}
+			}
 		}
 		last := c.Args[len(c.Args)-1]
 		if !expressHandlerShaped(v, last) {
 			continue // the last argument is data: a request body or options
 		}
-		if kind == recvUnknown && !expressUnknownIsRoute(v, i, path) {
+		if kind == recvUnknown && !literalPath && !expressRouterName.MatchString(lastIdent(receiver)) {
 			continue
 		}
-		r := Route{Method: verb, Path: path, Framework: FrameworkExpress, Line: v.line(c.NameStart),
+		if kind == recvUnknown && !expressUnknownIsRoute(v, i, paths[0].val) {
+			continue
+		}
+		r := Route{Method: verb, Framework: FrameworkExpress, Line: v.line(c.NameStart),
 			Confidence: model.ConfidenceHigh}
 		var in inlineAt
 		r.Handler, in = expressHandler(v, last, 2)
@@ -148,7 +169,10 @@ func expressRouteCalls(src string) []expressRouteCall {
 				r.Middlewares = append(r.Middlewares, lastIdent(t))
 			}
 		}
-		out = append(out, expressRouteCall{Receiver: receiver, Line: r.Line, Route: r})
+		for _, p := range paths {
+			r.Path, r.Unresolved = p.val, unreadNote(readPath{full: true}, p, readPath{full: true})
+			out = append(out, expressRouteCall{Receiver: receiver, Line: r.Line, At: c.NameStart, Route: r})
+		}
 	}
 	return out
 }
@@ -220,6 +244,35 @@ func expressPathArg(v *codeView, a scanArg) (string, bool) {
 		return s[1 : len(s)-1], true
 	}
 	return "", false
+}
+
+// expressRouterName is a receiver of unknown origin that a path held in a name
+// is taken for a route on. `config.get(KEY, fallback)` has the shape of a
+// route and a value may well start with "/", so the shape is not enough.
+var expressRouterName = relazy.New(`(?i)^(?:api|server|fastify|instance|r)$|(?:app|router|routes)$`)
+
+// expressNamedPaths reads a path that is no plain literal: a constant, a
+// template, a list of either. written is a template's own text, kept as the
+// path when its substitutions are not known: `/users/${id}` shows the part it
+// lacks. A name whose value the file does not give is a route only on a
+// receiver known to be a router (`config.get(KEY, fallback)` is not one).
+func expressNamedPaths(expr, written string, kind recvKind, consts *constSet) []readPath {
+	var out []readPath
+	for _, p := range consts.pathList(expr) {
+		switch {
+		case p.full && (strings.HasPrefix(p.val, "/") || strings.HasPrefix(p.val, "*")):
+		case p.full:
+			continue
+		case written != "":
+			p.val = written
+		case kind != recvServer || strings.HasPrefix(strings.TrimSpace(expr), "/"):
+			continue // not a router, or a regular expression
+		default:
+			p.val = ensureLeadingSlash(p.val)
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 // expressHandlerShaped reports whether a route call's last argument can be a
@@ -363,12 +416,15 @@ func expressCallReceivers(src string) map[int]string {
 	return out
 }
 
-func extractExpress(lines []string) []Route {
+func extractExpress(lines []string) []Route { return expressRoutes(lines, nil) }
+
+// expressRoutes is extractExpress for the calls whose own path keep accepts.
+func expressRoutes(lines []string, keep func(path string) bool) []Route {
 	var out []Route
 	// Mounts within the file, with any middleware between the path and the
 	// router: app.use('/api', auth, api).
 	src := strings.Join(lines, "\n")
-	mountPrefixes := ExpressRouters([]byte(src)).Prefixes
+	routers := ExpressRouters([]byte(src))
 	var appMiddlewares []string
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
@@ -384,7 +440,14 @@ func extractExpress(lines []string) []Route {
 	}
 	for _, rc := range expressRouteCalls(src) {
 		r := rc.Route
-		if pfx, ok := mountPrefixes[rc.Receiver]; ok && pfx != "" {
+		if keep != nil && !keep(r.Path) {
+			continue
+		}
+		pfx := routers.Prefixes[rc.Receiver]
+		if len(routers.plugins) > 0 {
+			pfx = joinRoutePath(routers.plugins.prefix(rc.At), pfx)
+		}
+		if pfx != "" {
 			r.Path = joinRoutePath(pfx, r.Path)
 		}
 		// Middleware the file applies with app.use() runs before its routes.

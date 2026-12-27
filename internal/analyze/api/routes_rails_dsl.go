@@ -94,6 +94,22 @@ func (r *railsReader) emit(n *dslNode, method, p, recv, action string, conf mode
 	})
 }
 
+// railsPathKey is a path: option: its literal, "" for nil, UnreadPart for a
+// value the file computes. ok is false when there is none.
+func railsPathKey(n *dslNode) (string, bool) {
+	v := n.key("path")
+	if v == nil {
+		return "", false
+	}
+	if s, ok := v.str(); ok {
+		return s, true
+	}
+	if v.S == "nil" {
+		return "", true
+	}
+	return UnreadPart, true
+}
+
 // railsMaxDepth stops a concern that names itself.
 const railsMaxDepth = 40
 
@@ -124,7 +140,7 @@ func (r *railsReader) walk(stmts []*dslNode, sc railsScope, depth int) {
 				continue
 			}
 			seg, mod := name, name
-			if v, ok := n.key("path").str(); ok {
+			if v, ok := railsPathKey(n); ok {
 				seg = v
 			}
 			if v, ok := n.key("module").str(); ok {
@@ -139,19 +155,14 @@ func (r *railsReader) walk(stmts []*dslNode, sc railsScope, depth int) {
 			r.walk(n.Body, c, depth+1)
 		case "scope":
 			c := sc
-			known := true
 			for _, a := range n.Args {
 				seg, ok := a.str()
 				if !ok {
-					known = false
-					break
+					seg = UnreadPart // a scope whose path is computed
 				}
 				c.base = webJoin(c.base, seg)
 			}
-			if !known {
-				continue // a scope whose path is computed: its routes' paths are unknown
-			}
-			if v, ok := n.key("path").str(); ok {
+			if v, ok := railsPathKey(n); ok {
 				c.base = webJoin(c.base, v)
 			}
 			if v, ok := n.key("module").str(); ok && v != "" {
@@ -262,7 +273,7 @@ func (r *railsReader) resource(n *dslNode, sc railsScope, plural bool, depth int
 	if v, ok := n.key("param").str(); ok && v != "" {
 		param = v
 	}
-	pathOpt, hasPath := n.key("path").str()
+	pathOpt, hasPath := railsPathKey(n)
 	ctrlOpt, hasCtrl := n.key("controller").str()
 	module := sc.module
 	if v, ok := n.key("module").str(); ok && v != "" {
@@ -503,7 +514,7 @@ func (r *railsReader) devise(n *dslNode, sc railsScope) {
 			continue
 		}
 		seg := res
-		if v, ok := n.key("path").str(); ok {
+		if v, ok := railsPathKey(n); ok {
 			seg = v
 		}
 		base := webJoin(sc.base, seg)

@@ -20,13 +20,13 @@ app.use(router.routes());
 
 // TestExpressExtractorSeesKoaRouterCalls is the probe: Koa's router has
 // Express's call shape, so the Express scan alone already reports these
-// lines — unprefixed and labelled Express. Extract must therefore relabel
+// lines — labelled Express. Extract must therefore relabel
 // rather than add, or every Koa route would be reported twice.
 func TestExpressExtractorSeesKoaRouterCalls(t *testing.T) {
 	wantFacts(t, extractExpress(strings.Split(koaSrc, "\n")),
-		"7 GET /:id express high show",
-		"8 POST / express high create",
-		"9 GET user-orders express high listOrders",
+		"7 GET /users/:id express high show",
+		"8 POST /users express high create",
+		"9 GET /users/:id/orders express high listOrders",
 	)
 }
 

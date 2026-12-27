@@ -25,7 +25,11 @@ var (
 	grapeParam   = relazy.New(`^route_param\s*\(?\s*:(\w+)`)
 	grapePrefix  = relazy.New(`^prefix\s*\(?\s*(?:['"]([^'"]*)['"]|:(\w+))`)
 	grapeVersion = relazy.New(`^version\s*\(?\s*['"]([^'"]+)['"]`)
-	grapeUsing   = relazy.New(`\busing:\s*:(\w+)`)
+	// The same words with a constant or a method for the path.
+	grapeUnread = relazy.New(`^(?:resources?|namespace|group|segment|prefix)\b\s*\(?\s*(?:[A-Z]\w*|\w+\.\w)`)
+	// A verb whose path is a constant or a method's value.
+	grapeVerbUnread = relazy.New(`^(?:get|post|put|patch|delete)\b\s*\(?\s*(?:[A-Z@]\w*|\w+\.\w)`)
+	grapeUsing      = relazy.New(`\busing:\s*:(\w+)`)
 )
 
 func extractGrape(lines []string) []Route {
@@ -50,6 +54,10 @@ func extractGrape(lines []string) []Route {
 			prefix = m[1] + m[2]
 			continue
 		}
+		if strings.HasPrefix(line, "prefix") && grapeUnread.MatchString(line) {
+			prefix = UnreadPart
+			continue
+		}
 		if m := grapeVersion.FindStringSubmatch(line); m != nil {
 			// Grape's default versioning strategy is the path; header and
 			// parameter versions add nothing to it.
@@ -65,13 +73,21 @@ func extractGrape(lines []string) []Route {
 				stack = append(stack, joinRoutePath(base, m[1]+m[2]))
 				continue
 			}
+			if grapeUnread.MatchString(line) {
+				stack = append(stack, joinRoutePath(base, UnreadPart))
+				continue
+			}
 			if m := grapeParam.FindStringSubmatch(line); m != nil {
 				stack = append(stack, joinRoutePath(base, ":"+m[1]))
 				continue
 			}
 		}
 		if m := grapeVerb.FindStringSubmatch(line); m != nil && (opensDo || strings.Contains(line, "{")) {
-			p := joinRoutePath(joinRoutePath(prefix, version), joinRoutePath(base, m[2]+m[3]))
+			own := m[2] + m[3]
+			if grapeVerbUnread.MatchString(line) {
+				own = UnreadPart
+			}
+			p := joinRoutePath(joinRoutePath(prefix, version), joinRoutePath(base, own))
 			if p == "" {
 				p = "/"
 			}

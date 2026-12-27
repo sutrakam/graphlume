@@ -34,20 +34,17 @@ func extractRustBuilder(lines []string, actixFile bool) []Route {
 	}
 	v := newCodeView(src, scanRust)
 	calls := v.allCalls()
+	consts := readConsts(v)
 	var out []Route
 	for i, c := range calls {
 		if c.Name != "route" || c.RecvStart >= c.NameStart {
 			continue
 		}
-		var path string
+		var path readPath
 		var method scanArg
 		switch len(c.Args) {
 		case 2:
-			p, ok := v.literal(c.Args[0])
-			if !ok {
-				continue
-			}
-			path, method = p, c.Args[1]
+			path, method = consts.path(v.arg(c.Args[0])), c.Args[1]
 		case 1:
 			// Actix `web::resource("/x").route(web::get().to(h))`: the path
 			// is the resource's.
@@ -56,16 +53,13 @@ func extractRustBuilder(lines []string, actixFile bool) []Route {
 			if first.Name != "resource" || len(first.Args) != 1 {
 				continue
 			}
-			p, ok := v.literal(first.Args[0])
-			if !ok {
-				continue
-			}
-			path, method = p, c.Args[0]
+			path, method = consts.path(v.arg(first.Args[0])), c.Args[0]
 		default:
 			continue
 		}
-		prefix := rustBuilderPrefix(v, i)
-		full := joinRoutePath(prefix, path)
+		prefix := rustBuilderPrefix(v, i, consts)
+		full := joinRoutePath(prefix, path.val)
+		note := unreadNote(readPath{full: true}, path, readPath{full: true})
 		if full == "" {
 			full = "/"
 		}
@@ -82,7 +76,7 @@ func extractRustBuilder(lines []string, actixFile bool) []Route {
 					continue
 				}
 				r := Route{Method: verb, Path: full, Framework: FrameworkRustActix, Line: line,
-					Confidence: model.ConfidenceHigh}
+					Confidence: model.ConfidenceHigh, Unresolved: note}
 				var in inlineAt
 				r.Handler, in = rustBuilderHandler(v, m.Args[0])
 				r.setInline(in)
@@ -98,7 +92,7 @@ func extractRustBuilder(lines []string, actixFile bool) []Route {
 					fw = FrameworkRustActix
 				}
 				r := Route{Method: verb, Path: full, Framework: fw, Line: line,
-					Confidence: model.ConfidenceHigh}
+					Confidence: model.ConfidenceHigh, Unresolved: note}
 				var in inlineAt
 				r.Handler, in = rustBuilderHandler(v, m.Args[0])
 				r.setInline(in)
@@ -132,7 +126,7 @@ func rustBuilderHandler(v *codeView, a scanArg) (string, inlineAt) {
 // rustBuilderPrefix composes the prefixes a route call sits under: the
 // web::scope its chain starts from, and, walking outwards, every scope whose
 // .service(...) holds it and every Axum .nest("/p", ...) holding it.
-func rustBuilderPrefix(v *codeView, i int) string {
+func rustBuilderPrefix(v *codeView, i int, consts *constSet) string {
 	calls := v.calls
 	var parts []string
 	cur := i
@@ -140,9 +134,7 @@ func rustBuilderPrefix(v *codeView, i int) string {
 		ch := v.chain(cur)
 		first := calls[ch[0]]
 		if first.Name == "scope" && len(first.Args) == 1 {
-			if p, ok := v.literal(first.Args[0]); ok {
-				parts = append(parts, p)
-			}
+			parts = append(parts, consts.path(v.arg(first.Args[0])).val)
 		}
 		// The call whose arguments hold this chain: a .service(...) of an
 		// outer scope, or a .nest("/p", ...). A .nest on the chain itself
@@ -153,9 +145,7 @@ func rustBuilderPrefix(v *codeView, i int) string {
 		}
 		pc := calls[parent]
 		if pc.Name == "nest" && len(pc.Args) == 2 && pc.Args[1].Start <= first.RecvStart {
-			if p, ok := v.literal(pc.Args[0]); ok {
-				parts = append(parts, p)
-			}
+			parts = append(parts, consts.path(v.arg(pc.Args[0])).val)
 		}
 		cur = parent
 	}

@@ -75,9 +75,11 @@ func extractSinatra(lines []string) []Route {
 			verb, isVerb := railsVerbs[n.S]
 			switch {
 			case n.S == "namespace":
-				if isLit {
-					walk(n.Body, raw+lit, joinRoutePath(prefix, lit), class, depth+1)
+				if !isLit {
+					walk(n.Body, raw, joinRoutePath(prefix, UnreadPart), class, depth+1)
+					continue
 				}
+				walk(n.Body, raw+lit, joinRoutePath(prefix, lit), class, depth+1)
 			case isVerb:
 				if !isLit {
 					continue // a pattern or a computed path: not a literal route

@@ -85,8 +85,15 @@ func extractVapor(lines []string) []Route {
 			if r, known := root[m[2]]; known {
 				var segs []string
 				for _, a := range strings.Split(m[3], ",") {
-					if lm := vaporLit.FindStringSubmatch(strings.TrimSpace(a)); lm != nil && lm[1] != "" {
-						segs = append(segs, lm[1])
+					a = strings.TrimSpace(a)
+					if lm := vaporLit.FindStringSubmatch(a); lm != nil {
+						if lm[1] != "" {
+							segs = append(segs, lm[1])
+						}
+					} else if strings.HasPrefix(a, `"`) || jsPrefixName.MatchString(a) {
+						// A path held in a value (`Paths.base`, "\(v)"); any other
+						// expression is middleware.
+						segs = append(segs, UnreadPart)
 					}
 				}
 				prefix[m[1]] = joinRoutePath(prefix[m[2]], strings.Join(segs, "/"))

@@ -11,7 +11,7 @@ import (
 //
 // hapi declares routes as configuration objects: `server.route({ method,
 // path, handler })`, or an array of them. The file must import a @hapi
-// package; a route without a literal path or method is not reported, and
+// package; a route without a path or a literal method is not reported, and
 // method '*' is every method (ANY).
 //
 // A file that creates the server (`Hapi.server(...)`) has every prefix in
@@ -22,8 +22,6 @@ import (
 var (
 	hapiImport = relazy.New(`['"](?:@hapi/[\w-]+|hapi)['"]`)
 	hapiServer = relazy.New(`\bHapi\s*\.\s*server\s*\(|\bnew\s+Hapi\s*\.\s*Server\s*\(`)
-	hapiRoute  = relazy.New(`\b[A-Za-z_$][\w$]*\s*\.\s*route\s*\(`)
-	hapiPath   = relazy.New(`\bpath\s*:\s*['"]([^'"]+)['"]`)
 	hapiMethod = relazy.New(`\bmethod\s*:\s*(?:\[([^\]]*)\]|['"]([\w*]+)['"])`)
 	hapiHandle = relazy.New(`\bhandler\s*:\s*([A-Za-z_$][\w$.]*)`)
 )
@@ -37,63 +35,37 @@ func extractHapi(lines []string) []Route {
 	if hapiServer.MatchString(src) {
 		conf = model.ConfidenceHigh
 	}
+	v := newCodeView(src, scanJS)
+	consts := readConsts(v)
+	plugins := ExpressRouters([]byte(src)).plugins
 	var out []Route
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "*") || !hapiRoute.MatchString(trimmed) {
+	for _, c := range v.allCalls() {
+		if c.Name != "route" || c.RecvStart >= c.NameStart || len(c.Args) != 1 {
 			continue
 		}
-		_, end := readBalancedParen(lines, i, 60)
-		for _, obj := range hapiObjects(lines, i, end) {
-			out = append(out, hapiRoutes(obj.text, obj.line, conf)...)
+		objs := c.Args
+		if a := c.Args[0]; v.code[a.Start] == '[' {
+			objs = v.splitArgs(a.Start+1, a.End-1)
+		}
+		for _, o := range objs {
+			if v.code[o.Start] == '{' {
+				out = append(out, hapiRoutes(v.arg(o), v.line(o.Start), conf, plugins.prefix(c.NameStart), consts)...)
+			}
 		}
 	}
 	return out
 }
 
-type hapiObject struct {
-	text string
-	line int
-}
-
-// hapiObjects splits the route call spanning lines[from..to] into its
-// top-level `{...}` objects, each with the 1-based line it opens on.
-func hapiObjects(lines []string, from, to int) []hapiObject {
-	var out []hapiObject
-	var cur strings.Builder
-	depth, start := 0, 0
-	for j := from; j <= to && j < len(lines); j++ {
-		for _, r := range lines[j] {
-			if r == '{' {
-				if depth == 0 {
-					start = j + 1
-					cur.Reset()
-				}
-				depth++
-			}
-			if depth > 0 {
-				cur.WriteRune(r)
-			}
-			if r == '}' && depth > 0 {
-				depth--
-				if depth == 0 {
-					out = append(out, hapiObject{text: cur.String(), line: start})
-				}
-			}
-		}
-		if depth > 0 {
-			cur.WriteByte(' ')
-		}
-	}
-	return out
-}
-
-func hapiRoutes(obj string, line int, conf model.Confidence) []Route {
-	pm := hapiPath.FindStringSubmatch(obj)
+// hapiRoutes reads one route object; prefix is that of the plugin it is in.
+func hapiRoutes(obj string, line int, conf model.Confidence, prefix string, consts *constSet) []Route {
+	ov := newCodeView(obj, scanJS)
+	ov.build()
+	expr, hasPath := jsObjectValue(ov, scanArg{0, len(obj)}, "path")
 	mm := hapiMethod.FindStringSubmatch(obj)
-	if pm == nil || mm == nil {
+	if !hasPath || mm == nil {
 		return nil
 	}
+	p := consts.path(expr)
 	methods := mm[2:3]
 	if mm[1] != "" {
 		methods = nil
@@ -114,8 +86,9 @@ func hapiRoutes(obj string, line int, conf model.Confidence) []Route {
 			continue
 		}
 		out = append(out, Route{
-			Method: verb, Path: pm[1], Handler: handler,
-			Framework: FrameworkHapi, Line: line, Confidence: conf,
+			Method: verb, Path: joinRoutePath(prefix, p.val), Handler: handler,
+			Unresolved: unreadNote(readPath{full: true}, p, readPath{full: true}),
+			Framework:  FrameworkHapi, Line: line, Confidence: conf,
 		})
 	}
 	return out

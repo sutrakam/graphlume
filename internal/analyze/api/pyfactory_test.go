@@ -1,6 +1,7 @@
 package api
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -162,10 +163,16 @@ func TestExpandPyFactory(t *testing.T) {
 		}
 	}
 
-	// A prefix the call does not state: the mount is unknown, nothing is guessed.
-	if _, _, ok := ExpandPyFactory([]byte(factorySrc), "build_queue_router",
-		[]string{`prefix=settings.prefix`}, nil); ok {
-		t.Error("a prefix read at run time was expanded")
+	// A prefix the call does not state is not guessed: it is shown as unread.
+	routes, _, ok = ExpandPyFactory([]byte(factorySrc), "build_queue_router",
+		[]string{`prefix=settings.prefix`}, nil)
+	if !ok || len(routes) == 0 {
+		t.Fatal("expansion refused")
+	}
+	for _, r := range routes {
+		if !strings.HasPrefix(r.Path, "/"+UnreadPart) || r.Confidence == model.ConfidenceHigh {
+			t.Errorf("%s %s: want an unread prefix, not high", r.Signature(), r.Confidence)
+		}
 	}
 
 	// A factory declaring routes on the router it is passed names that router.

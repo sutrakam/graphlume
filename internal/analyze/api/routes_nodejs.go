@@ -16,8 +16,6 @@ var (
 	nodeHTTPVerb   = relazy.New(`\bmethod\s*===?\s*['"]([A-Za-z]+)['"]`)
 
 	honoImport = relazy.New(`['"]hono(?:/[\w-]+)?['"]`)
-	honoRoute  = relazy.New(`\b([A-Za-z_$][\w$]*)\s*\.\s*route\s*\(\s*['"]([^'"]*)['"]\s*,\s*([A-Za-z_$][\w$]*)\s*\)`)
-	honoOn     = relazy.New(`\b[A-Za-z_$][\w$]*\s*\.\s*on\s*\(\s*['"](\w+)['"]\s*,\s*['"]([^'"]+)['"]`)
 
 	expoAPIFile = relazy.New(`^(.*)\+api\.(?:ts|tsx|js|jsx|mjs)$`)
 )
@@ -54,32 +52,45 @@ func extractNodeHTTP(lines []string) []Route {
 
 // extractHono reads Hono apps. The call shapes are Express's (`app.get('/x',
 // handler)`), so the routes come from there once the file is proven to import
-// Hono; `app.route('/prefix', sub)` prefixes the sub-app's routes within the
-// file, and `app.on('GET', '/x', h)` is read directly.
+// Hono, with the prefixes `app.route('/prefix', sub)` and basePath() give
+// them; `app.on('GET', '/x', h)`, whose methods and paths may each be a list,
+// is read here.
 func extractHono(lines []string) []Route {
 	src := strings.Join(lines, "\n")
 	if !honoImport.MatchString(src) {
 		return nil
 	}
-	prefixes := map[string]string{}
-	for _, m := range honoRoute.FindAllStringSubmatch(src, -1) {
-		prefixes[m[3]] = joinRoutePath(prefixes[m[1]], m[2])
-	}
-	receivers := ExpressRouters([]byte(src)).Receivers
 	var out []Route
 	for _, r := range extractExpress(lines) {
 		r.Framework = FrameworkHono
-		if pfx := prefixes[receivers[r.Line]]; pfx != "" {
-			r.Path = joinRoutePath(pfx, r.Path)
-		}
 		out = append(out, r)
 	}
-	for i, line := range lines {
-		if m := honoOn.FindStringSubmatch(line); m != nil && httpMethods[strings.ToUpper(m[1])] {
-			out = append(out, Route{
-				Method: strings.ToUpper(m[1]), Path: m[2], Framework: FrameworkHono,
-				Line: i + 1, Confidence: model.ConfidenceHigh,
-			})
+	if !strings.Contains(src, ".on(") {
+		return out
+	}
+	v := newCodeView(src, scanJS)
+	consts := readConsts(v)
+	prefixes := ExpressRouters([]byte(src)).Prefixes
+	for _, c := range v.allCalls() {
+		if c.Name != "on" || c.RecvStart >= c.NameStart || len(c.Args) < 3 {
+			continue
+		}
+		for _, method := range consts.pathList(v.arg(c.Args[0])) {
+			verb := strings.ToUpper(method.val)
+			if !httpMethods[verb] {
+				continue
+			}
+			for _, p := range consts.pathList(v.arg(c.Args[1])) {
+				r := Route{
+					Method: verb, Path: joinRoutePath(prefixes[v.recv(c)], p.val), Framework: FrameworkHono,
+					Line: v.line(c.NameStart), Confidence: model.ConfidenceHigh,
+					Unresolved: unreadNote(readPath{full: true}, p, readPath{full: true}),
+				}
+				var in inlineAt
+				r.Handler, in = expressHandler(v, c.Args[len(c.Args)-1], 2)
+				r.setInline(in)
+				out = append(out, r)
+			}
 		}
 	}
 	return out

@@ -251,7 +251,7 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 		} else if route.Router != first && route.Router != "" {
 			fqn = QualifiedEndpointFQN(path, sig, route.Router)
 		}
-		doc := ""
+		doc := route.Unresolved
 		if route.Runtime {
 			doc = api.RuntimeRouteDoc
 		}

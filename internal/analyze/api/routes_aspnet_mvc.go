@@ -17,7 +17,7 @@ import (
 // ending in Controller, or a Controller base type.
 
 var (
-	mvcAttr       = relazy.New(`\[\s*(Http(?:Get|Post|Put|Patch|Delete)|Route|ApiController|Area)\b\s*(?:\(\s*(?:template\s*[:=]\s*)?(?:"([^"]*)")?[^)]*\))?\s*[\],]`)
+	mvcAttr       = relazy.New(`\[\s*(Http(?:Get|Post|Put|Patch|Delete)|Route|ApiController|Area)\b\s*(?:\(\s*(?:template\s*[:=]\s*)?((?:"[^"]*"|[^)"])*)\))?\s*[\],]`)
 	mvcClassDecl  = relazy.New(`\bclass\s+(\w+)\s*(?::\s*([^{]*))?`)
 	mvcMethodDecl = relazy.New(`^\s*(?:(?:public|protected|private|internal|static|virtual|override|async|sealed|new)\s+)*[\w<>\[\],.?]+\s+(\w+)\s*(?:<[^>]*>)?\s*\(`)
 )
@@ -31,9 +31,17 @@ type mvcAttrs struct {
 	line     int
 }
 
-func mvcRead(line string, a *mvcAttrs, lineNo int) bool {
+func mvcRead(line string, a *mvcAttrs, lineNo int, consts func() *constSet) bool {
 	found := false
 	for _, m := range mvcAttr.FindAllStringSubmatch(line, -1) {
+		// The template is the positional argument; Name = "x" and Order = 1
+		// name something else.
+		tmpl := ""
+		if expr, ok := annotationArg(splitTopLevelArgs(m[2] + ")")); ok {
+			if tmpl, ok = stringLiteral(expr, scanCSharp); !ok {
+				tmpl = consts().path(expr).val
+			}
+		}
 		found = true
 		if a.line == 0 {
 			a.line = lineNo
@@ -42,10 +50,10 @@ func mvcRead(line string, a *mvcAttrs, lineNo int) bool {
 		case m[1] == "ApiController":
 			a.api = true
 		case m[1] == "Route":
-			a.route, a.hasRoute = m[2], true
+			a.route, a.hasRoute = tmpl, true
 		case strings.HasPrefix(m[1], "Http"):
 			a.verbs = append(a.verbs, strings.ToUpper(strings.TrimPrefix(m[1], "Http")))
-			a.paths = append(a.paths, m[2])
+			a.paths = append(a.paths, tmpl)
 		}
 	}
 	return found
@@ -61,6 +69,13 @@ func extractAspNetMVC(lines []string) []Route {
 	var pending mvcAttrs
 	var classPrefix, className string
 	isController := false
+	var set *constSet
+	consts := func() *constSet {
+		if set == nil {
+			set = readConsts(newCodeView(strings.Join(lines, "\n"), scanCSharp))
+		}
+		return set
+	}
 
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
@@ -68,7 +83,7 @@ func extractAspNetMVC(lines []string) []Route {
 			continue
 		}
 		if strings.HasPrefix(trimmed, "[") {
-			mvcRead(trimmed, &pending, i+1)
+			mvcRead(trimmed, &pending, i+1, consts)
 			continue
 		}
 		if m := mvcClassDecl.FindStringSubmatch(trimmed); m != nil && !strings.Contains(trimmed, "=") {
