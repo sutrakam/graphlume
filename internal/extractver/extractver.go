@@ -4,7 +4,8 @@
 // A content hash proves a file's source did not change; it cannot prove that
 // this build extracts the same rows from it. Until this package, any build
 // change re-parsed every file (pipeline.diffAgainst). With it, a file is
-// trusted when the version recorded with it equals Of(its language) now.
+// trusted when the version recorded with it is Of(its language) now, or a
+// later one: see Stale. Versions only go up, and an entry is never removed.
 //
 // Bump Shared when a change can alter rows for every language (the walker,
 // the registry's row shape, the analyze core). Bump one entry of perLanguage
@@ -15,6 +16,7 @@ package extractver
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -563,12 +565,16 @@ const Shared = "15"
 // rust 10: calls are read in every macro but those that hold another
 // language. sql 3: psql's own lines and COPY's rows are blanked before the
 // script is read.
+//
+// gettext 3: no rows change. Its number stays above the one for files of no
+// language (""), because a catalogue an earlier build could not name carries
+// that one, and Stale tells earlier from later by the number.
 var perLanguage = map[string]int{"gomod": 1, "go": 12, "java": 6, "python": 9, "typescript": 14, "c_sharp": 9, "tsx": 13,
 	"javascript": 12, "rust": 10, "cpp": 11, "cuda": 6, "hlsl": 4, "php": 6, "scala": 7, "crystal": 3, "apex": 3, "d": 5,
 	"ruby": 5, "kotlin": 8, "c": 9, "lua": 4, "dart": 6, "elixir": 5, "haskell": 5, "objc": 11, "bash": 2, "zig": 3, "julia": 2,
 	"swift": 8, "vue": 5, "svelte": 5, "astro": 5, "fortran": 3, "fsharp": 2, "gdscript": 2, "graphql": 1, "matlab": 1,
 	"ocaml": 2, "powershell": 1, "perl": 2, "r": 2, "erlang": 1, "clojure": 3, "caddy": 1, "disassembly": 1, "jq": 1, "nim": 1,
-	"markdown": 1, "yaml": 1, "json": 2, "toml": 1, "properties": 1, "xml": 1, "gettext": 1, "cairo": 2, "cobol": 1, "authzed": 1,
+	"markdown": 1, "yaml": 1, "json": 2, "toml": 1, "properties": 1, "xml": 1, "gettext": 3, "cairo": 2, "cobol": 1, "authzed": 1,
 	"arduino": 1, "thrift": 1, "commonlisp": 3, "hack": 1, "mojo": 1, "scheme": 1, "squirrel": 2, "v": 2, "starlark": 2,
 	"jinja2": 1, "pascal": 2, "haxe": 1, "solidity": 1, "html": 1, "sql": 3, "glsl": 1, "": 2, "hyprlang": 1, "llvm": 1,
 	"linkerscript": 1, "rst": 1, "elisp": 1, "fish": 1, "rego": 1}
@@ -595,8 +601,35 @@ func ForFile(language, path string) string {
 // versioned as well: which files have one is decided by the build that read
 // it. The question is only for a file that was read; one the walk skipped
 // without reading (binary, over the size limit) has nothing to go stale.
+//
+// A version later than this build's is not stale. Two builds can hold one
+// index at once (a server started before an upgrade, a watcher started after
+// it), and if each read again what the other had read, neither would finish.
+// The later build's rows are kept; a full rebuild replaces them.
 func Stale(version, language, path string) bool {
-	return version != ForFile(language, path)
+	mine := ForFile(language, path)
+	if version == mine {
+		return false
+	}
+	shared, lang, ok := parseVersion(version)
+	if !ok {
+		return true
+	}
+	myShared, myLang, _ := parseVersion(mine)
+	return shared < myShared || shared == myShared && lang < myLang
+}
+
+// parseVersion reads the two numbers of a version Of wrote.
+func parseVersion(v string) (shared, lang int, ok bool) {
+	a, b, _ := strings.Cut(v, ".")
+	shared, err := strconv.Atoi(a)
+	if err != nil {
+		return 0, 0, false
+	}
+	if lang, err = strconv.Atoi(b); err != nil {
+		return 0, 0, false
+	}
+	return shared, lang, true
 }
 
 // textFormat names the format of a file no grammar claims that is still read

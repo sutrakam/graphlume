@@ -15,6 +15,7 @@ import (
 	"github.com/sutrakam/graphlume/internal/capability"
 	"github.com/sutrakam/graphlume/internal/capability/redirect"
 	devctx "github.com/sutrakam/graphlume/internal/context"
+	"github.com/sutrakam/graphlume/internal/extractver"
 	"github.com/sutrakam/graphlume/internal/graph"
 	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 	"github.com/sutrakam/graphlume/internal/registry"
@@ -130,6 +131,14 @@ func staleAgainst(ctx stdctx.Context, reg *registry.Registry, runID int64, runni
 	case run.ProducerVersion == "":
 		return "This index does not record which build wrote it, so whether its " +
 			"resolution rules match this binary is unknown. Re-index to be sure."
+	case extractver.NewerBuild(run.ProducerVersion, running):
+		// `graphlume index` leaves a later build's work alone, so the advice
+		// is not to re-index.
+		return fmt.Sprintf("This index was written by graphlume %s and you are running %s, "+
+			"an earlier build. Resolution rules change between builds, so these results may come from "+
+			"different rules than this binary would produce. Upgrade graphlume, or rebuild the index "+
+			"with this build: graphlume index --full.",
+			run.ProducerVersion, running)
 	case run.ProducerVersion != running:
 		return fmt.Sprintf("This index was written by graphlume %s and you are running %s. "+
 			"Resolution rules change between builds, so these results may come from "+

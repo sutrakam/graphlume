@@ -210,8 +210,8 @@ func DiffWith(
 // version-crossing rule is testable without a second binary.
 //
 // THE RULE: a file is reused when its content hash matches AND the extractor
-// version recorded on it equals extractver.ForFile(its language, its path)
-// for this build (extractorStale).
+// version recorded on it is extractver.ForFile(its language, its path) for
+// this build, or a later one (extractorStale).
 //
 // The hash answers "did the source change". The recorded version answers
 // "would this build extract the same rows from it". A file indexed before the
@@ -333,7 +333,7 @@ func diffAgainst(
 }
 
 // extractorStale reports whether an indexed file must be read again because
-// this build's extractor is not the one that read it. A file the walk skipped
+// an earlier extractor than this build's read it. A file the walk skipped
 // without naming a language (binary, over the size limit) was not read, and
 // its record says nothing an extractor could change.
 func extractorStale(f *model.File) bool {
@@ -1327,6 +1327,12 @@ func refresh(
 	run, err := reg.Run(ctx, runID)
 	if err != nil {
 		return IncrementalStats{}, 0, false, fmt.Errorf("read run %d: %w", runID, err)
+	}
+	if extractver.NewerBuild(run.ProducerVersion, opts.RunningAs) {
+		// A later build is at work on this index too. Its stamp stays: taking
+		// it would queue every file again, for that build to take back on its
+		// next pass. This pass still applies what changed on disk.
+		opts.RunningAs = run.ProducerVersion
 	}
 	restamped := false
 	if opts.RunningAs != "" && run.ProducerVersion != opts.RunningAs {

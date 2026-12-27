@@ -1122,6 +1122,13 @@ different build says so on stderr. Run `graphlume index && graphlume resolve` to
 refresh. The warning never appears on stdout, so it cannot contaminate `--json`
 output a script is parsing.
 
+When the index was written by a **later** build than the one you are running,
+`graphlume index` takes in your edits but leaves the rest as the later build
+wrote it, so a server started before an upgrade and a watcher started after it
+do not keep redoing each other's work. Upgrade the older one (restart a
+long-running `serve` or `watch`), or rebuild with the build you want:
+`graphlume index --full`.
+
 A variant says the index **does not record** which build wrote it. That is an
 index created before the stamp existed. It is a different claim from a version
 mismatch — unknown provenance rather than known staleness — and it is reported
