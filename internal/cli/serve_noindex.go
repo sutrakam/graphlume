@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/sutrakam/graphlume/internal/config"
 	"github.com/sutrakam/graphlume/internal/graph"
@@ -317,7 +318,20 @@ func (p *pendingServer) steps() []string {
 // cdTarget renders the project root for a `cd` a person will paste. Double
 // quotes, and only when the path needs them: they mean the same thing to a
 // POSIX shell, PowerShell and cmd.exe, which single quotes do not.
+//
+// Double quotes still let some characters act, and a folder's name can come
+// from a clone. A POSIX path holding one is single-quoted. No quoting of a
+// Windows path is safe in both of its shells, so there the folder is left for
+// the reader to fill in from the line that names it.
 func cdTarget(path string) string {
+	if strings.HasPrefix(path, "/") {
+		if strings.ContainsAny(path, "$`\"\\!|<>*?#") || strings.ContainsFunc(path, unicode.IsControl) {
+			return shellQuote(path)
+		}
+	} else if strings.ContainsAny(path, "$`%\"\u201c\u201d\u201e") || // PowerShell ends a string at a curly quote too
+		strings.ContainsFunc(path, unicode.IsControl) {
+		return `"<the project folder>"`
+	}
 	if !strings.ContainsAny(path, " \t&()[]{}^=;!'+,`~") {
 		return path
 	}

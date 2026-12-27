@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -155,6 +156,46 @@ func TestCdTargetQuotesOnlyWhenNeeded(t *testing.T) {
 	} {
 		if got := cdTarget(in); got != want {
 			t.Errorf("cdTarget(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A folder's name is not the user's to vouch for (a clone brings it), and the
+// command it is put in is pasted or run by an agent: nothing in the name may
+// reach the shell as anything but the name.
+func TestCdTargetNeverLetsAFolderNameRunACommand(t *testing.T) {
+	parallelTest(t)
+	base := t.TempDir()
+	for _, name := range []string{
+		"$(touch pwned)", "`touch pwned`", "a|touch pwned", `a"; touch pwned; "`, "a;touch pwned", "a&touch pwned",
+		"it's $(touch pwned)", "a>pwned", "a\ntouch pwned", `trailing\`, "${HOME}", "plain", "with space", "it's",
+	} {
+		dir := filepath.Join(base, name)
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Skipf("this file system refuses the name %q: %v", name, err)
+		}
+		sh := exec.Command("/bin/sh", "-c", "cd "+cdTarget(dir)+" && pwd -P")
+		sh.Dir = base
+		out, err := sh.CombinedOutput()
+		want, werr := filepath.EvalSymlinks(dir)
+		if werr != nil {
+			t.Fatal(werr)
+		}
+		if err != nil || string(out) != want+"\n" {
+			t.Errorf("cd %s went to %q (%v), want %q", cdTarget(dir), out, err, want)
+		}
+	}
+	for _, where := range []string{base, filepath.Join(base, "plain")} {
+		if _, err := os.Stat(filepath.Join(where, "pwned")); err == nil {
+			t.Error("a folder name ran a command")
+		}
+	}
+	// No one quoting is safe in both PowerShell and cmd.exe, so such a path is
+	// left out of the command; the answer names it on a line of its own.
+	for _, in := range []string{`C:\$(calc)`, "C:\\`calc", `C:\%PATH%`,
+		"C:\\a\u201d;calc;\u201c", "C:\\a\u201e;calc;\u201e"} {
+		if got := cdTarget(in); strings.ContainsAny(got, "$`%\u201c\u201d\u201e") {
+			t.Errorf("cdTarget(%q) = %s", in, got)
 		}
 	}
 }
