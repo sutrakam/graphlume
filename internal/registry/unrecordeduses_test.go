@@ -11,7 +11,7 @@ import (
 
 func occurrenceLines(text, name, lang string) []int {
 	var out []int
-	for _, o := range codeOccurrences(text, name, lang) {
+	for _, o := range codeOccurrences(&pacer{ctx: context.Background()}, text, name, lang) {
 		out = append(out, o.line)
 	}
 	return out
@@ -83,7 +83,7 @@ func TestUnrecordedUsesOfAGoField(t *testing.T) {
 // names the package.
 func TestAGoFieldIsNotAPackagesName(t *testing.T) {
 	text := "package p\n\nimport \"x/os\"\nimport geo \"y/z\"\n\ntype C struct { Dist int }\n\nfunc e(c C) int {\n\treturn os.Dist +\n\t\tgeo.Dist +\n\t\tc.os.Dist +\n\t\tz.Dist\n}\n"
-	got, _ := unrecordedLines(text, "Dist", "field", "go", "a.go", []DefSpan{{Path: "a.go", From: 6, To: 6}}, nil)
+	got, _, _ := unrecordedLines(context.Background(), text, "Dist", "field", "go", "a.go", []DefSpan{{Path: "a.go", From: 6, To: 6}}, nil)
 	if want := []int{11, 12}; !reflect.DeepEqual(got, want) {
 		t.Errorf("lines %v, want %v", got, want)
 	}
@@ -113,7 +113,7 @@ func TestUnrecordedUsesCountsTheUsesOnALine(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("recordedUses: ok %v err %v", ok, err)
 	}
-	got, sameLine := unrecordedLines(text, "Dist", "field", "go", "a.go", []DefSpan{{Path: "a.go", From: 2, To: 2}}, recorded)
+	got, sameLine, _ := unrecordedLines(context.Background(), text, "Dist", "field", "go", "a.go", []DefSpan{{Path: "a.go", From: 2, To: 2}}, recorded)
 	if want := []int{3}; !reflect.DeepEqual(got, want) || sameLine != 1 {
 		t.Errorf("unrecorded lines %v and %d on a listed line, want %v and 1", got, sameLine, want)
 	}
@@ -123,7 +123,7 @@ func TestUnrecordedUsesCountsTheUsesOnALine(t *testing.T) {
 // its parameters is a use. An import and a closing tag are not uses.
 func TestUnrecordedUsesOfAType(t *testing.T) {
 	line := func(text, name, kind, lang string, from int) []int {
-		lines, _ := unrecordedLines(text, name, kind, lang, "f", []DefSpan{{Path: "f", From: from, To: from}}, nil)
+		lines, _, _ := unrecordedLines(context.Background(), text, name, kind, lang, "f", []DefSpan{{Path: "f", From: from, To: from}}, nil)
 		return lines
 	}
 	if got := line("package p\ntype C struct{}\nfunc (c *C) A() {}\nfunc (c *C) B(o C) {}\nvar x = C{}\n", "C", "class", "go", 2); !reflect.DeepEqual(got, []int{4, 5}) {

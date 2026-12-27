@@ -86,7 +86,10 @@ func (r *Registry) UnrecordedUses(ctx context.Context, runID int64, name, kind, 
 		if err := rows.Scan(&path, &lang, &text); err != nil {
 			return UnrecordedMentions{}, fmt.Errorf("registry: uses of %q: scan: %w", name, err)
 		}
-		lines, sameLine := unrecordedLines(text, name, kind, lang, path, defs, recorded)
+		lines, sameLine, err := unrecordedLines(ctx, text, name, kind, lang, path, defs, recorded)
+		if err != nil {
+			return UnrecordedMentions{}, fmt.Errorf("registry: uses of %q: %w", name, err)
+		}
 		for _, l := range lines {
 			places = append(places, Place{Path: path, Line: l})
 		}
@@ -181,28 +184,34 @@ func (r *Registry) recordedUses(ctx context.Context, runID int64, name string) (
 // unrecordedLines returns the lines of one file that use name more often than
 // the index recorded there, and how many uses share a line a compiler read
 // with a use that has the row.
-func unrecordedLines(text, name, kind, lang, path string, defs []DefSpan, recorded map[Place]*lineRecord) (lines []int, sameLine int) {
-	found := codeOccurrences(text, name, lang)
-	if len(found) == 0 {
-		return nil, 0
+func unrecordedLines(ctx context.Context, text, name, kind, lang, path string, defs []DefSpan, recorded map[Place]*lineRecord) (lines []int, sameLine int, err error) {
+	pace := &pacer{ctx: ctx}
+	found := codeOccurrences(pace, text, name, lang)
+	if pace.err != nil || len(found) == 0 {
+		return nil, 0, pace.err
 	}
 	declared := map[int]bool{} // index into found
 	for _, d := range defs {
 		if d.Path != path {
 			continue
 		}
-		for i, o := range found {
-			if o.line >= d.From && o.line <= d.To && !declared[i] {
-				declared[i] = true
-				break
-			}
+		i := sort.Search(len(found), func(i int) bool { return found[i].line >= d.From })
+		for i < len(found) && declared[i] {
+			i++
+		}
+		if i < len(found) && found[i].line <= d.To {
+			declared[i] = true
 		}
 	}
 	imports := importLineSet(text)
+	grammar := newUseGrammar(text, name, kind, lang)
 	uses := map[int]int{}
 	var order []int
 	for i, o := range found {
-		if declared[i] || imports[o.line] || !isUse(text, o.at, name, kind, lang) {
+		if !pace.step(len(name)) {
+			return nil, 0, pace.err
+		}
+		if declared[i] || imports[o.line] || !grammar.isUse(o.at) {
 			continue
 		}
 		if uses[o.line] == 0 {
@@ -219,36 +228,85 @@ func unrecordedLines(text, name, kind, lang, path string, defs []DefSpan, record
 			sameLine += max(0, uses[l]-len(rec.edges))
 		}
 	}
-	return lines, sameLine
+	return lines, sameLine, nil
+}
+
+// pacer lets a scan of a large file notice that its time is up: it asks the
+// context once for every so many bytes of work.
+type pacer struct {
+	ctx  context.Context
+	work int
+	err  error
+}
+
+const paceBytes = 64 << 10
+
+// step records n bytes of work and is false once the context is done.
+func (p *pacer) step(n int) bool {
+	if p.work += n; p.work >= paceBytes && p.err == nil {
+		p.work = 0
+		p.err = p.ctx.Err()
+	}
+	return p.err == nil
+}
+
+// useGrammar tells a use from what the grammar of the language says is none.
+// What it needs of the file it reads once: a name can occur in one file a
+// hundred thousand times.
+type useGrammar struct {
+	text, name, kind, lang string
+
+	packages map[string]bool // what a Go file calls the packages it imports
+
+	// The line of the last occurrence asked about, and the first `)` at or
+	// after the last receiver's line: len(text) when there is none.
+	last, line, closing int
+}
+
+func newUseGrammar(text, name, kind, lang string) *useGrammar {
+	g := &useGrammar{text: text, name: name, kind: kind, lang: lang, closing: -1}
+	if lang == "go" && kind == "field" {
+		g.packages = goPackageNames(text)
+	}
+	return g
 }
 
 // isUse leaves out an occurrence the grammar of the language says is no use of
-// a definition of this kind.
-func isUse(text string, at int, name, kind, lang string) bool {
+// a definition of this kind. It is asked about the occurrences in order.
+func (g *useGrammar) isUse(at int) bool {
+	text := g.text
 	if at >= 2 && text[at-2:at] == "</" { // the end of an element its opening tag used
 		return false
 	}
-	if lang != "go" {
+	if g.lang != "go" {
 		return true
 	}
-	if kind == "field" {
-		if q := selectorBase(text[:at]); q != "" && importsGoPackage(text, q) {
+	if g.kind == "field" {
+		if g.packages[selectorBase(text[:at])] {
 			return false // os.Args is a name of a package, never a field
 		}
 		// Go reaches a field through a selector or names it as a key of a
 		// composite literal, and in no other way: a bare name is a local.
 		before := strings.TrimRight(text[:at], " \t\r\n")
-		after := strings.TrimLeft(text[at+len(name):], " \t")
+		after := strings.TrimLeft(text[at+len(g.name):], " \t")
 		return strings.HasSuffix(before, ".") && !strings.HasSuffix(before, "..") ||
 			strings.HasPrefix(after, ":") && !strings.HasPrefix(after, ":=")
 	}
 	// The receiver of a method belongs to the method's declaration.
-	start := strings.LastIndexByte(text[:at], '\n') + 1
-	if !strings.HasPrefix(text[start:], "func (") {
+	if j := strings.LastIndexByte(text[g.last:at], '\n'); j >= 0 {
+		g.line = g.last + j + 1
+	}
+	g.last = at
+	if !strings.HasPrefix(text[g.line:], "func (") {
 		return true
 	}
-	end := strings.IndexByte(text[start:], ')')
-	return end < 0 || at > start+end
+	if g.closing < g.line {
+		g.closing = len(text)
+		if j := strings.IndexByte(text[g.line:], ')'); j >= 0 {
+			g.closing = g.line + j
+		}
+	}
+	return g.closing == len(text) || at > g.closing
 }
 
 // selectorBase is x for text ending in `x.`, where x is a plain name and not
@@ -268,13 +326,14 @@ func selectorBase(before string) string {
 	return before[i:]
 }
 
-// importsGoPackage reports whether a Go file imports a package it calls name:
-// under that name, or with that last path element.
-func importsGoPackage(text, name string) bool {
+// goPackageNames is what a Go file calls each package it imports: the name it
+// gives it, or else the last element of its path.
+func goPackageNames(text string) map[string]bool {
 	head := text
 	if i := strings.Index(text, "\nfunc "); i >= 0 {
 		head = text[:i]
 	}
+	out := map[string]bool{}
 	for _, line := range strings.Split(head, "\n") {
 		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "import "))
 		alias, path, ok := strings.Cut(line, "\"")
@@ -282,12 +341,15 @@ func importsGoPackage(text, name string) bool {
 		if !ok || !closed || rest != "" && !strings.HasPrefix(strings.TrimSpace(rest), "//") {
 			continue
 		}
-		alias = strings.TrimSpace(alias)
-		if alias == name || alias == "" && (path == name || strings.HasSuffix(path, "/"+name)) {
-			return true
+		name := strings.TrimSpace(alias)
+		if name == "" {
+			name = path[strings.LastIndexByte(path, '/')+1:]
+		}
+		if name != "" {
+			out[name] = true
 		}
 	}
-	return false
+	return out
 }
 
 type occurrence struct{ line, at int }
@@ -326,7 +388,10 @@ func commentStyleOf(lang string) commentStyle {
 // Where the text leaves a doubt (a quote that is not closed on its line) it is
 // read as code: an extra place is shown as unconfirmed, a missing one would
 // let an answer claim to be complete.
-func codeOccurrences(text, name, lang string) []occurrence {
+//
+// Every byte is read a fixed number of times, however the file is written. A
+// scan that pace stopped returns what it had, and pace.err says so.
+func codeOccurrences(pace *pacer, text, name, lang string) []occurrence {
 	if name == "" || !strings.Contains(text, name) {
 		return nil
 	}
@@ -334,13 +399,22 @@ func codeOccurrences(text, name, lang string) []occurrence {
 	var out []occurrence
 	line, start := 1, 0
 	lineAt := func(from, to int) int { return line + strings.Count(text[from:to], "\n") }
-	eol := func(i int) int {
-		if j := strings.IndexByte(text[i:], '\n'); j >= 0 {
-			return i + j
+	lineEnd := -1
+	eol := func(i int) int { // asked in order, so the last answer holds until it is passed
+		if i > lineEnd {
+			lineEnd = len(text)
+			if j := strings.IndexByte(text[i:], '\n'); j >= 0 {
+				lineEnd = i + j
+			}
 		}
-		return len(text)
+		return lineEnd
 	}
-	for i := 0; i < len(text); {
+	quotes := quoteScan{pace: pace, text: text, lang: lang}
+	for i, from := 0, 0; i < len(text); {
+		if !pace.step(i - from) {
+			return out
+		}
+		from = i
 		c := text[i]
 		if i == start && !style.slash && !style.hash && !style.dash && commentOnly(text[i:eol(i)]) {
 			i = eol(i)
@@ -366,19 +440,25 @@ func codeOccurrences(text, name, lang string) []occurrence {
 		case style.dash && strings.HasPrefix(text[i:], "--"):
 			i = eol(i)
 		case c == '"' || c == '\'' || c == '`':
-			end := stringEnd(text, i, eol(i), lang)
+			end := quotes.end(i, eol(i))
 			if end < 0 {
 				i++
 				continue
 			}
+			inside := newInterpolation(text, i, lang)
 			for j := i + 1; j < end; {
 				k := strings.Index(text[j:end], name)
 				if k < 0 {
 					break
 				}
 				k += j
-				if wholeIdentifier(text, k, name, lang, true) && interpolated(text[i+1:k], lang, c) {
-					out = append(out, occurrence{line: lineAt(i, k), at: k})
+				if !pace.step(k + len(name) - j) {
+					return out
+				}
+				if wholeIdentifier(text, k, name, lang, true) && inside.at(k) {
+					line = lineAt(i, k)
+					i = k
+					out = append(out, occurrence{line: line, at: k})
 				}
 				j = k + len(name)
 			}
@@ -394,31 +474,37 @@ func codeOccurrences(text, name, lang string) []occurrence {
 	return out
 }
 
-// stringEnd is the offset past the string that opens at i, or -1 when the
-// quote opens none.
-func stringEnd(text string, i, eol int, lang string) int {
-	q := text[i]
-	if q == '`' {
-		if !backtickStrings[lang] {
-			return -1
-		}
-		for j := i + 1; j < len(text); j++ {
-			if text[j] == '\\' && lang != "go" {
-				j++
-			} else if text[j] == '`' {
-				return j + 1
-			}
-		}
+// quoteScan finds where the strings of a file end.
+type quoteScan struct {
+	pace       *pacer
+	text, lang string
+
+	// open is, for each quote, the offset before which a scan found no closing
+	// one. A later quote of the kind in that stretch was passed as escaped, so
+	// a scan from it reads the same characters and finds none either.
+	open [128]int
+}
+
+// end is the offset past the string that opens at i, or -1 when the quote
+// opens none. eol is the end of its line.
+func (s *quoteScan) end(i, eol int) int {
+	text, q := s.text, s.text[i]
+	if i < s.open[q] {
 		return -1
 	}
-	if triple := strings.Repeat(string(q), 3); strings.HasPrefix(text[i:], triple) {
-		if j := strings.Index(text[i+3:], triple); j >= 0 {
+	limit, escapes := eol, true
+	if q == '`' {
+		if !backtickStrings[s.lang] {
+			return -1
+		}
+		limit, escapes = len(text), s.lang != "go"
+	} else if i+2 < len(text) && text[i+1] == q && text[i+2] == q {
+		if j := strings.Index(text[i+3:], text[i:i+3]); j >= 0 {
 			return i + 3 + j + 3
 		}
 		return -1
 	}
-	limit := eol
-	if q == '\'' && !stringApostrophe[lang] {
+	if q == '\'' && !stringApostrophe[s.lang] {
 		limit = min(eol, i+12) // the longest character escape
 		if i+1 < eol && text[i+1] != '\\' {
 			limit = min(eol, i+6) // one character, in up to four bytes
@@ -428,11 +514,17 @@ func stringEnd(text string, i, eol int, lang string) int {
 		}
 	}
 	for j := i + 1; j < limit; j++ {
-		if text[j] == '\\' {
+		if !s.pace.step(1) {
+			return -1
+		}
+		if escapes && text[j] == '\\' {
 			j++
 		} else if text[j] == q {
 			return j + 1
 		}
+	}
+	if limit == eol || q == '`' {
+		s.open[q] = limit
 	}
 	return -1
 }
@@ -441,21 +533,52 @@ func stringEnd(text string, i, eol int, lang string) int {
 var plainStrings = map[string]bool{"java": true, "c": true, "cpp": true, "objc": true, "cuda": true,
 	"arduino": true, "lua": true, "haskell": true, "ocaml": true, "erlang": true, "clojure": true, "commonlisp": true}
 
-// interpolated reports whether a position in a string opened by quote is code:
-// before is the string's text up to it.
-func interpolated(before, lang string, quote byte) bool {
-	open := func(from, to string) bool { return strings.LastIndex(before, from) > strings.LastIndex(before, to) }
+// interpolation tells which places in one string are code. It is asked about
+// them in order and reads the string once.
+type interpolation struct {
+	text        string
+	begin, seen int    // where the string's text begins, and how far it was read
+	open, close string // the marks around code; no open mark when there are none
+	sigils      []string
+	inside      bool // the last mark before seen is an open one
+}
+
+// newInterpolation is for the string whose opening quote is at i.
+func newInterpolation(text string, i int, lang string) *interpolation {
+	s := &interpolation{text: text, begin: i + 1, seen: i + 1}
 	switch {
 	case lang == "go": // no interpolation; the text of a template is read by name
-		return open("{{", "}}")
-	case plainStrings[lang] || backtickStrings[lang] && quote != '`':
-		return false
+		s.open, s.close = "{{", "}}"
+	case plainStrings[lang] || backtickStrings[lang] && text[i] != '`':
 	case lang == "swift":
-		return open("\\(", ")")
+		s.open, s.close = "\\(", ")"
 	case lang == "php" || lang == "hack":
-		return strings.HasSuffix(before, "->") || strings.HasSuffix(before, "$") || open("{", "}")
+		s.open, s.close, s.sigils = "{", "}", []string{"->", "$"}
+	default:
+		s.open, s.close, s.sigils = "{", "}", []string{"$"}
 	}
-	return strings.HasSuffix(before, "$") || open("{", "}")
+	return s
+}
+
+// at reports whether the place k in the string is code.
+func (s *interpolation) at(k int) bool {
+	if s.open == "" {
+		return false
+	}
+	for ; s.seen < k; s.seen++ {
+		switch rest := s.text[s.seen:k]; {
+		case strings.HasPrefix(rest, s.open):
+			s.inside = true
+		case strings.HasPrefix(rest, s.close):
+			s.inside = false
+		}
+	}
+	for _, sigil := range s.sigils {
+		if strings.HasSuffix(s.text[s.begin:k], sigil) {
+			return true
+		}
+	}
+	return s.inside
 }
 
 // wholeIdentifier reports whether name at i is not part of a longer name. A
