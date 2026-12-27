@@ -108,6 +108,14 @@ var stopwords = map[string]bool{
 	"sure": true, "whether": true, "about": true, "through": true,
 	"you": true, "your": true, "they": true, "their": true, "there": true,
 	"than": true, "then": true, "also": true, "just": true,
+	// When and how many, not what. Each is also a part of hundreds of names
+	// (staleAfter, twoPhase), so as a concept it seeds the search with them.
+	// A task that means such a name writes it out, and that is kept whole.
+	"after": true, "before": true, "while": true, "during": true, "until": true,
+	"since": true, "because": true, "one": true, "two": true, "three": true,
+	"both": true, "each": true, "every": true, "has": true, "have": true,
+	"had": true, "been": true, "being": true, "were": true, "its": true,
+	"them": true, "these": true, "those": true, "some": true,
 }
 
 // minTermRunes drops one- and two-character fragments. They match almost

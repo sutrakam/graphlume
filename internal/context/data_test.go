@@ -101,3 +101,39 @@ func TestTablesCarryTheirRelationship(t *testing.T) {
 		}
 	}
 }
+
+// TestExtractTablesIgnoresProseInStrings covers the words an English sentence
+// shares with SQL. An error message that says "read from the index" or a
+// Dockerfile line in a test is a string literal with FROM, INTO or UPDATE in
+// it, and none of them names a table.
+func TestExtractTablesIgnoresProseInStrings(t *testing.T) {
+	const prose = `
+func load() error {
+	log.Print("read from the index, then merged into a single run")
+	return fmt.Errorf("update this file before two builds read from disk")
+}
+const dockerfile = "FROM alpine:3.20"
+var note = "delete from the cache when stale"
+`
+	if got := extractTables("go", prose); len(got) != 0 {
+		t.Errorf("extracted %+v from prose in strings, want nothing", got)
+	}
+}
+
+// TestExtractTablesFollowsAConcatenatedStatement keeps the statement an
+// application splits over several literals: the later pieces start with a
+// clause, not a verb, and belong to the statement the first piece opened.
+func TestExtractTablesFollowsAConcatenatedStatement(t *testing.T) {
+	const java = `
+String q = "SELECT o.id, c.name " +
+    "FROM orders o " +
+    "JOIN customers c ON c.id = o.customer_id";
+`
+	got := map[string]bool{}
+	for _, ref := range extractTables("java", java) {
+		got[ref.Name] = true
+	}
+	if !got["orders"] || !got["customers"] || len(got) != 2 {
+		t.Errorf("extracted %v, want orders and customers", got)
+	}
+}

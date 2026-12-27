@@ -143,3 +143,33 @@ func TestIsTestNameAndSubject(t *testing.T) {
 		}
 	}
 }
+
+// TestParseTaskDropsTheGrammarOfASentence covers the words that say when and
+// how many rather than what. "after" and "two" each match hundreds of names
+// (staleAfter, twoPhase), so as concepts they outranked the task's subject.
+func TestParseTaskDropsTheGrammarOfASentence(t *testing.T) {
+	in := ParseTask("fix stale index after two builds share an index")
+	got := map[string]bool{}
+	for _, term := range termTexts(in) {
+		got[term] = true
+	}
+	for _, noise := range []string{"after", "two"} {
+		if got[noise] {
+			t.Errorf("%q is a concept of the task; terms = %v", noise, termTexts(in))
+		}
+	}
+	for _, subject := range []string{"stale", "index", "builds", "share"} {
+		if !got[subject] {
+			t.Errorf("%q is missing from the task's concepts; terms = %v", subject, termTexts(in))
+		}
+	}
+}
+
+// TestParseTaskKeepsAWrittenIdentifier is the other side: a name the task
+// writes out is the code's word, whatever English word is inside it.
+func TestParseTaskKeepsAWrittenIdentifier(t *testing.T) {
+	in := ParseTask("why does staleAfter fire early")
+	if len(in.Identifiers) != 1 || in.Identifiers[0] != "staleAfter" {
+		t.Errorf("Identifiers = %v, want staleAfter", in.Identifiers)
+	}
+}

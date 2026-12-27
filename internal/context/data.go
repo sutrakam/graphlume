@@ -44,16 +44,59 @@ var sqlNoise = map[string]bool{
 	"null": true, "by": true, "order": true, "group": true, "limit": true,
 	"exists": true, "if": true, "join": true, "inner": true, "outer": true,
 	"left": true, "right": true, "full": true, "cross": true, "dual": true,
+	// Articles and pronouns: "read from the index" in a comment or a message.
+	"a": true, "an": true, "the": true, "this": true, "that": true,
+	"these": true, "those": true, "its": true, "each": true, "every": true,
+}
+
+// statementOpening matches a string literal that begins an SQL statement.
+//
+// An English sentence has FROM, INTO and UPDATE in it too, so a keyword alone
+// does not make a literal SQL. The words that open an ordinary sentence need
+// the clause that follows them in SQL: UPDATE needs its SET, DELETE FROM its
+// WHERE, and a bare FROM or JOIN (HQL, a query builder's fragment) the clause
+// after its table. A statement split over literals may end at the table name.
+var statementOpening = regexp.MustCompile(`(?is)^[\s(]*(?:explain\s+(?:analyze\s+)?)?(?:` +
+	`select\b|with\s+(?:recursive\s+)?\w+\s*(?:\([^)]*\)\s*)?as\b|` +
+	`(?:insert(?:\s+(?:or\s+\w+|ignore))?|replace|merge)\s+into\s|create\s+(?:\w+\s+)?table\s|` +
+	`update\s+` + sqlOperand + `(?:\s+(?:as\s+)?\w+)?\s+set\b|update\s+` + sqlOperand + `\s*$|` +
+	`delete\s+from\s+` + sqlOperand + `(?:\s+(?:as\s+)?\w+)?\s*(?:$|;|(?:where|using|returning)\b)|` +
+	`from\s+` + sqlOperand + `(?:\s+(?:as\s+)?\w+)?\s+(?:where|(?:(?:inner|left|right|full|cross)\s+(?:outer\s+)?)?join|order\s+by|group\s+by)\b|` +
+	`(?:(?:inner|left|right|full|cross)\s+(?:outer\s+)?)?join\s+` + sqlOperand + `(?:\s+(?:as\s+)?\w+)?\s+(?:on|using)\b)`)
+
+// sqlOperand is a table name as a statement writes it, quoted or qualified.
+const sqlOperand = "[\\w.`\"\\[\\]\\\\]+"
+
+// literalJoin matches the source between two literals of one statement: a
+// concatenation, with at most one expression in the middle, or the next append
+// to the same builder.
+var literalJoin = regexp.MustCompile(`^(?:[\s+&.\\]*|\s*[+&.]\s*[\w.$()\[\]]+\s*[+&.]\s*|` +
+	`\s*\)\s*;?\s*(?:[\w.]*\.)?(?i:append|writestring)\(\s*)$`)
+
+// sqlLiterals keeps the string literals that are SQL: those that open a
+// statement, and those that continue the one just before them.
+func sqlLiterals(content string) [][]int {
+	var out [][]int
+	open, end := false, 0
+	for _, r := range stringLiteral.FindAllStringIndex(content, -1) {
+		continues := open && literalJoin.MatchString(content[end:r[0]])
+		open = continues || statementOpening.MatchString(content[r[0]+1:r[1]-1])
+		end = r[1]
+		if open {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // extractTables finds the tables referenced by one file's content.
 //
 // language decides where to look: a .sql file is SQL throughout, anything else
-// is scanned only inside string literals.
+// is scanned only inside the string literals that are SQL.
 func extractTables(language, content string) []tableRef {
 	regions := [][]int{{0, len(content)}}
 	if !strings.EqualFold(language, "sql") {
-		regions = stringLiteral.FindAllStringIndex(content, -1)
+		regions = sqlLiterals(content)
 	}
 	if len(regions) == 0 {
 		return nil

@@ -216,6 +216,7 @@ func assemble(ctx context.Context, cache *catalogueCache, reg Registry, g Graph,
 	}
 	b.fromTests()
 	b.finishSignals(seeds)
+	b.fuseTextRanks(lexical, defEvidence)
 
 	items, excluded, selNotes := b.choose(ctx)
 	pack.Items = items
@@ -880,11 +881,12 @@ func (b *builder) choose(ctx context.Context) ([]Item, []Exclusion, []string) {
 	// filled up, and it is the difference between "here is what matters" and
 	// "here are twenty files".
 	floor := b.tuning.AbsoluteFloor
-	if len(admitted) > 0 {
-		if rel := admitted[0].score * b.tuning.MarginalFraction; rel > floor {
-			floor = rel
-		}
+	// Of the strongest evidence, wherever the text rankings placed it.
+	var top float64
+	for _, c := range admitted {
+		top = max(top, c.score)
 	}
+	floor = max(floor, top*b.tuning.MarginalFraction)
 	kept := make([]*candidate, 0, len(admitted))
 	thin := 0
 	testsIn := map[string]int{}
@@ -909,7 +911,7 @@ func (b *builder) choose(ctx context.Context) ([]Item, []Exclusion, []string) {
 			}
 			totalTests++
 		}
-		if c.score < floor {
+		if c.order() < floor {
 			thin++
 			excluded = append(excluded, Exclusion{
 				Name: c.name, Path: c.path,
@@ -964,8 +966,8 @@ func (b *builder) choose(ctx context.Context) ([]Item, []Exclusion, []string) {
 // two identically-scored items never swap between runs.
 func less(a, c *candidate) bool {
 	switch {
-	case a.score != c.score:
-		return a.score > c.score
+	case a.order() != c.order():
+		return a.order() > c.order()
 	case a.path != c.path:
 		return a.path < c.path
 	case a.line != c.line:
@@ -1019,7 +1021,7 @@ func (b *builder) fit(ctx context.Context, ranked []*candidate, excluded *[]Excl
 			FQN:        c.fqn,
 			Path:       c.path,
 			Line:       c.line,
-			Relevance:  round2(c.score),
+			Relevance:  round2(c.order()),
 			Why:        b.why(c),
 			Confidence: string(c.relates),
 		}
@@ -1151,7 +1153,7 @@ func (b *builder) allocationNote(items []Item, chosen []*candidate, envelope int
 func (b *builder) recordBudgetExclusion(excluded *[]Exclusion, c *candidate, which string) {
 	*excluded = append(*excluded, Exclusion{
 		Name: c.name, Path: c.path,
-		Reason: fmt.Sprintf("relevant (%.2f, %s) but dropped by the %s", c.score, c.via, which),
+		Reason: fmt.Sprintf("relevant (%.2f, %s) but dropped by the %s", c.order(), c.via, which),
 	})
 }
 
@@ -1299,7 +1301,7 @@ func (b *builder) why(c *candidate) string {
 	switch c.via {
 	case admitNamed:
 		if c.nameFromText {
-			parts = append(parts, "its text matches the task ("+quoteList(c.nameTerms)+")"+c.inBody()+", so the search starts here")
+			parts = append(parts, "its text matches "+taskWords(c.nameTerms)+c.inBody()+", so the search starts here")
 		} else {
 			parts = append(parts, "named by the task (matches "+quoteList(c.nameTerms)+")")
 		}
@@ -1352,7 +1354,22 @@ func (b *builder) why(c *candidate) string {
 	}
 	if c.via != admitLexical && c.via != admitSemantic && c.via != admitExpansion && len(c.lexTerms) > 0 &&
 		(c.via != admitNamed || !c.nameFromText) {
-		parts = append(parts, "text also matches "+quoteList(c.lexTerms)+c.inBody())
+		// The terms its name already matched are in the clause above.
+		named := map[string]bool{}
+		if c.via == admitNamed {
+			for _, t := range c.nameTerms {
+				named[t] = true
+			}
+		}
+		var more []string
+		for _, t := range c.lexTerms {
+			if !named[t] {
+				more = append(more, t)
+			}
+		}
+		if len(more) > 0 {
+			parts = append(parts, "text also matches "+taskWords(more)+c.inBody())
+		}
 	}
 	if c.via != admitExpansion && len(c.expTerms) > 0 {
 		parts = append(parts, "also matches the expand "+termNoun(len(c.expTerms))+" "+quoteList(c.expTerms))
@@ -1416,6 +1433,16 @@ func (b *builder) relevantMembers(c *candidate) []string {
 		out = append(out, n.name)
 	}
 	return out
+}
+
+// taskWords names up to two of the task's words and counts more. The pack's
+// first line lists every word, and a full list repeated on each item was most
+// of what the item's reason cost.
+func taskWords(xs []string) string {
+	if len(xs) <= 2 {
+		return quoteList(xs)
+	}
+	return strconv.Itoa(len(xs)) + " of the task's words"
 }
 
 func tableList(ts []tableRef) string {

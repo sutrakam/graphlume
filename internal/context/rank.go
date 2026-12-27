@@ -40,6 +40,9 @@ import (
 //	  - Lexical is deliberately the weakest evidence that can admit anything. A
 //	    word in a comment is not a dependency.
 //
+// FileTextRank and DefinitionTextRank are outside that order: they place items
+// and are no part of score (see fuseTextRanks).
+//
 // ModuleAffinity and Recency are MODIFIERS: they reorder material that is
 // already relevant and can never admit anything on their own (see score).
 // Recency is weakest of all because file mtime is noisy — `git checkout`
@@ -117,6 +120,16 @@ type Weights struct {
 	// list). It is search.ExpansionShare (0.6) of Lexical: a guessed name
 	// counts for less than a word of the task.
 	AgentExpansion float64
+
+	// FileTextRank and DefinitionTextRank weigh a file's place among the files
+	// whose text says the most of the task, and the place of its best
+	// definition among definitions (see fuseTextRanks). They count in
+	// an item's place in the pack, so in whether it clears the cut-off and is
+	// near enough the top to carry source. They are not part of score, which
+	// sets the cut-off and each item's share of the source. See
+	// candidate.textRank.
+	FileTextRank       float64
+	DefinitionTextRank float64
 }
 
 // Thresholds are the cut-offs that decide what is even considered.
@@ -183,6 +196,10 @@ type Thresholds struct {
 	// alone never admits anything. It exists so the recall eval (plan §8) can
 	// measure that rule; see internal/semantic/eval.
 	SemanticSoloRank int
+
+	// TextRankDepth is how fast a place in a text ranking loses value: the
+	// place TextRankDepth below the first is worth half of it.
+	TextRankDepth int
 
 	MaxGraphNodes int
 	MaxQueryTerms int
@@ -306,6 +323,9 @@ func DefaultTuning() Tuning {
 			SampleData:      0.5,
 			Semantic:        0.9,
 			AgentExpansion:  0.54,
+
+			FileTextRank:       2.5,
+			DefinitionTextRank: 2.5,
 		},
 		Thresholds: Thresholds{
 			SeedName:          0.35,
@@ -317,6 +337,7 @@ func DefaultTuning() Tuning {
 			SemanticSeeds:     4,
 			ExpansionSeeds:    4,
 			SemanticLimit:     50,
+			TextRankDepth:     10,
 			MaxGraphNodes:     2000,
 			MaxQueryTerms:     8,
 			LexicalLimit:      50,
@@ -438,6 +459,12 @@ type candidate struct {
 
 	score float64
 
+	// textRank is what the unit's place in the text rankings adds to its place
+	// in the pack. It is kept out of score, which measures evidence: added
+	// there, a unit first in both rankings would raise the relative cut-off
+	// and drop the code one call away from it.
+	textRank float64
+
 	// Body allocation, filled in after admission by markBodyCliff and
 	// allocateBodies. bodyWeight is score*worth — the claim this item has on the
 	// response budget, which is not the same as its claim on a place in the pack.
@@ -524,6 +551,10 @@ func (c *candidate) computeScore(w Weights) {
 		c.score *= w.SampleData
 	}
 }
+
+// order is what the pack is sorted by: the evidence, and the unit's place in
+// the text rankings.
+func (c *candidate) order() float64 { return c.score + c.textRank }
 
 // sampleDataSegments are the directory names that hold input to tests rather
 // than the code under test.
