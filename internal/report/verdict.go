@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -248,7 +249,9 @@ func isDocOrTest(p string) bool {
 	}
 	base := path.Base(p)
 	if strings.HasSuffix(base, ".sql") {
-		base = "" // a migration named test_x.sql is run like any other
+		// A migration is run wherever it is kept and whatever it is called;
+		// only testdata is never one.
+		return slices.Contains(strings.Split(path.Dir(p), "/"), "testdata")
 	}
 	if strings.HasSuffix(base, "_test.go") || strings.Contains(base, ".test.") ||
 		strings.Contains(base, ".spec.") || strings.HasPrefix(base, "test_") ||

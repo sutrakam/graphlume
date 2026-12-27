@@ -234,8 +234,8 @@ func approximateImpact(rep impact.DiffReport) string {
 //     uses the table. Only a testdata file is not taken for a migration: a
 //     test's file name is the author's to choose.
 //   - a changed source file is not in the index, which at the change's head
-//     is a deleted one, or one renamed to something that is not source: what
-//     still uses it was not looked up.
+//     is a deleted one, or was renamed: what still uses it by its old place
+//     was not looked up. Go code in one package does not name its files.
 func untracedImpact(rep impact.DiffReport) string {
 	if rep.Risk.Level == impact.LevelUnknown {
 		if rep.Risk.Undetermined != "" {
@@ -254,7 +254,7 @@ func untracedImpact(rep impact.DiffReport) string {
 			sqlFiles = append(sqlFiles, p)
 		case isSQL(old):
 			sqlFiles = append(sqlFiles, old)
-		case old != "" && holdsSource(old) && !holdsSource(p):
+		case old != "" && holdsSource(old) && !sameGoPackage(old, p):
 			source = append(source, old)
 		}
 	}
@@ -268,9 +268,15 @@ func untracedImpact(rep impact.DiffReport) string {
 		out = append(out, fmt.Sprintf("%d changed SQL %s (%s): the code that uses its tables was not looked up", n, plural(n, "file", "files"), sqlFiles[0]))
 	}
 	if n := len(source); n > 0 {
-		out = append(out, fmt.Sprintf("%d deleted or unindexed source %s (%s): what still uses it was not looked up", n, plural(n, "file", "files"), source[0]))
+		out = append(out, fmt.Sprintf("%d deleted, renamed or unindexed source %s (%s): what still uses it was not looked up", n, plural(n, "file", "files"), source[0]))
 	}
 	return strings.Join(out, "; ")
+}
+
+// sameGoPackage reports whether a rename left a Go file in its package.
+func sameGoPackage(from, to string) bool {
+	return path.Ext(from) == ".go" && path.Ext(to) == ".go" && path.Dir(from) == path.Dir(to) &&
+		strings.HasSuffix(from, "_test.go") == strings.HasSuffix(to, "_test.go")
 }
 
 // holdsSource reports whether a path is named as program source, as opposed

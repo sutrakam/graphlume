@@ -14,6 +14,12 @@ func TestUntracedImpactIsNotApproved(t *testing.T) {
 	if v := ComputeVerdict(in); v.Verdict != VerdictReview || !strings.Contains(strings.Join(v.Reasons, " "), "nothing was traced") {
 		t.Errorf("verdict = %+v; want REVIEW with the reason", v)
 	}
+	for _, p := range []string{"tests/drop.sql", "docs/drop.sql", "db/test_drop.sql"} {
+		in.ChangedFiles = []string{p}
+		if v := ComputeVerdict(in); v.Verdict != VerdictReview {
+			t.Errorf("%s = %+v; want REVIEW", p, v)
+		}
+	}
 	in.ChangedFiles = []string{"README.md", "docs/guide.md"}
 	if v := ComputeVerdict(in); v.Verdict != VerdictApprove {
 		t.Errorf("a documentation change = %+v; want APPROVE", v)
