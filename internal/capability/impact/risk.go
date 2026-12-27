@@ -281,6 +281,13 @@ func scoreRisk(r Report) Risk {
 				"partly guarded. This is reachability, not a coverage measurement.", tests),
 			Evidence: "e.g. " + example,
 		})
+	} else if r.ValueUse.OfData() {
+		risk.Factors = append(risk.Factors, Factor{
+			Name: "observed_tests", Points: 0,
+			Detail: "Whether any test reaches this target is NOT KNOWN: uses of it may be missing from the index, and " +
+				"a test may be behind one. No points are added for missing tests, because none were shown to be missing.",
+			Evidence: "0 impacted symbols classified as tests, and not every use of the name is recorded",
+		})
 	} else if r.ValueUse.Any() {
 		// Not "no test reaches it" either. A test that reaches the target through
 		// a function passed as a value leaves no edge, and the name occurs where
@@ -367,6 +374,10 @@ func scoreRisk(r Report) Risk {
 	finishRisk(&risk)
 	if isUndetermined {
 		markUndetermined(&risk, undetermined)
+	} else if r.ValueUse.OfData() && len(r.Direct) == 0 {
+		// Nothing listed, and the text shows uses that are not: a low level
+		// would be read as "nothing uses it".
+		markUndetermined(&risk, "no use of the target is recorded, and uses of it may be missing from the index")
 	}
 	risk.Partial = partialReason(r)
 	risk.Certainty, risk.CertaintyReason = certainty(r)
@@ -390,7 +401,11 @@ func partialReason(r Report) string {
 			parts = append(parts, "the analysis was cut at a bound")
 		}
 	}
-	if r.ValueUse.Any() {
+	if r.ValueUse.OfData() {
+		if len(r.Direct) > 0 { // with none listed the level is withdrawn, and says this
+			parts = append(parts, "uses of the target may be missing from the index")
+		}
+	} else if r.ValueUse.Any() {
 		parts = append(parts, "the name occurs where no call is recorded, so a function passed as a value "+
 			"may reach the target")
 	}
@@ -587,6 +602,10 @@ func certainty(r Report) (string, string) {
 	// is nearly the whole of it.
 	if level == "high" {
 		level = "medium"
+	}
+	if r.ValueUse.OfData() {
+		return level, reason + alsoNamed + r.ValueUse.Lead() + ". The users listed may be a fraction of the real ones, " +
+			"and certainty is not rated high."
 	}
 	return level, reason + alsoNamed + r.ValueUse.Lead() + ". A function passed as a value is invisible to the " +
 		"call graph, so the callers listed may be a fraction of the real ones, and certainty is not rated high."

@@ -1595,7 +1595,14 @@ func (s *Server) relationshipQueryOf(ctx context.Context, req *sdk.CallToolReque
 	// filtered registry query, item construction, coverage — is shared with
 	// rename via referencesFor (rename.go) so there is one implementation
 	// of it, not two.
-	lookup, shortCircuit := s.referencesFor(ctx, req, q, minConf, kinds, page, callersOnly)
+	check := checkUses
+	switch {
+	case callersOnly:
+		check = checkCalls
+	case len(kinds) > 0:
+		check = noTextCheck
+	}
+	lookup, shortCircuit := s.referencesFor(ctx, req, q, minConf, kinds, page, check)
 	if shortCircuit != nil {
 		return shortCircuit, lookup.Resp, nil
 	}

@@ -71,13 +71,20 @@ type Use struct {
 	// Construct is true when the identifier names the type of a composite
 	// literal. A conversion T(x) is not construction.
 	Construct bool
+
+	// Write is true when the use is of a field and a statement stores into it.
+	Write bool
 }
 
 // Rel is the edge kind the fact supports: CALLS for a callee that is a
-// function or method, INSTANTIATES for a composite literal of a type,
-// REFERENCES for every other use, a conversion included.
+// function or method, INSTANTIATES for a composite literal of a type, WRITES
+// for a field stored into, REFERENCES for every other use, a conversion
+// included. WRITES is the kind the parser gives the same statement, so the
+// proof lands on that edge and does not stand beside it as a second row.
 func (u Use) Rel() model.EdgeKind {
 	switch {
+	case u.Write:
+		return model.EdgeWrites
 	case u.Construct && u.Obj.Kind == model.KindClass:
 		return model.EdgeInstantiates
 	case u.Call && (u.Obj.Kind == model.KindFunction || u.Obj.Kind == model.KindMethod):
@@ -346,7 +353,7 @@ func (b *builder) result() *Result {
 			if a.Encl.FQN() != c.Encl.FQN() {
 				return a.Encl.FQN() < c.Encl.FQN()
 			}
-			return !a.Call && c.Call || a.Call == c.Call && !a.Construct && c.Construct
+			return !a.Call && c.Call || a.Call == c.Call && (!a.Construct && c.Construct || a.Construct == c.Construct && !a.Write && c.Write)
 		})
 		res.Files = append(res.Files, *f)
 	}

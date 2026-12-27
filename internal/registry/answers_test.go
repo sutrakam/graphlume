@@ -393,3 +393,33 @@ func TestBoundSitesReportTheQualifierAndKindEachCallWasMadeWith(t *testing.T) {
 		t.Errorf("limit 2 returned %d sites", len(capped))
 	}
 }
+
+// TestBoundSitesSayWhichCallsTheCompilerProved: whether a call is proven is a
+// fact about the site, read with it, so a count over the sites does not depend
+// on which page of rows an answer shows.
+func TestBoundSitesSayWhichCallsTheCompilerProved(t *testing.T) {
+	r, f := newAnswersFixture(t)
+	target := f.sym("s.go", "go", "Detect", "method", 10, 20, 0)
+	other := f.sym("s.go", "go", "Other", "method", 30, 40, 0)
+	caller := f.sym("a.go", "go", "caller", "function", 1, 50, 0)
+	for _, line := range []int{5, 6, 7} {
+		f.refOn("a.go", "go", "Detect", model.ReceiverValue, "d", line, ResolutionResolved, target)
+	}
+	exact := func(dst int64, line int) {
+		f.exec(`INSERT INTO edges_v (index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, source)
+		        VALUES (?,?,?,'CALLS','exact','a.go',?,'compiler')`, f.run, caller, dst, line)
+	}
+	exact(target, 5)
+	f.edge(caller, target, "CALLS", "high", "a.go", 6)
+	exact(other, 7) // proof about another definition on the line is not proof of this call
+
+	sites, err := r.BoundSites(context.Background(), f.run, target, 10)
+	if err != nil || len(sites) != 3 {
+		t.Fatalf("sites = %+v, err %v", sites, err)
+	}
+	for i, want := range []bool{true, false, false} {
+		if sites[i].Proven != want {
+			t.Errorf("line %d: Proven = %v, want %v", sites[i].Line, sites[i].Proven, want)
+		}
+	}
+}

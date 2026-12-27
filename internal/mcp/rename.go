@@ -192,6 +192,20 @@ type refLookup struct {
 	ExcludeFiles []string
 }
 
+// textCheck is which text check a relationship answer makes for its target:
+// places that hold its name and are recorded as nothing.
+type textCheck int
+
+const (
+	// noTextCheck: the answer has a check of its own (rename), or none that
+	// would hold (writers: the text does not tell a write from a read).
+	noTextCheck textCheck = iota
+	// checkCalls: for callers, a function passed as a value.
+	checkCalls
+	// checkUses: for references, any use of any kind of symbol.
+	checkUses
+)
+
 // referencesFor selects a definition and fetches one page of what points at
 // it, filtered to minConf and, if kinds is non-nil, restricted to those edge
 // kinds. It is the ONE reference-lookup implementation shared by
@@ -220,7 +234,7 @@ func (s *Server) referencesFor(
 	minConf model.Confidence,
 	kinds []string,
 	page *Page,
-	checkValueUse bool,
+	check textCheck,
 ) (refLookup, *sdk.CallToolResult) {
 	sel, sc, scResp := s.selectSymbol(ctx, req, q)
 	if sc != nil {
@@ -328,10 +342,15 @@ func (s *Server) referencesFor(
 	}
 	cov := s.coverageFor(ctx, runID, target.Language, target.FilePath, binding, aboutCallers)
 	cov.Misbound = sites.conflict(target)
-	if checkValueUse {
-		// A caller list is short by every use of the function as a value. The
-		// target's own name is checked; there is no path to walk here.
-		vu, verr := s.capDeps.ValueUse(ctx, runID, capability.TargetFromCandidate(q.Name, target), nil, nil)
+	if check != noTextCheck {
+		// A caller list is short by every use of the function as a value, and a
+		// reference list by every use nothing recorded. The target's own name is
+		// checked; there is no path to walk here.
+		look := s.capDeps.ValueUse
+		if check == checkUses {
+			look = s.capDeps.SymbolUse
+		}
+		vu, verr := look(ctx, runID, capability.TargetFromCandidate(q.Name, target), nil, nil)
 		if verr != nil {
 			sc, r, _ := failFrom(verr, "relationship lookup failed: %v", verr)
 			return refLookup{Resp: r, Target: target, RunID: runID, Status: status}, sc
@@ -348,20 +367,18 @@ func (s *Server) referencesFor(
 	if note := bindingNote(binding, total+constructions); note != "" {
 		resp.Notes = append(resp.Notes, note)
 	}
-	proven := map[string]bool{}
-	for _, e := range incoming {
-		if e.Confidence == string(model.ConfidenceExact) {
-			proven[fmt.Sprintf("%s:%d", e.EvidenceFile, e.EvidenceLine)] = true
-		}
+	if n := cov.Elsewhere.SameLine; n > 0 {
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"%d more use(s) are on lines listed here: a row is one line, however often the line uses the name.", n))
 	}
-	if note := sites.note(target.Name, proven); note != "" {
+	if note := sites.note(target.Name); note != "" {
 		resp.Notes = append(resp.Notes, note)
 	}
 	if note := sel.note(q); note != "" {
 		resp.Notes = append(resp.Notes, note)
 	}
 
-	if checkValueUse { // checkValueUse is true for callersOnly (callers)
+	if check == checkCalls {
 		// Specific to this name: the unresolved calls spelled like the target,
 		// from the unresolved_names index. Silent when the name is absent from it.
 		if n, uerr := s.deps.Registry.UnresolvedCallCount(ctx, runID, target.Name); uerr == nil && n > 0 {
@@ -553,8 +570,9 @@ type boundSiteSet struct {
 	// the source does not state. The resolver binds those on the member name
 	// alone, because nothing it can read says which type the receiver is.
 	onValue int
-	// onValueAt are the "path:line" sites onValue counts, one per site.
-	onValueAt []string
+	// total is every site read, proven those a compiler proved, and
+	// onValueProven the ones among onValue.
+	total, proven, onValueProven int
 	// impossible counts, per receiver, the calls made on an instance, a value,
 	// a stated type or an expression. See conflict.
 	impossible map[string]int
@@ -594,10 +612,16 @@ func (s *Server) boundSites(ctx context.Context, runID int64, target registry.Sy
 			set.at[key] = b
 		}
 		set.counts[spelling(b)]++
+		set.total++
+		if b.Proven {
+			set.proven++
+		}
 		switch b.ReceiverKind {
 		case model.ReceiverValue, model.ReceiverExpr:
 			set.onValue++
-			set.onValueAt = append(set.onValueAt, key)
+			if b.Proven {
+				set.onValueProven++
+			}
 			set.impossible[spelling(b)]++
 		case model.ReceiverSelf, model.ReceiverSuper, model.ReceiverType:
 			set.impossible[spelling(b)]++
@@ -642,20 +666,16 @@ func withoutKey(m map[string]int, key string) map[string]int {
 // member name alone. Silent otherwise: one spelling bound through its
 // qualifier is nothing to report.
 //
-// proven holds the "path:line" sites whose row the compiler proved (exact).
 // A call bound on the name alone and then proven is not one "most likely to
 // be a call to something else": saying so beside a row marked exact
-// contradicted it (E2E D12).
-func (b boundSiteSet) note(name string, proven map[string]bool) string {
+// contradicted it (E2E D12). The proof is counted over every site read, never
+// over the rows of the page, or the number moves with the page size. With
+// every site proven there is nothing left to explain.
+func (b boundSiteSet) note(name string) string {
 	quals := b.qualifiers()
 	oneSpelling := len(quals) == 0 || len(quals) == 1 && b.counts[""] == 0
-	unproven := b.onValue
-	for _, k := range b.onValueAt {
-		if proven[k] {
-			unproven--
-		}
-	}
-	if oneSpelling && unproven == 0 {
+	unproven := b.onValue - b.onValueProven
+	if unproven == 0 && (oneSpelling || b.total > 0 && b.proven == b.total) {
 		return ""
 	}
 	var parts []string
@@ -682,9 +702,6 @@ func (b boundSiteSet) note(name string, proven map[string]bool) string {
 		if n := b.onValue - unproven; n > 0 {
 			out += fmt.Sprintf(" %d more made that way were proven by the compiler.", n)
 		}
-	} else if b.onValue > 0 {
-		out += fmt.Sprintf(" %d of them were made on a value or an expression whose type the source does not "+
-			"state, and the compiler proved each of them.", b.onValue)
 	} else {
 		out += " A qualified call is bound through what its qualifier names (an imported package, a " +
 			"module, a type, or a field of a stated type), so one definition is expected to be spelled " +
@@ -822,7 +839,7 @@ func (s *Server) planRename(ctx context.Context, req *sdk.CallToolRequest, args 
 	q := symbolQuery{Tool: "rename", Param: "name", PathParam: "path", LineParam: "line",
 		Name: args.Name, Path: args.Path, Line: args.Line,
 		Rest: " new_name=" + quoteArg(args.NewName)}
-	lookup, shortCircuit := s.referencesFor(ctx, req, q, minConf, nil, page, false)
+	lookup, shortCircuit := s.referencesFor(ctx, req, q, minConf, nil, page, noTextCheck)
 	if shortCircuit != nil {
 		return shortCircuit, lookup.Resp, nil
 	}

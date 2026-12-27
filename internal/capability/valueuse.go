@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // A function used as a value is invisible to a call graph.
@@ -76,6 +77,11 @@ type NameUse struct {
 	// reaches the target through.
 	OnPath bool `json:"on_path,omitempty"`
 
+	// Kind is the target's kind when it is not a function: a field, a constant,
+	// a variable or a type. Places are then lines that use the name more often
+	// than the index recorded there.
+	Kind string `json:"kind,omitempty"`
+
 	// Places is how many places hold the name outside every definition of it and
 	// every reference the index recorded. A lower bound when LowerBound.
 	Places     int  `json:"places"`
@@ -98,12 +104,29 @@ type ValueUse struct {
 	// OutOfTime is true when the check stopped at TextBudget with names left.
 	OutOfTime bool `json:"out_of_time,omitempty"`
 
+	// Unchecked is the target's name when it is a field, constant, variable or
+	// type whose text could not all be read: whether uses of it are missing is
+	// not known.
+	Unchecked string `json:"unchecked,omitempty"`
+
+	// SameLine is how many uses of the target have no row of their own because
+	// another use on their line does. No doubt about the list: every line is in it.
+	SameLine int `json:"same_line,omitempty"`
+
 	// Uses are the symbols whose name occurs elsewhere, the target first.
 	Uses []NameUse `json:"uses,omitempty"`
 }
 
-// Any reports whether a name was found outside its recorded references.
-func (v ValueUse) Any() bool { return len(v.Uses) > 0 }
+// Any reports whether a name was found outside its recorded references, or
+// could not be looked for: either way the answer is not known to be complete.
+func (v ValueUse) Any() bool { return len(v.Uses) > 0 || v.Unchecked != "" }
+
+// OfData reports whether the doubt is about a target that is not a function,
+// for a reader that explains it: such a target is not "passed as a value".
+func (v ValueUse) OfData() bool {
+	u, ok := v.OnTarget()
+	return v.Unchecked != "" || ok && u.Kind != ""
+}
 
 // OnTarget is the finding for the target itself, if there is one.
 func (v ValueUse) OnTarget() (NameUse, bool) {
@@ -137,7 +160,17 @@ func placesWord(u NameUse) string {
 // how many places, that they are not recorded as calls, and the consequence.
 func (v ValueUse) Lead() string {
 	var parts []string
-	if u, ok := v.OnTarget(); ok {
+	if v.Unchecked != "" {
+		parts = append(parts, fmt.Sprintf("%s: not all the code that may use it could be checked, so uses of it may be missing", v.Unchecked))
+	}
+	if u, ok := v.OnTarget(); ok && u.Kind != "" {
+		more := ""
+		if u.LowerBound {
+			more = "at least "
+		}
+		parts = append(parts, fmt.Sprintf("%s: %s%d line(s) use its name with no recorded reference, so uses of it may be missing",
+			u.Name, more, u.Places))
+	} else if ok {
 		parts = append(parts, fmt.Sprintf("%s: its name appears in %s that are not recorded as calls: "+
 			"it may be passed as a value", u.Name, placesWord(u)))
 	}
@@ -186,7 +219,17 @@ func (v ValueUse) Detail() string {
 		return ""
 	}
 	var b strings.Builder
+	functions := 0
+	if v.Unchecked != "" {
+		fmt.Fprintf(&b, "Too many files hold the name %s, or it has too many recorded references, to check them all for uses "+
+			"that are not recorded. Search for the name before treating the list as complete.", v.Unchecked)
+	}
 	for _, u := range v.Uses {
+		if u.Kind != "" {
+			b.WriteString(u.unconfirmed())
+			continue
+		}
+		functions++
 		who := "the target"
 		if u.OnPath {
 			who = fmt.Sprintf("%s (%s:%d), which the answer reaches the target through,", u.Name, u.Path, u.Line)
@@ -202,6 +245,9 @@ func (v ValueUse) Detail() string {
 		}
 		b.WriteString(". ")
 	}
+	if functions == 0 {
+		return strings.TrimSpace(b.String())
+	}
 	// Once, however many names there are: it is the same for each.
 	b.WriteString("A function passed as a value, registered by name or named in a table is used without being " +
 		"called, and leaves no call edge; this may be one. Search for the name before concluding that nothing reaches it. ")
@@ -216,8 +262,91 @@ func (v ValueUse) Detail() string {
 	return b.String()
 }
 
+// unconfirmed is the account of a field, constant, variable or type.
+func (u NameUse) unconfirmed() string {
+	sites := make([]string, 0, len(u.Sites))
+	for _, s := range u.Sites {
+		sites = append(sites, fmt.Sprintf("%s:%d", s.Path, s.Line))
+	}
+	more := ""
+	if n := u.Places - len(sites); n > 0 {
+		more = fmt.Sprintf(" and %d more", n)
+	}
+	if u.LowerBound {
+		more += " (not every file was read)"
+	}
+	return fmt.Sprintf("Unconfirmed uses, found by text and not by the index: %s%s. Any of them may be something else "+
+		"of the same name: read them before treating the list as complete. ", strings.Join(sites, ", "), more)
+}
+
 // callable reports whether a kind can be passed around as a value.
 func callable(kind string) bool { return kind == "function" || kind == "method" }
+
+// dataKind reports whether a kind is a field, constant, variable or type:
+// something used by naming it, where many uses have no reference row.
+func dataKind(kind string) bool {
+	switch model.EntityKind(kind) {
+	case model.KindField, model.KindConstant, model.KindVariable, model.KindClass, model.KindInterface, model.KindTypeAlias:
+		return true
+	}
+	return false
+}
+
+// UseReader is the read surface SymbolUse adds. Not part of TextReader, for
+// the reason TextReader is not part of Registry.
+type UseReader interface {
+	UnrecordedUses(ctx context.Context, runID int64, name, kind, lang string, defs []registry.DefSpan) (registry.UnrecordedMentions, error)
+}
+
+var _ UseReader = (*registry.Registry)(nil)
+
+// SymbolUse is ValueUse for an answer about every use of the target and not
+// only its calls: a target that is a field, a constant, a variable or a type
+// is checked too. It has its own TextBudget, and a check that could not be
+// finished is reported (Unchecked) and not passed over.
+func (d Deps) SymbolUse(ctx context.Context, runID int64, tgt Target, idx *SymbolIndex, reached []int64) (ValueUse, error) {
+	out, err := d.ValueUse(ctx, runID, tgt, idx, reached)
+	reader, ok := d.Registry.(UseReader)
+	if err != nil || !ok || tgt.SymbolID == 0 || !dataKind(tgt.Kind) {
+		return out, err
+	}
+	defs, err := d.Registry.FindSymbolsByName(ctx, runID, tgt.Name, "", maxNameDefs)
+	if err != nil {
+		return out, fmt.Errorf("capability: definitions of %q: %w", tgt.Name, err)
+	}
+	if len(defs) >= maxNameDefs {
+		// The places the name is defined are not all known, and one that is
+		// missing would be reported as a use.
+		out.Unchecked = tgt.Name
+		return out, nil
+	}
+	spans := make([]registry.DefSpan, 0, len(defs))
+	for _, h := range defs {
+		spans = append(spans, registry.DefSpan{Path: h.FilePath, From: h.StartLine, To: max(h.EndLine, h.StartLine)})
+	}
+	tctx, cancel := context.WithTimeout(ctx, TextBudget)
+	defer cancel()
+	m, err := reader.UnrecordedUses(tctx, runID, tgt.Name, tgt.Kind, tgt.Language, spans)
+	switch {
+	case err != nil && ctx.Err() == nil && tctx.Err() != nil:
+		out.OutOfTime = true
+		out.Unchecked = tgt.Name
+		return out, nil
+	case err != nil:
+		return out, err
+	case !m.Known:
+		out.Unchecked = tgt.Name
+		return out, nil
+	}
+	out.Checked++
+	out.SameLine = m.SameLine
+	if m.Total > 0 {
+		own := NameUse{SymbolID: tgt.SymbolID, Name: tgt.Name, Path: tgt.FilePath, Line: tgt.Line, Kind: tgt.Kind,
+			Places: m.Total, LowerBound: !m.Complete, Sites: m.Sample}
+		out.Uses = append([]NameUse{own}, out.Uses...)
+	}
+	return out, nil
+}
 
 // constructorLike reports whether a qualified name ends in the same word twice,
 // `LoggerConfiguration.LoggerConfiguration`: a constructor, whose name is the

@@ -876,7 +876,9 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (res ImportResult, e
 				}
 			}
 			if how == attrib.NoMatch {
-				strict := mode.strict || isLocalFQN(s.FQN)
+				// A field of the built-in Go check joins on its line only too: a
+				// file's test tables name fields after its functions and types.
+				strict := mode.strict || isLocalFQN(s.FQN) || mode.detail != "" && s.Kind == model.KindField
 				id, how = table.lookup(f.Path, s.Name, s.Range.Start.Line, strict)
 				if !how.Direct() && !strict && !stale {
 					if hid, ok := headers.named(tb, f.Path, s.Name, s.Range.Start.Line); ok {

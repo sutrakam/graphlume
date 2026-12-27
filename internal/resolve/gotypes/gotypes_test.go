@@ -211,6 +211,7 @@ func TestFactsAreShapedForTheExactWriter(t *testing.T) {
 		for _, r := range ff.Relations {
 			switch r.Kind {
 			case model.EdgeCalls, model.EdgeInstantiates, model.EdgeReferences, model.EdgeImplements:
+			case model.EdgeWrites: // a field stored into
 			default:
 				t.Fatalf("unexpected relation kind %s", r.Kind)
 			}
