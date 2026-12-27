@@ -64,7 +64,7 @@ func TestPRGateDoesNotApproveWhatItDidNotTrace(t *testing.T) {
 		{"migration renamed to text", "REVIEW", map[string]*string{"schema.sql": nil, "docs/schema.txt": str(base["schema.sql"])}},
 		{"package moved", "REVIEW", map[string]*string{"util/util.go": nil, "other/util.go": str(base["util/util.go"])}},
 		{"source made a test", "REVIEW", map[string]*string{"util/util.go": nil, "util/util_test.go": str(base["util/util.go"])}},
-		{"file renamed in its package", "APPROVE", map[string]*string{"util/util.go": nil, "util/run.go": str(base["util/util.go"])}},
+		{"file renamed out of the build", "REVIEW", map[string]*string{"util/util.go": nil, "util/util_windows.go": str(base["util/util.go"])}},
 		{"documentation", "APPROVE", map[string]*string{"README.md": str("# shop\n\nmore\n")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
