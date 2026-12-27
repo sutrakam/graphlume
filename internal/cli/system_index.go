@@ -150,7 +150,7 @@ Example:
 						failed = append(failed, m.Name+": "+errMsg)
 						continue
 					}
-					db, err := openWritable(ctx, g, primary)
+					db, err := openForBuild(ctx, g, primary)
 					if err != nil {
 						errMsg := fmt.Sprintf("initialize database: %v", err)
 						if !continueOnError {

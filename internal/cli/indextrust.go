@@ -44,11 +44,11 @@ import (
 //
 //   - a valid stamp: the index is read.
 //   - no valid stamp, and the index is one an earlier GraphLume built on
-//     this machine (legacyIndexes): it is put through the checks a pulled
+//     this machine (isLegacyIndex): it is put through the checks a pulled
 //     snapshot passes, once, and stamped when it passes.
-//   - otherwise it is foreign. Read-only commands refuse it and say why;
-//     a command that writes the index (index, watch, init) sets it aside and
-//     builds a new one from the source, so no row of it survives.
+//   - otherwise it is foreign. A command that builds the index (index, watch,
+//     init) sets it aside and builds a new one from the source, so no row of
+//     it survives; every other command refuses it and says why.
 //
 // 'snapshot pull' and 'index pull' install an index after their own checks
 // and stamp it (installIndex). Exports drop the stamp from the copy.
@@ -59,6 +59,10 @@ const (
 	indexTrustKeyFile    = "index-trust.key"
 	indexTrustLegacyFile = "index-trust-legacy.json"
 )
+
+// stampSchemaVersion is the schema that brought the stamp (migration 0022).
+// A build whose own schema is older leaves every index it makes unstamped.
+const stampSchemaVersion = 22
 
 // indexTrustDir is the per-user state directory; a test points it elsewhere.
 var indexTrustDir = func() string { return download.UserDir("") }
@@ -207,22 +211,50 @@ func readLegacyIndexes(dir string) legacyIndexList {
 	return list
 }
 
-// isLegacyIndex reports whether path was a registered index before this
-// machine's key was made.
+// isLegacyIndex reports whether an earlier GraphLume built the index at path
+// on this machine: it was registered before this machine's key was made, or
+// the build that registered it since is one that does not stamp.
 func isLegacyIndex(path string) bool {
 	dir := indexTrustDir()
 	if dir == "" {
 		return false
 	}
-	return slices.Contains(readLegacyIndexes(dir).Indexes, multirepo.CanonicalPath(path))
+	path = multirepo.CanonicalPath(path)
+	if slices.Contains(readLegacyIndexes(dir).Indexes, path) {
+		return true
+	}
+	// An older build used beside this one. Its init writes its own schema
+	// version to the registry, a file of this machine that no repository can
+	// reach, and is the only thing that writes one below stampSchemaVersion.
+	reg, err := multirepo.LoadGlobalRegistry(filepath.Dir(dir))
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(reg.Projects, func(p multirepo.ProjectEntry) bool {
+		return registeredUnstamped(p, path)
+	})
 }
 
-// forgetLegacyIndex takes path off the legacy list once it is stamped, so a
-// file later put in its place is not admitted the same way.
-func forgetLegacyIndex(path string) {
+// registeredUnstamped reports whether p names the index at path, a canonical
+// path, and was written by a build that does not stamp.
+func registeredUnstamped(p multirepo.ProjectEntry, path string) bool {
+	return p.SchemaVersion > 0 && p.SchemaVersion < stampSchemaVersion &&
+		p.DBPath != "" && multirepo.CanonicalPath(p.DBPath) == path
+}
+
+// failedLegacyChecks is the reason given for refusing an earlier GraphLume's
+// index that admitLegacyIndex did not accept.
+func failedLegacyChecks(err error) string {
+	return "an earlier GraphLume built it, but it failed the checks a shared index passes: " + err.Error()
+}
+
+// forgetLegacyIndex takes path off the legacy list, and records in the
+// registry that its index is now stamped, so a file later put in its place is
+// not admitted the same way.
+func forgetLegacyIndex(ctx stdctx.Context, path string) error {
 	dir := indexTrustDir()
 	if dir == "" {
-		return
+		return nil
 	}
 	list := readLegacyIndexes(dir)
 	want := multirepo.CanonicalPath(path)
@@ -233,8 +265,27 @@ func forgetLegacyIndex(path string) {
 		}
 	}
 	if len(kept) != len(list.Indexes) {
-		_ = writeLegacyIndexes(dir, legacyIndexList{Indexes: kept})
+		if err := writeLegacyIndexes(dir, legacyIndexList{Indexes: kept}); err != nil {
+			return err
+		}
 	}
+	home := filepath.Dir(dir)
+	reg, err := multirepo.LoadGlobalRegistry(home)
+	if err != nil || !slices.ContainsFunc(reg.Projects, func(p multirepo.ProjectEntry) bool { return registeredUnstamped(p, want) }) {
+		return nil //nolint:nilerr // no registry to read: nothing in it admits the index
+	}
+	version, err := store.LatestVersion()
+	if err != nil {
+		return err
+	}
+	return multirepo.MutateGlobalRegistry(ctx, home, func(reg *multirepo.GlobalRegistry) error {
+		for i := range reg.Projects {
+			if registeredUnstamped(reg.Projects[i], want) {
+				reg.Projects[i].SchemaVersion = version
+			}
+		}
+		return nil
+	})
 }
 
 // gitTracksIndex reports whether git tracks the index at path, or a file
@@ -293,7 +344,7 @@ func assessIndex(ctx stdctx.Context, db *store.DB, path string) (indexTrust, str
 	if st == store.StampInvalid {
 		return trustForeign, "its stamp was not made with this machine's key", nil
 	}
-	return trustForeign, "it carries no stamp from this machine", nil
+	return trustForeign, "it carries no stamp from this machine: another machine or an older GraphLume made it", nil
 }
 
 // admitLegacyIndex runs an index an earlier GraphLume built here through the
@@ -345,8 +396,7 @@ func admitLegacyIndex(ctx stdctx.Context, path string) error {
 	if err := stampIndexFile(ctx, path); err != nil {
 		return err
 	}
-	forgetLegacyIndex(path)
-	return nil
+	return forgetLegacyIndex(ctx, path)
 }
 
 // setAsideForeignIndex moves a foreign index, with its -wal and -shm, to a
@@ -379,7 +429,7 @@ func guardOpened(ctx stdctx.Context, db *store.DB, path string, reopen func() (*
 	case trustLegacy:
 		_ = db.Close()
 		if err := admitLegacyIndex(ctx, path); err != nil {
-			return nil, &untrustedIndexError{Path: path, Why: "an earlier GraphLume built it, but it failed the checks a shared index passes: " + err.Error()}
+			return nil, &untrustedIndexError{Path: path, Why: failedLegacyChecks(err)}
 		}
 		return reopen()
 	default:

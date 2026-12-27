@@ -930,13 +930,16 @@ func printInstallSummary(w io.Writer, results []installResult) {
 }
 
 // NextSteps prints what to do after setup: the commands worth knowing, grouped
-// by purpose, and where to get help.
-func (u *UI) NextSteps(project string) {
+// by purpose, and where to get help. indexed is false when nothing has been
+// indexed yet: the commands below answer nothing until 'graphlume index' has
+// run, so it is named first.
+func (u *UI) NextSteps(project string, indexed bool) {
 	type step struct{ cmd, what string }
-	groups := []struct {
+	type group struct {
 		title string
 		steps []step
-	}{
+	}
+	groups := []group{
 		{"Explore", []step{
 			{"graphlume ui", "Open the local web portal (http://127.0.0.1:7777)"},
 			{"graphlume explore <symbol>", "Definition, callers, callees and routes of a symbol in one answer"},
@@ -960,6 +963,11 @@ func (u *UI) NextSteps(project string) {
 			{"graphlume bundle", "Export a sanitized diagnostic report for a bug report"},
 			{"graphlume agent", "Print the MCP registration an AI agent needs"},
 		}},
+	}
+	if !indexed {
+		groups = append([]group{{"First", []step{
+			{"graphlume index", "Build the index: the commands below need it"},
+		}}}, groups...)
 	}
 	_, _ = fmt.Fprintln(u.w)
 	u.Header("Next Steps & Common Commands")

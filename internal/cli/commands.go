@@ -1607,12 +1607,12 @@ func doctorChecks(cmd *cobra.Command, g *Global, opts doctorOptions) ([]check, *
 	} else {
 		checks = append(checks, diskSpaceCheck(dbPath, freeDiskBytes))
 		if bad := indexHealthCheck(cmd, dbPath); bad != nil {
-			// A file that cannot be read, or was made by a newer
-			// build, has nothing further to examine.
+			// An index the other commands refuse has nothing further
+			// to examine.
 			checks = append(checks, *bad)
 			return checks, nil, nil
 		}
-		checks = append(checks, check{Name: "index", Status: "ok", Detail: dbPath})
+		checks = append(checks, indexBuiltCheck(cmd, dbPath))
 		checks = append(checks, deferredSchemaChecks(cmd, dbPath)...)
 		checks = append(checks, parserPanicCheck(cmd, dbPath))
 		checks = append(checks, parseChecks(cmd, dbPath)...)
@@ -1699,7 +1699,16 @@ func indexHealthCheck(cmd *cobra.Command, dbPath string) *check {
 	}
 	var outdated *store.ErrSchemaOutdated
 	if err == nil || errors.As(err, &outdated) {
-		err = quickCheckIndex(ctx, db.DB)
+		if damage := quickCheckIndex(ctx, db.DB); damage != nil {
+			err = damage
+		} else if trustGated(ctx, dbPath) {
+			// Before the schema: migrate does not upgrade a foreign index.
+			if v, why, terr := assessIndex(ctx, db, dbPath); terr != nil {
+				err = terr
+			} else if v == trustForeign {
+				err = &untrustedIndexError{Path: dbPath, Why: why}
+			}
+		}
 	}
 	if err == nil {
 		return nil
@@ -1708,7 +1717,14 @@ func indexHealthCheck(cmd *cobra.Command, dbPath string) *check {
 	c := check{Name: "index", Status: "fail", Detail: err.Error()}
 	var corrupt *store.ErrCorrupt
 	var newer *store.ErrSchemaNewer
+	var foreign *untrustedIndexError
 	switch {
+	case errors.As(err, &foreign):
+		c.Detail = dbPath + " was not built on this machine (" + foreign.Why + "), so no command reads it"
+		c.Remedy = "run 'graphlume index': it sets the file aside and builds a new index from the source"
+	case errors.As(err, &outdated):
+		c.Detail = fmt.Sprintf("the index is at schema v%d and this build reads v%d, so no query answers", outdated.Found, outdated.Wanted)
+		c.Remedy = "run '" + outdated.Fix() + "'"
 	case errors.As(err, &corrupt):
 		c.Detail = dbPath + " is corrupt: " + corrupt.Cause.Error()
 		c.Remedy = "run 'graphlume init': it moves the damaged file aside as a backup and creates a new index; then 'graphlume index'"
@@ -1716,6 +1732,27 @@ func indexHealthCheck(cmd *cobra.Command, dbPath string) *check {
 		c.Remedy = newer.Fix()
 	}
 	return &c
+}
+
+// indexBuiltCheck reports the index at dbPath, which indexHealthCheck passed,
+// and whether anything has been indexed into it: init alone leaves an empty
+// one, from which no query answers.
+func indexBuiltCheck(cmd *cobra.Command, dbPath string) check {
+	ok := check{Name: "index", Status: "ok", Detail: dbPath}
+	ctx := cmd.Context()
+	db, err := store.Open(ctx, store.Options{Path: dbPath, ReadOnly: true})
+	if err != nil {
+		return ok
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := registry.New(db).CurrentRun(ctx); !errors.Is(err, registry.ErrNoCommittedRun) {
+		return ok
+	}
+	if indexLoading(dbPath) {
+		return check{Name: "index", Status: "warn", Detail: "the first index is still being built: " + dbPath,
+			Remedy: "wait for it to finish; 'graphlume status' shows its progress"}
+	}
+	return check{Name: "index", Status: "warn", Detail: "empty, nothing is indexed yet: " + dbPath, Remedy: "run 'graphlume index'"}
 }
 
 // indexQuickCheckBudget bounds the page check plain doctor runs, so doctor
@@ -2912,6 +2949,20 @@ docs/compatibility.md for which builds read which schema versions.`,
 			}
 			defer func() { _ = db.Close() }()
 
+			// Judged before anything changes: an index every other command
+			// refuses is not upgraded only to be refused again.
+			legacy := false
+			if !check && !down && trustGated(ctx, dbPath) {
+				v, why, err := assessIndex(ctx, db, dbPath)
+				if err != nil {
+					return err
+				}
+				if v == trustForeign {
+					return &untrustedIndexError{Path: dbPath, Why: why}
+				}
+				legacy = v == trustLegacy
+			}
+
 			before, err := store.SchemaVersion(ctx, db.DB)
 			if err != nil {
 				return err
@@ -2962,6 +3013,11 @@ docs/compatibility.md for which builds read which schema versions.`,
 			version, err := store.SchemaVersion(ctx, db.DB)
 			if err != nil {
 				return err
+			}
+			if legacy {
+				if err := admitLegacyIndex(ctx, dbPath); err != nil {
+					return &untrustedIndexError{Path: dbPath, Why: failedLegacyChecks(err)}
+				}
 			}
 			// A successful run lets the copies of earlier runs go; this
 			// run's own copy stays until the next one.

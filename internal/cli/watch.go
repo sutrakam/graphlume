@@ -256,14 +256,14 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 		}
 	}
 
-	db, err := openWritable(ctx, g, dbPath)
+	db, err := openForBuild(ctx, g, dbPath)
 	if err != nil && store.IsCorrupt(err) {
 		// No one is at a terminal to run init for a background watcher: a
 		// damaged index is set aside and rebuilt, once a day at most.
 		if healed, herr := rebuildDamagedIndex(ctx, wg, dbPath, lockPath, err, healLog); herr != nil {
 			return herr
 		} else if healed {
-			db, err = openWritable(ctx, g, dbPath)
+			db, err = openForBuild(ctx, g, dbPath)
 		}
 	}
 	if err != nil {
@@ -340,7 +340,7 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 		if db != nil {
 			return nil
 		}
-		ndb, err := openWritable(ctx, g, dbPath)
+		ndb, err := openForBuild(ctx, g, dbPath)
 		if err != nil {
 			return err
 		}

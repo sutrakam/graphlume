@@ -694,12 +694,12 @@ func newInitCmd(g *Global) *cobra.Command {
 				noteLine(out, "Note: ", cfg.RepoRoot+" is not a git repository, so answers that read history (owners, hotspots, bus-factor, impact over commits) are unavailable.")
 			}
 			if !withIndex {
-				ui.NextSteps(cfg.ProjectName)
+				ui.NextSteps(cfg.ProjectName, existed)
 			} else {
 				printInitQualitySummary(ctx, g, out)
 				_, _ = fmt.Fprintln(out)
 				ui.Header("GraphLume is ready!")
-				ui.NextSteps(cfg.ProjectName)
+				ui.NextSteps(cfg.ProjectName, true)
 			}
 			if doc != nil {
 				if semanticErr != nil {

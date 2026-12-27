@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"os/user"
 	"strings"
 
 	acquiregit "github.com/sutrakam/graphlume/internal/acquire/git"
 	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/store"
 
 	"github.com/spf13/cobra"
 )
@@ -197,7 +200,15 @@ func newInvariantReviewCmd(g *Global) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 			cfg := g.Config()
-			db, err := openWritable(ctx, g, g.DBPath())
+			var db *store.DB
+			var err error
+			if approveID != "" || rejectID != "" {
+				db, err = openWritable(ctx, g, g.DBPath())
+			} else if _, serr := os.Stat(g.DBPath()); errors.Is(serr, os.ErrNotExist) {
+				err = errNoIndex(g.DBPath())
+			} else {
+				db, err = openReadOnly(ctx, g.DBPath()) // a list changes nothing
+			}
 			if err != nil {
 				return err
 			}

@@ -25,10 +25,22 @@ import (
 //
 // The index must be this machine's (indextrust.go). One an earlier GraphLume
 // built here is checked and stamped after its schema is brought up to date.
-// Any other is set aside and a new, empty one is created in its place, so a
-// command that then indexes builds from the source and keeps none of its
-// rows.
+// Any other is refused, as openReadOnly refuses it, and left where it is: a
+// command that adds to an index has nothing to put in place of one it sets
+// aside. A command that builds the index opens it with openForBuild.
 func openWritable(ctx stdctx.Context, g *Global, path string) (*store.DB, error) {
+	return openWritableIndex(ctx, g, path, false)
+}
+
+// openForBuild is openWritable for a command that builds the index from the
+// source (index, watch, system index). An index this machine did not build is
+// set aside and a new, empty one is created in its place, so the build keeps
+// none of its rows.
+func openForBuild(ctx stdctx.Context, g *Global, path string) (*store.DB, error) {
+	return openWritableIndex(ctx, g, path, true)
+}
+
+func openWritableIndex(ctx stdctx.Context, g *Global, path string, replaceForeign bool) (*store.DB, error) {
 	db, err := store.Open(ctx, store.Options{Path: path})
 	if err != nil {
 		return nil, err
@@ -44,6 +56,10 @@ func openWritable(ctx stdctx.Context, g *Global, path string) (*store.DB, error)
 		case trustLegacy:
 			legacy = true
 		case trustForeign:
+			if !replaceForeign {
+				_ = db.Close()
+				return nil, &untrustedIndexError{Path: path, Why: why}
+			}
 			if db, err = replaceForeignIndex(ctx, g, db, path, why); err != nil {
 				return nil, err
 			}
@@ -59,7 +75,11 @@ func openWritable(ctx stdctx.Context, g *Global, path string) (*store.DB, error)
 	}
 	if legacy {
 		if err := admitLegacyIndex(ctx, path); err != nil {
-			why := "an earlier GraphLume built it, but it failed the checks a shared index passes: " + err.Error()
+			why := failedLegacyChecks(err)
+			if !replaceForeign {
+				_ = db.Close()
+				return nil, &untrustedIndexError{Path: path, Why: why}
+			}
 			if db, err = replaceForeignIndex(ctx, g, db, path, why); err != nil {
 				return nil, err
 			}

@@ -261,7 +261,7 @@ func tryIncremental(cmd *cobra.Command, g *Global, workers int, showDigest, reha
 		return false, errNoIndex(dbPath)
 	}
 
-	db, err := openWritable(ctx, g, dbPath)
+	db, err := openForBuild(ctx, g, dbPath)
 	if err != nil {
 		return false, err
 	}
@@ -458,7 +458,7 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		return errNoIndex(dbPath)
 	}
 
-	db, err := openWritable(ctx, g, dbPath)
+	db, err := openForBuild(ctx, g, dbPath)
 	if err != nil {
 		return err
 	}
