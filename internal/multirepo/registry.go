@@ -348,7 +348,7 @@ func RegisterProject(ctx context.Context, home string, entry ProjectEntry) error
 
 // RecordIndexed notes that the project at entry.RootPath was just indexed. An
 // existing entry for that root keeps its ID and settings and gets the new
-// time, head and index path; a root seen for the first time is registered as
+// time, head, schema version and index path; a root seen for the first time is registered as
 // RegisterProject would. The match is by root only: the project's name comes
 // from the repository and must not select, or overwrite, another entry.
 func RecordIndexed(ctx context.Context, home string, entry ProjectEntry) error {
@@ -375,6 +375,9 @@ func RecordIndexed(ctx context.Context, home string, entry ProjectEntry) error {
 			if entry.DBPath != "" {
 				p.DBPath = entry.DBPath
 				p.LockPath = entry.LockPath
+			}
+			if entry.SchemaVersion > 0 {
+				p.SchemaVersion = entry.SchemaVersion
 			}
 			return nil
 		}

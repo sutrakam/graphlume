@@ -185,3 +185,35 @@ func TestDoctorNamesAnIndexCommandsRefuse(t *testing.T) {
 		}
 	})
 }
+
+// TestAnOldRegistrationAdmitsOneIndex: the registry's old schema version
+// vouches for the index that build made, and for no other file at its path.
+func TestAnOldRegistrationAdmitsOneIndex(t *testing.T) {
+	t.Run("another machine's stamp", func(t *testing.T) {
+		// A build that does not stamp cannot have made a stamped index.
+		root, dbPath, _ := unstampedIndex(t, 7)
+		db, err := store.Open(context.Background(), store.Options{Path: dbPath})
+		must(t, err)
+		must(t, store.WriteStamp(context.Background(), db.DB, []byte("another machine's key, 32 bytes.")))
+		must(t, db.Close())
+		if out, err := run(t, root, "migrate"); err == nil {
+			t.Errorf("migrate accepted an index stamped elsewhere:\n%s", out)
+		}
+	})
+	t.Run("after a rebuild", func(t *testing.T) {
+		root, dbPath, home := unstampedIndex(t, 7)
+		for _, suffix := range []string{"", "-wal", "-shm"} {
+			_ = os.Remove(dbPath + suffix)
+		}
+		if out, err := run(t, root, "index"); err != nil {
+			t.Fatalf("index: %v\n%s", err, out)
+		}
+		reg, err := multirepo.LoadGlobalRegistry(home)
+		must(t, err)
+		for _, p := range reg.Projects {
+			if p.SchemaVersion < stampSchemaVersion {
+				t.Errorf("rebuilt by this build, and still registered at schema v%d", p.SchemaVersion)
+			}
+		}
+	})
+}

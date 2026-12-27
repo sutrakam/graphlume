@@ -227,8 +227,9 @@ func approximateImpact(rep impact.DiffReport) string {
 //
 //   - the report's level is unknown: the callers could not be determined, or
 //     no changed file defines a symbol the index holds.
-//   - a changed SQL file seeded nothing. A migration's DROP or ALTER lies in
-//     no definition, and what it breaks is the code that uses the table.
+//   - a SQL file changed. A migration's DROP or ALTER lies in no definition,
+//     even beside a CREATE that is one, and what it breaks is the code that
+//     uses the table. A test's fixture is not a migration.
 //   - a changed source file is not in the index, which at the change's head
 //     is a deleted one: what still uses it was not looked up.
 func untracedImpact(rep impact.DiffReport) string {
@@ -240,16 +241,13 @@ func untracedImpact(rep impact.DiffReport) string {
 	}
 	isSQL := func(p string) bool { return strings.EqualFold(path.Ext(p), ".sql") }
 	var sqlFiles, source []string
-	for _, p := range rep.UntouchedDefinitionFiles {
-		if isSQL(p) {
+	for _, p := range rep.ChangedFiles {
+		if isSQL(p) && !capability.IsTestPath(p) {
 			sqlFiles = append(sqlFiles, p)
 		}
 	}
 	for _, p := range rep.UnindexedFiles {
-		switch {
-		case isSQL(p):
-			sqlFiles = append(sqlFiles, p)
-		case holdsSource(p):
+		if !isSQL(p) && holdsSource(p) {
 			source = append(source, p)
 		}
 	}

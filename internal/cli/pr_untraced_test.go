@@ -57,6 +57,7 @@ func TestPRGateDoesNotApproveWhatItDidNotTrace(t *testing.T) {
 	}{
 		{"new migration", "REVIEW", map[string]*string{"002_drop.sql": str("drop table accounts;\n")}},
 		{"edited migration", "REVIEW", map[string]*string{"schema.sql": str(base["schema.sql"] + "drop table accounts;\n")}},
+		{"migration that creates and drops", "REVIEW", map[string]*string{"003.sql": str("create table ledger (id int);\n\ndrop table accounts;\n")}},
 		{"deleted package", "REVIEW", map[string]*string{"util/util.go": nil}},
 		{"deleted package beside an edit", "REVIEW", map[string]*string{"util/util.go": nil, "main.go": str(mainGo + "\nfunc other() {}\n")}},
 		{"documentation", "APPROVE", map[string]*string{"README.md": str("# shop\n\nmore\n")}},

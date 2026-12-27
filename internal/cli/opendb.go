@@ -89,6 +89,14 @@ func openWritableIndex(ctx stdctx.Context, g *Global, path string, replaceForeig
 			}
 		} else {
 			g.Log().Info("checked and accepted the index an earlier GraphLume built on this machine", "path", path)
+			return db, nil
+		}
+	}
+	if legacy || len(applied) > 0 {
+		// Created, replaced or upgraded here, and stamped: what admitted an
+		// older build's index at this path must not admit a later file.
+		if err := forgetLegacyIndex(ctx, path); err != nil {
+			g.Log().Warn("could not record that the index is stamped", "path", path, "error", err)
 		}
 	}
 	return db, nil

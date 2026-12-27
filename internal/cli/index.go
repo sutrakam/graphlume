@@ -1046,7 +1046,9 @@ func updateProjectRegistry(ctx context.Context, repoRoot, projectName, dbPath, g
 	if rootCommit == "" {
 		rootCommit = repoRootCommit(ctx, repoRoot)
 	}
+	schema, _ := store.LatestVersion()
 	_ = multirepo.RecordIndexed(ctx, home, multirepo.ProjectEntry{
+		SchemaVersion: schema,
 		Origin:        origin,
 		RootCommit:    rootCommit,
 		Name:          projectName,

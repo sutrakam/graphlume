@@ -338,6 +338,12 @@ func newInitCmd(g *Global) *cobra.Command {
 				releaseInit()
 				return fmt.Errorf("apply schema: %w", err)
 			}
+			if len(applied) > 0 && applied[0] == 1 {
+				// Created here, and stamped: see forgetLegacyIndex.
+				if err := forgetLegacyIndex(ctx, primary); err != nil {
+					g.Log().Warn("could not record that the index is stamped", "path", primary, "error", err)
+				}
+			}
 			version, err := store.SchemaVersion(ctx, db.DB)
 			if err != nil {
 				_ = db.Close()

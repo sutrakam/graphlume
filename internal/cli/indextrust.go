@@ -211,21 +211,28 @@ func readLegacyIndexes(dir string) legacyIndexList {
 	return list
 }
 
-// isLegacyIndex reports whether an earlier GraphLume built the index at path
-// on this machine: it was registered before this machine's key was made, or
-// the build that registered it since is one that does not stamp.
+// isLegacyIndex reports whether path was a registered index before this
+// machine's key was made.
 func isLegacyIndex(path string) bool {
 	dir := indexTrustDir()
 	if dir == "" {
 		return false
 	}
-	path = multirepo.CanonicalPath(path)
-	if slices.Contains(readLegacyIndexes(dir).Indexes, path) {
-		return true
+	return slices.Contains(readLegacyIndexes(dir).Indexes, multirepo.CanonicalPath(path))
+}
+
+// isRegisteredUnstamped reports whether the build that registered the index
+// at path since then is one that does not stamp: an older GraphLume used
+// beside this one. Its init writes its own schema version to the registry, a
+// file of this machine that no repository can reach, and is the only thing
+// that writes one below stampSchemaVersion. It vouches for an index with no
+// stamp only, and once: see forgetLegacyIndex.
+func isRegisteredUnstamped(path string) bool {
+	dir := indexTrustDir()
+	if dir == "" {
+		return false
 	}
-	// An older build used beside this one. Its init writes its own schema
-	// version to the registry, a file of this machine that no repository can
-	// reach, and is the only thing that writes one below stampSchemaVersion.
+	path = multirepo.CanonicalPath(path)
 	reg, err := multirepo.LoadGlobalRegistry(filepath.Dir(dir))
 	if err != nil {
 		return false
@@ -338,7 +345,7 @@ func assessIndex(ctx stdctx.Context, db *store.DB, path string) (indexTrust, str
 	if gitTracksIndex(ctx, path) {
 		return trustForeign, "git tracks it: the repository commits its own " + IndexDir + "/" + IndexFile, nil
 	}
-	if isLegacyIndex(path) {
+	if isLegacyIndex(path) || st == store.StampMissing && isRegisteredUnstamped(path) {
 		return trustLegacy, "", nil
 	}
 	if st == store.StampInvalid {
