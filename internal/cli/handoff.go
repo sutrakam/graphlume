@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/sutrakam/graphlume/internal/config"
 	"github.com/sutrakam/graphlume/internal/mcp"
@@ -78,6 +79,10 @@ format: claude-code (default), cursor or codex.`,
 			}
 			srv, closeServer, err := openAgentServer(ctx, g, agentServerOptions{
 				Profile: config.MCPFull,
+				// The same tree gives the same bytes only when the answer does
+				// not depend on how fast the disk comparison and git were.
+				WaitForDisk:      true,
+				HandoffGitBudget: handoffCommandGitBudget,
 			})
 			if err != nil {
 				return err
@@ -108,6 +113,12 @@ format: claude-code (default), cursor or codex.`,
 	cmd.Flags().StringVar(&client, "client", "", "Brief format with --from-pr: claude-code (default), cursor or codex")
 	return cmd
 }
+
+// handoffCommandGitBudget bounds the command's git reads. The tool's own 5 s
+// suits an agent waiting on a server; on a busy machine git ran past it and
+// the command printed a capsule with nothing diffed. With oneShotDiskBudget it
+// stays under the 60 s a tool call may take.
+const handoffCommandGitBudget = 30 * time.Second
 
 // stableHandoffJSON drops provenance.age_seconds, the one field that changes
 // with the clock alone, so `handoff --json` is the same bytes for the same

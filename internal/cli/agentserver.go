@@ -106,6 +106,9 @@ type agentServerOptions struct {
 	// HandoffGitBudget replaces the handoff tool's own bound on its git
 	// reads; see mcp.Deps.HandoffGitBudget. Zero keeps it.
 	HandoffGitBudget time.Duration
+	// WaitForDisk is mcp.Deps.WaitForDisk, with up to oneShotDiskBudget for
+	// the comparison.
+	WaitForDisk bool
 	// noReopen is set on the server indexReopener opens for a replaced
 	// index, which must not watch for replacements itself.
 	noReopen bool
@@ -180,6 +183,7 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 		StdioSession:     opts.StdioSession,
 		Limits:           opts.Limits,
 		HandoffGitBudget: opts.HandoffGitBudget,
+		WaitForDisk:      opts.WaitForDisk,
 		Roots:            opts.RootsView.depsFunc(),
 		RootRouter:       opts.RootRouter,
 		Indexer:          serveIndexer(opts, cfg.RepoRoot),
@@ -210,6 +214,9 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 	// Every front end compares the files on disk with the index, so no
 	// answer says "current" while an edit is not in it.
 	disk := newDiskComparer(g, deps.Registry)
+	if opts.WaitForDisk {
+		disk.budget = oneShotDiskBudget
+	}
 	deps.Disk = disk
 	if opts.CheckEdits {
 		r := newEditRefresher(g, dbPath)

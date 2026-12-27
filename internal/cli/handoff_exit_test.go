@@ -2,8 +2,11 @@ package cli
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A handoff the tool refuses exits non-zero, as scope's does.
@@ -78,6 +81,44 @@ func TestHandoffJSONIsByteDeterministic(t *testing.T) {
 	second, err := run(t, root, "handoff", "--json")
 	if err != nil || second != first {
 		t.Errorf("two runs differ (err %v):\n%s", err, firstDifference(first, second))
+	}
+}
+
+// The answer says whether the files on disk match the index, and did so only
+// when the comparison started at open had finished by the time the tool asked:
+// the same tree gave one of two answers, by timing. The command waits for it.
+// A file whose times keep moving is one whose stat is never believed, so a
+// call that does not wait cannot say, however fast the machine is.
+func TestHandoffCommandWaitsForTheDiskComparison(t *testing.T) {
+	parallelTest(t)
+	root := isolate(t)
+	gitRepo(t, root, map[string]string{"go.mod": "module example.com/m\n\ngo 1.22\n", "a.go": "package m\n\nfunc A() {}\n"})
+	for _, args := range [][]string{{"init"}, {"index", "--full"}} {
+		if out, err := run(t, root, args...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(2 * time.Millisecond):
+				now := time.Now()
+				_ = os.Chtimes(filepath.Join(root, "a.go"), now, now)
+			}
+		}
+	}()
+	out, err := run(t, root, "handoff", "--json")
+	close(stop)
+	<-stopped
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "were not compared") || !strings.Contains(out, "The files on disk match the index") {
+		t.Errorf("handoff answered without the comparison:\n%s", out)
 	}
 }
 

@@ -95,6 +95,11 @@ const diskReuse = 25 * time.Millisecond
 // bounds its own (statusWalkBudget).
 var diskCompareBudget = 1500 * time.Millisecond
 
+// oneShotDiskBudget is diskCompareBudget for a command whose answer must not
+// depend on how fast the walk was: long enough for a loaded machine or a very
+// large tree, and still an end.
+const oneShotDiskBudget = 20 * time.Second
+
 func newDiskComparer(g *Global, reg *registry.Registry) *diskComparer {
 	cfg := g.Config()
 	return &diskComparer{

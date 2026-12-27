@@ -70,6 +70,12 @@ type Deps struct {
 	// the call: the session-start capsule does.
 	HandoffGitBudget time.Duration
 
+	// WaitForDisk makes every tool wait for the comparison of the files on
+	// disk with the index, those that otherwise answer with what is known at
+	// once (answersBeforeRefresh) included. For a command that asks one
+	// question and promises the same answer for the same tree.
+	WaitForDisk bool
+
 	// History supplies recent commits for hotspots. Optional: without it
 	// the tool answers that no history is available rather than failing, which
 	// is also the truth for a directory that is not a git repository.
@@ -973,10 +979,10 @@ func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk
 	}
 	// Then the files on disk are compared with the index the check left, so
 	// the answer can say whether it matches them. The tools that answer
-	// before the edit check do not wait for a walk either.
+	// before the edit check do not wait for a walk either, unless told to.
 	if s.deps.Disk != nil {
 		inner := h
-		walk := !answersBeforeRefresh(t.Name)
+		walk := s.deps.WaitForDisk || !answersBeforeRefresh(t.Name)
 		h = func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
 			return inner(withDisk(ctx, s.deps.Disk.DiskState(ctx, walk)), req, in)
 		}
