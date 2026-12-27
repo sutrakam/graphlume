@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -229,9 +231,11 @@ func approximateImpact(rep impact.DiffReport) string {
 //     no changed file defines a symbol the index holds.
 //   - a SQL file changed. A migration's DROP or ALTER lies in no definition,
 //     even beside a CREATE that is one, and what it breaks is the code that
-//     uses the table. A test's fixture is not a migration.
+//     uses the table. Only a testdata file is not taken for a migration: a
+//     test's file name is the author's to choose.
 //   - a changed source file is not in the index, which at the change's head
-//     is a deleted one: what still uses it was not looked up.
+//     is a deleted one, or one renamed to something that is not source: what
+//     still uses it was not looked up.
 func untracedImpact(rep impact.DiffReport) string {
 	if rep.Risk.Level == impact.LevelUnknown {
 		if rep.Risk.Undetermined != "" {
@@ -239,15 +243,23 @@ func untracedImpact(rep impact.DiffReport) string {
 		}
 		return "the callers of a changed symbol could not be determined"
 	}
-	isSQL := func(p string) bool { return strings.EqualFold(path.Ext(p), ".sql") }
+	isSQL := func(p string) bool {
+		return strings.EqualFold(path.Ext(p), ".sql") && !slices.Contains(strings.Split(p, "/"), "testdata")
+	}
 	var sqlFiles, source []string
 	for _, p := range rep.ChangedFiles {
-		if isSQL(p) && !capability.IsTestPath(p) {
+		old := rep.RenamedFrom[p]
+		switch {
+		case isSQL(p):
 			sqlFiles = append(sqlFiles, p)
+		case isSQL(old):
+			sqlFiles = append(sqlFiles, old)
+		case old != "" && holdsSource(old) && !holdsSource(p):
+			source = append(source, old)
 		}
 	}
 	for _, p := range rep.UnindexedFiles {
-		if !isSQL(p) && holdsSource(p) {
+		if !strings.EqualFold(path.Ext(p), ".sql") && holdsSource(p) {
 			source = append(source, p)
 		}
 	}
@@ -288,7 +300,7 @@ func prVerdict(ctx context.Context, g *Global, s *session, repo *acquiregit.Repo
 		return report.Verdict{}, nil, nil, err
 	}
 	in := report.VerdictInput{
-		Config: cfg, ChangedFiles: rep.ChangedFiles,
+		Config: cfg, ChangedFiles: append(slices.Clone(rep.ChangedFiles), slices.Collect(maps.Values(rep.RenamedFrom))...),
 		ApproximateImpact: approximateImpact(rep), DownstreamRepos: downstream,
 		UntracedImpact: untracedImpact(rep),
 	}

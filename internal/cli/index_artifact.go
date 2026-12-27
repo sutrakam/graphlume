@@ -1717,6 +1717,9 @@ func installIndex(ctx context.Context, candidate, dbPath string) error {
 	_ = os.Remove(candidate + "-shm")
 	// index.db.bak stays until the next successful index (dropRecoveryCopies),
 	// so a pulled index that turns out wrong can still be undone.
+	if err := forgetLegacyIndex(ctx, dbPath); err != nil {
+		return fmt.Errorf("installed the index, but could not record that it is stamped: %w", err)
+	}
 	return nil
 }
 

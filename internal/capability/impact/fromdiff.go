@@ -190,6 +190,10 @@ type DiffReport struct {
 	// is the mapping between the two.
 	ChangedFiles []string `json:"changed_files"`
 
+	// RenamedFrom is the earlier name of each changed file that was renamed,
+	// by its present one. Repo-space, like ChangedFiles. Not in the JSON form.
+	RenamedFrom map[string]string `json:"-"`
+
 	// CoChangedFiles lists companion files historically committed together with
 	// the changed files, capturing temporal coupling invisible to static ASTs.
 	CoChangedFiles []CoChangedFile `json:"co_changed_files,omitempty"`
@@ -354,6 +358,14 @@ func AnalyzeDiff(ctx context.Context, deps capability.Deps, runID int64, req Dif
 		ConfidenceFloor: string(opts.MinConfidence),
 	}
 	sort.Strings(rep.ChangedFiles)
+	for _, c := range changes {
+		if c.OldPath != "" && c.OldPath != c.Path {
+			if rep.RenamedFrom == nil {
+				rep.RenamedFrom = map[string]string{}
+			}
+			rep.RenamedFrom[c.Path] = c.OldPath
+		}
+	}
 
 	// Asked before any counting, and recorded on the report whatever the
 	// answer, because this is the question that decides whether the rest of the

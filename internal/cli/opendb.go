@@ -92,9 +92,9 @@ func openWritableIndex(ctx stdctx.Context, g *Global, path string, replaceForeig
 			return db, nil
 		}
 	}
-	if legacy || len(applied) > 0 {
-		// Created, replaced or upgraded here, and stamped: what admitted an
-		// older build's index at this path must not admit a later file.
+	// The index here is stamped, however it came to be: what admitted an older
+	// build's index at this path must not admit a later file.
+	if trustGated(ctx, path) {
 		if err := forgetLegacyIndex(ctx, path); err != nil {
 			g.Log().Warn("could not record that the index is stamped", "path", path, "error", err)
 		}

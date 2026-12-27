@@ -247,6 +247,9 @@ func isDocOrTest(p string) bool {
 		return true
 	}
 	base := path.Base(p)
+	if strings.HasSuffix(base, ".sql") {
+		base = "" // a migration named test_x.sql is run like any other
+	}
 	if strings.HasSuffix(base, "_test.go") || strings.Contains(base, ".test.") ||
 		strings.Contains(base, ".spec.") || strings.HasPrefix(base, "test_") ||
 		strings.HasSuffix(base, "_test.py") {
