@@ -16,6 +16,7 @@ import (
 	"github.com/sutrakam/graphlume/internal/graph"
 	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/store"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -48,6 +49,11 @@ import (
 //	                         exist is a worse thing to leave running than
 //	                         nothing.
 //
+// An index that is there and will not open (made by a newer or an older
+// graphlume, not built on this machine, locked) is treated the same way: a
+// launched server starts and gives the reason in every answer, the other two
+// exit with it (openServe). Any other failure to start still exits.
+//
 // Nothing is indexed implicitly and nothing is written to the project: the
 // user did not ask for either. The placeholder schema lives in a temporary
 // directory that is removed on exit.
@@ -76,7 +82,32 @@ func stdinIsTerminal() bool {
 // serveWithoutIndex is the decision in the table above.
 func serveWithoutIndex(http, terminal bool) bool { return !http && !terminal }
 
-// pendingServer is a tool server for a project with no index yet.
+// indexOpenError marks a failure to open the index itself, apart from every
+// other reason a server does not start (an estate file or an audit log it
+// must have), which must still stop it.
+type indexOpenError struct{ err error }
+
+func (e *indexOpenError) Error() string { return e.err.Error() }
+func (e *indexOpenError) Unwrap() error { return e.err }
+
+// openServe opens the server for a project whose index exists. When that
+// index will not open and launched says a client started this process, it
+// returns a pending server, which answers with the reason and starts
+// answering from the index once it opens.
+func openServe(ctx context.Context, g *Global, opts agentServerOptions, launched bool) (srv *devmcp.Server, stop func(), pending bool, err error) {
+	srv, stop, err = openAgentServer(ctx, g, opts)
+	var openErr *indexOpenError
+	if err == nil || !launched || !errors.As(err, &openErr) {
+		return srv, stop, false, err
+	}
+	g.Log().Warn("the index could not be opened; serving anyway so the client sees a running server. "+
+		"Every tool call will answer with the reason", "index", g.DBPath(), "error", err)
+	srv, stop, err = openPendingAgentServer(ctx, g, opts)
+	return srv, stop, err == nil, err
+}
+
+// pendingServer is a tool server for a project with no index yet, or with one
+// that does not open.
 type pendingServer struct {
 	g    *Global
 	opts agentServerOptions
@@ -84,6 +115,8 @@ type pendingServer struct {
 	root string // absolute project root, as the user must cd to it
 	db   string // where the index will be
 
+	// unopened: the index was there at start-up and did not open.
+	unopened bool
 	// pinned: --project was given, so no client root can change the project.
 	pinned bool
 	// base marks a server that began on an existing index: its own tools
@@ -204,6 +237,9 @@ func openPendingAgentServer(ctx context.Context, g *Global, opts agentServerOpti
 	opts.StdioSession = srv.StdioSession()
 	p := &pendingServer{g: g, opts: opts, ctx: ctx, root: root, db: g.DBPath(), pinned: g.Project != "", placeholder: srv,
 		auditing: !opts.NoAudit && opts.Audit == nil && auditLogPath(cfg, opts.AuditPath) != ""}
+	if _, err := os.Stat(p.db); err == nil {
+		p.unopened = true
+	}
 	opts.RootsView.set(p.rootInfos)
 	srv.AddReceivingMiddleware(p.middleware)
 
@@ -293,14 +329,24 @@ const noIndexInstructions = "STATE AT START-UP: this project had no index, so ev
 	"build one until it exists (graphlume init, graphlume index, graphlume resolve). Once it exists the tools answer " +
 	"normally without a restart.\n\n"
 
+// unopenedInstructions is noIndexInstructions for an index that did not open.
+const unopenedInstructions = "STATE AT START-UP: this project's index could not be opened, so every tool answers with the " +
+	"reason and the fix until it can be.\n\n"
+
 const noIndexSummary = "UNKNOWN — GraphLume is running, but this project has no index yet, so no tool can answer."
 
 // absent is the answer to a tool call while there is no index: what is wrong,
-// what to run, where, and what happens next.
+// what to run, where, and what happens next. openErr is why an index that is
+// there could not be opened, which is another answer (unreadable).
 func (p *pendingServer) absent(openErr error) *sdk.CallToolResult {
 	root, db := p.location()
 	if err := refuseBroadRoot(root); err != nil {
 		return p.startedOutside(root)
+	}
+	if openErr != nil {
+		if _, err := os.Stat(db); !errors.Is(err, os.ErrNotExist) {
+			return unreadable(root, db, openErr)
+		}
 	}
 	steps := p.steps()
 	notes := []string{
@@ -320,11 +366,6 @@ func (p *pendingServer) absent(openErr error) *sdk.CallToolResult {
 	text.WriteString("\nThis server uses the index as soon as it exists and does not need restarting. " +
 		"GraphLume does not start indexing on its own, so nothing has been read from this project yet " +
 		"and this answer says nothing about the code.\n")
-	if openErr != nil {
-		note := fmt.Sprintf("An index file now exists at %s but could not be opened: %v", db, openErr)
-		notes = append(notes, note)
-		text.WriteString("\n" + note + "\n")
-	}
 
 	// The same envelope every tool answer uses, so a client that reads
 	// index_status sees "absent" here exactly as it would see "ready".
@@ -335,6 +376,44 @@ func (p *pendingServer) absent(openErr error) *sdk.CallToolResult {
 	})
 	return &sdk.CallToolResult{
 		Content:           []sdk.Content{&sdk.TextContent{Text: text.String()}},
+		StructuredContent: json.RawMessage(structured),
+	}
+}
+
+// unreadable is the answer when the index is there and will not open. The
+// commands that build one are left out: they cannot help, and for an index a
+// newer build wrote they would send the user to replace one that is fine.
+func unreadable(root, db string, openErr error) *sdk.CallToolResult {
+	summary := "UNKNOWN — this project has an index, but GraphLume cannot answer from it."
+	status := "unreadable"
+	next := "Then ask again: this server tries the index again and does not need restarting."
+	notes := []string{"Project: " + root, "Index: " + db, "Why: " + openErr.Error()}
+
+	var newer *store.ErrSchemaNewer
+	var outdated *store.ErrSchemaOutdated
+	switch {
+	case errors.As(openErr, &newer):
+		summary = "UNKNOWN — this project's index was made by a newer graphlume than the one running, so no tool can answer."
+		status = "newer"
+		// The client's entry may launch another binary than the user's PATH
+		// finds, so upgrading "graphlume" can leave this one as it is.
+		running := "Running: graphlume " + Version
+		if exe, err := ownExecutable(); err == nil {
+			running += " at " + exe
+		}
+		notes = append(notes, running)
+		next = "Upgrade that binary, or point the agent's server entry at a newer one, then restart the agent's GraphLume server. " +
+			"The index is fine: do not rebuild or delete it."
+	case errors.As(openErr, &outdated):
+		summary = "UNKNOWN — this project's index was made by an older graphlume and needs upgrading, so no tool can answer."
+		status = "outdated"
+		notes = append(notes, "Run in a terminal: cd "+cdTarget(root)+" && "+outdated.Fix())
+	}
+	notes = append(notes, next, "This answer says nothing about the code.")
+
+	structured, _ := json.Marshal(devmcp.Response{Summary: summary, IndexStatus: status, Notes: notes})
+	return &sdk.CallToolResult{
+		Content:           []sdk.Content{&sdk.TextContent{Text: summary + "\n\n" + strings.Join(notes, "\n") + "\n"}},
 		StructuredContent: json.RawMessage(structured),
 	}
 }
@@ -661,17 +740,31 @@ func pickWorkspaceRoot(rootURIs []string) string {
 // passes through to the placeholder server, which lists the real tool set.
 func (p *pendingServer) middleware(next sdk.MethodHandler) sdk.MethodHandler {
 	return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
-		if method == "initialize" {
+		// A client on protocol 2026-07-28 or later connects with
+		// server/discover, an earlier one with initialize.
+		if method == "initialize" || method == "server/discover" {
 			res, err := next(ctx, method, req)
-			if init, ok := res.(*sdk.InitializeResult); ok && init != nil && err == nil {
-				// No path: instructions are part of what an agent is sent
-				// before its first question, and the answer to any tool call
-				// names the project and the commands.
-				if !p.base {
-					init.Instructions = noIndexInstructions + init.Instructions
+			if err != nil || p.base {
+				return res, err
+			}
+			// No path: instructions are part of what an agent is sent before
+			// its first question, and the answer to any tool call names the
+			// project and what to do.
+			state := noIndexInstructions
+			if p.unopened {
+				state = unopenedInstructions
+			}
+			switch r := res.(type) {
+			case *sdk.InitializeResult:
+				if r != nil {
+					r.Instructions = state + r.Instructions
+				}
+			case *sdk.DiscoverResult:
+				if r != nil {
+					r.Instructions = state + r.Instructions
 				}
 			}
-			return res, err
+			return res, nil
 		}
 		if method == "notifications/roots/list_changed" {
 			p.rootsChanged()

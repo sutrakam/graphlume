@@ -303,10 +303,10 @@ someone other than you.`,
 			if serverOpts.Profile != "" {
 				profile = serverOpts.Profile
 			}
-			open := openAgentServer
+			launched := !listTools && serveWithoutIndex(httpAddr != "", stdinIsTerminal())
 			// A stdio server a client launched follows the client's roots
 			// (serve_roots.go) unless --project named one.
-			followRoots := !listTools && g.Project == "" && serveWithoutIndex(httpAddr != "", stdinIsTerminal())
+			followRoots := launched && g.Project == ""
 			if followRoots {
 				serverOpts.RootsView = &rootsView{}
 			}
@@ -314,10 +314,11 @@ someone other than you.`,
 			// exit message, so on a project with no index it gets a running
 			// server whose every answer says what to run. A person at a
 			// terminal, and --http, still get the message and a non-zero exit.
-			// See serve_noindex.go for the reasoning.
-			if _, statErr := os.Stat(dbPath); errors.Is(statErr, os.ErrNotExist) &&
-				(listTools || serveWithoutIndex(httpAddr != "", stdinIsTerminal())) {
-				open = openPendingAgentServer
+			// An index that is there and will not open is treated the same way
+			// (openServe). See serve_noindex.go for the reasoning.
+			_, statErr := os.Stat(dbPath)
+			pending := errors.Is(statErr, os.ErrNotExist) && (listTools || launched)
+			if pending {
 				if !listTools {
 					g.Log().Warn("no index for this project; serving anyway so the client sees a running server. "+
 						"Every tool call will answer with how to build one",
@@ -332,22 +333,28 @@ someone other than you.`,
 			rootRouter, closeRoots := rootRouterFor(ctx, g, serverOpts, allowAnyRoot)
 			defer closeRoots()
 			serverOpts.RootRouter = rootRouter
-			srv, closeServer, err := open(ctx, g, serverOpts)
+			var srv *devmcp.Server
+			var closeServer func()
+			var err error
+			if pending {
+				srv, closeServer, err = openPendingAgentServer(ctx, g, serverOpts)
+			} else {
+				srv, closeServer, pending, err = openServe(ctx, g, serverOpts, launched)
+			}
 			if err != nil {
 				return err
 			}
-			if followRoots {
+			if followRoots && !pending {
 				// An index found from the working directory is a guess: the
-				// client's roots, when it has them, decide.
-				if _, statErr := os.Stat(dbPath); statErr == nil {
-					closeServer = attachRootRouting(ctx, g, srv, serverOpts, closeServer)
-				}
+				// client's roots, when it has them, decide. A pending server
+				// follows them itself.
+				closeServer = attachRootRouting(ctx, g, srv, serverOpts, closeServer)
 			}
 			defer closeServer()
 
 			if watchTree && !listTools {
-				if _, statErr := os.Stat(dbPath); statErr != nil {
-					g.Log().Warn("--watch needs an index; serving without it", "index", dbPath)
+				if pending {
+					g.Log().Warn("--watch needs an index that opens; serving without it", "index", dbPath)
 				} else {
 					// The watcher writes per file in its own transactions on
 					// its own connection; the server reads the committed run
@@ -401,7 +408,7 @@ someone other than you.`,
 			// itself. The deferred stop runs before closeServer (deferred
 			// above), so the warm-up never reads a closed index. A project
 			// with no index has nothing to warm.
-			if _, statErr := os.Stat(dbPath); statErr == nil {
+			if !pending {
 				defer startServePrewarm(ctx, srv)()
 			}
 

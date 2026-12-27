@@ -9273,7 +9273,7 @@ exposing the index to a coding agent.
 
 | Started by | Behaviour |
 |---|---|
-| An MCP client, over a pipe (Claude Desktop, an editor, any agent) | Starts. Lists its tools. Every call is answered, not as an error, with the project directory and the commands to run in it (`graphlume init`, `graphlume index`, `graphlume resolve`) and `index_status: absent`. The server's `instructions` say the same at connect time. When the index exists, the same process answers from it. |
+| An MCP client, over a pipe (Claude Desktop, an editor, any agent) | Starts. Lists its tools. Every call is answered, not as an error, with the project directory and the commands to run in it (`graphlume init`, `graphlume index`, `graphlume resolve`) and `index_status: absent`. The server's `instructions` say the same at connect time. When the index exists, the same process answers from it. An index that is there but will not open is treated the same way: the server starts, and every answer says why and what fixes it, with `index_status` `newer`, `outdated` or `unreadable`. |
 | A person at a terminal (standard input is a terminal) | Exits 1 with `no index at ... run 'graphlume init --index' first` |
 | `--http` | Exits 1 with the same message |
 

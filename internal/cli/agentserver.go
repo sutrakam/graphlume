@@ -157,7 +157,7 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 	// is querying.
 	db, err := openReadOnly(ctx, dbPath)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, &indexOpenError{err}
 	}
 	closers := []func(){func() { _ = db.Close() }}
 	cleanup := func() {

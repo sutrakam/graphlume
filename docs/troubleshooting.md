@@ -219,6 +219,14 @@ connect time, and the same line is written to its log. Once the index exists
 the running server answers from it; there is nothing to restart. It never
 indexes on its own.
 
+If the index is there but will not open, the server starts all the same and
+every answer says why, with
+`index_status` `newer` (made by a newer GraphLume: upgrade the binary the
+answer names, then restart the agent's server; do not rebuild the index),
+`outdated` (run `graphlume migrate`) or `unreadable`. The server
+tries the index again on later calls. From a terminal or with `--http`,
+`serve` exits with that reason.
+
 **Fix.** `graphlume init --index`. If you expected an index to be there, check the path in
 the message — you are probably in a subdirectory, or the wrong repository. Use
 `--project /path/to/repo` to be explicit.
