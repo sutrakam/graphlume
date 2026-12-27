@@ -64,3 +64,15 @@ func TestABasePathScopesTheSpec(t *testing.T) {
 		t.Errorf("undocumented = %v, want route 2 only (3 is outside the spec's scope)", d.Undocumented)
 	}
 }
+
+// A route whose path was not fully read cannot be missing from a spec: the
+// path it is really served at may well be there.
+func TestARouteNotFullyReadIsNotCalledUndocumented(t *testing.T) {
+	_, d := Analyse([]registry.SymbolHit{{ID: 10, Name: "GET /api/users", FilePath: "openapi.yaml"}}, []registry.Endpoint{
+		{SymbolID: 1, Signature: "GET /…/users", FilePath: "a.js", Note: "route not fully read: x"},
+		{SymbolID: 2, Signature: "GET /extra", FilePath: "a.js"},
+	})
+	if d.Undocumented[1] || !d.Undocumented[2] {
+		t.Errorf("undocumented = %v", d.Undocumented)
+	}
+}

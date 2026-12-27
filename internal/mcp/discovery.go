@@ -141,7 +141,7 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 		Summary:       summary,
 	}
 
-	unhandled := 0
+	unhandled, unread := 0, 0
 	items := make([]Item, 0, len(live))
 	for _, e := range live {
 		page := api.IsUIRouteSignature(e.Signature)
@@ -171,6 +171,10 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 		}
 		if g := guardsText(e.Guards); g != "" {
 			why += " · " + g
+		}
+		if e.Note != "" {
+			why += " · " + e.Note
+			unread++
 		}
 		if drift.Undocumented[e.SymbolID] {
 			why += " · not in the OpenAPI spec"
@@ -229,6 +233,11 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 			strings.Join(frameworkNames(), ", ")+". A service defined through "+
 			"GraphQL, gRPC or gateway configuration will report nothing here — that is a "+
 			"coverage limit, not a finding about the code.")
+	}
+	if unread > 0 {
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"%d endpoint(s) were not fully read: the path or method shown is not the whole of what they answer "+
+				"(… stands for the unread part). Read the line given before relying on one.", unread))
 	}
 	if unhandled > 0 {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(

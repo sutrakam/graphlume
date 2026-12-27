@@ -130,8 +130,14 @@ func Analyse(ops []registry.SymbolHit, endpoints []registry.Endpoint) (map[int64
 			served[m.Route.ID] = true
 		}
 	}
+	// A route not fully read may be the one a spec declares, under the part of
+	// its path the index could not read.
+	unread := map[int64]bool{}
+	for _, e := range endpoints {
+		unread[e.SymbolID] = e.Note != ""
+	}
 	for _, r := range routes {
-		if covered[r.ID] && !served[r.ID] {
+		if covered[r.ID] && !served[r.ID] && !unread[r.ID] {
 			d.Undocumented[r.ID] = true
 		}
 	}
