@@ -37,11 +37,20 @@ var testFileSuffixes = []string{
 	"_test.go",
 	"_test.py", "_test.rb", "_test.rs", "_test.ts", "_test.js",
 	"_spec.rb",
-	".test.ts", ".test.tsx", ".test.js", ".test.jsx", ".test.mjs",
-	".spec.ts", ".spec.tsx", ".spec.js", ".spec.jsx", ".spec.mjs",
+	".test.ts", ".test.tsx", ".test.js", ".test.jsx", ".test.mjs", ".test.cjs", ".test.mts", ".test.cts",
+	".spec.ts", ".spec.tsx", ".spec.js", ".spec.jsx", ".spec.mjs", ".spec.cjs", ".spec.mts", ".spec.cts",
 	"Test.java", "Tests.java", "IT.java", "Test.kt", "Tests.kt",
 	"Test.cs", "Tests.cs",
 	"Test.php", // PHPUnit
+	// GoogleTest's own names, Chromium's, and the class-named form.
+	"_test.cc", "_test.cpp", "_test.cxx", "_test.c", "_test.m", "_test.mm",
+	"_unittest.cc", "_unittest.cpp", "_unittest.cxx", "_unittest.c", "_unittest.mm",
+	"Test.cc", "Test.cpp", "Test.cxx", "Tests.cc", "Tests.cpp", "Tests.cxx",
+	"_test.dart", "_test.exs", "_test.kt",
+	"Test.swift", "Tests.swift", "Tests.m",
+	"Test.scala", "Spec.scala", "Suite.scala", "Test.groovy", "Spec.groovy",
+	"_test.clj", "_test.cljs", "_test.cljc",
+	"_test.lua", "_spec.lua", "Spec.hs", "_SUITE.erl", "_tests.erl",
 }
 
 // Leading conventions (test_foo.py, TestFoo.java) are handled inline in
@@ -72,7 +81,8 @@ func IsTestPath(p string) bool {
 	}
 	base := path.Base(p)
 	for _, suf := range testFileSuffixes {
-		if strings.HasSuffix(base, suf) {
+		// A file named only "Spec.hs" is the suite; "Spec.scala" is a class.
+		if strings.HasSuffix(base, suf) && (base != suf || suf == "Spec.hs") {
 			return true
 		}
 	}
