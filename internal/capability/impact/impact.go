@@ -784,7 +784,9 @@ func analyzeTarget(ctx context.Context, deps capability.Deps, runID int64,
 				reachedIDs = append(reachedIDs, imp.ID)
 			}
 		}
-		rep.ValueUse, err = deps.ValueUse(ctx, runID, tgt, idx, reachedIDs)
+		named := tgt
+		named.Language = rep.Target.Language
+		rep.ValueUse, err = deps.SymbolUse(ctx, runID, named, idx, reachedIDs)
 		if err != nil {
 			return Report{}, err
 		}

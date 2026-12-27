@@ -22,6 +22,7 @@ type extractor struct {
 	selOf     map[*ast.Ident]*ast.SelectorExpr // the selector an identifier is the Sel of
 	origins   *origins                         // where what the checker could not type came from; nil when nothing did
 	skip      map[*ast.Ident]bool              // receiver type identifiers: declarations, not uses
+	assigned  map[*ast.Ident]bool              // the Sel of a selector a statement assigns to
 }
 
 func (x *extractor) run(files []*ast.File, report map[string]bool) {
@@ -41,6 +42,7 @@ func (x *extractor) run(files []*ast.File, report map[string]bool) {
 		x.construct = map[*ast.Ident]bool{}
 		x.selOf = map[*ast.Ident]*ast.SelectorExpr{}
 		x.skip = map[*ast.Ident]bool{}
+		x.assigned = map[*ast.Ident]bool{}
 
 		x.defs(f, rel, ff)
 		if x.dotImportsStub(f) {
@@ -211,6 +213,15 @@ func (x *extractor) walk(root ast.Node, haveEncl bool, encl ObjRef, rel string, 
 			if id := calleeIdent(n.Type); id != nil {
 				x.construct[id] = true
 			}
+		case *ast.AssignStmt:
+			for _, lhs := range n.Lhs {
+				x.assign(lhs)
+			}
+		case *ast.IncDecStmt:
+			x.assign(n.X)
+		case *ast.RangeStmt:
+			x.assign(n.Key)
+			x.assign(n.Value)
 		case *ast.SelectorExpr:
 			x.selOf[n.Sel] = n
 		case *ast.FuncDecl:
@@ -227,6 +238,21 @@ func (x *extractor) walk(root ast.Node, haveEncl bool, encl ObjRef, rel string, 
 		}
 		return true
 	})
+}
+
+// assign marks the field a statement stores into. Only the selector itself is
+// stored to: in `c.Opts[i] = v` the field is read to reach what is.
+func (x *extractor) assign(e ast.Expr) {
+	for {
+		p, ok := e.(*ast.ParenExpr)
+		if !ok {
+			break
+		}
+		e = p.X
+	}
+	if sel, ok := e.(*ast.SelectorExpr); ok {
+		x.assigned[sel.Sel] = true
+	}
 }
 
 // calleeIdent finds the identifier a call (or a composite literal's type)
@@ -285,7 +311,12 @@ func (x *extractor) use(id *ast.Ident, haveEncl bool, encl ObjRef, rel string, f
 	site.Known = true
 	target, repo, emit := l.objRef(obj)
 	if !emit {
+		// A call through a field is recorded as before: which function the field
+		// holds is not known, so the field is used and is not what is called.
 		record()
+		if haveEncl {
+			x.useField(id, obj, Use{File: rel, Line: p.Line, Col: p.Column - 1, Encl: encl}, ff)
+		}
 		return
 	}
 	if !repo {
@@ -341,10 +372,39 @@ func (x *extractor) use(id *ast.Ident, haveEncl bool, encl ObjRef, rel string, f
 	}
 }
 
-// addLocalDef records the declaration of a method of an interface that is not
-// a package-level named type (an interface written inline in a signature or
-// declared inside a function). The index holds such a method as a symbol, so a
-// use of it can land, but no top-level declaration walk reaches it.
+// useField records u, a use of a struct field declared in the repository, with
+// the field as its target. An embedded field is left out: it is declared by
+// the name of its type, which is the symbol the index holds at that place.
+func (x *extractor) useField(id *ast.Ident, obj types.Object, u Use, ff *FileFact) {
+	v, ok := obj.(*types.Var)
+	if !ok || !v.IsField() || v.Embedded() {
+		return
+	}
+	v = v.Origin()
+	p := x.l.pos(v.Pos())
+	file, ok := x.l.relOf(p.Filename)
+	if !ok {
+		return
+	}
+	if sel := x.selOf[id]; sel != nil {
+		if s := x.info.Selections[sel]; s != nil && x.l.promotionTainted(s.Recv(), len(s.Index())) {
+			x.s.n.WithheldTaint++
+			return
+		}
+	}
+	u.Obj = ObjRef{File: file, Line: p.Line, Col: p.Column - 1, Name: v.Name(), Kind: model.KindField}
+	u.Write = x.assigned[id]
+	// Declared when used, once, when the sinks are merged: a field nothing
+	// uses needs no definition to land on.
+	x.s.local = append(x.s.local, u.Obj)
+	ff.Uses = append(ff.Uses, u)
+	x.s.n.Uses++
+}
+
+// addLocalDef records a declaration no walk of the package-level declarations
+// reaches: a method of an interface written inline in a signature or declared
+// inside a function, and a struct field. The index holds each as a symbol, so
+// a use of it can land.
 func (l *loader) addLocalDef(r ObjRef) {
 	if !l.report[r.File] {
 		return
@@ -360,9 +420,9 @@ func (l *loader) addLocalDef(r ObjRef) {
 }
 
 // objRef maps a types.Object to the declaration it stands for. emit is false
-// for objects that are never a node of the graph (locals, fields, packages,
-// builtins, type parameters); repo is false for objects declared outside the
-// repository (the standard library, a dependency).
+// for objects that are never a node of the graph (locals, packages, builtins,
+// type parameters) and for a field, which useField records; repo is false for
+// objects declared outside the repository (the standard library, a dependency).
 func (l *loader) objRef(obj types.Object) (ref ObjRef, repo, emit bool) {
 	pkg := obj.Pkg()
 	if pkg == nil {

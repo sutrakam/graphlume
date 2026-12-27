@@ -46,6 +46,10 @@ type UnrecordedMentions struct {
 
 	// Sample is the first few places, ordered by path and line.
 	Sample []Place
+
+	// SameLine is how many uses have no row of their own because another use
+	// on their line does. Filled by UnrecordedUses only.
+	SameLine int
 }
 
 const (

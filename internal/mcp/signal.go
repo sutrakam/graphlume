@@ -191,9 +191,9 @@ type coverage struct {
 	// boundSiteSet.conflict.
 	Misbound string
 
-	// Elsewhere is the text check for a function passed as a value: the name of
-	// the symbol, or of one on the path to it, occurs in code the index records
-	// no reference for. Zero when the check was not made or found nothing.
+	// Elsewhere is the text check for uses the index did not record: the name of
+	// the symbol, or of a function on the path to it, occurs in code with no
+	// reference to explain it. Zero when the check was not made or found nothing.
 	Elsewhere capability.ValueUse
 
 	// Unlinked is non-empty when the index holds subtypes of the type that are
@@ -490,6 +490,16 @@ func (c coverage) rateNote() string {
 // index, and paying tokens to say "coverage is fine" on every call would be
 // the same waste this server exists to remove.
 func (c coverage) caveat(subject string) []string {
+	out := c.levelCaveat(subject)
+	// Where the level says less than "incomplete", the places the text check
+	// found are still the reader's shortest way to the uses that are missing.
+	if l := c.level(); c.Elsewhere.OfData() && l != ReliabilityIncomplete && l != ReliabilityUnverified {
+		out = append(out, c.Elsewhere.Detail())
+	}
+	return out
+}
+
+func (c coverage) levelCaveat(subject string) []string {
 	const doNot = " Do not present what follows as an answer to the question asked."
 
 	switch c.level() {
