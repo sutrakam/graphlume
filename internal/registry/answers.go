@@ -573,6 +573,10 @@ type BoundSite struct {
 	// stated type, a value whose type nothing states, or an expression. Empty
 	// for a reference that did not record it.
 	ReceiverKind string
+
+	// Proven is true when a compiler proved this site: an exact relationship to
+	// the same definition is evidenced on its line.
+	Proven bool
 }
 
 // BoundSites returns the references bound to symbolID, up to limit, ordered by
@@ -583,12 +587,18 @@ type BoundSite struct {
 // import, a module, a type), and a call on a value whose type nothing states
 // through the member name alone. Reading both back lets an answer show which
 // of the two a row is, which the tier alone does not.
+//
+// Proven is read with the site, one lookup in idx_edges_evidence each, so that
+// a count of the unproven ones is over every site and not over a page of rows.
 func (r *Registry) BoundSites(ctx context.Context, runID, symbolID int64, limit int) ([]BoundSite, error) {
 	if limit <= 0 {
 		limit = 1000
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT f.path, sr.start_line, sr.receiver, sr.receiver_kind
+		SELECT f.path, sr.start_line, sr.receiver, sr.receiver_kind,
+		       EXISTS (SELECT 1 FROM edges e INDEXED BY idx_edges_evidence
+		                WHERE e.evidence_file_id = sr.file_id AND e.evidence_line = sr.start_line
+		                  AND e.dst_id = sr.resolved_symbol_id AND e.confidence = 'exact')
 		  FROM symbol_references sr INDEXED BY idx_refs_bound_sites
 		  JOIN files f ON f.id = sr.file_id
 		 WHERE sr.resolved_symbol_id = ? AND sr.index_run_id = ? AND sr.resolution = 'resolved'
@@ -602,7 +612,7 @@ func (r *Registry) BoundSites(ctx context.Context, runID, symbolID int64, limit 
 	var out []BoundSite
 	for rows.Next() {
 		var b BoundSite
-		if err := rows.Scan(&b.Path, &b.Line, &b.Qualifier, &b.ReceiverKind); err != nil {
+		if err := rows.Scan(&b.Path, &b.Line, &b.Qualifier, &b.ReceiverKind, &b.Proven); err != nil {
 			return nil, fmt.Errorf("registry: references bound to symbol %d: scan: %w", symbolID, err)
 		}
 		out = append(out, b)

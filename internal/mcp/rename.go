@@ -348,13 +348,7 @@ func (s *Server) referencesFor(
 	if note := bindingNote(binding, total+constructions); note != "" {
 		resp.Notes = append(resp.Notes, note)
 	}
-	proven := map[string]bool{}
-	for _, e := range incoming {
-		if e.Confidence == string(model.ConfidenceExact) {
-			proven[fmt.Sprintf("%s:%d", e.EvidenceFile, e.EvidenceLine)] = true
-		}
-	}
-	if note := sites.note(target.Name, proven); note != "" {
+	if note := sites.note(target.Name); note != "" {
 		resp.Notes = append(resp.Notes, note)
 	}
 	if note := sel.note(q); note != "" {
@@ -553,8 +547,9 @@ type boundSiteSet struct {
 	// the source does not state. The resolver binds those on the member name
 	// alone, because nothing it can read says which type the receiver is.
 	onValue int
-	// onValueAt are the "path:line" sites onValue counts, one per site.
-	onValueAt []string
+	// total is every site read, proven those a compiler proved, and
+	// onValueProven the ones among onValue.
+	total, proven, onValueProven int
 	// impossible counts, per receiver, the calls made on an instance, a value,
 	// a stated type or an expression. See conflict.
 	impossible map[string]int
@@ -594,10 +589,16 @@ func (s *Server) boundSites(ctx context.Context, runID int64, target registry.Sy
 			set.at[key] = b
 		}
 		set.counts[spelling(b)]++
+		set.total++
+		if b.Proven {
+			set.proven++
+		}
 		switch b.ReceiverKind {
 		case model.ReceiverValue, model.ReceiverExpr:
 			set.onValue++
-			set.onValueAt = append(set.onValueAt, key)
+			if b.Proven {
+				set.onValueProven++
+			}
 			set.impossible[spelling(b)]++
 		case model.ReceiverSelf, model.ReceiverSuper, model.ReceiverType:
 			set.impossible[spelling(b)]++
@@ -642,20 +643,16 @@ func withoutKey(m map[string]int, key string) map[string]int {
 // member name alone. Silent otherwise: one spelling bound through its
 // qualifier is nothing to report.
 //
-// proven holds the "path:line" sites whose row the compiler proved (exact).
 // A call bound on the name alone and then proven is not one "most likely to
 // be a call to something else": saying so beside a row marked exact
-// contradicted it (E2E D12).
-func (b boundSiteSet) note(name string, proven map[string]bool) string {
+// contradicted it (E2E D12). The proof is counted over every site read, never
+// over the rows of the page, or the number moves with the page size. With
+// every site proven there is nothing left to explain.
+func (b boundSiteSet) note(name string) string {
 	quals := b.qualifiers()
 	oneSpelling := len(quals) == 0 || len(quals) == 1 && b.counts[""] == 0
-	unproven := b.onValue
-	for _, k := range b.onValueAt {
-		if proven[k] {
-			unproven--
-		}
-	}
-	if oneSpelling && unproven == 0 {
+	unproven := b.onValue - b.onValueProven
+	if unproven == 0 && (oneSpelling || b.total > 0 && b.proven == b.total) {
 		return ""
 	}
 	var parts []string
@@ -682,9 +679,6 @@ func (b boundSiteSet) note(name string, proven map[string]bool) string {
 		if n := b.onValue - unproven; n > 0 {
 			out += fmt.Sprintf(" %d more made that way were proven by the compiler.", n)
 		}
-	} else if b.onValue > 0 {
-		out += fmt.Sprintf(" %d of them were made on a value or an expression whose type the source does not "+
-			"state, and the compiler proved each of them.", b.onValue)
 	} else {
 		out += " A qualified call is bound through what its qualifier names (an imported package, a " +
 			"module, a type, or a field of a stated type), so one definition is expected to be spelled " +
