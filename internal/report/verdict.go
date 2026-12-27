@@ -98,6 +98,10 @@ type VerdictInput struct {
 	// index was built at neither end of the range). The change goes to
 	// REVIEW: the absence of findings rests on an index of other code.
 	ApproximateImpact string
+	// UntracedImpact, when set, says what of the change's impact could not be
+	// traced (a file the index holds no symbol for, a schema change). The
+	// change goes to REVIEW: nothing was found because nothing was looked at.
+	UntracedImpact string
 	// Compat is the compatibility verdict when compat ran; BREAKING and
 	// RISKY go to REVIEW. Empty means compat did not run.
 	Compat compat.Verdict
@@ -159,6 +163,9 @@ func ComputeVerdict(in VerdictInput) Verdict {
 
 	if in.ApproximateImpact != "" {
 		review = append(review, "impact: approximate, "+in.ApproximateImpact)
+	}
+	if in.UntracedImpact != "" {
+		review = append(review, "impact: not traced, "+in.UntracedImpact)
 	}
 	if r := compatReason(in.Compat); r != "" {
 		review = append(review, r)

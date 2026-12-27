@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/sutrakam/graphlume/internal/diffguard"
 	"github.com/sutrakam/graphlume/internal/estate"
 	"github.com/sutrakam/graphlume/internal/graph"
+	"github.com/sutrakam/graphlume/internal/langdetect"
 	"github.com/sutrakam/graphlume/internal/multirepo"
 	"github.com/sutrakam/graphlume/internal/report"
 	"github.com/sutrakam/graphlume/internal/security"
@@ -220,6 +222,63 @@ func approximateImpact(rep impact.DiffReport) string {
 	return "the index was built at " + rep.IndexedRevision + ", not at this change's base or head"
 }
 
+// untracedImpact says what of a change the impact report could not trace, or
+// "" when it traced all of it. Three cases:
+//
+//   - the report's level is unknown: the callers could not be determined, or
+//     no changed file defines a symbol the index holds.
+//   - a changed SQL file seeded nothing. A migration's DROP or ALTER lies in
+//     no definition, and what it breaks is the code that uses the table.
+//   - a changed source file is not in the index, which at the change's head
+//     is a deleted one: what still uses it was not looked up.
+func untracedImpact(rep impact.DiffReport) string {
+	if rep.Risk.Level == impact.LevelUnknown {
+		if rep.Risk.Undetermined != "" {
+			return rep.Risk.Undetermined
+		}
+		return "the callers of a changed symbol could not be determined"
+	}
+	isSQL := func(p string) bool { return strings.EqualFold(path.Ext(p), ".sql") }
+	var sqlFiles, source []string
+	for _, p := range rep.UntouchedDefinitionFiles {
+		if isSQL(p) {
+			sqlFiles = append(sqlFiles, p)
+		}
+	}
+	for _, p := range rep.UnindexedFiles {
+		switch {
+		case isSQL(p):
+			sqlFiles = append(sqlFiles, p)
+		case holdsSource(p):
+			source = append(source, p)
+		}
+	}
+	var out []string
+	if n := len(sqlFiles); n > 0 {
+		out = append(out, fmt.Sprintf("%d changed SQL %s (%s): the code that uses its tables was not looked up", n, plural(n, "file", "files"), sqlFiles[0]))
+	}
+	if n := len(source); n > 0 {
+		out = append(out, fmt.Sprintf("%d deleted or unindexed source %s (%s): what still uses it was not looked up", n, plural(n, "file", "files"), source[0]))
+	}
+	return strings.Join(out, "; ")
+}
+
+// holdsSource reports whether a path is named as program source, as opposed
+// to data, markup or a format with no grammar.
+func holdsSource(p string) bool {
+	d, err := langdetect.New(nil)
+	if err != nil {
+		return true // cannot tell: say it was not traced
+	}
+	switch lang := d.Detect(p, nil, nil).Language; lang {
+	case "", "markdown", "json", "json5", "yaml", "toml", "xml", "ini", "properties", "html", "css", "scss", "csv",
+		"gitignore", "gitattributes", "diff", "rst", "asciidoc", "latex", "dotenv":
+		return false
+	default:
+		return lang != langdetect.PlainText
+	}
+}
+
 // prVerdict gathers policy, guard and verify and computes the verdict. Guard
 // reads head from git unless it is HEAD (see guardHead); downstream counts
 // the estate members a touched contract reaches. The guard findings are
@@ -233,6 +292,7 @@ func prVerdict(ctx context.Context, g *Global, s *session, repo *acquiregit.Repo
 	in := report.VerdictInput{
 		Config: cfg, ChangedFiles: rep.ChangedFiles,
 		ApproximateImpact: approximateImpact(rep), DownstreamRepos: downstream,
+		UntracedImpact: untracedImpact(rep),
 	}
 	if in.ApproximateImpact == "" {
 		// An index at the base is a sound start for the blast radius, but the

@@ -150,7 +150,10 @@ func impactSummary(r *impact.DiffReport) string {
 		inline(r.Risk.Level), r.Risk.Score, r.TotalReached(), r.SeedsFound)
 	switch {
 	case r.Risk.Level == impact.LevelNone:
-		s = "**none** risk: the range changes no file"
+		s = "**none** risk"
+		if len(r.Risk.Factors) > 0 { // two causes give this level; the factor names the one
+			s += ": " + inline(r.Risk.Factors[0].Detail)
+		}
 	case r.Risk.Level == impact.LevelUnknown && r.SeedsFound == 0:
 		s = fmt.Sprintf("**unknown** risk (%s): %d changed files", inline(r.Risk.Undetermined), len(r.ChangedFiles))
 	case r.Risk.Level == impact.LevelUnknown:
