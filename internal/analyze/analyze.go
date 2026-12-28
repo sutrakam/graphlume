@@ -322,7 +322,22 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 				// parsed first. ALTER, DROP and CREATE INDEX work on a table
 				// declared elsewhere: they are accesses (below), not
 				// declarations.
-				res.Symbols = append(res.Symbols, tableSymbol(table, stmt, len(res.Symbols)))
+				//
+				// AutoMigrate(&models.Order{}) declares the table under GORM's
+				// default name; the binding pass drops the node when Order's
+				// own package names the table otherwise.
+				//
+				// A model on a base from another file declares nothing here:
+				// the binding pass adds the node once it knows the base is a
+				// model's.
+				if _, ok := model.ParseInheritRef(table); ok {
+				} else if _, def, _, ok := model.ParseConventionRef(table); ok {
+					node := tableSymbol(def, stmt, len(res.Symbols))
+					node.Signature, node.Confidence = model.ConventionTable, model.ConfidenceMedium
+					res.Symbols = append(res.Symbols, node)
+				} else {
+					res.Symbols = append(res.Symbols, tableSymbol(table, stmt, len(res.Symbols)))
+				}
 			}
 			src := enclosing.at(stmt.Line)
 			if src == "" && stmt.Owner != "" && !strings.EqualFold(stmt.Owner, table) {
@@ -458,6 +473,12 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 
 	topLevel := false
 	for _, b := range events.Extract(path, src) {
+		if testCode && !events.InProcess(b.Broker) {
+			// As with routes: a topic only a test publishes is not one this
+			// service has. An in-process dispatch is kept, because it is a
+			// call: a test that runs a job is a caller of it.
+			continue
+		}
 		if b.SrcSymbolFQN == "" {
 			b.SrcSymbolFQN = enclosing.at(b.Line)
 		}

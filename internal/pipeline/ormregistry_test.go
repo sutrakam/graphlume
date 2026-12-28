@@ -110,12 +110,46 @@ func TestRegistryBindsORMUsesAcrossFiles(t *testing.T) {
 			},
 		},
 		{
+			// TableName is in another file than the struct, one that does
+			// not import GORM. The store's own Company is another type, in
+			// another package: it keeps GORM's default, which no table here
+			// has. A Company of a module outside the repository, too.
+			"gorm", []string{
+				"Add WRITES corp_companies high",
+				"List READS corp_companies high",
+				"Orders WRITES orders low",
+				"Users READS corp_users high",
+				"Users WRITES corp_users high",
+			},
+		},
+		{
 			// Two models named Article in two apps: each view reaches the
 			// one its import names, one of them under an alias.
 			"django", []string{
 				"latest READS blog_article medium",
 				"remove WRITES blog_article medium",
 				"stock READS shop_items high",
+			},
+		},
+		{
+			// Bases in other files. An abstract one, re-exported by its
+			// package, leaves the table to its child; Django's own user is
+			// one too. A proxy has its base's table and a child of a
+			// concrete model its own. pydantic's models have none.
+			"djangobases", []string{
+				"customers READS shop_customer medium",
+				"orders READS shop_order medium",
+				"paid READS shop_order medium",
+				"refunds READS billing_refund medium",
+			},
+		},
+		{
+			// An abstract class has no table and a model on a concrete one
+			// shares its table. A class in app/models on something else is
+			// no model.
+			"railsbases", []string{
+				"admins READS users medium",
+				"index READS users medium",
 			},
 		},
 		{
@@ -141,6 +175,7 @@ func TestRegistryBindsORMUsesAcrossFiles(t *testing.T) {
 			"prisma", []string{
 				"DELETE WRITES posts medium",
 				"GET READS posts medium",
+				"POST WRITES posts medium",
 			},
 		},
 		{
@@ -150,6 +185,8 @@ func TestRegistryBindsORMUsesAcrossFiles(t *testing.T) {
 			"knex", []string{
 				"list READS tags high",
 				"add WRITES tags high",
+				"joined READS sessions high",
+				"joined READS tags high",
 			},
 		},
 		{
@@ -185,6 +222,8 @@ func TestRegistryBindsORMUsesAcrossFiles(t *testing.T) {
 			// facade's static call is no access.
 			"eloquent", []string{
 				"index READS tags high",
+				"joined READS articles high",
+				"joined READS tags high",
 				"store WRITES articles medium",
 			},
 		},

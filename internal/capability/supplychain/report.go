@@ -575,7 +575,7 @@ func coverage(components []Component, undeclared []deps.Ecosystem, files []FileI
 			}
 		case deps.EcosystemPyPI:
 			ec.NotImportedIsClaimed = fmt.Sprintf("only for the %d well-known distributions whose module names are "+
-				"built in; for any other, no match is reported as \"import use unknown\"", len(pypiModules))
+				"built in; for any other, no match is reported as \"import use unknown\"", deps.PyPIModuleCount())
 			ec.SymbolBinding = "module-level functions, where the advisory lists affected_functions; methods are not bound"
 		case deps.EcosystemCargo:
 			ec.NotImportedIsClaimed = "no: a crate can be used by path with no `use` declaration, so no match is " +

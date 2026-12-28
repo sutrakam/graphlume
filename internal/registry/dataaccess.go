@@ -121,9 +121,20 @@ func (r *Registry) bindTableAccesses(ctx context.Context, runID int64, fileIDs [
 	if err != nil {
 		return st, err
 	}
-	models, err := r.ormModels(ctx, runID)
+	models, inherited, err := r.ormModels(ctx, runID)
 	if err != nil {
 		return st, err
+	}
+	modules, err := r.goModulePaths(ctx, runID)
+	if err != nil {
+		return st, err
+	}
+	if changed, err := r.settleConventionTables(ctx, runID, models, inherited, modules); err != nil {
+		return st, err
+	} else if changed {
+		if tables, err = r.tableSymbols(ctx, runID); err != nil {
+			return st, err
+		}
 	}
 	prismaTables, err := r.prismaModels(ctx, runID)
 	if err != nil {
@@ -157,7 +168,23 @@ func (r *Registry) bindTableAccesses(ctx context.Context, runID int64, fileIDs [
 		// model's own file declares.
 		viaModel, weak := "", false
 		family := ormFamily(verb)
-		if mod, class, isRef := model.ParseEntityRef(table); isRef {
+		if class, def, pkg, ok := model.ParseConventionRef(table); ok {
+			// The type's own TableName, or else the ORM's default name: a
+			// convention, bound as low as when the file is read alone.
+			table = def
+			if stated, how := models.resolveGo(pkg, class, filePaths[fileID], modules); stated != "" {
+				st.Models++
+				table, viaModel = stated, how
+			}
+		} else if ref, ok := model.ParseInheritRef(table); ok {
+			st.Models++
+			resolved := inherited.of(filePaths[fileID], table)
+			if resolved == "" {
+				bindings = append(bindings, row)
+				continue
+			}
+			table, viaModel, weak = resolved, "ORM model "+ref.Class+", through the model it inherits from", true
+		} else if mod, class, isRef := model.ParseEntityRef(table); isRef {
 			st.Models++
 			resolved, how, byConvention := "", "", false
 			switch family {
@@ -533,6 +560,10 @@ func (r *Registry) TableUsageReportWithin(ctx context.Context, runID int64, with
 			return nil, err
 		}
 		mod, class, isRef := model.ParseEntityRef(u.Table)
+		if _, def, _, ok := model.ParseConventionRef(u.Table); ok {
+			// Unbound, it is still a use of the ORM's default table.
+			u.Table, isRef = def, false
+		}
 		if boundID.Valid && boundID.Int64 > 0 {
 			u.SymbolID = boundID.Int64
 			u.Declared = true
@@ -565,6 +596,16 @@ func (r *Registry) TableUsageReportWithin(ctx context.Context, runID int64, with
 				merged = true
 				continue
 			}
+			unboundAt[u.Table] = len(out)
+		} else if i, seen := unboundAt[u.Table]; seen {
+			// One table named by its text and by a model's default name.
+			out[i].Readers += u.Readers
+			out[i].Writers += u.Writers
+			out[i].Accesses += u.Accesses
+			out[i].Uncertain += u.Uncertain
+			merged = true
+			continue
+		} else {
 			unboundAt[u.Table] = len(out)
 		}
 		out = append(out, u)

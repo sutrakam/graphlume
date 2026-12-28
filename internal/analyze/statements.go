@@ -59,7 +59,7 @@ func statementsIn(path string, src []byte) []located {
 	// Raw SQL first: a file can legitimately do both, and a query written by
 	// hand states its table directly, where an ORM access usually states it by
 	// convention.
-	out := embeddedStatements(string(src))
+	out := embeddedStatements(path, string(src))
 	if strings.HasSuffix(lower, ".java") || strings.HasSuffix(lower, ".kt") || strings.HasSuffix(lower, ".kts") {
 		out = jpqlEntityRefs(string(src), out)
 	}
@@ -191,12 +191,12 @@ func sqlFileStatements(src string) []located {
 //
 // Multi-line literals are handled because that is how readable SQL is written
 // in every language that has them — Go's backticks, Java 15+ text blocks,
-// Python's triple quotes.
-func embeddedStatements(src string) []located {
+// Python's triple quotes, and the forms litSyntax adds for one language.
+func embeddedStatements(path, src string) []located {
 	var out []located
 	seen := make(map[string]struct{})
 
-	for _, lit := range joinAdjacent(src, stringLiterals(src)) {
+	for _, lit := range joinAdjacent(src, stringLiterals(path, src)) {
 		text := strings.TrimSpace(lit.text)
 		if !db.LooksLikeSQL(text) {
 			continue
@@ -225,25 +225,61 @@ type literal struct {
 	// closing one: what lies between two literals decides whether they are
 	// one string written in pieces.
 	open, close int
+	// alone: a heredoc, a string of its own beside any other.
+	alone bool
 }
 
 // stringLiterals extracts quoted strings from source, tracking line numbers.
 //
-// Language-agnostic on purpose. A per-language tokeniser would be more precise,
+// Language-agnostic on purpose, but for the string forms of litSyntax. A per-language tokeniser would be more precise,
 // but the imprecision here is bounded and harmless: at worst a comment
 // containing a quoted SQL statement is treated as a literal, and a comment
 // documenting a query is describing a query the file really does run. The
 // alternative — six tokenisers maintained against six grammars — buys accuracy
 // nobody would notice.
-func stringLiterals(src string) []literal {
+func stringLiterals(path, src string) []literal {
 	var out []literal
 	line := 1
+	syntax := litSyntaxOf(path)
+	// resume is where scanning goes on after the current line, past the
+	// bodies of the heredocs opened on it.
+	resume := 0
 
 	for i := 0; i < len(src); i++ {
 		c := src[i]
 		if c == '\n' {
 			line++
+			if resume > i {
+				line += strings.Count(src[i+1:resume], "\n")
+				i = resume - 1
+				resume = 0
+			}
 			continue
+		}
+		if word, past, ok := syntax.heredocAt(src, i); ok {
+			from := resume
+			if from <= i {
+				if from = strings.IndexByte(src[i:], '\n'); from >= 0 {
+					from += i + 1
+				}
+			}
+			if from > 0 {
+				if text, end, ok := heredocBody(src, from, word); ok {
+					out = append(out, literal{text: text, line: line, open: i, close: past, alone: true})
+					resume = end
+					i = past - 1
+					continue
+				}
+			}
+		}
+		if text, end, ok := syntax.special(src, i); ok {
+			out = append(out, literal{text: text, line: line, open: i, close: end})
+			line += strings.Count(src[i:end], "\n")
+			i = end - 1
+			continue
+		}
+		if syntax.rust && c == '\'' && (i+2 >= len(src) || src[i+1] != '\\' && src[i+2] != '\'') {
+			continue // a lifetime: `&'static str`
 		}
 		if c != '"' && c != '\'' && c != '`' {
 			continue
@@ -270,6 +306,9 @@ func stringLiterals(src string) []literal {
 		for ; j < len(src); j++ {
 			if src[j] == '\\' {
 				j++ // skip the escaped character, whatever it is
+				if j < len(src) && src[j] == '\n' {
+					line++
+				}
 				continue
 			}
 			if src[j] == '\n' {
@@ -278,6 +317,10 @@ func stringLiterals(src string) []literal {
 				// any language here EXCEPT via a backtick, so a newline inside
 				// one means the opening quote was an apostrophe in prose.
 				if quote != '`' {
+					if end := syntax.quotedAcrossLines(src, start, quote); end > j {
+						line += strings.Count(src[j+1:end], "\n")
+						j = end
+					}
 					break
 				}
 				continue
@@ -336,7 +379,7 @@ func joinAdjacent(src string, lits []literal) []literal {
 	out := make([]literal, 0, len(lits))
 	cur := lits[0]
 	for _, next := range lits[1:] {
-		if next.open >= cur.close && onlyJoiners(src[cur.close:next.open]) {
+		if !cur.alone && !next.alone && next.open >= cur.close && onlyJoiners(src[cur.close:next.open]) {
 			cur.text += " " + next.text
 			cur.close = next.close
 			continue

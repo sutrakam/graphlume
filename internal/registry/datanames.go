@@ -127,7 +127,10 @@ func (r *Registry) DataTouchedBy(ctx context.Context, runID int64, symbolIDs []i
 		// that was only a capitalised name (module ormGuessModule, with or
 		// without a hint) was never
 		// known to be a model, so it is not named at all.
-		if mod, class, ok := model.ParseEntityRef(t.Name); ok {
+		if _, def, _, ok := model.ParseConventionRef(t.Name); ok {
+			t.Name = def
+			renamed = true
+		} else if mod, class, ok := model.ParseEntityRef(t.Name); ok {
 			if strings.HasPrefix(mod, ormGuessModule) || strings.HasPrefix(mod, ormFallbackPrefix) {
 				continue
 			}

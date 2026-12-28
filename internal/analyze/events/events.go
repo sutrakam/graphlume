@@ -184,7 +184,6 @@ var (
 	reCelerySendTask = relazy.New(`\b(?:app|celery)\.send_task\s*\(\s*["']([^"']+)["']`)
 
 	// BullMQ patterns (Node / TS redis task queue)
-	reBullWorker  = relazy.New(`new\s+Worker\s*(?:<[^>]+>)?\s*\(\s*['"]([^'"]+)['"]`)
 	reBullProcess = relazy.New(`\b([a-zA-Z_$][\w$]*)\.process\s*\(\s*['"]([^'"]+)['"]`)
 	// A file uses Bull when it imports it; the word "bull" alone is in
 	// "bullet" and "bulletin".
@@ -268,6 +267,7 @@ func Extract(filePath string, src []byte) []EventBinding {
 	}
 
 	lines := strings.Split(string(src), "\n")
+	names := &constLookup{lines: lines}
 	var bindings []EventBinding
 	currentFunc := ""
 
@@ -285,14 +285,25 @@ func Extract(filePath string, src []byte) []EventBinding {
 	usesCelery := strings.Contains(lowerSrc, "celery") || strings.Contains(lowerSrc, "shared_task")
 	usesBull := reBullImport.MatchString(string(src))
 	var queueVars map[string]bool
+	var queueNames map[string]string
 	if usesBull {
 		queueVars = bullQueueVars(string(src))
+		queueNames = bullQueueNames(string(src), names)
 	}
+	// Kafka clients that do not say so in their name.
+	namesKafka := usesKafka || strings.Contains(lowerSrc, "sarama") || strings.Contains(lowerSrc, "franz-go") ||
+		strings.Contains(lowerSrc, "confluent")
+	usesAMQP := strings.Contains(lowerSrc, "amqp") || strings.Contains(lowerSrc, "rabbit")
+	usesPubSub := strings.Contains(lowerSrc, "pubsub") && (strings.Contains(lowerSrc, "google") || strings.Contains(lowerSrc, "gcp"))
 	usesTemporal := strings.Contains(lowerSrc, "temporal") || strings.Contains(lowerSrc, "cadence")
 	usesMQTT := strings.Contains(lowerSrc, "mqtt") || strings.Contains(lowerSrc, "paho")
 	usesSIO := strings.Contains(lowerSrc, "socket.io") || strings.Contains(lowerSrc, "socketio") ||
 		strings.Contains(lowerSrc, "socket_io") || strings.Contains(lowerSrc, "@websocketgateway")
-	usesRedis := strings.Contains(lowerSrc, "redis")
+	var sockets map[string]bool
+	if usesSIO {
+		sockets = socketVars(string(src))
+	}
+	usesRedis := mentionsRedis(lowerSrc)
 	usesNATS := strings.Contains(lowerSrc, "nats")
 	kafkaTemplates := map[string]bool{}
 	if usesKafka {
@@ -313,6 +324,22 @@ func Extract(filePath string, src []byte) []EventBinding {
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		lineNum := i + 1
+		if commentLine(ext, trimmed) {
+			continue
+		}
+		// on is the object the pattern's method is called on, in this line.
+		on := func(re *relazy.Regexp) []string {
+			m := re.FindStringIndex(line)
+			if m == nil {
+				return nil
+			}
+			if line[m[0]] == '@' {
+				// @sio.on("x"): the pattern starts at the decorator's object.
+				name, _, _ := strings.Cut(line[m[0]+1:], ".")
+				return []string{name}
+			}
+			return callChain(lines, i, m[0])
+		}
 		// Every broker pattern below matches a quoted topic, queue or
 		// destination, and most lines of code contain no quote at all. The
 		// patterns are tried only on lines that have one: the same answer,
@@ -460,13 +487,18 @@ func Extract(filePath string, src []byte) []EventBinding {
 					dir = DirectionConsume
 					edge = model.EdgeConsumes
 				}
+				conf := model.ConfidenceHigh
+				if !namesKafka {
+					// Another broker's producer has a topic too.
+					conf = model.ConfidenceMedium
+				}
 				bindings = append(bindings, EventBinding{
 					Broker:     BrokerKafka,
 					Direction:  dir,
 					Topic:      m[1],
 					Function:   currentFunc,
 					Line:       lineNum,
-					Confidence: model.ConfidenceHigh,
+					Confidence: conf,
 					EdgeKind:   edge,
 				})
 			}
@@ -496,7 +528,10 @@ func Extract(filePath string, src []byte) []EventBinding {
 				EdgeKind:   model.EdgeConsumes,
 			})
 		}
-		if m := quotedFind(rePythonKafkaSend, trimmed, quoted); len(m) > 1 && (!quoted || !reStompPySend.MatchString(trimmed)) {
+		if m := quotedFind(rePythonKafkaSend, trimmed, quoted); len(m) > 1 && !reStompPySend.MatchString(trimmed) &&
+			// client.send("x") is any client's; it is a topic only beside the
+			// broker's name.
+			(namesKafka || usesActiveMQ || !strings.HasPrefix(m[0], "client")) {
 			bindings = append(bindings, EventBinding{
 				Broker:     genericBroker,
 				Direction:  DirectionPublish,
@@ -531,7 +566,18 @@ func Extract(filePath string, src []byte) []EventBinding {
 				EdgeKind:   model.EdgePublishes,
 			})
 		}
-		if m := quotedFind(reAmqpConsume, trimmed, quoted); len(m) > 1 {
+		amqpNode := false
+		if ext == ".js" || ext == ".ts" || ext == ".mjs" || ext == ".tsx" || ext == ".jsx" {
+			found := amqplibBindings(lines, i, currentFunc, usesAMQP, names)
+			amqpNode = len(found) > 0
+			bindings = append(bindings, found...)
+		}
+		if usesKafka && ext == ".py" {
+			bindings = append(bindings, pyKafkaBindings(lines, i, currentFunc, names)...)
+		}
+		// Publish and Consume are other buses' words too: the file names the
+		// protocol, or the object is a channel.
+		if m := quotedFind(reAmqpConsume, trimmed, quoted); len(m) > 1 && (usesAMQP || onChannel(on(reAmqpConsume))) {
 			bindings = append(bindings, EventBinding{
 				Broker:     BrokerRabbitMQ,
 				Direction:  DirectionConsume,
@@ -542,7 +588,7 @@ func Extract(filePath string, src []byte) []EventBinding {
 				EdgeKind:   model.EdgeConsumes,
 			})
 		}
-		if m := quotedFind(reAmqpPublish, trimmed, quoted); len(m) > 2 {
+		if m := quotedFind(reAmqpPublish, trimmed, quoted); len(m) > 2 && (usesAMQP && !inProcess(on(reAmqpPublish)) || onChannel(on(reAmqpPublish))) {
 			topic := m[1]
 			if topic == "" {
 				topic = m[2]
@@ -620,7 +666,8 @@ func Extract(filePath string, src []byte) []EventBinding {
 		}
 
 		// 4. GCP Pub/Sub Checks
-		if m := quotedFind(rePubSubPublish, trimmed, quoted); len(m) > 1 {
+		// publisher.publish("x") is a Redis or an in-process publisher as often.
+		if m := quotedFind(rePubSubPublish, trimmed, quoted); len(m) > 1 && (m[1] != "" || usesPubSub) {
 			topic := m[1]
 			if topic == "" && len(m) > 2 {
 				topic = m[2]
@@ -635,7 +682,7 @@ func Extract(filePath string, src []byte) []EventBinding {
 				EdgeKind:   model.EdgePublishes,
 			})
 		}
-		if m := quotedFind(rePubSubConsume, trimmed, quoted); len(m) > 1 {
+		if m := quotedFind(rePubSubConsume, trimmed, quoted); len(m) > 1 && (m[1] != "" || usesPubSub) {
 			sub := m[1]
 			if sub == "" && len(m) > 2 {
 				sub = m[2]
@@ -678,19 +725,19 @@ func Extract(filePath string, src []byte) []EventBinding {
 				dir  Direction
 				kind model.EdgeKind
 			}{{reMQTTPublish, DirectionPublish, model.EdgePublishes}, {reMQTTSubscribe, DirectionConsume, model.EdgeConsumes}} {
-				if m := x.re.FindStringSubmatch(trimmed); len(m) > 1 {
+				if m := x.re.FindStringSubmatch(trimmed); len(m) > 1 && !inProcess(on(x.re)) {
 					bindings = append(bindings, EventBinding{Broker: BrokerMQTT, Direction: x.dir, Topic: m[1], Function: currentFunc,
 						Line: lineNum, Confidence: model.ConfidenceHigh, EdgeKind: x.kind})
 				}
 			}
 		}
 		if quoted && usesSIO {
-			if m := reSIOEmit.FindStringSubmatch(trimmed); len(m) > 1 && !sioReserved[m[1]] {
+			if m := reSIOEmit.FindStringSubmatch(trimmed); len(m) > 1 && !sioReserved[m[1]] && onSocket(on(reSIOEmit), sockets) {
 				bindings = append(bindings, EventBinding{Broker: BrokerSocketIO, Direction: DirectionPublish, Topic: m[1], Function: currentFunc,
 					Line: lineNum, Confidence: model.ConfidenceHigh, EdgeKind: model.EdgePublishes})
 			}
 			for _, re := range []*relazy.Regexp{reSIOOn, reNestSubMsg} {
-				if m := re.FindStringSubmatch(trimmed); len(m) > 1 && !sioReserved[m[1]] {
+				if m := re.FindStringSubmatch(trimmed); len(m) > 1 && !sioReserved[m[1]] && (re == reNestSubMsg || onSocket(on(re), sockets)) {
 					bindings = append(bindings, EventBinding{Broker: BrokerSocketIO, Direction: DirectionConsume, Topic: m[1], Function: currentFunc,
 						Line: lineNum, Confidence: model.ConfidenceHigh, EdgeKind: model.EdgeConsumes})
 				}
@@ -698,7 +745,7 @@ func Extract(filePath string, src []byte) []EventBinding {
 		}
 
 		// 6b. Redis pub/sub and streams, NATS subjects.
-		if quoted && (usesRedis || usesNATS) && !strings.Contains(trimmed, "/queue/") && !strings.Contains(trimmed, "/topic/") {
+		if quoted && !amqpNode && (usesRedis || usesNATS) && !strings.Contains(trimmed, "/queue/") && !strings.Contains(trimmed, "/topic/") {
 			broker := BrokerRedis
 			if usesNATS && (!usesRedis || strings.Contains(lowerTrimmed, "nats") || strings.Contains(lowerTrimmed, "nc.") || strings.Contains(lowerTrimmed, "js.")) {
 				broker = BrokerNATS
@@ -711,10 +758,11 @@ func Extract(filePath string, src []byte) []EventBinding {
 					})
 				}
 			}
-			if !rePubSubPublish.MatchString(trimmed) && !reStompJSPublish.MatchString(trimmed) {
+			pubsub := usesPubSub && (rePubSubPublish.MatchString(trimmed) || rePubSubConsume.MatchString(trimmed))
+			if !pubsub && !inProcess(on(reChanPublish)) && !reStompJSPublish.MatchString(trimmed) {
 				ch(reChanPublish, broker, DirectionPublish, model.EdgePublishes)
 			}
-			if !rePubSubConsume.MatchString(trimmed) && !reStompPySubscribe.MatchString(trimmed) {
+			if !pubsub && !inProcess(on(reChanSubscribe)) && !reStompPySubscribe.MatchString(trimmed) {
 				ch(reChanSubscribe, broker, DirectionConsume, model.EdgeConsumes)
 			}
 			if usesRedis {
@@ -766,39 +814,38 @@ func Extract(filePath string, src []byte) []EventBinding {
 
 		// 7. BullMQ task queues (JS/TS)
 		if usesBull && (ext == ".ts" || ext == ".js") {
-			if m := reBullWorker.FindStringSubmatch(trimmed); len(m) > 1 {
-				bindings = append(bindings, EventBinding{
-					Broker:     BrokerBullMQ,
-					Direction:  DirectionConsume,
-					Topic:      m[1],
-					Function:   currentFunc,
-					Line:       lineNum,
-					Confidence: model.ConfidenceHigh,
-					EdgeKind:   model.EdgeConsumes,
-				})
+			for _, re := range []*relazy.Regexp{reBullWorkerNamed, reBullProcessor} {
+				if !strings.Contains(line, "Worker") && !strings.Contains(line, "@Processor") {
+					break
+				}
+				// A worker_threads Worker takes a file.
+				if q, sure, ok := names.at(re.FindStringSubmatch(callText(lines, i)), 1); ok && q != "" && !strings.Contains(q, "/") {
+					bindings = append(bindings, clientBinding(BrokerBullMQ, DirectionConsume, q, currentFunc, lineNum, sure))
+				}
 			}
 			if m := reBullProcess.FindStringSubmatch(trimmed); len(m) > 2 && isBullQueue(m[1], queueVars) {
+				topic, conf := bullTopic(m[1], queueNames)
 				bindings = append(bindings, EventBinding{
 					Broker:     BrokerBullMQ,
 					Direction:  DirectionConsume,
-					Topic:      m[2],
+					Topic:      topic,
 					Function:   currentFunc,
 					Line:       lineNum,
-					Confidence: model.ConfidenceHigh,
+					Confidence: conf,
 					EdgeKind:   model.EdgeConsumes,
 				})
 			}
 			if m := reBullAdd.FindStringSubmatch(trimmed); len(m) > 2 {
 				receiver := m[1]
-				job := m[2]
 				if isBullQueue(receiver, queueVars) {
+					topic, conf := bullTopic(receiver, queueNames)
 					bindings = append(bindings, EventBinding{
 						Broker:     BrokerBullMQ,
 						Direction:  DirectionPublish,
-						Topic:      job,
+						Topic:      topic,
 						Function:   currentFunc,
 						Line:       lineNum,
-						Confidence: model.ConfidenceHigh,
+						Confidence: conf,
 						EdgeKind:   model.EdgePublishes,
 					})
 				}

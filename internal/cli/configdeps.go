@@ -218,15 +218,21 @@ against deps.max_mb and 'deps prune' trims it.`,
 			}
 
 			var unused, unknown []int
+			unknownPyPI, unknownJVM := false, false
 			for i := range list {
 				d := &list[i]
 				switch {
 				case d.Importers > 0:
 					d.ImportStatus = "imported"
-				case !deps.NoMatchIsAFinding(deps.Ecosystem(d.Ecosystem)):
+				case !deps.NoMatchIsAFinding(deps.Dependency{Name: d.Name, Ecosystem: deps.Ecosystem(d.Ecosystem)}):
 					d.ImportStatus = "unknown"
 					if !d.Indirect {
 						unknown = append(unknown, i)
+						if deps.Ecosystem(d.Ecosystem) == deps.EcosystemPyPI {
+							unknownPyPI = true
+						} else {
+							unknownJVM = true
+						}
 					}
 				default:
 					d.ImportStatus = "not_imported"
@@ -251,16 +257,23 @@ against deps.max_mb and 'deps prune' trims it.`,
 			}
 
 			if len(unknown) > 0 {
-				fmt.Fprintf(out, "CANNOT TELL FROM THE COORDINATES (%d)\n", len(unknown))
+				fmt.Fprintf(out, "CANNOT TELL FROM THE NAME (%d)\n", len(unknown))
 				tw := tabwriter.NewWriter(out, 0, 8, 2, ' ', 0)
 				for _, i := range unknown {
 					d := list[i]
 					fmt.Fprintf(tw, "  %s\t%s\t%s\t%s:%d\n", d.Name, d.Version, d.Scope, d.Manifest, d.Line)
 				}
 				_ = tw.Flush()
-				fmt.Fprintln(out, "\n  A Maven or Gradle coordinate does not name the packages inside the "+
-					"artifact, and no import starts with its groupId, so this says nothing about "+
-					"whether it is used.")
+				if unknownJVM {
+					fmt.Fprintln(out, "\n  A Maven or Gradle coordinate does not name the packages inside the "+
+						"artifact, and no import starts with its groupId, so this says nothing about "+
+						"whether it is used.")
+				}
+				if unknownPyPI {
+					fmt.Fprintln(out, "\n  A PyPI package does not say which modules it installs (PyYAML is "+
+						"imported as yaml). No import matches the name of these, and that does not show "+
+						"they are unused.")
+				}
 				fmt.Fprintln(out)
 			}
 
@@ -277,6 +290,9 @@ against deps.max_mb and 'deps prune' trims it.`,
 					importers = "nothing"
 					if d.ImportStatus == "unknown" {
 						importers = "unknown (groupId is not a package prefix of any import)"
+						if deps.Ecosystem(d.Ecosystem) == deps.EcosystemPyPI {
+							importers = "unknown (no import has its name; it may be imported under another)"
+						}
 					}
 					if d.Indirect {
 						importers = "nothing (marked indirect)"

@@ -228,7 +228,15 @@ func TestMatchesIsEcosystemAware(t *testing.T) {
 			"org.springframework.boot.autoconfigure.SpringBootApplication", true},
 		{Dependency{Name: "org.junit.jupiter:junit-jupiter", Ecosystem: EcosystemMaven}, "org.mockito.Mock", false},
 
-		{Dependency{Name: "PyYAML", Ecosystem: EcosystemPyPI}, "pyyaml", true},
+		{Dependency{Name: "PyYAML", Ecosystem: EcosystemPyPI}, "yaml", true},
+		{Dependency{Name: "beautifulsoup4", Ecosystem: EcosystemPyPI}, "bs4.element", true},
+		{Dependency{Name: "Pillow", Ecosystem: EcosystemPyPI}, "PIL.Image", true},
+		{Dependency{Name: "python-slugify", Ecosystem: EcosystemPyPI}, "slugify", true},
+		// A distribution whose modules are known installs no other: neither
+		// a longer name that starts with one, nor another package's module.
+		{Dependency{Name: "PyYAML", Ecosystem: EcosystemPyPI}, "yamllint", false},
+		{Dependency{Name: "Flask", Ecosystem: EcosystemPyPI}, "flask_sqlalchemy", false},
+		{Dependency{Name: "google-cloud-pubsub", Ecosystem: EcosystemPyPI}, "google.cloud.pubsub_v1", true},
 		{Dependency{Name: "google-cloud-storage", Ecosystem: EcosystemPyPI}, "google_cloud_storage", true},
 
 		{Dependency{Name: "serde-json", Ecosystem: EcosystemCargo}, "serde_json::Value", true},
@@ -366,6 +374,24 @@ func TestCompiledRequirementsMarkWhatOnlyAPackageAskedFor(t *testing.T) {
 	for _, d := range m.Dependencies {
 		if d.Indirect != want[d.Name] {
 			t.Errorf("%s: indirect = %v, want %v", d.Name, d.Indirect, want[d.Name])
+		}
+	}
+}
+
+// TestNoMatchIsAFindingOnlyWhereTheModulesAreKnown: "nothing imports it" is
+// said of a PyPI distribution only when the modules it installs are known.
+func TestNoMatchIsAFindingOnlyWhereTheModulesAreKnown(t *testing.T) {
+	for _, c := range []struct {
+		dep  Dependency
+		want bool
+	}{
+		{Dependency{Name: "PyYAML", Ecosystem: EcosystemPyPI}, true},
+		{Dependency{Name: "acme-internal-kit", Ecosystem: EcosystemPyPI}, false},
+		{Dependency{Name: "lodash", Ecosystem: EcosystemNPM}, true},
+		{Dependency{Name: "com.google.guava:guava", Ecosystem: EcosystemMaven}, false},
+	} {
+		if got := NoMatchIsAFinding(c.dep); got != c.want {
+			t.Errorf("NoMatchIsAFinding(%s[%s]) = %v, want %v", c.dep.Name, c.dep.Ecosystem, got, c.want)
 		}
 	}
 }

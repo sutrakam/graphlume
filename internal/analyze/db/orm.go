@@ -111,6 +111,7 @@ func ORMStatements(path string, src []byte) []ORMStatement {
 	case strings.HasSuffix(lower, ".php"):
 		out = qualifyPHPRefs(append(eloquentStatements(text), doctrineStatements(text)...), text)
 		out = append(out, laravelSchemaStatements(text)...)
+		out = append(out, laravelTableStatements(text)...)
 	case strings.HasSuffix(lower, ".rs"):
 		out = append(dieselStatements(text), seaORMStatements(text)...)
 	case strings.HasSuffix(lower, ".ex"), strings.HasSuffix(lower, ".exs"):

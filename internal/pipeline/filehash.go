@@ -75,6 +75,19 @@ const ormTablenameVerb = "sqlalchemy.__tablename__"
 // query that names it, though the table symbol itself is unchanged.
 const prismaModelVerb = "prisma.model"
 
+// gormTableNameVerb starts the verb of a Go TableName method, which names its
+// receiver's table for every other file of the run.
+const gormTableNameVerb = "gorm.TableName"
+
+// inheritingModelVerbs mark a model of an ORM whose models inherit across
+// files: whether a class is a model, and whose table it uses, is worked out
+// from its bases' declarations (registry.resolveInherited).
+var inheritingModelVerbs = map[string]bool{"django.model": true, "activerecord.model": true}
+
+// modelBases are the words a Django or Rails class that others inherit a
+// table from is declared with.
+var modelBases = []string{"Model", "ApplicationRecord", "ActiveRecord::Base"}
+
 // noneHash is the hash of an empty declaration side. It differs from "" (not
 // computed), so a file with no declarations compares equal to itself.
 const noneHash = "none"
@@ -112,8 +125,34 @@ func FamilyHashes(facts FileFacts, symbols []model.Symbol) registry.FileHashes {
 			endpoints = append(endpoints, s.Name+"\x1f"+s.FQN+"\x1f"+s.Signature)
 		}
 	}
+	inherits := false
+	inheriting := strings.HasSuffix(facts.File.Path, ".py") || strings.HasSuffix(facts.File.Path, ".rb")
 	for _, a := range facts.Analysis.Accesses {
-		if a.Verb != ormTablenameVerb && a.Verb != prismaModelVerb {
+		inherits = inherits || inheritingModelVerbs[a.Verb]
+	}
+	for _, s := range ordered {
+		if !inheriting || s.Kind != model.KindClass || s.Signature == "" {
+			continue
+		}
+		named := inherits
+		for _, b := range modelBases {
+			named = named || strings.Contains(s.Signature, b)
+		}
+		if named {
+			tables = append(tables, "bases\x1f"+s.Name+"\x1f"+s.Signature)
+		}
+	}
+	for _, a := range facts.Analysis.Accesses {
+		if strings.HasPrefix(a.Verb, gormTableNameVerb) {
+			// Joined to the method whose receiver is the model.
+			for _, s := range ordered {
+				if s.Kind == model.KindMethod && s.Range.Start.Line <= a.Line && a.Line <= s.Range.End.Line {
+					tables = append(tables, "model\x1f"+s.FQN+"\x1f"+strings.ToLower(a.Table))
+				}
+			}
+			continue
+		}
+		if a.Verb != ormTablenameVerb && a.Verb != prismaModelVerb && !inheritingModelVerbs[a.Verb] {
 			continue
 		}
 		// The class whose lines contain the statement, as ormModels joins it.

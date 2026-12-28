@@ -531,8 +531,9 @@ type DependencyUsage struct {
 	// false claim this codebase exists to avoid.
 	Importers int
 	// ImportStatus is "imported", "not_imported" or "unknown". "unknown" is for
-	// an ecosystem whose coordinates do not name what source imports (Maven
-	// and Gradle): no match there shows nothing. Empty when no matcher ran.
+	// a dependency whose name does not say what source imports (Maven,
+	// Gradle, and a PyPI package whose modules are not known): no match there
+	// shows nothing. Empty when no matcher ran.
 	ImportStatus string `json:"import_status,omitempty"`
 }
 

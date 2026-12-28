@@ -40,7 +40,7 @@ func fuzzORMInvariants(t *testing.T, path, s string) {
 		if st.Line <= 0 {
 			t.Fatalf("%s: statement at line %d from %q", path, st.Line, s)
 		}
-		for _, tbl := range st.Tables {
+		for _, tbl := range namedTables(st.Tables) {
 			if tbl == "" {
 				t.Fatalf("%s: empty table name from %q", path, s)
 			}

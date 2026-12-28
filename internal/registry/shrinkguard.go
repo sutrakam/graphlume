@@ -4,13 +4,16 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // DefinitionTotals returns how many definitions the run holds, and how many
 // of them the files at paths hold. The synthetic callers of files are left
 // out: resolve adds one to a file with code outside every definition and
 // removes it again when it ends up with no edge, so their number moves with
-// binding, not with what the files define. Paths the run does not hold count
+// binding, not with what the files define; so are the tables that stand on an
+// ORM's naming convention (settleConventionTables), for the same reason. Paths the run does not hold count
 // zero.
 //
 // An incremental pass reads both before it replaces any file and again when
@@ -18,13 +21,15 @@ import (
 // and it cannot shrink (pipeline's shrink guard, audit 2).
 func (r *Registry) DefinitionTotals(ctx context.Context, runID int64, paths []string) (total, inPaths int, err error) {
 	if err := r.db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM symbols WHERE index_run_id = ? AND kind <> ?`, runID, FileCallerKind).Scan(&total); err != nil {
+		SELECT COUNT(*) FROM symbols
+		 WHERE index_run_id = ? AND kind <> ? AND NOT (kind = 'table' AND COALESCE(signature, '') = ?)`,
+		runID, FileCallerKind, model.ConventionTable).Scan(&total); err != nil {
 		return 0, 0, fmt.Errorf("registry: count definitions: %w", err)
 	}
 	for _, batch := range chunkStrings(paths, retractBatch) {
 		ph := make([]string, len(batch))
-		args := make([]any, 0, len(batch)+2)
-		args = append(args, runID, FileCallerKind)
+		args := make([]any, 0, len(batch)+3)
+		args = append(args, runID, FileCallerKind, model.ConventionTable)
 		for i, p := range batch {
 			ph[i] = "?"
 			args = append(args, p)
@@ -33,7 +38,8 @@ func (r *Registry) DefinitionTotals(ctx context.Context, runID int64, paths []st
 		//nolint:gosec // G202: only ? placeholders are joined; the paths are bound
 		if err := r.db.QueryRowContext(ctx, `
 			SELECT COUNT(*) FROM symbols s JOIN files f ON f.id = s.file_id
-			 WHERE f.index_run_id = ? AND s.kind <> ? AND f.path IN (`+strings.Join(ph, ",")+`)`, args...).Scan(&n); err != nil {
+			 WHERE f.index_run_id = ? AND s.kind <> ? AND NOT (s.kind = 'table' AND COALESCE(s.signature, '') = ?)
+			   AND f.path IN (`+strings.Join(ph, ",")+`)`, args...).Scan(&n); err != nil {
 			return 0, 0, fmt.Errorf("registry: count definitions of changed files: %w", err)
 		}
 		inPaths += n

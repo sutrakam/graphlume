@@ -40,7 +40,7 @@ func setup() {
 `
 	got := map[string]bool{}
 	for _, st := range ORMStatements("store/article.go", []byte(src)) {
-		for _, tb := range st.Tables {
+		for _, tb := range namedTables(st.Tables) {
 			got[st.Verb+" "+tb] = true
 		}
 	}

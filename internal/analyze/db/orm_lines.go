@@ -26,6 +26,8 @@ type ormEntity struct {
 	certain  bool
 	// verb names the declaration for the report, e.g. "django.model".
 	verb string
+	// shared marks a model kept in a table another model declares.
+	shared bool
 }
 
 // ormMethods says which method names read, write or both.
@@ -54,6 +56,7 @@ func ormDeclarations(framework string, ents []ormEntity) []ORMStatement {
 			continue
 		}
 		if st, ok := emit(framework, e.verb, AccessDDL, e.line, e.certain, e.table); ok {
+			st.Existing = e.shared
 			out = append(out, st)
 		}
 	}

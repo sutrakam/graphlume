@@ -195,6 +195,14 @@ func prismaClientStatements(src string) []ORMStatement {
 		}
 	}
 
+	txs := prismaTxScopes(toks, func(i int) (pyImport, bool) {
+		if imported != nil {
+			imp, ok := imported[toks[i].text]
+			return imp, ok && (i == 0 || toks[i-1].text != ".")
+		}
+		return pyImport{}, prismaHandle(toks[i].text)
+	})
+
 	var out []ORMStatement
 	for i := 0; i < len(toks); i++ {
 		// Look for pattern: <receiver> . <model> . <op> (
@@ -208,10 +216,9 @@ func prismaClientStatements(src string) []ORMStatement {
 		}
 		name := toks[i].text
 		imp, isImported := imported[name]
-		if imported != nil && !isImported {
-			continue
-		}
-		if imported == nil && name != "prisma" && name != "prismaClient" && name != "db" {
+		if tx, ok := prismaTxAt(txs, name, i); ok && (i == 0 || toks[i-1].text != ".") {
+			imp, isImported = tx.client, imported != nil
+		} else if imported != nil && !isImported || imported == nil && !prismaHandle(name) {
 			continue
 		}
 		if i > 0 && toks[i-1].text == "." && imported != nil {
@@ -249,6 +256,82 @@ func prismaClientStatements(src string) []ORMStatement {
 	}
 
 	return out
+}
+
+// prismaHandle reports a name a Prisma client is known by.
+func prismaHandle(name string) bool {
+	return name == "prisma" || name == "prismaClient" || name == "db"
+}
+
+// prismaTx is a transaction client: the name it has between two tokens, and
+// the client it was opened on.
+type prismaTx struct {
+	name     string
+	from, to int
+	client   pyImport
+}
+
+// prismaTxScopes finds the clients an interactive transaction hands out:
+// `prisma.$transaction(async (tx) => { ... })`, where tx is the client inside
+// the callback and nowhere else, and a parameter typed
+// Prisma.TransactionClient, inside its function. isClient says whether the
+// token at i is a client.
+func prismaTxScopes(toks []token, isClient func(i int) (pyImport, bool)) []prismaTx {
+	var out []prismaTx
+	var match []int
+	closing := func(i int) int {
+		if match == nil {
+			match = matchIndex(toks)
+		}
+		return match[i]
+	}
+	for i := 0; i+4 < len(toks); i++ {
+		if toks[i].kind != tokIdent {
+			continue
+		}
+		if toks[i+1].text == "." && toks[i+2].text == "$transaction" && isPunct(toks[i+3], "(") {
+			client, ok := isClient(i)
+			end := closing(i + 3)
+			if !ok || end < 0 {
+				continue
+			}
+			j := i + 4
+			if toks[j].text == "async" {
+				j++
+			}
+			if j < end && toks[j].text == "function" {
+				j++
+			}
+			if j < end && isPunct(toks[j], "(") {
+				j++
+			}
+			if j < end && toks[j].kind == tokIdent {
+				out = append(out, prismaTx{toks[j].text, j + 1, end, client})
+			}
+			continue
+		}
+		if isPunct(toks[i+1], ":") && toks[i+2].text == "Prisma" && isPunct(toks[i+3], ".") && toks[i+4].text == "TransactionClient" {
+			// The body is the first block after the parameter list.
+			for j := i + 5; j < len(toks) && !isPunct(toks[j], ";"); j++ {
+				if isPunct(toks[j], "{") {
+					if end := closing(j); end > 0 {
+						out = append(out, prismaTx{name: toks[i].text, from: j, to: end})
+					}
+					break
+				}
+			}
+		}
+	}
+	return out
+}
+
+func prismaTxAt(txs []prismaTx, name string, i int) (prismaTx, bool) {
+	for _, t := range txs {
+		if t.name == name && t.from <= i && i < t.to {
+			return t, true
+		}
+	}
+	return prismaTx{}, false
 }
 
 // usesPrisma checks whether the token stream contains evidence of Prisma Client usage.

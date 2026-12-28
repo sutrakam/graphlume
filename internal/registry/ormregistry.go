@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"fmt"
+	"path"
 	"strings"
 
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -34,6 +35,8 @@ var ormDeclFamilies = map[string]string{
 	"exposed.table":            "exposed",
 	"efcore.DbSet":             "efcore",
 	"jpa.@Entity":              "jpa",
+	"gorm.TableName":           "gorm",
+	"gorm.TableName()":         "gorm",
 }
 
 // ormFamily is the ORM a staged verb belongs to ("" for raw SQL).
@@ -84,32 +87,34 @@ func ormSimpleName(name string) string {
 // Data repository interface is registered under its own name with its
 // entity's table, so `owners.save(o)` on an injected OwnerRepository
 // resolves in a file that names neither the entity nor the table.
-func (r *Registry) ormModels(ctx context.Context, runID int64) (ormModelIndex, error) {
+func (r *Registry) ormModels(ctx context.Context, runID int64) (ormModelIndex, inheritedTables, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT ta.verb, s.kind, s.name, f.path, lower(ta.table_name), ta.certain,
+		SELECT ta.verb, s.kind, CASE s.kind WHEN 'method' THEN s.fqn ELSE s.name END, f.path, lower(ta.table_name), ta.certain,
 		       s.start_line, ta.start_line
 		  FROM table_accesses ta
 		  JOIN files f ON f.id = ta.file_id
 		  JOIN symbols s ON s.file_id = ta.file_id AND s.index_run_id = ta.index_run_id
 		       AND ta.start_line BETWEEN s.start_line AND s.end_line
-		       AND s.kind IN ('class','interface','struct','object','package','module','namespace','record','trait','field','property','variable','constant')
+		       AND s.kind IN ('class','interface','struct','object','package','module','namespace','record','trait','field','property','variable','constant','method')
 		 WHERE ta.index_run_id = ?
 		   AND (ta.access = 'DDL' OR ta.verb GLOB 'jpa.*Repository')
 		   AND ta.verb GLOB '*.*'
 		 ORDER BY f.path, ta.start_line, s.start_line DESC, s.id`, runID)
 	if err != nil {
-		return nil, fmt.Errorf("registry: read ORM models: %w", err)
+		return nil, nil, fmt.Errorf("registry: read ORM models: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	out := ormModelIndex{}
 	seen := map[string]bool{}
 	type repo struct{ name, path, table string }
 	var repos []repo
+	// Models on a base of another file, settled once every other is known.
+	var pending []inheritDecl
 	for rows.Next() {
 		var verb, kind, name, p, table string
 		var certain, symLine, line int
 		if err := rows.Scan(&verb, &kind, &name, &p, &table, &certain, &symLine, &line); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		family, isDecl := ormDeclFamilies[verb]
 		isRepo := !isDecl && strings.HasPrefix(verb, "jpa.") && strings.HasSuffix(verb, "Repository")
@@ -132,7 +137,18 @@ func (r *Registry) ormModels(ctx context.Context, runID int64) (ormModelIndex, e
 			if kind != "interface" && kind != "class" {
 				continue
 			}
-		case member:
+		case family == "gorm":
+			// The statement is the TableName method; its receiver is the
+			// model: `models/company.go:Company.TableName`.
+			if kind != "method" {
+				continue
+			}
+			recv, ok := strings.CutSuffix(name, ".TableName")
+			if !ok {
+				continue
+			}
+			name = recv
+		case member || kind == "method":
 			continue
 		}
 		// One declaration per (file, table, line): the innermost symbol
@@ -142,6 +158,10 @@ func (r *Registry) ormModels(ctx context.Context, runID int64) (ormModelIndex, e
 			continue
 		}
 		seen[key] = true
+		if ref, ok := model.ParseInheritRef(table); ok {
+			pending = append(pending, inheritDecl{path: p, family: family, name: name, ref: table, parsed: ref})
+			continue
+		}
 		if isRepo {
 			repos = append(repos, repo{name: name, path: p, table: table})
 			continue
@@ -150,7 +170,7 @@ func (r *Registry) ormModels(ctx context.Context, runID int64) (ormModelIndex, e
 		out[k] = append(out[k], ormModelDecl{path: p, table: table, family: family, certain: certain != 0, qual: strings.ToLower(name)})
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// Repositories last: a repository's table may itself be a reference to
 	// an entity declared in another file.
@@ -166,7 +186,11 @@ func (r *Registry) ormModels(ctx context.Context, runID int64) (ormModelIndex, e
 		k := ormSimpleName(rp.name)
 		out[k] = append(out[k], ormModelDecl{path: rp.path, table: table, family: "jpa", certain: certain})
 	}
-	return out, nil
+	tables, err := r.resolveInherited(ctx, runID, out, pending)
+	if err != nil {
+		return nil, nil, err
+	}
+	return out, tables, nil
 }
 
 // Module markers an extractor writes in place of an import path.
@@ -323,6 +347,51 @@ func (idx ormModelIndex) resolve(module, class, from, family string) (table, how
 	// no import path to check and one table answers to the name.
 	weak = named || len(tables) > 1 || !c.certain
 	return c.table, "ORM model by name: " + class + " declared in " + c.path + conventionNote(c), weak
+}
+
+// resolveGo finds the table a Go type's TableName method states. A Go type is
+// named by its package, so the method counts only in that package: the using
+// file's own directory when pkg is ".", else the directory whose import path
+// is pkg. A type with no such method has none to give, and one the package
+// states twice (two build-tagged files) under different names is refused.
+func (idx ormModelIndex) resolveGo(pkg, class, from string, modules map[string]string) (table, how string) {
+	for _, c := range idx[ormSimpleName(class)] {
+		if c.family != "gorm" {
+			continue
+		}
+		dir := path.Dir(c.path)
+		if pkg == "." {
+			if dir != path.Dir(from) {
+				continue
+			}
+		} else if !strings.EqualFold(importPathOf(dir, modules), pkg) {
+			continue
+		}
+		if table != "" && table != c.table {
+			return "", ""
+		}
+		table, how = c.table, "GORM model "+class+", TableName in "+c.path
+	}
+	return table, how
+}
+
+// goModulePaths maps each directory holding an indexed go.mod to the module
+// path it declares.
+func (r *Registry) goModulePaths(ctx context.Context, runID int64) (map[string]string, error) {
+	mods, err := r.GoModFiles(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(mods))
+	for _, m := range mods {
+		for _, l := range strings.Split(m.Content, "\n") {
+			if f := strings.Fields(l); len(f) >= 2 && f[0] == "module" {
+				out[path.Dir(m.Path)] = strings.Trim(f[1], `"`)
+				break
+			}
+		}
+	}
+	return out, nil
 }
 
 func conventionNote(c ormModelDecl) string {

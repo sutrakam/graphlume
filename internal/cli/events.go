@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/sutrakam/graphlume/internal/analyze/events"
+	"github.com/sutrakam/graphlume/internal/capability"
 	"github.com/sutrakam/graphlume/internal/registry"
 )
 
@@ -36,6 +37,8 @@ Supported brokers:
 			if err != nil {
 				return err
 			}
+
+			report = servedTopics(report)
 
 			if g.JSON {
 				return emitJSON(cmd.OutOrStdout(), report)
@@ -69,6 +72,27 @@ Supported brokers:
 
 	cmd.AddCommand(newEventsTopicCmd(g))
 	return cmd
+}
+
+// servedTopics leaves out the topics that only test code publishes and
+// consumes, as the API report leaves out a test's routes.
+func servedTopics(report []registry.EventTopology) []registry.EventTopology {
+	inTests := func(ends []registry.EventEndpoint) bool {
+		for _, e := range ends {
+			if !capability.IsTestPath(e.FilePath) {
+				return false
+			}
+		}
+		return true
+	}
+	out := make([]registry.EventTopology, 0, len(report))
+	for _, t := range report {
+		if len(t.Producers)+len(t.Consumers) > 0 && inTests(t.Producers) && inTests(t.Consumers) {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
 }
 
 func newEventsTopicCmd(g *Global) *cobra.Command {

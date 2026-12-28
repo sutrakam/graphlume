@@ -144,7 +144,7 @@ func importMapping(c Component) (mapping string, why string) {
 	case deps.EcosystemNPM:
 		return "exact", ""
 	case deps.EcosystemPyPI:
-		if _, known := pypiModules[pypiNormalize(c.Name)]; known {
+		if deps.PyPIModulesKnown(c.Name) {
 			return "exact", ""
 		}
 		return "heuristic", "a PyPI distribution is not named after the modules it installs " +
@@ -159,33 +159,8 @@ func importMapping(c Component) (mapping string, why string) {
 	return "heuristic", "no import rule exists for this ecosystem"
 }
 
-// pypiModules maps well-known distributions to the top-level modules they
-// install, for the common cases where the two differ or where knowing them for
-// certain lets "not imported" be said. Keys are PEP 503 normalised.
-//
-// The table only ever ADDS evidence. A distribution missing from it falls back
-// to name heuristics and, on no match, to ReachUnknown.
-var pypiModules = map[string][]string{
-	"aiohttp": {"aiohttp"}, "ansible": {"ansible"}, "attrs": {"attr", "attrs"},
-	"beautifulsoup4": {"bs4"}, "bleach": {"bleach"}, "celery": {"celery"},
-	"certifi": {"certifi"}, "cryptography": {"cryptography"}, "django": {"django"},
-	"djangorestframework": {"rest_framework"}, "fastapi": {"fastapi"}, "flask": {"flask"},
-	"gunicorn": {"gunicorn"}, "httpx": {"httpx"}, "idna": {"idna"}, "jinja2": {"jinja2"},
-	"lxml": {"lxml"}, "markdown": {"markdown"}, "markupsafe": {"markupsafe"},
-	"numpy": {"numpy"}, "opencv-python": {"cv2"}, "pandas": {"pandas"}, "paramiko": {"paramiko"},
-	"pillow": {"PIL"}, "protobuf": {"google.protobuf"}, "psycopg2": {"psycopg2"},
-	"psycopg2-binary": {"psycopg2"}, "pycryptodome": {"Crypto"}, "pydantic": {"pydantic"},
-	"pygments": {"pygments"}, "pyjwt": {"jwt"}, "pymysql": {"pymysql"}, "pyopenssl": {"OpenSSL"},
-	"python-dateutil": {"dateutil"}, "python-dotenv": {"dotenv"}, "python-jose": {"jose"},
-	"python-multipart": {"multipart"}, "pyyaml": {"yaml"}, "redis": {"redis"},
-	"requests": {"requests"}, "scikit-learn": {"sklearn"}, "scipy": {"scipy"},
-	"setuptools": {"setuptools", "pkg_resources"}, "sqlalchemy": {"sqlalchemy"},
-	"starlette": {"starlette"}, "tornado": {"tornado"}, "twisted": {"twisted"},
-	"urllib3": {"urllib3"}, "uvicorn": {"uvicorn"}, "werkzeug": {"werkzeug"},
-}
-
 // mavenPackages maps a few artifacts whose Java package is not under their
-// groupId. Additive only, like pypiModules.
+// groupId. Additive only, like the PyPI table (deps.PyPIModules).
 var mavenPackages = map[string][]string{
 	"com.fasterxml.jackson.core:jackson-databind":    {"com.fasterxml.jackson.databind"},
 	"com.fasterxml.jackson.core:jackson-annotations": {"com.fasterxml.jackson.annotation"},
@@ -369,7 +344,7 @@ func (ix *importIndex) matches(c Component, name, importPath string) bool {
 	case deps.EcosystemGo:
 		return ix.goModuleOf(importPath) == name
 	case deps.EcosystemPyPI:
-		for _, module := range pypiCandidates(name) {
+		for _, module := range deps.PyPIModules(name) {
 			if hasDottedPrefix(importPath, module) {
 				return true
 			}
@@ -388,25 +363,6 @@ func (ix *importIndex) matches(c Component, name, importPath string) bool {
 func hasDottedPrefix(path, prefix string) bool {
 	path, prefix = strings.ToLower(path), strings.ToLower(prefix)
 	return path == prefix || strings.HasPrefix(path, prefix+".")
-}
-
-// pypiCandidates lists the top-level modules a distribution might install.
-func pypiCandidates(dist string) []string {
-	norm := pypiNormalize(dist)
-	if known, ok := pypiModules[norm]; ok {
-		return known
-	}
-	under := strings.ReplaceAll(norm, "-", "_")
-	out := []string{under, strings.ReplaceAll(norm, "-", ".")}
-	for _, affix := range []string{"python_", "py_"} {
-		if strings.HasPrefix(under, affix) {
-			out = append(out, strings.TrimPrefix(under, affix))
-		}
-	}
-	if strings.HasSuffix(under, "_python") {
-		out = append(out, strings.TrimSuffix(under, "_python"))
-	}
-	return out
 }
 
 // ---------------------------------------------------------------- require()

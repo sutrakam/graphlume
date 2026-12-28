@@ -3,6 +3,8 @@ package registry
 import (
 	"context"
 	"fmt"
+
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // TableAccessSite is one statement that reads or writes a table: where it
@@ -30,15 +32,18 @@ func (r *Registry) TableAccessSites(ctx context.Context, runID int64, table, wit
 		limit = -1
 	}
 	where, wargs := withinColumnSQL("f.path", within)
-	args := append([]any{runID, table}, wargs...)
+	args := append([]any{table, runID, table, table, table}, wargs...)
 	args = append(args, limit)
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT a.table_name, a.access, a.verb, f.path, a.start_line,
+		SELECT CASE WHEN b.id IS NULL THEN ? ELSE lower(b.name) END, a.access, a.verb, f.path, a.start_line,
 		       COALESCE(s.name, ''), a.certain
 		  FROM table_accesses a
 		  JOIN files f ON f.id = a.file_id
 		  LEFT JOIN symbols s ON s.id = a.src_symbol_id
-		 WHERE a.index_run_id = ? AND a.table_name = ?`+where+`
+		  LEFT JOIN symbols b ON b.id = a.bound_symbol_id
+		 WHERE a.index_run_id = ?
+		   AND (a.table_name = ? OR lower(b.name) = ?
+		        OR b.id IS NULL AND a.table_name GLOB '`+model.EntityRefPrefix+`~' || ? || '@*')`+where+`
 		 ORDER BY f.path, a.start_line, a.id
 		 LIMIT ?`, args...)
 	if err != nil {

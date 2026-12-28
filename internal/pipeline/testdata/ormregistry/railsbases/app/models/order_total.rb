@@ -1,0 +1,2 @@
+class OrderTotal < Struct
+end
