@@ -209,6 +209,7 @@ An error that is not otherwise classified is 3. The gates:
 | [`rename`](#rename-old-new) | 0 would apply, or applied with `verify` passing or advisory; 1 error, `verify` `fail`, or an incomplete rollback; 4 refused (nothing written); 3 applied but not verified complete |
 | [`move`](#move-symbol-from-file-to-file) | 0 would apply, or applied and the package built; 1 error or an incomplete rollback; 4 refused (nothing written, or everything restored); 3 applied but no build checked it |
 | `system` reports | 3 when a member could not be read |
+| [`resolve`](#resolve) | 3 when a compiler indexer was stopped at its time limit; everything else was written |
 | [`index --timeout`](#index) | 3 when the time ran out (1 under `--exit-codes legacy`) |
 | [`handoff`](#handoff), [`scope`](#scope) | 2 when the tool refuses an argument (`invalid_argument` under `--json`), 1 for any other refusal |
 
@@ -1122,9 +1123,11 @@ call, the type check's answer is kept and the other edge is withdrawn. A Python
 project nested in another is read by the run of the one above it. Each tool's
 output is kept in the user cache directory (`<cache>/graphlume/scip/<repository key>/`, or `GRAPHLUME_SCIP_CACHE_DIR` when set; `graphlume clean` removes it; one `.scip` file per project) and every
 file there is imported through the same importer `scip import` uses. A step that
-fails or runs past its limit (the smaller of `accuracy.indexers.timeout` and five
-minutes) is reported on one line with the tool's own first lines and does not
-fail `resolve`.
+fails is reported on one line with the tool's own first lines and does not fail
+`resolve`. One that runs past its limit (`--timeout`, else
+`accuracy.indexers.timeout`, default `10m`) is stopped, and what it had done is
+lost: an indexer writes its index at the end. The rest of `resolve` is kept and
+reported, and the command then exits 3. Run it again with a longer `--timeout`.
 
 **C and C++ (`scip-clang`), Rust (`rust-analyzer scip`), and C# (`scip-dotnet`).** `scip-clang` and `rust-analyzer` are
 pinned standalone releases where the project publishes an asset for the

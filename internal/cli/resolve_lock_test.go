@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -95,6 +96,112 @@ func TestResolveLetsEditsInWhileAnIndexerRuns(t *testing.T) {
 		t.Fatalf("resolve left the index locked: %v", err)
 	}
 	_ = lock.Unlock()
+}
+
+// rustStandIn puts a rust-analyzer on PATH that runs body when it is asked for
+// an index, and only then.
+func rustStandIn(t *testing.T, body string) {
+	t.Helper()
+	bins := t.TempDir()
+	script := "#!/bin/sh\nif [ \"$1\" != \"scip\" ]; then echo 'rust-analyzer 1.99.1'; exit 0; fi\n" + body + "\n"
+	for _, name := range []string{"rust-analyzer", "cargo", "rustc"} {
+		if err := os.WriteFile(filepath.Join(bins, name), []byte(script), 0o755); err != nil { //nolint:gosec // G306: a test executable
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bins)
+}
+
+// An indexer stopped at its limit wrote nothing, and resolve said so in one
+// line and exited 0: a script took the missing proof for there.
+func TestResolveExitsThreeWhenAnIndexerRunsOutOfTime(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in indexer is a shell script")
+	}
+	root := isolate(t)
+	writeFiles(t, root, map[string]string{
+		"Cargo.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+		"src/lib.rs": "pub fn f() -> i32 { g() }\nfn g() -> i32 { 1 }\n",
+	})
+	for _, args := range [][]string{{"init"}, {"index"}} {
+		if out, err := run(t, root, args...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	rustStandIn(t, "exec /bin/sleep 60")
+	out, err := runLoud(t, root, "resolve", "--timeout", "2s")
+	if err == nil || exitFor(err, false) != 3 || !strings.Contains(err.Error(), "timed out after 2s") || !strings.Contains(err.Error(), "--timeout 6s") {
+		t.Fatalf("resolve = %v; want exit 3 naming the limit and how to raise it\n%s", err, out)
+	}
+	if !strings.Contains(out, "Resolved") {
+		t.Errorf("resolve did not report what it kept:\n%s", out)
+	}
+	// An indexer that fails by itself is reported and fails nothing.
+	rustStandIn(t, "echo broken >&2; exit 1")
+	if out, err := runLoud(t, root, "resolve"); err != nil {
+		t.Errorf("resolve with a failing indexer: %v\n%s", err, out)
+	}
+}
+
+// A watcher's rebuild runs under the index lock, so it must start no compiler
+// indexer there: one takes minutes, and every edit would wait for it.
+func TestWatchRebuildStartsNoCompilerIndexer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in indexer is a shell script")
+	}
+	root := isolate(t)
+	sources := func(body string) map[string]string {
+		m := map[string]string{"Cargo.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"}
+		for i := range bulkRebuildMin + 20 {
+			m[fmt.Sprintf("src/m%d.rs", i)] = fmt.Sprintf("pub fn f%d() -> i32 { %s }\n", i, body)
+		}
+		return m
+	}
+	writeFiles(t, root, sources("1"))
+	for _, args := range [][]string{{"init"}, {"index"}} {
+		if out, err := run(t, root, args...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	revision := committedRevision(t, root)
+	writeFiles(t, root, sources("2 + 2"))
+	started := filepath.Join(t.TempDir(), "started")
+	rustStandIn(t, ": > '"+started+"'; exit 1")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	out := &lockedBuffer{}
+	cmd := NewRoot()
+	cmd.SetOut(out)
+	cmd.SetErr(out)
+	cmd.SetArgs([]string{"--project", root, "watch", "--debounce", "20ms"})
+	done := make(chan error, 1)
+	go func() { done <- cmd.ExecuteContext(ctx) }()
+	for deadline := time.Now().Add(5 * time.Minute); !strings.Contains(out.String(), "Watching "); time.Sleep(20 * time.Millisecond) {
+		select {
+		case err := <-done:
+			t.Fatalf("watch ended before it began watching: %v\n%s", err, out.String())
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the watcher did not start:\n%s", out.String())
+		}
+	}
+	cancel()
+	<-done
+	if committedRevision(t, root) == revision {
+		t.Fatalf("the change was applied in place, so no rebuild was tested:\n%s", out.String())
+	}
+	if _, err := os.Stat(started); err == nil {
+		t.Error("the watcher's rebuild started a compiler indexer while it held the index lock")
+	}
+	// The stand-in is one GraphLume would run: resolve does.
+	if out, err := runLoud(t, root, "resolve"); err != nil {
+		t.Fatalf("resolve: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(started); err != nil {
+		t.Error("resolve did not start the stand-in, so the check above shows nothing")
+	}
 }
 
 // index binds a rebuild after a bulk change with the same pass, under a lock it

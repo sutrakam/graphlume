@@ -489,7 +489,10 @@ servers that evaluate project build files).`,
 					doc["heuristic_references_reset"] = refsReset
 					doc["heuristic_edges_dropped"] = edgesDropped
 				}
-				return emitJSON(cmd.OutOrStdout(), doc)
+				if err := emitJSON(cmd.OutOrStdout(), doc); err != nil {
+					return err
+				}
+				return indexerTimeoutExit(cmd, ciOut)
 			}
 			out := cmd.OutOrStdout()
 			ui = NewUI(out)
@@ -623,7 +626,7 @@ servers that evaluate project build files).`,
 			if background {
 				startBackgroundEnrichment(g, ui, out, allowBuild, resolveTimeout)
 			}
-			return nil
+			return indexerTimeoutExit(cmd, ciOut)
 		},
 	}
 	addMemoryFlags(cmd, &workers, &memLimit)
@@ -807,4 +810,21 @@ func recordForegroundCompilers(g *Global, runID int64, started time.Time, out pi
 	if err := enrich.Save(dir, s); err != nil {
 		g.Log().Debug("could not record the compiler runs", "error", err)
 	}
+}
+
+// indexerTimeoutExit is exit 3 for a resolve whose compiler indexer was
+// stopped at its time limit: everything else was written and reported, but the
+// proof the run was for is missing, and a script that saw exit 0 took it for
+// there. A resolve another command runs as one of its steps (init, index,
+// setup) has no parent command and does not fail that command.
+func indexerTimeoutExit(cmd *cobra.Command, out pipeline.CompilerIndexOutcome) error {
+	if !cmd.HasParent() {
+		return nil
+	}
+	for _, s := range out.Steps {
+		if s.TimedOut {
+			return exitOperational(fmt.Errorf("resolve: %s on %s %s", s.Indexer, dirLabel(s.Dir), s.Skipped))
+		}
+	}
+	return nil
 }
