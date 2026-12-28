@@ -66,14 +66,16 @@ func mountNativeRouters(ctx context.Context, reg *registry.Registry, runID int64
 
 	incoming := map[mountNode][]mountEdge{}
 	unsure := map[mountNode]bool{}
+	unsureName := map[string]bool{}
 	for _, p := range paths {
 		if capability.IsTestPath(p) {
 			continue // a test's own application, not where the service serves it
 		}
 		for _, m := range parsed[p].Mounts {
-			target, cands := nativeTarget(p, m, parsed, paths, byName)
+			target, cands := nativeTarget(p, m, parsed, byName)
 			if target == (mountNode{}) {
-				if m.Prefix != "" {
+				if m.Prefix != "" && !unsureName[m.Child] {
+					unsureName[m.Child] = true
 					for _, c := range cands {
 						unsure[c] = true
 					}
@@ -116,19 +118,19 @@ func mountNativeRouters(ctx context.Context, reg *registry.Registry, runID int64
 // path gives, in the mounting file, or, for a name brought in some way the
 // file does not show (a glob import, a re-export, Kotlin's same package), the
 // only one of that name. Several are returned as candidates and none chosen.
-func nativeTarget(from string, m api.NativeMount, parsed map[string]api.NativeRouters, paths []string, byName map[string][]mountNode) (mountNode, []mountNode) {
+func nativeTarget(from string, m api.NativeMount, parsed map[string]api.NativeRouters, byName map[string][]mountNode) (mountNode, []mountNode) {
 	if m.Module == "" && parsed[from].Nodes[m.Child] {
 		return mountNode{from, m.Child}, nil
 	}
 	if m.Module != "" {
 		best, score, tie := "", -1, false
-		for _, p := range paths {
-			if !parsed[p].Nodes[m.Child] || !rustModuleIs(p, m.Module) {
+		for _, c := range byName[m.Child] {
+			if !rustModuleIs(c.file, m.Module) {
 				continue
 			}
-			switch s := sharedDirs(from, p); {
+			switch s := sharedDirs(from, c.file); {
 			case s > score:
-				best, score, tie = p, s, false
+				best, score, tie = c.file, s, false
 			case s == score:
 				tie = true
 			}

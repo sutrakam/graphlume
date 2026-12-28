@@ -68,7 +68,7 @@ type JSRouters struct {
 	// Consts is the file's string constants, `NAME` and `OBJECT.KEY`.
 	Consts map[string]string
 	// plugins is where the file's Fastify plugins are written.
-	plugins jsPluginScopes
+	plugins *jsPluginScopes
 }
 
 var (

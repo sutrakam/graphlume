@@ -518,6 +518,9 @@ func joinRoutePath(prefix, subpath string) string {
 	if !strings.HasPrefix(subpath, "/") {
 		subpath = "/" + subpath
 	}
+	if len(prefix)+len(subpath) > maxRoutePath {
+		return "/" + UnreadPart
+	}
 	res := prefix + subpath
 	if res == "" {
 		return "/"
@@ -1007,7 +1010,21 @@ func readPyPrefixes(lines []string) pyPrefixes {
 			}
 		}
 		got := map[string]string{}
-		pyReadPrefixes(body, pyMergeNames(names, defaults), got)
+		// The defaults stand over the module's names for this function only.
+		shadowed := map[string]string{}
+		for k, val := range defaults {
+			if old, ok := names[k]; ok {
+				shadowed[k] = old
+			}
+			names[k] = val
+		}
+		pyReadPrefixes(body, names, got)
+		for k := range defaults {
+			delete(names, k)
+		}
+		for k, old := range shadowed {
+			names[k] = old
+		}
 		for name := range local {
 			local[name] = got[name]
 		}
@@ -1091,6 +1108,9 @@ func pyReadPath(expr string, names map[string]string) readPath {
 			v = pyPlaceholder.ReplaceAllString(v, UnreadPart)
 		}
 		out.full = out.full && ok && !dynamic
+		if len(out.val)+len(v) > maxRoutePath {
+			return readPath{val: UnreadPart}
+		}
 		out.val += v
 	}
 	return out

@@ -35,6 +35,12 @@ func extractRustBuilder(lines []string, actixFile bool) []Route {
 	v := newCodeView(src, scanRust)
 	calls := v.allCalls()
 	consts := readConsts(v)
+	first := v.firsts()
+	prefixes := rustBuilderPrefixes(v, consts)
+	within := map[int][]int{} // the calls written directly in each call
+	for i, c := range calls {
+		within[c.Parent] = append(within[c.Parent], i)
+	}
 	var out []Route
 	for i, c := range calls {
 		if c.Name != "route" || c.RecvStart >= c.NameStart {
@@ -48,24 +54,24 @@ func extractRustBuilder(lines []string, actixFile bool) []Route {
 		case 1:
 			// Actix `web::resource("/x").route(web::get().to(h))`: the path
 			// is the resource's.
-			ch := v.chain(i)
-			first := calls[ch[0]]
-			if first.Name != "resource" || len(first.Args) != 1 {
+			res := calls[first[i]]
+			if res.Name != "resource" || len(res.Args) != 1 {
 				continue
 			}
-			path, method = consts.path(v.arg(first.Args[0])), c.Args[0]
+			path, method = consts.path(v.arg(res.Args[0])), c.Args[0]
 		default:
 			continue
 		}
-		prefix := rustBuilderPrefix(v, i, consts)
+		prefix := prefixes[i]
 		full := joinRoutePath(prefix, path.val)
 		note := unreadNote(readPath{full: true}, path, readPath{full: true})
 		if full == "" {
 			full = "/"
 		}
 		line := v.line(c.NameStart)
-		for _, m := range calls {
-			if m.Parent != i || m.Open < method.Start || m.Close >= method.End {
+		for _, k := range within[i] {
+			m := calls[k]
+			if m.Open < method.Start || m.Close >= method.End {
 				continue
 			}
 			switch {
@@ -123,35 +129,33 @@ func rustBuilderHandler(v *codeView, a scanArg) (string, inlineAt) {
 	return lastPathIdent(t), inlineAt{}
 }
 
-// rustBuilderPrefix composes the prefixes a route call sits under: the
+// rustBuilderPrefixes composes the prefixes each call sits under: the
 // web::scope its chain starts from, and, walking outwards, every scope whose
-// .service(...) holds it and every Axum .nest("/p", ...) holding it.
-func rustBuilderPrefix(v *codeView, i int, consts *constSet) string {
+// .service(...) holds it and every Axum .nest("/p", ...) holding it. A call is
+// always after the one it is written in, so that one's prefix is known.
+func rustBuilderPrefixes(v *codeView, consts *constSet) []string {
 	calls := v.calls
-	var parts []string
-	cur := i
-	for guard := 0; cur >= 0 && guard < 64; guard++ {
-		ch := v.chain(cur)
-		first := calls[ch[0]]
-		if first.Name == "scope" && len(first.Args) == 1 {
-			parts = append(parts, consts.path(v.arg(first.Args[0])).val)
+	out := make([]string, len(calls))
+	for i, head := range v.firsts() {
+		if head != i {
+			out[i] = out[head]
+			continue
 		}
+		first, prefix := calls[i], ""
 		// The call whose arguments hold this chain: a .service(...) of an
 		// outer scope, or a .nest("/p", ...). A .nest on the chain itself
 		// prefixes the router it mounts, not this route.
-		parent := first.Parent
-		if parent < 0 {
-			break
+		if first.Parent >= 0 && first.Parent < i {
+			prefix = out[first.Parent]
+			pc := calls[first.Parent]
+			if pc.Name == "nest" && len(pc.Args) == 2 && pc.Args[1].Start <= first.RecvStart {
+				prefix = joinRoutePath(prefix, consts.path(v.arg(pc.Args[0])).val)
+			}
 		}
-		pc := calls[parent]
-		if pc.Name == "nest" && len(pc.Args) == 2 && pc.Args[1].Start <= first.RecvStart {
-			parts = append(parts, consts.path(v.arg(pc.Args[0])).val)
+		if first.Name == "scope" && len(first.Args) == 1 {
+			prefix = joinRoutePath(prefix, consts.path(v.arg(first.Args[0])).val)
 		}
-		cur = parent
+		out[i] = prefix
 	}
-	prefix := ""
-	for k := len(parts) - 1; k >= 0; k-- {
-		prefix = joinRoutePath(prefix, parts[k])
-	}
-	return prefix
+	return out
 }

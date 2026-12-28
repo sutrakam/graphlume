@@ -35,11 +35,12 @@ func jsUseMounts(v *codeView, consts *constSet, hono bool) (mounts []JSMount, de
 		return nil, false
 	}
 	calls := v.allCalls()
+	firsts := v.firsts()
 	for i, c := range calls {
 		if c.Name != "use" && !(hono && c.Name == "route" && len(c.Args) == 2) || c.RecvStart >= c.NameStart || len(c.Args) == 0 {
 			continue
 		}
-		parent := jsChainOwner(v, i)
+		parent := jsChainOwner(v, calls[firsts[i]])
 		if parent == "" {
 			continue
 		}
@@ -98,8 +99,8 @@ func jsUseMounts(v *codeView, consts *constSet, hono bool) (mounts []JSMount, de
 // chain starts from (`app`, `api`), or, for a router made in place
 // (`Router().use(...)`, `new Router().use(...)`), the variable the chain is
 // assigned to, or defaultRouter when the module exports it.
-func jsChainOwner(v *codeView, i int) string {
-	root := v.chainRoot(i)
+func jsChainOwner(v *codeView, first scanCall) string {
+	root := v.recv(first)
 	if root != "" {
 		root = strings.TrimPrefix(root, "this.")
 		if jsIdentPath.MatchString(root) && !strings.Contains(root, ".") {
@@ -107,16 +108,12 @@ func jsChainOwner(v *codeView, i int) string {
 		}
 		return ""
 	}
-	first := v.calls[v.chain(i)[0]]
 	if first.Name != "Router" && first.Name != "express" && !strings.HasSuffix(v.text(first.RecvStart, first.NameStart), "express.") {
 		return ""
 	}
-	head := v.text(0, first.RecvStart)
+	head := v.text(first.RecvStart-400, first.RecvStart)
 	if k := strings.LastIndexAny(head, ";}\n"); k >= 0 && k < len(head)-200 {
 		head = head[k:]
-	}
-	if len(head) > 400 {
-		head = head[len(head)-400:]
 	}
 	if m := jsAssignHead.FindStringSubmatch(head); m != nil {
 		return m[1]

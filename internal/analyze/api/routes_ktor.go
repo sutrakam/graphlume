@@ -30,11 +30,11 @@ func ktorFuns(v *codeView) []ktorFun {
 		if !ok {
 			continue
 		}
-		open := strings.IndexByte(v.code[params:], '{')
+		open := bodyOpen(v.code, params, "{")
 		if open < 0 {
 			continue
 		}
-		if end, ok := v.pair[params+open]; ok {
+		if end, ok := v.pair[open]; ok {
 			out = append(out, ktorFun{v.code[m[2]:m[3]], params, end})
 		}
 	}
@@ -44,26 +44,41 @@ func ktorFuns(v *codeView) []ktorFun {
 // ktorScope is what holds a call: the prefix of the route("/p") { } blocks
 // around it, the Route extension function it is in, and whether it is in a
 // routing scope at all. A verb outside one is an ordinary function call.
-func ktorScope(v *codeView, i int, funs []ktorFun, consts *constSet) (prefix, fun string, routing bool) {
-	calls := v.calls
-	for p := calls[i].Parent; p >= 0; p = calls[p].Parent {
-		c := calls[p]
-		if c.BlockOpen < 0 || calls[i].NameStart < c.BlockOpen {
-			continue // held by the parentheses, not the block
-		}
-		switch {
-		case c.Name == "routing":
-			routing = true
-		case c.Name == "route" && c.RecvStart == c.NameStart && len(c.Args) > 0:
-			prefix = joinRoutePath(consts.path(v.arg(c.Args[0])).val, prefix)
-		}
+type ktorScope struct {
+	prefix, fun string
+	routing     bool
+}
+
+// ktorScopes reads that of every call, each from the call it is written in,
+// which always comes before it.
+func ktorScopes(v *codeView, funs []ktorFun, consts *constSet) []ktorScope {
+	calls := v.allCalls()
+	spans := make([]scanArg, len(funs))
+	for i, f := range funs {
+		spans[i] = scanArg{f.start, f.end}
 	}
-	for _, f := range funs {
-		if f.start < calls[i].NameStart && calls[i].NameStart < f.end {
-			fun, routing = f.name, true
+	bodies := newNestedSpans(spans) // funs are in source order, so indexes agree
+	out := make([]ktorScope, len(calls))
+	for i, c := range calls {
+		var s ktorScope
+		if c.Parent >= 0 && c.Parent < i {
+			p := calls[c.Parent]
+			s = out[c.Parent]
+			switch {
+			case p.BlockOpen < 0 || c.NameStart < p.BlockOpen:
+				// held by the parentheses, not the block
+			case p.Name == "routing":
+				s.routing = true
+			case p.Name == "route" && p.RecvStart == p.NameStart && len(p.Args) > 0:
+				s.prefix = joinRoutePath(joinRoutePath(s.prefix, consts.path(v.arg(p.Args[0])).val), "")
+			}
 		}
+		if f := bodies.at(c.NameStart); f >= 0 {
+			s.fun, s.routing = funs[f].name, true
+		}
+		out[i] = s
 	}
-	return prefix, fun, routing
+	return out
 }
 
 // extractKtor reads `routing { get("/x") { } }` trees, composing the path of
@@ -77,22 +92,21 @@ func extractKtor(lines []string) []Route {
 	v := newCodeView(src, scanKotlin)
 	calls := v.allCalls()
 	consts := readConsts(v)
-	funs := ktorFuns(v)
+	scopes := ktorScopes(v, ktorFuns(v), consts)
 	var out []Route
 	for i, c := range calls {
 		verb := strings.ToUpper(c.Name)
 		if !httpMethods[verb] || c.Name != strings.ToLower(c.Name) || c.RecvStart != c.NameStart || c.BlockOpen < 0 || len(c.Args) > 1 || c.Generic != "" {
 			continue
 		}
-		prefix, _, routing := ktorScope(v, i, funs, consts)
-		if !routing {
+		if !scopes[i].routing {
 			continue
 		}
 		path := readPath{full: true}
 		if len(c.Args) == 1 {
 			path = consts.path(v.arg(c.Args[0]))
 		}
-		full := joinRoutePath(prefix, path.val)
+		full := joinRoutePath(scopes[i].prefix, path.val)
 		if full == "" {
 			full = "/"
 		}

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/relazy"
@@ -30,6 +31,9 @@ var (
 // like neither is taken for the middleware it nearly always is.
 func jsMountPrefix(expr string, consts *constSet) (p readPath, isPrefix bool) {
 	p = consts.path(expr)
+	if len(expr) > maxPathExpr {
+		return p, false
+	}
 	if p.full || jsStringMade.MatchString(expr) {
 		return p, true
 	}
@@ -92,6 +96,7 @@ func jsAssignedTo(v *codeView, at int) string {
 func jsOwnPrefixes(v *codeView, consts *constSet, koa, hono bool) (own map[string]string, derived []JSMount) {
 	own = map[string]string{}
 	calls := v.allCalls()
+	first := v.firsts()
 	for i, c := range calls {
 		switch {
 		case koa && c.New && len(c.Args) > 0:
@@ -110,13 +115,13 @@ func jsOwnPrefixes(v *codeView, consts *constSet, koa, hono bool) (own map[strin
 				continue
 			}
 			prefix := consts.path(v.arg(c.Args[0])).val
-			if root := v.chainRoot(i); root != "" {
+			if root := v.recv(calls[first[i]]); root != "" {
 				if jsIdentPath.MatchString(root) {
 					derived = append(derived, JSMount{Parent: root, Child: name, Prefix: prefix, Line: v.line(c.NameStart)})
 				}
 				continue
 			}
-			if calls[v.chain(i)[0]].Name == "Hono" {
+			if calls[first[i]].Name == "Hono" {
 				own[name] = prefix
 			}
 		}
@@ -132,16 +137,21 @@ type jsPluginScope struct {
 	prefix     string
 }
 
-type jsPluginScopes []jsPluginScope
+// jsPluginScopes is the plugin functions of a file, each with the prefix its
+// registrations give it.
+type jsPluginScopes struct {
+	bodies   nestedSpans
+	prefixes []string
+}
 
 // jsPlugins reads the `x.register(plugin, { prefix })` calls of a file: those
 // whose plugin is a function of the file as scopes, those whose plugin is
 // another module's as mounts.
-func jsPlugins(v *codeView, consts *constSet, imports map[string]JSImport) (jsPluginScopes, []JSMount) {
+func jsPlugins(v *codeView, consts *constSet, imports map[string]JSImport) (*jsPluginScopes, []JSMount) {
 	if !strings.Contains(v.code, "register") {
 		return nil, nil
 	}
-	var scopes jsPluginScopes
+	var found []jsPluginScope
 	var mounts []JSMount
 	var bodies map[string]scanArg
 	for _, c := range v.allCalls() {
@@ -162,7 +172,7 @@ func jsPlugins(v *codeView, consts *constSet, imports map[string]JSImport) (jsPl
 			plugin = p // hapi's { plugin, options, routes }
 		}
 		if v.funcLiteral(plugin) {
-			scopes = append(scopes, jsPluginScope{plugin.Start, plugin.End, c.NameStart, prefix})
+			found = append(found, jsPluginScope{plugin.Start, plugin.End, c.NameStart, prefix})
 			continue
 		}
 		name := strings.TrimSpace(v.arg(plugin))
@@ -179,7 +189,7 @@ func jsPlugins(v *codeView, consts *constSet, imports map[string]JSImport) (jsPl
 			bodies = jsFunctionBodies(v)
 		}
 		if b, ok := bodies[name]; ok {
-			scopes = append(scopes, jsPluginScope{b.Start, b.End, c.NameStart, prefix})
+			found = append(found, jsPluginScope{b.Start, b.End, c.NameStart, prefix})
 			continue
 		}
 		if head, _, _ := strings.Cut(name, "."); imports[head].Module != "" {
@@ -187,6 +197,7 @@ func jsPlugins(v *codeView, consts *constSet, imports map[string]JSImport) (jsPl
 			mounts = append(mounts, m)
 		}
 	}
+	scopes := newJSPluginScopes(found)
 	for i := range mounts {
 		mounts[i].Prefix = joinRoutePath(scopes.prefix(mounts[i].at), mounts[i].Prefix)
 	}
@@ -204,11 +215,11 @@ func jsFunctionBodies(v *codeView) map[string]scanArg {
 			if !ok {
 				continue
 			}
-			open := strings.IndexByte(v.code[params:], '{')
-			if open < 0 || strings.Contains(v.code[params:params+open], ";") {
+			open := bodyOpen(v.code, params, "{;")
+			if open < 0 || v.code[open] == ';' {
 				continue
 			}
-			if end, ok := v.pair[params+open]; ok {
+			if end, ok := v.pair[open]; ok {
 				out[v.code[m[2]:m[3]]] = scanArg{m[1] - 1, end + 1}
 			}
 		}
@@ -222,38 +233,68 @@ func jsFunctionBodies(v *codeView) map[string]scanArg {
 	return out
 }
 
-// prefix is what the plugins holding an offset are registered under, outermost
-// first. A function registered under two prefixes serves its routes at both,
-// and one route cannot say so: that part is not known.
-func (s jsPluginScopes) prefix(at int) string { return s.prefixWithin(at, 0) }
-
-func (s jsPluginScopes) prefixWithin(at, depth int) string {
-	if depth > 16 {
-		return ""
-	}
-	// The innermost scope holding the offset; where it is registered says
-	// what is around it.
-	best := -1
-	for i, sc := range s {
-		if sc.start <= at && at < sc.end && (best < 0 || sc.start > s[best].start) {
-			best = i
+// newJSPluginScopes composes the prefix of each function once. A function
+// registered under two prefixes serves its routes at both, and one route
+// cannot say so; one registered from its own body has no single prefix either.
+// That part is not known.
+func newJSPluginScopes(found []jsPluginScope) *jsPluginScopes {
+	at := map[int][]jsPluginScope{}
+	var spans []scanArg
+	for _, f := range found {
+		if at[f.start] == nil {
+			spans = append(spans, scanArg{f.start, f.end})
 		}
+		at[f.start] = append(at[f.start], f)
 	}
-	if best < 0 {
-		return ""
-	}
-	got := ""
-	for i, first := best, true; i < len(s); i++ {
-		if s[i].start != s[best].start {
-			continue
-		}
-		full := joinRoutePath(s.prefixWithin(s[i].at, depth+1), s[i].prefix)
-		if !first && full != got {
+	s := &jsPluginScopes{bodies: newNestedSpans(spans), prefixes: make([]string, len(spans))}
+	const (
+		unseen = iota
+		busy
+		done
+	)
+	state := make([]int, len(spans))
+	var read func(i int) string
+	read = func(i int) string {
+		switch state[i] {
+		case busy:
 			return "/" + UnreadPart
+		case done:
+			return s.prefixes[i]
 		}
-		got, first = full, false
+		state[i] = busy
+		got := ""
+		for k, reg := range at[s.bodies.spans[i].Start] {
+			full := reg.prefix
+			if in := s.bodies.at(reg.at); in >= 0 {
+				full = joinRoutePath(read(in), full)
+			} else {
+				full = joinRoutePath("", full)
+			}
+			if k > 0 && full != got {
+				got = "/" + UnreadPart
+				break
+			}
+			got = full
+		}
+		s.prefixes[i], state[i] = got, done
+		return got
 	}
-	return got
+	for i := range spans {
+		read(i)
+	}
+	return s
+}
+
+// prefix is what the plugins holding an offset are registered under, outermost
+// first.
+func (s *jsPluginScopes) prefix(at int) string {
+	if s == nil {
+		return ""
+	}
+	if i := s.bodies.at(at); i >= 0 {
+		return s.prefixes[i]
+	}
+	return ""
 }
 
 // jsInFilePrefixes composes each router's prefix from the mounts of its own
@@ -268,22 +309,38 @@ func jsInFilePrefixes(mounts []JSMount, own map[string]string) (prefixes, parent
 			parents[m.Child] = m.Parent
 		}
 	}
-	var full func(name string, depth int) string
-	full = func(name string, depth int) string {
-		p := ""
-		if m, ok := on[name]; ok && depth < 32 {
-			p = joinRoutePath(full(m.Parent, depth+1), m.Prefix)
-		}
-		if own[name] == "" {
+	busy := map[string]bool{}
+	var full func(name string) string
+	full = func(name string) string {
+		if p, ok := prefixes[name]; ok {
 			return p
 		}
-		return joinRoutePath(p, own[name])
+		p := ""
+		if m, ok := on[name]; ok {
+			if busy[m.Parent] {
+				p = "/" + UnreadPart // routers mounted on one another
+			} else {
+				busy[name] = true
+				p = joinRoutePath(full(m.Parent), m.Prefix)
+				delete(busy, name)
+			}
+		}
+		if own[name] != "" {
+			p = joinRoutePath(p, own[name])
+		}
+		prefixes[name] = p
+		return p
 	}
+	names := make([]string, 0, len(on)+len(own))
 	for name := range on {
-		prefixes[name] = full(name, 0)
+		names = append(names, name)
 	}
 	for name := range own {
-		prefixes[name] = full(name, 0)
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		full(name)
 	}
 	return prefixes, parents
 }

@@ -46,14 +46,15 @@ func KtorRouters(src []byte) NativeRouters {
 	for _, f := range funs {
 		out.Nodes[f.name] = true
 	}
+	scopes := ktorScopes(v, funs, consts)
 	for i, c := range calls {
 		if c.RecvStart != c.NameStart {
 			continue
 		}
-		prefix, fun, routing := ktorScope(v, i, funs, consts)
-		if !routing {
+		if !scopes[i].routing {
 			continue
 		}
+		prefix, fun := scopes[i].prefix, scopes[i].fun
 		if httpMethods[strings.ToUpper(c.Name)] {
 			if fun != "" {
 				out.Routes[v.line(c.NameStart)] = fun
@@ -97,24 +98,26 @@ func RustRouters(src []byte) NativeRouters {
 		if !ok {
 			continue
 		}
-		open := strings.IndexAny(v.code[params:], "{;")
-		if open < 0 || v.code[params+open] == ';' {
+		open := bodyOpen(v.code, params, "{;")
+		if open < 0 || v.code[open] == ';' {
 			continue
 		}
-		if end, ok := v.pair[params+open]; ok {
+		if end, ok := v.pair[open]; ok {
 			name := v.code[m[2]:m[3]]
-			fns = append(fns, rustFnSpan{name, params + open, end})
+			fns = append(fns, rustFnSpan{name, open, end})
 			out.Nodes[name] = true
 		}
 	}
+	spans := make([]scanArg, len(fns))
+	for i, f := range fns {
+		spans[i] = scanArg{f.start, f.end}
+	}
+	bodies := newNestedSpans(spans) // fns are in source order, so indexes agree
 	fnAt := func(at int) string {
-		name := ""
-		for _, f := range fns {
-			if f.start < at && at < f.end {
-				name = f.name // the innermost: spans are in source order
-			}
+		if i := bodies.at(at); i >= 0 {
+			return fns[i].name
 		}
-		return name
+		return ""
 	}
 	// boundTo is the node an expression starting at an offset is part of.
 	boundTo := func(at int) string {
@@ -125,23 +128,24 @@ func RustRouters(src []byte) NativeRouters {
 		}
 		return fn
 	}
-	// owner is that of the outermost expression a call is written in.
-	owner := func(i int) string {
-		for {
-			first := calls[v.chain(i)[0]]
-			if node := boundTo(first.RecvStart); strings.Contains(node, "/") || first.Parent < 0 {
-				return node
-			}
-			i = first.Parent
-		}
-	}
+	// owners is that of the outermost expression each call is written in. The
+	// call holding another comes before it, so its owner is known.
+	first := v.firsts()
+	owners := make([]string, len(calls))
 	for i, c := range calls {
-		if v.chain(i)[0] == i {
-			if node := boundTo(c.RecvStart); strings.Contains(node, "/") {
-				out.Nodes[node] = true
-			}
+		if first[i] != i {
+			owners[i] = owners[first[i]]
+			continue
 		}
+		node := boundTo(c.RecvStart)
+		if strings.Contains(node, "/") {
+			out.Nodes[node] = true
+		} else if c.Parent >= 0 && c.Parent < i {
+			node = owners[c.Parent]
+		}
+		owners[i] = node
 	}
+	prefixes := rustBuilderPrefixes(v, consts)
 
 	for _, r := range extractRust(lines) {
 		if r.Handler != "" {
@@ -150,7 +154,7 @@ func RustRouters(src []byte) NativeRouters {
 	}
 	for i, c := range calls {
 		if c.Name == "route" && c.RecvStart < c.NameStart {
-			out.Routes[v.line(c.NameStart)] = owner(i)
+			out.Routes[v.line(c.NameStart)] = owners[i]
 		}
 	}
 
@@ -202,11 +206,16 @@ func RustRouters(src []byte) NativeRouters {
 		default:
 			continue
 		}
-		prefix = joinRoutePath(rustBuilderPrefix(v, i, consts), prefix)
+		prefix = joinRoutePath(prefixes[i], prefix)
 		expr := strings.TrimSpace(v.arg(args[0]))
-		if m := rustRoutesMac.FindStringSubmatch(expr); m != nil {
+		// The prefix is looked at first: an argument may hold the rest of the file.
+		if strings.HasPrefix(expr, "routes!") || strings.HasPrefix(expr, "rocket::") {
+			m := rustRoutesMac.FindStringSubmatch(expr)
+			if m == nil {
+				continue
+			}
 			for _, h := range splitTopLevelArgs(m[1] + ")") {
-				add(c.NameStart, owner(i), h, prefix)
+				add(c.NameStart, owners[i], h, prefix)
 			}
 			continue
 		}
@@ -214,17 +223,17 @@ func RustRouters(src []byte) NativeRouters {
 			// `api.clone()`, `users::router().with_state(s)`: what is mounted
 			// is what the chain starts from.
 			if m := pathHead.FindString(expr); m != "" {
-				add(c.NameStart, owner(i), m, prefix)
+				add(c.NameStart, owners[i], m, prefix)
 			}
 		}
 	}
 	// A router handed on without a mount: `let app = api.layer(x);` and the
 	// function's result, `api` or `Ok(api)`.
 	for i, c := range calls {
-		if v.chain(i)[0] == i && c.NameStart < limit && c.RecvStart < c.NameStart {
-			root := v.chainRoot(i)
+		if first[i] == i && c.NameStart < limit && c.RecvStart < c.NameStart {
+			root := v.recv(c)
 			if local := fnAt(c.NameStart) + "/" + root; root != "" && out.Nodes[local] {
-				if to := owner(i); to != local && strings.Contains(to, "/") {
+				if to := owners[i]; to != local && strings.Contains(to, "/") {
 					out.Mounts = append(out.Mounts, NativeMount{Parent: to, Child: local, Line: v.line(c.NameStart)})
 				}
 			}
@@ -250,6 +259,7 @@ var pathHead = relazy.New(`^\w+(?:\s*::\s*\w+)*`)
 // rustTail is a function body's last expression.
 func rustTail(v *codeView, f rustFnSpan) string {
 	from := f.start + 1
+	last := len(strings.TrimRight(v.code[:f.end], " \t\r\n"))
 	for i := from; i < f.end; i++ {
 		switch v.code[i] {
 		case '(', '[', '{':
@@ -260,7 +270,7 @@ func rustTail(v *codeView, f rustFnSpan) string {
 				i = end
 			}
 		case ';':
-			if strings.TrimSpace(v.code[i+1:f.end]) != "" {
+			if i+1 < last {
 				from = i + 1
 			}
 		}
@@ -274,22 +284,37 @@ func rustTail(v *codeView, f rustFnSpan) string {
 // rustUses is the full path of each name a file's use declarations bring in.
 func rustUses(code string) map[string][]string {
 	out := map[string][]string{}
-	var read func(prefix []string, tree string)
-	read = func(prefix []string, tree string) {
-		tree = strings.TrimSpace(tree)
-		if head, group, ok := strings.Cut(tree, "{"); ok {
-			for _, s := range strings.Split(strings.Trim(strings.TrimSpace(head), ":"), "::") {
-				if s = strings.TrimSpace(s); s != "" {
-					prefix = append(prefix[:len(prefix):len(prefix)], s)
-				}
+	for _, m := range rustUse.FindAllStringSubmatch(code, -1) {
+		rustUseTree(m[1], out)
+	}
+	return out
+}
+
+// maxUseSegments is the longest module path read from a use declaration.
+const maxUseSegments = 64
+
+// rustUseTree reads one use tree, `a::{b, c::{self, d as e}}`, in a single
+// pass. A tree nested or named deeper than any written by hand is left at that
+// point.
+func rustUseTree(tree string, out map[string][]string) {
+	segments := func(prefix []string, s string) []string {
+		segs := prefix[:len(prefix):len(prefix)]
+		for _, seg := range strings.SplitN(s, "::", maxUseSegments+2) {
+			if seg = strings.TrimSpace(seg); seg != "" {
+				segs = append(segs, seg)
 			}
-			for _, item := range splitTopLevelArgs(strings.TrimSuffix(strings.TrimSpace(group), "}") + ")") {
-				read(prefix, item)
-			}
-			return
 		}
-		p, alias, renamed := strings.Cut(tree, " as ")
-		segs := append(prefix[:len(prefix):len(prefix)], strings.Split(strings.TrimSpace(p), "::")...)
+		return segs
+	}
+	leaf := func(prefix []string, s string) bool {
+		p, alias, renamed := strings.Cut(strings.TrimSpace(s), " as ")
+		segs := segments(prefix, p)
+		if len(segs) == len(prefix) {
+			return true
+		}
+		if len(segs) > maxUseSegments {
+			return false
+		}
 		if n := len(segs); n > 1 && segs[n-1] == "self" {
 			segs = segs[:n-1]
 		}
@@ -300,9 +325,32 @@ func rustUses(code string) map[string][]string {
 		if len(segs) > 1 && name != "*" {
 			out[name] = segs
 		}
+		return true
 	}
-	for _, m := range rustUse.FindAllStringSubmatch(code, -1) {
-		read(nil, m[1])
+	var outer [][]string
+	var prefix []string
+	start := 0
+	for i := 0; i < len(tree); i++ {
+		switch tree[i] {
+		case '{':
+			outer = append(outer, prefix)
+			prefix = segments(prefix, tree[start:i])
+			if len(outer) > maxPathDepth || len(prefix) > maxUseSegments {
+				return
+			}
+			start = i + 1
+		case ',', '}':
+			if !leaf(prefix, tree[start:i]) {
+				return
+			}
+			start = i + 1
+			if tree[i] == '}' {
+				if len(outer) == 0 {
+					return
+				}
+				prefix, outer = outer[len(outer)-1], outer[:len(outer)-1]
+			}
+		}
 	}
-	return out
+	leaf(prefix, tree[start:])
 }

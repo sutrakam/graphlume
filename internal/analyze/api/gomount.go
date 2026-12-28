@@ -391,6 +391,9 @@ func goMountOf(line string, resolve func(string) (GoRouterVar, bool), prefixOf f
 func goFirstArg(s string) (arg, rest string, more bool) {
 	depth := 0
 	var quote byte
+	if len(s) > maxPathExpr {
+		s = s[:maxPathExpr] // no path is that long: what is cut is unread
+	}
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		if quote != 0 {

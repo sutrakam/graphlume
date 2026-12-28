@@ -194,6 +194,9 @@ func pyStringExpr(expr string, names map[string]string) (val string, dynamic, ok
 		if !ok {
 			return "", false, false
 		}
+		if b.Len()+len(v) > maxRoutePath {
+			return "", false, false
+		}
 		dynamic = dynamic || dyn
 		b.WriteString(v)
 	}
@@ -250,7 +253,7 @@ func pyFormat(body string, names map[string]string) (string, bool) {
 				return b.String(), true
 			}
 			field := strings.TrimSpace(body[i+1 : i+end])
-			if v, ok := names[field]; ok && pyFStringRef.MatchString(field) {
+			if v, ok := names[field]; ok && pyFStringRef.MatchString(field) && b.Len()+len(v) <= maxRoutePath {
 				b.WriteString(v)
 			} else {
 				b.WriteString(body[i : i+end+1])

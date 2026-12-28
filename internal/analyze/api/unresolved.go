@@ -71,30 +71,39 @@ var pathName = relazy.New(`^[A-Za-z_$][\w$]*(?:(?:\.|::)[A-Za-z_$][\w$]*)*$`)
 // evalPath reads a path expression: string literals, names lookup knows,
 // interpolations of those, and any of them joined with +.
 func evalPath(expr string, lang scanLang, lookup func(string) (string, bool)) readPath {
+	return evalPathAt(expr, lang, lookup, 0)
+}
+
+func evalPathAt(expr string, lang scanLang, lookup func(string) (string, bool), depth int) readPath {
+	unread := readPath{val: UnreadPart}
+	if len(expr) > maxPathExpr || depth > maxPathDepth {
+		return unread
+	}
 	out := readPath{full: true}
 	var b strings.Builder
-	add := func(p readPath) {
+	for _, part := range splitPathConcat(expr) {
+		p := evalPathAtom(strings.TrimSpace(part), lang, lookup, depth)
 		out.full = out.full && p.full
 		if p.val == UnreadPart && strings.HasSuffix(b.String(), UnreadPart) {
-			return
+			continue
+		}
+		if b.Len()+len(p.val) > maxRoutePath {
+			return unread
 		}
 		b.WriteString(p.val)
-	}
-	for _, part := range splitPathConcat(expr) {
-		add(evalPathAtom(strings.TrimSpace(part), lang, lookup))
 	}
 	out.val = b.String()
 	return out
 }
 
-func evalPathAtom(s string, lang scanLang, lookup func(string) (string, bool)) readPath {
+func evalPathAtom(s string, lang scanLang, lookup func(string) (string, bool), depth int) readPath {
 	unread := readPath{val: UnreadPart}
 	if len(s) >= 2 && s[0] == '`' && s[len(s)-1] == '`' && lang == scanJS {
-		return interpolate(s[1:len(s)-1], lang, lookup)
+		return interpolate(s[1:len(s)-1], lang, lookup, depth)
 	}
 	if lit, ok := stringLiteral(s, lang); ok {
 		if lang == scanKotlin && strings.Contains(lit, "$") {
-			return interpolate(lit, lang, lookup)
+			return interpolate(lit, lang, lookup, depth)
 		}
 		return readPath{val: lit, full: true}
 	}
@@ -105,13 +114,13 @@ func evalPathAtom(s string, lang scanLang, lookup func(string) (string, bool)) r
 		return unread
 	}
 	if len(s) > 2 && s[0] == '(' && balancedSegment(s) == s {
-		return evalPath(s[1:len(s)-1], lang, lookup)
+		return evalPathAt(s[1:len(s)-1], lang, lookup, depth+1)
 	}
 	return unread
 }
 
 // interpolate fills in `${expr}`, and Kotlin's `$name`. A `\$` is a dollar.
-func interpolate(body string, lang scanLang, lookup func(string) (string, bool)) readPath {
+func interpolate(body string, lang scanLang, lookup func(string) (string, bool), depth int) readPath {
 	out := readPath{full: true}
 	var b strings.Builder
 	for i := 0; i < len(body); i++ {
@@ -141,8 +150,11 @@ func interpolate(body string, lang scanLang, lookup func(string) (string, bool))
 			b.WriteByte(body[i])
 			continue
 		}
-		p := evalPath(expr, lang, lookup)
+		p := evalPathAt(expr, lang, lookup, depth+1)
 		out.full = out.full && p.full
+		if b.Len()+len(p.val) > maxRoutePath {
+			return readPath{val: UnreadPart}
+		}
 		b.WriteString(p.val)
 		i = end
 	}
@@ -191,7 +203,7 @@ type constSet struct {
 	lang  scanLang
 	exprs map[string]string
 	bad   map[string]bool
-	busy  map[string]bool
+	vals  map[string]string // each constant that is one string, once resolved
 }
 
 var (
@@ -210,7 +222,7 @@ var (
 
 // readConsts reads the constants of a file.
 func readConsts(v *codeView) *constSet {
-	c := &constSet{lang: v.lang, exprs: map[string]string{}, bad: map[string]bool{}, busy: map[string]bool{}}
+	c := &constSet{lang: v.lang, exprs: map[string]string{}, bad: map[string]bool{}}
 	v.build()
 	set := func(name, expr string) {
 		if old, seen := c.exprs[name]; seen && old != expr {
@@ -220,7 +232,12 @@ func readConsts(v *codeView) *constSet {
 	}
 	// Matched on the masked text, so a `;` in a string or a constant in a
 	// comment is not one; the value is taken from the source at the offsets.
+	var types nestedSpans
+	var typeNames map[int]string
 	read := func(re *relazy.Regexp, from, to int, qualify bool) {
+		if qualify && typeNames == nil {
+			types, typeNames = v.typeSpans()
+		}
 		for _, m := range re.FindAllStringSubmatchIndex(v.code[from:to], -1) {
 			name := v.code[from+m[2] : from+m[3]]
 			masked := v.code[from+m[4] : from+m[5]]
@@ -230,8 +247,8 @@ func readConsts(v *codeView) *constSet {
 			if !qualify {
 				continue
 			}
-			if owner := v.enclosingType(start); owner != "" {
-				set(owner+"."+name, expr)
+			if in := types.at(start); in >= 0 {
+				set(typeNames[types.spans[in].Start]+"."+name, expr)
 			}
 		}
 	}
@@ -247,8 +264,10 @@ func readConsts(v *codeView) *constSet {
 		read(rustConst, 0, all, false)
 	case scanGo:
 		read(goConst, 0, all, false)
+		done := 0
 		for _, m := range goConstOpen.FindAllStringIndex(v.code, -1) {
-			if end, ok := v.pair[m[1]-1]; ok {
+			if end, ok := v.pair[m[1]-1]; ok && end > done {
+				done = end // a block is not read again for one written in it
 				read(goConstLine, m[1], end, false)
 			}
 		}
@@ -266,45 +285,67 @@ func readConsts(v *codeView) *constSet {
 	return c
 }
 
-// enclosingType is the name of the innermost type whose body holds an offset.
-func (v *codeView) enclosingType(at int) string {
-	name := ""
+// typeSpans is the body of each type of a file, and its name by where the
+// body starts.
+func (v *codeView) typeSpans() (nestedSpans, map[int]string) {
+	var spans []scanArg
+	names := map[int]string{}
 	for _, m := range typeOpen.FindAllStringSubmatchIndex(v.code, -1) {
-		if m[0] > at {
-			break
-		}
-		if end, ok := v.pair[m[1]-1]; ok && end > at && m[1] <= at {
-			name = v.code[m[2]:m[3]]
+		if end, ok := v.pair[m[1]-1]; ok {
+			spans = append(spans, scanArg{m[1], end})
+			names[m[1]] = v.code[m[2]:m[3]]
 		}
 	}
-	return name
+	return newNestedSpans(spans), names
 }
 
 // lookup is a constant's value, when it is one string.
 func (c *constSet) lookup(name string) (string, bool) {
-	name = strings.ReplaceAll(name, "::", ".")
-	expr, ok := c.exprs[name]
-	if !ok || c.bad[name] || c.busy[name] {
-		return "", false
-	}
-	c.busy[name] = true
-	defer delete(c.busy, name)
-	p := evalPath(expr, c.lang, c.lookup)
-	return p.val, p.full
+	v, ok := c.values()[strings.ReplaceAll(name, "::", ".")]
+	return v, ok
 }
 
 // path evaluates a path expression against the file's constants.
 func (c *constSet) path(expr string) readPath { return evalPath(expr, c.lang, c.lookup) }
 
-// values is every constant that is one string.
+// values is every constant that is one string. Each round resolves those whose
+// expression names only constants of the rounds before it, so a constant is
+// evaluated a bounded number of times however they refer to one another, and
+// one defined through itself is never known.
 func (c *constSet) values() map[string]string {
-	out := map[string]string{}
+	if c.vals != nil {
+		return c.vals
+	}
+	c.vals = map[string]string{}
+	known := func(name string) (string, bool) {
+		v, ok := c.vals[strings.ReplaceAll(name, "::", ".")]
+		return v, ok
+	}
+	var pending []string
 	for name := range c.exprs {
-		if v, ok := c.lookup(name); ok {
-			out[name] = v
+		if !c.bad[name] {
+			pending = append(pending, name)
 		}
 	}
-	return out
+	for round := 0; round < maxPathDepth && len(pending) > 0; round++ {
+		found := map[string]string{}
+		var left []string
+		for _, name := range pending {
+			if p := evalPath(c.exprs[name], c.lang, known); p.full {
+				found[name] = p.val
+			} else {
+				left = append(left, name)
+			}
+		}
+		if len(found) == 0 {
+			break
+		}
+		for name, val := range found {
+			c.vals[name] = val
+		}
+		pending = left
+	}
+	return c.vals
 }
 
 // pathList evaluates an annotation argument that is one path or an array of

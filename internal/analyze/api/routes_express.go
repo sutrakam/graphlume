@@ -444,7 +444,7 @@ func expressRoutes(lines []string, keep func(path string) bool) []Route {
 			continue
 		}
 		pfx := routers.Prefixes[rc.Receiver]
-		if len(routers.plugins) > 0 {
+		if routers.plugins != nil {
 			pfx = joinRoutePath(routers.plugins.prefix(rc.At), pfx)
 		}
 		if pfx != "" {

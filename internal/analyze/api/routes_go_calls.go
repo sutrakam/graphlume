@@ -69,11 +69,11 @@ func goInlineHandlers(lines []string, routes []Route) []Route {
 		return routes
 	}
 	v := newCodeView(strings.Join(lines, "\n"), scanGo)
-	type key struct {
-		line int
+	type written struct {
 		path string
+		span inlineAt
 	}
-	spans := map[key]inlineAt{}
+	spans := map[int][]written{} // by line
 	for _, c := range v.allCalls() {
 		if len(c.Args) < 2 || c.RecvStart >= c.NameStart {
 			continue
@@ -86,16 +86,17 @@ func goInlineHandlers(lines []string, routes []Route) []Route {
 		if !ok {
 			continue
 		}
-		spans[key{v.line(c.NameStart), p}] = v.inlineSpanAt(last)
+		line := v.line(c.NameStart)
+		spans[line] = append(spans[line], written{p, v.inlineSpanAt(last)})
 	}
 	for k := range routes {
 		if routes[k].Handler != "func" {
 			continue
 		}
 		routes[k].Handler = ""
-		for p, span := range spans {
-			if p.line == routes[k].Line && sameRouteTail(routes[k].Path, p.path) {
-				routes[k].setInline(span)
+		for _, w := range spans[routes[k].Line] {
+			if sameRouteTail(routes[k].Path, w.path) {
+				routes[k].setInline(w.span)
 			}
 		}
 	}
@@ -174,6 +175,10 @@ func goVerbs(exprs []string, consts *constSet) (verbs []string, read bool) {
 	return verbs, true
 }
 
+// maxWiths is how many With() calls of one chain a route's middleware is read
+// from.
+const maxWiths = 32
+
 // goCallRoutes reads the registrations goRouterVerb does not: net/http's and
 // gorilla's Handle and HandleFunc, the forms that take the method as an
 // argument (gin's Handle, chi's Method, echo's and fiber's Add, Match), those
@@ -198,7 +203,36 @@ func goCallRoutes(lines []string, routers goReceivers, registered map[int]bool, 
 			next[c.Prev] = i
 		}
 	}
+	// What each chain says before and after a call, carried along the chain:
+	// a chain may be as long as the file.
 	consts := readConsts(v)
+	first := v.firsts()
+	methods := make([]int, len(calls)) // the last Methods() after each call, or -1
+	for i := len(calls) - 1; i >= 0; i-- {
+		methods[i] = -1
+		if j, ok := next[i]; ok {
+			if methods[i] = methods[j]; methods[i] < 0 && calls[j].Name == "Methods" && len(calls[j].Args) > 0 {
+				methods[i] = j
+			}
+		}
+	}
+	under := make([]string, len(calls)) // the PathPrefix and Group before each call
+	withs := make([]int, len(calls))    // the nearest With before it, or -1
+	for i, c := range calls {
+		withs[i] = -1
+		if c.Prev < 0 || c.Prev >= i {
+			continue
+		}
+		before := calls[c.Prev]
+		under[i], withs[i] = under[c.Prev], withs[c.Prev]
+		switch {
+		case len(before.Args) == 0:
+		case before.Name == "With":
+			withs[i] = c.Prev
+		case before.Name == "PathPrefix" || before.Name == "Group":
+			under[i] = joinRoutePath(under[i], consts.path(v.arg(before.Args[0])).val)
+		}
+	}
 	type muxKey struct{ fn, name string }
 	stripped := map[muxKey]string{}
 	for i, l := range lines {
@@ -222,7 +256,7 @@ func goCallRoutes(lines []string, routers goReceivers, registered map[int]bool, 
 			args[k] = strings.TrimSpace(v.arg(a))
 		}
 		line := v.line(c.NameStart)
-		root := lastIdent(v.chainRoot(i))
+		root := lastIdent(v.recv(calls[first[i]]))
 		router, isRouter := routers[line][root]
 		verbs, readMethod := []string{""}, true
 		pathAt, handlerAt := 0, 1
@@ -297,27 +331,24 @@ func goCallRoutes(lines []string, routers goReceivers, registered map[int]bool, 
 			prefix = p
 		}
 		var mws []string
-		for _, j := range v.chain(i) {
-			switch before := calls[j]; {
-			case j == i || len(before.Args) == 0:
-			case before.Name == "With":
-				for _, a := range before.Args {
-					if t := strings.TrimSpace(v.arg(a)); jsIdentPath.MatchString(t) {
-						mws = append(mws, lastIdent(t))
-					}
+		for j, n := withs[i], 0; j >= 0 && n < maxWiths; j, n = withs[j], n+1 {
+			var names []string
+			for _, a := range calls[j].Args {
+				if t := strings.TrimSpace(v.arg(a)); jsIdentPath.MatchString(t) {
+					names = append(names, lastIdent(t))
 				}
-			case before.Name == "PathPrefix" || before.Name == "Group":
-				prefix = joinRoutePath(prefix, consts.path(v.arg(before.Args[0])).val)
 			}
+			mws = append(names, mws...)
 		}
-		for j, ok := next[i]; ok; j, ok = next[j] {
-			if calls[j].Name == "Methods" && len(calls[j].Args) > 0 {
-				exprs := make([]string, len(calls[j].Args))
-				for k, a := range calls[j].Args {
-					exprs[k] = v.arg(a)
-				}
-				verbs, readMethod = goVerbs(exprs, consts)
+		if under[i] != "" {
+			prefix = joinRoutePath(prefix, under[i])
+		}
+		if j := methods[i]; j >= 0 {
+			exprs := make([]string, len(calls[j].Args))
+			for k, a := range calls[j].Args {
+				exprs[k] = v.arg(a)
 			}
+			verbs, readMethod = goVerbs(exprs, consts)
 		}
 
 		full := path.val

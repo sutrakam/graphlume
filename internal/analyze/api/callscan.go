@@ -40,6 +40,9 @@ type codeView struct {
 	pair  map[int]int
 	calls []scanCall
 	built bool
+	// starts is where the chain ending at each call name begins: a chain is
+	// followed back only as far as the call before.
+	starts map[int]int
 }
 
 // scanArg is one top-level argument, trimmed: [Start, End) in the source.
@@ -602,6 +605,15 @@ func (v *codeView) blockCallAt(brace int) (scanCall, bool) {
 // chainStart walks a receiver chain backwards from a callee name: `a.b(x).c`
 // and `web::scope("/p")\n    .service` both start at their first operand.
 func (v *codeView) chainStart(nameStart int) int {
+	if v.starts == nil {
+		v.starts = map[int]int{}
+	}
+	start := v.followChain(nameStart)
+	v.starts[nameStart] = start
+	return start
+}
+
+func (v *codeView) followChain(nameStart int) int {
 	code := v.code
 	start := nameStart
 	for {
@@ -659,6 +671,9 @@ func (v *codeView) chainStart(nameStart int) int {
 			return start
 		}
 		start = k
+		if known, ok := v.starts[start]; ok {
+			return known
+		}
 	}
 }
 
