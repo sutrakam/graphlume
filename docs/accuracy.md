@@ -202,11 +202,11 @@ a standard-library or third-party call bound to a repository symbol is wrong).
 | qualified by an imported package or module that defines it | high | 37 / 37 | 468 | Go import names, ECMAScript namespace imports resolved to the file |
 | qualified by an imported package that re-exports it | high | 24 / 24 | 435 | |
 | qualified by the module whose file defines it (Rust) | high | 12 / 12 | 30 | `messages::errored()` and messages.rs |
-| receiver named after the type that declares it | high in Go, Java, C++, Rust, Ruby; medium elsewhere | 54 / 55 | 320 | a naming convention, and it measured as more than one |
+| receiver named after the type that declares it | high in Java, C++, Rust, Ruby, and in Go for an unexported name; medium elsewhere | 54 / 55 | 320 | a naming convention, and it measured as more than one |
 | Ruby: a method of this name in a required file | high | 24 / 25 | 745 | low where several required files define one |
 | Ruby: the only method of this name in the file | high | 24 / 25 | 352 | |
 | bare call, free function in the same directory, no import | medium; low in C++; off in Ruby and Python | C 23 / 25, Rust 25 / 25, C++ 6 / 12, Ruby 0 / 12 | 9,208 | |
-| unknown receiver, the only member of that name in the repository | high in Go; medium in Rust, Java, C#; low elsewhere; never above low for an `expr` receiver | see below | 3,000 | |
+| unknown receiver, the only member of that name in the repository | high in Go for an unexported name, medium for an exported one of a type in reach and low otherwise; medium in Rust, Java, C#; low elsewhere; never above low for an `expr` receiver | see below | 3,000 | |
 | overloaded, the first declaration | low | 49 / 96 | 4,065 | the type is right; which overload is not chosen |
 | unique name in the repository, no import evidence | low | 13 / 15 | 64 | |
 | Python: single match in an imported module, receiver's class unknown | medium | 9 / 12 | 114 | |
@@ -216,7 +216,7 @@ The unknown-receiver rule is the one whose worth is a fact about the language:
 
 | Language | Right / judged | Tier |
 |---|---:|---|
-| Go | 25 / 25 by hand; 458 / 458 against `scip-go` on gin while the rule was still labelled `medium`, and 10,396 / 10,398 for the whole `high` tier on this repository with the rule in it | high |
+| Go | 25 / 25 by hand; 458 / 458 against `scip-go` on gin while the rule was still labelled `medium`, and 10,396 / 10,398 for the whole `high` tier on this repository with the rule in it; against `go/types` on cobra, resty, zerolog, caddy and this repository, 477 / 480 for an unexported name, 1,832 / 1,909 for an exported one of a type the file's package or an import of it declares (75 / 111 on caddy), 365 / 1,809 for any other | high; medium; low |
 | C# | 25 / 28 | medium |
 | Java | 11 / 12 | medium |
 | Rust | 22 / 25 | medium |
@@ -224,8 +224,10 @@ The unknown-receiver rule is the one whose worth is a fact about the language:
 | TypeScript | 7 / 12 | low |
 | C++ | 3 / 12 | low |
 
-A Go value's methods are declared by a package and never by the language, so a
-name the repository declares once is seldom anyone else's. Everywhere else the
+A Go method in lower case can only be called inside its own package, so the
+name decides. An exported one may be the standard library's or a dependency's
+(`rows.Scan()`, `mu.Lock()`), most of all where the file neither is in nor
+imports the package that declares the one found. Everywhere else the
 language's own library declares methods on every string and collection, which
 is why the rule also refuses a short list of core member names per language
 (`internal/resolve/infer/corenames.go`): before that list, zod measured 3 right

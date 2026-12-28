@@ -121,3 +121,31 @@ func TestFullBuildSettlesExternalCallsAsAnUpdateDoes(t *testing.T) {
 	updated.refreshTo(from, to, true, nil)
 	compareOracle(t, "external/full-against-update", updated, full, registry.OracleOptions{})
 }
+
+// TestExternalCallLosesTheEdgeResolvedBeforeTheCheck: a full build resolves
+// before the type check, so the edge is there when the check proves the call
+// leaves the repository. It is withdrawn although its target is in a file no
+// build of the module holds, and an edge the check says nothing about is not.
+func TestExternalCallLosesTheEdgeResolvedBeforeTheCheck(t *testing.T) {
+	h := newHarness(t, map[string]string{
+		"go.mod": "module example.com/ext\n\ngo 1.22\n",
+		"_examples/own/main.go": "package main\n\nimport \"net/http\"\n\ntype Handler struct{}\n\n" +
+			"func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {}\n\nfunc main() {\n\tvar h Handler\n\th.ServeHTTP(nil, nil)\n}\n",
+		"p/call.go": "package p\n\nimport \"net/http\"\n\nfunc Each(all []http.Handler) {\n\tfor _, handler := range all {\n\t\thandler.ServeHTTP(nil, nil)\n\t}\n}\n",
+	})
+	ctx := context.Background()
+	h.resolveAll()
+	if rows := h.edgesInto("ServeHTTP"); len(rows) != 2 {
+		t.Fatalf("before the check ServeHTTP has %d callers, want the program's own and the false one: %+v", len(rows), rows)
+	}
+	out := CheckGoTypes(ctx, h.reg, h.runID, GoTypesOptions{Root: h.root})
+	if out.Err != nil {
+		t.Fatalf("go types: %v", out.Err)
+	}
+	if out.Check.Goroot == "" {
+		t.Skip("no GOROOT can be found without running anything")
+	}
+	if rows := h.edgesInto("ServeHTTP"); len(rows) != 1 {
+		t.Fatalf("after the check ServeHTTP has %d callers, want the program's own: %+v", len(rows), rows)
+	}
+}

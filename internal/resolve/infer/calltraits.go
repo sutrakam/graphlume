@@ -2,6 +2,8 @@ package infer
 
 import (
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -193,7 +195,8 @@ type CallTraits struct {
 	ObjectsAreCallable bool
 
 	// Overloads reports that one type may declare several different methods
-	// under one name, told apart by their parameters: Java, C#, C++. Where it
+	// under one name, told apart by their parameters: Java, C#, C++, and Rust
+	// through its trait impls (rustimpls.go). Where it
 	// holds, knowing the type and the name still leaves a choice, and unless
 	// the call's argument count makes it the binding names the first
 	// declaration and is reported one tier down. Where it does not hold —
@@ -286,7 +289,10 @@ type ruleTiers struct {
 	// declares a member of this name" for a call on a value whose type the
 	// source does not state. Zero means low.
 	//
-	//	go          25/25 by hand, 458/458 against scip-go   high
+	//	go          an unexported name, 105/108 against go/types  high
+	//	go          an exported name, 1,832/1,909 of a type in
+	//	            a package the file is in or imports       medium
+	//	go          an exported name, 365/1,809 of any other  low
 	//	c_sharp     22/24                                     medium
 	//	java        11/12                                     medium
 	//	rust        9/12                                      medium
@@ -298,9 +304,10 @@ type ruleTiers struct {
 	//	php         17/18 on psr7 (blind, AI judges)          medium
 	//	cpp         3/12                                      low
 	//
-	// Go is alone at the top for a reason the rule itself explains: a Go
-	// value's methods are declared by a package and never by the language, so
-	// a name the repository declares once is seldom anyone else's.
+	// Go is alone at the top, and only for an unexported name, which no type of
+	// another package can answer to. An exported one can be the standard
+	// library's or a dependency's (`fs.Parse()`, `w.Write(b)`), and the source
+	// does not say which: see UnexportedOnly.
 	UnknownReceiver model.Confidence
 
 	// NamedAfterType is the tier of "the receiver is named after the type that
@@ -321,6 +328,16 @@ type ruleTiers struct {
 	// instantiated is named for what it does, and a variable of that name is
 	// something else. The index does not say that a class is static.
 	NamedAfterType model.Confidence
+
+	// UnexportedOnly keeps UnknownReceiver and NamedAfterType above medium only
+	// for a member no other package can declare: a Go name in lower case.
+	// Measured against go/types on cobra, resty, zerolog, caddy and this
+	// repository, right of all: the only member, unexported 477 of 480; named
+	// after the type, unexported 38 of 39 and exported 726 of 774, but 9 of 37
+	// on zerolog. An exported only member is in the table
+	// above: medium, not high, because it was 75 of 111 on caddy.
+	// Nearly every wrong one is a call that leaves the repository.
+	UnexportedOnly bool
 
 	// UniqueTypeName is the tier of a member binding whose type was identified
 	// only as the one type of that name in the repository. Zero means medium.
@@ -357,6 +374,15 @@ func (t ruleTiers) namedAfterType() model.Confidence {
 		return model.ConfidenceMedium
 	}
 	return t.NamedAfterType
+}
+
+// ofName is limit, lowered to medium for a member whose name another package's
+// type can have. See UnexportedOnly.
+func (t ruleTiers) ofName(name string, limit model.Confidence) model.Confidence {
+	if first, _ := utf8.DecodeRuneInString(name); t.UnexportedOnly && unicode.IsUpper(first) {
+		return weaker(limit, model.ConfidenceMedium)
+	}
+	return limit
 }
 
 func (t ruleTiers) uniqueTypeName() model.Confidence {
@@ -540,7 +566,7 @@ var (
 // defaultCallTraits, which claims the least: nothing implicit, nothing
 // capitalised, no import knowledge.
 var callTraitsByLanguage = map[string]CallTraits{
-	"go":         {Measured: ruleTiers{UnknownReceiver: model.ConfidenceHigh, NamedAfterType: model.ConfidenceHigh}, CallConstructs: true, CallConverts: true, OpenTypes: true, Imports: ImportsNameDirectories, Builtins: goBuiltins},
+	"go":         {Measured: ruleTiers{UnknownReceiver: model.ConfidenceHigh, NamedAfterType: model.ConfidenceHigh, UnexportedOnly: true}, CallConstructs: true, CallConverts: true, OpenTypes: true, Imports: ImportsNameDirectories, Builtins: goBuiltins},
 	"java":       {NewConstructs: true, NoFreeFunctions: true, Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceHigh}, ImplicitSelf: true, Overloads: true, TypesAreCapitalised: true, Imports: ImportsNameClasses, ExternalRoots: []string{"java", "javax"}, Builtins: javaBuiltins},
 	"apex":       {TypesAreGlobal: true, NewConstructs: true, NoFreeFunctions: true, Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceHigh, UniqueTypeName: model.ConfidenceHigh}, ImplicitSelf: true, Overloads: true, TypesAreCapitalised: true, Builtins: apexBuiltins},
 	"proto":      {TypesAreCapitalised: true, Imports: ImportsNameModules},
@@ -556,7 +582,7 @@ var callTraitsByLanguage = map[string]CallTraits{
 	"svelte":     {Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium}, CallConstructs: true, ValuesAreCallable: true, TypesAreCapitalised: true, Imports: ImportsNameModules, Builtins: scriptBuiltins},
 	"astro":      {TypesAreCapitalised: true, Imports: ImportsNameModules, Builtins: scriptBuiltins},
 	"html":       {CallConstructs: true, ValuesAreCallable: true, TypesAreCapitalised: true, Imports: ImportsNameModules, Builtins: scriptBuiltins},
-	"rust":       {Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceHigh, UniqueTypeName: model.ConfidenceHigh}, CallConstructs: true, OpenTypes: true, TypesAreCapitalised: true, ScopeNamesModule: true, ExternalRoots: []string{"std", "core", "alloc"}, Builtins: rustBuiltins},
+	"rust":       {Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceHigh, UniqueTypeName: model.ConfidenceHigh}, CallConstructs: true, Overloads: true, OpenTypes: true, TypesAreCapitalised: true, ScopeNamesModule: true, ExternalRoots: []string{"std", "core", "alloc"}, Builtins: rustBuiltins},
 	"ruby":       {Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceHigh}, ImplicitSelf: true, DynamicSelf: true, OpenTypes: true, TypesAreCapitalised: true, Builtins: rubyBuiltins},
 	"c_sharp":    {NewConstructs: true, NoFreeFunctions: true, Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceLow, UniqueTypeName: model.ConfidenceHigh}, ImplicitSelf: true, Overloads: true, OpenTypes: true, TypesAreCapitalised: true, ExternalRoots: []string{"System", "Microsoft"}, Builtins: csharpBuiltins, LibraryTypes: csharpLibraryTypes},
 	"cpp":        {PreprocessedVariants: true, Measured: ruleTiers{NamedAfterType: model.ConfidenceHigh, Neighbour: model.ConfidenceLow}, CallConstructs: true, ImplicitSelf: true, Overloads: true, OpenTypes: true, ScopeNamesModule: true, ExternalRoots: []string{"std"}},

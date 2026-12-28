@@ -50,8 +50,8 @@ import (
 //     signature, so an ordinary edit selects nothing here.
 //  4. It depends on a changed file in a way names do not show:
 //     - it imports the file, or imports through one that re-exports it (a Dart
-//       barrel or part, a C header), when that file was added, deleted, or
-//       changed what it imports;
+//       or TypeScript barrel, a sourced script, a C header), when that file
+//       was added, deleted, or changed what it imports;
 //     - a package the repository declares (an R DESCRIPTION) appeared, went or
 //       moved: every reference qualified by that package name;
 //     - it holds a call bound to a definition whose declared return type names
@@ -295,8 +295,17 @@ var foldedLanguages = []string{"powershell"}
 // file of the language.
 var implicitNameLanguages = map[string][]string{"apply": {"scala"}}
 
+// passThroughLanguages are the languages in which what a file imports is seen
+// by its importers too: export and part in Dart, sourcing in the shells,
+// #include in the shaders (infer.LanguageSpec.TransitiveImports). A file of any
+// other language is one where it re-exports (registry.FilesReExporting): a
+// TypeScript barrel, a D public import.
+var passThroughLanguages = map[string]bool{
+	"dart": true, "bash": true, "powershell": true, "glsl": true, "hlsl": true,
+}
+
 // passThroughExts are files whose importers also see what they import: C and
-// C++ headers. Dart files are pass-through by language (export and part).
+// C++ headers.
 var passThroughExts = map[string]bool{
 	".h": true, ".hh": true, ".hpp": true, ".hxx": true, ".h++": true, ".inc": true,
 	".ipp": true, ".tpp": true, ".cuh": true,
@@ -1189,6 +1198,7 @@ func filesImporting(
 	keysSeen := map[string]struct{}{}
 	frontier := importKeys
 	for first := true; first || len(frontier) > 0; first = false {
+		carried := map[string]struct{}{} // the paths naming a file of the frontier
 		for k := range frontier {
 			keysSeen[k] = struct{}{}
 		}
@@ -1208,20 +1218,30 @@ func filesImporting(
 		for _, imp := range imports {
 			if hasAny(lastSegments(imp.Path), frontier) {
 				matched[imp.Path] = struct{}{}
+				carried[imp.Path] = struct{}{}
 			}
 		}
 		ids, err := reg.FileIDsImporting(ctx, runID, keys(matched))
 		if err != nil {
 			return nil, err
 		}
+		// A re-export passes on what the changed file imports. A name that
+		// changed is found by the references spelling it, through any barrel.
+		reExporting, err := reg.FilesReExporting(ctx, runID, keys(carried))
+		if err != nil {
+			return nil, err
+		}
+		barrels := selection{}
+		barrels.add(reExporting...)
 		next := map[string]struct{}{}
 		for _, id := range ids {
-			if _, ok := seen[id]; ok {
+			_, barrel := barrels[id]
+			if _, ok := seen[id]; ok && !barrel {
 				continue
 			}
 			seen.add(id)
 			f := byID[id]
-			if f.Language == "dart" || passThroughExts[strings.ToLower(path.Ext(f.Path))] {
+			if barrel || passThroughLanguages[f.Language] || passThroughExts[strings.ToLower(path.Ext(f.Path))] {
 				for _, k := range importKeysOf(f.Path) {
 					if _, ok := keysSeen[k]; !ok {
 						next[k] = struct{}{}

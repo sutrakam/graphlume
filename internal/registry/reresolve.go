@@ -53,7 +53,8 @@ const idChunk = 500
 // the resolver reads: unreachablePrivate and inherited dispatch (Private), trait
 // overrides (Trait), Ruby class-method dispatch (Singleton), and the Rust and C
 // conditional tie-breaks (Conditional, RefImpl). A change to any of them can
-// change which candidate a reference in another file binds to, so it is a
+// change which candidate a reference in another file binds to (as can OptIn,
+// between the Go files of two builds), so it is a
 // signature change. TestSymbolSignatureCoversEveryJudgedField keeps this list
 // whole.
 type SymbolSignature struct {
@@ -64,7 +65,7 @@ type SymbolSignature struct {
 	ParamCount int
 	ReturnType string
 
-	Private, Trait, Singleton, Conditional, RefImpl, Fixture, Callable, Alias, AddsMethod bool
+	Private, Trait, Singleton, Conditional, RefImpl, Fixture, Callable, Alias, AddsMethod, OptIn bool
 
 	// SigHash is model.Symbol.SigHash: the declaration as written, which
 	// moves with a parameter's type, a receiver, a type parameter or a
@@ -82,7 +83,7 @@ func (s SymbolSignature) Key() string {
 	}
 	return strings.Join([]string{
 		s.Name, s.Kind, s.FQN, b(s.Exported), fmt.Sprint(s.ParamCount), s.ReturnType,
-		b(s.Private), b(s.Trait), b(s.Singleton), b(s.Conditional), b(s.RefImpl), b(s.Fixture), b(s.Callable), b(s.Alias), b(s.AddsMethod),
+		b(s.Private), b(s.Trait), b(s.Singleton), b(s.Conditional), b(s.RefImpl), b(s.Fixture), b(s.Callable), b(s.Alias), b(s.AddsMethod), b(s.OptIn),
 		strconv.FormatInt(s.SigHash, 16),
 	}, "\x00")
 }
@@ -93,7 +94,7 @@ func SignatureOf(s model.Symbol) SymbolSignature {
 		Name: s.Name, Kind: string(s.Kind), FQN: s.FQN, Exported: s.Exported,
 		ParamCount: int(s.ParamCount), ReturnType: s.ReturnType,
 		Private: s.Private, Trait: s.Trait, Singleton: s.Singleton,
-		Conditional: s.Conditional, RefImpl: s.RefImpl, Fixture: s.Fixture, Callable: s.Callable, Alias: s.Alias, AddsMethod: s.AddsMethod, SigHash: s.SigHash,
+		Conditional: s.Conditional, RefImpl: s.RefImpl, Fixture: s.Fixture, Callable: s.Callable, Alias: s.Alias, AddsMethod: s.AddsMethod, OptIn: s.OptIn, SigHash: s.SigHash,
 	}
 }
 
@@ -107,6 +108,7 @@ func (s *SymbolSignature) setFlags(flags int) {
 	s.Callable = flags&model.SymbolFlagCallable != 0
 	s.Alias = flags&model.SymbolFlagAlias != 0
 	s.AddsMethod = flags&model.SymbolFlagAddsMethod != 0
+	s.OptIn = flags&model.SymbolFlagOptIn != 0
 }
 
 // FileSnapshot is a file as the committed run holds it, read before an
@@ -385,6 +387,18 @@ func (r *Registry) FileIDsImporting(ctx context.Context, runID int64, paths []st
 	return r.chunkedFileIDs(ctx, paths, func(n int) string {
 		return `SELECT DISTINCT file_id FROM file_imports
 		         WHERE index_run_id = ? AND path IN (` + placeholders(n) + `)`
+	}, runID)
+}
+
+// FilesReExporting lists the files that import one of the given paths and pass
+// on some of what they import: an ECMAScript barrel, a Dart library or a D
+// module with an export row.
+func (r *Registry) FilesReExporting(ctx context.Context, runID int64, paths []string) ([]int64, error) {
+	return r.chunkedFileIDs(ctx, paths, func(n int) string {
+		return `SELECT DISTINCT i.file_id FROM file_imports i
+		         WHERE i.index_run_id = ? AND i.path IN (` + placeholders(n) + `)
+		           AND EXISTS (SELECT 1 FROM file_imports e
+		                        WHERE e.file_id = i.file_id AND (e.alias = 'export' OR e.alias LIKE 'export;%'))`
 	}, runID)
 }
 

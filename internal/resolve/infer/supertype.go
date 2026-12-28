@@ -42,7 +42,7 @@ const rootedQualifier = `\`
 // qualifiedSupertype narrows the candidates of a supertype reference by the
 // qualifier it was written with. kept is what the qualifier fits; when it is
 // empty the verdict says whether the supertype leaves the repository.
-func (r *Resolver) qualifiedSupertype(spec LanguageSpec, ref registry.Reference, cands []registry.SymbolIndexEntry) (kept []registry.SymbolIndexEntry, v verdict) {
+func (r *Resolver) qualifiedSupertype(spec LanguageSpec, imports importSet, ref registry.Reference, cands []registry.SymbolIndexEntry) (kept []registry.SymbolIndexEntry, v verdict) {
 	rooted := strings.HasPrefix(ref.Receiver, rootedQualifier)
 	segs := receiverSegments(strings.TrimPrefix(ref.Receiver, rootedQualifier))
 	if rooted && len(segs) == 0 {
@@ -60,6 +60,24 @@ func (r *Resolver) qualifiedSupertype(spec LanguageSpec, ref registry.Reference,
 	}
 	if spec.hasExternalRoot(segs) {
 		return nil, verdictExternal
+	}
+	if spec.Name == "go" {
+		// An embedded `io.Writer` is of the package the file imports as io, and
+		// not a Writer this repository declares.
+		if m, ok := r.goModule(imports, segs[0]); ok {
+			if m.where == presenceExternal {
+				return nil, verdictExternal
+			}
+			for _, c := range cands {
+				if m.contains(c) {
+					kept = append(kept, c)
+				}
+			}
+			if len(kept) == 0 {
+				return nil, verdictUnresolved
+			}
+			return kept, verdictBound
+		}
 	}
 	for _, c := range cands {
 		if supertypeQualifierFits(segs, c) {

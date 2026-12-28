@@ -143,6 +143,64 @@ var equivalenceCases = []struct {
 		},
 	},
 	{
+		// The call's argument type picks the overload, and the parameter types
+		// are in another file: a call of a type whose impl changed names no
+		// definition that came or went.
+		name: "a Rust impl takes another argument type",
+		tree: rustImplsTree,
+		ops: []equivOp{writeOp("src/more.rs", strings.Replace(rustImplsTree["src/more.rs"],
+			"From<String> for Blob {\n    fn from(s: String)", "From<Box<str>> for Blob {\n    fn from(s: Box<str>)", 1))},
+	},
+	{
+		name: "a Rust impl of the argument's type is added in another file",
+		tree: map[string]string{"src/lib.rs": rustImplsTree["src/lib.rs"], "src/blob.rs": rustImplsTree["src/blob.rs"], "src/use_it.rs": rustImplsTree["src/use_it.rs"]},
+		ops:  []equivOp{writeOp("src/more.rs", rustImplsTree["src/more.rs"])},
+	},
+	{
+		// app.ts imports api.ts, which re-exports mid.ts, whose re-export moves:
+		// neither the name nor a file app.ts imports changed.
+		name: "a TypeScript re-export two files away moves",
+		tree: barrelTree("export * from './util';\n"),
+		ops:  []equivOp{writeOp("src/mid.ts", "export * from './other';\n")},
+	},
+	{
+		name: "a TypeScript re-export two files away is added",
+		tree: barrelTree("export const unrelated = 1;\n"),
+		ops:  []equivOp{writeOp("src/mid.ts", "export { slug } from './util';\n")},
+	},
+	{
+		name: "a TypeScript barrel two files away is deleted",
+		tree: barrelTree("export * from './util';\n"),
+		ops:  []equivOp{removeOp("src/mid.ts")},
+	},
+	{
+		name: "a script sourced two files away sources another",
+		tree: map[string]string{
+			"util.sh":  "slug() { echo 1; }\n",
+			"other.sh": "slug() { echo 2; }\n",
+			"mid.sh":   ". ./util.sh\n",
+			"api.sh":   ". ./mid.sh\n",
+			"app.sh":   ". ./api.sh\nrun() { slug a; }\n",
+		},
+		ops: []equivOp{writeOp("mid.sh", ". ./other.sh\n")},
+	},
+	{
+		// The definition stays as it was; the build that holds it moves.
+		name: "a Go file is put under a build tag",
+		tree: goTagTree("//go:build !windows\n\n"),
+		ops:  []equivOp{writeOp("trace/a_on.go", "//go:build trace\n\npackage trace\n\nfunc Start() {}\n")},
+	},
+	{
+		name: "a Go file is taken out of its build tag",
+		tree: goTagTree("//go:build trace\n\n"),
+		ops:  []equivOp{writeOp("trace/a_on.go", "//go:build !windows\n\npackage trace\n\nfunc Start() {}\n")},
+	},
+	{
+		name: "the Go file the default build holds is deleted",
+		tree: goTagTree("//go:build trace\n\n"),
+		ops:  []equivOp{removeOp("trace/b_off.go")},
+	},
+	{
 		name: "7b remove a Dart barrel export",
 		tree: mixTree,
 		ops: []equivOp{writeOp("dart/lib/lib.dart",
@@ -285,6 +343,29 @@ var equivalenceCases = []struct {
 			writeOp("services/a/pub.go", eventTopicTree["services/a/pub.go"]+"// edited\n"),
 		},
 	},
+}
+
+// goTagTree is a name two files define for different builds, and its callers.
+func goTagTree(constraint string) map[string]string {
+	return map[string]string{
+		"go.mod":         "module ex.com/tags\n\ngo 1.22\n",
+		"trace/a_on.go":  constraint + "package trace\n\nfunc Start() {}\n",
+		"trace/b_off.go": "//go:build windows\n\npackage trace\n\nfunc Start() {}\n",
+		"trace/use.go":   "package trace\n\nfunc Here() { Start() }\n",
+		"app/app.go":     "package app\n\nimport \"ex.com/tags/trace\"\n\nfunc Run() { trace.Start() }\n",
+	}
+}
+
+// barrelTree is a caller two re-exports from the definition, and a second
+// definition of the name so that the name alone does not decide.
+func barrelTree(mid string) map[string]string {
+	return map[string]string{
+		"src/util.ts":  "export function slug(s: string): string { return s; }\n",
+		"src/other.ts": "export function slug(s: string): string { return s + 'x'; }\n",
+		"src/mid.ts":   mid,
+		"src/api.ts":   "export * from './mid';\n",
+		"src/app.ts":   "import { slug } from './api';\nexport function run() { return slug('a'); }\n",
+	}
 }
 
 var scalaObjectsTree = map[string]string{

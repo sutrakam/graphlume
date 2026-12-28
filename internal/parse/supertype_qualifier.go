@@ -8,11 +8,11 @@ import (
 // supertypeQualifierLanguages are the languages whose inheritance query
 // captures the last segment of a qualified supertype and that write the
 // qualifier in front of it: `java.io.OutputStream`, `ns::Base`, `\Ns\Base`,
-// `pkg.Base[T]`, `Mod::Base`, `path::Trait`.
+// `pkg.Base[T]`, `Mod::Base`, `path::Trait`, an embedded `io.Writer`.
 var supertypeQualifierLanguages = map[string]bool{
 	"scala": true, "java": true, "kotlin": true, "c_sharp": true, "cpp": true,
 	"php": true, "python": true, "ruby": true, "typescript": true, "tsx": true,
-	"rust": true, "thrift": true, "squirrel": true,
+	"rust": true, "thrift": true, "squirrel": true, "go": true,
 }
 
 // supertypeQualifier returns the qualifier a supertype is written with, read
@@ -73,7 +73,7 @@ func supertypeQualifier(language string, src []byte, nameStart uint32) string {
 	for l, r := 0, len(segs)-1; l < r; l, r = l+1, r-1 {
 		segs[l], segs[r] = segs[r], segs[l]
 	}
-	for len(segs) > 0 {
+	for len(segs) > 0 && language != "go" { // no path word in Go: `global` is a package
 		switch segs[0] {
 		case "crate", "self", "super", "global":
 			segs = segs[1:]

@@ -988,6 +988,13 @@ func (c call) bindMember(t typeRef, rule string) (decision, bool) {
 	if !ok {
 		return ambiguousCall, true
 	}
+	if others := c.otherRustImpls(t, group); len(others) > 0 {
+		group = append(append([]registry.SymbolIndexEntry(nil), group...), others...)
+		near := o.first
+		if o = chooseOverload(c.ref, group); !o.chosen && !o.preferred {
+			o.first = near
+		}
+	}
 	o = o.notWithin(c.within, c.ref, group)
 	if c.spec.Name == "c_sharp" && c.spec.isObjectMemberName(c.ref.Name) &&
 		c.ref.ArgCount.Known() && len(narrowByArity(c.ref, group)) == 0 {
@@ -3123,6 +3130,9 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 		limit = model.ConfidenceLow
 	}
 
+	// The receiver may be of a type the repository does not declare.
+	limit = c.spec.Calls.Measured.ofName(c.ref.Name, limit)
+
 	// A receiver named after a type is evidence about its type: `request` is
 	// usually a Request. It chooses between types that declare the member.
 	if hint := namingHint(c.ref); hint != "" && !c.producerStatesType && !c.spec.isObjectMemberName(c.ref.Name) {
@@ -3189,6 +3199,11 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 			// The name is all there is to go on, and the one type that
 			// declares it is in the test tree.
 			return unresolvedCall
+		}
+		if c.spec.Calls.Measured.UnexportedOnly && !r.goTypeInReach(c, first) {
+			// Go: no package the file is in or imports declares the type. The
+			// value is far more often another package's (`rows.Scan`).
+			limit = model.ConfidenceLow
 		}
 		if o.overloaded() {
 			// The type is the only one to declare the name, and it declares it

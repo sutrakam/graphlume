@@ -61,7 +61,8 @@ type Reference struct {
 	// TypeArgs is the canonical generic argument list written with the type
 	// this reference names; "" is unknown. See parse.Reference.TypeArgs and
 	// migration 0045. A Swift call's holds its argument labels instead
-	// (model.SwiftCallLabels).
+	// (model.SwiftCallLabels), and a Rust call's its argument types
+	// (model.RustCallArguments).
 	TypeArgs string
 
 	// Nested, NestedOwner and Outside say how the name relates to the
@@ -584,9 +585,11 @@ type SymbolIndexEntry struct {
 	Private, Trait bool
 
 	// Singleton is true for a Ruby `def self.x` or a method under `class << self`.
-	// Conditional is true for a Rust `#[cfg]` definition or a C or C++ one inside
-	// a preprocessor conditional. See model.Symbol and migration 0001.
-	Singleton, Conditional bool
+	// Conditional is true for a Rust `#[cfg]` definition, a C or C++ one inside
+	// a preprocessor conditional or a Go one under a build constraint. See
+	// model.Symbol and migration 0001. OptIn is true for a Go one the default
+	// build leaves out.
+	Singleton, Conditional, OptIn bool
 
 	// RefImpl is true for a Rust method of an impl for a reference type. See
 	// model.Symbol.RefImpl.
@@ -669,6 +672,11 @@ type SymbolIndexEntry struct {
 	// SwiftSelector is the selector `@objc(add:count:)` gives a Swift function
 	// for Objective-C (model.SwiftSelectorOfSignature), or "" for none.
 	SwiftSelector string
+
+	// RustParams is the types of a Rust function's parameters
+	// (model.RustParametersOfSignature), or "" where they are not known or it
+	// has none. Reference.TypeArgs holds a call's.
+	RustParams string
 }
 
 // setFlags reads the symbols.flags bit set into the entry.
@@ -680,6 +688,7 @@ func (e *SymbolIndexEntry) setFlags(flags int) {
 	e.Callable = flags&model.SymbolFlagCallable != 0
 	e.Alias = flags&model.SymbolFlagAlias != 0
 	e.AddsMethod = flags&model.SymbolFlagAddsMethod != 0
+	e.OptIn = flags&model.SymbolFlagOptIn != 0
 }
 
 // LoadSymbolIndex returns every symbol in a run, keyed by name.

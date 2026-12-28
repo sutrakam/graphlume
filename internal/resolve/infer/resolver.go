@@ -748,6 +748,7 @@ func (r *Resolver) ResolveFile(
 			best.confidence = model.ConfidenceMedium
 			best.reason += " (a name destructured from an object the repository does not define)"
 		}
+		best = goBuildTwin(fr, best, symbols[best.entry.Name])
 		stats.Resolved++
 		if stats.ByConfidence == nil {
 			stats.ByConfidence = map[model.Confidence]int64{}
@@ -970,6 +971,9 @@ func (r *Resolver) ResolveFile(
 			if spec.Name == "kotlin" {
 				cands = kotlinExpectActual(fr.Path, cands)
 			}
+			if spec.Name == "go" {
+				cands = inGoDefaultBuild(fr, cands)
+			}
 		}
 
 		// A call that is not a macro invocation never reaches a macro: a
@@ -1026,7 +1030,7 @@ func (r *Resolver) ResolveFile(
 		// A supertype written with a qualifier is the type that qualifier
 		// names, and not an unqualified namesake (supertype.go).
 		if (edgeKind == model.EdgeExtends || edgeKind == model.EdgeImplements) && ref.Receiver != "" {
-			kept, v := r.qualifiedSupertype(spec, ref, cands)
+			kept, v := r.qualifiedSupertype(spec, imports, ref, cands)
 			switch v {
 			case verdictExternal:
 				unresolved(ref, true)

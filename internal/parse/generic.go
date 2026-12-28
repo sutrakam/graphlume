@@ -995,7 +995,13 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 	// A Swift call's and declaration's argument labels come from the same
 	// matches, by the position of the name (lang_swift_labels.go).
 	swiftLabels := swiftLabelReader(by.entry.Name, by.lang, src)
-	argCounts := by.extractCounts(by.argCountQuery, "args", tree, src, swiftLabels.call)
+	// A Rust call's argument types come from them too (lang_rust_args.go).
+	rustArgs := newRustArgumentReader(by.entry.Name, by.lang, src)
+	onCall := swiftLabels.call
+	if rustArgs != nil {
+		onCall = rustArgs.callVisitor()
+	}
+	argCounts := by.extractCounts(by.argCountQuery, "args", tree, src, onCall)
 	paramCounts := by.extractCounts(by.paramCountQuery, "params", tree, src, swiftLabels.declaration)
 
 	// The type each function declares it returns, read from the same tree for
@@ -1003,6 +1009,10 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 	returnTypes := by.definitionReturnTypes(tree, src, tags)
 	by.scriptInstanceTypes(tree, src, tags, &returnTypes)
 	defFlags := by.definitionFlags(tree, src, origSrc, tags)
+	buildFlags := 0
+	if by.entry.Name == "go" {
+		buildFlags = goBuildFlags(path, origSrc)
+	}
 	// A Python test's parameters are uses of the fixtures of their names.
 	pytest := by.pytestFacts(tree, src)
 	if pytest != nil {
@@ -1155,7 +1165,7 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 			// than the name the arity query captured.
 			sym.ParamCount = paramCounts[callSite{line: int(tag.NameRange.StartPoint.Row) + 1, name: sym.Name}]
 			sym.ReturnType = returnTypes[tag.NameRange.StartByte]
-			f := defFlags[tag.NameRange.StartByte]
+			f := defFlags[tag.NameRange.StartByte] | buildFlags
 			if fixed && !hosted[i] {
 				f |= fix.flags
 			}
@@ -1165,6 +1175,7 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 			sym.Callable = f&model.SymbolFlagCallable != 0
 			sym.Alias = f&model.SymbolFlagAlias != 0
 			sym.AddsMethod = f&model.SymbolFlagAddsMethod != 0
+			sym.OptIn = f&model.SymbolFlagOptIn != 0
 			if docLines == nil {
 				docLines = bytes.Split(src, []byte("\n"))
 			}
@@ -1353,6 +1364,9 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 			r.TypeArgs = maskTypeParameters(r.TypeArgs, typeParams)
 			if labels := swiftLabels.called[tag.NameRange.StartByte]; labels != "" && isCallTag(tag.Kind) {
 				r.TypeArgs = labels
+			}
+			if rustArgs != nil && isCallTag(tag.Kind) {
+				r.TypeArgs = rustArgs.called[tag.NameRange.StartByte]
 			}
 			if shapes != nil {
 				if l, ok := shapes.links[tag.NameRange.StartByte]; ok {
