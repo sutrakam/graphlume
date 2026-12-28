@@ -232,7 +232,7 @@ func TestExpansionNeverSetsConfidence(t *testing.T) {
 				// an expansion seed reached the item by a shorter path,
 				// whose edges set it. Nothing else may move one.
 				if conf, ok := before[it.Path+"#"+it.Name]; ok && conf != it.Confidence &&
-					!strings.Contains(it.Why, "through the call graph (path confidence "+it.Confidence+")") {
+					!strings.Contains(it.Why, "from what the task names (call graph, "+it.Confidence+")") {
 					t.Errorf("%q %q: the expand terms changed %s's confidence from %q to %q: %s",
 						c.task, c.expand, it.Name, conf, it.Confidence, it.Why)
 				}

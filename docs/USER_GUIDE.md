@@ -2566,7 +2566,7 @@ graphlume context "Add secret redaction to MCP responses"
 ```
 
 Every item carries the reason it earned its tokens — `named by the task`,
-`1 hop from what the task names, through the call graph (path confidence high)`,
+`1 hop from what the task names (call graph, high)`,
 `regression coverage for X, matched by test naming convention`. Add
 `--show-excluded` and it also prints what it considered and cut, with the reason.
 An engine that cannot tell you what it left out is one you cannot debug.

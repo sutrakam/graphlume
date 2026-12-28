@@ -446,7 +446,19 @@ func (c *catalogue) isTestUnit(symbolID int64) bool {
 	} else if isTestFilePath(c.path(symbolID)) {
 		return true
 	}
-	return testTypeKind(s.Kind) && isTestName(s.Name)
+	return testTypeKind(s.Kind) && isTestName(s.Name) && testNamesTypes(c.files[s.FileID].Language, s.Name)
+}
+
+// testNamesTypes reports whether a type of this name, outside a test file, can
+// be a test in lang. Go, Python, Rust and JavaScript find tests by file or by
+// function, so there PromptSpec is a type like any other; and in every language
+// a type ending in Spec is as often a specification (KeySpec) as a test.
+func testNamesTypes(lang, name string) bool {
+	switch lang {
+	case "go", "python", "rust", "javascript", "typescript", "tsx", "jsx", "c":
+		return false
+	}
+	return !strings.HasSuffix(name, "Spec")
 }
 
 // testTypeKind reports whether a symbol of this kind can be a test by its

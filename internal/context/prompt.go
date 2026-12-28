@@ -491,7 +491,7 @@ func lookupPrompt(ctx context.Context, asm *Assembler, reg Registry, g Graph, ru
 				}
 			}
 			cleanName := sanitizePromptText(it.Name)
-			if it.Kind == "test" {
+			if it.Kind == "test" || capability.IsTestPath(it.Path) {
 				if len(spec.Tests) < 5 {
 					spec.Tests = append(spec.Tests, cleanPath)
 				}

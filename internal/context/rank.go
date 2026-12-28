@@ -402,14 +402,16 @@ func (a admission) String() string {
 // findTransaction as four separate items has spent four times the tokens to say
 // the same thing.
 type candidate struct {
-	unitID  int64
-	kind    string
-	name    string
-	fqn     string
-	path    string
-	line    int
-	via     admission
-	relates model.Confidence
+	unitID int64
+	kind   string
+	// shownKind is the kind a reader is given where it is not kind.
+	shownKind string
+	name      string
+	fqn       string
+	path      string
+	line      int
+	via       admission
+	relates   model.Confidence
 
 	// Signals, each normalised to [0,1] before weighting.
 	nameScore float64
