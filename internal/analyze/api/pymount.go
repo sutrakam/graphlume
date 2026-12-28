@@ -75,11 +75,12 @@ var (
 	pyMountStart    = relazy.New(`\b(\w+)\.(?:include_router|register_blueprint)\s*\(`)
 	// path("api/", include("app.urls")): Django's mount, by dotted module.
 	pyDjangoInclude = relazy.New(`^((?:re_)?path|url)\s*\(\s*r?["']([^"']*)["']\s*,\s*include\s*\(\s*["']([\w.]+)["']`)
-	pyMountChild    = relazy.New(`(?:include_router|register_blueprint)\s*\(\s*(?:router\s*=\s*|blueprint\s*=\s*)?([A-Za-z_][\w.]*)`)
-	pyMountPrefix   = relazy.New(`\b(?:url_)?prefix\s*=\s*(?:"([^"]*)"|'([^']*)')`)
-	pyFromImport    = relazy.New(`^from\s+(\.*[\w.]*)\s+import\s+(.+)$`)
-	pyPlainImport   = relazy.New(`^import\s+(.+)$`)
-	pyImportItem    = relazy.New(`^([\w.]+)(?:\s+as\s+(\w+))?$`)
+	// The same with the prefix held in a name.
+	pyDjangoIncludeExpr = relazy.New(`^((?:re_)?path|url)\s*\(\s*([^,]+?)\s*,\s*include\s*\(\s*["']([\w.]+)["']`)
+	pyMountChild        = relazy.New(`(?:include_router|register_blueprint)\s*\(\s*(?:router\s*=\s*|blueprint\s*=\s*)?([A-Za-z_][\w.]*)`)
+	pyFromImport        = relazy.New(`^from\s+(\.*[\w.]*)\s+import\s+(.+)$`)
+	pyPlainImport       = relazy.New(`^import\s+(.+)$`)
+	pyImportItem        = relazy.New(`^([\w.]+)(?:\s+as\s+(\w+))?$`)
 )
 
 // PythonRouters reads one Python file's routers, mounts and imports.
@@ -109,6 +110,10 @@ func pythonRoutersOf(lines []string) (out PyRouters) {
 			out.Receivers[i+1] = m[1]
 			continue
 		}
+		if m := wsPyRoute.FindStringSubmatch(t); m != nil {
+			out.Receivers[i+1] = m[1]
+			continue
+		}
 		if m := pyAddAPIRoute.FindStringSubmatch(t); m != nil {
 			out.Receivers[i+1] = m[1]
 			continue
@@ -119,6 +124,13 @@ func pythonRoutersOf(lines []string) (out PyRouters) {
 		if m := pyDjangoInclude.FindStringSubmatch(t); m != nil {
 			out.Mounts = append(out.Mounts, PyMount{
 				Parent: DjangoURLPatterns, Module: m[3], Prefix: djangoRoutePath(m[2], m[1] != "path"), Line: i + 1,
+			})
+			continue
+		}
+		if m := pyDjangoIncludeExpr.FindStringSubmatch(t); m != nil {
+			out.Mounts = append(out.Mounts, PyMount{
+				Parent: DjangoURLPatterns, Module: m[3], Line: i + 1,
+				Prefix: djangoRoutePath(pyReadPath(m[2], out.Consts).val, m[1] != "path"),
 			})
 			continue
 		}
@@ -148,8 +160,8 @@ func pythonRoutersOf(lines []string) (out PyRouters) {
 			continue
 		}
 		mount := PyMount{Parent: m[1], Child: c[1], Line: i + 1}
-		if p := pyMountPrefix.FindStringSubmatch(call); p != nil {
-			mount.Prefix = p[1] + p[2]
+		if p, ok := pyPrefixArg(call, out.Consts); ok {
+			mount.Prefix = p
 		}
 		// for r in (users.router, orders.router): app.include_router(r, ...)
 		// mounts each router the loop names.

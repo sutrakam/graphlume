@@ -43,6 +43,7 @@ func MountPHPRoutes(ctx context.Context, reg *registry.Registry, runID int64) (R
 		prefix    string
 		ambiguous bool
 		literal   bool // every mount of the file names it as a string
+		found     bool
 	}
 	byFile := map[string]pick{}
 	prefixOf := func(file string) (string, bool) {
@@ -67,6 +68,12 @@ func MountPHPRoutes(ctx context.Context, reg *registry.Registry, runID int64) (R
 		if got.ambiguous {
 			st.Ambiguous++
 		}
+		if got.found = seen; !seen && api.IsLaravelAPIRoutesFile(file) {
+			// The framework serves this file under a prefix its loader
+			// chooses, /api unless told otherwise. With no loader in the
+			// index the prefix is not known, which is not the same as none.
+			got.prefix = api.UnreadPart
+		}
 		byFile[file] = got
 		return got.prefix, !got.ambiguous && got.prefix != ""
 	}
@@ -81,7 +88,7 @@ func MountPHPRoutes(ctx context.Context, reg *registry.Registry, runID int64) (R
 		}
 		return byFile[file].literal
 	}
-	confs := map[int64]model.Confidence{}
+	notes := newMountNotes(ctx, reg, runID)
 	renames := map[int64]string{}
 	for _, e := range endpoints {
 		if api.IsLaravelAPIRoutesFile(e.Path) && !analyze.IsDerivedEndpointFQN(e.FQN) && e.Confidence.Valid() {
@@ -90,7 +97,7 @@ func MountPHPRoutes(ctx context.Context, reg *registry.Registry, runID int64) (R
 				want = model.ConfidenceHigh
 			}
 			if (e.Confidence == model.ConfidenceMedium || e.Confidence == model.ConfidenceHigh) && e.Confidence != want {
-				confs[e.ID] = want
+				notes.confs[e.ID] = want
 			}
 		}
 		if analyze.IsDerivedEndpointFQN(e.FQN) {
@@ -102,16 +109,19 @@ func MountPHPRoutes(ctx context.Context, reg *registry.Registry, runID int64) (R
 		}
 		want := raw
 		if prefix, ok := prefixOf(e.Path); ok {
-			if method, p, ok := strings.Cut(raw, " "); ok {
-				want = method + " " + api.JoinRoutePath(prefix, p)
-			}
+			want = underPrefix(raw, prefix)
 		}
+		note := mountNote(raw, want, byFile[e.Path].ambiguous)
+		if note == api.UnreadMountDoc && !byFile[e.Path].found {
+			note = api.UnfoundLoaderDoc
+		}
+		notes.set(e, raw, note)
 		if want != e.Name {
 			renames[e.ID] = want
 		}
 	}
 	st.Renamed = len(renames)
-	if err := reg.SetEndpointConfidence(ctx, confs); err != nil {
+	if err := notes.write(); err != nil {
 		return st, err
 	}
 	return st, reg.RenameEndpoints(ctx, renames)

@@ -16,8 +16,6 @@ var (
 	javaAnnotation = relazy.New(`@(\w+)\s*(?:\(([^)]*)\))?`)
 	jaxrsVerbs     = map[string]string{"GET": "GET", "POST": "POST", "PUT": "PUT", "PATCH": "PATCH", "DELETE": "DELETE"}
 	micronautVerbs = map[string]string{"Get": "GET", "Post": "POST", "Put": "PUT", "Patch": "PATCH", "Delete": "DELETE"}
-	// micronautPathAttr names the path of a Micronaut mapping: uri= or value=.
-	micronautPathAttr = relazy.New(`\b(?:uri|value)\s*=\s*"([^"]*)"`)
 )
 
 // extractJAXRS reads `@Path` resources with `@GET`-style verb annotations.
@@ -27,7 +25,7 @@ func extractJAXRS(lines []string) []Route {
 		return nil
 	}
 	return scanJavaAnnotated(lines, FrameworkJAXRS, "Path", jaxrsVerbs, "Path",
-		func(args string) string { return javaFirstQuoted(args) })
+		javaPathOf(lines, "value"))
 }
 
 // extractMicronaut reads `@Controller("/p")` classes with `@Get("/x")` methods.
@@ -36,21 +34,22 @@ func extractMicronaut(lines []string) []Route {
 	if !micronautImport.MatchString(src) {
 		return nil
 	}
-	pathOf := func(args string) string {
-		if m := micronautPathAttr.FindStringSubmatch(args); m != nil {
-			return m[1]
-		}
-		return javaFirstQuoted(args)
-	}
 	return scanJavaAnnotated(lines, FrameworkMicronaut, "Controller", micronautVerbs, "",
-		pathOf)
+		javaPathOf(lines, "uri", "value"))
 }
 
-func javaFirstQuoted(args string) string {
-	if m := quotedString.FindStringSubmatch(args); m != nil {
-		return m[1]
+// javaPathOf reads the path of an annotation's arguments: the attribute named,
+// or the positional one, evaluated against the file's constants. Arguments that
+// name neither (`consumes = "text/plain"`) give no path.
+func javaPathOf(lines []string, attrs ...string) func(string) string {
+	consts := jvmConsts(lines)
+	return func(args string) string {
+		expr, ok := annotationArg(splitTopLevelArgs(args+")"), attrs...)
+		if !ok {
+			return ""
+		}
+		return consts().path(expr).val
 	}
-	return ""
 }
 
 // scanJavaAnnotated walks a file's annotations. classAnn names the annotation

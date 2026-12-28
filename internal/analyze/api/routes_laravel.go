@@ -16,8 +16,8 @@ import (
 
 var (
 	laravelVerbCall = relazy.New(`(?:::|->)(get|post|put|patch|delete|any|match|resource|apiResource)\s*\(`)
-	laravelPrefix   = relazy.New(`\bprefix\s*\(\s*['"]([^'"]*)['"]`)
-	laravelPrefixKV = relazy.New(`['"]prefix['"]\s*=>\s*['"]([^'"]*)['"]`)
+	laravelPrefix   = relazy.New(`\bprefix\s*\(`)
+	laravelPrefixKV = relazy.New(`['"]prefix['"]\s*=>`)
 	laravelCtrlCall = relazy.New(`\bcontroller\s*\(\s*\\?(?:[\w\\]*\\)?(\w+)::class`)
 	laravelCtrlKV   = relazy.New(`['"]controller['"]\s*=>\s*\\?(?:[\w\\]*\\)?(\w+)::class`)
 	laravelClassArr = relazy.New(`\[\s*\\?(?:[\w\\]*\\)?(\w+)::class\s*,\s*['"](\w+)['"]\s*\]`)
@@ -216,13 +216,24 @@ func laravelHandler(arg, groupCtrl string) (recv, action string) {
 	return "", ""
 }
 
+// phpPath is a path argument's literal, or UnreadPart for a value the file
+// does not state: config('app.prefix'), self::BASE, "$version/x".
+func phpPath(expr string) string {
+	if m := laravelStr.FindStringSubmatch(expr); m != nil && (expr[0] == '\'' || !strings.Contains(m[1], "$")) {
+		return m[1]
+	}
+	return UnreadPart
+}
+
 func laravelPrefixes(chain string) string {
 	var p string
-	for _, m := range laravelPrefix.FindAllStringSubmatch(chain, -1) {
-		p = webJoin(p, m[1])
-	}
-	for _, m := range laravelPrefixKV.FindAllStringSubmatch(chain, -1) {
-		p = webJoin(p, m[1])
+	for _, re := range []*relazy.Regexp{laravelPrefix, laravelPrefixKV} {
+		for _, m := range re.FindAllStringIndex(chain, -1) {
+			expr, _, _ := goFirstArg(chain[m[1]:])
+			if expr != "" {
+				p = webJoin(p, phpPath(expr))
+			}
+		}
 	}
 	return p
 }
@@ -479,8 +490,10 @@ func laravelPath(prefix, p string) string {
 // ---------------------------------------------------------------- Symfony attributes
 
 var (
-	symfonyAttr     = relazy.New(`^#\[\s*(?:\\?[\w\\]*\\)?Route\s*\(`)
-	symfonyPathKey  = relazy.New(`\bpath\s*:\s*['"]([^'"]*)['"]`)
+	symfonyAttr    = relazy.New(`^#\[\s*(?:\\?[\w\\]*\\)?Route\s*\(`)
+	symfonyPathKey = relazy.New(`\bpath\s*:\s*['"]([^'"]*)['"]`)
+	// A path given as a constant or an expression, by name or in first place.
+	symfonyUnread   = relazy.New(`(?:Route\s*\(|\bpath\s*:)\s*(?:\\?[\w\\]+::\w|\$\w|['"][^'"]*['"]\s*\.)`)
 	symfonyFirstStr = relazy.New(`Route\s*\(\s*['"]([^'"]*)['"]`)
 	symfonyMethods  = relazy.New(`\bmethods\s*:\s*(\[[^\]]*\]|['"]\w+['"])`)
 	phpClassDecl    = relazy.New(`^\s*(?:(?:abstract|final|readonly)\s+)*class\s+(\w+)`)
@@ -519,7 +532,9 @@ func extractSymfony(lines []string) []Route {
 		}
 		text, end := readBalancedParen(lines, i, 15)
 		p := ""
-		if m := symfonyPathKey.FindStringSubmatch(text); m != nil {
+		if symfonyUnread.MatchString(text) {
+			p = UnreadPart
+		} else if m := symfonyPathKey.FindStringSubmatch(text); m != nil {
 			p = m[1]
 		} else if m := symfonyFirstStr.FindStringSubmatch(text); m != nil {
 			p = m[1]

@@ -40,6 +40,7 @@ package api
 
 import (
 	"github.com/sutrakam/graphlume/internal/relazy"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -139,6 +140,11 @@ type Route struct {
 	// only when the code runs: a loop over a table that is not a literal, a
 	// function argument. The path is reported as written.
 	Runtime bool
+	// Unresolved says which part of the route the source states and this
+	// package could not read (one of the Unread*Doc notes), "" when all of it
+	// was. An unread stretch of the path is written as UnreadPart, so a
+	// shortened path is never presented as the whole one.
+	Unresolved string
 	// InlineStart and InlineEnd are the 1-based lines of a handler written as
 	// a function literal in the route call itself (an arrow function, a
 	// lambda, a closure, a trailing block). Such a handler has no name; the
@@ -477,6 +483,14 @@ func withPath(routes []Route) []Route {
 		if r.Path == "" {
 			continue
 		}
+		// An unread part is noted here for the same reason: no extractor can
+		// write one and forget to say so.
+		if r.Unresolved == "" && strings.Contains(r.Path, UnreadPart) {
+			r.Unresolved = UnreadPrefixDoc
+		}
+		if r.Unresolved != "" && r.Confidence == model.ConfidenceHigh {
+			r.Confidence = model.ConfidenceMedium
+		}
 		kept = append(kept, r)
 	}
 	if len(kept) == 0 {
@@ -503,6 +517,9 @@ func joinRoutePath(prefix, subpath string) string {
 	}
 	if !strings.HasPrefix(subpath, "/") {
 		subpath = "/" + subpath
+	}
+	if len(prefix)+len(subpath) > maxRoutePath {
+		return "/" + UnreadPart
 	}
 	res := prefix + subpath
 	if res == "" {
@@ -556,11 +573,7 @@ func languageOf(path string) string {
 
 var (
 	springClassStart = relazy.New(`@RequestMapping\b`)
-	// @RequestMapping("/payment") or @RequestMapping(value = "/payment", method = RequestMethod.POST)
-	springClassMapping = relazy.New(`@RequestMapping\s*\(([^)]*)\)`)
-	springVerbStart    = relazy.New(`@(Get|Post|Put|Patch|Delete|Request)Mapping\b`)
-	// @GetMapping("/callback"), @PostMapping(value = "/callback")
-	springVerbMapping = relazy.New(`@(Get|Post|Put|Patch|Delete|Request)Mapping\s*(?:\(([^)]*)\))?`)
+	springVerbStart  = relazy.New(`@(Get|Post|Put|Patch|Delete|Request)Mapping\b\s*(\()?`)
 	// The method declaration following an annotation. The access modifier is
 	// optional: a package-private handler (`String get(...)`, no modifier) is
 	// as much a Spring handler as a public one, and requiring the modifier
@@ -568,10 +581,9 @@ var (
 	// `ResponseEntity<?>`.
 	javaMethodDecl = relazy.New(`^\s*(?:(?:public|protected|private)\s+)?[\w<>\[\],.?\s]+\s+(\w+)\s*\(`)
 	quotedString   = relazy.New(`"([^"]*)"`)
-	springMethodIn = relazy.New(`RequestMethod\.(\w+)`)
-	// springPathAttr is a mapping's path when it is named: path = "/x",
-	// value = "/x", or the first of an array, value = {"/x", "/y"}.
-	springPathAttr = relazy.New(`\b(?:path|value)\s*=\s*[{\[]?\s*"([^"]*)"`)
+	// springMethod is one item of method=: RequestMethod.PUT, or PUT through a
+	// static import.
+	springMethod = relazy.New(`^(?:[\w.]+\.)?(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|TRACE)$`)
 	// kotlinFunDecl is a Kotlin handler declaration: modifiers, `fun`, optional
 	// type parameters and extension receiver, then the name.
 	kotlinFunDecl = relazy.New(`^\s*(?:(?:public|private|protected|internal|suspend|override|open|inline)\s+)*fun\s+(?:<[^>]*>\s*)?(?:[\w.<>?]+\.)?(\w+)\s*\(`)
@@ -580,20 +592,66 @@ var (
 	javaTypeDecl = relazy.New(`(?:^|\s)(?:class|interface|enum|record)\s+[A-Za-z_$]`)
 )
 
-// springPath reads the path a mapping's arguments state: the named path= or
-// value= attribute, else the positional argument. The first quoted string is
-// not it — `(produces = "application/json", value = "/x")` begins with a media
-// type — and an argument list with no path (`(produces = "...")`, a constant)
-// maps the class's own path, which is "".
-func springPath(args string) string {
-	if m := springPathAttr.FindStringSubmatch(args); m != nil {
-		return m[1]
+// springArgs is the argument list of the mapping annotation that starts text,
+// and none when the annotation is written without one.
+func springArgs(text string) []string {
+	loc := springVerbStart.FindStringSubmatchIndex(text)
+	if loc == nil || loc[4] < 0 {
+		return nil
 	}
-	positional := strings.TrimLeft(strings.TrimSpace(args), "{[ \t\r\n")
-	if strings.HasPrefix(positional, `"`) {
-		return firstQuoted(positional)
+	return splitTopLevelArgs(text[loc[5]:])
+}
+
+// springPaths reads the paths a mapping's arguments state: the named path= or
+// value= attribute, else the positional argument, each one path or an array.
+// The first quoted string is not it: `(produces = "application/json", value =
+// "/x")` begins with a media type. An argument list with no path maps the
+// class's own path, which is "".
+func springPaths(args []string, consts *constSet) []readPath {
+	expr, ok := annotationArg(args, "path", "value")
+	if !ok {
+		return []readPath{{full: true}}
 	}
-	return ""
+	paths := consts.pathList(expr)
+	for i, p := range paths {
+		// "${api.base}/a" is filled in from configuration when it starts.
+		if v := springPlaceholder.ReplaceAllString(p.val, UnreadPart); v != p.val {
+			paths[i] = readPath{val: v}
+		}
+	}
+	return paths
+}
+
+var springPlaceholder = relazy.New(`\$\{[^}]*\}`)
+
+// springMethods reads a method-level @RequestMapping's verbs: "" for one that
+// names none, which answers every method. A verb this package does not report
+// is left out, and ok is false when that leaves nothing.
+func springMethods(args []string) (verbs []string, read readPath, ok bool) {
+	read.full = true
+	expr := ""
+	for _, a := range args {
+		if k, v, named := pyKeywordArg(a); named && k == "method" {
+			expr = v
+		}
+	}
+	if expr == "" {
+		return []string{""}, read, true
+	}
+	items, isList := listItems(expr)
+	if !isList {
+		items = []string{expr}
+	}
+	for _, it := range items {
+		m := springMethod.FindStringSubmatch(strings.TrimSpace(it))
+		if m == nil {
+			return []string{""}, readPath{}, true
+		}
+		if httpMethods[m[1]] {
+			verbs = append(verbs, m[1])
+		}
+	}
+	return verbs, read, len(verbs) > 0 || len(items) == 0
 }
 
 // javaBraceDelta is how much a line changes the brace depth, braces inside
@@ -638,8 +696,10 @@ func extractSpring(lines []string) []Route {
 	// two because a file can hold several classes: the prefix is replaced at
 	// each top-level class declaration, so a second controller's mapping is
 	// its own prefix and not a method route under the first's.
-	var classPrefix, pending string
-	havePending := false
+	none := []readPath{{full: true}}
+	classPrefix := none
+	var pending []readPath
+	consts := jvmConsts(lines)
 	depth := 0
 
 	for i := 0; i < len(lines); i++ {
@@ -655,12 +715,12 @@ func extractSpring(lines []string) []Route {
 			// A nested class (a request DTO inside the controller) without a
 			// mapping of its own leaves the outer class's prefix in force.
 			switch {
-			case havePending:
+			case pending != nil:
 				classPrefix = pending
 			case atTopLevel:
-				classPrefix = ""
+				classPrefix = none
 			}
-			pending, havePending = "", false
+			pending = nil
 		}
 
 		// A class-level mapping is one that precedes a class declaration: the
@@ -668,8 +728,8 @@ func extractSpring(lines []string) []Route {
 		if springClassStart.MatchString(trimmed) {
 			fullText, endLine := readBalancedParen(lines, i, 15)
 			if declaresClassSoon(lines, endLine) {
-				if m := springClassMapping.FindStringSubmatch(fullText); m != nil {
-					pending, havePending = springPath(m[1]), true
+				if args := springArgs(fullText); args != nil {
+					pending = springPaths(args, consts())
 					continue
 				}
 			}
@@ -686,40 +746,58 @@ func extractSpring(lines []string) []Route {
 			fullText, endLine = readBalancedParen(lines, i, 15)
 		}
 
-		m := springVerbMapping.FindStringSubmatch(fullText)
-		if m == nil {
-			continue
-		}
-		verb := strings.ToUpper(m[1])
-		args := m[2]
-
-		method := verb
-		if verb == "REQUEST" {
-			// @RequestMapping on a method: the verb is in method=, or absent.
-			method = ""
-			if mm := springMethodIn.FindStringSubmatch(args); mm != nil {
-				method = strings.ToUpper(mm[1])
+		args := springArgs(fullText)
+		verbs, readMethod := []string{strings.ToUpper(sm[1])}, readPath{full: true}
+		if sm[1] == "Request" {
+			// @RequestMapping on a method: the verbs are in method=, or absent.
+			var ok bool
+			if verbs, readMethod, ok = springMethods(args); !ok {
+				continue
 			}
 		}
-		if method != "" && !httpMethods[method] {
-			continue
+		handler := handlerAfter(lines, endLine, kotlinFunDecl)
+		if handler == "" {
+			handler = handlerAfter(lines, endLine, javaMethodDecl)
 		}
-
-		r := Route{
-			Method:     method,
-			Path:       joinPath(classPrefix, springPath(args)),
-			Framework:  FrameworkSpring,
-			Line:       i + 1,
-			Confidence: model.ConfidenceHigh,
+		for _, prefix := range classPrefix {
+			for _, p := range springPaths(args, consts()) {
+				for _, verb := range verbs {
+					out = append(out, Route{
+						Method:     verb,
+						Path:       joinPath(prefix.val, p.val),
+						Handler:    handler,
+						Framework:  FrameworkSpring,
+						Line:       i + 1,
+						Confidence: model.ConfidenceHigh,
+						Unresolved: unreadNote(prefix, p, readMethod),
+					})
+				}
+			}
 		}
-		r.Handler = handlerAfter(lines, endLine, kotlinFunDecl)
-		if r.Handler == "" {
-			r.Handler = handlerAfter(lines, endLine, javaMethodDecl)
-		}
-		out = append(out, r)
 	}
 	return out
 }
+
+// jvmConsts reads a Java or Kotlin file's constants when first asked: most
+// mappings are literals. Kotlin's `const val` and Java's `final String` do not
+// overlap, so the file's language is told by which of them it has.
+func jvmConsts(lines []string) func() *constSet {
+	var c *constSet
+	return func() *constSet {
+		if c == nil {
+			src := strings.Join(lines, "\n")
+			lang := scanJava
+			if kotlinSource.MatchString(src) {
+				lang = scanKotlin
+			}
+			c = readConsts(newCodeView(src, lang))
+		}
+		return c
+	}
+}
+
+// kotlinSource tells Kotlin from Java by a function or value declaration.
+var kotlinSource = relazy.New(`(?m)^\s*(?:[a-z]+\s+)*(?:fun|val)\s+\w`)
 
 // declaresClassSoon reports whether a class declaration follows within a few
 // lines, which is what distinguishes a class-level annotation from a
@@ -738,16 +816,12 @@ func declaresClassSoon(lines []string, from int) bool {
 // ---------------------------------------------------------------- Go
 
 var (
-	// http.HandleFunc("/path", handler) / mux.HandleFunc("/path", handler)
-	goHandleFunc = relazy.New(`\.\s*(HandleFunc|Handle)\s*\(\s*"([^"]*)"\s*,\s*&?([\w.]+(?:\{\}\.\w+)?)?`)
 	// Go 1.22 ServeMux patterns carry the method in the pattern itself:
 	// mux.HandleFunc("GET /api/health", h). The optional host and the path
 	// follow the method, separated by a space.
 	goPatternMethod = relazy.New(`^([A-Z]+)\s+(\S*)$`)
 	// r.Get("/path", handler) — chi, gin, echo, fiber all share this shape.
 	goRouterVerb = relazy.New(`(?:^|[^\w.])(\w+)\s*\.\s*(Get|Post|Put|Patch|Delete|GET|POST|PUT|PATCH|DELETE)\s*\(\s*"([^"]*)"\s*,\s*&?([\w.]+(?:\{\}\.\w+)?)?`)
-	// mux.Handle("/path", ...).Methods("POST") — gorilla/mux.
-	goMuxMethods = relazy.New(`\.Methods\s*\(\s*("[A-Za-z]+"(?:\s*,\s*"[A-Za-z]+")*)\s*\)`)
 	// r.Use(middleware1, middleware2)
 	goRouterUse = relazy.New(`(?:^|[^\w.])(\w+)\s*\.\s*Use\s*\(\s*([^)]+)\)`)
 )
@@ -765,12 +839,14 @@ func extractGo(lines []string) []Route {
 	// subrouters, and chi Route closures, whose parameter shadows the outer
 	// router's name. Prefixes a router gets from ANOTHER function are added
 	// by the pass that sees the whole run (pipeline.MountGoRouters).
-	sites := GoRouters([]byte(strings.Join(lines, "\n"))).Routes
+	routers := goReceivers{}
+	sites := walkGoRouterScopes(lines, routers.note(lines)).Routes
 	// The function each registration sits in. Two mount functions in one
 	// file (MountWhatsApp, MountEmail) commonly declare the same "GET /";
 	// naming the function as the route's router keeps them two endpoints
 	// instead of one swallowing the other.
 	owners := enclosingNames("go", lines)
+	registered := map[int]bool{}
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "//") {
@@ -783,7 +859,6 @@ func extractGo(lines []string) []Route {
 
 		// Every registration on the line: echo's `e.GET(..); e.DELETE(..)`
 		// is two routes.
-		registered := false
 		trimmed, withMws := goStripWith(trimmed)
 		for _, m := range goRouterVerb.FindAllStringSubmatch(trimmed, -1) {
 			verb := strings.ToUpper(m[2])
@@ -820,77 +895,24 @@ func extractGo(lines []string) []Route {
 				Confidence: model.ConfidenceHigh,
 				Router:     owners[i],
 			})
-			registered = true
-		}
-		if registered {
-			continue
-		}
-
-		if m := goHandleFunc.FindStringSubmatch(trimmed); m != nil {
-			recv, sel := goHandlerReceiver(lines, i, m[3])
-			r := Route{
-				Path: m[2], Handler: lastIdent(m[3]),
-				HandlerRecv: recv, HandlerSelector: sel,
-				Framework: FrameworkGoHTTP, Line: i + 1,
-				Confidence: model.ConfidenceHigh,
-				Router:     owners[i],
-			}
-			if pm := goPatternMethod.FindStringSubmatch(m[2]); pm != nil {
-				// A verb this package does not report means the registration is
-				// not one of the endpoints it claims to cover (same rule as the
-				// gorilla .Methods gate below), so it is skipped, not widened.
-				if !httpMethods[pm[1]] {
-					continue
-				}
-				r.Method, r.Path = pm[1], pm[2]
-			}
-			// gorilla/mux chains .Methods("POST") onto the registration.
-			//
-			// The verb is gated the same way every other framework's is. Without
-			// the gate this was the one path where an arbitrary uppercase string
-			// became an HTTP method: `.Methods("HEAD")` reported a synthesised
-			// verb that httpMethods exists to keep out, and a line reading
-			// `.Methods("A")` put `A /x` in an API surface report. A restriction
-			// to verbs this package does not report means the registration is not
-			// one of the endpoints it claims to cover, so it is skipped outright
-			// rather than reported as answering every method.
-			//
-			// .Methods("GET", "PUT") restricts it to each verb named: one
-			// route per verb.
-			if mm := goMuxMethods.FindStringSubmatch(trimmed); mm != nil {
-				var verbs []string
-				for _, q := range quotedString.FindAllStringSubmatch(mm[1], -1) {
-					verbs = append(verbs, strings.ToUpper(q[1]))
-				}
-				ok := len(verbs) > 0
-				for _, v := range verbs {
-					ok = ok && httpMethods[v]
-				}
-				if !ok {
-					continue
-				}
-				for _, v := range verbs {
-					rv := r
-					rv.Method = v
-					out = append(out, rv)
-				}
-				continue
-			}
-			out = append(out, r)
+			registered[i+1] = true
 		}
 	}
-	return goInlineHandlers(lines, out)
+	out = append(goInlineHandlers(lines, out), goCallRoutes(lines, routers, registered, owners)...)
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Line < out[j].Line })
+	return out
 }
 
 // ---------------------------------------------------------------- Python
 
 var (
 	// @app.get("/path"), @router.post("/path"), @app.route("/path", methods=["POST"])
-	pyDecoratorStart  = relazy.New(`^@\s*([\w.]+)\.\s*(get|post|put|patch|delete|route|api_route)\s*\(`)
-	pyRouterDecl      = relazy.New(`\b(\w+)\s*=\s*(?:fastapi\.)?APIRouter\([^)]*\bprefix\s*=\s*['"]([^'"]*)['"]`)
-	pyBlueprintDecl   = relazy.New(`\b(\w+)\s*=\s*(?:flask\.)?Blueprint\([^)]*\burl_prefix\s*=\s*['"]([^'"]*)['"]`)
+	pyDecoratorStart = relazy.New(`^@\s*([\w.]+)\.\s*(get|post|put|patch|delete|route|api_route)\s*\(`)
+	pyRouterDecl     = relazy.New(`\b(\w+)\s*(?::\s*[\w.]+\s*)?=\s*(?:\w+\.)?(?:APIRouter|Blueprint)\(`)
+	// pyAppDecl is every object whose decorators declare routes.
+	pyAppDecl         = relazy.New(`(?m)^\s*(\w+)\s*(?::[^=\n]+)?=\s*(?:\w+\.)?(?:FastAPI|APIRouter|Flask|Blueprint|Quart|Starlette)\(`)
 	pyRouterCallStart = relazy.New(`\b(?:APIRouter|Blueprint|include_router|register_blueprint|mount)\s*\(`)
-	pyIncludeRouter   = relazy.New(`\b(\w+)\.(?:include_router|register_blueprint)\(\s*(\w+)[^)]*\b(?:url_)?prefix\s*=\s*['"]([^'"]*)['"]`)
+	pyIncludeRouter   = relazy.New(`\b(\w+)\.(?:include_router|register_blueprint)\(\s*(\w+)`)
 	// methods= takes any iterable: a list, a tuple (`('POST',)`) or a set.
 	pyMethodsArg = relazy.New(`methods\s*=\s*(?:\[([^\]]*)\]|\(([^)]*)\)|\{([^}]*)\})`)
 	pyFuncDecl   = relazy.New(`^\s*(?:async\s+)?def\s+(\w+)\s*\(`)
@@ -922,7 +944,112 @@ func pyFirstQuoted(s string) (string, bool) {
 var pyAppMount = relazy.New(`^(\w+)\.mount\s*\(\s*(?:path\s*=\s*)?["'](/[^"']*)["']\s*,\s*(?:app\s*=\s*)?([A-Za-z_][\w.]*)\s*[,)]`)
 
 func pyRouterPrefixes(lines []string) map[string]string {
-	routerPrefixes := make(map[string]string)
+	p := readPyPrefixes(lines)
+	out := make(map[string]string, len(p.file))
+	for name, v := range p.file {
+		out[name] = v
+	}
+	// A router built in a function, under its name when that says which.
+	seen := map[string]string{}
+	for _, l := range p.locals {
+		for name, v := range l.prefixes {
+			if old, dup := seen[name]; dup && old != v {
+				v = UnreadPart
+			}
+			seen[name] = v
+			if _, inFile := p.file[name]; !inFile {
+				out[name] = v
+			}
+		}
+	}
+	return out
+}
+
+// pyPrefixes is the prefix of each router of a file. A function that builds
+// its own `router` has its own entry: the name is shared with every other
+// factory of the file, the prefix is not.
+type pyPrefixes struct {
+	file   map[string]string
+	locals []pyLocalPrefixes
+}
+
+type pyLocalPrefixes struct {
+	start, end int
+	prefixes   map[string]string
+}
+
+// at is the prefix of the router a name stands for on a line (0-based).
+func (p pyPrefixes) at(line int, name string) string {
+	for _, l := range p.locals {
+		if v, ok := l.prefixes[name]; ok && l.start <= line && line < l.end {
+			return v
+		}
+	}
+	return p.file[name]
+}
+
+func readPyPrefixes(lines []string) pyPrefixes {
+	names := pyStringConsts(lines)
+	out := pyPrefixes{file: map[string]string{}}
+	rest := lines
+	for _, d := range pyModuleDefs(lines) {
+		body := lines[d.start:d.end]
+		local := map[string]string{}
+		for _, l := range body {
+			if m := pyRouterDecl.FindStringSubmatch(l); m != nil {
+				local[m[1]] = ""
+			}
+		}
+		if len(local) == 0 {
+			continue
+		}
+		defaults := map[string]string{}
+		for _, param := range d.params {
+			if v, ok := d.defaults[param]; ok {
+				defaults[param] = v
+			}
+		}
+		got := map[string]string{}
+		// The defaults stand over the module's names for this function only.
+		shadowed := map[string]string{}
+		for k, val := range defaults {
+			if old, ok := names[k]; ok {
+				shadowed[k] = old
+			}
+			names[k] = val
+		}
+		pyReadPrefixes(body, names, got)
+		for k := range defaults {
+			delete(names, k)
+		}
+		for k, old := range shadowed {
+			names[k] = old
+		}
+		for name := range local {
+			local[name] = got[name]
+		}
+		out.locals = append(out.locals, pyLocalPrefixes{d.start, d.end, local})
+		// What the function mounts of the module's own routers still counts.
+		if &rest[0] == &lines[0] {
+			rest = append([]string{}, lines...)
+		}
+		for i := d.start; i < d.end; i++ {
+			if m := pyRouterDecl.FindStringSubmatch(lines[i]); m != nil {
+				rest[i] = ""
+			} else if m := pyIncludeRouter.FindStringSubmatch(lines[i]); m != nil {
+				if _, own := local[m[2]]; own {
+					rest[i] = ""
+				}
+			}
+		}
+	}
+	pyReadPrefixes(rest, names, out.file)
+	return out
+}
+
+// pyReadPrefixes adds the prefixes the declarations and mounts of some lines
+// give, in the order they are written.
+func pyReadPrefixes(lines []string, names, routerPrefixes map[string]string) {
 	for i, l := range lines {
 		t := strings.TrimSpace(l)
 		// APIRouter(\n    prefix="/x",\n) and include_router(\n child,\n
@@ -930,17 +1057,17 @@ func pyRouterPrefixes(lines []string) map[string]string {
 		if pyRouterCallStart.MatchString(t) && strings.Count(t, "(") > strings.Count(t, ")") {
 			t, _ = readBalancedParen(lines, i, 25)
 		}
-		if rm := pyRouterDecl.FindStringSubmatch(t); rm != nil {
-			routerPrefixes[rm[1]] = joinRoutePath(routerPrefixes[rm[1]], rm[2])
+		if rm := pyRouterDecl.FindStringSubmatchIndex(t); rm != nil {
+			if pfx, ok := pyPrefixArg(t[rm[1]-1:], names); ok {
+				name := t[rm[2]:rm[3]]
+				routerPrefixes[name] = joinRoutePath(routerPrefixes[name], pfx)
+			}
 		}
-		if rm := pyBlueprintDecl.FindStringSubmatch(t); rm != nil {
-			routerPrefixes[rm[1]] = joinRoutePath(routerPrefixes[rm[1]], rm[2])
-		}
-		if im := pyIncludeRouter.FindStringSubmatch(t); im != nil {
-			parent := im[1]
-			child := im[2]
-			pfx := im[3]
-			routerPrefixes[child] = joinRoutePath(joinRoutePath(routerPrefixes[parent], pfx), routerPrefixes[child])
+		if im := pyIncludeRouter.FindStringSubmatchIndex(t); im != nil {
+			if pfx, ok := pyPrefixArg(t[im[0]:], names); ok {
+				parent, child := t[im[2]:im[3]], t[im[4]:im[5]]
+				routerPrefixes[child] = joinRoutePath(joinRoutePath(routerPrefixes[parent], pfx), routerPrefixes[child])
+			}
 		}
 		if im := pyAppMount.FindStringSubmatch(t); im != nil {
 			// app.mount("/subapi", subapi): a FastAPI or Starlette
@@ -949,8 +1076,47 @@ func pyRouterPrefixes(lines []string) map[string]string {
 			routerPrefixes[child] = joinRoutePath(joinRoutePath(routerPrefixes[parent], pfx), routerPrefixes[child])
 		}
 	}
-	return routerPrefixes
 }
+
+// pyPrefixArg is the prefix= or url_prefix= of a call, evaluated against
+// names. A part that is not known (`prefix=settings.API`) is UnreadPart: left
+// out, the routes would be reported at a path the application does not serve.
+func pyPrefixArg(call string, names map[string]string) (string, bool) {
+	for _, a := range pyCallArgs(call) {
+		k, v, named := pyKeywordArg(a)
+		if !named || k != "prefix" && k != "url_prefix" {
+			continue
+		}
+		if v == "None" {
+			return "", false
+		}
+		p := pyReadPath(v, names)
+		return p.val, true
+	}
+	return "", false
+}
+
+// pyReadPath is evalPath for Python's strings.
+func pyReadPath(expr string, names map[string]string) readPath {
+	out := readPath{full: true}
+	for _, part := range splitPyConcat(expr) {
+		v, dynamic, ok := pyStringAtom(part, names)
+		switch {
+		case !ok:
+			v = UnreadPart
+		case dynamic:
+			v = pyPlaceholder.ReplaceAllString(v, UnreadPart)
+		}
+		out.full = out.full && ok && !dynamic
+		if len(out.val)+len(v) > maxRoutePath {
+			return readPath{val: UnreadPart}
+		}
+		out.val += v
+	}
+	return out
+}
+
+var pyPlaceholder = relazy.New(`\{[^{}]*\}`)
 
 // pyMethodsList returns the items of a methods= argument, whichever kind of
 // iterable spells it.
@@ -974,7 +1140,7 @@ func ExtractPythonWithTables(src []byte, extra map[string]string) []Route {
 }
 
 func extractPythonWith(code []string, extra map[string]string) []Route {
-	prefixes := pyRouterPrefixes(code)
+	prefixes := readPyPrefixes(code)
 	consts := pyStringConsts(code)
 	tables := pyLiteralTables(code)
 	for name, expr := range extra {
@@ -1054,8 +1220,14 @@ func pyMergeNames(base, over map[string]string) map[string]string {
 
 // pyScanRoutes reads the route decorators and add_api_route calls of
 // code[from:to], resolving paths against names.
-func pyScanRoutes(code []string, from, to int, names, routerPrefixes map[string]string, skip func(int) bool) []Route {
+func pyScanRoutes(code []string, from, to int, names map[string]string, routerPrefixes pyPrefixes, skip func(int) bool) []Route {
 	var out []Route
+	routers := map[string]bool{}
+	for _, l := range code {
+		if m := pyAppDecl.FindStringSubmatch(l); m != nil {
+			routers[m[1]] = true
+		}
+	}
 	for i := from; i < to; i++ {
 		if skip != nil && skip(i) {
 			continue
@@ -1077,8 +1249,15 @@ func pyScanRoutes(code []string, from, to int, names, routerPrefixes map[string]
 
 		routePath, dynamic, resolved := pyPathArg(pyCallArgs(fullDec), names)
 		hasQuoted := resolved
+		unresolved := ""
 		if !resolved {
 			routePath, hasQuoted = pyFirstQuoted(fullDec)
+			// A path that is there and not known (`@app.get(PATHS.one,
+			// tags=["users"])`): the first string of the call is some other
+			// argument, not the path.
+			if expr, ok := pyPathExpr(pyCallArgs(fullDec)); ok && (hasQuoted || routers[receiver]) {
+				routePath, hasQuoted, unresolved = ensureLeadingSlash(pyReadPath(expr, names).val), true, UnreadPathDoc
+			}
 		}
 		// @router.get("") is the router's own root: FastAPI serves it at the
 		// prefix the router is mounted under, with no trailing slash. Dropped
@@ -1087,7 +1266,7 @@ func pyScanRoutes(code []string, from, to int, names, routerPrefixes map[string]
 		if routePath == "" && (resolved || pyEmptyPathArg(fullDec)) {
 			routePath = "/"
 		}
-		if pfx, ok := routerPrefixes[receiver]; ok && pfx != "" {
+		if pfx := routerPrefixes.at(i, receiver); pfx != "" {
 			routePath = joinRoutePath(pfx, routePath)
 		} else if routePath == "" && !hasQuoted {
 			continue
@@ -1100,6 +1279,11 @@ func pyScanRoutes(code []string, from, to int, names, routerPrefixes map[string]
 			confidence = model.ConfidenceMedium
 		}
 		runtime := dynamic && pyInDefOrFor(code, i)
+		if dynamic && !runtime {
+			// Its placeholder is kept in the path as written; RuntimeRouteDoc
+			// says so for the ones a loop or a function fills in.
+			unresolved = UnreadPathDoc
+		}
 
 		handler := pyHandlerAfter(code, endLine)
 
@@ -1129,6 +1313,7 @@ func pyScanRoutes(code []string, from, to int, names, routerPrefixes map[string]
 							Handler:     handler,
 							Middlewares: mws,
 							Router:      receiver, Runtime: runtime,
+							Unresolved: unresolved,
 						})
 					}
 				}
@@ -1144,6 +1329,7 @@ func pyScanRoutes(code []string, from, to int, names, routerPrefixes map[string]
 			Handler:     handler,
 			Middlewares: mws,
 			Router:      receiver, Runtime: runtime,
+			Unresolved: unresolved,
 		})
 	}
 	return out
@@ -1152,7 +1338,7 @@ func pyScanRoutes(code []string, from, to int, names, routerPrefixes map[string]
 // pyAddAPIRouteAt reads `router.add_api_route(path, endpoint, methods=[...])`,
 // FastAPI's imperative form of a route decorator. Without methods= it answers
 // GET, as the decorator form does.
-func pyAddAPIRouteAt(code []string, i int, receiver string, names, routerPrefixes map[string]string) []Route {
+func pyAddAPIRouteAt(code []string, i int, receiver string, names map[string]string, routerPrefixes pyPrefixes) []Route {
 	call, _ := readBalancedParen(code, i, 25)
 	args := pyCallArgs(call)
 	routePath, dynamic, ok := pyPathArg(args, names)
@@ -1162,7 +1348,7 @@ func pyAddAPIRouteAt(code []string, i int, receiver string, names, routerPrefixe
 	if routePath == "" {
 		routePath = "/"
 	}
-	if pfx := routerPrefixes[receiver]; pfx != "" {
+	if pfx := routerPrefixes.at(i, receiver); pfx != "" {
 		routePath = joinRoutePath(pfx, routePath)
 	}
 	handler := ""
@@ -1377,21 +1563,8 @@ var expressClientReceivers = map[string]bool{
 // ---------------------------------------------------------------- NestJS
 
 var (
-	// @Controller('users') / @Controller() / @Controller({ path: 'users' }) /
-	// @Controller({ version: '1' }). The argument is mandatory: an
-	// @Controller(...) whose shape is not one of these is left to
-	// nestControllerAny below rather than matched here with an empty capture.
-	nestController = relazy.New(`^@Controller\s*\(\s*(?:['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `]|\{[^}]*path\s*:\s*['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `]|\{[^}]*\}|\))`)
-	// nestControllerAny matches any @Controller( call, including the shapes
-	// nestController does not read (an array of prefixes, an object wrapped
-	// across lines). It exists only to detect that miss.
-	nestControllerAny = relazy.New(`^@Controller\s*\(`)
-	nestVerbStart     = relazy.New(`^@(Get|Post|Put|Patch|Delete|All)\b`)
-	// @Get(':id') / @Post() / @Delete('x') / @All(). The argument is
-	// mandatory, same reasoning as nestController: a shape this does not
-	// read (an array, a template expression) simply does not match, and the
-	// decorator is skipped rather than reported at a guessed path.
-	nestVerb = relazy.New(`^@(Get|Post|Put|Patch|Delete|All)\s*\(\s*(?:['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `]|\))`)
+	nestController = relazy.New(`^@Controller\s*\(`)
+	nestVerbStart  = relazy.New(`^@(Get|Post|Put|Patch|Delete|All)\b`)
 	// The method declared under the decorator: `async findOne(`, `remove(`.
 	tsMethodDecl = relazy.New(`^\s*(?:public\s+|private\s+|protected\s+)?(?:async\s+)?(\w+)\s*\(`)
 	// A class declaration, which is what a pending @Controller attaches to.
@@ -1454,6 +1627,28 @@ func bracketDelta(s string) int {
 	return n
 }
 
+// nestPaths reads a @Controller's or verb decorator's paths: a string, a
+// constant, a list of either, or the path key of an options object. No argument
+// and no path key are the empty path; a path that is there and not known is
+// UnreadPart, never "".
+func nestPaths(dec string, consts func() *constSet) []readPath {
+	none := []readPath{{full: true}}
+	args := pyCallArgs(dec)
+	if len(args) == 0 {
+		return none
+	}
+	expr := args[0]
+	if strings.HasPrefix(expr, "{") {
+		ov := newCodeView(expr, scanJS)
+		ov.build()
+		var ok bool
+		if expr, ok = jsObjectValue(ov, scanArg{0, len(expr)}, "path"); !ok {
+			return none
+		}
+	}
+	return consts().pathList(expr)
+}
+
 // extractNest reads @Controller and the verb decorators beneath it.
 //
 // The class prefix is composed the way Spring's is, and for the same reason:
@@ -1464,7 +1659,14 @@ func bracketDelta(s string) int {
 // by the pass that sees the whole run (pipeline.nestGlobalPrefixes).
 func extractNest(lines []string) []Route {
 	var out []Route
-	prefix := ""
+	var set *constSet
+	consts := func() *constSet {
+		if set == nil {
+			set = readConsts(newCodeView(strings.Join(lines, "\n"), scanJS))
+		}
+		return set
+	}
+	var prefixes []readPath
 	// @Controller decorates the NEXT class and only that one. `pending` is
 	// set by the decorator and consumed by the class declaration that
 	// follows; a class declared without a pending @Controller ends the
@@ -1474,32 +1676,10 @@ func extractNest(lines []string) []Route {
 	inController := false
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "@Controller") {
-			if m := nestController.FindStringSubmatch(trimmed); m != nil {
-				prefix = m[1]
-				if prefix == "" {
-					prefix = m[2]
-				}
-				pending = true
-				continue
-			}
-			// Multi-line string argument: @Controller(\n 'users'\n)
-			if strings.Contains(trimmed, "(") && !strings.Contains(trimmed, "{") && !strings.Contains(trimmed, "[") {
-				fullDec, _ := readBalancedParen(lines, i, 10)
-				if m := nestController.FindStringSubmatch(fullDec); m != nil {
-					prefix = m[1]
-					if prefix == "" {
-						prefix = m[2]
-					}
-					pending = true
-					continue
-				}
-			}
-			if nestControllerAny.MatchString(trimmed) {
-				pending = false
-				inController = false
-				continue
-			}
+		if nestController.MatchString(trimmed) {
+			dec, _ := readBalancedParen(lines, i, 15)
+			prefixes, pending = nestPaths(dec, consts), true
+			continue
 		}
 		if tsClassDecl.MatchString(trimmed) {
 			inController, pending = pending, false
@@ -1508,22 +1688,12 @@ func extractNest(lines []string) []Route {
 		if !inController {
 			continue
 		}
-		if !nestVerbStart.MatchString(trimmed) {
+		vm := nestVerbStart.FindStringSubmatch(trimmed)
+		if vm == nil || !strings.Contains(trimmed, "(") {
 			continue
 		}
-		fullDec := trimmed
-		endLine := i
-		if strings.Contains(trimmed, "(") {
-			fullDec, endLine = readBalancedParen(lines, i, 15)
-		}
-		m := nestVerb.FindStringSubmatch(strings.TrimSpace(fullDec))
-		if m == nil {
-			// A verb decorator whose argument this scan does not read (an
-			// array, a template expression) is skipped the same way: no
-			// match, no guessed route.
-			continue
-		}
-		verb := strings.ToUpper(m[1])
+		fullDec, endLine := readBalancedParen(lines, i, 15)
+		verb := strings.ToUpper(vm[1])
 		if verb == "ALL" {
 			verb = ""
 		} else if !httpMethods[verb] {
@@ -1534,23 +1704,28 @@ func extractNest(lines []string) []Route {
 		// Try the rest of this line first; only fall back to scanning ahead
 		// when nothing follows the decorator's own closing paren.
 		handler := ""
+		own := balancedSegment(fullDec)
 		if endLine == i {
-			rest := strings.TrimLeft(trimmed[len(m[0]):], ") \t")
-			if mm := tsMethodDecl.FindStringSubmatch(rest); mm != nil {
+			if mm := tsMethodDecl.FindStringSubmatch(strings.TrimSpace(trimmed[min(len(own), len(trimmed)):])); mm != nil {
 				handler = mm[1]
 			}
 		}
 		if handler == "" {
 			handler = nestHandlerAfter(lines, endLine)
 		}
-		out = append(out, Route{
-			Method:     verb,
-			Path:       joinPath(prefix, m[2]),
-			Handler:    handler,
-			Framework:  FrameworkNest,
-			Line:       i + 1,
-			Confidence: model.ConfidenceHigh,
-		})
+		for _, prefix := range prefixes {
+			for _, p := range nestPaths(own, consts) {
+				out = append(out, Route{
+					Method:     verb,
+					Path:       joinPath(prefix.val, p.val),
+					Handler:    handler,
+					Framework:  FrameworkNest,
+					Line:       i + 1,
+					Confidence: model.ConfidenceHigh,
+					Unresolved: unreadNote(prefix, p, readPath{full: true}),
+				})
+			}
+		}
 	}
 	return out
 }
@@ -1574,13 +1749,6 @@ func handlerAfter(lines []string, from int, decl *relazy.Regexp) string {
 		// right: an endpoint whose handler is unknown is still a real endpoint,
 		// and naming the wrong function would be worse than naming none.
 		return ""
-	}
-	return ""
-}
-
-func firstQuoted(s string) string {
-	if m := quotedString.FindStringSubmatch(s); m != nil {
-		return m[1]
 	}
 	return ""
 }

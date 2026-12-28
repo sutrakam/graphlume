@@ -112,9 +112,11 @@ func MountPythonRouters(ctx context.Context, reg *registry.Registry, runID int64
 	// Which router each file's routes are declared on, read only for files
 	// that have a mounted router.
 	receivers := map[string]map[int]string{}
-	for n := range mounted {
-		if _, done := receivers[n.file]; !done {
-			receivers[n.file] = src.routers(n.file).Receivers
+	for _, nodes := range []map[mountNode]bool{bad, nodesOf(mounted)} {
+		for n := range nodes {
+			if _, done := receivers[n.file]; !done {
+				receivers[n.file] = src.routers(n.file).Receivers
+			}
 		}
 	}
 	mountedName := func(file string, line int, raw string) string {
@@ -136,8 +138,8 @@ func MountPythonRouters(ctx context.Context, reg *registry.Registry, runID int64
 	st.Ambiguous += expSt.Ambiguous
 
 	renames := map[int64]string{}
-	docs := map[int64]string{}
-	confs := map[int64]model.Confidence{}
+	notes := newMountNotes(ctx, reg, runID)
+	docs, confs := notes.docs, notes.confs
 	var derived []registry.DerivedEndpoint
 	for _, e := range endpoints {
 		if analyze.IsDerivedEndpointFQN(e.FQN) {
@@ -155,9 +157,12 @@ func MountPythonRouters(ctx context.Context, reg *registry.Registry, runID int64
 				confs[e.ID] = list[0].confidence
 			}
 			for _, x := range list[1:] {
-				doc := ""
+				doc := mountNote("", x.sig, false)
 				if x.runtime {
 					doc = api.RuntimeRouteDoc
+				}
+				if doc != "" && x.confidence == model.ConfidenceHigh {
+					x.confidence = model.ConfidenceMedium
 				}
 				derived = append(derived, registry.DerivedEndpoint{
 					Path: x.file, Line: x.line, Name: x.sig,
@@ -180,6 +185,7 @@ func MountPythonRouters(ctx context.Context, reg *registry.Registry, runID int64
 		if resolvedDoc != e.Doc {
 			docs[e.ID] = resolvedDoc
 		}
+		notes.set(e, raw, mountNote(raw, want, len(exp[e.ID]) == 0 && bad[mountNode{e.Path, receivers[e.Path][e.Line]}]))
 		if want != e.Name {
 			renames[e.ID] = want
 		}
@@ -196,10 +202,7 @@ func MountPythonRouters(ctx context.Context, reg *registry.Registry, runID int64
 		return st, err
 	}
 	st.ViewSets, st.UnresolvedViewSets, st.ViewsBound = vst.ViewSets, vst.Unresolved, vst.ViewsBound
-	if err := reg.SetEndpointDocs(ctx, docs); err != nil {
-		return st, err
-	}
-	if err := reg.SetEndpointConfidence(ctx, confs); err != nil {
+	if err := notes.write(); err != nil {
 		return st, err
 	}
 	n, err := reg.ReplaceDerivedEndpoints(ctx, runID, analyze.DerivedEndpointMarker, derived)
@@ -254,6 +257,14 @@ func pythonMountChains(mountFiles []registry.FileText, pyFiles []string) (map[mo
 	}
 
 	return resolveMountChainsFull(incoming, st)
+}
+
+func nodesOf(mounted map[mountNode]string) map[mountNode]bool {
+	out := make(map[mountNode]bool, len(mounted))
+	for n := range mounted {
+		out[n] = true
+	}
+	return out
 }
 
 // anyRouter stands for every router of a file, when a mount names a module
@@ -454,7 +465,7 @@ func MountExpressRouters(ctx context.Context, reg *registry.Registry, runID int6
 		parsed[mf.Path] = api.ExpressRouters([]byte(mf.Content))
 	}
 
-	mounted := map[mountNode]string{}
+	mounted, bad := map[mountNode]string{}, map[mountNode]bool{}
 	if len(mountFiles) > 0 {
 		paths, err := reg.FilePaths(ctx, runID)
 		if err != nil {
@@ -484,24 +495,44 @@ func MountExpressRouters(ctx context.Context, reg *registry.Registry, runID int6
 					continue
 				}
 				variable := read(target).RouterFor(export)
-				if variable == "" {
+				if variable == "" || m.Plugin {
 					variable = anyRouter
 				}
+				prefix := info.ResolvePrefix(m, func(imp api.JSImport, member string) (string, bool) {
+					from := api.ResolveJSModulePath(mf.Path, imp.Module, jsFiles)
+					if from == "" {
+						return "", false
+					}
+					return read(from).ExportedConst(imp, member)
+				})
 				child := mountNode{target, variable}
 				incoming[child] = append(incoming[child], mountEdge{
 					parent: mountNode{mf.Path, m.Parent},
-					prefix: joinPrefix(info.Prefixes[m.Parent], m.Prefix),
+					prefix: joinPrefix(info.Prefixes[m.Parent], prefix),
 				})
 			}
 		}
-		mounted, st = resolveMountChains(incoming, st)
+		// A router mounted on another of its own file is served wherever that
+		// one is.
+		isMounted := func(file string) func(string) bool {
+			return func(name string) bool { return len(incoming[mountNode{file, name}]) > 0 }
+		}
+		for _, edges := range incoming {
+			for i, e := range edges {
+				if root := read(e.parent.file).MountRoot(e.parent.variable, isMounted(e.parent.file)); root != "" {
+					edges[i].parent.variable = root
+				}
+			}
+		}
+		mounted, bad, st = resolveMountChainsFull(incoming, st)
 	}
 
-	nest, nestAmbiguous, err := nestGlobalPrefixes(ctx, reg, runID, endpoints)
+	nest, nestUnsure, nestAmbiguous, err := nestGlobalPrefixes(ctx, reg, runID, endpoints)
 	if err != nil {
 		return st, err
 	}
 	st.Ambiguous += nestAmbiguous
+	notes := newMountNotes(ctx, reg, runID)
 
 	renames := map[int64]string{}
 	for _, e := range endpoints {
@@ -510,41 +541,54 @@ func MountExpressRouters(ctx context.Context, reg *registry.Registry, runID int6
 			continue
 		}
 		want := raw
-		if prefix, ok := expressPrefixFor(mounted, read, e); ok {
-			if method, p, ok := strings.Cut(raw, " "); ok {
-				want = method + " " + api.JoinRoutePath(prefix, p)
-			}
+		prefix, several := expressPrefixFor(mounted, bad, read, e)
+		if prefix != "" {
+			want = underPrefix(raw, prefix)
 		}
 		if prefix, ok := nest[e.Path]; ok {
-			if method, p, ok := strings.Cut(want, " "); ok {
-				want = method + " " + api.JoinRoutePath(prefix, p)
-			}
+			want = underPrefix(want, prefix)
 		}
+		notes.set(e, raw, mountNote(raw, want, several || nestUnsure[e.Path]))
 		if want != e.Name {
 			renames[e.ID] = want
 		}
 	}
 	st.Renamed = len(renames)
+	if err := notes.write(); err != nil {
+		return st, err
+	}
 	return st, reg.RenameEndpoints(ctx, renames)
 }
 
 // expressPrefixFor is the mount prefix of the router an endpoint's route is
-// declared on, falling back to a mount of the whole file.
-func expressPrefixFor(mounted map[mountNode]string, read func(string) api.JSRouters, e registry.EndpointRow) (string, bool) {
-	if !mountedFile(mounted, e.Path) {
+// declared on, falling back to a mount of the whole file. several is true
+// when there is more than one and none was chosen.
+func expressPrefixFor(mounted map[mountNode]string, bad map[mountNode]bool, read func(string) api.JSRouters, e registry.EndpointRow) (prefix string, several bool) {
+	if !mountedFile(mounted, bad, e.Path) {
 		return "", false
 	}
-	if recv := read(e.Path).Receivers[e.Line]; recv != "" {
-		if p, ok := mounted[mountNode{e.Path, recv}]; ok {
-			return p, true
+	if info := read(e.Path); info.Receivers[e.Line] != "" {
+		recv := info.MountRoot(info.Receivers[e.Line], func(name string) bool {
+			n := mountNode{e.Path, name}
+			_, ok := mounted[n]
+			return ok || bad[n]
+		})
+		if recv != "" {
+			n := mountNode{e.Path, recv}
+			return mounted[n], bad[n]
 		}
 	}
-	p, ok := mounted[mountNode{e.Path, anyRouter}]
-	return p, ok
+	n := mountNode{e.Path, anyRouter}
+	return mounted[n], bad[n]
 }
 
-func mountedFile(mounted map[mountNode]string, file string) bool {
+func mountedFile(mounted map[mountNode]string, bad map[mountNode]bool, file string) bool {
 	for n := range mounted {
+		if n.file == file {
+			return true
+		}
+	}
+	for n := range bad {
 		if n.file == file {
 			return true
 		}
@@ -552,8 +596,9 @@ func mountedFile(mounted map[mountNode]string, file string) bool {
 	return false
 }
 
-// nestSetGlobalPrefix is app.setGlobalPrefix('api') or ('api', { ... }).
-var nestSetGlobalPrefix = regexp.MustCompile("\\.setGlobalPrefix\\(\\s*['\"`]([^'\"`]*)['\"`]\\s*([,)])")
+// nestSetGlobalPrefix is app.setGlobalPrefix('api') or ('api', { ... }), with
+// any expression for the prefix.
+var nestSetGlobalPrefix = regexp.MustCompile("\\.setGlobalPrefix\\(\\s*((?:'[^']*'|\"[^\"]*\"|`[^`]*`|\\([^()]*\\)|[^,()'\"`])+?)\\s*([,)])")
 
 // nestGlobalPrefixes finds, for each NestJS controller file that declares
 // endpoints, the global prefix its application sets with app.setGlobalPrefix.
@@ -567,15 +612,16 @@ var nestSetGlobalPrefix = regexp.MustCompile("\\.setGlobalPrefix\\(\\s*['\"`]([^
 //
 // A call with options (`{ exclude: [...] }`) serves some routes without the
 // prefix, which the options decide and this does not read; it is counted as
-// ambiguous and applied to none. So is an application that sets two.
-func nestGlobalPrefixes(ctx context.Context, reg *registry.Registry, runID int64, endpoints []registry.EndpointRow) (map[string]string, int, error) {
+// ambiguous and applied to none. So is an application that sets two. The files
+// of both are in unsure.
+func nestGlobalPrefixes(ctx context.Context, reg *registry.Registry, runID int64, endpoints []registry.EndpointRow) (prefixes map[string]string, unsure map[string]bool, ambiguous int, err error) {
 	boots, err := reg.JSFilesMatching(ctx, runID, `content : "setglobalprefix"`)
 	if err != nil || len(boots) == 0 {
-		return nil, 0, err
+		return nil, nil, 0, err
 	}
 	paths, err := reg.FilePaths(ctx, runID)
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, 0, err
 	}
 	manifests := map[string]bool{}
 	for _, p := range paths {
@@ -599,7 +645,6 @@ func nestGlobalPrefixes(ctx context.Context, reg *registry.Registry, runID int64
 		return d
 	}
 
-	ambiguous := 0
 	byRoot := map[string]string{}
 	bad := map[string]bool{}
 	for _, b := range boots {
@@ -608,22 +653,21 @@ func nestGlobalPrefixes(ctx context.Context, reg *registry.Registry, runID int64
 		}
 		for _, m := range nestSetGlobalPrefix.FindAllStringSubmatch(b.Content, -1) {
 			root := appRoot(b.Path)
-			if m[2] == "," || (byRoot[root] != "" && byRoot[root] != m[1]) {
+			prefix := api.JSPathValue(b.Content, m[1])
+			if m[2] == "," || (byRoot[root] != "" && byRoot[root] != prefix) {
 				bad[root] = true
 				continue
 			}
-			byRoot[root] = m[1]
+			byRoot[root] = prefix
 		}
 	}
 	for root := range bad {
-		delete(byRoot, root)
+		byRoot[root] = ""
 		ambiguous++
-	}
-	if len(byRoot) == 0 {
-		return nil, ambiguous, nil
 	}
 
 	out := map[string]string{}
+	unsure = map[string]bool{}
 	checked := map[string]bool{}
 	for _, e := range endpoints {
 		if checked[e.Path] {
@@ -636,7 +680,7 @@ func nestGlobalPrefixes(ctx context.Context, reg *registry.Registry, runID int64
 				root, prefix = r, p
 			}
 		}
-		if prefix == "" {
+		if prefix == "" && !bad[root] {
 			continue
 		}
 		// Only controllers: an Express or Next route in the same package is
@@ -645,7 +689,11 @@ func nestGlobalPrefixes(ctx context.Context, reg *registry.Registry, runID int64
 		if err != nil || !strings.Contains(content, "@Controller") {
 			continue
 		}
+		if bad[root] {
+			unsure[e.Path] = true
+			continue
+		}
 		out[e.Path] = prefix
 	}
-	return out, ambiguous, nil
+	return out, unsure, ambiguous, nil
 }

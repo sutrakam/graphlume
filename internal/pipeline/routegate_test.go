@@ -19,6 +19,9 @@ func TestRouteDeclarationPatterns(t *testing.T) {
 		{"app.get('/health', h)", false, true},
 		{"router.use('/api', sub)", false, true},
 		{"const r = express.Router()", false, true},
+		{"app.use(BASE, users)", false, true},
+		{"fastify.register(users, { prefix })", false, true},
+		{"export const API = '/api/v1';", false, true},
 		{"const v = map.get(key); obj.post = 1", false, false},
 	} {
 		re := routeDeclJS

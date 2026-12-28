@@ -28,7 +28,7 @@ func mcpPath(tool string) string { return "/mcp/tools/" + tool }
 
 var (
 	// FastAPI / Starlette: @app.websocket("/ws/x"), @router.websocket_route("/x")
-	wsPyRoute = relazy.New(`^\s*@\w+\.websocket(?:_route)?\s*\(\s*["']([^"']+)["']`)
+	wsPyRoute = relazy.New(`^\s*@(\w+)\.websocket(?:_route)?\s*\(`)
 	// Spring: @ServerEndpoint("/ws/x"); registry.addHandler(handler, "/ws/x")
 	wsJavaEndpoint = relazy.New(`@ServerEndpoint\s*\(\s*(?:value\s*=\s*)?"([^"]+)"`)
 	wsJavaHandler  = relazy.New(`\.addHandler\s*\(\s*(\w+)[^,]*,\s*"([^"]+)"`)
@@ -69,6 +69,7 @@ func extractWebSocketRoutes(lang string, lines []string) []Route {
 		}
 		out = append(out, Route{Method: "WS", Path: path, Handler: handler, Framework: FrameworkWebSocket, Line: line, Confidence: model.ConfidenceHigh})
 	}
+	var pyPrefixes, pyNames map[string]string
 	for i, line := range lines {
 		if isComment(line) {
 			continue
@@ -83,7 +84,19 @@ func extractWebSocketRoutes(lang string, lines []string) []Route {
 						break
 					}
 				}
-				add(m[1], name, i+1)
+				if pyPrefixes == nil {
+					code := pyCodeLines(lines)
+					pyPrefixes, pyNames = pyRouterPrefixes(code), pyStringConsts(code)
+				}
+				dec, _ := readBalancedParen(lines, i, 10)
+				expr, ok := pyPathExpr(pyCallArgs(dec))
+				if !ok {
+					continue
+				}
+				p := pyReadPath(expr, pyNames)
+				add(joinRoutePath(pyPrefixes[m[1]], p.val), name, i+1)
+				out[len(out)-1].Router = m[1]
+				out[len(out)-1].Unresolved = unreadNote(readPath{full: true}, p, readPath{full: true})
 			}
 		case "java":
 			if m := wsJavaEndpoint.FindStringSubmatch(line); m != nil {

@@ -83,6 +83,8 @@ func MountGoRouters(ctx context.Context, reg *registry.Registry, runID int64) (R
 	}
 
 	incoming := map[mountNode][]mountEdge{}
+	// unsure holds the functions a call under a prefix may have meant.
+	unsure := map[mountNode]bool{}
 	for _, p := range paths {
 		if capability.IsTestPath(p) {
 			continue // a test's own router, not where the service serves it
@@ -119,6 +121,11 @@ func MountGoRouters(ctx context.Context, reg *registry.Registry, runID int64) (R
 					if !ok {
 						if len(byName[c.Func]) > 1 {
 							st.Ambiguous++
+							for _, k := range byName[c.Func] {
+								if c.Arg.Prefix != "" {
+									unsure[mountNode{k.dir, k.name}] = true
+								}
+							}
 						}
 						continue
 					}
@@ -140,31 +147,36 @@ func MountGoRouters(ctx context.Context, reg *registry.Registry, runID int64) (R
 			}
 		}
 	}
-	mounted, st := resolveMountChains(incoming, st)
+	mounted, bad, st := resolveMountChainsFull(incoming, st)
 
 	renames := map[int64]string{}
+	notes := newMountNotes(ctx, reg, runID)
 	for _, e := range endpoints {
 		raw, ok := strings.CutPrefix(e.FQN, e.Path+"#")
 		if !ok {
 			continue
 		}
-		want := raw
+		want, several := raw, false
 		if f, ok := parsed[e.Path]; ok {
 			if site, ok := f.Routes[e.Line]; ok {
 				if fn := f.Funcs[site.Func]; fn != nil && carries(fn, site.Var) {
-					if prefix, ok := mounted[mountNode{path.Dir(e.Path), fn.Key()}]; ok {
-						if method, p, ok := strings.Cut(raw, " "); ok {
-							want = method + " " + api.JoinRoutePath(prefix, p)
-						}
+					node := mountNode{path.Dir(e.Path), fn.Key()}
+					if prefix, ok := mounted[node]; ok {
+						want = underPrefix(raw, prefix)
 					}
+					several = bad[node] || unsure[node] && len(incoming[node]) == 0
 				}
 			}
 		}
+		notes.set(e, raw, mountNote(raw, want, several))
 		if want != e.Name {
 			renames[e.ID] = want
 		}
 	}
 	st.Renamed = len(renames)
+	if err := notes.write(); err != nil {
+		return st, err
+	}
 	return st, reg.RenameEndpoints(ctx, renames)
 }
 

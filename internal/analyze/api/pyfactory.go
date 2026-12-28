@@ -269,11 +269,10 @@ func pyFactoryCalls(code []string, factories []PyFactory, consts map[string]stri
 				}
 			}
 			if c.Callee != "" {
-				if p, dyn, ok := pyStringExpr(c.Prefix, consts); c.Prefix != "" {
-					if !ok || dyn {
-						continue // a prefix read at run time: the mount is not known
-					}
-					c.Prefix = p
+				if c.Prefix == "None" {
+					c.Prefix = ""
+				} else if c.Prefix != "" {
+					c.Prefix = pyReadPath(c.Prefix, consts).val
 				}
 				add(c, i)
 				// with_deps(build_router(...), ...): the wrapped call too.
@@ -322,7 +321,7 @@ func pyInlineCallParts(expr string) (string, []string) {
 // any path built from a parameter takes the argument the call passes.
 // routerArg is, for a factory that declares routes on a parameter, the
 // caller's expression for that parameter. ok is false when the call does not
-// say which router it fills, or passes a prefix not built from literals.
+// say which router it fills; a prefix not built from literals is UnreadPart.
 func ExpandPyFactory(src []byte, name string, args []string, callerNames map[string]string) (routes []Route, routerArg string, ok bool) {
 	code := pyCodeLines(strings.Split(string(src), "\n"))
 	info := pythonRoutersOf(code)
@@ -377,13 +376,9 @@ func ExpandPyFactory(src []byte, name string, args []string, callerNames map[str
 	names := pyMergeNames(info.Consts, bound)
 	prefix := ""
 	if f.Returns && f.Prefix != "" {
-		p, dyn, ok := pyStringExpr(f.Prefix, names)
-		if !ok || dyn {
-			return nil, routerArg, false
-		}
-		prefix = p
+		prefix = pyReadPath(f.Prefix, names).val
 	}
-	for _, r := range pyScanRoutes(code, f.start, f.end, names, map[string]string{f.Router: prefix}, nil) {
+	for _, r := range pyScanRoutes(code, f.start, f.end, names, pyPrefixes{file: map[string]string{f.Router: prefix}}, nil) {
 		if r.Router != f.Router {
 			continue
 		}

@@ -28,8 +28,16 @@ type JSMount struct {
 	Child string
 	// ChildModule is the module of `app.use('/x', require('./x'))`.
 	ChildModule string
-	Prefix      string
-	Line        int
+	// Prefix is the literal or constant path; a part of it the file does not
+	// give is UnreadPart, and Expr is then the expression, for the pass that
+	// has the other modules' constants.
+	Prefix string
+	Expr   string
+	Line   int
+	// Plugin marks a Fastify register(): the child is a function, and every
+	// route of its module is served under the prefix.
+	Plugin bool
+	at     int
 }
 
 // JSImport is one name an import or require binds. Name is the export it
@@ -55,6 +63,12 @@ type JSRouters struct {
 	Default string
 	// Exports maps an exported name to the local variable it exports.
 	Exports map[string]string
+	// Parents maps a router to the one it is mounted on in the same file.
+	Parents map[string]string
+	// Consts is the file's string constants, `NAME` and `OBJECT.KEY`.
+	Consts map[string]string
+	// plugins is where the file's Fastify plugins are written.
+	plugins *jsPluginScopes
 }
 
 var (
@@ -104,12 +118,18 @@ func ExpressRouters(src []byte) JSRouters {
 			}
 		}
 	}
-	mounts, defaultChain := jsUseMounts(string(src))
+	v := newCodeView(string(src), scanJS)
+	consts := readConsts(v)
+	out.Consts = consts.values()
+	hono := honoImport.MatchString(string(src))
+	own, derived := jsOwnPrefixes(v, consts, koaRouterImport.MatchString(string(src)), hono)
+	mounts, defaultChain := jsUseMounts(v, consts, hono)
+	mounts = withoutHelperBodies(append(derived, mounts...), lines)
 	if defaultChain && out.Default == "" {
 		out.Default = defaultRouter
 	}
 	out.Mounts = append(out.Mounts, mounts...)
-	out.Mounts = append(out.Mounts, helperMounts(lines)...)
+	out.Mounts = append(out.Mounts, helperMounts(lines, consts)...)
 	// A route call the formatter wrapped, or one chained on another
 	// (`Router().get(...)\n  .post(...)`), is on a line the scan above
 	// does not see.
@@ -118,13 +138,10 @@ func ExpressRouters(src []byte) JSRouters {
 			out.Receivers[line] = recv
 		}
 	}
-	// In-file prefixes, applied in source order so a chain declared top-down
-	// composes: app.use('/api', api); api.use('/v1', v1).
-	for _, m := range out.Mounts {
-		if m.Child != "" && !strings.Contains(m.Child, ".") {
-			out.Prefixes[m.Child] = joinRoutePath(out.Prefixes[m.Parent], m.Prefix)
-		}
-	}
+	out.Prefixes, out.Parents = jsInFilePrefixes(out.Mounts, own)
+	var registered []JSMount
+	out.plugins, registered = jsPlugins(v, consts, out.Imports)
+	out.Mounts = append(out.Mounts, registered...)
 	return out
 }
 

@@ -11,7 +11,7 @@ var (
 	// A file naming Fastify itself or one of its plugin packages
 	// (`fastify-plugin`, `fastify-piscina`, `@fastify/env`).
 	fastifyImport = relazy.New(`['"](?:fastify(?:-[\w-]+)?|@fastify/[\w-]+)['"]`)
-	fastifyURL    = relazy.New(`^(?:url|path)\s*:\s*['"]([^'"]+)['"]\s*$`)
+	fastifyURL    = relazy.New(`^(?:url|path)\s*:\s*(\S[\s\S]*)$`)
 	fastifyMethod = relazy.New(`^method\s*:\s*(?:\[([^\]]*)\]|['"](\w+)['"])\s*$`)
 	fastifyHandle = relazy.New(`^handler\s*:\s*([A-Za-z_$][\w$.]*)\s*$`)
 	// `handler (req, reply) {` and `async handler(req, reply) {`.
@@ -52,6 +52,8 @@ func extractFastify(lines []string) []Route {
 		prefix = m[1]
 	}
 	v := newCodeView(src, scanJS)
+	consts := readConsts(v)
+	plugins := ExpressRouters([]byte(src)).plugins
 	var out []Route
 	for _, c := range v.allCalls() {
 		if c.Name != "route" || len(c.Args) != 1 || c.RecvStart >= c.NameStart {
@@ -65,14 +67,15 @@ func extractFastify(lines []string) []Route {
 		if v.code[obj.Start] != '{' {
 			continue
 		}
-		var path, handler string
+		var path readPath
+		var handler string
 		var methods []string
 		var inline inlineAt
 		hasHandler := false
 		for _, kv := range v.splitArgs(obj.Start+1, obj.End-1) {
 			text := strings.TrimSpace(v.arg(kv))
 			if m := fastifyURL.FindStringSubmatch(text); m != nil {
-				path = m[1]
+				path = consts.path(m[1])
 			}
 			if m := fastifyMethod.FindStringSubmatch(text); m != nil {
 				methods = m[2:3]
@@ -112,23 +115,22 @@ func extractFastify(lines []string) []Route {
 				inline = v.inlineSpanAt(value)
 			}
 		}
-		if path == "" || len(methods) == 0 || strings.Contains(path, "${") {
+		if path.val == "" || len(methods) == 0 {
 			continue
 		}
 		if !named && (!instances[recv] || !hasHandler) {
 			continue
 		}
-		if prefix != "" {
-			path = joinRoutePath(prefix, path)
-		}
+		full := joinRoutePath(joinRoutePath(plugins.prefix(c.NameStart), prefix), path.val)
 		for _, m := range methods {
 			verb := strings.ToUpper(m)
 			if !httpMethods[verb] {
 				continue
 			}
 			r := Route{
-				Method: verb, Path: path, Handler: handler,
-				Framework: FrameworkFastify, Line: v.line(c.NameStart), Confidence: model.ConfidenceHigh,
+				Method: verb, Path: full, Handler: handler,
+				Unresolved: unreadNote(readPath{full: true}, path, readPath{full: true}),
+				Framework:  FrameworkFastify, Line: v.line(c.NameStart), Confidence: model.ConfidenceHigh,
 			}
 			r.setInline(inline)
 			out = append(out, r)

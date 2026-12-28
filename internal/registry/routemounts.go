@@ -59,7 +59,7 @@ type EndpointRow struct {
 	FQN  string
 	Path string
 	Line int
-	// Handler and Doc are read by PythonEndpoints only.
+	// Handler is read by PythonEndpoints only.
 	Handler    string
 	Doc        string
 	Confidence model.Confidence
@@ -90,12 +90,14 @@ func (r *Registry) PythonEndpoints(ctx context.Context, runID int64) ([]Endpoint
 	return out, rows.Err()
 }
 
-// ExpressMountFiles returns the indexed JS/TS files that may mount an Express
-// router: those that call use() and import something. "use" is a common word,
+// ExpressMountFiles returns the indexed JS/TS files that may mount a router:
+// those that call use(), Fastify's register() or Hono's route() and import
+// something. "use" is a common word,
 // so the extension is filtered in SQL rather than after every matching file's
 // text has been read.
 func (r *Registry) ExpressMountFiles(ctx context.Context, runID int64) ([]FileText, error) {
-	whole, err := r.chunkedFilesHoldingJSON(ctx, runID, [][]string{{"use", "require"}, {"use", "import"}})
+	whole, err := r.chunkedFilesHoldingJSON(ctx, runID, [][]string{
+		{"use", "require"}, {"use", "import"}, {"register", "require"}, {"register", "import"}, {"route", "import"}, {"route", "require"}})
 	if err != nil {
 		return nil, fmt.Errorf("registry: express mount files: %w", err)
 	}
@@ -107,7 +109,7 @@ func (r *Registry) ExpressMountFiles(ctx context.Context, runID int64) ([]FileTe
 		   AND f.index_run_id = ?
 		   AND `+jsPathSQL+`
 		 ORDER BY f.path`,
-		`content : "use" AND (content : "require" OR content : "import")`, whole, runID)
+		`(content : "use" OR content : "register" OR content : "route") AND (content : "require" OR content : "import")`, whole, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: express mount files: %w", err)
 	}
@@ -128,7 +130,7 @@ func (r *Registry) ExpressMountFiles(ctx context.Context, runID int64) ([]FileTe
 // ExpressEndpoints returns every endpoint the run's JS/TS files declare.
 func (r *Registry) ExpressEndpoints(ctx context.Context, runID int64) ([]EndpointRow, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT s.id, s.name, s.fqn, f.path, s.start_line
+		SELECT s.id, s.name, s.fqn, f.path, s.start_line, COALESCE(s.doc, ''), COALESCE(s.confidence, '')
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
 		 WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package')
@@ -142,7 +144,7 @@ func (r *Registry) ExpressEndpoints(ctx context.Context, runID int64) ([]Endpoin
 	var out []EndpointRow
 	for rows.Next() {
 		var e EndpointRow
-		if err := rows.Scan(&e.ID, &e.Name, &e.FQN, &e.Path, &e.Line); err != nil {
+		if err := rows.Scan(&e.ID, &e.Name, &e.FQN, &e.Path, &e.Line, &e.Doc, &e.Confidence); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -245,7 +247,7 @@ func (r *Registry) GoRouterFiles(ctx context.Context, runID int64) ([]FileText, 
 // GoEndpoints returns every endpoint the run's Go files declare.
 func (r *Registry) GoEndpoints(ctx context.Context, runID int64) ([]EndpointRow, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT s.id, s.name, s.fqn, f.path, s.start_line
+		SELECT s.id, s.name, s.fqn, f.path, s.start_line, COALESCE(s.doc, ''), COALESCE(s.confidence, '')
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
 		 WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package') AND f.path LIKE '%.go'
@@ -258,7 +260,7 @@ func (r *Registry) GoEndpoints(ctx context.Context, runID int64) ([]EndpointRow,
 	var out []EndpointRow
 	for rows.Next() {
 		var e EndpointRow
-		if err := rows.Scan(&e.ID, &e.Name, &e.FQN, &e.Path, &e.Line); err != nil {
+		if err := rows.Scan(&e.ID, &e.Name, &e.FQN, &e.Path, &e.Line, &e.Doc, &e.Confidence); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -523,7 +525,7 @@ func (r *Registry) SetEndpointConfidence(ctx context.Context, conf map[int64]mod
 // at run time with a path the index could not read.
 func (r *Registry) RuntimeRoutes(ctx context.Context, runID int64, doc string) ([]EndpointRow, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT s.id, s.name, s.fqn, f.path, s.start_line
+		SELECT s.id, s.name, s.fqn, f.path, s.start_line, COALESCE(s.doc, ''), COALESCE(s.confidence, '')
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
 		 WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package') AND s.doc = ?
@@ -536,7 +538,7 @@ func (r *Registry) RuntimeRoutes(ctx context.Context, runID int64, doc string) (
 	var out []EndpointRow
 	for rows.Next() {
 		var e EndpointRow
-		if err := rows.Scan(&e.ID, &e.Name, &e.FQN, &e.Path, &e.Line); err != nil {
+		if err := rows.Scan(&e.ID, &e.Name, &e.FQN, &e.Path, &e.Line, &e.Doc, &e.Confidence); err != nil {
 			return nil, err
 		}
 		out = append(out, e)

@@ -27,17 +27,20 @@ var (
 // `api.use(users)` and `app.use(routes.routes())`). It also reports the
 // variable the module exports as its default when that is a router made in
 // place.
-func jsUseMounts(src string) (mounts []JSMount, defaultIsChain bool) {
-	if !strings.Contains(src, "use") {
+//
+// Hono mounts with `app.route('/x', sub)`, which Express's one-argument
+// route('/x') is not; it is read only in a file that imports Hono.
+func jsUseMounts(v *codeView, consts *constSet, hono bool) (mounts []JSMount, defaultIsChain bool) {
+	if !strings.Contains(v.src, "use") && !hono {
 		return nil, false
 	}
-	v := newCodeView(src, scanJS)
 	calls := v.allCalls()
+	firsts := v.firsts()
 	for i, c := range calls {
-		if c.Name != "use" || c.RecvStart >= c.NameStart || len(c.Args) == 0 {
+		if c.Name != "use" && !(hono && c.Name == "route" && len(c.Args) == 2) || c.RecvStart >= c.NameStart || len(c.Args) == 0 {
 			continue
 		}
-		parent := jsChainOwner(v, i)
+		parent := jsChainOwner(v, calls[firsts[i]])
 		if parent == "" {
 			continue
 		}
@@ -48,6 +51,11 @@ func jsUseMounts(src string) (mounts []JSMount, defaultIsChain bool) {
 		for k, a := range c.Args {
 			args[k] = strings.TrimSpace(v.arg(a))
 		}
+		// koa-router's allowedMethods() answers OPTIONS for the router mounted
+		// beside it; it is not what is mounted.
+		for len(args) > 1 && strings.HasSuffix(args[len(args)-1], ".allowedMethods()") {
+			args = args[:len(args)-1]
+		}
 		m := JSMount{Parent: parent, Line: v.line(c.NameStart)}
 		rest := args
 		if q := jsQuoted.FindStringSubmatch(args[0]); q != nil {
@@ -56,9 +64,17 @@ func jsUseMounts(src string) (mounts []JSMount, defaultIsChain bool) {
 			}
 			m.Prefix, rest = q[1], args[1:]
 		} else if len(args) > 1 {
-			// use(prefix, router) with the prefix held in a variable: the
-			// path is not known here (mount helpers are read elsewhere).
-			continue
+			// use(PREFIX, router), or use(middleware, router). A prefix that
+			// is not known here is kept as unread: dropping the mount left the
+			// router's routes at "/", a path the application does not serve.
+			p, isPrefix := jsMountPrefix(args[0], consts)
+			if !isPrefix {
+				continue
+			}
+			m.Prefix, rest = p.val, args[1:]
+			if !p.full {
+				m.Expr = args[0]
+			}
 		}
 		last := strings.TrimSpace(rest[len(rest)-1])
 		if r := jsInlineRequire.FindStringSubmatch(last); r != nil {
@@ -83,8 +99,8 @@ func jsUseMounts(src string) (mounts []JSMount, defaultIsChain bool) {
 // chain starts from (`app`, `api`), or, for a router made in place
 // (`Router().use(...)`, `new Router().use(...)`), the variable the chain is
 // assigned to, or defaultRouter when the module exports it.
-func jsChainOwner(v *codeView, i int) string {
-	root := v.chainRoot(i)
+func jsChainOwner(v *codeView, first scanCall) string {
+	root := v.recv(first)
 	if root != "" {
 		root = strings.TrimPrefix(root, "this.")
 		if jsIdentPath.MatchString(root) && !strings.Contains(root, ".") {
@@ -92,16 +108,12 @@ func jsChainOwner(v *codeView, i int) string {
 		}
 		return ""
 	}
-	first := v.calls[v.chain(i)[0]]
 	if first.Name != "Router" && first.Name != "express" && !strings.HasSuffix(v.text(first.RecvStart, first.NameStart), "express.") {
 		return ""
 	}
-	head := v.text(0, first.RecvStart)
+	head := v.text(first.RecvStart-400, first.RecvStart)
 	if k := strings.LastIndexAny(head, ";}\n"); k >= 0 && k < len(head)-200 {
 		head = head[k:]
-	}
-	if len(head) > 400 {
-		head = head[len(head)-400:]
 	}
 	if m := jsAssignHead.FindStringSubmatch(head); m != nil {
 		return m[1]

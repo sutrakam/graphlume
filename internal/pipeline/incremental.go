@@ -1103,12 +1103,19 @@ func Incremental(
 	return stats, nil
 }
 
-// routeDeclPy and routeDeclJS find what makes a file matter to the route
+// The routeDecl patterns find what makes a file matter to the route
 // mount pass: a route declared on a receiver, a router created or mounted.
 var (
 	routeDeclPy = regexp.MustCompile(`include_router|register_blueprint|add_api_route|add_url_rule|APIRouter|Blueprint|` +
 		`@[\w.]+\.(?:get|post|put|patch|delete|head|options|route|api_route|websocket)\s*\(`)
-	routeDeclJS = regexp.MustCompile(`\.(?:use|get|post|put|patch|delete|all|route)\s*\(\s*['"\x60/]|express|Router\s*\(`)
+	// A mount's prefix may be a name, and the name's value in a file that
+	// holds nothing but path constants.
+	routeDeclJS = regexp.MustCompile(`\.(?:use|get|post|put|patch|delete|all|route)\s*\(\s*['"\x60/]|express|Router\s*\(|` +
+		`\.(?:use|register|route|basePath|prefix|setGlobalPrefix)\s*\(|[=:]\s*['"\x60]/`)
+	routeDeclRust   = regexp.MustCompile(`\.(?:nest|merge|service|configure|mount|route)\s*\(|#\[(?:\w+::)?(?:get|post|put|patch|delete)\b`)
+	routeDeclKotlin = regexp.MustCompile(`io\.ktor|\bRoute\.\w`)
+	routeDeclPHP    = regexp.MustCompile(`Route::|\bRoute\s*\(|withRouting|base_path`)
+	routeDeclYAML   = regexp.MustCompile(`\bresource\s*:`)
 )
 
 // withEventRereads returns changes with every unchanged file whose event
@@ -1155,7 +1162,7 @@ func withEventRereads(ctx context.Context, reg *registry.Registry, runID int64, 
 	return rereads, out, nil
 }
 
-// routeMountTouched reports whether any changed Python or JavaScript file
+// routeMountTouched reports whether any changed source file
 // declares, creates or mounts routes, in its indexed text (before) or on disk
 // (after), or held endpoints in the index. A file that does none of these
 // cannot move a mount prefix. A deleted or added file counts when its one
@@ -1169,8 +1176,16 @@ func routeMountTouched(ctx context.Context, reg *registry.Registry, runID int64,
 		switch path.Ext(ch.Path) {
 		case ".py":
 			re = routeDeclPy
-		case ".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs":
+		case ".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs", ".mts", ".cts":
 			re = routeDeclJS
+		case ".rs":
+			re = routeDeclRust
+		case ".kt":
+			re = routeDeclKotlin
+		case ".php":
+			re = routeDeclPHP
+		case ".yaml", ".yml":
+			re = routeDeclYAML
 		default:
 			continue
 		}

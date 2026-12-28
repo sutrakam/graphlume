@@ -15,7 +15,12 @@ import (
 // bodies are skipped.
 
 var (
-	phxScope    = relazy.New(`^scope\b\s*\(?\s*(?:"([^"]*)")?\s*,?\s*([A-Z][\w.]*)?`)
+	phxScope    = relazy.New(`^scope\b\s*\(?\s*(.*)$`)
+	phxAlias    = relazy.New(`^(?:alias:\s*)?([A-Z][\w.]*)`)
+	phxAttr     = relazy.New(`^@(\w+)\s+"([^"]*)"\s*$`)
+	phxInterp   = relazy.New(`#\{[^}]*\}`)
+	phxDoTail   = relazy.New(`\)?\s*\bdo\s*$`)
+	phxKeyword  = relazy.New(`^(\w+):\s+(.*)$`)
 	phxVerb     = relazy.New(`^(get|post|put|patch|delete)\s*\(?\s*"([^"]*)"\s*,\s*([A-Z][\w.]*)\s*,\s*:(\w+)`)
 	phxLive     = relazy.New(`^live\s*\(?\s*"([^"]*)"\s*,\s*([A-Z][\w.]*)`)
 	phxResource = relazy.New(`^resources\s*\(?\s*"([^"]*)"\s*,\s*([A-Z][\w.]*)(.*)$`)
@@ -46,9 +51,47 @@ func phxModule(alias, ctrl string) string {
 	return alias + "." + ctrl
 }
 
+// phxScopeArgs reads a scope's path and alias, given in place or by keyword.
+// A path that is neither a string nor a module attribute holding one is
+// UnreadPart.
+func phxScopeArgs(rest string, attrs map[string]string) (p, alias string) {
+	value := func(expr string) string {
+		expr = strings.TrimSpace(expr)
+		if name, ok := strings.CutPrefix(expr, "@"); ok {
+			if v, ok := attrs[name]; ok {
+				return v
+			}
+		}
+		if len(expr) > 1 && expr[0] == '"' && strings.IndexByte(expr[1:], '"') == len(expr)-2 {
+			return phxInterp.ReplaceAllString(expr[1:len(expr)-1], UnreadPart)
+		}
+		return UnreadPart
+	}
+	for i, a := range splitTopLevelArgs(phxDoTail.ReplaceAllString(rest, "") + ")") {
+		if kw := phxKeyword.FindStringSubmatch(a); kw != nil {
+			switch kw[1] {
+			case "path":
+				p = value(kw[2])
+			case "alias":
+				if m := phxAlias.FindStringSubmatch(kw[2]); m != nil {
+					alias = m[1]
+				}
+			}
+			continue
+		}
+		if m := phxAlias.FindStringSubmatch(a); m != nil {
+			alias = m[1]
+		} else if i == 0 {
+			p = value(a)
+		}
+	}
+	return p, alias
+}
+
 func extractPhoenix(lines []string) []Route {
 	var out []Route
 	stack := []phxFrame{{}}
+	attrs := map[string]string{} // the module's string attributes: @base "/api"
 	for i, raw := range lines {
 		line := strings.TrimSpace(raw)
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -58,6 +101,10 @@ func extractPhoenix(lines []string) []Route {
 			if len(stack) > 1 {
 				stack = stack[:len(stack)-1]
 			}
+			continue
+		}
+		if m := phxAttr.FindStringSubmatch(line); m != nil {
+			attrs[m[1]] = m[2]
 			continue
 		}
 		cur := stack[len(stack)-1]
@@ -74,11 +121,12 @@ func extractPhoenix(lines []string) []Route {
 			next.skip = true
 		case strings.HasPrefix(line, "scope"):
 			if m := phxScope.FindStringSubmatch(line); m != nil {
-				if m[1] != "" {
-					next.base = webJoin(cur.base, m[1])
+				p, alias := phxScopeArgs(m[1], attrs)
+				if p != "" {
+					next.base = webJoin(cur.base, p)
 				}
-				if m[2] != "" {
-					next.alias = phxModule(cur.alias, m[2])
+				if alias != "" {
+					next.alias = phxModule(cur.alias, alias)
 				}
 			}
 		case cur.skip:

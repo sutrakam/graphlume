@@ -696,18 +696,18 @@ export class RootController {
 	}
 }
 
-// An argument shape extractNest cannot read — an array of prefixes, an
-// object wrapped across lines — must be skipped rather than matched with an
-// empty capture: a guessed prefix produces a route that does not exist.
-func TestNestSkipsShapesItCannotRead(t *testing.T) {
+// An array of prefixes or paths is a route for each, an object wrapped across
+// lines keeps its path, and a value the file does not give is shown as unread:
+// none of them is an empty prefix, which is a route that does not exist.
+func TestNestReadsEveryArgumentShape(t *testing.T) {
 	t.Run("verb argument is an array", func(t *testing.T) {
 		src := `@Controller('u')
 export class C {
   @Get(['a', 'b'])
   list() {}
 }`
-		if routes := Extract("a.ts", []byte(src)); len(routes) != 0 {
-			t.Errorf("array-argument @Get produced routes: %v", signatures(routes))
+		if got := routeLines(t, "a.ts", src); strings.Join(got, ",") != "GET /u/a,GET /u/b" {
+			t.Errorf("got %v", got)
 		}
 	})
 
@@ -717,8 +717,8 @@ export class C {
   @Get('x')
   x() {}
 }`
-		if routes := Extract("a.ts", []byte(src)); len(routes) != 0 {
-			t.Errorf("array-argument @Controller produced routes: %v", signatures(routes))
+		if got := routeLines(t, "a.ts", src); strings.Join(got, ",") != "GET /a/x,GET /b/x" {
+			t.Errorf("got %v", got)
 		}
 	})
 
@@ -730,8 +730,25 @@ export class C {
   @Get('x')
   x() {}
 }`
-		if routes := Extract("a.ts", []byte(src)); len(routes) != 0 {
-			t.Errorf("wrapped @Controller produced routes: %v", signatures(routes))
+		if got := routeLines(t, "a.ts", src); strings.Join(got, ",") != "GET /multi/x" {
+			t.Errorf("got %v", got)
+		}
+	})
+
+	t.Run("constants", func(t *testing.T) {
+		src := `const BASE = 'base';
+@Controller({ path: BASE, version: '1' })
+export class C {
+  @Get(Routes.ONE)
+  x() {}
+}
+@Controller(Routes.TWO)
+export class D {
+  @Get()
+  y() {}
+}`
+		if got := routeLines(t, "a.ts", src); strings.Join(got, ",") != "GET /base/… ?,GET /… ?" {
+			t.Errorf("got %v", got)
 		}
 	})
 
@@ -1419,9 +1436,10 @@ class OrderController(private val svc: OrderService) {
 		routes := Extract(name, []byte(src))
 		assertRoute(t, routes, "GET /orders/{id}", "get")
 		assertRoute(t, routes, "POST /orders/create", "create")
+		assertRoute(t, routes, "POST /orders/new", "create")
 		assertRoute(t, routes, "PUT /orders/legacy", "legacy")
-		if len(routes) != 3 {
-			t.Errorf("%s: got %d routes, want 3: %v", name, len(routes), signatures(routes))
+		if len(routes) != 4 {
+			t.Errorf("%s: got %d routes, want 4: %v", name, len(routes), signatures(routes))
 		}
 	}
 }

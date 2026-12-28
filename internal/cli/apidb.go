@@ -48,6 +48,11 @@ mentioning "GET /users" out of the report. Django routes are reported at
 medium confidence: the include() mount prefix that precedes a urls.py's own
 paths is not visible from the file.
 
+A prefix, path or method that is in the source but could not be read (a value
+from configuration, a router mounted in two places) is never left out in
+silence: the unread part of the path is shown as "…", the row says what was not
+read, and its confidence is medium at most ("note" with --json).
+
 An OpenAPI or Swagger document (openapi.yaml/.yml/.json, swagger.*) is read
 as the contract: when the repository has one, an "OpenAPI drift" section lists
 the operations no route serves and the routes the spec does not declare. A
@@ -144,12 +149,19 @@ result.`,
 				} else if e.HandlerPath != "" && e.HandlerPath != e.FilePath {
 					handler += " (" + e.HandlerPath + ")"
 				}
-				fmt.Fprintf(tw, "%s\t%s\t%s:%d\n", e.Signature, handler, e.FilePath, e.Line)
+				at := fmt.Sprintf("%s:%d", e.FilePath, e.Line)
+				if e.Note != "" {
+					at += "  [" + e.Note + "]"
+				}
+				fmt.Fprintf(tw, "%s\t%s\t%s\n", e.Signature, handler, at)
 			}
 			_ = tw.Flush()
 			writePageFooter(out, pg, "endpoints")
-			unhandled := 0
+			unhandled, unread := 0, 0
 			for _, e := range endpoints {
+				if e.Note != "" {
+					unread++
+				}
 				if e.Handler == "" {
 					unhandled++
 				}
@@ -160,6 +172,10 @@ result.`,
 			if len(fromTests) > 0 {
 				fmt.Fprintf(out, "%d further route(s) are declared in test files and are not "+
 					"counted above — they are fixtures, not this service's API.\n", len(fromTests))
+			}
+			if unread > 0 {
+				fmt.Fprintf(out, "%d endpoint(s) were not fully read: the path or method shown is not "+
+					"the whole of what they answer. Each row says why; check it at the line given.\n", unread)
 			}
 			if unhandled > 0 {
 				fmt.Fprintf(out, "%d endpoint(s) have no handler recorded: the route is real, but "+

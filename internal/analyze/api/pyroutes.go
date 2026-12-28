@@ -194,6 +194,9 @@ func pyStringExpr(expr string, names map[string]string) (val string, dynamic, ok
 		if !ok {
 			return "", false, false
 		}
+		if b.Len()+len(v) > maxRoutePath {
+			return "", false, false
+		}
 		dynamic = dynamic || dyn
 		b.WriteString(v)
 	}
@@ -250,7 +253,7 @@ func pyFormat(body string, names map[string]string) (string, bool) {
 				return b.String(), true
 			}
 			field := strings.TrimSpace(body[i+1 : i+end])
-			if v, ok := names[field]; ok && pyFStringRef.MatchString(field) {
+			if v, ok := names[field]; ok && pyFStringRef.MatchString(field) && b.Len()+len(v) <= maxRoutePath {
 				b.WriteString(v)
 			} else {
 				b.WriteString(body[i : i+end+1])
@@ -311,18 +314,27 @@ func pyCallArgs(call string) []string {
 // pyPathArg resolves a route call's path argument: the first positional one,
 // or path=. ok is false when there is none or it is not built from literals.
 func pyPathArg(args []string, names map[string]string) (path string, dynamic, ok bool) {
+	expr, ok := pyPathExpr(args)
+	if !ok {
+		return "", false, false
+	}
+	return pyStringExpr(expr, names)
+}
+
+// pyPathExpr is a route call's path argument as written.
+func pyPathExpr(args []string) (string, bool) {
 	for i, a := range args {
 		if k, v, isKw := pyKeywordArg(a); isKw {
 			if k == "path" || k == "rule" {
-				return pyStringExpr(v, names)
+				return v, true
 			}
 			continue
 		}
 		if i == 0 {
-			return pyStringExpr(a, names)
+			return a, true
 		}
 	}
-	return "", false, false
+	return "", false
 }
 
 // pyKeywordArg splits `name=value`; isKw is false for a positional argument

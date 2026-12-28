@@ -15,7 +15,7 @@ import (
 // single-line reader stored the keyword `async` as its name. `app.Map("/",
 // ...)`, the any-method form, and `MapMethods` were not read at all.
 
-var csharpGroupDecl = relazy.New(`\b(\w+)\s*=\s*(\w+)\s*\.\s*MapGroup\s*\(\s*@?"([^"]*)"\s*\)`)
+var csharpGroupDecl = relazy.New(`\b(\w+)\s*=\s*(\w+)\s*\.\s*MapGroup\s*\(`)
 
 var csharpMapVerbs = map[string]string{
 	"MapGet": "GET", "MapPost": "POST", "MapPut": "PUT", "MapPatch": "PATCH", "MapDelete": "DELETE",
@@ -24,21 +24,25 @@ var csharpMapVerbs = map[string]string{
 
 func extractCSharpMinimal(lines []string) []Route {
 	src := strings.Join(lines, "\n")
-	groupPrefixes := map[string]string{}
-	for _, gm := range csharpGroupDecl.FindAllStringSubmatch(src, -1) {
-		groupPrefixes[gm[1]] = joinRoutePath(groupPrefixes[gm[2]], gm[3])
-	}
 	v := newCodeView(src, scanCSharp)
+	consts := readConsts(v)
+	groupPrefixes := map[string]string{}
+	for _, gm := range csharpGroupDecl.FindAllStringSubmatchIndex(v.code, -1) {
+		if end, ok := v.pair[gm[1]-1]; ok {
+			groupPrefixes[src[gm[2]:gm[3]]] = joinRoutePath(groupPrefixes[src[gm[4]:gm[5]]], consts.path(v.text(gm[1], end)).val)
+		}
+	}
 	var out []Route
 	for i, c := range v.allCalls() {
 		verb, ok := csharpMapVerbs[c.Name]
 		if !ok || c.RecvStart >= c.NameStart || len(c.Args) < 2 {
 			continue
 		}
-		routePath, ok := v.literal(c.Args[0])
-		if !ok {
-			continue
+		pattern := consts.path(v.arg(c.Args[0]))
+		if !pattern.full && c.Name == "Map" {
+			continue // an object mapper's Map(source, target), as likely as a route
 		}
+		routePath := pattern.val
 		methods := []string{verb}
 		if c.Name == "MapMethods" {
 			if len(c.Args) < 3 {
@@ -60,9 +64,7 @@ func extractCSharpMinimal(lines []string) []Route {
 		for _, j := range ch[:len(ch)-1] {
 			g := v.calls[j]
 			if g.Name == "MapGroup" && len(g.Args) == 1 {
-				if p, ok := v.literal(g.Args[0]); ok {
-					prefix = joinRoutePath(prefix, p)
-				}
+				prefix = joinRoutePath(prefix, consts.path(v.arg(g.Args[0])).val)
 			}
 		}
 		if prefix != "" {
@@ -82,6 +84,7 @@ func extractCSharpMinimal(lines []string) []Route {
 				Method: m, Path: routePath, Handler: handler,
 				Framework: FrameworkCSharpMinimal, Line: v.line(c.NameStart),
 				Confidence: model.ConfidenceHigh,
+				Unresolved: unreadNote(readPath{full: true}, pattern, readPath{full: true}),
 			}
 			r.setInline(inline)
 			out = append(out, r)
