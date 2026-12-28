@@ -369,6 +369,7 @@ a failure and 0 otherwise, including when the answer is "nothing found".`,
 			Profile:     config.MCPProfile(*profile),
 			AuditPath:   auditLog,
 			KeepOutputs: true,
+			OneShot:     true,
 		})
 		if err != nil {
 			return err
@@ -426,7 +427,7 @@ func parseToolArg(pair string, stdin io.Reader) (string, any, error) {
 	}
 	k, v, ok := strings.Cut(pair, "=")
 	if !ok || !validArgKey(k) {
-		return "", nil, fmt.Errorf("argument %q: want key=value, or key:=<json>", pair)
+		return "", nil, exitUsage(fmt.Errorf("argument %q: want key=value, or key:=<json>", pair))
 	}
 	if path, isFile := strings.CutPrefix(v, "@"); isFile {
 		b, err := readArgSource(path, stdin)

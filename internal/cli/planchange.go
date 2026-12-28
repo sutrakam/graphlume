@@ -84,7 +84,7 @@ index (new, excluded, or misspelled)", not as an error.
 			if minConfStr != "" {
 				minConf = model.Confidence(minConfStr)
 				if !minConf.Valid() {
-					return fmt.Errorf("unknown confidence %q: use exact, high, medium, or low", minConfStr)
+					return exitUsage(fmt.Errorf("unknown confidence %q: use exact, high, medium, or low", minConfStr))
 				}
 			}
 

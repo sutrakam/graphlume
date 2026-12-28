@@ -15,6 +15,7 @@ func newUninstallCmd(g *Global) *cobra.Command {
 		Annotations: map[string]string{textOnlyOutput: "true"},
 		Short:       "Remove GraphLume from this machine (same as 'clean --everything')",
 		Long: `Removes GraphLume from this machine:
+  - removes the login service, if 'graphlume service install' made one
   - stops running graphlume processes (serve, watch)
   - unregisters the MCP server from every coding agent it was added to
   - removes git hooks, injected guidance and .graphlume/ from every registered project

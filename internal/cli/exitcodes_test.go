@@ -5,9 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
+
+	"github.com/sutrakam/graphlume/internal/acquire/git"
+	"github.com/sutrakam/graphlume/internal/capability"
 )
 
 // runCode runs args through the real root the way main does and returns the
@@ -54,6 +59,16 @@ func TestExitCodeTable(t *testing.T) {
 		{"refused sentinel", fmt.Errorf("x: %w", errRefused), 4},
 		{"invalid argument", fmt.Errorf("x: %w", errInvalidArgument), 2},
 		{"not indexed", fmt.Errorf("x: %w", errNotIndexed), 3},
+		{"ambiguous name", fmt.Errorf("x: %w", &capability.AmbiguousTargetError{Query: "Save"}), 1},
+		{"unknown revision", fmt.Errorf("x: %w", &git.UnknownRevisionError{Revision: "nope", Err: errors.New("reference not found")}), 2},
+		{"shallow history", fmt.Errorf("x: %w", git.ErrShallowHistory), 3},
+		{"flag value", errors.New(`--min-confidence "bogus": want exact, high, medium or low`), 2},
+		{"flag value, number", errors.New("--limit 0: want 1 to 1000"), 2},
+		{"flag value, command named", errors.New("system impact: --depth must be positive, got -1"), 2},
+		{"flags must not", errors.New("--limit, --commits, --months, --min-commits and --depth must not be negative"), 2},
+		{"flag needs another", errors.New("--check needs --out: it compares against files on disk"), 2},
+		{"advice naming a flag", errors.New("the export failed: disk full; run it again with --out DIR, which must be writable"), 3},
+		{"a file a flag names", errors.New(`--evidence "e.json": permission denied`), 3},
 	} {
 		root := &cobra.Command{Use: "t", SilenceUsage: true, SilenceErrors: true}
 		root.PersistentFlags().String("exit-codes", "", "")
@@ -64,6 +79,48 @@ func TestExitCodeTable(t *testing.T) {
 		if got := executeRootJSON(context.Background(), root, false, &out, &errOut); got != tc.want {
 			t.Errorf("%s: exit %d, want %d", tc.name, got, tc.want)
 		}
+	}
+}
+
+// Real commands over a real index: the same mistake has the same code
+// whichever command it is made to.
+func TestExitCodesAgreeAcrossCommands(t *testing.T) {
+	root := indexedRepo(t)
+	writeFiles(t, root, map[string]string{"other/other.go": "package other\n\nfunc Save() int { return 2 }\n"})
+	if out, err := run(t, root, "index"); err != nil {
+		t.Fatalf("index: %v\n%s", err, out)
+	}
+	for _, tc := range []struct {
+		args []string
+		want int
+	}{
+		{[]string{"callers", "Save", "--min-confidence", "bogus"}, 2},
+		{[]string{"tour", "--min-confidence", "bogus"}, 2},
+		{[]string{"query", "SELECT 1", "--limit", "0"}, 2},
+		{[]string{"policy", "check", "--format", "bogus"}, 2},
+		{[]string{"ci", "check", "--base", "nosuchref"}, 2},
+		{[]string{"pr-impact", "--base", "nosuchref"}, 2},
+		{[]string{"handoff", "--base", "nosuchref"}, 2},
+		{[]string{"tests", "Save"}, 1},
+		{[]string{"tests", "NoSuchName"}, 1},
+	} {
+		if got := runCode(t, append([]string{"--project", root}, tc.args...)...); got != tc.want {
+			t.Errorf("%v: exit %d, want %d", tc.args, got, tc.want)
+		}
+	}
+}
+
+// Claude Code takes exit 2 from a prompt hook as "block this prompt", so input
+// the hook cannot read must exit 1, as its help says.
+func TestPromptHookNeverBlocksThePrompt(t *testing.T) {
+	cmd := newPromptCmd(&Global{})
+	cmd.SetIn(strings.NewReader("not JSON"))
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"--hook"})
+	err := cmd.Execute()
+	if err == nil || exitFor(err, false) != 1 {
+		t.Fatalf("prompt --hook on unreadable input: %v (exit %d), want exit 1", err, exitFor(err, false))
 	}
 }
 

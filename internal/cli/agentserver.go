@@ -109,6 +109,9 @@ type agentServerOptions struct {
 	// WaitForDisk is mcp.Deps.WaitForDisk, with up to oneShotDiskBudget for
 	// the comparison.
 	WaitForDisk bool
+	// OneShot is a command that asks one question and exits: the index's full
+	// integrity check is skipped (see checkIndexOnOpen).
+	OneShot bool
 	// noReopen is set on the server indexReopener opens for a replaced
 	// index, which must not watch for replacements itself.
 	noReopen bool
@@ -150,7 +153,7 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 	}
 
 	dbPath := g.DBPath()
-	checkIndexOnOpen(ctx, g, dbPath)
+	checkIndexOnOpen(ctx, g, dbPath, opts.OneShot)
 	openedInfo, statErr := os.Stat(dbPath)
 	if errors.Is(statErr, os.ErrNotExist) {
 		return nil, nil, errNoIndex(dbPath)

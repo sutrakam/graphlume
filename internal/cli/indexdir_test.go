@@ -60,6 +60,41 @@ func TestRefuseTrackedIndexDirRefusesWhenGitDoesNotAnswer(t *testing.T) {
 	}
 }
 
+// git refuses a repository another user owns, and one it cannot read. Both
+// used to count as "nothing committed", which let a committed index through.
+func TestRefuseTrackedIndexDirWhenGitRefuses(t *testing.T) {
+	root := trackedIndexDirRepo(t)
+	t.Setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+	if out, err := exec.Command("git", "-C", root, "ls-files").CombinedOutput(); err == nil || !strings.Contains(string(out), "dubious ownership") {
+		t.Skipf("this git cannot pretend another owner: %v %s", err, out)
+	}
+	if err := refuseTrackedIndexDir(root); err != nil {
+		t.Errorf("another user's repository that commits no index was refused: %v", err)
+	}
+	t.Setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "0")
+	gitRun(t, root, "add", "-f", ".graphlume/reindex.lock.pid")
+	t.Setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+	if err := refuseTrackedIndexDir(root); err == nil || !strings.Contains(err.Error(), "is committed to this repository") {
+		t.Errorf("another user's repository that commits .graphlume/ = %v; want it refused", err)
+	}
+
+	t.Setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "0")
+	if err := os.WriteFile(filepath.Join(root, ".git", "index"), []byte("not an index"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := refuseTrackedIndexDir(root); err == nil || !strings.Contains(err.Error(), "could not check") {
+		t.Errorf("a repository git cannot read = %v; want a refusal that says so", err)
+	}
+	// A .git that is no repository commits nothing.
+	bare := t.TempDir()
+	if err := os.Mkdir(filepath.Join(bare, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := refuseTrackedIndexDir(bare); err != nil {
+		t.Errorf("an empty .git was refused: %v", err)
+	}
+}
+
 func TestRefuseTrackedIndexDirAllowsNonGit(t *testing.T) {
 	parallelTest(t)
 	root := t.TempDir()

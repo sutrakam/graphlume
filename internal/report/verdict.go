@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -241,6 +242,39 @@ func touchesCode(files []string) bool {
 	return false
 }
 
+// testSQLDirs are the folders whose SQL is a test's own data. "test" and
+// "tests" hold fixtures, and in some projects the migrations of a test
+// database, so a path that names a migration is not taken for one.
+var testSQLDirs = []string{"test", "tests", "__tests__"}
+
+// migrationFile is how migration tools name a file: V12__add_users.sql,
+// 0007_add_users.sql, 20240131120000-add-users.sql.
+var migrationFile = regexp.MustCompile(`^(?:[vur]\d[\d._]*__|r__|\d{3,}[_.-])`)
+
+// IsTestSQL reports whether the SQL file at p is a test's data and no
+// migration. A migration is run wherever it is kept, so one in a tests folder
+// is still a migration when a folder or its own name says so; only testdata
+// never holds one that is run.
+func IsTestSQL(p string) bool {
+	p = strings.ToLower(strings.ReplaceAll(p, "\\", "/"))
+	dirs := strings.Split(path.Dir(p), "/")
+	if slices.Contains(dirs, "testdata") {
+		return true
+	}
+	base := path.Base(p)
+	if migrationFile.MatchString(base) || strings.Contains(base, "migrat") {
+		return false
+	}
+	inTests := false
+	for _, d := range dirs {
+		if strings.Contains(d, "migrat") || d == "flyway" || d == "liquibase" || d == "alembic" || d == "changelog" {
+			return false
+		}
+		inTests = inTests || slices.Contains(testSQLDirs, d)
+	}
+	return inTests
+}
+
 func isDocOrTest(p string) bool {
 	p = strings.ToLower(strings.ReplaceAll(p, "\\", "/"))
 	switch path.Ext(p) {
@@ -249,9 +283,7 @@ func isDocOrTest(p string) bool {
 	}
 	base := path.Base(p)
 	if strings.HasSuffix(base, ".sql") {
-		// A migration is run wherever it is kept and whatever it is called;
-		// only testdata is never one.
-		return slices.Contains(strings.Split(path.Dir(p), "/"), "testdata")
+		return IsTestSQL(p)
 	}
 	if strings.HasSuffix(base, "_test.go") || strings.Contains(base, ".test.") ||
 		strings.Contains(base, ".spec.") || strings.HasPrefix(base, "test_") ||

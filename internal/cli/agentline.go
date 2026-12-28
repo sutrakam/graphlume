@@ -53,7 +53,7 @@ func askAboutTarget(ctx context.Context, g *Global, tool string, args map[string
 // returns the zero value, so a command falls back to what it printed before and
 // never fails because the extra line could not be had.
 func askAgentTool(ctx context.Context, g *Global, tool string, args map[string]any) agentLine {
-	srv, closeServer, err := openAgentServer(ctx, g, agentServerOptions{Profile: config.MCPFull, Limits: agentLineLimits()})
+	srv, closeServer, err := openAgentServer(ctx, g, agentServerOptions{Profile: config.MCPFull, Limits: agentLineLimits(), OneShot: true})
 	if err != nil {
 		return agentLine{}
 	}

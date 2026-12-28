@@ -235,7 +235,7 @@ EXAMPLES:
 			if broad && !force && !dryRun && isInteractiveTerminal() {
 				what := fmt.Sprintf("%d project(s) (%s)", len(targets), strings.Join(parts.names(), ", "))
 				if all {
-					what += ", agent integrations and global state"
+					what += ", the login service, agent integrations and global state"
 				}
 				if self {
 					what += ", AND remove the graphlume binary"
@@ -286,7 +286,27 @@ EXAMPLES:
 			// running or agents still registered.
 			var stepFailures []string
 
-			// 1. Terminate this user's running GraphLume processes.
+			// 1. Remove the login service, before the processes: it starts
+			// 'watch --all' again when that is stopped.
+			if all {
+				where, err := removeLoginService(dryRun)
+				switch {
+				case err != nil:
+					g.Log().Warn("remove the login service", "error", err)
+					stepFailures = append(stepFailures, "remove the login service: "+err.Error())
+				case where != "":
+					verb := "Removed"
+					if dryRun {
+						verb = "Would remove"
+					}
+					_, _ = fmt.Fprintf(out, "%s %s the login service that runs 'watch --all' (%s)\n", headMark(out, dryRun), verb, where)
+				}
+				if doc != nil {
+					doc.LoginService = where
+				}
+			}
+
+			// 2. Terminate this user's running GraphLume processes.
 			if processes || all {
 				pids, registryOnly, err := killGraphlumeProcesses(dryRun)
 				if err != nil {
@@ -313,7 +333,7 @@ EXAMPLES:
 				}
 			}
 
-			// 2. Unregister from coding agents, machine-wide.
+			// 3. Unregister from coding agents, machine-wide.
 			if agents || all {
 				agentActions, err := cleanAgentConfigs(home, root, dryRun)
 				if err != nil {
@@ -335,7 +355,7 @@ EXAMPLES:
 				}
 			}
 
-			// 3. The projects: every one by the same part functions.
+			// 4. The projects: every one by the same part functions.
 			failed := 0
 			for _, t := range targets {
 				res := runProject(t, home, parts, dryRun)
@@ -371,7 +391,7 @@ EXAMPLES:
 				}
 			}
 
-			// 4. Remove global state (~/.graphlume), after the registry was used.
+			// 5. Remove global state (~/.graphlume), after the registry was used.
 			if all {
 				globalActions, err := cleanGlobalState(home, dryRun)
 				if err != nil {
@@ -390,7 +410,7 @@ EXAMPLES:
 				}
 			}
 
-			// 5. Self-removal of the binary.
+			// 6. Self-removal of the binary.
 			if self {
 				binaryPath, shortPaths, err := cleanBinarySelf(dryRun)
 				if err != nil {

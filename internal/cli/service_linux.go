@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 
 	"github.com/sutrakam/graphlume/internal/safefile"
@@ -27,7 +26,7 @@ func serviceUnitPath() (string, error) {
 }
 
 func systemctlUser(args ...string) ([]byte, error) {
-	return exec.Command("systemctl", append([]string{"--user"}, args...)...).CombinedOutput()
+	return runServiceTool("systemctl", append([]string{"--user"}, args...)...)
 }
 
 func serviceInstall(exe string, out io.Writer) error {
@@ -50,12 +49,30 @@ func serviceInstall(exe string, out io.Writer) error {
 	return nil
 }
 
+// serviceInstalled is the login service's unit file, "" when there is none.
+func serviceInstalled() string {
+	unit, err := serviceUnitPath()
+	if err != nil {
+		return ""
+	}
+	if _, err := os.Lstat(unit); err != nil {
+		return ""
+	}
+	return unit
+}
+
 func serviceUninstall(out io.Writer) error {
 	unit, err := serviceUnitPath()
 	if err != nil {
 		return err
 	}
-	_, _ = systemctlUser("disable", "--now", serviceUnitName)
+	// A failed disable is usually "not loaded". One that still runs is not
+	// reported as removed.
+	if b, err := systemctlUser("disable", "--now", serviceUnitName); err != nil {
+		if a, _ := systemctlUser("is-active", serviceUnitName); string(a) == "active\n" {
+			return fmt.Errorf("systemctl --user disable: %w: %s", err, b)
+		}
+	}
 	if err := os.Remove(unit); err != nil && !os.IsNotExist(err) {
 		return err
 	}

@@ -130,7 +130,7 @@ func readOnlyGit(ctx context.Context, root string, args ...string) ([]byte, erro
 // readOnlyGitInput is readOnlyGit with stdin as the command's standard input.
 func readOnlyGitInput(ctx context.Context, root string, stdin io.Reader, args ...string) ([]byte, error) {
 	if gitBinary() == "" {
-		return nil, errors.New("git: no git executable on PATH")
+		return nil, ErrNoGit
 	}
 	full := append([]string{
 		"-c", "log.showSignature=false",

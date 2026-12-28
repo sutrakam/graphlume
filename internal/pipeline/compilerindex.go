@@ -140,6 +140,8 @@ type CompilerIndexStep struct {
 	// first lines when it failed.
 	Skipped    string
 	Diagnostic []string
+	// TimedOut: the indexer was stopped at its time limit, and Skipped says so.
+	TimedOut bool
 	// Notes say what the run covers and what it leaves out (a Cargo
 	// workspace's member crates; build scripts and macros not run).
 	Notes []string
@@ -515,7 +517,9 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 			if s != nil {
 				cs.Skipped = firstLine(s.Reason)
 				if errors.Is(s.Err, context.DeadlineExceeded) {
-					cs.Skipped = fmt.Sprintf("timed out after %s", timeout)
+					cs.Skipped = fmt.Sprintf("timed out after %s, and an indexer that is stopped leaves nothing to continue from; "+
+						"give it longer: graphlume resolve --timeout %s, or accuracy.indexers.timeout in the user configuration", timeout, 3*timeout)
+					cs.TimedOut = true
 				}
 				cs.Diagnostic = diagnosticLines(s.Diagnostic)
 				return

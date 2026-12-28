@@ -298,10 +298,10 @@ A profile decides how many tools, and how much tool schema, enter the agent's co
 
 | Profile | Tools | Use it when |
 |---|---:|---|
-| `compact` | 1 | Context is tight. A single front-door tool of about 1,470 tokens routes the common questions, `skeleton` and `handoff` included. The rest, such as `changes`, `owners`, `hotspots`, `coverage` and the reports, need `standard` or `full`; asking the front door for one names the profile that has it |
+| `compact` | 1 | Context is tight. A single front-door tool of about 1,530 tokens routes the common questions, `skeleton` and `handoff` included. The rest, such as `changes`, `owners`, `hotspots`, `coverage` and the reports, need `standard` or `full`; asking the front door for one names the profile that has it |
 | `minimal` | 8 | You want the core reads: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 21 | The agent also edits code: adds `impact`, `tests`, `plan`, `rename`, `blindspots`, `changes`, `implementations` and the API, database and config tools |
-| `full` | 55 | You want everything, including history, architecture, policy, dependencies, events and the session tools `scope`, `prompt` and `handoff` (about 18,540 tokens of schema) |
+| `full` | 55 | You want everything, including history, architecture, policy, dependencies, events and the session tools `scope`, `prompt` and `handoff` (about 26,100 tokens as sent) |
 
 
 `graphlume serve` uses `minimal` unless told otherwise, and `init --all`, `setup` and `install` register `minimal` too. To change it, pass `--profile` in the registration, or set it for the project:
@@ -1165,7 +1165,7 @@ graphlume clean
 | `clean` | This project's `.graphlume/` directory |
 | `clean --agents` | GraphLume's registration from every detected agent |
 | `clean --hooks` | GraphLume's git hook blocks in this repository |
-| `uninstall` | Everything on this machine: processes, agent registrations, `~/.graphlume` and every registered project (same as `clean --everything`) |
+| `uninstall` | Everything on this machine: the login service, processes, agent registrations, `~/.graphlume` and every registered project (same as `clean --everything`) |
 | `uninstall --self` | All of the above, and the binary |
 
 `clean --explain` describes every file GraphLume creates and how to recover each one.
@@ -1211,7 +1211,7 @@ you:
 
 ```
 $ graphlume index --accuracy nonsense
-error: --accuracy "nonsense": want fast, auto or exact      # exit 1, either path
+error: --accuracy "nonsense": want fast, auto or exact      # exit 2, either path
 ```
 
 Both flags are VALIDATED on both paths even though they only take effect on the

@@ -58,16 +58,16 @@ agent tool.`,
 				return err
 			}
 			if len(raw) > stacktrace.MaxInputBytes {
-				return fmt.Errorf("%w: pass the trace from its first exception line, without the rest of the log", stacktrace.ErrTooLarge)
+				return exitUsage(fmt.Errorf("%w: pass the trace from its first exception line, without the rest of the log", stacktrace.ErrTooLarge))
 			}
 			if strings.TrimSpace(string(raw)) == "" {
-				return errors.New("no stack trace given: pass a file, or pipe the trace to standard input")
+				return exitUsage(errors.New("no stack trace given: pass a file, or pipe the trace to standard input"))
 			}
 			payload, err := json.Marshal(map[string]any{"trace": string(raw)})
 			if err != nil {
 				return err
 			}
-			srv, closeServer, err := openAgentServer(ctx, g, agentServerOptions{Profile: config.MCPFull})
+			srv, closeServer, err := openAgentServer(ctx, g, agentServerOptions{Profile: config.MCPFull, OneShot: true})
 			if err != nil {
 				return err
 			}

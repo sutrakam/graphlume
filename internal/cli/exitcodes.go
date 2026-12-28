@@ -7,14 +7,16 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/sutrakam/graphlume/internal/acquire/git"
 	"github.com/sutrakam/graphlume/internal/capability"
 )
 
 // The exit-code convention, documented once in docs/CLI.md "Exit codes".
 const (
-	// exitCodeVerdict: a gate failed, a violation was found, a symbol was not found.
+	// exitCodeVerdict: a gate failed, a violation was found, a symbol was not
+	// found, or a name has several definitions.
 	exitCodeVerdict = 1
-	// exitCodeUsage: a bad flag or argument.
+	// exitCodeUsage: a bad flag or argument, a revision git does not know included.
 	exitCodeUsage = 2
 	// exitCodeOperational: no index, a corrupt index, I/O, a timeout.
 	exitCodeOperational = 3
@@ -68,15 +70,23 @@ func exitFor(err error, legacy bool) int {
 	if legacy {
 		return 1
 	}
+	var unknownRev *git.UnknownRevisionError
 	switch {
-	case errors.Is(err, errInvalidArgument) || isUsageError(err):
+	case errors.Is(err, errInvalidArgument) || isUsageError(err) || errors.As(err, &unknownRev):
 		return exitCodeUsage
 	case errors.Is(err, errRefused):
 		return exitCodeRefused
-	case errors.Is(err, errNotFound) || errors.Is(err, capability.ErrTargetNotFound):
+	case errors.Is(err, errNotFound) || errors.Is(err, capability.ErrTargetNotFound) || isAmbiguousName(err):
 		return exitCodeVerdict
 	}
 	return exitCodeOperational
+}
+
+// isAmbiguousName reports a name that several definitions share: an answer
+// about the index, as a name that is not in it is.
+func isAmbiguousName(err error) bool {
+	var amb *capability.AmbiguousTargetError
+	return errors.As(err, &amb)
 }
 
 // checkExitCodesFlag refuses a --exit-codes value that is not known.

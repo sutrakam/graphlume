@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -458,9 +459,17 @@ func versionText(cmd *cobra.Command) string {
 		_ = emitJSON(&b, versionDoc())
 		return b.String()
 	}
-	line := "graphlume version " + cmd.Root().Version
+	// The commit tells two builds of one unreleased version apart.
+	var about []string
+	if Commit != "none" {
+		about = append(about, "commit "+Commit)
+	}
 	if len(BuildTags) > 0 {
-		line += " (tags " + buildTagsText(BuildTags) + ")"
+		about = append(about, "tags "+buildTagsText(BuildTags))
+	}
+	line := "graphlume version " + cmd.Root().Version
+	if len(about) > 0 {
+		line += " (" + strings.Join(about, ", ") + ")"
 	}
 	return line + "\n"
 }
@@ -798,7 +807,12 @@ func classed(class, err error) error {
 // errNoIndex is the error of a command run before there is an index. It names
 // the smallest step that makes one: init --index creates the index and fills
 // it, where --all would also connect every coding agent on the machine.
+// In a folder that is no project (the filesystem root, the home directory) it
+// names none: init refuses that folder.
 func errNoIndex(dbPath string) error {
+	if broad := refuseBroadRoot(filepath.Dir(filepath.Dir(dbPath))); broad != nil {
+		return classed(errNotIndexed, fmt.Errorf("no index at %s: %s", dbPath, broad.Error()))
+	}
 	return classed(errNotIndexed, fmt.Errorf("no index at %s — run 'graphlume init --index' first", dbPath))
 }
 
@@ -810,12 +824,14 @@ func jsonErrorCode(err error) string {
 		return tf.code
 	}
 	switch {
-	case errors.Is(err, errInvalidArgument) || isUsageError(err):
+	case errors.Is(err, errInvalidArgument) || exitFor(err, false) == exitCodeUsage:
 		return "invalid_argument"
 	case errors.Is(err, errNotIndexed):
 		return "not_indexed"
 	case errors.Is(err, errNotFound) || errors.Is(err, capability.ErrTargetNotFound):
 		return "not_found"
+	case isAmbiguousName(err):
+		return "ambiguous_name"
 	case errors.Is(err, errRefused):
 		return "refused"
 	case errors.Is(err, syscall.EADDRINUSE):
@@ -833,8 +849,13 @@ func isUsageError(err error) bool {
 			return true
 		}
 	}
-	return strings.HasPrefix(msg, "invalid argument ")
+	return strings.HasPrefix(msg, "invalid argument ") || flagValueError.MatchString(msg)
 }
+
+// flagValueError is how this package words a flag value it refuses:
+// `--limit 9000: want 1 to 1000`, `--check needs --out: ...`. An error that
+// only mentions a flag, as advice does, starts otherwise.
+var flagValueError = regexp.MustCompile(`^(?:[a-z][a-z -]*: )?--[a-z][a-z-]*(?:(?:, | and )--[a-z][a-z-]*)*(?: "[^"]*"| [^" :]+)?(?:: want |: must | must | needs )`)
 
 // writeJSONError prints err as a JSON object so a consumer reading stdout gets
 // a document, not empty input.

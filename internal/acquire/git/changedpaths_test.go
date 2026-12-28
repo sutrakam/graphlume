@@ -93,3 +93,53 @@ func entryPaths(es []StatusEntry) []string {
 	}
 	return out
 }
+
+// With no tracked file edited the answer comes from HEAD, not from opening
+// the files; it is the same change set, and an edit is still seen.
+func TestChangedPathsOfACleanTree(t *testing.T) {
+	if gitBinary() == "" {
+		t.Skip("no git binary")
+	}
+	ctx, dir := context.Background(), t.TempDir()
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commit := func() {
+		t.Helper()
+		gitRun(t, dir, "add", "-A")
+		gitRun(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "x")
+	}
+	body := "package a\n\nfunc One() {}\n\nfunc Two() {}\n\nfunc Three() {}\n"
+	gitRun(t, dir, "init", "-q")
+	write("old.go", body)
+	write("gone.go", "package a\n\nvar gone = 1\n")
+	write("same.go", "package a\n")
+	commit()
+	gitRun(t, dir, "tag", "base")
+	for _, name := range []string{"old.go", "gone.go"} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("new.go", body+"\nfunc Four() {}\n")
+	commit()
+	write("untracked.go", "package a\n")
+
+	got, err := ChangedPaths(ctx, dir, "base")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if paths := entryPaths(got); !reflect.DeepEqual(paths, []string{"gone.go", "new.go", "untracked.go"}) || got[1].OrigPath != "old.go" {
+		t.Fatalf("clean tree against base = %+v", got)
+	}
+	write("same.go", "package a // edited\n")
+	if got, err = ChangedPaths(ctx, dir, "base"); err != nil {
+		t.Fatal(err)
+	}
+	if paths := entryPaths(got); !reflect.DeepEqual(paths, []string{"gone.go", "new.go", "same.go", "untracked.go"}) {
+		t.Fatalf("an edit is missing from %v", paths)
+	}
+}

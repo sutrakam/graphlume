@@ -86,11 +86,14 @@ func TestCommittedIndexIsNotServed(t *testing.T) {
 	}
 	// The MCP server and the portal open the index through openAgentServer.
 	g := testGlobal(t, clone)
-	if _, stop, err := openAgentServer(context.Background(), g, agentServerOptions{}); err == nil {
-		stop()
-		t.Fatal("the agent server opened the committed index")
-	} else if !strings.Contains(err.Error(), "not built on this machine") {
-		t.Errorf("openAgentServer = %v", err)
+	// A one-off command skips the full integrity check, never this one.
+	for _, oneShot := range []bool{false, true} {
+		if _, stop, err := openAgentServer(context.Background(), g, agentServerOptions{OneShot: oneShot}); err == nil {
+			stop()
+			t.Fatalf("the agent server (one-shot %v) opened the committed index", oneShot)
+		} else if !strings.Contains(err.Error(), "not built on this machine") {
+			t.Errorf("openAgentServer (one-shot %v) = %v", oneShot, err)
+		}
 	}
 
 	// A committed .graphlume/ is refused outright (card 1.1): init names the

@@ -231,8 +231,8 @@ func approximateImpact(rep impact.DiffReport) string {
 //     no changed file defines a symbol the index holds.
 //   - a SQL file changed. A migration's DROP or ALTER lies in no definition,
 //     even beside a CREATE that is one, and what it breaks is the code that
-//     uses the table. Only a testdata file is not taken for a migration: a
-//     test's file name is the author's to choose.
+//     uses the table. Only SQL that is a test's data is not taken for one
+//     (report.IsTestSQL).
 //   - a changed source file is not in the index, which at the change's head
 //     is a deleted one, or was renamed: what still uses it by its old place
 //     was not looked up. A new name alone can take a file out of the build
@@ -245,7 +245,7 @@ func untracedImpact(rep impact.DiffReport) string {
 		return "the callers of a changed symbol could not be determined"
 	}
 	isSQL := func(p string) bool {
-		return strings.EqualFold(path.Ext(p), ".sql") && !slices.Contains(strings.Split(p, "/"), "testdata")
+		return strings.EqualFold(path.Ext(p), ".sql") && !report.IsTestSQL(p)
 	}
 	var sqlFiles, source []string
 	for _, p := range rep.ChangedFiles {

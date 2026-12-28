@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -197,6 +198,14 @@ var ErrEmptyFile = errors.New("the file is empty")
 // It does not migrate; call Migrate explicitly so callers decide when schema
 // changes happen. `graphlume init` migrates, query paths do not.
 func Open(ctx context.Context, opts Options) (*DB, error) {
+	db, err := open(ctx, opts)
+	if err != nil {
+		return nil, explainAccess(opts.Path, !opts.ReadOnly && !opts.FastReadOnly, err)
+	}
+	return db, nil
+}
+
+func open(ctx context.Context, opts Options) (*DB, error) {
 	if opts.FastReadOnly {
 		opts.ReadOnly = true
 		opts.SingleConn = true
@@ -231,6 +240,11 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 	}
 
 	if path != "" && !opts.ReadOnly {
+		// SQLite opens a file it may not write for reading instead, and the
+		// first write then fails with "attempt to write a readonly database".
+		if err := access(path, accessWrite); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("open index: %w", err)
+		}
 		// 0o750: the index is a structural map of private source code and has
 		// no reason to be world-readable.
 		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
@@ -329,7 +343,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 				if opts.ReadOnly && needsRollback(err) && !opts.rolledBack {
 					if rerr := rollBackDeadTransaction(ctx, path); rerr == nil {
 						opts.rolledBack = true
-						return Open(ctx, opts)
+						return open(ctx, opts)
 					}
 				}
 				if IsCorrupt(err) {

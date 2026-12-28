@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -47,6 +49,33 @@ func acquireWatchLease(metaDir string) (*fs.FileLock, error) {
 	// Who holds it, for the message above; the lock, not this, is the truth.
 	_ = safefile.WriteNoFollow(path, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
 	return lock, nil
+}
+
+// watchTakeoverPoll is how often `serve --watch` tries again for a lease
+// another process holds. A variable for tests.
+var watchTakeoverPoll = 15 * time.Second
+
+// watchWhenFree runs watch, and while another process watches the repository
+// tries again every watchTakeoverPoll, until ctx ends: that process may stop
+// long before this one, and nobody would watch then. The pass a watcher makes
+// as it starts picks up what changed in between.
+func watchWhenFree(ctx context.Context, log *slog.Logger, watch func() error) error {
+	told := false
+	for {
+		err := watch()
+		if !errors.Is(err, errAlreadyWatched) || ctx.Err() != nil {
+			return err
+		}
+		if !told {
+			told = true
+			log.Info("another GraphLume process already watches this repository; --watch leaves it to that one and takes over if it stops")
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(watchTakeoverPoll):
+		}
+	}
 }
 
 // watchedByOther reports whether a live watcher holds the repository's lease.

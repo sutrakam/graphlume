@@ -163,7 +163,7 @@ func parseRenameFloor(s string) (model.Confidence, error) {
 	case model.ConfidenceExact, model.ConfidenceHigh:
 		return c, nil
 	default:
-		return "", fmt.Errorf("rename: --floor must be exact or high, not %q", s)
+		return "", exitUsage(fmt.Errorf("rename: --floor must be exact or high, not %q", s))
 	}
 }
 

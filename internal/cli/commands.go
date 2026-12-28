@@ -193,7 +193,11 @@ func statusRun(cmd *cobra.Command, g *Global, render func(*cobra.Command, *Globa
 		fi, err := os.Stat(dbPath)
 		if os.IsNotExist(err) {
 			st.IndexStatus = "absent"
-			return render(cmd, g, st, "Run 'graphlume init --index' to create the index.")
+			next := "Run 'graphlume init --index' to create the index."
+			if broad := refuseBroadRoot(cfg.RepoRoot); broad != nil {
+				next = "Not a project: " + broad.Error()
+			}
+			return render(cmd, g, st, next)
 		} else if err != nil {
 			return err
 		}

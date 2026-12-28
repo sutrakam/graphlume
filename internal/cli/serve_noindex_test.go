@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -14,6 +15,8 @@ import (
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 )
 
 // testGlobal is the state a command gets for a project, without running one.
@@ -227,6 +230,22 @@ func TestPickWorkspaceRootPrefersIndexedRoot(t *testing.T) {
 	}
 }
 
+// initializeInstructions is what a client is sent when it connects to srv.
+func initializeInstructions(t *testing.T, srv *devmcp.Server) string {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	clientT, serverT := sdk.NewInMemoryTransports()
+	done := make(chan struct{})
+	go func() { defer close(done); _ = srv.Run(ctx, serverT) }()
+	defer func() { cancel(); <-done }()
+	sess, err := sdk.NewClient(&sdk.Implementation{Name: "t", Version: "1"}, nil).Connect(ctx, clientT, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sess.Close() }()
+	return sess.InitializeResult().Instructions
+}
+
 // TestServeStartedInHomeSaysSoAndNeverSuggestsIndexingIt: a desktop client
 // started the server in the home directory and named no workspace; the
 // answer told the agent to build an index there, and the agent rebuilt a
@@ -254,6 +273,17 @@ func TestServeStartedInHomeSaysSoAndNeverSuggestsIndexingIt(t *testing.T) {
 	}
 	if !strings.Contains(res.Text, "started outside any project") || !strings.Contains(res.Text, "--project") {
 		t.Errorf("the answer does not say the server started outside a project:\n%s", res.Text)
+	}
+	// A command run there does not send anybody to index it either.
+	if err := errNoIndex(filepath.Join(home, IndexDir, IndexFile)); !errors.Is(err, errNotIndexed) ||
+		strings.Contains(err.Error(), "init --index") || !strings.Contains(err.Error(), "--project") {
+		t.Errorf("errNoIndex in the home directory = %v", err)
+	}
+	if err := errNoIndex(filepath.Join(t.TempDir(), IndexDir, IndexFile)); !strings.Contains(err.Error(), "init --index") {
+		t.Errorf("errNoIndex in a project = %v; want the command that makes one", err)
+	}
+	if in := initializeInstructions(t, srv); !strings.Contains(in, "started outside any project") || strings.Contains(in, "graphlume init") {
+		t.Errorf("the start-up instructions do not say where the server is:\n%s", in)
 	}
 	for _, bad := range []string{"graphlume init", "graphlume index", "cd "} {
 		if strings.Contains(res.Text, bad) {

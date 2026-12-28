@@ -53,7 +53,7 @@ func newCICheckCmd(g *Global) *cobra.Command {
 audits architectural policy rules declared in .graphlume.yml, and emits a PR comment or SARIF 2.1.0 report.
 
 Exit status is 0 when checks pass. If --fail-on-violations is set and architectural boundary
-violations are found, exit status is 2. The same applies to error-severity violations of the policy: block
+violations are found, exit status is 1. The same applies to error-severity violations of the policy: block
 in .graphlume.yml (see 'graphlume policy explain'), which are also added to the Markdown and SARIF
 output.`,
 		Args: cobra.NoArgs,
@@ -180,7 +180,7 @@ output.`,
 			// When the policy has an architecture rule, its severity decides
 			// whether architecture violations fail the build, so the older
 			// unconditional gate below stands down: otherwise a rule set to
-			// severity: warning would still exit 2.
+			// severity: warning would still exit 1.
 			if failOnViolations && gatingArchViolations(archRep) > 0 &&
 				(policyRes == nil || cfg.Policy.Architecture == nil) {
 				return &ExitCodeError{
@@ -203,7 +203,7 @@ output.`,
 	cmd.Flags().StringVar(&head, "head", "HEAD", "head git revision of the PR")
 	cmd.Flags().StringVar(&format, "format", "markdown", "output format: 'markdown', 'sarif', or 'json'")
 	cmd.Flags().StringVarP(&outPath, "out", "o", "", "write report to file instead of stdout")
-	cmd.Flags().BoolVar(&failOnViolations, "fail-on-violations", false, "fail with exit code 2 if architectural or error-severity policy violations are found")
+	cmd.Flags().BoolVar(&failOnViolations, "fail-on-violations", false, "exit 1 if architectural or error-severity policy violations are found")
 	addFailOnGate(cmd, "fail-on-violations", "violations")
 
 	return cmd

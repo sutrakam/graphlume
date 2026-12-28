@@ -287,6 +287,18 @@ func TestSiblingWorktreeOverlapAndTimeout(t *testing.T) {
 	})
 }
 
+// A repository with 50 worktrees took git 200 ms to list, so a limit of 150 ms
+// left the check out of every answer there.
+func TestSiblingDeadlinesOutlastABusyListing(t *testing.T) {
+	const busy = 400 * time.Millisecond
+	if SiblingListDeadline <= busy || SiblingDiffDeadline <= busy {
+		t.Errorf("deadlines %s and %s; want both above %s", SiblingListDeadline, SiblingDiffDeadline, busy)
+	}
+	if SiblingListDeadline+SiblingDiffDeadline > 3*time.Second {
+		t.Errorf("a hung git can hold an answer for %s", SiblingListDeadline+SiblingDiffDeadline)
+	}
+}
+
 func TestParseWorktreeList(t *testing.T) {
 	out := []byte("worktree /r/main\x00HEAD " + strings.Repeat("a", 40) + "\x00branch refs/heads/main\x00\x00" +
 		"worktree /r/bare.git\x00bare\x00\x00" +

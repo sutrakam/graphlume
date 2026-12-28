@@ -91,7 +91,7 @@ func parseParts(spec string) (partSet, error) {
 			}
 		}
 		if !ok {
-			return nil, fmt.Errorf("unknown part %q; the parts are %s", f, partNames())
+			return nil, exitUsage(fmt.Errorf("unknown part %q; the parts are %s", f, partNames()))
 		}
 	}
 	if len(s) == 0 {
@@ -625,6 +625,7 @@ func printCleanList(out io.Writer, home string) error {
 // would do, by step, in the same units the text lists.
 type cleanPreview struct {
 	DryRun         bool            `json:"dry_run"`
+	LoginService   string          `json:"login_service,omitempty"` // the login service's definition file or task name
 	Processes      []int           `json:"processes"`
 	Agents         []string        `json:"agents"`
 	Projects       []projectResult `json:"projects"`

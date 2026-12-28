@@ -189,8 +189,8 @@ Every command uses one convention:
 | Code | Meaning |
 |---|---|
 | 0 | OK, including "nothing found" in `tool call` |
-| 1 | Verdict: a gate failed, a violation was found, a symbol was not found |
-| 2 | Usage: a bad flag or argument |
+| 1 | Verdict: a gate failed, a violation was found, a symbol was not found, a name has several definitions and none was picked |
+| 2 | Usage: a bad flag or argument, or a revision git does not know |
 | 3 | Operational: no index, a corrupt index, I/O, a timeout, or a check that could not reach an answer |
 | 4 | Refused by policy: rename or move refused, OS policy, root |
 
@@ -209,6 +209,7 @@ An error that is not otherwise classified is 3. The gates:
 | [`rename`](#rename-old-new) | 0 would apply, or applied with `verify` passing or advisory; 1 error, `verify` `fail`, or an incomplete rollback; 4 refused (nothing written); 3 applied but not verified complete |
 | [`move`](#move-symbol-from-file-to-file) | 0 would apply, or applied and the package built; 1 error or an incomplete rollback; 4 refused (nothing written, or everything restored); 3 applied but no build checked it |
 | `system` reports | 3 when a member could not be read |
+| [`resolve`](#resolve) | 3 when a compiler indexer was stopped at its time limit; everything else was written |
 | [`index --timeout`](#index) | 3 when the time ran out (1 under `--exit-codes legacy`) |
 | [`handoff`](#handoff), [`scope`](#scope) | 2 when the tool refuses an argument (`invalid_argument` under `--json`), 1 for any other refusal |
 
@@ -1122,9 +1123,11 @@ call, the type check's answer is kept and the other edge is withdrawn. A Python
 project nested in another is read by the run of the one above it. Each tool's
 output is kept in the user cache directory (`<cache>/graphlume/scip/<repository key>/`, or `GRAPHLUME_SCIP_CACHE_DIR` when set; `graphlume clean` removes it; one `.scip` file per project) and every
 file there is imported through the same importer `scip import` uses. A step that
-fails or runs past its limit (the smaller of `accuracy.indexers.timeout` and five
-minutes) is reported on one line with the tool's own first lines and does not
-fail `resolve`.
+fails is reported on one line with the tool's own first lines and does not fail
+`resolve`. One that runs past its limit (`--timeout`, else
+`accuracy.indexers.timeout`, default `10m`) is stopped, and what it had done is
+lost: an indexer writes its index at the end. The rest of `resolve` is kept and
+reported, and the command then exits 3. Run it again with a longer `--timeout`.
 
 **C and C++ (`scip-clang`), Rust (`rust-analyzer scip`), and C# (`scip-dotnet`).** `scip-clang` and `rust-analyzer` are
 pinned standalone releases where the project publishes an asset for the
@@ -1418,7 +1421,7 @@ unit on Linux, a Task Scheduler logon task on Windows. It needs no
 administrator rights. The service runs this binary by its resolved path, so
 reinstall after moving or upgrading it to a new location. `service status`
 says whether it is installed and running; `service uninstall` stops and
-removes it.
+removes it, as `uninstall` does.
 
 ### `status`
 
@@ -1688,9 +1691,10 @@ $ graphlume accuracy --compare predictions.csv --label "External Indexer"
 
 ### `version`
 
-**Answers:** which build is this? A source build reports `dev`/`none`/`unknown`,
-which is correct rather than broken — the real values are injected with
-`-ldflags` at release time.
+**Answers:** which build is this? A source build reports `dev` and `unknown`,
+which is correct rather than broken: the real values are injected with
+`-ldflags` at release time. Its commit is the one Go recorded, with `-dirty`
+when files were changed since, or `none` when Go recorded none.
 
 ```
 $ graphlume version
@@ -1701,7 +1705,7 @@ A binary built with build tags names them at the end of the line, as in
 `graphlume v1.1.0 (commit abc1234, built 2026-12-12, linux/amd64, tags cgo_parser,embedmodel)`,
 so two builds of one commit with different features (the C parser backend, the
 built-in semantic model, OTLP export) print different lines; `--version` adds
-`(tags ...)` the same way.
+the commit and the tags the same way: `(commit abc1234, tags ...)`.
 
 `--json` (also `graphlume --version --json`) prints `version`, `commit`,
 `build_time`, `go_os`, `go_arch`, `build_tags` (comma separated, empty for a
@@ -2502,7 +2506,7 @@ path, a closure or lambda, or a frame with no line is `medium`; a match on the
 file name alone is `low`. Lines are matched against the indexed text, so a
 trace from another revision can point at lines that have moved.
 
-The trace is read up to 256 KB; a longer one is refused, exit 1. `--json`
+The trace is read up to 256 KB; a longer one is refused, exit 2. `--json`
 carries every frame under `stack_trace`.
 
 ### `prompt [task]`
@@ -3225,8 +3229,8 @@ git could not be run. The goal takes at most an eighth of the budget.
 
 | Flag | Effect |
 |---|---|
-| `--base <rev>` | revision to diff against (default: the one the index was built at, else `HEAD`); a revision git cannot resolve is refused, exit 1 |
-| `--budget N` | estimated token budget for the text (bytes/4), 100 to 20000 (default 1500); any other value is refused, exit 1 |
+| `--base <rev>` | revision to diff against (default: the one the index was built at, else `HEAD`); a revision git cannot resolve is refused, exit 2 |
+| `--budget N` | estimated token budget for the text (bytes/4), 100 to 20000 (default 1500); any other value is refused, exit 2 |
 | `--goal <text>` | a goal line for the capsule's header |
 | `--from-pr <n>` | render a task brief from a pull request number, or `diff` for the working tree, instead of the capsule |
 | `--client <name>` | brief format with `--from-pr`: `claude-code` (default), `cursor` or `codex` |
@@ -4477,7 +4481,7 @@ so nothing this command produces is `exact`, and an edge's confidence is the
 minimum over every leg of the path including the match. A call two members
 could both answer is refused rather than assigned. The report always begins
 with the members, including any whose index is absent or stale, and ends with
-what it could not join. Exit status is 2 when a member could not be read, so
+what it could not join. Exit status is 3 when a member could not be read, so
 the report is a floor rather than a total.
 
 A single member is refused: one repository is already answered by `api` and
@@ -4657,7 +4661,7 @@ side is incomplete — a member whose index is missing, partial or older than
 — every finding loses one confidence tier and the report names the member that
 cost it.
 
-Exit status is 0 when every member was read and 2 when one was not. Findings do
+Exit status is 0 when every member was read and 3 when one was not. Findings do
 not change it: they are leads to check, not a gate.
 
 ### `system callers <member>:<symbol>`
@@ -5519,8 +5523,8 @@ exposing the index to a coding agent.
 | Started by | Behaviour |
 |---|---|
 | An MCP client, over a pipe (Claude Desktop, an editor, any agent) | Starts. Lists its tools. Every call is answered, not as an error, with the project directory and the commands to run in it (`graphlume init`, `graphlume index`, `graphlume resolve`) and `index_status: absent`. The server's `instructions` say the same at connect time. When the index exists, the same process answers from it. An index that is there but will not open is treated the same way: the server starts, and every answer says why and what fixes it, with `index_status` `newer`, `outdated` or `unreadable`. |
-| A person at a terminal (standard input is a terminal) | Exits 1 with `no index at ... run 'graphlume init --index' first` |
-| `--http` | Exits 1 with the same message |
+| A person at a terminal (standard input is a terminal) | Exits 3 with `no index at ... run 'graphlume init --index' first` |
+| `--http` | Exits 3 with the same message |
 
 It does not index implicitly in any of the three, and writes nothing to the
 project. A client-launched server that exited was shown by the client as a
@@ -5566,7 +5570,7 @@ worktree of one.
 
 | Flag | Effect |
 |---|---|
-| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~1,470 tokens), `minimal` (8 tools, ~3.2k tokens, the default), `standard` (21 tools, ~9.1k tokens), `full` (55 tools, 56 over stdio or with an estate, ~18.5k tokens) |
+| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~1.5k tokens), `minimal` (8 tools, ~3.6k tokens, the default), `standard` (21 tools, ~12.6k tokens), `full` (55 tools, 56 over stdio or with an estate, ~26.1k tokens), each as `tools/list` sends it |
 
 | `--list-tools` | print the exposed tools and exit |
 | `--workspace <name\|dir>` | narrow the index the server keeps current to one monorepo workspace; see [Sparse workspaces](#sparse-workspaces) |
@@ -5582,14 +5586,14 @@ worktree of one.
 | `--stateless` | with `--http`, keep no sessions, so clients can negotiate MCP 2026-07-28; the default is stateful (2025-11-25). `serve.stateless: true` in user config sets it too, and the flag wins. See [protocols](guides/protocols.md#stateless-http) |
 | `--audit-log FILE` | append one JSON line per tool call (default: `$GRAPHLUME_AUDIT_LOG`); records the call, never the answer. Rotated at `audit.max_mb` in user config, under a lock every writing process shares; see [rotating it](guides/protocols.md#rotating-it) |
 | `--check-edits` | on by default: before every answer, re-index the files changed in the working tree since the last check (except `handoff`, which reads the working tree itself, and `prompt`, whose grounding answers inside its own time budget from the index as it stands); `--check-edits=false` turns it off |
-| `--watch` | also keep the index current between questions, as `graphlume watch` does |
+| `--watch` | also keep the index current between questions, as `graphlume watch` does. While another process watches the repository it leaves the work to that one, and takes over within 15 seconds of its end |
 | `--allow-any-root` | let a tool's `root` argument name any registered repository, not only this project's worktrees and the registered checkouts inside it. `serve.allow_any_root: true` in user config sets it too. Has no effect with `--all` or `--repos`, whose tools take `project` instead |
 | `--estate FILE` | on the `full` profile, also expose the `estate` tool over the members in this estate file (the format `system --members` reads) |
 | `--allow-edits` | list the `graphlume_edit` tool (`replace_body`, `insert_after`, `safe_delete`) so edits can write to disk. Without it, or `allow_edits: true` in the user config, the tool is not offered and the front door refuses those actions. With `--tokens-file`, only an `editor` or `admin` token may write |
 | `--read-only` | never list the `graphlume_edit` tool (`replace_body`, `insert_after`, `safe_delete`), even with `--allow-edits`, and mark every tool `readOnlyHint` with `destructiveHint` false so a client can tell reads from writes. Wins over `--allow-edits` |
 | `--tool-profile NAME` | expose only a subagent's tool set: `scout` (8 tools: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore`) or `analysis` (those plus `tests`, `impact`, `outline`, `plan`, `callees`). Overrides `--profile`. `context`, `symbol` and `search` carry `_meta["anthropic/alwaysLoad"]` so a client never defers them |
 | `--reuse-token` | with `--http`, keep using an existing `.graphlume/mcp-token` across restarts instead of generating a new one each run |
-| `--shared` | relay this stdio client to one server per user on `~/.graphlume/run/serve.sock` (mode 0600, in a 0700 directory), starting it when none answers. That server holds each repository open once, with one semantic model, for every client, and exits after 30 minutes with none. It runs with the `--profile`, `--tool-profile`, `--audit-log`, `--read-only`, `--allow-edits` and `--check-edits` of the relay that started it. A relative `--audit-log` (or `GRAPHLUME_AUDIT_LOG`) is each repository's own, taken from its root as plain `serve` takes it, so one committed `.mcp.json` works in every repository; each repository's log is opened with the audit settings loaded at its root, and repositories naming one file record through one writer; a later relay with any of them different is refused with the flags that differ named, never served tools it did not ask for. On Windows the socket is a Unix socket in the user's profile, not a named pipe. Not with `--http`, `--all`, `--repos`, `--list-tools`, `--watch` or `--estate` |
+| `--shared` | relay this stdio client to one server per user on `~/.graphlume/run/serve.sock` (mode 0600, in a 0700 directory), starting it when none answers. That server holds each repository open once, with one semantic model, for every client, and exits after 30 minutes with none. It runs with the `--profile`, `--tool-profile`, `--audit-log`, `--read-only`, `--allow-edits` and `--check-edits` of the relay that started it. A relative `--audit-log` (or `GRAPHLUME_AUDIT_LOG`) is each repository's own, taken from its root as plain `serve` takes it, so one committed `.mcp.json` works in every repository; each repository's log is opened with the audit settings loaded at its root, and repositories naming one file record through one writer; a later relay with any of them different is refused with the flags that differ named, never served tools it did not ask for. On Windows the socket is a Unix socket in the user's profile, not a named pipe. Not with `--http`, `--all`, `--repos`, `--list-tools`, `--watch` or `--estate`. When that server stops, the requests it had taken are answered with an error, and the next request starts a new one; a repository with no index, or one that does not open, is served as by plain `serve`, with answers that say why |
 
 **Edits are in the next answer.** An agent works by asking, editing and asking
 again. Before every answer the server compares the working tree with the index
@@ -5639,7 +5643,7 @@ segment (`/mcp/<token>`). See the
 The tool set is governed by `mcp.profile` in `.graphlume.yml` — `minimal`
 (default), `standard`, `full`, or `compact` (single front door). The default is deliberately small: every tool's
 schema is injected into the agent's context on every request, so a large surface
-spends the very context this tool exists to save. Using `compact` exposes a single unified `graphlume` tool, saving over 25 KB of agent prompt context. It routes a subset of the tools; an action naming one it leaves out (such as `hotspots` or `coverage`) is refused with `unsupported` and the profile that has it.
+spends the very context this tool exists to save. Using `compact` exposes a single unified `graphlume` tool, about 1,530 tokens per request against about 3,570 for the default `minimal` profile and 26,100 for `full`. It routes a subset of the tools; an action naming one it leaves out (such as `hotspots` or `coverage`) is refused with `unsupported` and the profile that has it.
 
 ```
 $ graphlume serve --list-tools
@@ -5968,12 +5972,12 @@ flags widen the scope:
 
 | Flag | Effect |
 |---|---|
-| `-a`, `--all` | the whole machine: stop processes, unregister from every agent, remove `~/.graphlume/` and clean every registered project |
+| `-a`, `--all` | the whole machine: remove the login service, stop processes, unregister from every agent, remove `~/.graphlume/` and clean every registered project |
 | `--agents` | only unregister the MCP server from detected agents |
 | `--processes` | only stop running `serve` and `watch` processes |
 | `--hooks` | only remove the git hooks |
 | `--self` | also remove the `graphlume` binary |
-| `--dry-run` | show every action, change nothing; with `--json`, print what it would do as one document (`dry_run`, `processes`, `agents`, `projects`, `global`) |
+| `--dry-run` | show every action, change nothing; with `--json`, print what it would do as one document (`dry_run`, `login_service` when one is installed, `processes`, `agents`, `projects`, `global`) |
 | `-y`, `--yes` | do not ask for confirmation (`-f`, `--force` still works for one release, deprecated) |
 | `--explain` | describe every artifact GraphLume writes and how to recover it |
 | `--all-projects` | clean every registered project, and nothing machine-wide |

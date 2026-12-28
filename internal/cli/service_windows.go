@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 )
 
@@ -20,18 +19,26 @@ func serviceInstall(exe string, out io.Writer) error {
 	if err := os.WriteFile(def, []byte(taskSchedulerXML(exe)), 0o600); err != nil {
 		return err
 	}
-	if b, err := exec.Command("schtasks", "/Create", "/F", "/TN", serviceLabel, "/XML", def).CombinedOutput(); err != nil {
+	if b, err := runServiceTool("schtasks", "/Create", "/F", "/TN", serviceLabel, "/XML", def); err != nil {
 		return fmt.Errorf("schtasks /Create: %w: %s", err, b)
 	}
 	// Start it now too, so the first login is not the first run.
-	_ = exec.Command("schtasks", "/Run", "/TN", serviceLabel).Run()
+	_, _ = runServiceTool("schtasks", "/Run", "/TN", serviceLabel)
 	_, _ = fmt.Fprintln(out, "Installed the GraphLume logon task; 'watch --all' now runs at logon.")
 	return nil
 }
 
+// serviceInstalled names the logon task, "" when there is none.
+func serviceInstalled() string {
+	if _, err := runServiceTool("schtasks", "/Query", "/TN", serviceLabel); err != nil {
+		return ""
+	}
+	return "Task Scheduler task " + serviceLabel
+}
+
 func serviceUninstall(out io.Writer) error {
-	_ = exec.Command("schtasks", "/End", "/TN", serviceLabel).Run()
-	if b, err := exec.Command("schtasks", "/Delete", "/F", "/TN", serviceLabel).CombinedOutput(); err != nil {
+	_, _ = runServiceTool("schtasks", "/End", "/TN", serviceLabel)
+	if b, err := runServiceTool("schtasks", "/Delete", "/F", "/TN", serviceLabel); err != nil {
 		return fmt.Errorf("schtasks /Delete: %w: %s", err, b)
 	}
 	_, _ = fmt.Fprintln(out, "Removed the GraphLume login service.")
@@ -39,7 +46,7 @@ func serviceUninstall(out io.Writer) error {
 }
 
 func serviceStatus(out io.Writer) error {
-	if err := exec.Command("schtasks", "/Query", "/TN", serviceLabel).Run(); err != nil {
+	if _, err := runServiceTool("schtasks", "/Query", "/TN", serviceLabel); err != nil {
 		_, _ = fmt.Fprintln(out, "Not installed. Run 'graphlume service install'.")
 		return nil
 	}

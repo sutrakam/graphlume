@@ -230,7 +230,7 @@ Example:
 				for _, f := range failed {
 					_, _ = fmt.Fprintf(out, "  - %s\n", f)
 				}
-				return fmt.Errorf("system index: %d member(s) failed", len(failed))
+				return exitVerdict(fmt.Errorf("system index: %d member(s) failed", len(failed)))
 			}
 
 			_, _ = fmt.Fprintf(out, "All %d estate member repositories indexed successfully.\n", total)

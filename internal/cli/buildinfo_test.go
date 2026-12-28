@@ -118,3 +118,42 @@ func TestVersionNamesAnUntaggedGrammarBuild(t *testing.T) {
 		t.Errorf("grammar_set = %q, want release", got)
 	}
 }
+
+// Two builds stamped with one version number, days apart, printed the same
+// line: the commit Go recorded tells them apart.
+func TestVersionNamesTheCommitGoRecorded(t *testing.T) {
+	set := func(kv ...string) *debug.BuildInfo {
+		info := &debug.BuildInfo{}
+		for i := 0; i < len(kv); i += 2 {
+			info.Settings = append(info.Settings, debug.BuildSetting{Key: kv[i], Value: kv[i+1]})
+		}
+		return info
+	}
+	const rev = "0123456789abcdef0123456789abcdef01234567"
+	for _, tc := range []struct {
+		info *debug.BuildInfo
+		ok   bool
+		want string
+	}{
+		{set("vcs.revision", rev, "vcs.modified", "false"), true, "0123456789ab"},
+		{set("vcs.revision", rev, "vcs.modified", "true"), true, "0123456789ab-dirty"},
+		{set("vcs.modified", "true"), true, ""},
+		{set("-tags", "x"), true, ""},
+		{nil, false, ""},
+	} {
+		if got := recordedCommit(tc.info, tc.ok); got != tc.want {
+			t.Errorf("recordedCommit(%+v) = %q, want %q", tc.info, got, tc.want)
+		}
+	}
+
+	was := Commit
+	t.Cleanup(func() { Commit = was })
+	Commit = "0123456789ab"
+	if got := versionText(NewRoot()); !strings.Contains(got, "(commit 0123456789ab") {
+		t.Errorf("--version = %q, want the commit named", got)
+	}
+	Commit = "none"
+	if got := versionText(NewRoot()); strings.Contains(got, "commit") {
+		t.Errorf("--version = %q names a commit nobody recorded", got)
+	}
+}

@@ -82,6 +82,7 @@ format: claude-code (default), cursor or codex.`,
 				// The same tree gives the same bytes only when the answer does
 				// not depend on how fast the disk comparison and git were.
 				WaitForDisk:      true,
+				OneShot:          true,
 				HandoffGitBudget: handoffCommandGitBudget,
 			})
 			if err != nil {

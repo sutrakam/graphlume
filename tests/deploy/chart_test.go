@@ -46,6 +46,23 @@ func chartValues(t *testing.T) map[string]any {
 	return v
 }
 
+// TestChartFileIsYAML: an unquoted ": " in the description made Chart.yaml
+// unreadable, so helm refused the chart.
+func TestChartFileIsYAML(t *testing.T) {
+	var c struct {
+		Name        string `yaml:"name"`
+		Description string `yaml:"description"`
+		Version     string `yaml:"version"`
+		AppVersion  string `yaml:"appVersion"`
+	}
+	if err := yaml.Unmarshal(readFile(t, chartDir+"/Chart.yaml"), &c); err != nil {
+		t.Fatalf("Chart.yaml: %v", err)
+	}
+	if c.Name != "graphlume" || c.Version == "" || c.AppVersion == "" || c.Description == "" {
+		t.Errorf("Chart.yaml: %+v", c)
+	}
+}
+
 func merge(dst, src map[string]any) map[string]any {
 	for k, v := range src {
 		if sm, ok := v.(map[string]any); ok {

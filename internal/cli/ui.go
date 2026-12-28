@@ -137,7 +137,7 @@ anything from another origin, so it works offline on a machine with no Node.`,
 			if len(args) == 1 && !cmd.Flags().Changed("port") {
 				parsed, err := strconv.Atoi(args[0])
 				if err != nil || parsed < 0 || parsed > 65535 {
-					return fmt.Errorf("invalid port %q: want 0..65535 (or use --port)", args[0])
+					return exitUsage(fmt.Errorf("invalid port %q: want 0..65535 (or use --port)", args[0]))
 				}
 				port = parsed
 			}

@@ -31,7 +31,7 @@ func TestRelayNamesServeLogWhenServerDoesNotAnswer(t *testing.T) {
 	sharedStartWait = 300 * time.Millisecond
 	startSharedDaemon = func(string, sharedFlags) error { return nil }
 	t.Cleanup(func() { sharedStartWait, startSharedDaemon = prevWait, prevStart })
-	err := relayShared(context.Background(), sock, t.TempDir(), sharedTestFlags, strings.NewReader(""), io.Discard)
+	err := relayShared(context.Background(), sock, t.TempDir(), sharedTestFlags, strings.NewReader(""), io.Discard, nil)
 	if err == nil || !strings.Contains(err.Error(), filepath.Join(filepath.Dir(sock), "serve.log")) {
 		t.Fatalf("relay to a server that never answers: %v, want an error naming serve.log", err)
 	}

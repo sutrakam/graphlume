@@ -35,7 +35,7 @@ import (
 // Why the exit code is not always zero: a system graph missing a member reports
 // a smaller system than the one that exists, and reads as completeness. When a
 // member cannot be read the report is still printed — a partial answer beats
-// none — and the command exits 2 so a CI job cannot mistake it for a clean one.
+// none — and the command exits 3 so a CI job cannot mistake it for a clean one.
 func newSystemCmd(g *Global) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "system",

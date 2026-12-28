@@ -515,15 +515,15 @@ func collectGuardFindings(ctx context.Context, g *Global, base, head string, thr
 	eg, egCtx := errgroup.WithContext(ctx)
 	eg.SetLimit(min(guardWorkers, runtime.GOMAXPROCS(0)))
 	for i, p := range all {
-		headBytes, ok := read(p)
-		if !ok {
-			continue
-		}
 		baseBytes, res := baseBlobs[p], &results[i]
 		if from := was[p]; from != "" {
 			baseBytes = baseBlobs[from]
 		}
 		eg.Go(func() error {
+			headBytes, ok := read(p)
+			if !ok {
+				return nil
+			}
 			if holdsSecrets[p] {
 				res.findings = diffguard.CheckSecretFile(p, baseBytes, headBytes, added[p], capability.IsTestPath(p))
 				return nil
