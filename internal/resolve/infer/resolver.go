@@ -748,6 +748,7 @@ func (r *Resolver) ResolveFile(
 			best.confidence = model.ConfidenceMedium
 			best.reason += " (a name destructured from an object the repository does not define)"
 		}
+		best = goBuildTwin(fr, best, symbols[best.entry.Name])
 		stats.Resolved++
 		if stats.ByConfidence == nil {
 			stats.ByConfidence = map[model.Confidence]int64{}
@@ -969,6 +970,9 @@ func (r *Resolver) ResolveFile(
 			cands = kept
 			if spec.Name == "kotlin" {
 				cands = kotlinExpectActual(fr.Path, cands)
+			}
+			if spec.Name == "go" {
+				cands = inGoDefaultBuild(fr, cands)
 			}
 		}
 

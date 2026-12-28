@@ -416,6 +416,12 @@ type Symbol struct {
 	// of symbols.flags.
 	AddsMethod bool `json:"adds_method,omitempty"`
 
+	// OptIn is true for a definition in a Go file the default build leaves out:
+	// its //go:build line is false on every platform unless a tag is passed
+	// (`//go:build trace`). Such a definition is Conditional too. Bit 1024 of
+	// symbols.flags.
+	OptIn bool `json:"opt_in,omitempty"`
+
 	// Deprecated is true for a definition its author marked deprecated: a Go
 	// `Deprecated:` doc paragraph, `@Deprecated`, JSDoc/TSDoc `@deprecated`,
 	// C# `[Obsolete]`, Rust `#[deprecated]`, Python `warnings.deprecated`.
@@ -708,7 +714,8 @@ const (
 	SymbolFlagTrait   = 2
 	// SymbolFlagConditional: the definition exists in some builds and not in
 	// others: Rust under a `#[cfg(...)]` attribute (on itself or on something
-	// that encloses it), C and C++ inside a preprocessor conditional. One bit
+	// that encloses it), C and C++ inside a preprocessor conditional, Go in a
+	// file with a build constraint. One bit
 	// for the one concept; see Symbol.Conditional.
 	SymbolFlagConditional = 4
 	// SymbolFlagRefImpl: a Rust method of an `impl Trait for &T` (or `&mut T`),
@@ -731,6 +738,9 @@ const (
 	// SymbolFlagAddsMethod: a Julia method added to another module's function
 	// (see Symbol.AddsMethod).
 	SymbolFlagAddsMethod = 512
+	// SymbolFlagOptIn: a Go definition built only when a build tag is passed
+	// (see Symbol.OptIn).
+	SymbolFlagOptIn = 1024
 )
 
 // RefKindFixture is the reference kind of a pytest fixture use: a parameter
@@ -771,6 +781,9 @@ func (s Symbol) Flags() int {
 	}
 	if s.AddsMethod {
 		f |= SymbolFlagAddsMethod
+	}
+	if s.OptIn {
+		f |= SymbolFlagOptIn
 	}
 	return f
 }

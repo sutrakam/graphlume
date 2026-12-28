@@ -1009,6 +1009,10 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 	returnTypes := by.definitionReturnTypes(tree, src, tags)
 	by.scriptInstanceTypes(tree, src, tags, &returnTypes)
 	defFlags := by.definitionFlags(tree, src, origSrc, tags)
+	buildFlags := 0
+	if by.entry.Name == "go" {
+		buildFlags = goBuildFlags(path, origSrc)
+	}
 	// A Python test's parameters are uses of the fixtures of their names.
 	pytest := by.pytestFacts(tree, src)
 	if pytest != nil {
@@ -1161,7 +1165,7 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 			// than the name the arity query captured.
 			sym.ParamCount = paramCounts[callSite{line: int(tag.NameRange.StartPoint.Row) + 1, name: sym.Name}]
 			sym.ReturnType = returnTypes[tag.NameRange.StartByte]
-			f := defFlags[tag.NameRange.StartByte]
+			f := defFlags[tag.NameRange.StartByte] | buildFlags
 			if fixed && !hosted[i] {
 				f |= fix.flags
 			}
@@ -1171,6 +1175,7 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 			sym.Callable = f&model.SymbolFlagCallable != 0
 			sym.Alias = f&model.SymbolFlagAlias != 0
 			sym.AddsMethod = f&model.SymbolFlagAddsMethod != 0
+			sym.OptIn = f&model.SymbolFlagOptIn != 0
 			if docLines == nil {
 				docLines = bytes.Split(src, []byte("\n"))
 			}

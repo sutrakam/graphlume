@@ -44,6 +44,10 @@ type EnclosingSymbol struct {
 	// (`def self.x`). It says which of a class's two kinds of method a bare
 	// call written inside this one reaches. See model.Symbol.
 	Singleton bool
+
+	// OptIn is true for a definition in a Go file the default build leaves
+	// out. See model.Symbol.
+	OptIn bool
 }
 
 // FileSymbols returns a file's symbols ordered by position, for enclosure
@@ -82,6 +86,7 @@ func (r *Registry) FileSymbols(ctx context.Context, fileID int64) ([]EnclosingSy
 			return nil, err
 		}
 		s.Singleton = flags&model.SymbolFlagSingleton != 0
+		s.OptIn = flags&model.SymbolFlagOptIn != 0
 		out = append(out, s)
 	}
 	return out, rows.Err()

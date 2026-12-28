@@ -185,6 +185,22 @@ var equivalenceCases = []struct {
 		ops: []equivOp{writeOp("mid.sh", ". ./other.sh\n")},
 	},
 	{
+		// The definition stays as it was; the build that holds it moves.
+		name: "a Go file is put under a build tag",
+		tree: goTagTree("//go:build !windows\n\n"),
+		ops:  []equivOp{writeOp("trace/a_on.go", "//go:build trace\n\npackage trace\n\nfunc Start() {}\n")},
+	},
+	{
+		name: "a Go file is taken out of its build tag",
+		tree: goTagTree("//go:build trace\n\n"),
+		ops:  []equivOp{writeOp("trace/a_on.go", "//go:build !windows\n\npackage trace\n\nfunc Start() {}\n")},
+	},
+	{
+		name: "the Go file the default build holds is deleted",
+		tree: goTagTree("//go:build trace\n\n"),
+		ops:  []equivOp{removeOp("trace/b_off.go")},
+	},
+	{
 		name: "7b remove a Dart barrel export",
 		tree: mixTree,
 		ops: []equivOp{writeOp("dart/lib/lib.dart",
@@ -327,6 +343,17 @@ var equivalenceCases = []struct {
 			writeOp("services/a/pub.go", eventTopicTree["services/a/pub.go"]+"// edited\n"),
 		},
 	},
+}
+
+// goTagTree is a name two files define for different builds, and its callers.
+func goTagTree(constraint string) map[string]string {
+	return map[string]string{
+		"go.mod":         "module ex.com/tags\n\ngo 1.22\n",
+		"trace/a_on.go":  constraint + "package trace\n\nfunc Start() {}\n",
+		"trace/b_off.go": "//go:build windows\n\npackage trace\n\nfunc Start() {}\n",
+		"trace/use.go":   "package trace\n\nfunc Here() { Start() }\n",
+		"app/app.go":     "package app\n\nimport \"ex.com/tags/trace\"\n\nfunc Run() { trace.Start() }\n",
+	}
 }
 
 // barrelTree is a caller two re-exports from the definition, and a second

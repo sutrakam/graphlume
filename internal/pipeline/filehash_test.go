@@ -131,6 +131,8 @@ func mutateSymbolFor(t *testing.T, s *model.Symbol, sigField string) {
 		s.Fixture = !s.Fixture
 	case "Callable":
 		s.Callable = !s.Callable
+	case "OptIn":
+		s.OptIn = !s.OptIn
 	case "AddsMethod":
 		s.AddsMethod = !s.AddsMethod
 	case "SigHash":

@@ -59,6 +59,7 @@ func applySymbolFlags(s *model.Symbol, flags int) {
 	s.Callable = flags&model.SymbolFlagCallable != 0
 	s.Alias = flags&model.SymbolFlagAlias != 0
 	s.AddsMethod = flags&model.SymbolFlagAddsMethod != 0
+	s.OptIn = flags&model.SymbolFlagOptIn != 0
 	s.Deprecated = flags&model.SymbolFlagDeprecated != 0
 }
 
