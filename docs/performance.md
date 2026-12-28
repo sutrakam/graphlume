@@ -35,6 +35,10 @@ GraphLume's own source (315 files), best of three trials on an idle machine:
 | Re-index, nothing changed | 124 ms | 67 ms | 1.84x faster |
 | Re-index, one file changed | 206 ms | 129 ms | 1.60x faster |
 
+These compare the two builds on the source as it was then, 315 files. The
+repository now holds about 5,100, so they are not the times of an index or a
+re-index of it today.
+
 Query-side commands gain more, because they are dominated by process start and
 CPU rather than by disk: on a 135,000-symbol corpus, p95 over 30 runs, startup
 went 64.4 ms → 20.4 ms (3.2x), `search` 114.2 ms → 61.5 ms (1.9x), `symbol`

@@ -1061,13 +1061,17 @@ toolchain under Rosetta 2 on Apple Silicon for the entire life of the
 repository, and Go's benchmark headers print `goarch: amd64` and
 `cpu: VirtualApple @ 2.50GHz` — the emulated view, not the silicon.
 
-Measured cost of the emulation on GraphLume's own source:
+Measured cost of the emulation on GraphLume's own source, at 315 files:
 
 | Operation | amd64 under Rosetta | arm64 native | Native is |
 |---|---|---|---|
 | Full index | 1,801 ms | 1,264 ms | 1.43x faster |
 | Re-index, nothing changed | 124 ms | 67 ms | 1.84x faster |
 | Re-index, one file changed | 206 ms | 129 ms | 1.60x faster |
+
+These compare the two builds on the source as it was then, 315 files. The
+repository now holds about 5,100, so they are not the times of an index or a
+re-index of it today.
 
 Query-side commands gain more, because they are dominated by process start:
 startup went 64.4 ms → 20.4 ms (3.2x) on a 135,000-symbol corpus.
