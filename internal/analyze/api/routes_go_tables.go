@@ -57,7 +57,7 @@ func readGoTables(v *codeView) *goTables {
 			loop.val = v.code[m[4]:m[5]]
 		}
 		at := m[1]
-		open := -1
+		var open int
 		if head := goTableType.FindStringIndex(v.code[at:]); head != nil {
 			loop.rows, open = goTableRows(v, at, loop.key, loop.val)
 		} else {
@@ -124,7 +124,7 @@ func goTableRows(v *codeView, at int, key, val string) ([]map[string]string, int
 		return nil, -1
 	}
 	var fields []string
-	open := -1
+	var open int
 	switch {
 	case m[2] >= 0:
 		end, ok := v.pair[at+m[2]]

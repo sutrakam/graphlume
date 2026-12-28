@@ -431,13 +431,13 @@ func maskPython(src string) string {
 	b := []byte(src)
 	for i := 0; i < len(b); {
 		c := src[i]
-		switch {
-		case c == '#':
+		switch c {
+		case '#':
 			for i < len(b) && src[i] != '\n' {
 				b[i] = ' '
 				i++
 			}
-		case c == '"' || c == '\'':
+		case '"', '\'':
 			end := string(c)
 			if strings.HasPrefix(src[i:], strings.Repeat(end, 3)) {
 				end = strings.Repeat(end, 3)

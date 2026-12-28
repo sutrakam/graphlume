@@ -30,7 +30,7 @@ var rustVerbs = map[string]string{
 
 func extractRustBuilder(lines []string, actixFile bool) []Route {
 	src := strings.Join(lines, "\n")
-	if !strings.Contains(src, "route(") && !(actixFile && strings.Contains(src, "resource(")) {
+	if !strings.Contains(src, "route(") && (!actixFile || !strings.Contains(src, "resource(")) {
 		return nil
 	}
 	v := newCodeView(src, scanRust)

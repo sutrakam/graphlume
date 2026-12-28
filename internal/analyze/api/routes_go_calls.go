@@ -346,7 +346,7 @@ func goCallRoutes(lines []string, routers goReceivers, registered map[int]bool, 
 		}
 		path := consts.path(args[pathAt])
 		literal := path.full && strings.HasPrefix(args[pathAt], `"`)
-		if isURL(path.val) || !literal && !isRouter && root != "http" && !(root == "mux" && framework == FrameworkGoHTTP) && (!path.full || !strings.HasPrefix(path.val, "/")) {
+		if isURL(path.val) || !literal && !isRouter && root != "http" && (root != "mux" || framework != FrameworkGoHTTP) && (!path.full || !strings.HasPrefix(path.val, "/")) {
 			// A value on a receiver nothing proves to be a router: a map, a
 			// cache, a client.
 			continue
