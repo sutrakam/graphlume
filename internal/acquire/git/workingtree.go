@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -249,6 +250,7 @@ func BlobsAt(ctx context.Context, root, rev string, paths []string) (map[string]
 	if err != nil {
 		return nil, err
 	}
+	rev = commitOnce(ctx, root, rev)
 	var in bytes.Buffer
 	var asked []string
 	for _, p := range paths {
@@ -267,6 +269,21 @@ func BlobsAt(ctx context.Context, root, rev string, paths []string) (map[string]
 		return nil, err
 	}
 	return parseCatFileBatch(raw, asked)
+}
+
+// commitOnce is rev as a full commit id, for a batch that names it once per
+// path. Git resolves a branch or HEAD anew for every line, opening the ref
+// files each time; where opening a file is slow (a scanner on access), 4,800
+// paths took minutes that way and a second by id. A revision that is no commit
+// is returned as it is: git then says so for each path.
+func commitOnce(ctx context.Context, root, rev string) string {
+	if rev == "" {
+		return rev // ":path" is the file in the index
+	}
+	if id, err := RevParse(ctx, root, rev); err == nil && id != "" {
+		return id
+	}
+	return rev
 }
 
 // parseCatFileBatch splits `git cat-file --batch` output, one record per
@@ -323,8 +340,15 @@ func ChangedPaths(ctx context.Context, root, base string) ([]StatusEntry, error)
 	}
 	entries := status
 	if base != "" {
-		out, err := readOnlyGit(ctx, root, "diff", "--name-status", "-z", "-M", "--no-ext-diff", "--no-textconv",
-			"--relative", base, "--")
+		args := []string{"diff", "--name-status", "-z", "-M", "--no-ext-diff", "--no-textconv", "--relative", base}
+		if !slices.ContainsFunc(status, func(e StatusEntry) bool { return !e.Untracked() }) {
+			// No tracked file differs from HEAD, so HEAD is what the working
+			// tree holds. Against HEAD git finds renames in its own objects;
+			// against the working tree it opens every added file, which took
+			// 40 s for a branch of 4,800 files instead of 2.
+			args = append(args, "HEAD")
+		}
+		out, err := readOnlyGit(ctx, root, append(args, "--")...)
 		if err != nil {
 			return nil, err
 		}

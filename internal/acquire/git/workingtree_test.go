@@ -166,3 +166,38 @@ func FuzzParsePorcelainZ(f *testing.F) {
 		}
 	})
 }
+
+// A batch asks git for each path by commit id, not by the name of the
+// revision: git opens the ref files again for every line that names one, which
+// took minutes for the 4,800 files of a long branch.
+func TestBlobsAtResolvesTheRevisionOnce(t *testing.T) {
+	if gitBinary() == "" {
+		t.Skip("no git binary")
+	}
+	ctx, dir := context.Background(), t.TempDir()
+	gitRun(t, dir, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("one\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, dir, "add", "a.go")
+	gitRun(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "one")
+	id, err := RevParse(ctx, dir, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rev := range []string{"HEAD", "main", id} {
+		if got := commitOnce(ctx, dir, rev); got != id {
+			t.Errorf("commitOnce(%q) = %q, want %s", rev, got, id)
+		}
+		if got, err := BlobsAt(ctx, dir, rev, []string{"a.go", "none.go"}); err != nil || len(got) != 1 || string(got["a.go"]) != "one\n" {
+			t.Errorf("BlobsAt(%q) = %q, %v", rev, got, err)
+		}
+	}
+	// What is no commit is left to git to refuse, and "" is the index.
+	if got := commitOnce(ctx, dir, ""); got != "" {
+		t.Errorf("commitOnce of the index = %q", got)
+	}
+	if got, err := BlobsAt(ctx, dir, "nosuchref", []string{"a.go"}); err != nil || len(got) != 0 {
+		t.Errorf("BlobsAt an unknown revision = %q, %v", got, err)
+	}
+}
