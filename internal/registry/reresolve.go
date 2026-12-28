@@ -587,17 +587,22 @@ func resetFilesTx(ctx context.Context, tx *sql.Tx, runID int64, fileIDs []int64)
 		}
 		edges += n
 	}
-	stmt, err := tx.PrepareContext(ctx, `
-		UPDATE symbol_references
-		   SET resolution = 'pending', resolved_symbol_id = NULL,
-		       resolution_source = '', prior_resolution = '', external = 0
-		 WHERE file_id = ? AND resolution <> 'pending' AND resolution_source <> 'compiler'`)
-	if err != nil {
-		return 0, 0, fmt.Errorf("registry: reset file resolutions: prepare: %w", err)
-	}
-	defer func() { _ = stmt.Close() }()
-	for _, id := range ids {
-		res, err := stmt.ExecContext(ctx, id)
+	// A chunk of files in one statement and not a file each: inside a write
+	// pass SQLite keeps what the savepoint overwrote in memory and walks all of
+	// it at the end of every statement, which for the callers of a file
+	// thousands depend on was a sixth of the edit's CPU.
+	for start := 0; start < len(ids); start += idChunk {
+		chunk := ids[start:min(start+idChunk, len(ids))]
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		//nolint:gosec // G202: only the placeholders are built
+		res, err := tx.ExecContext(ctx, `
+			UPDATE symbol_references
+			   SET resolution = 'pending', resolved_symbol_id = NULL,
+			       resolution_source = '', prior_resolution = '', external = 0
+			 WHERE file_id IN (`+placeholders(len(chunk))+`) AND resolution <> 'pending' AND resolution_source <> 'compiler'`, args...)
 		if err != nil {
 			return 0, 0, fmt.Errorf("registry: reset file resolutions: references: %w", err)
 		}

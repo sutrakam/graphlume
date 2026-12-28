@@ -13,7 +13,7 @@ import (
 //
 // Rule names: "pending", "backlog", "changed", "touching", "marker-subtree",
 // "language-class", "group", "names", "return-types", "importers", "recovered", "ancestry",
-// "converge-all".
+// "converge-all", "comments" (rows moved by commentedit.go, not resolved again).
 type SelectionTrace struct {
 	mu     sync.Mutex
 	byRule map[string]map[string]struct{}

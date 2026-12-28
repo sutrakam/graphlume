@@ -98,6 +98,10 @@ type IncrementalStats struct {
 	// did not): edges into them stay and their callers are not resolved
 	// again (gap K7).
 	BodyOnlyDefinitions int
+	// CommentOnly counts the modified Go files whose edit changed nothing but
+	// comments (commentedit.go): their rows were moved to their new lines and
+	// nothing was resolved or type-checked for them.
+	CommentOnly int64
 	// ScopedBinders counts the table and configuration binders that ran over
 	// the changed files only (engine v2, no declaration of their family
 	// changed).
@@ -551,6 +555,19 @@ func Incremental(
 		return stats, err
 	}
 
+	// A Go file whose edit changed only comments keeps its rows, moved to
+	// their new lines, and is no change to anything below. Not when the
+	// capture settings changed: its rows are then not what this pass extracts.
+	// See commentedit.go.
+	if opts.Resolve && opts.Vectors == nil && !recapture {
+		changes, stats.CommentOnly, err = applyCommentEdits(ctx, reg, runID, walker, parsers, changes, opts.Engine)
+		stats.Modified += stats.CommentOnly
+		stats.Examined += stats.CommentOnly
+		if err != nil {
+			return stats, err
+		}
+	}
+
 	// Files whose event edges meet at a topic node a replaced or deleted file
 	// holds lose those edges with the node, and are read again so that they
 	// write them back (registry.EventEdgeFiles). They are not counted as
@@ -685,7 +702,7 @@ func Incremental(
 		if err := ctx.Err(); err != nil {
 			return stats, err
 		}
-		if opts.overrun != nil && ch.Kind != ChangeSame && stats.Added+stats.Modified+stats.Deleted > 0 && opts.overrun() {
+		if opts.overrun != nil && ch.Kind != ChangeSame && stats.Added+stats.Modified+stats.Deleted > stats.CommentOnly && opts.overrun() {
 			// Past the budget: what is written is resolved below, the rest
 			// is the caller's. A file not written leaves the plan, as a
 			// file found unchanged does.
@@ -942,7 +959,7 @@ func Incremental(
 	if afterApplyForTest != nil {
 		afterApplyForTest(ctx, reg, runID)
 	}
-	if opts.Resolve && (stats.Added > 0 || stats.Modified > 0 || stats.Deleted > 0) {
+	if opts.Resolve && (stats.Added > 0 || stats.Modified > stats.CommentOnly || stats.Deleted > 0) {
 		if resolvePassForTest != nil {
 			resolvePassForTest()
 		}

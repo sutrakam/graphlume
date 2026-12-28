@@ -125,3 +125,22 @@ func TestCandidateCacheCountsNamesCutAtTheCap(t *testing.T) {
 		t.Fatalf("Truncated = %d, want 1: one name was cut at 3 of its 5 rows", got)
 	}
 }
+
+// TestSectionTitlesAreNoCandidates: the title of a document's section is not
+// what a reference names, and takes no code definition's place under the cap.
+func TestSectionTitlesAreNoCandidates(t *testing.T) {
+	r, runID := seedDefinitions(t, "build", 5)
+	ctx := context.Background()
+	if _, err := r.db.ExecContext(ctx,
+		`UPDATE symbols SET kind = 'heading' WHERE id IN (SELECT id FROM symbols WHERE name = 'build' ORDER BY id LIMIT 3)`); err != nil {
+		t.Fatal(err)
+	}
+	c := NewCandidateCache(r, runID, 0, 3)
+	got, err := c.Candidates(ctx, []string{"build"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got["build"]) != 2 || c.Stats().Truncated != 0 {
+		t.Fatalf("%d candidates, %d names cut; want the 2 definitions and none cut", len(got["build"]), c.Stats().Truncated)
+	}
+}

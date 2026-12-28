@@ -84,3 +84,24 @@ func TestLayoutKeepsALoneSecondaryMarker(t *testing.T) {
 		t.Errorf("ProjectOf = %q, want app/src", got)
 	}
 }
+
+// TestLayoutCountsNoNoteAsAModule: a note or a data file does not make its name
+// one the repository can define, and a file a script or a manifest names does.
+func TestLayoutCountsNoNoteAsAModule(t *testing.T) {
+	l := NewLayout([]string{"docs/react.md", "notes/YAML.TXT", "deploy/redis.yaml", "requirements.txt",
+		"src/config.json", "src/app.ts", "legacy/util.inc"}, nil)
+	for _, s := range []string{"react", "yaml", "redis", "requirements"} {
+		if l.HasStem(s) {
+			t.Errorf("%s counts as a module of the repository", s)
+		}
+	}
+	for _, s := range []string{"config", "app", "util"} {
+		if !l.HasStem(s) {
+			t.Errorf("%s does not count as a module of the repository", s)
+		}
+	}
+	// The directory does count: the code in it may not be indexed.
+	if !l.HasDirNamed("deploy") || !l.HasDirNamed("docs") {
+		t.Error("a directory of notes or data is not known")
+	}
+}

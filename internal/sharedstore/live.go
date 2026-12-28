@@ -62,7 +62,7 @@ func snapshot(ctx context.Context, src, dst string) error {
 	if err != nil {
 		return fmt.Errorf("open %s: %w", src, err)
 	}
-	_, err = db.ExecContext(ctx, `VACUUM INTO ?`, dst)
+	err = db.CopyTo(ctx, dst)
 	if cerr := db.Close(); err == nil {
 		err = cerr
 	}
