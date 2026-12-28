@@ -304,6 +304,8 @@ func (c *CandidateCache) readSignature(e *SymbolIndexEntry, sig string) {
 		// The types as written, until settleSwiftTypes has the typealiases.
 		e.SwiftHolds = model.SwiftTypesOfSignature(sig, e.Name)
 		e.SwiftSelector = model.SwiftSelectorOfSignature(sig)
+	case e.Language == "rust":
+		e.RustParams = c.internKind(model.RustParametersOfSignature(sig, e.Name))
 	default:
 		e.Extends, e.ReturnsReceiver = KotlinExtension(sig, e.Name)
 		e.Extends = c.internKind(e.Extends)

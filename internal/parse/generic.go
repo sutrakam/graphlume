@@ -995,7 +995,13 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 	// A Swift call's and declaration's argument labels come from the same
 	// matches, by the position of the name (lang_swift_labels.go).
 	swiftLabels := swiftLabelReader(by.entry.Name, by.lang, src)
-	argCounts := by.extractCounts(by.argCountQuery, "args", tree, src, swiftLabels.call)
+	// A Rust call's argument types come from them too (lang_rust_args.go).
+	rustArgs := newRustArgumentReader(by.entry.Name, by.lang, src)
+	onCall := swiftLabels.call
+	if rustArgs != nil {
+		onCall = rustArgs.callVisitor()
+	}
+	argCounts := by.extractCounts(by.argCountQuery, "args", tree, src, onCall)
 	paramCounts := by.extractCounts(by.paramCountQuery, "params", tree, src, swiftLabels.declaration)
 
 	// The type each function declares it returns, read from the same tree for
@@ -1353,6 +1359,9 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 			r.TypeArgs = maskTypeParameters(r.TypeArgs, typeParams)
 			if labels := swiftLabels.called[tag.NameRange.StartByte]; labels != "" && isCallTag(tag.Kind) {
 				r.TypeArgs = labels
+			}
+			if rustArgs != nil && isCallTag(tag.Kind) {
+				r.TypeArgs = rustArgs.called[tag.NameRange.StartByte]
 			}
 			if shapes != nil {
 				if l, ok := shapes.links[tag.NameRange.StartByte]; ok {

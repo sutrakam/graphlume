@@ -21,6 +21,9 @@ import (
 // what the count leaves (narrowByArity, model/swiftlabels.go), as does which
 // parameters can hold a trailing closure (model/swiftclosures.go).
 //
+// Rust overloads through trait impls, and there the argument's type decides
+// where the source shows it (rustimpls.go).
+//
 // Two facts can narrow the choice, and both come from the parser: the number of
 // arguments the call passes (Reference.ArgCount) and the number of parameters a
 // definition declares (SymbolIndexEntry.ParamCount). Each is "unknown" for a
@@ -192,6 +195,10 @@ func chooseOverload(ref registry.Reference, group []registry.SymbolIndexEntry) o
 		// narrowByArity keeps one the labels rule out only when they rule out
 		// all: the callee is an overload that is not here.
 		o.first, o.allowed = earliest(remaining), 0
+		return o
+	}
+	if s, ok := byRustArguments(ref, remaining); ok {
+		o.first, o.chosen = s, true
 		return o
 	}
 	switch len(remaining) {

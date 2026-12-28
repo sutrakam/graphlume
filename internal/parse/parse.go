@@ -135,7 +135,8 @@ type Reference struct {
 	// TypeScript; empty means unknown, never "no arguments". Query-time
 	// interface dispatch compares the two (capability.TypeArgsIncompatible).
 	// Migration 0045. A Swift call's holds its argument labels instead
-	// (model.SwiftCallLabels).
+	// (model.SwiftCallLabels), and a Rust call's its argument types
+	// (model.RustCallArguments).
 	TypeArgs string
 
 	// Nested is true when the name means a definition nested in a function or a

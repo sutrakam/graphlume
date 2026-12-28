@@ -988,6 +988,13 @@ func (c call) bindMember(t typeRef, rule string) (decision, bool) {
 	if !ok {
 		return ambiguousCall, true
 	}
+	if others := c.otherRustImpls(t, group); len(others) > 0 {
+		group = append(append([]registry.SymbolIndexEntry(nil), group...), others...)
+		near := o.first
+		if o = chooseOverload(c.ref, group); !o.chosen && !o.preferred {
+			o.first = near
+		}
+	}
 	o = o.notWithin(c.within, c.ref, group)
 	if c.spec.Name == "c_sharp" && c.spec.isObjectMemberName(c.ref.Name) &&
 		c.ref.ArgCount.Known() && len(narrowByArity(c.ref, group)) == 0 {

@@ -36,6 +36,7 @@ var signatureExempt = map[string]string{
 	"SwiftLabels":   "read from the declaration's signature, whose change SymbolSignature.SigHash already carries (the parameter list)",
 	"SwiftSelector": "read from the declaration's signature, whose change SymbolSignature.SigHash already carries (the @objc attribute)",
 	"SwiftHolds":    "read from the declaration's parameter types, as SwiftLabels, and from the Swift typealiases they name, a change to which re-resolves every Swift file (pipeline reresolve.go)",
+	"RustParams":    "read from the declaration's signature, whose change SymbolSignature.SigHash already carries (the parameter types)",
 }
 
 // TestSymbolSignatureCoversEveryJudgedField fails when SymbolIndexEntry gains a

@@ -143,6 +143,20 @@ var equivalenceCases = []struct {
 		},
 	},
 	{
+		// The call's argument type picks the overload, and the parameter types
+		// are in another file: a call of a type whose impl changed names no
+		// definition that came or went.
+		name: "a Rust impl takes another argument type",
+		tree: rustImplsTree,
+		ops: []equivOp{writeOp("src/more.rs", strings.Replace(rustImplsTree["src/more.rs"],
+			"From<String> for Blob {\n    fn from(s: String)", "From<Box<str>> for Blob {\n    fn from(s: Box<str>)", 1))},
+	},
+	{
+		name: "a Rust impl of the argument's type is added in another file",
+		tree: map[string]string{"src/lib.rs": rustImplsTree["src/lib.rs"], "src/blob.rs": rustImplsTree["src/blob.rs"], "src/use_it.rs": rustImplsTree["src/use_it.rs"]},
+		ops:  []equivOp{writeOp("src/more.rs", rustImplsTree["src/more.rs"])},
+	},
+	{
 		name: "7b remove a Dart barrel export",
 		tree: mixTree,
 		ops: []equivOp{writeOp("dart/lib/lib.dart",
