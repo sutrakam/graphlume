@@ -1464,7 +1464,9 @@ type siteKey struct {
 
 type siteVerdict struct {
 	known bool
-	dsts  map[int64]struct{}
+	// external: every call of the name on the line leaves the repository.
+	external bool
+	dsts     map[int64]struct{}
 }
 
 // withdrawContradicted deletes the heuristic call edges the compiler proves
@@ -1481,18 +1483,25 @@ type siteVerdict struct {
 //     could be D);
 //   - D must itself be declared in a file the compiler checked, so that a
 //     declaration this platform's build constraints excluded (which the same
-//     call resolves to on another platform) is never judged.
+//     call resolves to on another platform) is never judged. Where every call
+//     of the name on the line leaves the repository D is wrong wherever it is
+//     declared (an _examples/ program, which no build of the module holds), and
+//     the resolver binds nothing there from then on (recordExternalSites): an
+//     edge left behind is one that re-resolving the file would drop.
 func (imp *Importer) withdrawContradicted(ctx context.Context, mode runMode, fqnToID map[string]int64, checked map[string]bool) (int, error) {
 	verdicts := make(map[siteKey]*siteVerdict, len(mode.sites))
 	for _, s := range mode.sites {
 		k := siteKey{s.Path, s.Line, s.Name}
 		v := verdicts[k]
 		if v == nil {
-			v = &siteVerdict{known: true, dsts: map[int64]struct{}{}}
+			v = &siteVerdict{known: true, external: true, dsts: map[int64]struct{}{}}
 			verdicts[k] = v
 		}
 		if !s.Known {
 			v.known = false
+		}
+		if !s.External {
+			v.external = false
 		}
 		if s.DstFQN != "" {
 			if id, ok := fqnToID[s.DstFQN]; ok {
@@ -1510,11 +1519,11 @@ func (imp *Importer) withdrawContradicted(ctx context.Context, mode runMode, fqn
 	}
 	var drop []int64
 	for _, h := range calls {
-		if !checked[h.File] || !checked[h.DstPath] {
+		if !checked[h.File] {
 			continue
 		}
 		v := verdicts[siteKey{h.File, h.Line, h.DstName}]
-		if v == nil || !v.known {
+		if v == nil || !v.known || !checked[h.DstPath] && !v.external {
 			continue
 		}
 		if _, ok := v.dsts[h.DstID]; ok {
