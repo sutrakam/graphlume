@@ -53,7 +53,7 @@ func newCICheckCmd(g *Global) *cobra.Command {
 audits architectural policy rules declared in .graphlume.yml, and emits a PR comment or SARIF 2.1.0 report.
 
 Exit status is 0 when checks pass. If --fail-on-violations is set and architectural boundary
-violations are found, exit status is 2. The same applies to error-severity violations of the policy: block
+violations are found, exit status is 1. The same applies to error-severity violations of the policy: block
 in .graphlume.yml (see 'graphlume policy explain'), which are also added to the Markdown and SARIF
 output.`,
 		Args: cobra.NoArgs,

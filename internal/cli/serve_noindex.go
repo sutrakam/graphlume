@@ -347,6 +347,13 @@ const noIndexInstructions = "STATE AT START-UP: this project had no index, so ev
 const unopenedInstructions = "STATE AT START-UP: this project's index could not be opened, so every tool answers with the " +
 	"reason and the fix until it can be.\n\n"
 
+// outsideInstructions is noIndexInstructions for a server started in a folder
+// that is no project: the home directory or the filesystem root. Naming the
+// commands that build an index there sent agents to run them in it.
+const outsideInstructions = "STATE AT START-UP: GraphLume was started outside any project, so no index was looked for. " +
+	"A workspace the client names is answered from its own index; until then every tool answers with how to start " +
+	"GraphLume in the project. Do not build an index in the folder it was started in.\n\n"
+
 const noIndexSummary = "UNKNOWN — GraphLume is running, but this project has no index yet, so no tool can answer."
 
 // absent is the answer to a tool call while there is no index: what is wrong,
@@ -767,6 +774,9 @@ func (p *pendingServer) middleware(next sdk.MethodHandler) sdk.MethodHandler {
 			state := noIndexInstructions
 			if p.unopened {
 				state = unopenedInstructions
+			}
+			if root, _ := p.location(); refuseBroadRoot(root) != nil {
+				state = outsideInstructions
 			}
 			switch r := res.(type) {
 			case *sdk.InitializeResult:

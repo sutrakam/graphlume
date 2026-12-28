@@ -807,7 +807,12 @@ func classed(class, err error) error {
 // errNoIndex is the error of a command run before there is an index. It names
 // the smallest step that makes one: init --index creates the index and fills
 // it, where --all would also connect every coding agent on the machine.
+// In a folder that is no project (the filesystem root, the home directory) it
+// names none: init refuses that folder.
 func errNoIndex(dbPath string) error {
+	if broad := refuseBroadRoot(filepath.Dir(filepath.Dir(dbPath))); broad != nil {
+		return classed(errNotIndexed, fmt.Errorf("no index at %s: %s", dbPath, broad.Error()))
+	}
 	return classed(errNotIndexed, fmt.Errorf("no index at %s — run 'graphlume init --index' first", dbPath))
 }
 
