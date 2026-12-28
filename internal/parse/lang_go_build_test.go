@@ -29,6 +29,13 @@ func TestGoBuildFlags(t *testing.T) {
 		{"a_windows_test.go", "package a\n", some},
 		{"a_linux.go", "//go:build trace\n\npackage a\n", never},
 		{"b_windows.go", "//go:build !trace\n\npackage a\n", some},
+		// The older form, where there is no //go:build line.
+		{"a.go", "// +build trace\n\npackage a\n", never},
+		{"a.go", "// +build linux darwin\n// +build trace\n\npackage a\n", never},
+		{"a.go", "// +build linux darwin\n\npackage a\n", some},
+		{"a.go", "// +build !trace\n\npackage a\n", 0},
+		{"a.go", "//go:build !trace\n// +build trace\n\npackage a\n", 0},
+		{"a.go", "// +build trace\npackage a\n", 0}, // the package's own comment
 		// Held by the default build on every platform.
 		{"a.go", "//go:build !trace\n\npackage a\n", 0},
 		{"a.go", "//go:build go1.21 && gc\n\npackage a\n", 0},

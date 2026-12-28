@@ -2,6 +2,7 @@ package parse
 
 import (
 	"bytes"
+	"cmp"
 	"go/build/constraint"
 	"path"
 	"strings"
@@ -44,8 +45,17 @@ func goBuildFlags(file string, src []byte) int {
 // goBuildExpr is the file's //go:build expression: the first such line before
 // the package clause. nil when there is none or it does not parse.
 func goBuildExpr(src []byte) constraint.Expr {
-	if !bytes.Contains(src, []byte("//go:build")) {
+	if !bytes.Contains(src, []byte("//go:build")) && !bytes.Contains(src, []byte("+build")) {
 		return nil
+	}
+	// The older `// +build` lines count where no //go:build line does: all of
+	// them must hold, and only those a blank line parts from the package clause.
+	var plus, block constraint.Expr
+	and := func(x, y constraint.Expr) constraint.Expr {
+		if x == nil || y == nil {
+			return cmp.Or(x, y)
+		}
+		return &constraint.AndExpr{X: x, Y: y}
 	}
 	comment := false
 	for len(src) > 0 {
@@ -57,13 +67,13 @@ func goBuildExpr(src []byte) constraint.Expr {
 			_, after, closed := strings.Cut(text, "*/")
 			comment = !closed
 			if closed && strings.TrimSpace(after) != "" {
-				return nil
+				return plus
 			}
 		case strings.HasPrefix(text, "/*"):
 			_, after, closed := strings.Cut(text[2:], "*/")
 			comment = !closed
 			if closed && strings.TrimSpace(after) != "" {
-				return nil
+				return plus
 			}
 		case constraint.IsGoBuild(text):
 			expr, err := constraint.Parse(text)
@@ -71,12 +81,18 @@ func goBuildExpr(src []byte) constraint.Expr {
 				return nil
 			}
 			return expr
-		case text == "" || strings.HasPrefix(text, "//"):
+		case text == "":
+			plus, block = and(plus, block), nil
+		case constraint.IsPlusBuild(text):
+			if expr, err := constraint.Parse(text); err == nil {
+				block = and(block, expr)
+			}
+		case strings.HasPrefix(text, "//"):
 		default:
-			return nil
+			return plus
 		}
 	}
-	return nil
+	return plus
 }
 
 type goHolds int
