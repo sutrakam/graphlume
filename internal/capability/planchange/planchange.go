@@ -3,6 +3,8 @@ package planchange
 import (
 	"context"
 	"fmt"
+	"path"
+	"slices"
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/capability"
@@ -184,6 +186,7 @@ func (p *Planner) PlanTarget(ctx context.Context, runID int64, tgt capability.Ta
 	}
 
 	stepOrder := 1
+	testCommand, testNote := goTestCommand(testCmds)
 
 	// Step 1: Baseline verification
 	if len(testCmds) > 0 {
@@ -191,8 +194,8 @@ func (p *Planner) PlanTarget(ctx context.Context, runID int64, tgt capability.Ta
 			Order:       stepOrder,
 			Kind:        StepVerifyBaseline,
 			Target:      "test_suite",
-			Description: fmt.Sprintf("Verify baseline: run existing %d test file(s) before applying changes", len(testCmds)),
-			Command:     fmt.Sprintf("go test -v %s", strings.Join(testCmds, " ")),
+			Description: fmt.Sprintf("Verify baseline: run existing %d test file(s) before applying changes", len(testCmds)) + testNote,
+			Command:     testCommand,
 		})
 		stepOrder++
 	}
@@ -226,10 +229,40 @@ func (p *Planner) PlanTarget(ctx context.Context, runID int64, tgt capability.Ta
 			Order:       stepOrder,
 			Kind:        StepVerifyTests,
 			Target:      "regression_check",
-			Description: "Verify refactoring: re-run all affected test suites and ensure all assertions pass",
-			Command:     fmt.Sprintf("go test -v %s", strings.Join(testCmds, " ")),
+			Description: "Verify refactoring: re-run all affected test suites and ensure all assertions pass" + testNote,
+			Command:     testCommand,
 		})
 	}
 
 	return plan, nil
+}
+
+// goTestCommand is the command that runs the Go test files among files, and
+// what to add to the step when it does not run them all. It names packages, not
+// files: go test refuses files of more than one directory. The runner of
+// another language depends on its build files, which the planner does not read;
+// the tests command does.
+func goTestCommand(files []string) (command, note string) {
+	var pkgs []string
+	other := 0
+	for _, f := range files {
+		if path.Ext(f) != ".go" {
+			other++
+			continue
+		}
+		pkg := tests.ShellQuote("./" + path.Dir(f))
+		if path.Dir(f) == "." {
+			pkg = "."
+		}
+		if !slices.Contains(pkgs, pkg) {
+			pkgs = append(pkgs, pkg)
+		}
+	}
+	if other > 0 {
+		note = fmt.Sprintf(" (%d of them are not Go; graphlume tests gives the command for those)", other)
+	}
+	if len(pkgs) > 0 {
+		command = "go test -v " + strings.Join(pkgs, " ")
+	}
+	return command, note
 }
