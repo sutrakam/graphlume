@@ -3,8 +3,11 @@ package verify
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"sort"
 	"strings"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/sutrakam/graphlume/internal/capability/dryrun"
 	"github.com/sutrakam/graphlume/internal/security"
@@ -48,29 +51,41 @@ type sides struct {
 func (v *Verifier) readSides(ctx context.Context) ([]sides, error) {
 	changes := append([]FileChange(nil), v.changes...)
 	sort.SliceStable(changes, func(i, j int) bool { return normalisePath(changes[i].Path) < normalisePath(changes[j].Path) })
-	out := make([]sides, 0, len(changes))
-	for _, c := range changes {
-		c.Path = normalisePath(c.Path)
-		c.OldPath = normalisePath(c.OldPath)
-		s := sides{change: c}
-		if c.Status != ChangeAdded && c.BeforeRead {
-			f, err := v.reader.Read(ctx, c.beforePath(), c.Before)
-			if err != nil && ctx.Err() != nil {
-				return nil, fmt.Errorf("verify: %w", ctx.Err())
+	out := make([]sides, len(changes))
+	eg, egCtx := errgroup.WithContext(ctx)
+	eg.SetLimit(min(readWorkers, runtime.GOMAXPROCS(0)))
+	for i, c := range changes {
+		eg.Go(func() error {
+			c.Path = normalisePath(c.Path)
+			c.OldPath = normalisePath(c.OldPath)
+			s := &out[i]
+			s.change = c
+			if c.Status != ChangeAdded && c.BeforeRead {
+				f, err := v.reader.Read(egCtx, c.beforePath(), c.Before)
+				if egCtx.Err() != nil {
+					return egCtx.Err()
+				}
+				s.before, s.beforeOK = f, err == nil
 			}
-			s.before, s.beforeOK = f, err == nil
-		}
-		if c.Status != ChangeDeleted && c.AfterRead {
-			f, err := v.reader.Read(ctx, c.Path, c.After)
-			if err != nil && ctx.Err() != nil {
-				return nil, fmt.Errorf("verify: %w", ctx.Err())
+			if c.Status != ChangeDeleted && c.AfterRead {
+				f, err := v.reader.Read(egCtx, c.Path, c.After)
+				if egCtx.Err() != nil {
+					return egCtx.Err()
+				}
+				s.after, s.afterOK = f, err == nil
 			}
-			s.after, s.afterOK = f, err == nil
-		}
-		out = append(out, s)
+			return nil
+		})
+	}
+	if err := eg.Wait(); err != nil {
+		return nil, fmt.Errorf("verify: %w", err)
 	}
 	return out, nil
 }
+
+// readWorkers is how many changed files are read at once, as guard does: a
+// long branch in a fraction of the time, with a few parses in memory.
+const readWorkers = 4
 
 // callable reports the definitions whose signature callers depend on.
 func callable(d Definition) bool {

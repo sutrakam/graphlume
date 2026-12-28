@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 
 	acquiregit "github.com/sutrakam/graphlume/internal/acquire/git"
 	"github.com/sutrakam/graphlume/internal/capability"
@@ -263,6 +264,10 @@ func checkIndexBlastRadius(ctx context.Context, db *store.DB, reg *registry.Regi
 		}
 	}
 	sort.Strings(testFiles)
+	// Read once, and only when a symbol is asked about: every definition of
+	// every changed test file, which one read per symbol made most of the time
+	// of a long branch.
+	names := sync.OnceValue(func() []testFileNames { return readTestFileNames(ctx, reg, runID, testFiles) })
 
 	type symbol struct {
 		id   int64
@@ -270,7 +275,7 @@ func checkIndexBlastRadius(ctx context.Context, db *store.DB, reg *registry.Regi
 		line int
 	}
 	var blasts []diffguard.SymbolBlast
-	for path, names := range changed {
+	for path, funcs := range changed {
 		if capability.IsTestPath(path) {
 			continue
 		}
@@ -287,7 +292,7 @@ func checkIndexBlastRadius(ctx context.Context, db *store.DB, reg *registry.Regi
 		var syms []symbol
 		for rows.Next() {
 			var s symbol
-			if rows.Scan(&s.id, &s.name, &s.line) == nil && mayHaveChanged(names, s.name) {
+			if rows.Scan(&s.id, &s.name, &s.line) == nil && mayHaveChanged(funcs, s.name) {
 				syms = append(syms, s)
 			}
 		}
@@ -299,11 +304,43 @@ func checkIndexBlastRadius(ctx context.Context, db *store.DB, reg *registry.Regi
 			}
 			blasts = append(blasts, diffguard.SymbolBlast{
 				FilePath: path, SymbolKey: path + "::" + s.name, Line: s.line, InDegree: inDeg,
-				LinkedTestFiles: linkedTests(ctx, db, reg, runID, s.id, s.name, path, testFiles),
+				LinkedTestFiles: linkedTests(ctx, db, reg, runID, s.id, s.name, path, names()),
 			})
 		}
 	}
 	return diffguard.CheckBlastRadius(blasts, modifiedFiles, threshold)
+}
+
+// testFileNames is a changed test file and the names it defines that may be a
+// test's, in lower case and with "test" cut from the front.
+type testFileNames struct {
+	path  string
+	names []string
+}
+
+// readTestFileNames reads the names of files, in their order. Nil when the
+// index cannot be read.
+func readTestFileNames(ctx context.Context, reg *registry.Registry, runID int64, files []string) []testFileNames {
+	if len(files) == 0 {
+		return nil
+	}
+	defs, err := reg.DefinitionsInFiles(ctx, runID, files)
+	if err != nil {
+		return nil
+	}
+	out := make([]testFileNames, 0, len(files))
+	for _, f := range files {
+		t := testFileNames{path: f}
+		if defs[f] != nil {
+			for _, d := range defs[f].Symbols {
+				if rest, ok := strings.CutPrefix(strings.ToLower(d.Name), "test"); ok {
+					t.names = append(t.names, rest)
+				}
+			}
+		}
+		out = append(out, t)
+	}
+	return out
 }
 
 // linkedTests returns the first of the changed test files that covers a
@@ -311,28 +348,21 @@ func checkIndexBlastRadius(ctx context.Context, db *store.DB, reg *registry.Regi
 // name, and calls that reach the symbol. It asks only about the test files the
 // change touches, which is what the check turns on, so with none it reads
 // nothing and never loads the index's symbols.
-func linkedTests(ctx context.Context, db *store.DB, reg *registry.Registry, runID, id int64, name, path string, testFiles []string) []string {
+func linkedTests(ctx context.Context, db *store.DB, reg *registry.Registry, runID, id int64, name, path string, testFiles []testFileNames) []string {
 	if len(testFiles) == 0 {
 		return nil
 	}
 	touched := make(map[string]bool, len(testFiles))
-	defs, err := reg.DefinitionsInFiles(ctx, runID, testFiles)
-	if err != nil {
-		return nil
-	}
+	name = strings.ToLower(name)
 	for _, tf := range testFiles {
-		if capability.IsSiblingTestFile(path, tf) {
-			return []string{tf}
+		if capability.IsSiblingTestFile(path, tf.path) {
+			return []string{tf.path}
 		}
-		touched[tf] = true
-		if defs[tf] == nil {
-			continue
-		}
-		for _, d := range defs[tf].Symbols {
-			for _, prefix := range []string{"test", "test_"} {
-				rest, ok := strings.CutPrefix(strings.ToLower(d.Name), prefix+strings.ToLower(name))
-				if ok && capability.ConventionalTestSuffix(rest) {
-					return []string{tf}
+		touched[tf.path] = true
+		for _, n := range tf.names {
+			for _, prefix := range []string{"", "_"} {
+				if rest, ok := strings.CutPrefix(n, prefix+name); ok && capability.ConventionalTestSuffix(rest) {
+					return []string{tf.path}
 				}
 			}
 		}
