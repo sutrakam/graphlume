@@ -144,7 +144,7 @@ func TestTheCallersCommandCountsTheRowsItPrints(t *testing.T) {
 	root := indexedFiles(t, map[string]string{dir + "/callers.js": b.String()})
 
 	tool, err := run(t, root, "tool", "call", "callers", "name=target", "limit=100")
-	if err != nil || strings.Contains(tool, "rows 1-100 of 150") {
+	if err != nil || strings.Contains(strings.ToLower(tool), "rows 1-100 of 150") {
 		t.Fatalf("fixture: the agent tool must be cut below 100 rows by its byte limit: %v\n%s", err, firstLinesCLI(tool, 3))
 	}
 	out, err := run(t, root, "callers", "target")
@@ -154,7 +154,7 @@ func TestTheCallersCommandCountsTheRowsItPrints(t *testing.T) {
 	if !strings.Contains(out, "\n100 caller(s).\n") {
 		t.Fatalf("fixture: the table must hold 100 rows:\n%s", out)
 	}
-	if first := strings.SplitN(out, "\n", 2)[0]; !strings.Contains(first, "rows 1-100 of 150 are shown") {
+	if first := strings.SplitN(out, "\n", 2)[0]; !strings.HasPrefix(first, "Rows 1-100 of 150 are shown. ") {
 		t.Errorf("the first line does not count the table under it: %q", first)
 	}
 }

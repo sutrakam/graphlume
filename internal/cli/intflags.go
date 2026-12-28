@@ -41,6 +41,7 @@ var intFlagMinimum = map[string]int{
 	"graphlume docs --max-endpoints":       0,
 	"graphlume doctor --rss-pid":           0,
 	"graphlume explore --line":             0,
+	"graphlume implementations --line":     1,
 	"graphlume gain --days":                1,
 	"graphlume guard diff --threshold":     0,
 	"graphlume handoff --budget":           intFlagOwnRange,
