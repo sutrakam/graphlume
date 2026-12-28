@@ -73,6 +73,9 @@ func applyCommentEdits(ctx context.Context, reg *registry.Registry, runID int64,
 			done = map[string]bool{}
 		}
 		done[ch.Path] = true
+		if t := selectionTraceFrom(ctx); t != nil {
+			t.note("comments", ch.Path)
+		}
 	}
 	if len(done) == 0 {
 		return changes, 0, nil
