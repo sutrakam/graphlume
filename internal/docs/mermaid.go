@@ -238,11 +238,13 @@ func shapeFor(r NodeRole) (string, string) {
 // `#` goes first, because Mermaid reads `#nnn;` and `#quot;` as entity codes and
 // escaping the quote afterwards would otherwise re-mangle it. Newlines and
 // backticks are flattened: a label is one line, and a stray backtick inside a
-// Markdown fence ends the fence.
+// Markdown fence ends the fence. `<` starts HTML in a label, which some
+// renderers show.
 func escapeLabel(s string) string {
 	r := strings.NewReplacer(
 		"#", "#35;",
 		"\"", "#quot;",
+		"<", "#lt;",
 		"\n", " ",
 		"\r", " ",
 		"`", "'",
@@ -253,7 +255,7 @@ func escapeLabel(s string) string {
 // escapeClassLabel is the same job for a classDiagram relationship label, which
 // is not quoted and therefore may not contain a colon or a newline.
 func escapeClassLabel(s string) string {
-	r := strings.NewReplacer(":", " ", "\n", " ", "\r", " ", "`", "'")
+	r := strings.NewReplacer(":", " ", "<", " ", "\n", " ", "\r", " ", "`", "'")
 	return strings.TrimSpace(r.Replace(s))
 }
 

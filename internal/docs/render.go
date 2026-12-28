@@ -30,9 +30,9 @@ func (v *View) ArchitectureMarkdown() string {
 		b.WriteString(noComponentsNote)
 		b.WriteString("\n")
 	} else {
-		fmt.Fprintf(&b, "The repository declares %s and %s in `%s`.\n\n",
+		fmt.Fprintf(&b, "The repository declares %s and %s in %s.\n\n",
 			plural(len(v.Components), "component", "components"),
-			plural(v.RulesDeclared, "rule", "rules"), v.ConfigPath)
+			plural(v.RulesDeclared, "rule", "rules"), code(v.ConfigPath))
 		b.WriteString("| Component | Files | Symbols | Declared include patterns |\n")
 		b.WriteString("| --- | ---: | ---: | --- |\n")
 		for _, c := range v.Components {
@@ -125,8 +125,8 @@ func (v *View) CapabilityMarkdown() string {
 	v.writeCoverage(&b)
 
 	for _, c := range v.Capabilities {
-		fmt.Fprintf(&b, "\n## %s\n\n", c.Component)
-		fmt.Fprintf(&b, "Declared in `%s` as `%s`.\n\n", v.ConfigPath, joinPatterns(c.Include))
+		fmt.Fprintf(&b, "\n## %s\n\n", text(c.Component))
+		fmt.Fprintf(&b, "Declared in %s as %s.\n\n", code(v.ConfigPath), code(joinPatterns(c.Include)))
 		if c.Silent {
 			b.WriteString("**The graph is silent about this component.** It matches " +
 				plural(c.Files, "file", "files") + " and " + plural(c.Symbols, "symbol", "symbols") +
@@ -179,7 +179,7 @@ func (v *View) CapabilityMarkdown() string {
 		}
 
 		for _, om := range c.Omissions {
-			b.WriteString("> Bounded: " + om.String() + "\n")
+			b.WriteString("> Bounded: " + text(om.String()) + "\n")
 		}
 	}
 
@@ -296,8 +296,8 @@ func (v *View) writeIndexSummary(b *strings.Builder) {
 }
 
 func (v *View) writeFlow(b *strings.Builder, f EndpointFlow) {
-	fmt.Fprintf(b, "\n### %s\n\n", f.Endpoint.display())
-	fmt.Fprintf(b, "Declared at %s.\n", f.Endpoint.Evidence.String())
+	fmt.Fprintf(b, "\n### %s\n\n", text(f.Endpoint.display()))
+	fmt.Fprintf(b, "Declared at %s.\n", text(f.Endpoint.Evidence.String()))
 	v.writeDiagram(b, "", v.FlowDiagram(f))
 
 	b.WriteString("\n| Step | Element | Cited at |\n| --- | --- | --- |\n")
@@ -331,7 +331,7 @@ func (v *View) writeDiagram(b *strings.Builder, heading string, d Diagram) {
 		b.WriteString("\n" + d.Note + "\n")
 	}
 	for _, om := range d.Omissions {
-		b.WriteString("\n> Bounded: " + om.String() + "\n")
+		b.WriteString("\n> Bounded: " + text(om.String()) + "\n")
 	}
 }
 
@@ -344,7 +344,7 @@ func (v *View) writeOmissions(b *strings.Builder) {
 	b.WriteString("Every section is capped so a large repository produces a readable document rather " +
 		"than an unreadable one. What the caps dropped:\n\n")
 	for _, om := range v.Omissions {
-		b.WriteString("- " + om.String() + "\n")
+		b.WriteString("- " + text(om.String()) + "\n")
 	}
 }
 
@@ -369,6 +369,18 @@ func cell(s string) string {
 	if s == "" {
 		return "—"
 	}
-	r := strings.NewReplacer("|", "\\|", "\n", " ", "\r", " ")
-	return r.Replace(s)
+	return strings.ReplaceAll(text(s), "|", "\\|")
+}
+
+// text escapes a name from the repository for running Markdown. A file may be
+// called `<img src=...>.go` or `![x](http://...)`; written as it is, the name
+// becomes markup, and an image is fetched by whoever opens the document.
+func text(s string) string { return textEscaper.Replace(s) }
+
+var textEscaper = strings.NewReplacer("\\", "\\\\", "&", "&amp;", "<", "&lt;", "[", "\\[", "\n", " ", "\r", " ")
+
+// code writes a value from the repository's configuration as a code span,
+// which ends at the first backtick.
+func code(s string) string {
+	return "`" + strings.NewReplacer("`", "'", "\n", " ", "\r", " ").Replace(s) + "`"
 }
