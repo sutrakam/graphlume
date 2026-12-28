@@ -526,6 +526,11 @@ func (r *Registry) EdgePage(ctx context.Context, runID, symbolID int64, incoming
 		return nil, total, nil
 	}
 
+	order, oargs, err := testsLastSQL(filter)
+	if err != nil {
+		return nil, 0, fmt.Errorf("registry: edges for symbol %d: %w", symbolID, err)
+	}
+	args = append(args, oargs...)
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name,
 		       `+store.EdgeKindName("e")+`, e.confidence, `+store.EdgeSourceName("e")+`, COALESCE(e.detail,''),
@@ -537,7 +542,7 @@ func (r *Registry) EdgePage(ctx context.Context, runID, symbolID int64, incoming
 		  JOIN symbols dst  ON dst.id = e.dst_id
 		  LEFT JOIN files dstf ON dstf.id = dst.file_id
 		 WHERE `+where+`
-		 ORDER BY `+fmt.Sprintf(confidenceRankCase, "e.confidence")+` DESC,
+		 ORDER BY `+order+fmt.Sprintf(confidenceRankCase, "e.confidence")+` DESC,
 		          srcf.path, e.evidence_line, e.id
 		 LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {

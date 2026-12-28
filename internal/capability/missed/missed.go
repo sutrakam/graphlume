@@ -268,35 +268,58 @@ func (d *Detector) Detect(ctx context.Context, runID int64, opts Options) (*Repo
 
 // 1. Unresolved Call Sites
 //
-// Shell builtins are dropped after the query, so it reads past the limit to
-// still return a full page: reading exactly the limit returned fewer
-// findings than asked for whenever a builtin was among them, and the
-// category then did not read as capped though it was.
+// Only names the repository defines: a builtin or a library call has no
+// definition here to bind to, and those were 19 of 20 findings. One finding
+// per name, at its first site, the most used name first. The sites are read
+// past the limit, in path order, and counted among those read.
 func (d *Detector) unresolvedCalls(ctx context.Context, runID int64, opts Options) []Blindspot {
-	fetch := opts.MaxItemsPerKind * 2
-	unresolved, err := d.reg.UnresolvedReferences(ctx, runID, fetch)
+	fetch := opts.MaxItemsPerKind * unresolvedPerFinding
+	unresolved, err := d.reg.UnresolvedToDefined(ctx, runID, fetch)
 	if err != nil {
 		return nil
 	}
-	var out []Blindspot
+	type name struct {
+		first registry.ReferenceResolution
+		sites int
+	}
+	at := map[string]int{}
+	var names []name
 	for _, u := range unresolved {
-		if len(out) >= opts.MaxItemsPerKind {
-			break
-		}
-		isShell := strings.HasSuffix(u.Path, ".sh") || strings.HasSuffix(u.Path, ".bash") || strings.HasSuffix(u.Path, ".zsh")
-		if isShell && isShellBuiltinOrCommand[u.Name] {
+		if isShellScript(u.Path) && isShellBuiltinOrCommand[u.Name] {
 			continue // Skip standard shell builtins and system utilities
 		}
+		i, seen := at[u.Name]
+		if !seen {
+			i = len(names)
+			at[u.Name] = i
+			names = append(names, name{first: u})
+		}
+		names[i].sites++
+	}
+	sort.SliceStable(names, func(i, j int) bool { return names[i].sites > names[j].sites })
+	names = names[:min(len(names), opts.MaxItemsPerKind)]
+
+	var out []Blindspot
+	for _, n := range names {
+		u := n.first
 		what := "Call to"
-		if u.Kind != "" && u.Kind != "call" {
+		if u.Kind != "" && u.Kind != "call" && u.Kind != "reference.call" {
 			what = "Reference (" + u.Kind + ") to"
 		}
-		desc := fmt.Sprintf("%s %q could not be bound to any definition", what, u.Name)
+		of := fmt.Sprintf("%q", u.Name)
 		if u.Receiver != "" {
-			desc = fmt.Sprintf("%s %s.%s could not be bound", what, u.Receiver, u.Name)
+			of = u.Receiver + "." + u.Name
 		}
-		remediation := "Verify import paths or install SCIP indexer for full external library binding."
-		if isShell {
+		desc := fmt.Sprintf("%s %s is not bound to a definition of that name here", what, of)
+		if n.sites > 1 {
+			least := ""
+			if len(unresolved) == fetch {
+				least = "at least "
+			}
+			desc += fmt.Sprintf(" (%s%d place(s))", least, n.sites)
+		}
+		remediation := "Its callers may be incomplete; ask callers for the unbound uses."
+		if isShellScript(u.Path) {
 			remediation = "External shell binary or script; verify execution path or local script definition."
 		}
 		out = append(out, Blindspot{
@@ -310,6 +333,14 @@ func (d *Detector) unresolvedCalls(ctx context.Context, runID int64, opts Option
 		})
 	}
 	return out
+}
+
+// unresolvedPerFinding is how many unbound sites are read for each finding
+// that may be reported, so names can be ranked by use.
+const unresolvedPerFinding = 10
+
+func isShellScript(path string) bool {
+	return strings.HasSuffix(path, ".sh") || strings.HasSuffix(path, ".bash") || strings.HasSuffix(path, ".zsh")
 }
 
 // 2. Unmapped Endpoints
@@ -451,8 +482,7 @@ func (d *Detector) untestedCritical(ctx context.Context, runID int64, opts Optio
 	}
 
 	type candidate struct {
-		sym      registry.SymbolHit
-		path     string
+		target   capability.Target
 		inDegree int
 	}
 	var candidates []candidate
@@ -466,8 +496,7 @@ func (d *Detector) untestedCritical(ctx context.Context, runID int64, opts Optio
 			continue
 		}
 		candidates = append(candidates, candidate{
-			sym:      registry.SymbolHit{ID: s.ID, Name: s.Name, FQN: s.FQN, FilePath: s.FilePath, Kind: s.Kind},
-			path:     s.FilePath,
+			target:   capability.Target{SymbolID: s.ID, Name: s.Name, FQN: s.FQN, FilePath: s.FilePath, Kind: s.Kind},
 			inDegree: s.InDegree,
 		})
 	}
@@ -482,7 +511,9 @@ func (d *Detector) untestedCritical(ctx context.Context, runID int64, opts Optio
 	// stopped at its bound without finding one has not established anything,
 	// so that symbol is skipped, never reported as untested.
 	untested := func(c candidate) bool {
-		hit, err := tests.FindTestsWith(ctx, d.caps, runID, c.sym.FQN, probe)
+		// By its id: the qualified name can be another definition's too, and
+		// looking it up took as long as the probe.
+		hit, err := tests.FindTestsForTarget(ctx, d.caps, runID, c.target, probe)
 		return err == nil && len(hit.Tests) == 0 && !hit.Inconclusive()
 	}
 	// The probes are independent reads, so a batch of them runs at once; the
@@ -518,9 +549,9 @@ func (d *Detector) untestedCritical(ctx context.Context, runID int64, opts Optio
 			out = append(out, Blindspot{
 				Kind:        BlindspotUntestedCritical,
 				Severity:    "high",
-				Target:      cand.sym.FQN,
-				Path:        cand.path,
-				Description: fmt.Sprintf("Critical symbol %q has %d incoming callers but 0 discovered tests", cand.sym.FQN, cand.inDegree),
+				Target:      cand.target.FQN,
+				Path:        cand.target.FilePath,
+				Description: fmt.Sprintf("Critical symbol %q has %d incoming callers but 0 discovered tests", cand.target.FQN, cand.inDegree),
 				Remediation: "Add dedicated unit or integration test covering this entrypoint before refactoring.",
 			})
 		}

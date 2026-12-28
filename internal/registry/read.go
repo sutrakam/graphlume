@@ -620,3 +620,21 @@ func (r *Registry) SearchFiles(ctx context.Context, query string, limit int) ([]
 	}
 	return out, rows.Err()
 }
+
+// PathsWithBlanks lists the run's file paths that hold a space.
+func (r *Registry) PathsWithBlanks(ctx context.Context, runID int64) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT path FROM files WHERE index_run_id = ? AND instr(path, ' ') > 0`, runID)
+	if err != nil {
+		return nil, fmt.Errorf("registry: paths with blanks for run %d: %w", runID, err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, fmt.Errorf("registry: paths with blanks: scan: %w", err)
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}

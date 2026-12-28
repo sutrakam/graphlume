@@ -1139,7 +1139,43 @@ func (r *Registry) UnresolvedReferences(
 	// after reading a few files. Joined the other way round, SQLite read every
 	// unbound reference of the run and sorted them all to keep the first few:
 	// 1.4 million rows and 1.5 s on a 26,000-file repository, for 50.
-	return r.unresolvedReferences(ctx, runID, nil, limit)
+	return r.unresolvedReferences(ctx, runID, nil, "", limit)
+}
+
+// UnresolvedToDefined is UnresolvedReferences without the references whose name
+// this repository defines nowhere they could reach: builtins and library calls,
+// which no index of the repository can bind. A call the resolver traced to an
+// import from outside is one too, whatever its name. A definition counts when it can be
+// called or named as a type and is in the reference's language or one it links
+// with. A bare name does not count a method where the language has no bare
+// method calls (open() in Python is not the open method of some class), and in
+// Go counts only a definition of its own package. An assignment and a name
+// passed as a value are left out: each is mostly a local variable, which has no
+// definition to bind to.
+func (r *Registry) UnresolvedToDefined(ctx context.Context, runID int64, limit int) ([]ReferenceResolution, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	return r.unresolvedReferences(ctx, runID, nil, `
+		   AND sr.external = 0 AND sr.kind NOT IN ('reference.write', 'reference.call.indirect')
+		   AND EXISTS (SELECT 1 FROM symbols d JOIN files df ON df.id = d.file_id
+		                WHERE d.name = sr.name AND d.index_run_id = f.index_run_id
+		                  AND d.kind IN ('function', 'method', 'class', 'interface', 'type_alias')
+		                  AND (sr.receiver <> '' OR d.kind <> 'method'
+		                       OR f.language NOT IN ('go', 'python', 'typescript', 'tsx', 'javascript', 'jsx', 'vue', 'svelte', 'rust', 'c'))
+		                  AND (sr.receiver <> '' OR f.language <> 'go' OR `+dirSQL("df.path")+` = `+dirSQL("f.path")+`)
+		                  AND `+linkedLanguage("df.language")+` = `+linkedLanguage("f.language")+`)`, limit)
+}
+
+// dirSQL is SQL for the directory of the path in col, its slash kept.
+func dirSQL(col string) string { return `rtrim(` + col + `, replace(` + col + `, '/', ''))` }
+
+// linkedLanguage is SQL for the language of col, the languages that call into
+// each other's source directly given as one.
+func linkedLanguage(col string) string {
+	return `CASE WHEN ` + col + ` IN ('typescript', 'tsx', 'javascript', 'jsx', 'vue', 'svelte') THEN 'javascript'
+		             WHEN ` + col + ` IN ('java', 'kotlin', 'scala', 'groovy') THEN 'java'
+		             WHEN ` + col + ` IN ('c', 'cpp', 'objc') THEN 'c' ELSE ` + col + ` END`
 }
 
 // UnresolvedReferencesIn is UnresolvedReferences over the files at paths
@@ -1159,11 +1195,12 @@ func (r *Registry) UnresolvedReferencesIn(
 	if limit <= 0 {
 		limit = 100
 	}
-	return r.unresolvedReferences(ctx, runID, paths, limit)
+	return r.unresolvedReferences(ctx, runID, paths, "", limit)
 }
 
-// unresolvedReferences is the shared query; nil paths means every file.
-func (r *Registry) unresolvedReferences(ctx context.Context, runID int64, paths []string, limit int) ([]ReferenceResolution, error) {
+// unresolvedReferences is the shared query; nil paths means every file, and
+// more is a further condition on sr and f.
+func (r *Registry) unresolvedReferences(ctx context.Context, runID int64, paths []string, more string, limit int) ([]ReferenceResolution, error) {
 	scope, args := "", []any{runID, runID}
 	if paths != nil {
 		list, err := json.Marshal(paths)
@@ -1183,7 +1220,7 @@ func (r *Registry) unresolvedReferences(ctx context.Context, runID int64, paths 
 		 CROSS JOIN symbol_references sr ON sr.file_id = f.id
 		 WHERE f.index_run_id = ? AND sr.index_run_id = ?`+scope+`
 		   AND sr.resolution IN ('unresolved', 'ambiguous')
-		   AND sr.kind <> 'documents'
+		   AND sr.kind <> 'documents'`+more+`
 		 ORDER BY f.path, sr.start_line, sr.start_col, sr.id
 		 LIMIT ?`, args...)
 	if err != nil {

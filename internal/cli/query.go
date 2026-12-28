@@ -925,6 +925,16 @@ because "nothing found" and "nothing resolvable" are different facts.`,
 
 			var edges []registry.EdgeHit
 			if spec.incoming {
+				// Production code first, as the tools answer: a list cut at
+				// --limit otherwise holds tests alone. Without the list of
+				// files the order is by confidence.
+				if files, ferr := s.reg.Files(ctx, s.runID); ferr == nil {
+					for _, f := range files {
+						if capability.IsTestPath(f.Path) {
+							filter.TestFiles = append(filter.TestFiles, f.Path)
+						}
+					}
+				}
 				edges, err = s.reg.IncomingEdges(ctx, s.runID, target.ID, limit, filter)
 			} else {
 				edges, err = s.reg.OutgoingEdges(ctx, s.runID, target.ID, limit, filter)

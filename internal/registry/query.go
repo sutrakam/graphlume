@@ -159,6 +159,10 @@ type EdgeFilter struct {
 	// these files. The caller names them (the test files, say) because what
 	// counts as one is capability's rule, which this package does not import.
 	ExcludeFiles []string
+	// TestFiles are the files whose edges EdgePage and IncomingEdges put after the others of
+	// their standing: every edge above low confidence from production code, then
+	// from these files, then the low ones in the same order. They filter nothing.
+	TestFiles []string
 }
 
 // excludeFilesSQL is the predicate for EdgeFilter.ExcludeFiles on the edges
@@ -231,6 +235,19 @@ func (r *Registry) OutgoingEdges(ctx context.Context, runID, symbolID int64, lim
 	return r.edgesFor(ctx, runID, symbolID, limit, false, filter)
 }
 
+// testsLastSQL is the first ORDER BY terms for filter.TestFiles, with their
+// arguments; empty when there are none.
+func testsLastSQL(filter EdgeFilter) (string, []any, error) {
+	if len(filter.TestFiles) == 0 {
+		return "", nil, nil
+	}
+	names, err := json.Marshal(filter.TestFiles)
+	if err != nil {
+		return "", nil, err
+	}
+	return `e.confidence = 'low', srcf.path IN (SELECT value FROM json_each(?)), `, []any{string(names)}, nil
+}
+
 func (r *Registry) edgesFor(ctx context.Context, runID, symbolID int64, limit int, incoming bool, filter EdgeFilter) ([]EdgeHit, error) {
 	if limit <= 0 {
 		limit = 50
@@ -258,7 +275,12 @@ func (r *Registry) edgesFor(ctx context.Context, runID, symbolID int64, limit in
 		  LEFT JOIN files dstf ON dstf.id = dst.file_id
 		 WHERE e.index_run_id = ? AND ` + where + tail
 
-	q += ` ORDER BY ` + fmt.Sprintf(confidenceRankCase, "e.confidence") + ` DESC,
+	order, oargs, err := testsLastSQL(filter)
+	if err != nil {
+		return nil, fmt.Errorf("registry: edges for symbol %d: %w", symbolID, err)
+	}
+	args = append(args, oargs...)
+	q += ` ORDER BY ` + order + fmt.Sprintf(confidenceRankCase, "e.confidence") + ` DESC,
 		          srcf.path, e.evidence_line
 		 LIMIT ?`
 	args = append(args, limit)

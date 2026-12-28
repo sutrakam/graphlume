@@ -831,7 +831,7 @@ To find the tests for everything a change touches, use 'graphlume impact'.`,
 			line.print(out)
 			fmt.Fprintf(out, "%s at %s\n\n", rep.Target.Name, rep.Target.FilePath)
 			if len(rep.Tests) == 0 {
-				if rep.ValueUse.Any() {
+				if !rep.ValueUse.Settled() {
 					// "No tests found" is the tool's own NOT KNOWN here: the name
 					// occurs where no call is recorded, and a test that reaches the
 					// symbol through a function passed as a value leaves no edge.

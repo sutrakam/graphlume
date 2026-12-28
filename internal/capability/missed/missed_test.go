@@ -2,6 +2,7 @@ package missed
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/sutrakam/graphlume/internal/capability"
@@ -140,6 +141,22 @@ func TestDetectorFindsBlindspotsPositive(t *testing.T) {
 	if err := w.AddReference(ctx, fileID, ref); err != nil {
 		t.Fatal(err)
 	}
+	// The repository defines the name in this package, so the call is a gap. A
+	// call to a name it defines nowhere is a library's, and one the resolver
+	// traced outside is too, whatever its name.
+	fetch := model.Symbol{FileID: fileID, Kind: model.KindFunction, Name: "FetchExternal", FQN: "src.FetchExternal",
+		Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode}
+	if _, err := w.AddSymbol(ctx, &fetch); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []registry.Reference{
+		{FileID: fileID, Name: "len", Kind: "reference.call", Line: 11},
+		{FileID: fileID, Name: "FetchExternal", Kind: "reference.call", Line: 14},
+	} {
+		if err := w.AddReference(ctx, fileID, r); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// A Markdown mention is a "documents" reference, not a call: it is never
 	// an unresolved call.
 	if err := w.AddReference(ctx, fileID, registry.Reference{FileID: fileID, Name: "c_sharp", Kind: "documents", Line: 3}); err != nil {
@@ -213,6 +230,12 @@ func TestDetectorFindsBlindspotsPositive(t *testing.T) {
 	for _, b := range rep.Blindspots {
 		if b.Target == "c_sharp" {
 			t.Errorf("a documents reference was reported as a blindspot: %+v", b)
+		}
+		if b.Target == "len" {
+			t.Errorf("a builtin was reported as a blindspot: %+v", b)
+		}
+		if b.Target == "FetchExternal" && !strings.Contains(b.Description, "(2 place(s))") {
+			t.Errorf("two calls of one name are not one finding with its count: %+v", b)
 		}
 	}
 
