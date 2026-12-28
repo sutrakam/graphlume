@@ -235,7 +235,7 @@ var supplements = map[string]string{
 (class_specifier name: (template_type name: (type_identifier) @name) body: (field_declaration_list)) @definition.class
 (struct_specifier name: (template_type name: (type_identifier) @name) body: (field_declaration_list)) @definition.class
 (enum_specifier name: (type_identifier) @name body: (enumerator_list)) @definition.enum
-` + cppScopes,
+` + cppQualifiedClasses + cppScopes,
 
 	// CUDA and HLSL are C++ grammars; their inferred queries find functions
 	// and types, and these add the scopes and aliases, and for HLSL the calls
@@ -1537,6 +1537,21 @@ func arityDialectFor(language string) (arityDialect, bool) {
 	d, ok := arityDialects[language]
 	return d, ok
 }
+
+// cppQualifiedClasses are the classes defined outside the class or namespace
+// that declares them: `class Block::Iter : public Iterator { ... };`. The name is
+// the last segment. Only a definition has a body: a use (`struct Block::Iter it;`)
+// and a friend declaration do not.
+const cppQualifiedClasses = `
+([
+  (class_specifier name: (qualified_identifier name: [(type_identifier) @name (template_type name: (type_identifier) @name)]) body: (field_declaration_list))
+  (class_specifier name: (qualified_identifier name: (qualified_identifier name: [(type_identifier) @name (template_type name: (type_identifier) @name)])) body: (field_declaration_list))
+  (class_specifier name: (qualified_identifier name: (qualified_identifier name: (qualified_identifier name: [(type_identifier) @name (template_type name: (type_identifier) @name)]))) body: (field_declaration_list))
+  (struct_specifier name: (qualified_identifier name: [(type_identifier) @name (template_type name: (type_identifier) @name)]) body: (field_declaration_list))
+  (struct_specifier name: (qualified_identifier name: (qualified_identifier name: [(type_identifier) @name (template_type name: (type_identifier) @name)])) body: (field_declaration_list))
+  (struct_specifier name: (qualified_identifier name: (qualified_identifier name: (qualified_identifier name: [(type_identifier) @name (template_type name: (type_identifier) @name)]))) body: (field_declaration_list))
+]) @definition.class
+`
 
 // cppScopes are the named declarations of the C++ grammars that are not
 // functions or types: a namespace (package; `namespace a::b` is one named
