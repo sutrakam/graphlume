@@ -228,7 +228,7 @@ func (r *Registry) GoRouterFiles(ctx context.Context, runID int64) ([]FileText, 
 		   AND f.index_run_id = ?
 		   AND (f.path LIKE '%.go' OR f.path = 'go.mod' OR f.path LIKE '%/go.mod')
 		 ORDER BY f.path`,
-		`content : "gin" OR content : "chi" OR content : "echo" OR content : "fiber" OR content : "mux" OR content : "module"`, runID)
+		`content : "gin" OR content : "chi" OR content : "echo" OR content : "fiber" OR content : "mux" OR content : "ServeMux" OR content : "NewServeMux" OR content : "module"`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: go router files: %w", err)
 	}

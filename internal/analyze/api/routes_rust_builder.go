@@ -3,6 +3,7 @@ package api
 import (
 	"strings"
 
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
@@ -29,7 +30,7 @@ var rustVerbs = map[string]string{
 
 func extractRustBuilder(lines []string, actixFile bool) []Route {
 	src := strings.Join(lines, "\n")
-	if !strings.Contains(src, "route(") {
+	if !strings.Contains(src, "route(") && (!actixFile || !strings.Contains(src, "resource(")) {
 		return nil
 	}
 	v := newCodeView(src, scanRust)
@@ -43,14 +44,28 @@ func extractRustBuilder(lines []string, actixFile bool) []Route {
 	}
 	var out []Route
 	for i, c := range calls {
-		if c.Name != "route" || c.RecvStart >= c.NameStart {
+		if c.RecvStart >= c.NameStart {
 			continue
 		}
-		var path readPath
+		if res := calls[first[i]]; actixFile && c.Name == "to" && len(c.Args) == 1 && res.Name == "resource" && len(res.Args) == 1 {
+			// web::resource("/x").to(h) answers every method.
+			for _, path := range consts.pathList(v.arg(res.Args[0])) {
+				r := rustRoute("", prefixes[i], path, FrameworkRustActix, v.line(c.NameStart))
+				var in inlineAt
+				r.Handler, in = rustBuilderHandler(v, c.Args[0])
+				r.setInline(in)
+				out = append(out, r)
+			}
+			continue
+		}
+		if c.Name != "route" {
+			continue
+		}
+		var paths []readPath
 		var method scanArg
 		switch len(c.Args) {
 		case 2:
-			path, method = consts.path(v.arg(c.Args[0])), c.Args[1]
+			paths, method = []readPath{consts.path(v.arg(c.Args[0]))}, c.Args[1]
 		case 1:
 			// Actix `web::resource("/x").route(web::get().to(h))`: the path
 			// is the resource's.
@@ -58,17 +73,20 @@ func extractRustBuilder(lines []string, actixFile bool) []Route {
 			if res.Name != "resource" || len(res.Args) != 1 {
 				continue
 			}
-			path, method = consts.path(v.arg(res.Args[0])), c.Args[0]
+			paths, method = consts.pathList(v.arg(res.Args[0])), c.Args[0]
 		default:
 			continue
 		}
-		prefix := prefixes[i]
-		full := joinRoutePath(prefix, path.val)
-		note := unreadNote(readPath{full: true}, path, readPath{full: true})
-		if full == "" {
-			full = "/"
-		}
 		line := v.line(c.NameStart)
+		add := func(verb string, fw Framework, handler scanArg) {
+			for _, path := range paths {
+				r := rustRoute(verb, prefixes[i], path, fw, line)
+				var in inlineAt
+				r.Handler, in = rustBuilderHandler(v, handler)
+				r.setInline(in)
+				out = append(out, r)
+			}
+		}
 		for _, k := range within[i] {
 			m := calls[k]
 			if m.Open < method.Start || m.Close >= method.End {
@@ -81,12 +99,16 @@ func extractRustBuilder(lines []string, actixFile bool) []Route {
 				if !ok || len(calls[m.Prev].Args) != 0 {
 					continue
 				}
-				r := Route{Method: verb, Path: full, Framework: FrameworkRustActix, Line: line,
-					Confidence: model.ConfidenceHigh, Unresolved: note}
-				var in inlineAt
-				r.Handler, in = rustBuilderHandler(v, m.Args[0])
-				r.setInline(in)
-				out = append(out, r)
+				add(verb, FrameworkRustActix, m.Args[0])
+			case m.Name == "on" && len(m.Args) == 2 && !actixFile:
+				// Axum: on(MethodFilter::GET.or(MethodFilter::POST), handler).
+				for _, f := range rustMethodFilter.FindAllStringSubmatch(v.arg(m.Args[0]), -1) {
+					if httpMethods[f[1]] {
+						add(f[1], FrameworkRustAxum, m.Args[1])
+					}
+				}
+			case m.Name == "any" && len(m.Args) == 1 && !actixFile:
+				add("", FrameworkRustAxum, m.Args[0])
 			case len(m.Args) == 1:
 				// Axum: get(handler).post(other), axum::routing::get(h).
 				verb, ok := rustVerbs[m.Name]
@@ -97,16 +119,22 @@ func extractRustBuilder(lines []string, actixFile bool) []Route {
 				if actixFile {
 					fw = FrameworkRustActix
 				}
-				r := Route{Method: verb, Path: full, Framework: fw, Line: line,
-					Confidence: model.ConfidenceHigh, Unresolved: note}
-				var in inlineAt
-				r.Handler, in = rustBuilderHandler(v, m.Args[0])
-				r.setInline(in)
-				out = append(out, r)
+				add(verb, fw, m.Args[0])
 			}
 		}
 	}
 	return out
+}
+
+var rustMethodFilter = relazy.New(`\bMethodFilter\s*::\s*([A-Z]+)\b`)
+
+func rustRoute(verb, prefix string, path readPath, fw Framework, line int) Route {
+	full := joinRoutePath(prefix, path.val)
+	if full == "" {
+		full = "/"
+	}
+	return Route{Method: verb, Path: full, Framework: fw, Line: line, Confidence: model.ConfidenceHigh,
+		Unresolved: unreadNote(readPath{full: true}, path, readPath{full: true})}
 }
 
 // rustBuilderHandler names a handler argument, or gives a closure's span.

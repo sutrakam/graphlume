@@ -2571,7 +2571,9 @@ its routes file). Django routes are reported at `medium` confidence, since the
 `include()` mount prefix is not visible from the file; so are a modular
 Sinatra app's, every Grape API's, a Play sub-router file's, a Koa router's
 with no `new Koa()` in its file, a hapi plugin's and a Vapor route
-collection's, for the same reason.
+collection's, for the same reason. A route whose prefix, path or method could
+not be read, or whose router no code was found to mount, is at `medium` at most
+and says so in its note; the part not read is shown as `…`.
 A `.proto` service's methods, GraphQL resolvers (NestJS, Spring, gqlgen,
 Strawberry, Graphene, Ariadne, Apollo-style maps), WebSocket endpoints and MCP
 tools are read the same way and bound to the function that runs them. Outbound

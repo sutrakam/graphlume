@@ -90,7 +90,7 @@ localized:
 	if got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
-	if !IsPHPMountFile("config/routes.yaml") || !IsPHPMountFile("config/routes/admin.yaml") || IsPHPMountFile("config/services.yaml") || IsPHPMountFile("routes/api.php") {
+	if !IsPHPMountFile("config/routes.yaml") || !IsPHPMountFile("config/routes/admin.yaml") || IsPHPMountFile("config/services.yaml") || !IsPHPMountFile("routes/api.php") {
 		t.Error("IsPHPMountFile")
 	}
 }

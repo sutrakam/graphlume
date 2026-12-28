@@ -41,6 +41,7 @@ func MountGoRouters(ctx context.Context, reg *registry.Registry, runID int64) (R
 		return st, err
 	}
 
+	consts := newRouteConsts(ctx, reg, runID)
 	modules := map[string]string{}
 	parsed := map[string]api.GoRouterFile{}
 	for _, f := range files {
@@ -52,6 +53,9 @@ func MountGoRouters(ctx context.Context, reg *registry.Registry, runID int64) (R
 		}
 		if strings.HasSuffix(f.Path, ".go") {
 			parsed[f.Path] = api.GoRouters([]byte(f.Content))
+			if parsed[f.Path].Unread() {
+				parsed[f.Path] = api.GoRouters([]byte(consts.fill(f.Path, f.Content)))
+			}
 		}
 	}
 
@@ -85,6 +89,7 @@ func MountGoRouters(ctx context.Context, reg *registry.Registry, runID int64) (R
 	incoming := map[mountNode][]mountEdge{}
 	// unsure holds the functions a call under a prefix may have meant.
 	unsure := map[mountNode]bool{}
+	named := map[mountNode]bool{} // something calls one of its name
 	for _, p := range paths {
 		if capability.IsTestPath(p) {
 			continue // a test's own router, not where the service serves it
@@ -101,7 +106,7 @@ func MountGoRouters(ctx context.Context, reg *registry.Registry, runID int64) (R
 			for _, c := range caller.Calls {
 				var target fnKey
 				switch imp, isImport := f.Imports[c.Qual]; {
-				case c.Qual == "":
+				case c.Qual == "" && c.Made == "":
 					target = fnKey{dir, c.Func}
 				case isImport:
 					d, ok := api.GoPackageDir(imp, modules)
@@ -117,11 +122,21 @@ func MountGoRouters(ctx context.Context, reg *registry.Registry, runID int64) (R
 					// when exactly one's receiver type starts with the name
 					// it is called through (MerchantAck -> MerchantAckHandler):
 					// a service names the field after the handler it holds.
-					k, ok := pickMethod(byName[c.Func], funcs, c.Qual)
+					// A value made by another package's constructor has a type
+					// of that package.
+					var cands []fnKey
+					from, known := api.GoPackageDir(f.Imports[c.Made], modules)
+					for _, k := range byName[c.Func] {
+						if funcs[k].Recv != "" && (c.Made == "" || known && k.dir == from) {
+							cands = append(cands, k)
+						}
+					}
+					k, ok := pickMethod(cands, funcs, c.Qual)
 					if !ok {
-						if len(byName[c.Func]) > 1 {
+						if len(cands) > 1 {
 							st.Ambiguous++
-							for _, k := range byName[c.Func] {
+							for _, k := range cands {
+								named[mountNode{k.dir, k.name}] = true
 								if c.Arg.Prefix != "" {
 									unsure[mountNode{k.dir, k.name}] = true
 								}
@@ -152,11 +167,12 @@ func MountGoRouters(ctx context.Context, reg *registry.Registry, runID int64) (R
 	renames := map[int64]string{}
 	notes := newMountNotes(ctx, reg, runID)
 	for _, e := range endpoints {
-		raw, ok := strings.CutPrefix(e.FQN, e.Path+"#")
+		route, ok := consts.route(e)
 		if !ok {
 			continue
 		}
-		want, several := raw, false
+		raw := route.sig
+		want, several, unfound := raw, false, false
 		if f, ok := parsed[e.Path]; ok {
 			if site, ok := f.Routes[e.Line]; ok {
 				if fn := f.Funcs[site.Func]; fn != nil && carries(fn, site.Var) {
@@ -165,10 +181,16 @@ func MountGoRouters(ctx context.Context, reg *registry.Registry, runID int64) (R
 						want = underPrefix(raw, prefix)
 					}
 					several = bad[node] || unsure[node] && len(incoming[node]) == 0
+					// Only what is handed a router waits for a caller.
+					unfound = fn.Param != "" && site.Var.Root == fn.Param && len(incoming[node]) == 0 && !named[node]
 				}
 			}
 		}
-		notes.set(e, raw, mountNote(raw, want, several))
+		note := mountNote(raw, want, several)
+		if note == "" && unfound {
+			note = api.UnfoundMountDoc
+		}
+		notes.set(e, route, note)
 		if want != e.Name {
 			renames[e.ID] = want
 		}

@@ -30,12 +30,15 @@ type NativeMount struct {
 type NativeRouters struct {
 	Nodes  map[string]bool
 	Routes map[int]string // the node each route is served through, by line
-	Mounts []NativeMount
+	// Unserved is the routes nothing serves until another function, maybe in
+	// another file, names what they are written in, by line.
+	Unserved map[int]bool
+	Mounts   []NativeMount
 }
 
 // KtorRouters reads the Route extension functions of a file and their calls.
 func KtorRouters(src []byte) NativeRouters {
-	out := NativeRouters{Nodes: map[string]bool{}, Routes: map[int]string{}}
+	out := NativeRouters{Nodes: map[string]bool{}, Routes: map[int]string{}, Unserved: map[int]bool{}}
 	if !ktorImport.Match(src) {
 		return out
 	}
@@ -58,7 +61,13 @@ func KtorRouters(src []byte) NativeRouters {
 		if httpMethods[strings.ToUpper(c.Name)] {
 			if fun != "" {
 				out.Routes[v.line(c.NameStart)] = fun
+				out.Unserved[v.line(c.NameStart)] = true
 			}
+			continue
+		}
+		if fun != "" && (c.Name == "handle" || c.Name == "webSocket" || c.Name == "webSocketRaw") {
+			out.Routes[v.line(c.NameStart)] = fun
+			out.Unserved[v.line(c.NameStart)] = true
 			continue
 		}
 		if c.BlockOpen < 0 && c.Name != "route" {
@@ -69,12 +78,15 @@ func KtorRouters(src []byte) NativeRouters {
 }
 
 var (
-	rustFn        = relazy.New(`\bfn\s+(\w+)\s*(?:<[^{(]*>)?\s*\(`)
-	rustBinding   = relazy.New(`(?:\blet\s+(?:mut\s+)?|[;{}]\s*)(\w+)\s*(?::[^=;{}]+)?=\s*$`)
-	rustUse       = relazy.New(`(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]+);`)
-	rustNamed     = relazy.New(`^(\w+(?:\s*::\s*\w+)*)\s*(?:\(|$)`)
-	rustRoutesMac = relazy.New(`^(?:rocket::)?routes!\s*\[([\s\S]*)\]$`)
-	rustReturns   = relazy.New(`^(?:return\s+)?(?:(?:Ok|Some)\s*\(\s*)?`)
+	rustFn         = relazy.New(`\bfn\s+(\w+)\s*(?:<[^{(]*>)?\s*\(`)
+	rustBinding    = relazy.New(`(?:\blet\s+(?:mut\s+)?|[;{}]\s*)(\w+)\s*(?::[^=;{}]+)?=\s*$`)
+	rustUse        = relazy.New(`(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]+);`)
+	rustNamed      = relazy.New(`^(\w+(?:\s*::\s*\w+)*)\s*(?:\(|$)`)
+	rustRoutesMac  = relazy.New(`^(?:\w+::)?\w*routes!\s*\[([\s\S]*)\]$`)
+	rustRoutesAt   = relazy.New(`\b(?:\w+::)?\w*routes!\s*\[`)
+	rustRoutesHead = relazy.New(`^(?:\w+::)?\w*routes!\s*\[`)
+	rustURIMac     = relazy.New(`^(?:rocket::)?uri!\s*\(\s*("[^"]*")\s*\)$`)
+	rustReturns    = relazy.New(`^(?:return\s+)?(?:(?:Ok|Some)\s*\(\s*)?`)
 )
 
 type rustFnSpan struct {
@@ -85,7 +97,7 @@ type rustFnSpan struct {
 // RustRouters reads the routers a Rust file builds and what they are served
 // under.
 func RustRouters(src []byte) NativeRouters {
-	out := NativeRouters{Nodes: map[string]bool{}, Routes: map[int]string{}}
+	out := NativeRouters{Nodes: map[string]bool{}, Routes: map[int]string{}, Unserved: map[int]bool{}}
 	text := string(src)
 	lines := strings.Split(text, "\n")
 	v := newCodeView(text, scanRust)
@@ -150,10 +162,13 @@ func RustRouters(src []byte) NativeRouters {
 	for _, r := range extractRust(lines) {
 		if r.Handler != "" {
 			out.Routes[r.Line] = r.Handler // an attribute's: served by what names the function
+			if r.Framework == FrameworkRustRocket {
+				out.Unserved[r.Line] = true
+			}
 		}
 	}
 	for i, c := range calls {
-		if c.Name == "route" && c.RecvStart < c.NameStart {
+		if (c.Name == "route" || c.Name == "to" && calls[first[i]].Name == "resource") && c.RecvStart < c.NameStart {
 			out.Routes[v.line(c.NameStart)] = owners[i]
 		}
 	}
@@ -190,10 +205,14 @@ func RustRouters(src []byte) NativeRouters {
 		for len(segs) > 1 && (segs[0] == "crate" || segs[0] == "self" || segs[0] == "super") {
 			segs = segs[1:]
 		}
+		if segs[0] == "actix_web" || segs[0] == "axum" || segs[0] == "rocket" || len(segs) == 2 && segs[0] == "web" {
+			return // the framework's own web::scope(), not a function of the project
+		}
 		mount.Child = segs[len(segs)-1]
 		mount.Module = strings.Join(segs[:len(segs)-1], "/")
 		out.Mounts = append(out.Mounts, mount)
 	}
+	inMount := map[int]bool{} // where a routes![] that is mounted in place starts
 	for i, c := range calls {
 		if c.NameStart >= limit || c.RecvStart >= c.NameStart {
 			continue
@@ -201,7 +220,11 @@ func RustRouters(src []byte) NativeRouters {
 		prefix, args := "", c.Args
 		switch {
 		case (c.Name == "nest" || c.Name == "mount") && len(args) == 2:
-			prefix, args = consts.path(v.arg(args[0])).val, args[1:]
+			expr := v.arg(args[0])
+			if m := rustURIMac.FindStringSubmatch(strings.TrimSpace(expr)); m != nil {
+				expr = m[1]
+			}
+			prefix, args = consts.path(expr).val, args[1:]
 		case (c.Name == "merge" || c.Name == "service" || c.Name == "configure") && len(args) == 1:
 		default:
 			continue
@@ -209,21 +232,32 @@ func RustRouters(src []byte) NativeRouters {
 		prefix = joinRoutePath(prefixes[i], prefix)
 		expr := strings.TrimSpace(v.arg(args[0]))
 		// The prefix is looked at first: an argument may hold the rest of the file.
-		if strings.HasPrefix(expr, "routes!") || strings.HasPrefix(expr, "rocket::") {
+		if rustRoutesHead.MatchString(expr[:min(len(expr), 200)]) {
 			m := rustRoutesMac.FindStringSubmatch(expr)
 			if m == nil {
 				continue
 			}
+			inMount[args[0].Start] = true
 			for _, h := range splitTopLevelArgs(m[1] + ")") {
 				add(c.NameStart, owners[i], h, prefix)
 			}
 			continue
 		}
-		if c.Name != "mount" {
+		if c.Name != "mount" || strings.HasSuffix(expr, ")") {
 			// `api.clone()`, `users::router().with_state(s)`: what is mounted
 			// is what the chain starts from.
 			if m := pathHead.FindString(expr); m != "" {
 				add(c.NameStart, owners[i], m, prefix)
+			}
+		}
+	}
+	// `fn routes() -> Vec<Route> { routes![show, make] }`: the function that is
+	// mounted serves them.
+	for _, m := range rustRoutesAt.FindAllStringIndex(v.code[:limit], -1) {
+		fn := fnAt(m[0])
+		if end, ok := v.pair[m[1]-1]; ok && fn != "" && !inMount[m[0]] {
+			for _, h := range splitTopLevelArgs(v.text(m[1], end) + ")") {
+				add(m[0], fn, h, "")
 			}
 		}
 	}

@@ -15,7 +15,7 @@ func (r *Registry) PHPMountFiles(ctx context.Context, runID int64) ([]FileText, 
 	// A long file stored as several files_fts rows is judged whole for the
 	// words that must all appear (chunkedFilesHolding), and every file is
 	// read once however many of its rows match.
-	whole, err := r.chunkedFilesHoldingJSON(ctx, runID, [][]string{{"base path"}, {"withRouting"}, {"resource", "prefix"}})
+	whole, err := r.chunkedFilesHoldingJSON(ctx, runID, [][]string{{"base path"}, {"withRouting"}, {"Route", "DIR"}, {"resource", "prefix"}})
 	if err != nil {
 		return nil, fmt.Errorf("registry: php mount files: %w", err)
 	}
@@ -27,7 +27,7 @@ func (r *Registry) PHPMountFiles(ctx context.Context, runID int64) ([]FileText, 
 		   AND f.index_run_id = ?
 		   AND (f.path LIKE '%.php' OR f.path LIKE '%.yaml' OR f.path LIKE '%.yml')
 		 ORDER BY f.path`,
-		`content : "base path" OR content : "withRouting" OR (content : "resource" AND content : "prefix")`, whole, runID)
+		`content : "base path" OR content : "withRouting" OR (content : "Route" AND content : "DIR") OR (content : "resource" AND content : "prefix")`, whole, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: php mount files: %w", err)
 	}

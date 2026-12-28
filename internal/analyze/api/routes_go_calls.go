@@ -122,17 +122,36 @@ func (g goReceivers) note(lines []string) func(int, string, func(string) (GoRout
 	return func(i int, _ string, resolve func(string) (GoRouterVar, bool)) {
 		line, _ := goStripWith(strings.TrimSpace(lines[i]))
 		for _, m := range goRegister.FindAllStringSubmatch(line, -1) {
-			if v, ok := resolve(m[1]); ok {
-				if g[i+1] == nil {
-					g[i+1] = map[string]GoRouterVar{}
-				}
-				g[i+1][m[1]] = v
-			}
+			g.keep(i+1, m[1], resolve)
+		}
+		// `r.Group("/x").GET(...)`, and a chain that goes on below.
+		for _, m := range goChainStart.FindAllStringSubmatch(line, -1) {
+			g.keep(i+1, m[1], resolve)
 		}
 	}
 }
 
+func (g goReceivers) keep(line int, name string, resolve func(string) (GoRouterVar, bool)) {
+	if v, ok := resolve(name); ok {
+		if g[line] == nil {
+			g[line] = map[string]GoRouterVar{}
+		}
+		g[line][name] = v
+	}
+}
+
+// goChained are the methods a chain of registrations may go through: gin's
+// return the router, and any other returns something else.
+var goChained = map[string]bool{
+	"Group": true, "Use": true, "With": true, "PathPrefix": true, "Handle": true, "HandleFunc": true, "Any": true, "Match": true,
+	"Get": true, "Post": true, "Put": true, "Patch": true, "Delete": true,
+	"GET": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true,
+	"Subrouter": true, "NewRoute": true, "Host": true, "Schemes": true, "Name": true, "Path": true, "Methods": true, "Headers": true, "Queries": true, "MatcherFunc": true,
+}
+
 var (
+	goChainStart  = relazy.New(`(?:^|[^\w.])(\w+)\s*\.\s*(?:Group|Use|With)\s*\(`)
+	goHostPattern = relazy.New(`^[\w-]+(?:\.[\w-]+)*(?::\d+)?(/.*)$`)
 	goHandlerArg  = relazy.New(`^&?([\w.]+(?:\{\}\.\w+)?)`)
 	goVerbConst   = relazy.New(`^http\.Method(Get|Head|Post|Put|Patch|Delete|Connect|Options|Trace)$`)
 	goVerbLiteral = relazy.New(`^(?:GET|HEAD|POST|PUT|PATCH|DELETE|CONNECT|OPTIONS|TRACE)$`)
@@ -218,12 +237,16 @@ func goCallRoutes(lines []string, routers goReceivers, registered map[int]bool, 
 	}
 	under := make([]string, len(calls)) // the PathPrefix and Group before each call
 	withs := make([]int, len(calls))    // the nearest With before it, or -1
+	strays := make([]bool, len(calls))  // a call before it returns no router
+	onlyWith := make([]bool, len(calls))
 	for i, c := range calls {
-		withs[i] = -1
+		withs[i], onlyWith[i] = -1, true
 		if c.Prev < 0 || c.Prev >= i {
 			continue
 		}
 		before := calls[c.Prev]
+		strays[i] = strays[c.Prev] || !goChained[before.Name]
+		onlyWith[i] = onlyWith[c.Prev] && before.Name == "With"
 		under[i], withs[i] = under[c.Prev], withs[c.Prev]
 		switch {
 		case len(before.Args) == 0:
@@ -246,7 +269,15 @@ func goCallRoutes(lines []string, routers goReceivers, registered map[int]bool, 
 		}
 	}
 
-	var out []Route
+	var tab *goTables
+	tables := func() *goTables {
+		if tab == nil {
+			tab = readGoTables(v)
+		}
+		return tab
+	}
+
+	out := goGatewayRoutes(v)
 	for i, c := range calls {
 		if c.RecvStart >= c.NameStart || len(c.Args) < 2 {
 			continue
@@ -258,6 +289,9 @@ func goCallRoutes(lines []string, routers goReceivers, registered map[int]bool, 
 		line := v.line(c.NameStart)
 		root := lastIdent(v.recv(calls[first[i]]))
 		router, isRouter := routers[line][root]
+		if !isRouter && first[i] != i {
+			router, isRouter = routers[v.line(calls[first[i]].NameStart)][root]
+		}
 		verbs, readMethod := []string{""}, true
 		pathAt, handlerAt := 0, 1
 		framework := FrameworkGoChi
@@ -297,15 +331,22 @@ func goCallRoutes(lines []string, routers goReceivers, registered map[int]bool, 
 			}
 		default:
 			verb := strings.ToUpper(c.Name)
-			if !isRouter || !httpMethods[verb] || registered[line] {
+			if !isRouter || !httpMethods[verb] || registered[line] && onlyWith[i] || strays[i] {
 				continue
 			}
 			verbs = []string{verb}
 		}
 
+		if rows := tables().rowsFor(c, args); rows != nil {
+			for _, row := range rows {
+				out = append(out, goTableRoute(row, args, pathAt, handlerAt, c.Name, framework, consts, router, isRouter, Route{
+					Line: line, Router: owners[line-1], Confidence: model.ConfidenceHigh})...)
+			}
+			continue
+		}
 		path := consts.path(args[pathAt])
 		literal := path.full && strings.HasPrefix(args[pathAt], `"`)
-		if isURL(path.val) || !literal && !isRouter && root != "http" && (!path.full || !strings.HasPrefix(path.val, "/")) {
+		if isURL(path.val) || !literal && !isRouter && root != "http" && (root != "mux" || framework != FrameworkGoHTTP) && (!path.full || !strings.HasPrefix(path.val, "/")) {
 			// A value on a receiver nothing proves to be a router: a map, a
 			// cache, a client.
 			continue
@@ -320,6 +361,7 @@ func goCallRoutes(lines []string, routers goReceivers, registered map[int]bool, 
 				}
 				verbs, path.val = []string{pm[1]}, pm[2]
 			}
+			path.val = goPatternPath(path.val)
 		}
 		// gorilla/mux chains .Methods("POST") onto the registration. A
 		// restriction to verbs this package does not report leaves no route it
@@ -327,7 +369,8 @@ func goCallRoutes(lines []string, routers goReceivers, registered map[int]bool, 
 		prefix := ""
 		if isRouter {
 			prefix = router.Prefix
-		} else if p, ok := stripped[muxKey{owners[line-1], root}]; ok {
+		}
+		if p, ok := stripped[muxKey{owners[line-1], root}]; ok && prefix == "" {
 			prefix = p
 		}
 		var mws []string

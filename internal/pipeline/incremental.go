@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sutrakam/graphlume/internal/acquire/fs"
@@ -1122,10 +1123,18 @@ var (
 	// holds nothing but path constants.
 	routeDeclJS = regexp.MustCompile(`\.(?:use|get|post|put|patch|delete|all|route)\s*\(\s*['"\x60/]|express|Router\s*\(|` +
 		`\.(?:use|register|route|basePath|prefix|setGlobalPrefix)\s*\(|[=:]\s*['"\x60]/`)
-	routeDeclRust   = regexp.MustCompile(`\.(?:nest|merge|service|configure|mount|route)\s*\(|#\[(?:\w+::)?(?:get|post|put|patch|delete)\b`)
+	routeDeclRust   = regexp.MustCompile(`\.(?:nest|merge|service|configure|mount|route)\s*\(|#\[(?:\w+::)?(?:get|post|put|patch|delete|route)\b|\broutes!`)
 	routeDeclKotlin = regexp.MustCompile(`io\.ktor|\bRoute\.\w`)
-	routeDeclPHP    = regexp.MustCompile(`Route::|\bRoute\s*\(|withRouting|base_path`)
+	routeDeclPHP    = regexp.MustCompile(`Route::|\bRoute\s*\(|withRouting|base_path|\brequire`)
 	routeDeclYAML   = regexp.MustCompile(`\bresource\s*:`)
+	routeDeclJava   = regexp.MustCompile(`@\w*Mapping\b|@Path\b|\bRouterFunction\b|@(?:Get|Post|Put|Patch|Delete)\s*\(`)
+	routeDeclSwift  = regexp.MustCompile(`\bRoutesBuilder\b|\.grouped\s*\(|\bimport\s+Vapor\b`)
+	// pathConst is a constant whose value is a path: routes of other files may
+	// be named by it.
+	pathConst = regexp.MustCompile(`\b(?:const|final|static|let|val)\b[^\n"'\x60]*=\s*(?:\w+\s*\+\s*)?["'\x60]/|(?m)^\s*[A-Z][A-Z0-9_]*\b[^=\n"']*=\s*[rf]?["']/`)
+	// textConst is a constant with any string: it matters only while a route
+	// has a part its own file does not give.
+	textConst = regexp.MustCompile(`\b(?:const|final|static|let|val)\b[^\n"'\x60]*=\s*(?:\w+\s*\+\s*)?["'\x60{]|(?m)^\s*[A-Z][A-Z0-9_]*\b[^=\n"']*=\s*[rf]?["']|(?m)^\s*(?:export\s+default|module\.exports)\b`)
 )
 
 // withEventRereads returns changes with every unchanged file whose event
@@ -1178,6 +1187,10 @@ func withEventRereads(ctx context.Context, reg *registry.Registry, runID int64, 
 // cannot move a mount prefix. A deleted or added file counts when its one
 // readable side does; one that cannot be read counts, to be safe.
 func routeMountTouched(ctx context.Context, reg *registry.Registry, runID int64, root string, changes []FileChange) bool {
+	unread := sync.OnceValue(func() bool {
+		n, err := reg.CountUnreadRoutes(ctx, runID, api.UnreadPart)
+		return err != nil || n > 0
+	})
 	for _, ch := range changes {
 		if ch.Kind == ChangeSame {
 			continue
@@ -1192,6 +1205,10 @@ func routeMountTouched(ctx context.Context, reg *registry.Registry, runID int64,
 			re = routeDeclRust
 		case ".kt":
 			re = routeDeclKotlin
+		case ".java":
+			re = routeDeclJava
+		case ".swift":
+			re = routeDeclSwift
 		case ".php":
 			re = routeDeclPHP
 		case ".yaml", ".yml":
@@ -1201,7 +1218,7 @@ func routeMountTouched(ctx context.Context, reg *registry.Registry, runID int64,
 		}
 		if ch.Kind != ChangeAdded {
 			old, err := reg.FileContent(ctx, runID, ch.Path)
-			if err != nil || re.MatchString(old) {
+			if err != nil || re.MatchString(old) || pathConst.MatchString(old) || textConst.MatchString(old) && unread() {
 				return true
 			}
 			if n, err := reg.CountFileSymbols(ctx, runID, ch.Path, model.KindEndpoint); err != nil || n > 0 {
@@ -1215,7 +1232,7 @@ func routeMountTouched(ctx context.Context, reg *registry.Registry, runID int64,
 			if refusedRead(err) {
 				continue
 			}
-			if err != nil || re.Match(b) {
+			if err != nil || re.Match(b) || pathConst.Match(b) || textConst.Match(b) && unread() {
 				return true
 			}
 		}

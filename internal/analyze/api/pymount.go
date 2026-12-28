@@ -33,6 +33,9 @@ type PyMount struct {
 	// urlconf module whose routes it serves, not a router variable, and Child
 	// is empty. Parent is DjangoURLPatterns.
 	Module string
+	// Replaces is set for register_blueprint(bp, url_prefix=...), which stands
+	// in for the blueprint's own url_prefix.
+	Replaces bool
 }
 
 // DjangoURLPatterns stands for a urlconf's own list of routes, as the router
@@ -60,6 +63,9 @@ type PyRouters struct {
 	// TableLoops are the loops that register routes over a table this file
 	// does not define.
 	TableLoops []PyTableLoop
+	// Own is the prefix each router's declaration gives it, for the
+	// module-level APIRouters and Blueprints of the file.
+	Own map[string]string
 }
 
 // PyImport is one name bound by an import statement: `from Module import
@@ -103,6 +109,39 @@ func pythonRoutersOf(lines []string) (out PyRouters) {
 		out.FactoryCalls = pyFactoryCalls(lines, out.Factories, out.Consts, tables)
 		out.TableLoops = pyTableLoops(lines, tables)
 	}()
+	for _, l := range lines {
+		if m := pyRouterDecl.FindStringSubmatch(l); m != nil && l[0] != ' ' && l[0] != '\t' {
+			if out.Own == nil {
+				out.Own = map[string]string{}
+			}
+			out.Own[m[1]] = ""
+		}
+	}
+	if len(out.Own) > 0 {
+		declared := map[string]string{}
+		for i, l := range lines {
+			if m := pyRouterDecl.FindStringSubmatchIndex(l); m != nil && l[0] != ' ' && l[0] != '\t' {
+				t, _ := readBalancedParen(lines, i, 25)
+				if at := strings.Index(t, "("); at >= 0 {
+					declared[l[m[2]:m[3]]], _ = pyPrefixArg(t[at:], out.Consts)
+				}
+			}
+		}
+		for name := range out.Own {
+			out.Own[name] = joinRoutePath("", declared[name])
+		}
+	}
+	var django map[int]bool
+	if entries, mounts, ok := djangoScan(lines); ok {
+		django = map[int]bool{}
+		for _, e := range entries {
+			out.Receivers[e.line] = e.list
+		}
+		out.Mounts = append(out.Mounts, mounts...)
+		for _, m := range mounts {
+			django[m.Line] = true
+		}
+	}
 	loops := pyRouterLoops(lines)
 	for i := 0; i < len(lines); i++ {
 		t := strings.TrimSpace(lines[i])
@@ -121,6 +160,9 @@ func pythonRoutersOf(lines []string) (out PyRouters) {
 		if strings.HasPrefix(t, "#") {
 			continue
 		}
+		if django[i+1] {
+			continue
+		}
 		if m := pyDjangoInclude.FindStringSubmatch(t); m != nil {
 			out.Mounts = append(out.Mounts, PyMount{
 				Parent: DjangoURLPatterns, Module: m[3], Prefix: djangoRoutePath(m[2], m[1] != "path"), Line: i + 1,
@@ -134,7 +176,7 @@ func pythonRoutersOf(lines []string) (out PyRouters) {
 			})
 			continue
 		}
-		if djangoCallStart.MatchString(t) || drfRegister.MatchString(t) {
+		if django == nil && djangoCallStart.MatchString(t) || drfRegister.MatchString(t) {
 			out.Receivers[i+1] = DjangoURLPatterns
 			continue
 		}
@@ -162,6 +204,7 @@ func pythonRoutersOf(lines []string) (out PyRouters) {
 		mount := PyMount{Parent: m[1], Child: c[1], Line: i + 1}
 		if p, ok := pyPrefixArg(call, out.Consts); ok {
 			mount.Prefix = p
+			mount.Replaces = strings.Contains(m[0], "register_blueprint")
 		}
 		// for r in (users.router, orders.router): app.include_router(r, ...)
 		// mounts each router the loop names.
@@ -398,3 +441,19 @@ func joinModule(mod, name string) string {
 
 // JoinRoutePath composes a mount prefix with a route path.
 func JoinRoutePath(prefix, path string) string { return joinRoutePath(prefix, path) }
+
+// Unread reports whether a mount or a router of the file has a prefix that was
+// not read.
+func (r PyRouters) Unread() bool {
+	for _, m := range r.Mounts {
+		if strings.Contains(m.Prefix, UnreadPart) {
+			return true
+		}
+	}
+	for _, p := range r.Prefixes {
+		if strings.Contains(p, UnreadPart) {
+			return true
+		}
+	}
+	return false
+}

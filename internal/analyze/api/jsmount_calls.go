@@ -13,7 +13,7 @@ const defaultRouter = "<default>"
 var (
 	// The statement head a router chain is assigned to: `const api =`,
 	// `export default`, `module.exports =`.
-	jsAssignHead  = relazy.New(`(?:^|[;{}\n])\s*(?:export\s+)?(?:const|let|var)\s+([a-zA-Z_$][\w$]*)\s*=\s*(?:new\s+)?$`)
+	jsAssignHead  = relazy.New(`(?:^|[;{}\n])\s*(?:export\s+)?(?:const|let|var)\s+([a-zA-Z_$][\w$]*)\s*(?::\s*[\w$.<>\[\], ]+)?=\s*(?:new\s+)?$`)
 	jsDefaultHead = relazy.New(`(?:^|[;{}\n])\s*(?:export\s+default|module\.exports\s*=)\s*(?:new\s+)?$`)
 	// `module.exports = router.routes()`, koa-router's middleware for the
 	// router: the module exports that router.
@@ -34,6 +34,7 @@ func jsUseMounts(v *codeView, consts *constSet, hono bool) (mounts []JSMount, de
 	if !strings.Contains(v.src, "use") && !hono {
 		return nil, false
 	}
+	koaMount := koaMountImport.MatchString(v.src)
 	calls := v.allCalls()
 	firsts := v.firsts()
 	for i, c := range calls {
@@ -50,6 +51,12 @@ func jsUseMounts(v *codeView, consts *constSet, hono bool) (mounts []JSMount, de
 		args := make([]string, len(c.Args))
 		for k, a := range c.Args {
 			args[k] = strings.TrimSpace(v.arg(a))
+		}
+		// koa-mount: app.use(mount('/x', users.routes())).
+		if len(args) == 1 && koaMount && strings.HasPrefix(args[0], "mount(") {
+			if args = splitTopLevelArgs(args[0][len("mount("):]); len(args) == 0 {
+				continue
+			}
 		}
 		// koa-router's allowedMethods() answers OPTIONS for the router mounted
 		// beside it; it is not what is mounted.
@@ -69,7 +76,7 @@ func jsUseMounts(v *codeView, consts *constSet, hono bool) (mounts []JSMount, de
 			// router's routes at "/", a path the application does not serve.
 			p, isPrefix := jsMountPrefix(args[0], consts)
 			if !isPrefix {
-				continue
+				p = readPath{full: true} // middleware: the router keeps its parent's path
 			}
 			m.Prefix, rest = p.val, args[1:]
 			if !p.full {
@@ -101,16 +108,24 @@ func jsUseMounts(v *codeView, consts *constSet, hono bool) (mounts []JSMount, de
 // assigned to, or defaultRouter when the module exports it.
 func jsChainOwner(v *codeView, first scanCall) string {
 	root := v.recv(first)
-	if root != "" {
+	if root != "" && !jsServerInit.MatchString(strings.TrimSpace(v.text(first.RecvStart, first.Open))+"(") {
 		root = strings.TrimPrefix(root, "this.")
 		if jsIdentPath.MatchString(root) && !strings.Contains(root, ".") {
 			return root
 		}
 		return ""
 	}
-	if first.Name != "Router" && first.Name != "express" && !strings.HasSuffix(v.text(first.RecvStart, first.NameStart), "express.") {
+	if !jsServerInit.MatchString(strings.TrimSpace(v.text(first.RecvStart, first.Open))+"(") &&
+		!strings.HasSuffix(v.text(first.RecvStart, first.NameStart), "express.") {
 		return ""
 	}
+	return jsMadeRouter(v, first)
+}
+
+// jsMadeRouter names a router made in place, by the call that makes it: the
+// variable it is assigned to, defaultRouter when the module exports it, ""
+// when neither.
+func jsMadeRouter(v *codeView, first scanCall) string {
 	head := v.text(first.RecvStart-400, first.RecvStart)
 	if k := strings.LastIndexAny(head, ";}\n"); k >= 0 && k < len(head)-200 {
 		head = head[k:]

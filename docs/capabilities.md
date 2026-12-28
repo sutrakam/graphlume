@@ -73,7 +73,7 @@ Follow a change past the function boundary into routes, data, events and deploym
 | **Gateway tables** | A Go gateway's prefix table (`{Prefix: "/api/users", ServiceName: "user-service"}`) | Every route under that prefix that the named service declares |
 | **gRPC** | Generated stubs in Go, Python, Java and C# | A `.proto` service's methods, bound to the method that implements each |
 | **GraphQL** | Client operations (`gql` tags, `graphql()` calls, `.graphql` documents) | Resolvers in NestJS, Spring, gqlgen, Strawberry, Graphene, Ariadne and Apollo-style maps |
-| **WebSocket** | `new WebSocket(...)`, `websockets.connect`, Go `Dial`, Java and C# clients | FastAPI/Starlette, Spring, NestJS and Node `ws` endpoints |
+| **WebSocket** | `new WebSocket(...)`, `websockets.connect`, Go `Dial`, Java and C# clients | FastAPI/Starlette, Spring, NestJS, Ktor, Vapor and Node `ws` endpoints |
 | **MCP** | `call_tool`, `callTool`, `CallTool` with a literal name | Tools a server registers (Python, TypeScript, Go and Java SDKs) |
 | **Messaging** | `publish`, `subscribe` and their equivalents | Topics, channels and subjects for MQTT, Redis, NATS and the brokers `events` lists |
 
