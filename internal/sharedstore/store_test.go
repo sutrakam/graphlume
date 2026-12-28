@@ -521,3 +521,29 @@ func TestSeedTakesTheNearestIndex(t *testing.T) {
 		}
 	}
 }
+
+// Seed itself refuses a .graphlume that is a link, whatever its caller checked.
+func TestSeedRefusesALinkedIndexDir(t *testing.T) {
+	testBase(t)
+	key := machine(t, "machine-one")
+	root, commits := newRepo(t, 1)
+	built := filepath.Join(t.TempDir(), "index.db")
+	builtIndex(t, built)
+	s, err := Open(root, "s", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CommitIndex(commits[0], "s", built); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(root, ".graphlume")); err != nil {
+		t.Skip(err)
+	}
+	if from, ok := s.Seed(root, commits[0]); ok {
+		t.Errorf("seeded %s through a link", from)
+	}
+	if left, _ := os.ReadDir(outside); len(left) > 0 {
+		t.Errorf("wrote through the link: %v", left)
+	}
+}

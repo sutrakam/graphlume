@@ -360,8 +360,14 @@ func logWriter(f *os.File) io.Writer {
 // none: the shared store's committed index of HEAD or its nearest ancestor, or
 // the live index of another worktree when that is nearer. It returns what it
 // started from, in words, or "" when there is an index already, the store is
-// off or refused, or there is nothing to start from.
+// off or refused, or there is nothing to start from. A .graphlume that is a
+// link or that the repository commits gets nothing: init, which the answer
+// then names, says why.
 func seedFromSharedStore(ctx context.Context, g *Global) string {
+	root := g.Config().RepoRoot
+	if refuseLinkedIndexDir(filepath.Join(root, IndexDir)) != nil || refuseTrackedIndexDir(root) != nil {
+		return ""
+	}
 	if _, err := os.Lstat(g.DBPath()); !os.IsNotExist(err) {
 		return ""
 	}

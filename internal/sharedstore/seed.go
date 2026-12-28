@@ -118,6 +118,11 @@ func (s *Store) seedFrom(ctx context.Context, copyTo func(tmp string) error, dst
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
+	// A repository can commit .graphlume as a link to any directory; nothing
+	// is written through it.
+	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+		return errors.Join(fmt.Errorf("%s is not a directory of this checkout, so no index is put there", dir), err)
+	}
 	if err := ignoreDir(dir); err != nil {
 		return err
 	}

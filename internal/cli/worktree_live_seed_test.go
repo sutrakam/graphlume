@@ -223,3 +223,34 @@ func TestLiveIndexRefused(t *testing.T) {
 		})
 	}
 }
+
+// A repository can commit .graphlume as a link to a directory outside it, or
+// commit files in it. Seeding a worktree of one writes nothing there.
+func TestSeedWritesNothingThroughACommittedIndexDir(t *testing.T) {
+	for _, how := range []string{"link", "tracked"} {
+		t.Run(how, func(t *testing.T) {
+			_, root := busyCheckout(t)
+			wt := filepath.Join(t.TempDir(), "wt")
+			gitRun(t, root, "worktree", "add", "-q", "-b", "feature", wt)
+			watched := filepath.Join(wt, IndexDir)
+			if how == "link" {
+				watched = t.TempDir()
+				if err := os.Symlink(watched, filepath.Join(wt, IndexDir)); err != nil {
+					t.Skip(err)
+				}
+			} else {
+				writeFiles(t, wt, map[string]string{IndexDir + "/planted.txt": "x\n"})
+			}
+			gitRun(t, wt, "add", "-f", IndexDir)
+			gitRun(t, wt, "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", "planted")
+			before, _ := os.ReadDir(watched)
+			got := askRoot(t, root, wt, "Late")
+			if after, _ := os.ReadDir(watched); len(after) != len(before) {
+				t.Errorf("seeding wrote into %s: %v", watched, after)
+			}
+			if strings.Contains(got, "late.go") {
+				t.Errorf("answered from an index in a directory the repository supplied:\n%s", got)
+			}
+		})
+	}
+}
