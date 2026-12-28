@@ -103,6 +103,7 @@ func sqlAlchemyStatements(src string) []ORMStatement {
 		st, ok := pyChainAccess(c, ents, vars, handles)
 		if ok {
 			out = append(out, st)
+			out = append(out, pyChainJoins(c, ents, vars, st)...)
 		}
 	}
 	return out

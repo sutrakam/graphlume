@@ -102,6 +102,17 @@ func ectoStatements(src string) []ORMStatement {
 			}
 			return ectoModuleRef(mod, aliases)
 		}
+		for _, re := range []*relazy.Regexp{ectoJoin, ectoJoinPipe} {
+			for _, m := range re.FindAllStringSubmatch(l, -1) {
+				target := m[2]
+				if target == "" {
+					target = table(m[3])
+				}
+				if st, ok := emit("ecto", "ecto."+m[1], AccessRead, i+1, true, target); ok {
+					out = append(out, st)
+				}
+			}
+		}
 		for _, m := range ectoRepoRead.FindAllStringSubmatch(l, -1) {
 			if st, ok := emit("ecto", "ecto."+strings.TrimRight(m[1], "!?"), AccessRead, i+1, true, table(m[2])); ok {
 				out = append(out, st)

@@ -23,7 +23,8 @@ func kyselyStatements(src string) []ORMStatement {
 		return nil
 	}
 	var out []ORMStatement
-	for i, l := range strings.Split(src, "\n") {
+	lines := strings.Split(src, "\n")
+	for i, l := range lines {
 		if ormCommentLine(strings.TrimSpace(l)) {
 			continue
 		}
@@ -44,6 +45,12 @@ func kyselyStatements(src string) []ORMStatement {
 			if st, ok := emit("kysely", "kysely."+m[1], access, i+1, true, m[2]); ok {
 				out = append(out, st)
 			}
+		}
+	}
+	for i, l := range lines {
+		// A chain starts at the query, and its joins are the lines after.
+		if ix := kyselyQuery.FindStringIndex(l); ix != nil && !ormCommentLine(strings.TrimSpace(l)) {
+			out = append(out, ormJoins("kysely", chainJoins(lines, i, l[ix[1]:]), true, nil)...)
 		}
 	}
 	return out

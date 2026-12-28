@@ -8,7 +8,7 @@ import (
 
 // Drizzle. The table is the first argument of pgTable / mysqlTable /
 // sqliteTable, so a declaration is always certain. A query names the table
-// variable as the argument of from / insert / update / delete.
+// variable as the argument of from / insert / update / delete, or of a join.
 
 var (
 	drizzleTable = relazy.New(`(\w+)\s*=\s*(pgTable|mysqlTable|sqliteTable|singlestoreTable)\(\s*["']([^"']+)["']`)
@@ -45,6 +45,11 @@ func drizzleStatements(src string) []ORMStatement {
 			}
 			if st, ok := emit("drizzle", "drizzle."+verb, access, i+1, true, table); ok {
 				out = append(out, st)
+			}
+		}
+		for _, m := range drizzleJoin.FindAllStringSubmatch(l, -1) {
+			if table, ok := tables[m[2]]; ok {
+				out = append(out, ormJoins("drizzle", []joinSite{{m[1], table, i + 1}}, true, nil)...)
 			}
 		}
 	}

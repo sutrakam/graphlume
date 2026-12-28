@@ -128,6 +128,7 @@ func gormStatements(src string) []ORMStatement {
 		if !gormChainQualifies(c, handles) {
 			continue
 		}
+		out = append(out, gormJoins(c)...)
 		op, access := gormOperation(c)
 		if access == "" {
 			continue

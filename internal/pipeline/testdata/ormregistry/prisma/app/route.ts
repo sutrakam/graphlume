@@ -8,6 +8,13 @@ export async function GET() {
   return await db.post.findMany();
 }
 
+export async function POST(id: number) {
+  await db.$transaction(async (tx) => {
+    await tx.post.update({ where: { id } });
+    await tx.widget.update({ where: { id } });
+  });
+}
+
 export async function other(api: any) {
   return await db.widget.findMany();
 }

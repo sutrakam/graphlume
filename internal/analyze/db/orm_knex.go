@@ -71,6 +71,7 @@ func knexStatements(src string) []ORMStatement {
 				continue
 			}
 			chain := l[ix[1]:]
+			out = append(out, ormJoins("knex", chainJoins(lines, i, chain), true, nil)...)
 			for j := i + 1; j < len(lines) && j <= i+3; j++ {
 				n := strings.TrimSpace(lines[j])
 				if !strings.HasPrefix(n, ".") {
@@ -85,6 +86,9 @@ func knexStatements(src string) []ORMStatement {
 			if st, ok := emit("knex", "knex."+method, access, i+1, true, l[ix[4]:ix[5]]); ok {
 				out = append(out, st)
 			}
+		}
+		if ix := knexFromInto.FindStringIndex(l); ix != nil {
+			out = append(out, ormJoins("knex", chainJoins(lines, i, l[ix[1]:]), true, nil)...)
 		}
 		for _, m := range knexFromInto.FindAllStringSubmatch(l, -1) {
 			access := AccessRead
@@ -156,6 +160,9 @@ func knexImportedSites(src string) []ORMStatement {
 				continue
 			}
 			chain := l[ix[1]:]
+			out = append(out, ormJoins("knex", chainJoins(lines, i, chain), true, func(table string) string {
+				return EntityRef(imp.module, table)
+			})...)
 			for j := i + 1; j < len(lines) && j <= i+5; j++ {
 				n := strings.TrimSpace(lines[j])
 				if !strings.HasPrefix(n, ".") {

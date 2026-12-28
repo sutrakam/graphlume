@@ -154,6 +154,7 @@ func TestRegistryBindsORMUsesAcrossFiles(t *testing.T) {
 			"prisma", []string{
 				"DELETE WRITES posts medium",
 				"GET READS posts medium",
+				"POST WRITES posts medium",
 			},
 		},
 		{
@@ -163,6 +164,8 @@ func TestRegistryBindsORMUsesAcrossFiles(t *testing.T) {
 			"knex", []string{
 				"list READS tags high",
 				"add WRITES tags high",
+				"joined READS sessions high",
+				"joined READS tags high",
 			},
 		},
 		{
@@ -198,6 +201,8 @@ func TestRegistryBindsORMUsesAcrossFiles(t *testing.T) {
 			// facade's static call is no access.
 			"eloquent", []string{
 				"index READS tags high",
+				"joined READS articles high",
+				"joined READS tags high",
 				"store WRITES articles medium",
 			},
 		},
