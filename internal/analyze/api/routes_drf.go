@@ -22,7 +22,7 @@ import (
 var (
 	drfRegister   = relazy.New(`^(\w+)\.register\s*\(\s*r?["']([^"']*)["']\s*,\s*([\w.]+)`)
 	drfRouterDecl = relazy.New(`^(\w+)\s*=\s*(?:[\w.]*\.)?(?:Default|Simple)Router\s*\(([^)]*)\)`)
-	drfIncludeURL = relazy.New(`^((?:re_)?path|url)\s*\(\s*r?["']([^"']*)["']\s*,\s*include\s*\(\s*(\w+)\.urls\b`)
+	drfIncludeURL = relazy.New(`(?:^|[\[(,\s])((?:re_)?path|url)\s*\(\s*r?["']([^"']*)["']\s*,\s*include\s*\(\s*(\w+)\.urls\b`)
 	pyClassStart  = relazy.New(`^class\s+(\w+)\s*([(:])`)
 	drfActionDecl = relazy.New(`^@action\s*\((.*)\)\s*$`)
 	drfDetailArg  = relazy.New(`\bdetail\s*=\s*(True|False)`)

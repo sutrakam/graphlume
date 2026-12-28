@@ -240,7 +240,7 @@ func FrameworkLanguages() map[Framework][]string {
 		FrameworkPhoenix:       {"elixir"},
 		FrameworkGRPC:          {"proto"},
 		FrameworkGraphQL:       js,
-		FrameworkWebSocket:     {"java", "javascript", "kotlin", "python", "tsx", "typescript"},
+		FrameworkWebSocket:     {"java", "javascript", "kotlin", "python", "swift", "tsx", "typescript"},
 		FrameworkMCP:           {"go", "javascript", "python", "tsx", "typescript"},
 		// A router's table sits in a script; a .vue file's <script> block counts.
 		FrameworkVueRouter:       {"javascript", "typescript", "vue"},
@@ -296,6 +296,7 @@ func Extract(path string, src []byte) []Route {
 			// routing DSL, which only Kotlin spells.
 			routes = append(routes, extractKtor(lines)...)
 		}
+		routes = append(routes, extractSpringFunctions(lines, !strings.HasSuffix(path, ".java"))...)
 		return withPath(append(routes, extra...))
 	case "go":
 		return withPath(append(extractGo(lines), extra...))
@@ -1050,6 +1051,52 @@ func readPyPrefixes(lines []string) pyPrefixes {
 // pyReadPrefixes adds the prefixes the declarations and mounts of some lines
 // give, in the order they are written.
 func pyReadPrefixes(lines []string, names, routerPrefixes map[string]string) {
+	type mount struct {
+		parent, prefix string
+		replaces       bool // Flask's url_prefix= stands in for the blueprint's own
+	}
+	mounts := map[string][]mount{}
+	var order []string
+	add := func(child string, m mount) {
+		if child == m.parent {
+			return
+		}
+		if mounts[child] == nil {
+			order = append(order, child)
+		}
+		mounts[child] = append(mounts[child], m)
+	}
+	defer func() {
+		// A router carries the prefixes of what it is mounted on, wherever in
+		// the file that is mounted in turn.
+		full := map[string]string{}
+		var resolve func(name string, depth int) string
+		resolve = func(name string, depth int) string {
+			if p, ok := full[name]; ok || depth > maxPathDepth {
+				return p
+			}
+			own := routerPrefixes[name]
+			got, seen := own, false
+			for _, m := range mounts[name] {
+				p := joinRoutePath(resolve(m.parent, depth+1), m.prefix)
+				if !m.replaces {
+					p = joinRoutePath(p, own)
+				}
+				if seen && p != got {
+					got = joinRoutePath(UnreadPart, own) // served under each of them
+					break
+				}
+				got, seen = p, true
+			}
+			full[name] = got
+			return got
+		}
+		for _, child := range order {
+			if p := resolve(child, 0); p != "" {
+				defer func() { routerPrefixes[child] = p }()
+			}
+		}
+	}()
 	for i, l := range lines {
 		t := strings.TrimSpace(l)
 		// APIRouter(\n    prefix="/x",\n) and include_router(\n child,\n
@@ -1064,16 +1111,16 @@ func pyReadPrefixes(lines []string, names, routerPrefixes map[string]string) {
 			}
 		}
 		if im := pyIncludeRouter.FindStringSubmatchIndex(t); im != nil {
-			if pfx, ok := pyPrefixArg(t[im[0]:], names); ok {
-				parent, child := t[im[2]:im[3]], t[im[4]:im[5]]
-				routerPrefixes[child] = joinRoutePath(joinRoutePath(routerPrefixes[parent], pfx), routerPrefixes[child])
+			// A dotted child is a router of another file.
+			if !strings.HasPrefix(t[im[1]:], ".") && !strings.HasPrefix(t[im[1]:], "(") {
+				pfx, given := pyPrefixArg(t[im[0]:], names)
+				add(t[im[4]:im[5]], mount{t[im[2]:im[3]], pfx, given && strings.Contains(t[im[0]:im[1]], "register_blueprint")})
 			}
 		}
 		if im := pyAppMount.FindStringSubmatch(t); im != nil {
 			// app.mount("/subapi", subapi): a FastAPI or Starlette
 			// sub-application serves its routes below the path.
-			parent, pfx, child := im[1], im[2], im[3]
-			routerPrefixes[child] = joinRoutePath(joinRoutePath(routerPrefixes[parent], pfx), routerPrefixes[child])
+			add(im[3], mount{parent: im[1], prefix: im[2]})
 		}
 	}
 }
@@ -1341,9 +1388,15 @@ func pyScanRoutes(code []string, from, to int, names map[string]string, routerPr
 func pyAddAPIRouteAt(code []string, i int, receiver string, names map[string]string, routerPrefixes pyPrefixes) []Route {
 	call, _ := readBalancedParen(code, i, 25)
 	args := pyCallArgs(call)
+	kind := pyAddKind.FindStringSubmatch(call)[1]
 	routePath, dynamic, ok := pyPathArg(args, names)
+	unresolved := ""
 	if !ok {
-		return nil
+		expr, has := pyPathExpr(args)
+		if !has || pyInDefOrFor(code, i) {
+			return nil // a helper's parameter: what it is called with is not known
+		}
+		routePath, unresolved = ensureLeadingSlash(pyReadPath(expr, names).val), UnreadPathDoc
 	}
 	if routePath == "" {
 		routePath = "/"
@@ -1351,16 +1404,28 @@ func pyAddAPIRouteAt(code []string, i int, receiver string, names map[string]str
 	if pfx := routerPrefixes.at(i, receiver); pfx != "" {
 		routePath = joinRoutePath(pfx, routePath)
 	}
-	handler := ""
+	handler, view := "", ""
 	pos := 0
+	// Flask's second argument is the endpoint's name, its third the view.
+	handlerKey, handlerPos := "endpoint", 1
+	framework := FrameworkFastAPI
+	if kind == "add_url_rule" {
+		handlerKey, handlerPos, framework = "view_func", 2, FrameworkFlask
+	}
 	for _, a := range args {
 		if k, v, isKw := pyKeywordArg(a); isKw {
-			if k == "endpoint" && pyIdent.MatchString(lastIdent(v)) {
-				handler = lastIdent(v)
+			if k == handlerKey {
+				view = v
+				if pyIdent.MatchString(lastIdent(v)) {
+					handler = lastIdent(v)
+				}
 			}
 			continue
 		}
-		if pos == 1 && expressIdent.MatchString(a) {
+		if pos == handlerPos {
+			view = a
+		}
+		if pos == handlerPos && expressIdent.MatchString(a) {
 			handler = lastIdent(a)
 			// for path, handler in ROUTES: the name a row binds.
 			if id, ok := names[pyIdentKey(a)]; ok {
@@ -1386,16 +1451,85 @@ func pyAddAPIRouteAt(code []string, i int, receiver string, names map[string]str
 			}
 		}
 	}
+	switch {
+	case kind != "add_url_rule" && kind != "add_api_route":
+		methods, framework = []string{"WS"}, FrameworkWebSocket
+	case kind == "add_url_rule":
+		if m := pyAsView.FindStringSubmatch(strings.TrimSpace(view)); m != nil {
+			handler = ""
+			if _, given := pyMethodsList(call); !given {
+				if methods = pyViewMethods(code, m[1]); methods == nil {
+					methods = []string{""} // a class of another file
+					if unresolved == "" {
+						unresolved = UnreadMethodDoc
+					}
+				}
+			}
+			if pyIdent.MatchString(m[1]) {
+				handler = m[1]
+			}
+		}
+	}
 	var out []Route
 	for _, m := range methods {
 		out = append(out, Route{
-			Method: m, Path: routePath, Framework: FrameworkFastAPI,
+			Method: m, Path: routePath, Framework: framework,
 			Line: i + 1, Confidence: confidence, Dynamic: dynamic,
-			Handler: handler, Router: receiver,
+			Handler: handler, Router: receiver, Unresolved: unresolved,
 			Runtime: dynamic && pyInDefOrFor(code, i),
 		})
 	}
 	return out
+}
+
+// pyViewMethods is the verbs a Flask view class of the file answers: its
+// methods attribute, else the verbs a MethodView defines. nil when the class,
+// or a base of it, is not in the file.
+func pyViewMethods(code []string, class string) []string {
+	classes := pyClasses(code)
+	var out []string
+	seen := map[string]bool{}
+	for depth := 0; depth < 8; depth++ {
+		c, ok := classes[class]
+		if !ok || seen[class] {
+			return nil
+		}
+		seen[class] = true
+		for j := c.Line; j < len(code) && (code[j] == "" || code[j][0] == ' ' || code[j][0] == '\t'); j++ {
+			if m := pyMethodsAttr.FindStringSubmatch(code[j]); m != nil {
+				var verbs []string
+				for _, q := range pyQuoted.FindAllStringSubmatch(m[1], -1) {
+					if v := strings.ToUpper(q[1] + q[2]); httpMethods[v] {
+						verbs = append(verbs, v)
+					}
+				}
+				return verbs
+			}
+		}
+		for _, v := range pyViewVerbs {
+			if verb := strings.ToUpper(v); c.Defined[v] && httpMethods[verb] && !seen[verb] {
+				seen[verb] = true
+				out = append(out, verb)
+			}
+		}
+		next := ""
+		for _, b := range c.Bases {
+			switch lastIdent(b) {
+			case "MethodView":
+				return out
+			case "View":
+				if len(out) == 0 {
+					return []string{"GET"} // View's own default
+				}
+				return out
+			}
+			if next == "" {
+				next = b
+			}
+		}
+		class = next
+	}
+	return nil
 }
 
 // pyEmptyPathArg reports whether a route decorator's first argument is the
@@ -1484,6 +1618,9 @@ func isDjangoURLConf(p string) bool {
 // admin.site.urls: the raw second argument ends in ".urls", the same mount
 // shape as include(), and it names no single handler either.
 func extractDjango(lines []string) []Route {
+	if entries, _, ok := djangoScan(pyCodeLines(lines)); ok {
+		return djangoRoutes(entries)
+	}
 	var out []Route
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
@@ -1894,6 +2031,8 @@ var (
 	// (`#[actix_web::get("/x")]`, `#[rocket::get("/x")]`); group 1 is the
 	// qualifier, if any.
 	rustActixAttr = relazy.New(`^#\[\s*((?:\w+::)*)(get|post|put|patch|delete)\s*\(\s*"([^"]*)"`)
+	// `#[route(GET, uri = "/x")]` (Rocket), `#[route("/x", method = "GET")]`.
+	rustRouteAttr = relazy.New(`^#\[\s*((?:\w+::)*)route\s*\(`)
 	rustUseRocket = relazy.New(`^\s*(?:pub\s+)?use\s+(?:::)?rocket\b|^\s*#\[macro_use\]\s*extern\s+crate\s+rocket\b`)
 	rustUseActix  = relazy.New(`^\s*(?:pub\s+)?use\s+(?:::)?actix_web\b`)
 	rustFnDecl    = relazy.New(`(?:pub\s+)?(?:async\s+)?fn\s+(\w+)\s*\(`)
@@ -1938,11 +2077,57 @@ func extractRust(lines []string) []Route {
 			})
 			continue
 		}
+		if m := rustRouteAttr.FindStringSubmatch(trimmed); m != nil {
+			fw := FrameworkRustActix
+			switch {
+			case m[1] == "rocket::" || m[1] == "" && rocket && !actix:
+				fw = FrameworkRustRocket
+			case m[1] == "actix_web::" || m[1] == "" && actix:
+			default:
+				continue // some other crate's macro
+			}
+			dec, end := readBalancedParen(lines, i, 15)
+			routePath, verbs, ok := rustRouteArgs(dec)
+			if !ok {
+				continue
+			}
+			for _, verb := range verbs {
+				out = append(out, Route{Method: verb, Path: routePath, Handler: rustHandlerAfter(lines, end),
+					Framework: fw, Line: i + 1, Confidence: model.ConfidenceHigh})
+			}
+		}
 	}
 	// Builder routes (Axum's .route("/x", get(h)), Actix's
 	// web::scope("/p").route("/x", web::get().to(h))) are read as call
 	// expressions in routes_rust_builder.go.
 	return append(out, extractRustBuilder(lines, actix)...)
+}
+
+// rustRouteArgs reads the arguments of a route attribute: its path and the
+// verbs this package reports.
+func rustRouteArgs(dec string) (path string, verbs []string, ok bool) {
+	open := strings.IndexByte(dec, '(')
+	if open < 0 {
+		return "", nil, false
+	}
+	for _, a := range splitTopLevelArgs(dec[open+1:]) {
+		key, val := "", strings.TrimSpace(a)
+		if k, v, named := strings.Cut(val, "="); named && !strings.HasPrefix(val, `"`) {
+			key, val = strings.TrimSpace(k), strings.TrimSpace(v)
+		}
+		lit, quoted := stringLiteral(val, scanRust)
+		switch {
+		case key == "method" || key == "" && !quoted:
+			if verb := strings.ToUpper(lastPathIdent(val)); !quoted && httpMethods[verb] {
+				verbs = append(verbs, verb)
+			} else if quoted && httpMethods[strings.ToUpper(lit)] {
+				verbs = append(verbs, strings.ToUpper(lit))
+			}
+		case quoted && (key == "" || key == "uri" || key == "path"):
+			path, ok = lit, true
+		}
+	}
+	return path, verbs, ok
 }
 
 // balancedSegment returns s up to and including the paren that closes its

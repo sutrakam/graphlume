@@ -33,8 +33,11 @@ import (
 var (
 	// NAME = "literal" or NAME: str = "literal", at module level.
 	pyStringConst = relazy.New(`^([A-Za-z_]\w*)\s*(?::\s*[\w\[\]., ]+)?=\s*([rRuU]?(?:"[^"\\]*"|'[^'\\]*'))\s*$`)
-	// router.add_api_route(...), app.add_api_route(...)
-	pyAddAPIRoute = relazy.New(`^([\w.]+)\.\s*add_api_route\s*\(`)
+	// router.add_api_route(...), app.add_url_rule(...) (Flask)
+	pyAddAPIRoute = relazy.New(`^([\w.]+)\.\s*(?:add_api_route|add_url_rule|add_api_websocket_route|add_websocket_route)\s*\(`)
+	pyAddKind     = relazy.New(`\.\s*(add_\w+)\s*\(`)
+	pyAsView      = relazy.New(`^([\w.]+)\.as_view\s*\(`)
+	pyMethodsAttr = relazy.New(`^\s+methods\s*(?::[^=]+)?=\s*(.+)$`)
 	pyModuleDef   = relazy.New(`^(?:async\s+)?def\s+(\w+)\s*\(`)
 	pyHelperCall  = relazy.New(`^(\w+)\s*\(`)
 	pyIdent       = relazy.New(`^[A-Za-z_]\w*$`)
