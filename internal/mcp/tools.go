@@ -1625,6 +1625,11 @@ func (s *Server) relationshipQueryOf(ctx context.Context, req *sdk.CallToolReque
 		}
 	}
 
+	if callersOnly && page.Total == 0 {
+		if twins, err := s.deps.Registry.GoBuildTwins(ctx, runID, target.ID); err == nil && len(twins) > 0 {
+			resp.Notes = append(resp.Notes, registry.BuildTwinNote(twins))
+		}
+	}
 	if callersOnly {
 		s.lexicalCallers(ctx, resp, runID, target, lookup.ExcludeFiles, args.Within, args.Cursor == "" && args.Offset <= 0)
 	}

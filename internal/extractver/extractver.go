@@ -114,7 +114,14 @@ import (
 // of the first and a read of the rest, not both of every one (analyze/db
 // Statement.AccessOf). SQL is read in every language's string literals, so
 // every file is re-read once.
-const Shared = "16"
+//
+// 17: SQL in PHP, Ruby, Rust, C# and heredoc strings that span lines, tables a
+// query joins, and a message topic only where a broker's own client is called
+// (analyze); routes registered in more styles, with paths held in constants
+// (analyze/api); a C++ class defined outside its scope, and what a Go call's
+// file is built for (parse). These rows change in most languages, so every
+// file is re-read once.
+const Shared = "17"
 
 // perLanguage is each language's own version; a language not listed is 0.
 // Keys are the language names files are stored with (model.File.Language).

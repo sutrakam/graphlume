@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -56,6 +57,40 @@ func TestGoCallsReachTheDefaultBuild(t *testing.T) {
 		}
 		if n != 1 {
 			t.Errorf("%s has %d calls bound, want 1", w.src, n)
+		}
+	}
+}
+
+// TestGoBuildTwinsAreNamed: the definition no call is recorded against is known
+// to have a twin, and one that is alone in its package has none.
+func TestGoBuildTwinsAreNamed(t *testing.T) {
+	h := newHarness(t, goBuildTree)
+	h.resolveAll()
+	ctx := context.Background()
+	for _, c := range []struct{ name, path, want string }{
+		{"Dial", "conn/conn_windows.go", "conn/conn_linux.go:3"},
+		{"Dial", "conn/conn_linux.go", "conn/conn_windows.go:3"},
+		{"Start", "trace/a_on.go", "trace/b_off.go:9"},
+		{"Only", "solo/solo.go", ""},
+		{"Here", "trace/use.go", ""},
+	} {
+		defs, err := h.reg.FindSymbolsByName(ctx, h.runID, c.name, "", 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, d := range defs {
+			if d.FilePath != c.path {
+				continue
+			}
+			found = true
+			twins, err := h.reg.GoBuildTwins(ctx, h.runID, d.ID)
+			if got := strings.Join(twins, " "); err != nil || got != c.want {
+				t.Errorf("twins of %s in %s: %q, %v; want %q", c.name, c.path, got, err, c.want)
+			}
+		}
+		if !found {
+			t.Errorf("%s not found in %s", c.name, c.path)
 		}
 	}
 }

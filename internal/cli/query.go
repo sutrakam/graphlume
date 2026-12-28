@@ -985,6 +985,11 @@ because "nothing found" and "nothing resolvable" are different facts.`,
 
 			if len(edges) == 0 {
 				fmt.Fprintf(out, "No %ss found.\n\n%s\n", spec.noun, emptyCaveat(ctx, s))
+				if spec.noun == "caller" {
+					if twins, err := s.reg.GoBuildTwins(ctx, s.runID, target.ID); err == nil && len(twins) > 0 {
+						fmt.Fprintf(out, "\n%s\n", registry.BuildTwinNote(twins))
+					}
+				}
 				fmt.Fprint(out, absenceDiagnosis(ctx, s, name))
 				reportAmbiguity(out, all, name)
 				return nil
