@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -82,6 +83,10 @@ type NameUse struct {
 	// than the index recorded there.
 	Kind string `json:"kind,omitempty"`
 
+	// Write is set when the question was who assigns to the target. Places are
+	// then lines that assign to its name with no write recorded there.
+	Write bool `json:"write,omitempty"`
+
 	// Places is how many places hold the name outside every definition of it and
 	// every reference the index recorded. A lower bound when LowerBound.
 	Places     int  `json:"places"`
@@ -113,6 +118,12 @@ type ValueUse struct {
 	// a method, for a reader that explains it.
 	UncheckedFunction bool `json:"unchecked_function,omitempty"`
 
+	// TooCommon are the names too many files hold to read them all, and Late the
+	// names on the path the check did not reach in time. Nothing was found for
+	// either, and nothing was shown to be absent.
+	TooCommon []string `json:"too_common,omitempty"`
+	Late      []string `json:"late,omitempty"`
+
 	// SameLine is how many uses of the target have no row of their own because
 	// another use on their line does. No doubt about the list: every line is in it.
 	SameLine int `json:"same_line,omitempty"`
@@ -135,6 +146,33 @@ func (v ValueUse) OfData() bool {
 // Unfinished reports whether the target is a function whose name was not
 // looked for in time: nothing was found, and nothing was shown to be absent.
 func (v ValueUse) Unfinished() bool { return v.Unchecked != "" && v.UncheckedFunction }
+
+// Settled reports whether an answer that lists nothing may say so as a fact:
+// no name was found elsewhere, and every name looked for was answered about.
+func (v ValueUse) Settled() bool { return !v.Any() && len(v.TooCommon) == 0 && len(v.Late) == 0 }
+
+// UnreadNote says which names could not be answered about. Empty when none.
+func (v ValueUse) UnreadNote() string {
+	var parts []string
+	if len(v.TooCommon) > 0 {
+		parts = append(parts, someNames(v.TooCommon)+" (too many files hold the name to read them all)")
+	}
+	if len(v.Late) > 0 {
+		parts = append(parts, someNames(v.Late)+", on the path to it (the search stopped at its time limit)")
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "Not checked for uses that are not recorded as calls: " + strings.Join(parts, "; ") + "."
+}
+
+func someNames(names []string) string {
+	out := strings.Join(names[:min(len(names), 3)], ", ")
+	if n := len(names) - 3; n > 0 {
+		out += fmt.Sprintf(" and %d more", n)
+	}
+	return out
+}
 
 // OnTarget is the finding for the target itself, if there is one.
 func (v ValueUse) OnTarget() (NameUse, bool) {
@@ -179,8 +217,11 @@ func (v ValueUse) Lead() string {
 		if u.LowerBound {
 			more = "at least "
 		}
-		parts = append(parts, fmt.Sprintf("%s: %s%d line(s) use its name with no recorded reference, so uses of it may be missing",
-			u.Name, more, u.Places))
+		what := "line(s) use its name with no recorded reference, so uses of it may be missing"
+		if u.Write {
+			what = "line(s) assign to its name with no recorded write, so writers of it may be missing"
+		}
+		parts = append(parts, fmt.Sprintf("%s: %s%d %s", u.Name, more, u.Places, what))
 	} else if ok {
 		parts = append(parts, fmt.Sprintf("%s: its name appears in %s that are not recorded as calls: "+
 			"it may be passed as a value", u.Name, placesWord(u)))
@@ -290,7 +331,11 @@ func (u NameUse) unconfirmed() string {
 	if u.LowerBound {
 		more += " (not every file was read)"
 	}
-	return fmt.Sprintf("Unconfirmed uses, found by text and not by the index: %s%s. Any of them may be something else "+
+	uses := "uses"
+	if u.Write {
+		uses = "writes"
+	}
+	return fmt.Sprintf("Unconfirmed "+uses+", found by text and not by the index: %s%s. Any of them may be something else "+
 		"of the same name: read them before treating the list as complete. ", strings.Join(sites, ", "), more)
 }
 
@@ -311,6 +356,7 @@ func dataKind(kind string) bool {
 // the reason TextReader is not part of Registry.
 type UseReader interface {
 	UnrecordedUses(ctx context.Context, runID int64, name, kind, lang string, defs []registry.DefSpan) (registry.UnrecordedMentions, error)
+	UnrecordedWrites(ctx context.Context, runID int64, name, kind, lang string, defs []registry.DefSpan) (registry.UnrecordedMentions, error)
 }
 
 var _ UseReader = (*registry.Registry)(nil)
@@ -325,6 +371,22 @@ func (d Deps) SymbolUse(ctx context.Context, runID int64, tgt Target, idx *Symbo
 	if err != nil || !ok || tgt.SymbolID == 0 || !dataKind(tgt.Kind) {
 		return out, err
 	}
+	return d.dataUse(ctx, runID, tgt, out, false, reader.UnrecordedUses)
+}
+
+// WriteUse is SymbolUse for an answer about what assigns to the target: a
+// field, a constant or a variable.
+func (d Deps) WriteUse(ctx context.Context, runID int64, tgt Target, _ *SymbolIndex, _ []int64) (ValueUse, error) {
+	reader, ok := d.Registry.(UseReader)
+	if !ok || tgt.SymbolID == 0 || !dataKind(tgt.Kind) {
+		return ValueUse{}, nil
+	}
+	return d.dataUse(ctx, runID, tgt, ValueUse{}, true, reader.UnrecordedWrites)
+}
+
+// dataUse adds to out what read finds for tgt within TextBudget.
+func (d Deps) dataUse(ctx context.Context, runID int64, tgt Target, out ValueUse, write bool,
+	read func(ctx context.Context, runID int64, name, kind, lang string, defs []registry.DefSpan) (registry.UnrecordedMentions, error)) (ValueUse, error) {
 	defs, err := d.Registry.FindSymbolsByName(ctx, runID, tgt.Name, "", maxNameDefs)
 	if err != nil {
 		return out, fmt.Errorf("capability: definitions of %q: %w", tgt.Name, err)
@@ -341,7 +403,7 @@ func (d Deps) SymbolUse(ctx context.Context, runID int64, tgt Target, idx *Symbo
 	}
 	tctx, cancel := context.WithTimeout(ctx, TextBudget)
 	defer cancel()
-	m, err := reader.UnrecordedUses(tctx, runID, tgt.Name, tgt.Kind, tgt.Language, spans)
+	m, err := read(tctx, runID, tgt.Name, tgt.Kind, tgt.Language, spans)
 	switch {
 	case err != nil && ctx.Err() == nil && tctx.Err() != nil:
 		out.OutOfTime = true
@@ -356,7 +418,7 @@ func (d Deps) SymbolUse(ctx context.Context, runID int64, tgt Target, idx *Symbo
 	out.Checked++
 	out.SameLine = m.SameLine
 	if m.Total > 0 {
-		own := NameUse{SymbolID: tgt.SymbolID, Name: tgt.Name, Path: tgt.FilePath, Line: tgt.Line, Kind: tgt.Kind,
+		own := NameUse{SymbolID: tgt.SymbolID, Name: tgt.Name, Path: tgt.FilePath, Line: tgt.Line, Kind: tgt.Kind, Write: write,
 			Places: m.Total, LowerBound: !m.Complete, Sites: m.Sample}
 		out.Uses = append([]NameUse{own}, out.Uses...)
 	}
@@ -433,8 +495,12 @@ func (d Deps) ValueUse(ctx context.Context, runID int64, tgt Target, idx *Symbol
 		if err != nil {
 			return err
 		}
+		if !m.Known {
+			out.TooCommon = append(out.TooCommon, name)
+			return nil
+		}
 		out.Checked++
-		if !m.Known || m.Total == 0 {
+		if m.Total == 0 {
 			return nil
 		}
 		out.Uses = append(out.Uses, NameUse{
@@ -481,15 +547,25 @@ func (d Deps) ValueUse(ctx context.Context, runID int64, tgt Target, idx *Symbol
 		ids[i] = c.ID
 	}
 	counts, err := reader.IncomingEdgeCounts(ctx, runID, ids)
+	// late records the candidates from i on that the check would have looked at.
+	late := func(i int) {
+		for _, c := range cands[i:] {
+			if len(out.Late) < MaxPathChecks && counts[c.ID] <= fewCallers && !slices.Contains(out.Late, c.Name) &&
+				(!done[c.Name] || c.ID == cands[i].ID) {
+				out.Late = append(out.Late, c.Name)
+			}
+		}
+	}
 	if err != nil {
 		if expired(err) {
 			out.OutOfTime = true
+			late(0)
 			return out, nil
 		}
 		return out, err
 	}
 	checked := 0
-	for _, c := range cands {
+	for i, c := range cands {
 		if counts[c.ID] > fewCallers {
 			continue
 		}
@@ -506,6 +582,7 @@ func (d Deps) ValueUse(ctx context.Context, runID int64, tgt Target, idx *Symbol
 		if err := check(c.ID, c.Name, c.FilePath, 0, true); err != nil {
 			if expired(err) {
 				out.OutOfTime = true
+				late(i)
 				return out, nil
 			}
 			return out, err
@@ -513,6 +590,9 @@ func (d Deps) ValueUse(ctx context.Context, runID int64, tgt Target, idx *Symbol
 		if err := ctx.Err(); err != nil {
 			if expired(err) {
 				out.OutOfTime = true
+				if checked < MaxPathChecks {
+					late(i + 1)
+				}
 				return out, nil
 			}
 			return out, err

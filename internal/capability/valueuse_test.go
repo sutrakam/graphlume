@@ -71,3 +71,60 @@ func TestAConstructorIsNeverCheckedForUseAsAValue(t *testing.T) {
 		}
 	}
 }
+
+// pathText answers for the target and is late, or knows nothing, for a name on
+// the path to it.
+type pathText struct {
+	*fakeRegistry
+	late bool
+}
+
+func (p pathText) UnrecordedMentions(ctx context.Context, _ int64, name string, _ []registry.DefSpan) (registry.UnrecordedMentions, error) {
+	switch {
+	case name == "handle":
+		return registry.UnrecordedMentions{Known: true, Complete: true}, nil
+	case p.late:
+		<-ctx.Done()
+		return registry.UnrecordedMentions{}, ctx.Err()
+	}
+	return registry.UnrecordedMentions{}, nil
+}
+
+func (pathText) IncomingEdgeCounts(context.Context, int64, []int64) (map[int64]int, error) {
+	return nil, nil
+}
+
+// TestANameOnThePathThatWasNotCheckedIsNamed: the check of the target finished
+// and the one of what reaches it did not, or could not. Nothing was found, and
+// an answer that lists nothing must not call that a fact (audit F17).
+func TestANameOnThePathThatWasNotCheckedIsNamed(t *testing.T) {
+	t.Parallel()
+	for late, why := range map[bool]string{true: "stopped at its time limit", false: "too many files"} {
+		reg := &fakeRegistry{symbols: map[string][]registry.SymbolIndexEntry{
+			"handle": {{ID: 1, Name: "handle", FQN: "a.go:handle", Kind: "function", FilePath: "a.go"}},
+			"route":  {{ID: 2, Name: "route", FQN: "a.go:route", Kind: "function", FilePath: "a.go"}},
+		}}
+		deps := NewDeps(pathText{reg, late}, fakeGraph{})
+		tgt := Target{SymbolID: 1, Name: "handle", FQN: "a.go:handle", Kind: "function", FilePath: "a.go", Line: 1}
+		idx, err := deps.SymbolIndex(context.Background(), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vu, err := deps.ValueUse(context.Background(), 1, tgt, idx, []int64{2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if vu.Any() || vu.Settled() || vu.OutOfTime != late {
+			t.Errorf("late=%v: ValueUse = %+v, want nothing found and the question open", late, vu)
+		}
+		if n := vu.UnreadNote(); !strings.Contains(n, "route") || !strings.Contains(n, why) || strings.Contains(n, "handle") {
+			t.Errorf("late=%v: note %q, want route and %q", late, n, why)
+		}
+	}
+}
+
+func TestACheckThatFoundNothingIsSettled(t *testing.T) {
+	if v := (ValueUse{Checked: 1}); !v.Settled() || v.UnreadNote() != "" {
+		t.Errorf("a finished check is not settled: %+v %q", v, v.UnreadNote())
+	}
+}

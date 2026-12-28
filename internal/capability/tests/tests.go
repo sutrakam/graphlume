@@ -287,8 +287,9 @@ type Options struct {
 	// once per symbol.
 	CheckValueUse bool
 
-	// CoverageOnly answers only whether tests exist: Tests and Truncated are
-	// filled, and the evidence a reader of one symbol's report wants beside
+	// CoverageOnly answers only whether tests exist: the search ends with the
+	// first signal that found one, so Tests may be short of the others. Tests
+	// and Truncated are filled, and the evidence a reader of one symbol's report wants beside
 	// them (its error paths, and how the index bound references to it) is not
 	// gathered. A whole-repository audit probes hundreds of symbols and reads
 	// nothing else; the binding query alone was 0.8 s of one on a
@@ -432,6 +433,10 @@ func findTestsFor(ctx context.Context, deps capability.Deps, runID int64, tgt ca
 		}
 	}
 
+	if opts.CoverageOnly && len(acc.hits) > 0 {
+		return TestReport{Target: tgt, Tests: acc.finish(), Truncated: truncated, TruncatedReason: truncReason}, nil
+	}
+
 	var dispatchNotes []string
 	if !opts.SkipGraph {
 		dt, dreason, notes, err := addDispatchHits(ctx, deps, runID, idx, acc, tgt, opts)
@@ -463,6 +468,12 @@ func findTestsFor(ctx context.Context, deps capability.Deps, runID int64, tgt ca
 	stats, err := deps.ResolutionStats(ctx, runID)
 	if err != nil {
 		return TestReport{}, err
+	}
+
+	if !opts.CoverageOnly {
+		if err := acc.applyMarks(ctx, deps, runID); err != nil {
+			return TestReport{}, fmt.Errorf("tests: which of the tests found can be run: %w", err)
+		}
 	}
 
 	rep := TestReport{
@@ -513,6 +524,9 @@ func findTestsFor(ctx context.Context, deps capability.Deps, runID int64, tgt ca
 		}
 		if rep.ValueUse.Any() {
 			rep.Completeness.Caveats = append(rep.Completeness.Caveats, rep.ValueUse.Lead()+".")
+		}
+		if n := rep.ValueUse.UnreadNote(); n != "" {
+			rep.Completeness.Caveats = append(rep.Completeness.Caveats, n)
 		}
 	}
 	if rep.Untested {
@@ -713,6 +727,27 @@ func (a *accumulator) add(sym capability.Symbol, m SignalMatch) {
 		}
 	}
 	h.Signals = append(h.Signals, m)
+}
+
+// applyMarks sets Runnable from the marks the test files carry, for the
+// languages whose tests have one (capability.ReadTestMarks).
+func (a *accumulator) applyMarks(ctx context.Context, deps capability.Deps, runID int64) error {
+	var paths []string
+	for _, id := range a.order {
+		if h := a.hits[id]; h.Runnable {
+			paths = append(paths, h.FilePath)
+		}
+	}
+	marks, err := deps.ReadTestMarks(ctx, runID, paths)
+	if err != nil {
+		return err
+	}
+	for id, run := range marks {
+		if h := a.hits[id]; h != nil {
+			h.Runnable = h.Runnable && run
+		}
+	}
+	return nil
 }
 
 func (a *accumulator) replace(h *TestHit, m SignalMatch) {

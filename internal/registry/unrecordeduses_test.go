@@ -83,7 +83,7 @@ func TestUnrecordedUsesOfAGoField(t *testing.T) {
 // names the package.
 func TestAGoFieldIsNotAPackagesName(t *testing.T) {
 	text := "package p\n\nimport \"x/os\"\nimport geo \"y/z\"\n\ntype C struct { Dist int }\n\nfunc e(c C) int {\n\treturn os.Dist +\n\t\tgeo.Dist +\n\t\tc.os.Dist +\n\t\tz.Dist\n}\n"
-	got, _, _ := unrecordedLines(context.Background(), text, "Dist", "field", "go", "a.go", []DefSpan{{Path: "a.go", From: 6, To: 6}}, nil)
+	got, _, _ := unrecordedLines(context.Background(), text, "Dist", "field", "go", "a.go", []DefSpan{{Path: "a.go", From: 6, To: 6}}, nil, false)
 	if want := []int{11, 12}; !reflect.DeepEqual(got, want) {
 		t.Errorf("lines %v, want %v", got, want)
 	}
@@ -109,11 +109,11 @@ func TestUnrecordedUsesCountsTheUsesOnALine(t *testing.T) {
 	f.exec(`INSERT INTO edges_v (index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, source)
 	        VALUES (?,?,?,'WRITES','exact','a.go',5,'compiler')`, f.run, fn, field)
 
-	recorded, ok, err := r.recordedUses(ctx, f.run, "Dist")
+	recorded, ok, err := r.recordedUses(ctx, f.run, "Dist", false)
 	if err != nil || !ok {
 		t.Fatalf("recordedUses: ok %v err %v", ok, err)
 	}
-	got, sameLine, _ := unrecordedLines(context.Background(), text, "Dist", "field", "go", "a.go", []DefSpan{{Path: "a.go", From: 2, To: 2}}, recorded)
+	got, sameLine, _ := unrecordedLines(context.Background(), text, "Dist", "field", "go", "a.go", []DefSpan{{Path: "a.go", From: 2, To: 2}}, recorded, false)
 	if want := []int{3}; !reflect.DeepEqual(got, want) || sameLine != 1 {
 		t.Errorf("unrecorded lines %v and %d on a listed line, want %v and 1", got, sameLine, want)
 	}
@@ -123,7 +123,7 @@ func TestUnrecordedUsesCountsTheUsesOnALine(t *testing.T) {
 // its parameters is a use. An import and a closing tag are not uses.
 func TestUnrecordedUsesOfAType(t *testing.T) {
 	line := func(text, name, kind, lang string, from int) []int {
-		lines, _, _ := unrecordedLines(context.Background(), text, name, kind, lang, "f", []DefSpan{{Path: "f", From: from, To: from}}, nil)
+		lines, _, _ := unrecordedLines(context.Background(), text, name, kind, lang, "f", []DefSpan{{Path: "f", From: from, To: from}}, nil, false)
 		return lines
 	}
 	if got := line("package p\ntype C struct{}\nfunc (c *C) A() {}\nfunc (c *C) B(o C) {}\nvar x = C{}\n", "C", "class", "go", 2); !reflect.DeepEqual(got, []int{4, 5}) {
@@ -131,5 +131,45 @@ func TestUnrecordedUsesOfAType(t *testing.T) {
 	}
 	if got := line("import { C } from './c'\nexport class C {}\nconst y = <C>\n</C>\nnew C()\n", "C", "class", "tsx", 2); !reflect.DeepEqual(got, []int{3, 5}) {
 		t.Errorf("tsx: %v", got)
+	}
+}
+
+// An assignment is told from a read, a comparison, a declaration, a keyword
+// argument and an assignment to an element.
+func TestIsWriteTellsAnAssignment(t *testing.T) {
+	for _, tc := range []struct {
+		lang, kind, line string
+		want             bool
+	}{
+		{"python", "field", "self.limit = 3", true},
+		{"python", "field", "self.limit += 3", true},
+		{"python", "field", "self.limit //= 3", true},
+		{"python", "field", "limit = 3", false},
+		{"python", "field", "if self.limit == 3:", false},
+		{"python", "field", "x = self.limit", false},
+		{"python", "field", "self.limit[0] = 1", false},
+		{"python", "variable", "limit = 3", true},
+		{"python", "variable", "page(limit=3)", false},
+		{"python", "variable", "    limit=3,", false},
+		{"java", "field", "limit = 3;", true},
+		{"java", "field", "if (x) limit = 3;", true},
+		{"java", "field", "int limit = 3;", false},
+		{"java", "field", "this.limit <<= 1;", true},
+		{"java", "field", "if (this.limit <= 1) {", false},
+		{"java", "field", "if (this.limit >= 1) {", false},
+		{"java", "field", "this.limit++;", true},
+		{"go", "field", "c.limit = 3", true},
+		{"go", "field", "C{limit: 3}", false},
+		{"go", "variable", "limit := 3", false},
+		{"typescript", "variable", "const f = limit => 3", false},
+		{"typescript", "field", "this.limit ??= 3", true},
+		{"php", "field", "$this->limit = 3;", true},
+		{"ruby", "field", "@limit = 3", true},
+		{"lua", "variable", "x = limit -- note", false},
+	} {
+		at := strings.Index(tc.line, "limit")
+		if got := isWrite(tc.line, "limit", tc.kind, tc.lang, at); got != tc.want {
+			t.Errorf("%s %s %q: write = %v, want %v", tc.lang, tc.kind, tc.line, got, tc.want)
+		}
 	}
 }

@@ -799,6 +799,9 @@ func analyzeTarget(ctx context.Context, deps capability.Deps, runID int64,
 			})
 			rep.Completeness.Caveats = append(rep.Completeness.Caveats, rep.ValueUse.Lead()+".")
 		}
+		if n := rep.ValueUse.UnreadNote(); n != "" {
+			rep.Completeness.Caveats = append(rep.Completeness.Caveats, n)
+		}
 	}
 	rep.Risk = scoreRisk(rep)
 	return rep, nil

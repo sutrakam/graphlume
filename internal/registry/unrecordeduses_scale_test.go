@@ -62,7 +62,7 @@ func TestTheUseScanIsLinearInTheFile(t *testing.T) {
 			took := func(size int) time.Duration {
 				text := s.text(size)
 				start := time.Now()
-				if _, _, err := unrecordedLines(context.Background(), text, "Dist", s.kind, s.lang, "f", nil, nil); err != nil {
+				if _, _, err := unrecordedLines(context.Background(), text, "Dist", s.kind, s.lang, "f", nil, nil, false); err != nil {
 					t.Fatal(err)
 				}
 				return time.Since(start)
@@ -105,7 +105,7 @@ func TestTheUseScanStopsAtItsDeadline(t *testing.T) {
 	}})
 	for _, s := range shapes {
 		t.Run(s.why, func(t *testing.T) {
-			lines, _, err := unrecordedLines(&expiring{context.Background(), 2}, s.text(1<<20), "Dist", s.kind, s.lang, "f", nil, nil)
+			lines, _, err := unrecordedLines(&expiring{context.Background(), 2}, s.text(1<<20), "Dist", s.kind, s.lang, "f", nil, nil, false)
 			if !errors.Is(err, context.DeadlineExceeded) || lines != nil {
 				t.Errorf("err = %v with %d lines, want the deadline's error and none", err, len(lines))
 			}

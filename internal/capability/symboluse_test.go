@@ -31,6 +31,10 @@ func (u useText) UnrecordedUses(ctx context.Context, _ int64, _, _, _ string, _ 
 	return u.found, nil
 }
 
+func (u useText) UnrecordedWrites(ctx context.Context, run int64, name, kind, lang string, defs []registry.DefSpan) (registry.UnrecordedMentions, error) {
+	return u.UnrecordedUses(ctx, run, name, kind, lang, defs)
+}
+
 // TestAUseCheckThatCouldNotFinishIsNotAPass: a field whose text was not all
 // read is said to be unchecked. Silence would be read as a complete list.
 func TestAUseCheckThatCouldNotFinishIsNotAPass(t *testing.T) {

@@ -295,6 +295,13 @@ func scoreRisk(r Report) Risk {
 				"as calls stopped at its time limit. No points are added for missing tests, because none were shown to be missing.",
 			Evidence: "0 impacted symbols classified as tests, and the search for its name did not finish",
 		})
+	} else if !r.ValueUse.Settled() && !r.ValueUse.Any() {
+		risk.Factors = append(risk.Factors, Factor{
+			Name: "observed_tests", Points: 0,
+			Detail: "Whether any test reaches this target is NOT KNOWN: not every name was checked for uses that are " +
+				"not recorded as calls. No points are added for missing tests, because none were shown to be missing.",
+			Evidence: "0 impacted symbols classified as tests. " + r.ValueUse.UnreadNote(),
+		})
 	} else if r.ValueUse.Any() {
 		// Not "no test reaches it" either. A test that reaches the target through
 		// a function passed as a value leaves no edge, and the name occurs where

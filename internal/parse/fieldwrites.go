@@ -15,6 +15,16 @@ import (
 // field". Reads stay ordinary references.
 const WriteKind = "reference.write"
 
+// RecordsWrites reports whether fieldWrites reads language, named as the index
+// names it.
+func RecordsWrites(language string) bool {
+	switch language {
+	case "go", "typescript", "tsx", "javascript":
+		return true
+	}
+	return false
+}
+
 // fieldWrites reads the assignment targets of a Go, TypeScript, TSX or
 // JavaScript tree. A declaration (`x := 1`, `const x = 1`) is not a write; a
 // compound assignment and an increment are. Nil for any other language.

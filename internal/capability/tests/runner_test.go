@@ -343,3 +343,42 @@ func TestOnePlanReadsEachBuildFileOnce(t *testing.T) {
 		t.Errorf("the second plan kept a build file's old text: %+v", again.Commands)
 	}
 }
+
+// A test of a nested JVM class is selected by the name the runner knows it by,
+// quoted from the shell, and a function outside any class, which no JVM runner
+// selects, is run by hand.
+func TestNestedJVMClassesAndTopLevelKotlinFunctions(t *testing.T) {
+	t.Parallel()
+	ws := files{"m/pom.xml": "<project/>", "g/build.gradle.kts": "plugins { java }"}
+	plan := MinimalCommands([]TestHit{
+		runHit("refuses", "m/src/test/java/PayTest.java:PayTest.WhenEmpty.refuses", "m/src/test/java/PayTest.java", SignalGraph, model.ConfidenceHigh),
+		runHit("refuses", "g/src/test/java/PayTest.java:PayTest.WhenEmpty.refuses", "g/src/test/java/PayTest.java", SignalGraph, model.ConfidenceHigh),
+		runHit("charges", "g/src/test/kotlin/pay.kt:charges", "g/src/test/kotlin/pay.kt", SignalGraph, model.ConfidenceHigh),
+	}, ws)
+	var got []string
+	for _, c := range plan.Commands {
+		got = append(got, c.Command)
+	}
+	want := []string{"gradle test --tests 'PayTest$WhenEmpty.refuses'", "mvn test -Dtest='PayTest$WhenEmpty#refuses'"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("commands = %q, want %q", got, want)
+	}
+	if len(plan.Unplanned) != 1 || plan.Unplanned[0].Test != "charges" {
+		t.Errorf("unplanned = %+v, want the top-level function alone", plan.Unplanned)
+	}
+}
+
+func TestWithNamesShortensTheListsAndNotTheCommand(t *testing.T) {
+	t.Parallel()
+	plan := TestPlan{Commands: []RunCommand{{Command: "run a b c", Tests: []string{"a", "b", "c"}}, {Command: "run d", Tests: []string{"d"}}}}
+	short := plan.WithNames(2)
+	if c := short.Commands[0]; c.Command != "run a b c" || len(c.Tests) != 2 || c.TestsTotal != 3 {
+		t.Errorf("long command = %+v", c)
+	}
+	if c := short.Commands[1]; len(c.Tests) != 1 || c.TestsTotal != 0 {
+		t.Errorf("short command = %+v", c)
+	}
+	if len(plan.Commands[0].Tests) != 3 {
+		t.Error("the plan itself was changed")
+	}
+}

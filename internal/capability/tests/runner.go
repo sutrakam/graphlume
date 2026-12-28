@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -43,8 +44,10 @@ type RunCommand struct {
 
 	Command string `json:"command"`
 
-	// Tests are the test names the command selects, sorted.
-	Tests []string `json:"tests"`
+	// Tests are the test names the command selects, sorted. TestsTotal is how
+	// many there are when Tests lists only the first of them (WithNames).
+	Tests      []string `json:"tests"`
+	TestsTotal int      `json:"tests_total,omitempty"`
 
 	// Files are the test files those tests are in, relative to the
 	// repository root and sorted.
@@ -66,6 +69,19 @@ type Unplanned struct {
 type TestPlan struct {
 	Commands  []RunCommand `json:"commands"`
 	Unplanned []Unplanned  `json:"unplanned,omitempty"`
+}
+
+// WithNames is the plan with at most n names in each command's Tests. Command
+// is whole: it runs, and where its runner takes names it holds, every test.
+func (p TestPlan) WithNames(n int) TestPlan {
+	out := p
+	out.Commands = slices.Clone(p.Commands)
+	for i, c := range out.Commands {
+		if len(c.Tests) > n {
+			out.Commands[i].Tests, out.Commands[i].TestsTotal = c.Tests[:n:n], len(c.Tests)
+		}
+	}
+	return out
 }
 
 // Workspace reads the project files a runner is detected from: go.mod,
@@ -296,6 +312,9 @@ func selectorFor(h TestHit, ws Workspace) (selector, string) {
 			return selector{}, "no pom.xml or build.gradle above " + file
 		}
 		class := jvmClass(h)
+		if ext == ".kt" && h.Symbol.Kind == string(model.KindFunction) && !ownedByType(h) {
+			return selector{}, "a top-level Kotlin function is not a test the JVM runners select"
+		}
 		if fileLevel || h.Symbol.Kind == string(model.KindClass) || h.Name == class {
 			return selector{runner: runner, dir: root, unit: class, name: h.Name, wholeFile: true}, ""
 		}
@@ -363,20 +382,26 @@ func commandLine(r Runner, dir, unit string, names, benches, files []string, who
 	return ""
 }
 
-// jvmClass is the simple name of the class a JVM test method belongs to: the
-// innermost owner the index recorded in its qualified name
-// (path:Owner.method), or the file's base name when it recorded none.
+// ownedByType reports whether the qualified name (path:Owner.method) names an
+// owner.
+func ownedByType(h TestHit) bool {
+	return strings.Contains(h.FQN[strings.LastIndex(h.FQN, ":")+1:], ".")
+}
+
+// jvmClass is the class a JVM test belongs to, without its package: the owner
+// the index recorded in the qualified name (path:Owner.method), a nested one
+// written Outer$Inner as Surefire and Gradle match it, the type itself when the
+// hit is one, or the file's base name when no owner was recorded.
 func jvmClass(h TestHit) string {
 	q := h.FQN
 	if i := strings.LastIndex(q, ":"); i >= 0 {
 		q = q[i+1:]
 	}
+	if h.Symbol.Kind == string(model.KindClass) && q != "" {
+		return strings.ReplaceAll(q, ".", "$")
+	}
 	if i := strings.LastIndex(q, "."); i > 0 {
-		owner := q[:i]
-		if j := strings.LastIndex(owner, "."); j >= 0 {
-			owner = owner[j+1:]
-		}
-		return owner
+		return strings.ReplaceAll(q[:i], ".", "$")
 	}
 	return strings.TrimSuffix(path.Base(h.FilePath), path.Ext(h.FilePath))
 }

@@ -37,6 +37,17 @@ const (
 // of those read has such a place, or when the name has more recorded
 // references than can be compared by line. It must be read as "not checked".
 func (r *Registry) UnrecordedUses(ctx context.Context, runID int64, name, kind, lang string, defs []DefSpan) (UnrecordedMentions, error) {
+	return r.unrecordedUses(ctx, runID, name, kind, lang, defs, false)
+}
+
+// UnrecordedWrites is UnrecordedUses for assignments alone: the lines that
+// assign to name, or increment it, with no recorded write there. A line whose
+// recorded reference is a read counts, because the index saw no write on it.
+func (r *Registry) UnrecordedWrites(ctx context.Context, runID int64, name, kind, lang string, defs []DefSpan) (UnrecordedMentions, error) {
+	return r.unrecordedUses(ctx, runID, name, kind, lang, defs, true)
+}
+
+func (r *Registry) unrecordedUses(ctx context.Context, runID int64, name, kind, lang string, defs []DefSpan, writes bool) (UnrecordedMentions, error) {
 	phrase := ftsPhrase(name)
 	if phrase == "" {
 		return UnrecordedMentions{}, nil
@@ -52,7 +63,7 @@ func (r *Registry) UnrecordedUses(ctx context.Context, runID int64, name, kind, 
 	if lang == "" || containsLang(sourceLanguages, lang) {
 		langs = ReferencingLanguages(langs)
 	}
-	recorded, ok, err := r.recordedUses(ctx, runID, name)
+	recorded, ok, err := r.recordedUses(ctx, runID, name, writes)
 	if err != nil || !ok {
 		return UnrecordedMentions{}, err
 	}
@@ -86,7 +97,7 @@ func (r *Registry) UnrecordedUses(ctx context.Context, runID int64, name, kind, 
 		if err := rows.Scan(&path, &lang, &text); err != nil {
 			return UnrecordedMentions{}, fmt.Errorf("registry: uses of %q: scan: %w", name, err)
 		}
-		lines, sameLine, err := unrecordedLines(ctx, text, name, kind, lang, path, defs, recorded)
+		lines, sameLine, err := unrecordedLines(ctx, text, name, kind, lang, path, defs, recorded, writes)
 		if err != nil {
 			return UnrecordedMentions{}, fmt.Errorf("registry: uses of %q: %w", name, err)
 		}
@@ -126,8 +137,14 @@ func (l *lineRecord) covers(uses int) bool {
 }
 
 // recordedUses reads the recorded references and relationships of name by
-// line. ok is false when there are more than refLineCap of either.
-func (r *Registry) recordedUses(ctx context.Context, runID int64, name string) (map[Place]*lineRecord, bool, error) {
+// line, or only the writes. ok is false when there are more than refLineCap of
+// either.
+func (r *Registry) recordedUses(ctx context.Context, runID int64, name string, writes bool) (map[Place]*lineRecord, bool, error) {
+	refKind, edgeKind := "", ""
+	if writes {
+		refKind = " AND sr.kind = 'reference.write'"
+		edgeKind = " AND e.kind = 'WRITES'"
+	}
 	out := map[Place]*lineRecord{}
 	at := func(p Place) *lineRecord {
 		l := out[p]
@@ -160,7 +177,7 @@ func (r *Registry) recordedUses(ctx context.Context, runID int64, name string) (
 		SELECT f.path, sr.start_line, sr.start_col, 0
 		  FROM symbol_references sr INDEXED BY idx_refs_name_binding
 		  JOIN files f ON f.id = sr.file_id
-		 WHERE sr.index_run_id = ? AND sr.name = ?
+		 WHERE sr.index_run_id = ? AND sr.name = ?`+refKind+`
 		 LIMIT ?`, func(p Place, col int, _ bool) { at(p).refs[col] = true }, runID, name)
 	if err != nil || !ok {
 		return nil, false, err
@@ -171,7 +188,7 @@ func (r *Registry) recordedUses(ctx context.Context, runID int64, name string) (
 		SELECT e.evidence_file, e.evidence_line, e.evidence_col, e.source = 'compiler'
 		  FROM symbols d
 		 CROSS JOIN edges_v e ON e.dst_id = d.id
-		 WHERE d.index_run_id = ? AND d.name = ? AND +e.index_run_id = ?
+		 WHERE d.index_run_id = ? AND d.name = ? AND +e.index_run_id = ?`+edgeKind+`
 		 LIMIT ?`, func(p Place, col int, compiler bool) {
 		l := at(p)
 		l.edges[col] = true
@@ -186,7 +203,7 @@ func (r *Registry) recordedUses(ctx context.Context, runID int64, name string) (
 // unrecordedLines returns the lines of one file that use name more often than
 // the index recorded there, and how many uses share a line a compiler read
 // with a use that has the row.
-func unrecordedLines(ctx context.Context, text, name, kind, lang, path string, defs []DefSpan, recorded map[Place]*lineRecord) (lines []int, sameLine int, err error) {
+func unrecordedLines(ctx context.Context, text, name, kind, lang, path string, defs []DefSpan, recorded map[Place]*lineRecord, writes bool) (lines []int, sameLine int, err error) {
 	pace := &pacer{ctx: ctx}
 	found := codeOccurrences(pace, text, name, lang)
 	if pace.err != nil || len(found) == 0 {
@@ -213,7 +230,7 @@ func unrecordedLines(ctx context.Context, text, name, kind, lang, path string, d
 		if !pace.step(len(name)) {
 			return nil, 0, pace.err
 		}
-		if declared[i] || imports[o.line] || !grammar.isUse(o.at) {
+		if declared[i] || imports[o.line] || !grammar.isUse(o.at) || writes && !isWrite(text, name, kind, lang, o.at) {
 			continue
 		}
 		if uses[o.line] == 0 {
@@ -309,6 +326,62 @@ func (g *useGrammar) isUse(at int) bool {
 		}
 	}
 	return g.closing == len(text) || at > g.closing
+}
+
+// isWrite reports whether the occurrence of name at at is assigned to, by a
+// plain or compound assignment, an increment or a decrement. A declaration
+// (`var x = 1`, `x := 1`), a keyword argument, a comparison and an assignment
+// to an element of name are not writes of it.
+func isWrite(text, name, kind, lang string, at int) bool {
+	before := strings.TrimRight(text[:at], " \t")
+	after := strings.TrimLeft(text[at+len(name):], " \t")
+	prev := byte('\n')
+	if before != "" {
+		prev = before[len(before)-1]
+	}
+	selected := prev == '.' || prev == '@' || prev == '$' ||
+		strings.HasSuffix(before, "->") || strings.HasSuffix(before, "::")
+	if kind == "field" && needsSelector[lang] && !selected {
+		return false
+	}
+	if strings.HasPrefix(after, "++") || strings.HasPrefix(after, "--") {
+		return lang != "lua" && lang != "haskell" // where -- opens a comment
+	}
+	if !assigns(after) {
+		return false
+	}
+	if selected {
+		return true
+	}
+	// A bare name is assigned to at the start of a statement. After a word it is
+	// declared (`int x = 1`), and after a comma or a parenthesis it can be a
+	// keyword argument.
+	if prev != '\n' && prev != ';' && prev != '{' && prev != '}' && prev != ')' {
+		return false
+	}
+	line, _, _ := strings.Cut(after, "\n")
+	return !strings.HasSuffix(strings.TrimSpace(line), ",")
+}
+
+// needsSelector are the languages that reach a field only through what holds
+// it, so a bare name there is a local.
+var needsSelector = map[string]bool{"go": true, "python": true, "javascript": true, "typescript": true, "tsx": true,
+	"jsx": true, "vue": true, "svelte": true, "astro": true, "php": true, "ruby": true, "rust": true, "lua": true}
+
+// assigns reports whether s opens with an assignment operator.
+func assigns(s string) bool {
+	i := 0
+	for i < len(s) && i < 3 && strings.IndexByte("+-*/%&|^<>?", s[i]) >= 0 {
+		i++
+	}
+	if i >= len(s) || s[i] != '=' {
+		return false
+	}
+	// x <= y and x >= y compare; x <<= y and x >>= y assign.
+	if op := s[:i]; op == "<" || op == ">" || op == "?" {
+		return false
+	}
+	return i+1 == len(s) || s[i+1] != '=' && s[i+1] != '>' && s[i+1] != '~'
 }
 
 // selectorBase is x for text ending in `x.`, where x is a plain name and not
