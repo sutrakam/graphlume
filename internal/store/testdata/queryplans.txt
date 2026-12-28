@@ -5,7 +5,7 @@
 # re-plan only with: go test ./internal/store -run TestEveryIndexIsUsed -update
 # Sites starting "fk " are not captured: they are the child lookup SQLite runs
 # for each foreign key when a parent row is deleted.
-# source-fingerprint: 8e8770223727cb94
+# source-fingerprint: cbb9ab7b57ba58e5
 
 ### captest.BuildSynthetic
 SELECT count(*) FROM edges_v WHERE index_run_id = ?
@@ -876,6 +876,31 @@ WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4,?5)) SELECT e.
   CORRELATED SCALAR SUBQUERY 8
   SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
 
+### graph.(*Graph).readFileEdges
+WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4,?5,?6)) SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.src_id IN (SELECT id FROM cs) UNION ALL SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.dst_id IN (SELECT id FROM cs) AND e.src_id NOT IN (SELECT id FROM cs)
+  COMPOUND QUERY
+  LEFT-MOST SUBQUERY
+  SEARCH ss USING INTEGER PRIMARY KEY (rowid=?)
+  LIST SUBQUERY 2
+  SEARCH symbols USING COVERING INDEX idx_symbols_file_name (file_id=?)
+  REUSE LIST SUBQUERY 2
+  SEARCH e USING INDEX idx_edges_src (src_id=?)
+  SEARCH ds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 12
+  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  UNION ALL
+  SEARCH ds USING INTEGER PRIMARY KEY (rowid=?)
+  LIST SUBQUERY 4
+  SEARCH symbols USING COVERING INDEX idx_symbols_file_name (file_id=?)
+  REUSE LIST SUBQUERY 4
+  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
+  LIST SUBQUERY 5
+  SEARCH symbols USING COVERING INDEX idx_symbols_file_name (file_id=?)
+  CREATE BLOOM FILTER
+  SEARCH ss USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 8
+  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+
 ### graph.loadNodeFiles
 SELECT id, file_id FROM symbols WHERE index_run_id = ?
   SEARCH symbols USING COVERING INDEX sqlite_autoindex_symbols_1 (index_run_id=?)
@@ -885,7 +910,7 @@ SELECT id, path, language FROM files WHERE index_run_id = ? ORDER BY path, id
   SEARCH files USING INDEX sqlite_autoindex_files_1 (index_run_id=?)
 
 ### registry.(*CandidateCache).InPathPrefix
-SELECT s.id, s.name, s.fqn, s.kind, s.file_id, f.path, s.exported, s.param_count, f.language, s.return_type, s.flags, s.start_line, s.start_col, COALESCE(instr(CASE WHEN instr(s.signature, ':') > 0 THEN substr(s.signature, 1, instr(s.signature, ':') - 1) ELSE s.signature END, s.name || '<') > 0, 0), CASE WHEN (s.kind IN ('function', 'method') AND ((f.language = 'kotlin' AND instr(s.signature, '.') > 0) OR (f.language = 'c_sharp' AND instr(s.signature, 'static') > 0))) OR (f.language = 'kotlin' AND (instr(s.signature, 'actual ') > 0 OR instr(s.signature, 'expect ') > 0)) OR (f.language = 'swift' AND s.kind IN ('function', 'method') AND s.param_count <> 0) THEN s.signature WHEN f.language = 'swift' AND s.kind = 'class' AND instr(s.signature, 'extension') > 0 THEN s.signature || CASE WHEN EXISTS (SELECT 1 FROM symbols m WHERE m.file_id = s.file_id AND m.name = 'init' AND m.start_line > s.start_line AND m.start_line <= s.end_line) THEN char(10) || 'declares init' ELSE '' END ELSE '' END FROM files f JOIN symbols s ON s.file_id = f.id WHERE f.index_run_id = ? AND f.path >= ? AND f.path < ? AND s.name IN (?) ORDER BY s.name, f.path, s.start_line, s.start_col, s.id
+SELECT s.id, s.name, s.fqn, s.kind, s.file_id, f.path, s.exported, s.param_count, f.language, s.return_type, s.flags, s.start_line, s.start_col, COALESCE(instr(CASE WHEN instr(s.signature, ':') > 0 THEN substr(s.signature, 1, instr(s.signature, ':') - 1) ELSE s.signature END, s.name || '<') > 0, 0), CASE WHEN (s.kind IN ('function', 'method') AND ((f.language = 'kotlin' AND instr(s.signature, '.') > 0) OR (f.language = 'c_sharp' AND instr(s.signature, 'static') > 0))) OR (f.language = 'kotlin' AND (instr(s.signature, 'actual ') > 0 OR instr(s.signature, 'expect ') > 0)) OR (f.language = 'swift' AND s.kind IN ('function', 'method') AND s.param_count <> 0) OR (f.language = 'rust' AND s.kind IN ('function', 'method') AND s.param_count > 1) THEN s.signature WHEN f.language = 'swift' AND s.kind = 'class' AND instr(s.signature, 'extension') > 0 THEN s.signature || CASE WHEN EXISTS (SELECT 1 FROM symbols m WHERE m.file_id = s.file_id AND m.name = 'init' AND m.start_line > s.start_line AND m.start_line <= s.end_line) THEN char(10) || 'declares init' ELSE '' END ELSE '' END FROM files f JOIN symbols s ON s.file_id = f.id WHERE f.index_run_id = ? AND f.path >= ? AND f.path < ? AND s.name IN (?) ORDER BY s.name, f.path, s.start_line, s.start_col, s.id
   SEARCH f USING INDEX sqlite_autoindex_files_1 (index_run_id=? AND path>? AND path<?)
   SEARCH s USING INDEX idx_symbols_file_name (file_id=? AND name=?)
   CORRELATED SCALAR SUBQUERY 1
@@ -893,7 +918,7 @@ SELECT s.id, s.name, s.fqn, s.kind, s.file_id, f.path, s.exported, s.param_count
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*CandidateCache).fetch
-SELECT id, name, fqn, kind, file_id, path, exported, param_count, language, return_type, flags, line, col, generic, sig FROM ( SELECT s.id AS id, s.name AS name, s.fqn AS fqn, s.kind AS kind, s.file_id AS file_id, f.path AS path, s.exported AS exported, s.param_count AS param_count, f.language AS language, s.return_type AS return_type, s.flags AS flags, s.start_line AS line, s.start_col AS col, COALESCE(instr(CASE WHEN instr(s.signature, ':') > 0 THEN substr(s.signature, 1, instr(s.signature, ':') - 1) ELSE s.signature END, s.name || '<') > 0, 0) AS generic, CASE WHEN (s.kind IN ('function', 'method') AND ((f.language = 'kotlin' AND instr(s.signature, '.') > 0) OR (f.language = 'c_sharp' AND instr(s.signature, 'static') > 0))) OR (f.language = 'kotlin' AND (instr(s.signature, 'actual ') > 0 OR instr(s.signature, 'expect ') > 0)) OR (f.language = 'swift' AND s.kind IN ('function', 'method') AND s.param_count <> 0) THEN s.signature WHEN f.language = 'swift' AND s.kind = 'class' AND instr(s.signature, 'extension') > 0 THEN s.signature || CASE WHEN EXISTS (SELECT 1 FROM symbols m WHERE m.file_id = s.file_id AND m.name = 'init' AND m.start_line > s.start_line AND m.start_line <= s.end_line) THEN char(10) || 'declares init' ELSE '' END ELSE '' END AS sig, ROW_NUMBER() OVER (PARTITION BY s.name ORDER BY f.path, s.start_line, s.start_col, s.id) AS rn FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.name IN (?)) WHERE rn <= ? ORDER BY name, path, line, col, id
+SELECT id, name, fqn, kind, file_id, path, exported, param_count, language, return_type, flags, line, col, generic, sig FROM ( SELECT s.id AS id, s.name AS name, s.fqn AS fqn, s.kind AS kind, s.file_id AS file_id, f.path AS path, s.exported AS exported, s.param_count AS param_count, f.language AS language, s.return_type AS return_type, s.flags AS flags, s.start_line AS line, s.start_col AS col, COALESCE(instr(CASE WHEN instr(s.signature, ':') > 0 THEN substr(s.signature, 1, instr(s.signature, ':') - 1) ELSE s.signature END, s.name || '<') > 0, 0) AS generic, CASE WHEN (s.kind IN ('function', 'method') AND ((f.language = 'kotlin' AND instr(s.signature, '.') > 0) OR (f.language = 'c_sharp' AND instr(s.signature, 'static') > 0))) OR (f.language = 'kotlin' AND (instr(s.signature, 'actual ') > 0 OR instr(s.signature, 'expect ') > 0)) OR (f.language = 'swift' AND s.kind IN ('function', 'method') AND s.param_count <> 0) OR (f.language = 'rust' AND s.kind IN ('function', 'method') AND s.param_count > 1) THEN s.signature WHEN f.language = 'swift' AND s.kind = 'class' AND instr(s.signature, 'extension') > 0 THEN s.signature || CASE WHEN EXISTS (SELECT 1 FROM symbols m WHERE m.file_id = s.file_id AND m.name = 'init' AND m.start_line > s.start_line AND m.start_line <= s.end_line) THEN char(10) || 'declares init' ELSE '' END ELSE '' END AS sig, ROW_NUMBER() OVER (PARTITION BY s.name ORDER BY f.path, s.start_line, s.start_col, s.id) AS rn FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind <> 'heading' AND s.name IN (?)) WHERE rn <= ? ORDER BY name, path, line, col, id
   CO-ROUTINE (subquery-2)
   CO-ROUTINE (subquery-4)
   SEARCH s USING INDEX idx_symbols_name (index_run_id=? AND name=?)
@@ -906,7 +931,7 @@ SELECT id, name, fqn, kind, file_id, path, exported, param_count, language, retu
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*CandidateCache).inFilesChunk
-SELECT s.id, s.name, s.fqn, s.kind, s.file_id, f.path, s.exported, s.param_count, f.language, s.return_type, s.flags, s.start_line, s.start_col, COALESCE(instr(CASE WHEN instr(s.signature, ':') > 0 THEN substr(s.signature, 1, instr(s.signature, ':') - 1) ELSE s.signature END, s.name || '<') > 0, 0), CASE WHEN (s.kind IN ('function', 'method') AND ((f.language = 'kotlin' AND instr(s.signature, '.') > 0) OR (f.language = 'c_sharp' AND instr(s.signature, 'static') > 0))) OR (f.language = 'kotlin' AND (instr(s.signature, 'actual ') > 0 OR instr(s.signature, 'expect ') > 0)) OR (f.language = 'swift' AND s.kind IN ('function', 'method') AND s.param_count <> 0) THEN s.signature WHEN f.language = 'swift' AND s.kind = 'class' AND instr(s.signature, 'extension') > 0 THEN s.signature || CASE WHEN EXISTS (SELECT 1 FROM symbols m WHERE m.file_id = s.file_id AND m.name = 'init' AND m.start_line > s.start_line AND m.start_line <= s.end_line) THEN char(10) || 'declares init' ELSE '' END ELSE '' END FROM symbols s INDEXED BY idx_symbols_file_name JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.name IN (?) AND s.file_id IN (?)
+SELECT s.id, s.name, s.fqn, s.kind, s.file_id, f.path, s.exported, s.param_count, f.language, s.return_type, s.flags, s.start_line, s.start_col, COALESCE(instr(CASE WHEN instr(s.signature, ':') > 0 THEN substr(s.signature, 1, instr(s.signature, ':') - 1) ELSE s.signature END, s.name || '<') > 0, 0), CASE WHEN (s.kind IN ('function', 'method') AND ((f.language = 'kotlin' AND instr(s.signature, '.') > 0) OR (f.language = 'c_sharp' AND instr(s.signature, 'static') > 0))) OR (f.language = 'kotlin' AND (instr(s.signature, 'actual ') > 0 OR instr(s.signature, 'expect ') > 0)) OR (f.language = 'swift' AND s.kind IN ('function', 'method') AND s.param_count <> 0) OR (f.language = 'rust' AND s.kind IN ('function', 'method') AND s.param_count > 1) THEN s.signature WHEN f.language = 'swift' AND s.kind = 'class' AND instr(s.signature, 'extension') > 0 THEN s.signature || CASE WHEN EXISTS (SELECT 1 FROM symbols m WHERE m.file_id = s.file_id AND m.name = 'init' AND m.start_line > s.start_line AND m.start_line <= s.end_line) THEN char(10) || 'declares init' ELSE '' END ELSE '' END FROM symbols s INDEXED BY idx_symbols_file_name JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.name IN (?) AND s.file_id IN (?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH s USING INDEX idx_symbols_file_name (file_id=? AND name=?)
   CORRELATED SCALAR SUBQUERY 1
@@ -1748,6 +1773,24 @@ SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, 
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).EdgePage
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? ORDER BY e.confidence = 'low', srcf.path IN (SELECT value FROM json_each(?)), CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  LIST SUBQUERY 4
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).EdgePage
 SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\' ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
   SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH e USING INDEX idx_edges_dst (dst_id=?)
@@ -1855,6 +1898,26 @@ SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, 
   SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).EdgePage
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? ORDER BY e.confidence = 'low', srcf.path IN (SELECT value FROM json_each(?)), CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX idx_edges_dst (dst_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 4
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  LIST SUBQUERY 5
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  CREATE BLOOM FILTER
   CORRELATED SCALAR SUBQUERY 1
   SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
   CORRELATED SCALAR SUBQUERY 2
@@ -2358,6 +2421,14 @@ SELECT f.path, g.generator, g.source_path, g.marker_line, g.source_line FROM gen
 ### registry.(*Registry).GetInvariant
 SELECT id, target_kind, target_key, title, body, severity, status, proposed_by, COALESCE(approved_by, ''), COALESCE(source_commit, ''), COALESCE(anchored_ast_hash, ''), created_at, updated_at, COALESCE(approved_at, 0), anchor_quote, anchor_grade FROM invariants WHERE id = ?
   SEARCH invariants USING INDEX sqlite_autoindex_invariants_1 (id=?)
+
+### registry.(*Registry).GoBuildTwins
+SELECT sf.path, s.fqn, tf.path, t.fqn, t.start_line FROM symbols s JOIN files sf ON sf.id = s.file_id JOIN symbols t ON t.index_run_id = s.index_run_id AND t.name = s.name AND t.kind = s.kind AND t.file_id <> s.file_id JOIN files tf ON tf.id = t.file_id WHERE s.id = ? AND s.index_run_id = ? AND sf.language = 'go' AND tf.language = 'go' AND (s.flags | t.flags) & ? <> 0 ORDER BY tf.path, t.start_line
+  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH sf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH t USING INDEX idx_symbols_name (index_run_id=? AND name=?)
+  SEARCH tf USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).GoEndpoints
 SELECT s.id, s.name, s.fqn, f.path, s.start_line, COALESCE(s.doc, ''), COALESCE(s.confidence, '') FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package') AND f.path LIKE '%.go' ORDER BY f.path, s.start_line, s.id
@@ -2955,6 +3026,10 @@ SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN file_blobs fb
 SELECT path, language, size_bytes, parse_status, COALESCE(parse_error,''), content_hash FROM files WHERE index_run_id = ?
   SEARCH files USING INDEX idx_files_lang (index_run_id=?)
 
+### registry.(*Registry).PathsWithBlanks
+SELECT path FROM files WHERE index_run_id = ? AND instr(path, ' ') > 0
+  SEARCH files USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
+
 ### registry.(*Registry).PendingChangeCount
 SELECT COUNT(*) FROM pending_changes WHERE index_run_id = ?
   SEARCH pending_changes USING PRIMARY KEY (index_run_id=?)
@@ -3531,6 +3606,10 @@ WITH hits AS MATERIALIZED ( SELECT m.file_id, bm25(files_fts) AS score FROM file
 SELECT name, "unique" FROM pragma_index_list(?)
   SCAN pragma_index_list VIRTUAL TABLE INDEX 0:
 
+### registry.(*Registry).SetEndpointConfidence
+UPDATE symbols SET confidence = ? WHERE id = ? AND kind = ? AND source <> ?
+  SEARCH symbols USING INTEGER PRIMARY KEY (rowid=?)
+
 ### registry.(*Registry).SetEndpointDocs
 UPDATE symbols SET doc = ? WHERE id = ? AND kind = ? AND COALESCE(doc, '') <> ?
   SEARCH symbols USING INTEGER PRIMARY KEY (rowid=?)
@@ -3920,10 +3999,11 @@ SELECT s.id, s.kind, s.name, s.fqn, f.path, f.language, s.start_line, s.end_line
   CREATE BLOOM FILTER
 
 ### registry.(*Registry).TableAccessSites
-SELECT a.table_name, a.access, a.verb, f.path, a.start_line, COALESCE(s.name, ''), a.certain FROM table_accesses a JOIN files f ON f.id = a.file_id LEFT JOIN symbols s ON s.id = a.src_symbol_id WHERE a.index_run_id = ? AND a.table_name = ? ORDER BY f.path, a.start_line, a.id LIMIT ?
-  SEARCH a USING INDEX idx_access_run_table (index_run_id=? AND table_name=?)
+SELECT CASE WHEN b.id IS NULL THEN ? ELSE lower(b.name) END, a.access, a.verb, f.path, a.start_line, COALESCE(s.name, ''), a.certain FROM table_accesses a JOIN files f ON f.id = a.file_id LEFT JOIN symbols s ON s.id = a.src_symbol_id LEFT JOIN symbols b ON b.id = a.bound_symbol_id WHERE a.index_run_id = ? AND (a.table_name = ? OR lower(b.name) = ? OR b.id IS NULL AND a.table_name GLOB '@entity:~' || ? || '@*') ORDER BY f.path, a.start_line, a.id LIMIT ?
+  SEARCH a USING INDEX idx_access_src (index_run_id=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH s USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  SEARCH b USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).TableColumns
@@ -4067,14 +4147,6 @@ SELECT f.path, f.language, f.size_bytes, f.parse_status, COALESCE(f.parse_error,
   SCAN files_fts VIRTUAL TABLE INDEX 0:M3
   SEARCH m USING INTEGER PRIMARY KEY (rowid=?)
   CREATE BLOOM FILTER
-
-### registry.(*Registry).UnrecordedUses
-SELECT f.path, f.language, gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN file_blobs fb ON fb.file_id = f.id WHERE f.id IN (SELECT m.file_id FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid WHERE files_fts MATCH ?) AND f.index_run_id = ? AND f.language IN (?) LIMIT ?
-  SEARCH f USING INDEX idx_files_lang (index_run_id=? AND language=? AND rowid=?)
-  LIST SUBQUERY 1
-  SCAN files_fts VIRTUAL TABLE INDEX 0:M3
-  SEARCH m USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).UnreferencedSymbolsIn
 SELECT s.id, s.kind, s.name, s.fqn, f.path, f.language, s.start_line, s.end_line, s.exported, f.parse_status <> 'ok', EXISTS (SELECT 1 FROM symbol_references sr INDEXED BY idx_refs_name_binding WHERE sr.index_run_id = s.index_run_id AND sr.name = s.name AND sr.resolution IN ('pending','ambiguous','unresolved')), EXISTS (SELECT 1 FROM edges o INDEXED BY idx_edges_src WHERE o.index_run_id = s.index_run_id AND o.src_id = s.id AND o.kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('IMPLEMENTS','EXTENDS'))), EXISTS (SELECT 1 FROM edges c INDEXED BY idx_edges_src WHERE c.index_run_id = s.index_run_id AND c.src_id = s.id AND c.kind_id = (SELECT id FROM edge_kinds WHERE name = 'CONSUMES') AND EXISTS (SELECT 1 FROM symbols t WHERE t.id = c.dst_id AND t.kind = 'event')) FROM files f CROSS JOIN symbols s INDEXED BY idx_symbols_file_name ON s.file_id = f.id WHERE f.index_run_id = ? AND s.index_run_id = ? AND substr(f.path, 1, length(?)) = ? AND s.id > ? AND s.kind IN (?) AND NOT EXISTS (SELECT 1 FROM edges e INDEXED BY idx_edges_dst WHERE e.index_run_id = s.index_run_id AND e.dst_id = s.id AND e.kind_id NOT IN (SELECT id FROM edge_kinds WHERE name IN ('CONTAINS', 'DOCUMENTS')) AND e.src_id <> s.id) ORDER BY s.id LIMIT ?
@@ -4976,8 +5048,16 @@ SELECT r.file_id, r.start_line, r.name, r.id, r.start_col, r.resolution, r.resol
   CREATE BLOOM FILTER
   USE TEMP B-TREE FOR ORDER BY
 
+### registry.(*Registry).mentionFiles
+SELECT f.path, f.language, gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN file_blobs fb ON fb.file_id = f.id WHERE f.id IN (SELECT m.file_id FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid WHERE files_fts MATCH ?) AND f.index_run_id = ? AND f.language IN (?) LIMIT ?
+  SEARCH f USING INDEX idx_files_lang (index_run_id=? AND language=? AND rowid=?)
+  LIST SUBQUERY 1
+  SCAN files_fts VIRTUAL TABLE INDEX 0:M3
+  SEARCH m USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
+
 ### registry.(*Registry).ormModels
-SELECT ta.verb, s.kind, s.name, f.path, lower(ta.table_name), ta.certain, s.start_line, ta.start_line FROM table_accesses ta JOIN files f ON f.id = ta.file_id JOIN symbols s ON s.file_id = ta.file_id AND s.index_run_id = ta.index_run_id AND ta.start_line BETWEEN s.start_line AND s.end_line AND s.kind IN ('class','interface','struct','object','package','module','namespace','record','trait','field','property','variable','constant') WHERE ta.index_run_id = ? AND (ta.access = 'DDL' OR ta.verb GLOB 'jpa.*Repository') AND ta.verb GLOB '*.*' ORDER BY f.path, ta.start_line, s.start_line DESC, s.id
+SELECT ta.verb, s.kind, CASE s.kind WHEN 'method' THEN s.fqn ELSE s.name END, f.path, lower(ta.table_name), ta.certain, s.start_line, ta.start_line FROM table_accesses ta JOIN files f ON f.id = ta.file_id JOIN symbols s ON s.file_id = ta.file_id AND s.index_run_id = ta.index_run_id AND ta.start_line BETWEEN s.start_line AND s.end_line AND s.kind IN ('class','interface','struct','object','package','module','namespace','record','trait','field','property','variable','constant','method') WHERE ta.index_run_id = ? AND (ta.access = 'DDL' OR ta.verb GLOB 'jpa.*Repository') AND ta.verb GLOB '*.*' ORDER BY f.path, ta.start_line, s.start_line DESC, s.id
   SEARCH ta USING INDEX idx_access_src (index_run_id=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH s USING INDEX idx_symbols_file_name (file_id=?)
@@ -5099,6 +5179,17 @@ SELECT id, path FROM files WHERE index_run_id = ? ORDER BY id LIMIT ?
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).recordedUses.func2
+SELECT e.evidence_file, e.evidence_line, e.evidence_col, e.source = 'compiler' FROM symbols d CROSS JOIN edges_v e ON e.dst_id = d.id WHERE d.index_run_id = ? AND d.name = ? AND +e.index_run_id = ? AND e.kind = 'WRITES' LIMIT ?
+  SEARCH d USING COVERING INDEX idx_symbols_name (index_run_id=? AND name=?)
+  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 4
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 5
+  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).recordedUses.func2
 SELECT e.evidence_file, e.evidence_line, e.evidence_col, e.source = 'compiler' FROM symbols d CROSS JOIN edges_v e ON e.dst_id = d.id WHERE d.index_run_id = ? AND d.name = ? AND +e.index_run_id = ? LIMIT ?
   SEARCH d USING COVERING INDEX idx_symbols_name (index_run_id=? AND name=?)
   SEARCH e USING INDEX idx_edges_dst (dst_id=?)
@@ -5106,6 +5197,11 @@ SELECT e.evidence_file, e.evidence_line, e.evidence_col, e.source = 'compiler' F
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   CORRELATED SCALAR SUBQUERY 5
   SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).recordedUses.func2
+SELECT f.path, sr.start_line, sr.start_col, 0 FROM symbol_references sr INDEXED BY idx_refs_name_binding JOIN files f ON f.id = sr.file_id WHERE sr.index_run_id = ? AND sr.name = ? AND sr.kind = 'reference.write' LIMIT ?
+  SEARCH sr USING INDEX idx_refs_name_binding (index_run_id=? AND name=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).recordedUses.func2
 SELECT f.path, sr.start_line, sr.start_col, 0 FROM symbol_references sr INDEXED BY idx_refs_name_binding JOIN files f ON f.id = sr.file_id WHERE sr.index_run_id = ? AND sr.name = ? LIMIT ?
@@ -5328,6 +5424,19 @@ SELECT EXISTS ( SELECT 1 FROM symbols t JOIN files tf ON tf.id = t.file_id WHERE
   SEARCH d USING COVERING INDEX idx_symbols_file_name (file_id=?)
   SEARCH e USING INDEX idx_edges_dst (dst_id=?)
 
+### registry.(*Registry).settleConventionTables
+SELECT ta.table_name, ta.file_id, f.path, ta.start_line FROM table_accesses ta JOIN files f ON f.id = ta.file_id WHERE ta.index_run_id = ? AND ta.access = 'DDL' AND ta.file_id IN (SELECT file_id FROM table_accesses WHERE index_run_id = ? AND access = 'DDL' AND (table_name GLOB '@entity:~*@*' OR table_name GLOB '@entity:~<*')) ORDER BY ta.file_id, ta.start_line, ta.id
+  SEARCH ta USING INDEX idx_access_src (index_run_id=?)
+  LIST SUBQUERY 1
+  MULTI-INDEX OR
+  INDEX 1
+  SEARCH table_accesses USING INDEX idx_access_run_table (index_run_id=? AND table_name>? AND table_name<?)
+  INDEX 2
+  SEARCH table_accesses USING INDEX idx_access_run_table (index_run_id=? AND table_name>? AND table_name<?)
+  CREATE BLOOM FILTER
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
 ### registry.(*Registry).storedLanguageBindings
 SELECT language, files, definitions, relationships, hierarchy, total, resolved, ambiguous, unresolved, ignored, pending FROM run_language_stats WHERE index_run_id = ? ORDER BY language
   SEARCH run_language_stats USING PRIMARY KEY (index_run_id=?)
@@ -5507,7 +5616,7 @@ SELECT s.id, s.name FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.inde
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).typeImplements
-SELECT r.name, tf.path FROM symbols t JOIN files tf ON tf.id = t.file_id JOIN symbol_references r ON r.file_id = t.file_id AND r.index_run_id = t.index_run_id WHERE t.index_run_id = ? AND t.name = ? AND t.kind IN (?) AND r.start_line BETWEEN t.start_line AND t.end_line AND (r.kind LIKE '%extend%' OR r.kind LIKE '%inherit%' OR r.kind LIKE '%implementation%')
+SELECT r.name, tf.path FROM symbols t CROSS JOIN files tf ON tf.id = t.file_id CROSS JOIN symbol_references r ON r.file_id = t.file_id AND r.index_run_id = t.index_run_id WHERE t.index_run_id = ? AND t.name = ? AND t.kind IN (?) AND r.start_line BETWEEN t.start_line AND t.end_line AND (r.kind LIKE '%extend%' OR r.kind LIKE '%inherit%' OR r.kind LIKE '%implementation%')
   SEARCH t USING INDEX idx_symbols_name (index_run_id=? AND name=?)
   SEARCH tf USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH r USING INDEX idx_refs_file_line (file_id=? AND start_line>? AND start_line<?)
@@ -5537,9 +5646,12 @@ SELECT f.path, sr.start_line FROM symbol_references sr INDEXED BY idx_refs_name_
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).unresolvedReferences
-SELECT sr.id, sr.name, sr.kind, sr.receiver, f.path, sr.start_line, sr.start_col, sr.resolution, COALESCE(sr.resolved_symbol_id, 0) FROM files f CROSS JOIN symbol_references sr ON sr.file_id = f.id WHERE f.index_run_id = ? AND sr.index_run_id = ? AND sr.resolution IN ('unresolved', 'ambiguous') AND sr.kind <> 'documents' ORDER BY f.path, sr.start_line, sr.start_col, sr.id LIMIT ?
-  SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
+SELECT sr.id, sr.name, sr.kind, sr.receiver, f.path, sr.start_line, sr.start_col, sr.resolution, COALESCE(sr.resolved_symbol_id, 0) FROM files f CROSS JOIN symbol_references sr ON sr.file_id = f.id WHERE f.index_run_id = ? AND sr.index_run_id = ? AND sr.resolution IN ('unresolved', 'ambiguous') AND sr.kind <> 'documents' AND sr.external = 0 AND sr.kind NOT IN ('reference.write', 'reference.call.indirect') AND EXISTS (SELECT 1 FROM symbols d JOIN files df ON df.id = d.file_id WHERE d.name = sr.name AND d.index_run_id = f.index_run_id AND d.kind IN ('function', 'method', 'class', 'interface', 'type_alias') AND (sr.receiver <> '' OR d.kind <> 'method' OR f.language NOT IN ('go', 'python', 'typescript', 'tsx', 'javascript', 'jsx', 'vue', 'svelte', 'rust', 'c')) AND (sr.receiver <> '' OR f.language <> 'go' OR rtrim(df.path, replace(df.path, '/', '')) = rtrim(f.path, replace(f.path, '/', ''))) AND CASE WHEN df.language IN ('typescript', 'tsx', 'javascript', 'jsx', 'vue', 'svelte') THEN 'javascript' WHEN df.language IN ('java', 'kotlin', 'scala', 'groovy') THEN 'java' WHEN df.language IN ('c', 'cpp', 'objc') THEN 'c' ELSE df.language END = CASE WHEN f.language IN ('typescript', 'tsx', 'javascript', 'jsx', 'vue', 'svelte') THEN 'javascript' WHEN f.language IN ('java', 'kotlin', 'scala', 'groovy') THEN 'java' WHEN f.language IN ('c', 'cpp', 'objc') THEN 'c' ELSE f.language END) ORDER BY f.path, sr.start_line, sr.start_col, sr.id LIMIT ?
+  SEARCH f USING INDEX sqlite_autoindex_files_1 (index_run_id=?)
   SEARCH sr USING INDEX idx_refs_file_line (file_id=?)
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH d USING INDEX idx_symbols_name (index_run_id=? AND name=?)
+  SEARCH df USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR LAST 2 TERMS OF ORDER BY
 
 ### registry.(*Registry).writeBindings
@@ -6586,7 +6698,7 @@ INSERT OR REPLACE INTO compiler_coverage (index_run_id, file_id, tool) SELECT ?,
   SEARCH files USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=? AND path=?)
 
 ### registry.resetFilesTx
-UPDATE symbol_references SET resolution = 'pending', resolved_symbol_id = NULL, resolution_source = '', prior_resolution = '', external = 0 WHERE file_id = ? AND resolution <> 'pending' AND resolution_source <> 'compiler'
+UPDATE symbol_references SET resolution = 'pending', resolved_symbol_id = NULL, resolution_source = '', prior_resolution = '', external = 0 WHERE file_id IN (?) AND resolution <> 'pending' AND resolution_source <> 'compiler'
   SEARCH symbol_references USING INDEX idx_refs_file_line (file_id=?)
 
 ### registry.resetResolutions
@@ -6898,10 +7010,6 @@ SELECT 1 FROM sqlite_master LIMIT 1
 SELECT version, name, checksum FROM schema_migrations
   SCAN schema_migrations
 
-### store.Open
-SELECT count(*) FROM sqlite_master
-  SCAN sqlite_master
-
 ### store.SchemaVersion
 SELECT max(version) FROM schema_migrations
   SEARCH schema_migrations
@@ -6926,6 +7034,10 @@ SELECT id, name FROM symbols
 
 ### store.depsVersion
 SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_version'
+  SCAN sqlite_master
+
+### store.isEmptyDatabase
+SELECT count(*) FROM sqlite_master
   SCAN sqlite_master
 
 ### store.moveTextToFileBlobs

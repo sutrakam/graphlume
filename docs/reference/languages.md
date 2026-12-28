@@ -61,7 +61,7 @@ A tier says what the parser is built to do, not how well it does it; BENCHMARKS.
 | `rescript` | resolved | - | - | - |
 | `solidity` | resolved | - | - | - |
 | `svelte` | resolved | scip-typescript | sveltekit | - |
-| `swift` | resolved | none (heuristic only) | vapor | - |
+| `swift` | resolved | none (heuristic only) | vapor, websocket | - |
 | `vue` | resolved | scip-typescript | vue-router | - |
 | `zig` | resolved | - | - | - |
 | `ada` | parsed | - | - | - |

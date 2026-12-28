@@ -253,7 +253,8 @@ var migrationFile = regexp.MustCompile(`^(?:[vur]\d[\d._]*__|r__|\d{3,}[_.-])`)
 
 // IsTestSQL reports whether the SQL file at p is a test's data and no
 // migration. A migration is run wherever it is kept, so one in a tests folder
-// is still a migration when a folder or its own name says so; only testdata
+// is still a migration when a folder or its own name says so, as one named for a
+// change to the schema does; only testdata
 // never holds one that is run.
 func IsTestSQL(p string) bool {
 	p = strings.ToLower(strings.ReplaceAll(p, "\\", "/"))
@@ -262,7 +263,12 @@ func IsTestSQL(p string) bool {
 		return true
 	}
 	base := path.Base(p)
-	if migrationFile.MatchString(base) || strings.Contains(base, "migrat") {
+	for _, w := range []string{"migrat", "drop", "alter"} {
+		if strings.Contains(base, w) {
+			return false
+		}
+	}
+	if migrationFile.MatchString(base) {
 		return false
 	}
 	inTests := false

@@ -19,6 +19,8 @@ func TestIsTestSQL(t *testing.T) {
 		"tests/V2__drop_users.sql":                  false,
 		"tests/0002_drop_users.sql":                 false,
 		"tests/20240131120000-drop.sql":             false,
+		"tests/drop.sql":                            false,
+		"tests/alter_users.sql":                     false,
 		"tests/migrate_users.sql":                   false,
 	} {
 		if got := IsTestSQL(p); got != want {
