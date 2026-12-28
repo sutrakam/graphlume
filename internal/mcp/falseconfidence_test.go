@@ -26,6 +26,7 @@ func TestAFilterThatMatchesNoFileIsNotAnEmptyAnswer(t *testing.T) {
 		"search":    {"search", map[string]any{"query": "Charge", "within": "biling"}, []string{"billing/"}},
 		"context":   {"context", map[string]any{"task": "change how Charge works", "within": "biling"}, []string{"billing/"}},
 		"endpoints": {"endpoints", map[string]any{"within": "biling"}, []string{"billing/"}},
+		"case":      {"endpoints", map[string]any{"within": "Billing"}, []string{`"Billing"`, "billing/"}},
 		"tables":    {"tables", map[string]any{"within": "biling"}, []string{"billing/"}},
 		"language":  {"search", map[string]any{"query": "Charge", "lang": "golang"}, []string{`"golang"`, "lang=go"}},
 		"no such":   {"search", map[string]any{"query": "Charge", "lang": "cobol"}, []string{`"cobol"`, "go"}},
@@ -149,5 +150,20 @@ func TestContextDoesNotClaimThereIsNoGap(t *testing.T) {
 	}
 	if !strings.Contains(text, "not every place the task needs") {
 		t.Errorf("context does not say what its list is:\n%s", text)
+	}
+}
+
+// pattern's within is the start of a path: "a" matches a.go, and one that
+// starts no path is said to match nothing.
+func TestAPatternPrefixThatStartsNoPathIsSaid(t *testing.T) {
+	parallelTest(t)
+	sess, _ := patternServer(t, false)
+	text, _ := callPattern(t, sess, map[string]any{"query": "os.Remove($P);", "lang": "go", "within": "b.g"})
+	if first := firstLine(text); !strings.HasPrefix(first, leadUnknown+" — no indexed file is") || !strings.Contains(first, `"b.g"`) {
+		t.Errorf("first line = %q", first)
+	}
+	text, _ = callPattern(t, sess, map[string]any{"query": "os.Nothing($P);", "lang": "go", "within": "a."})
+	if strings.Contains(text, "no indexed file") {
+		t.Errorf("a prefix that files start with is said to match nothing:\n%s", text)
 	}
 }

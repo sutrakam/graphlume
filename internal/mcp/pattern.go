@@ -81,6 +81,7 @@ func (s *Server) patternAction(ctx context.Context, req *sdk.CallToolRequest, ar
 	} else {
 		lim.MaxMatches = min(lim.MaxMatches, s.limits.MaxItems)
 	}
+	ctx = withPrefixFilter(ctx, args.Within)
 	res := s.patternSearch(ctx, p, files, args.Within, lim)
 	resp := &Response{IndexRevision: runID, IndexStatus: status}
 	if res.Truncated {

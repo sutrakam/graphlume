@@ -18,7 +18,11 @@ import (
 // the nearest names the index does hold.
 
 // answerFilter is what a call narrowed its answer to.
-type answerFilter struct{ within, lang string }
+type answerFilter struct {
+	within, lang string
+	// prefix: within is the start of a path, not a file or folder (pattern).
+	prefix bool
+}
 
 type answerFilterKey struct{}
 
@@ -29,6 +33,14 @@ func withFilter(ctx context.Context, within, lang string) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, answerFilterKey{}, f)
+}
+
+// withPrefixFilter is withFilter for a tool whose within is the start of a path.
+func withPrefixFilter(ctx context.Context, within string) context.Context {
+	if within = cleanWithin(within); within == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, answerFilterKey{}, answerFilter{within: within, prefix: true})
 }
 
 func cleanWithin(within string) string {
@@ -63,8 +75,9 @@ func (s *Server) unmatchedFilter(ctx context.Context, r *Response) *Response {
 		if !inPathScope(s.deps.PathScope, file.Path) {
 			continue
 		}
-		// Without regard to case, as the index's own narrowing compares.
-		withinOK = withinOK || matchesWithinPath(strings.ToLower(file.Path), strings.ToLower(f.within))
+		// With regard to case: endpoints, tables and system compare so, and a
+		// folder in another case was a zero there.
+		withinOK = withinOK || matchesWithinPath(file.Path, f.within) || (f.prefix && strings.HasPrefix(file.Path, f.within))
 		langOK = langOK || strings.ToLower(file.Language) == f.lang
 		if withinOK && langOK {
 			return nil

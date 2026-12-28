@@ -5,7 +5,7 @@
 # re-plan only with: go test ./internal/store -run TestEveryIndexIsUsed -update
 # Sites starting "fk " are not captured: they are the child lookup SQLite runs
 # for each foreign key when a parent row is deleted.
-# source-fingerprint: 03c51d6362588611
+# source-fingerprint: 8e8770223727cb94
 
 ### captest.BuildSynthetic
 SELECT count(*) FROM edges_v WHERE index_run_id = ?
@@ -876,31 +876,6 @@ WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4,?5)) SELECT e.
   CORRELATED SCALAR SUBQUERY 8
   SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
 
-### graph.(*Graph).readFileEdges
-WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4,?5,?6)) SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.src_id IN (SELECT id FROM cs) UNION ALL SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.dst_id IN (SELECT id FROM cs) AND e.src_id NOT IN (SELECT id FROM cs)
-  COMPOUND QUERY
-  LEFT-MOST SUBQUERY
-  SEARCH ss USING INTEGER PRIMARY KEY (rowid=?)
-  LIST SUBQUERY 2
-  SEARCH symbols USING COVERING INDEX idx_symbols_file_name (file_id=?)
-  REUSE LIST SUBQUERY 2
-  SEARCH e USING INDEX idx_edges_src (src_id=?)
-  SEARCH ds USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 12
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  UNION ALL
-  SEARCH ds USING INTEGER PRIMARY KEY (rowid=?)
-  LIST SUBQUERY 4
-  SEARCH symbols USING COVERING INDEX idx_symbols_file_name (file_id=?)
-  REUSE LIST SUBQUERY 4
-  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
-  LIST SUBQUERY 5
-  SEARCH symbols USING COVERING INDEX idx_symbols_file_name (file_id=?)
-  CREATE BLOOM FILTER
-  SEARCH ss USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 8
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-
 ### graph.loadNodeFiles
 SELECT id, file_id FROM symbols WHERE index_run_id = ?
   SEARCH symbols USING COVERING INDEX sqlite_autoindex_symbols_1 (index_run_id=?)
@@ -1405,6 +1380,11 @@ SELECT c.id FROM symbols m JOIN symbols c ON c.index_run_id = m.index_run_id AND
   SEARCH c USING INDEX idx_symbols_file_name (file_id=?)
   USE TEMP B-TREE FOR ORDER BY
 
+### registry.(*Registry).CountSymbolsInScope
+SELECT COUNT(*) FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind <> 'file' AND f.path LIKE ? ESCAPE '\'
+  SEARCH s USING INDEX idx_symbols_name (index_run_id=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+
 ### registry.(*Registry).CoverageProfile
 SELECT content_hash, format, git_revision, imported_unix, files_matched, files_unmatched FROM coverage_imports WHERE index_run_id = ?
   SEARCH coverage_imports USING INTEGER PRIMARY KEY (rowid=?)
@@ -1570,6 +1550,14 @@ SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND (COAL
 ### registry.(*Registry).EdgePage
 SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?
   SEARCH e USING INDEX idx_edges_dst (dst_id=?)
+
+### registry.(*Registry).EdgePage
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND (COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') = ? OR COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\')
+  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).EdgePage
 SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') NOT IN (SELECT value FROM json_each(?))
@@ -3850,6 +3838,12 @@ SELECT s.id, s.name, s.fqn, s.kind, f.path, s.start_line, s.end_line, s.confiden
   USE TEMP B-TREE FOR LAST 3 TERMS OF ORDER BY
 
 ### registry.(*Registry).SymbolsInScope
+SELECT s.id, s.name, s.fqn, s.kind, f.path, s.start_line, s.end_line, s.confidence, s.source, s.exported, COALESCE(s.signature, '') FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind <> 'file' AND (f.path = ? OR f.path LIKE ? ESCAPE '\') ORDER BY f.path, s.start_line, s.id LIMIT ? OFFSET ?
+  SEARCH s USING INDEX idx_symbols_name (index_run_id=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).SymbolsInScope
 SELECT s.id, s.name, s.fqn, s.kind, f.path, s.start_line, s.end_line, s.confidence, s.source, s.exported, COALESCE(s.signature, '') FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind <> 'file' AND f.path LIKE ? ESCAPE '\' ORDER BY f.path, s.start_line, s.id LIMIT ? OFFSET ?
   SEARCH s USING INDEX idx_symbols_name (index_run_id=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
@@ -3937,6 +3931,13 @@ SELECT f.path, c.table_name, c.column_name, c.data_type, c.origin, c.operation, 
   SEARCH c USING INDEX idx_schema_columns_table (index_run_id=? AND table_name=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR LAST 3 TERMS OF ORDER BY
+
+### registry.(*Registry).TableUsageReportWithin
+SELECT a.table_name, COALESCE(a.bound_symbol_id, 0), SUM(CASE WHEN a.access IN ('READ','READ_WRITE') THEN 1 ELSE 0 END), SUM(CASE WHEN a.access IN ('WRITE','READ_WRITE') THEN 1 ELSE 0 END), COUNT(*), SUM(CASE WHEN a.certain = 0 THEN 1 ELSE 0 END) FROM table_accesses a JOIN files f ON f.id = a.file_id WHERE a.index_run_id = ? AND (f.path = ? OR f.path LIKE ? ESCAPE '\') GROUP BY a.table_name, a.bound_symbol_id ORDER BY COUNT(*) DESC, a.table_name
+  SEARCH a USING INDEX idx_access_run_table (index_run_id=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR GROUP BY
+  USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).TableUsageReportWithin
 SELECT a.table_name, COALESCE(a.bound_symbol_id, 0), SUM(CASE WHEN a.access IN ('READ','READ_WRITE') THEN 1 ELSE 0 END), SUM(CASE WHEN a.access IN ('WRITE','READ_WRITE') THEN 1 ELSE 0 END), COUNT(*), SUM(CASE WHEN a.certain = 0 THEN 1 ELSE 0 END) FROM table_accesses a JOIN files f ON f.id = a.file_id WHERE a.index_run_id = ? AND f.path LIKE ? ESCAPE '\' GROUP BY a.table_name, a.bound_symbol_id ORDER BY COUNT(*) DESC, a.table_name
