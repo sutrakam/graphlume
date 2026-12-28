@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sutrakam/graphlume/internal/config"
@@ -94,11 +96,11 @@ servers that evaluate project build files).`,
 				return errNoIndex(dbPath)
 			}
 			announceEnrichment(g, cmd.OutOrStdout())
-			unlock, err := lockIndexFair(ctx, dbPath, cfg.Freshness.Fair())
+			hold, done, err := holdIndex(ctx, dbPath, cfg.Freshness.Fair())
 			if err != nil {
 				return err
 			}
-			defer unlock()
+			defer done()
 			db, err := openWritable(ctx, g, dbPath)
 			if err != nil {
 				return err
@@ -282,10 +284,12 @@ servers that evaluate project build files).`,
 					traced := newTraceSteps()
 					ciStarted := time.Now()
 					ranFailed := map[string]bool{}
-					ciOut = pipeline.RunCompilerIndexers(ctx, reg, run.ID, pipeline.CompilerIndexOptions{
+					var letGo sync.Once
+					ciOpts := pipeline.CompilerIndexOptions{
 						Root: cfg.RepoRoot, Config: ciCfg, Logger: g.Log(), AllowRepoBuild: allowBuild,
 						Timeout: resolveTimeout,
 						OnStepStart: func(step indexer.Step, _, total int) {
+							letGo.Do(func() { letGoForIndexers(ctx, g, reg, run.ID, hold) })
 							traced.started(step)
 							if progress != nil {
 								progress.started(step, total)
@@ -310,12 +314,41 @@ servers that evaluate project build files).`,
 								progress.phaseStarted(what)
 							}
 						},
-					})
+					}
+					if !hold.lent {
+						ciOpts.BeforeImport = func(ctx context.Context) (int64, func(), error) {
+							if err := hold.take(ctx); err != nil {
+								return 0, nil, err
+							}
+							cur, err := reg.CurrentRun(ctx)
+							if err != nil {
+								hold.letGo()
+								return 0, nil, err
+							}
+							return cur.ID, hold.letGo, nil
+						}
+						ciOpts.ShouldYield = func() bool {
+							return indexLockWaiters(filepath.Join(filepath.Dir(dbPath), "reindex.lock"), cfg.Freshness.Fair())
+						}
+					}
+					ciOut = pipeline.RunCompilerIndexers(ctx, reg, run.ID, ciOpts)
 					traced.close()
 					if progress != nil {
 						progress.stop()
 					}
 					if ctx.Err() == nil {
+						// The figures below are read and stored under the
+						// lock, for the run there is now: a full index may
+						// have replaced the one this command began with.
+						if err := hold.take(ctx); err != nil {
+							return err
+						}
+						if run, err = reg.CurrentRun(ctx); err != nil {
+							return fmt.Errorf("read current index revision: %w", err)
+						}
+						if n := len(ciOut.Changed); n > 0 && !g.Quiet && !g.JSON {
+							ui.Warn("%s changed while the indexers ran and got no compiler proof; graphlume resolve adds it", plural(n, "1 file", fmt.Sprintf("%d files", n)))
+						}
 						recordForegroundCompilers(g, run.ID, ciStarted, ciOut, ranFailed)
 					}
 					if err := ctx.Err(); err != nil {
@@ -716,6 +749,22 @@ func lspBridgeJSON(outcome lsp.BridgeOutcome) any {
 		"total_inserted": outcome.TotalInserted(),
 		"note":           outcome.Note,
 	}
+}
+
+// letGoForIndexers releases the index lock while compiler indexers run. The
+// figures and file rollups are stored first, so what other commands read
+// meanwhile describes the edges bound so far.
+func letGoForIndexers(ctx context.Context, g *Global, reg *registry.Registry, runID int64, hold *indexHold) {
+	if hold.lent {
+		return
+	}
+	if err := reg.RefreshRunStats(ctx, runID); err != nil {
+		g.Log().Warn("could not store the figures before the compiler indexers", "error", err)
+	}
+	if err := reg.RefreshFileRollup(ctx, runID); err != nil {
+		g.Log().Warn("could not sum the file rollups before the compiler indexers", "error", err)
+	}
+	hold.letGo()
 }
 
 // recordForegroundCompilers writes how this resolve's compiler indexers ended

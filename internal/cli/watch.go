@@ -743,7 +743,7 @@ func rebuildAndResolve(ctx context.Context, g *Global) error {
 	if err := runIndex(reCmd, g, 0, false, "", nil); err != nil {
 		return err
 	}
-	return resolveAfterRebuild(reCmd, g)
+	return resolveAfterRebuild(withIndexLockHeld(ctx), reCmd, g)
 }
 
 // bulkReindex runs a full index pass under the index's write lock. Without

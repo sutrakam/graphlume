@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sutrakam/graphlume/internal/acquire/fs"
@@ -38,6 +39,68 @@ type indexLockHeldKey struct{}
 // do not wait on a lock their own process holds.
 func withIndexLockHeld(ctx stdctx.Context) stdctx.Context {
 	return stdctx.WithValue(ctx, indexLockHeldKey{}, true)
+}
+
+// indexHold is a write command's hold on the index lock. A command that waits
+// on a compiler indexer for minutes lets go meanwhile and takes the lock back
+// to import, so watch, hooks and agent edits keep the index current.
+type indexHold struct {
+	dbPath string
+	fair   bool
+	// lent is true when the lock is a caller's (withIndexLockHeld): letting go
+	// of it is not this command's to do.
+	lent bool
+
+	mu     sync.Mutex
+	unlock func()
+}
+
+type indexHoldKey struct{}
+
+// withIndexHold hands a command run in-process the caller's hold, which it may
+// let go of and takes back before it returns without an error.
+func withIndexHold(ctx stdctx.Context, h *indexHold) stdctx.Context {
+	return stdctx.WithValue(ctx, indexHoldKey{}, h)
+}
+
+// holdIndex takes the index lock, or uses the hold ctx carries. done ends a
+// hold taken here and leaves a caller's alone.
+func holdIndex(ctx stdctx.Context, dbPath string, fair bool) (h *indexHold, done func(), err error) {
+	if h, ok := ctx.Value(indexHoldKey{}).(*indexHold); ok {
+		return h, func() {}, nil
+	}
+	lent, _ := ctx.Value(indexLockHeldKey{}).(bool)
+	unlock, err := lockIndexFair(ctx, dbPath, fair)
+	if err != nil {
+		return nil, nil, err
+	}
+	h = &indexHold{dbPath: dbPath, fair: fair, lent: lent, unlock: unlock}
+	return h, h.letGo, nil
+}
+
+// letGo releases the lock; a second call does nothing.
+func (h *indexHold) letGo() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.unlock != nil {
+		h.unlock()
+		h.unlock = nil
+	}
+}
+
+// take takes the lock back after letGo, waiting behind other writers.
+func (h *indexHold) take(ctx stdctx.Context) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.unlock != nil {
+		return nil
+	}
+	unlock, err := lockIndexRetrying(ctx, h.dbPath, h.fair)
+	if err != nil {
+		return fmt.Errorf("take the index lock back: %w", err)
+	}
+	h.unlock = unlock
+	return nil
 }
 
 // lockIndex takes .graphlume/reindex.lock, the one write lock that `serve`'s

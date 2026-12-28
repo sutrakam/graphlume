@@ -74,6 +74,10 @@ func compilerIndexersJSON(mode config.AccuracyMode, o pipeline.CompilerIndexOutc
 	if o.Note != "" {
 		out["note"] = o.Note
 	}
+	if len(o.Changed) > 0 {
+		// Edited while the indexers ran: indexed, but without compiler proof.
+		out["changed_files"] = o.Changed
+	}
 	if o.Err != nil {
 		out["error"] = o.Err.Error()
 	}

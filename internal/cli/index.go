@@ -126,11 +126,11 @@ revision in place.`,
 					return err
 				}
 			}
-			unlock, err := lockIndexFair(cmd.Context(), dbPath, g.Config().Freshness.Fair())
+			hold, done, err := holdIndex(cmd.Context(), dbPath, g.Config().Freshness.Fair())
 			if err != nil {
 				return err
 			}
-			defer unlock()
+			defer done()
 			// --pdg runs once the index is written, under the same lock.
 			defer func() {
 				if err == nil && pdgOn {
@@ -166,7 +166,7 @@ revision in place.`,
 					if err := runIndex(cmd, g, workers, showDig, accuracy, limiter); err != nil {
 						return err
 					}
-					return resolveAfterRebuild(cmd, g)
+					return resolveAfterRebuild(withIndexHold(cmd.Context(), hold), cmd, g)
 				case err != nil:
 					return err
 				}
@@ -1106,10 +1106,12 @@ const (
 )
 
 // resolveAfterRebuild binds the references a rebuild leaves unbound, as an
-// update does inline. It runs under the lock `index` already holds.
-func resolveAfterRebuild(cmd *cobra.Command, g *Global) error {
+// update does inline. It runs under the lock its caller holds: ctx says so
+// (withIndexLockHeld), or carries the hold (withIndexHold) for resolve to let
+// go of while compiler indexers run.
+func resolveAfterRebuild(ctx context.Context, cmd *cobra.Command, g *Global) error {
 	res := newResolveCmd(g)
-	res.SetContext(withIndexLockHeld(cmd.Context()))
+	res.SetContext(ctx)
 	res.SetOut(cmd.OutOrStdout())
 	res.SetErr(cmd.ErrOrStderr())
 	if err := res.RunE(res, nil); err != nil {

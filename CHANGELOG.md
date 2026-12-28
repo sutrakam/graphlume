@@ -660,6 +660,7 @@ These change how the index is written or which edges are claimed, and each is of
 - `scripts/bench/calibrate` reproduces the tier table. `docs/how-to/moving-snapshots.md` shows how to move snapshots with S3, ORAS or GitLab artifacts.
 
 ### Fixed
+- `resolve` and `index` no longer hold the index lock while compiler indexers run. Run without a terminal, as agents and scripts run them, they held it for as long as the slowest indexer took, and edits made meanwhile waited to be indexed. A file edited while the indexers ran is indexed without compiler proof; `resolve` says how many there were, and `--json` lists them as `changed_files`.
 - The first index of a large gRPC repository no longer stalls while binding endpoints to their handlers. The lookup of a type's base classes walked every reference of the repository once per candidate, because a first build has no statistics for the name index; it now starts from the named type.
 - **An index built by an older GraphLume used beside this one is upgraded, not refused.** `migrate` brought it to the current schema and exited 0, and every command then said it was not built on this machine. `migrate` and `index` now check and stamp it, and `migrate` refuses an index it cannot vouch for before changing it.
 - **Only a command that builds the index replaces one from another machine.** `invariant review`, `note`, `edge`, `coverage` and other commands that add to an index set it aside and left an empty one; they now refuse it and name the fix. `invariant review` without `--approve` or `--reject` only reads.
