@@ -140,7 +140,7 @@ func expressRouteCalls(src string) []expressRouteCall {
 			literalPath = ok
 			paths = expressNamedPaths(v.arg(c.Args[0]), path, kind, consts)
 		}
-		if len(paths) == 0 || strings.Contains(paths[0].val, "://") {
+		if len(paths) == 0 || isURL(paths[0].val) {
 			continue // a URL is something this code requests, never a route it serves
 		}
 		if !strings.HasPrefix(paths[0].val, "/") && len(c.Args) > 2 {

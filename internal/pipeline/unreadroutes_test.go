@@ -34,7 +34,7 @@ func indexedRoutes(t *testing.T, tree map[string]string) []string {
 			if err != nil || !ok {
 				t.Fatal(ok, err)
 			}
-			if string(sym.Confidence) == string(model.ConfidenceHigh) {
+			if sym.Confidence == string(model.ConfidenceHigh) {
 				t.Errorf("%s: the symbol is still high", s)
 			}
 		}

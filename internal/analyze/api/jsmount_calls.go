@@ -37,7 +37,7 @@ func jsUseMounts(v *codeView, consts *constSet, hono bool) (mounts []JSMount, de
 	calls := v.allCalls()
 	firsts := v.firsts()
 	for i, c := range calls {
-		if c.Name != "use" && !(hono && c.Name == "route" && len(c.Args) == 2) || c.RecvStart >= c.NameStart || len(c.Args) == 0 {
+		if c.Name != "use" && (!hono || c.Name != "route" || len(c.Args) != 2) || c.RecvStart >= c.NameStart || len(c.Args) == 0 {
 			continue
 		}
 		parent := jsChainOwner(v, calls[firsts[i]])

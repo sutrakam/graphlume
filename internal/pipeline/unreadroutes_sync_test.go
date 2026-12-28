@@ -22,7 +22,7 @@ func (h *harness) noted() string {
 		if err != nil {
 			h.t.Fatal(err)
 		}
-		s := e.Signature + " " + string(sym.Confidence)
+		s := e.Signature + " " + sym.Confidence
 		if e.Note != "" {
 			s += " ?"
 		}

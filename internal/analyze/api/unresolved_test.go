@@ -1,6 +1,7 @@
 package api
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -467,4 +468,40 @@ def three():
     return router
 `, []string{"GET /…/a ?", "GET /two/b", "GET /three/c"}},
 	})
+}
+
+// A path may hold a URL; only a value that is one is no route.
+func TestGoRoutePathHoldingAURLIsKept(t *testing.T) {
+	src := `package a
+
+import "net/http"
+
+func Register(mux *http.ServeMux) {
+	mux.HandleFunc("/docs/https://example.com/spec", Spec)
+	mux.HandleFunc("GET /proxy/http://x", Proxy)
+	client.Handle("https://example.com/hook", hook)
+}
+`
+	var got []string
+	for _, r := range Extract("a/routes.go", []byte(src)) {
+		got = append(got, r.Signature())
+	}
+	want := []string{"ANY /docs/https://example.com/spec", "GET /proxy/http://x"}
+	if !slices.Equal(got, want) {
+		t.Errorf("routes = %q; want %q", got, want)
+	}
+}
+
+func TestExpressRoutePathHoldingAURLIsKept(t *testing.T) {
+	src := "const express = require('express');\nconst app = express();\nconst P = '/docs/https://example.com/spec';\n" +
+		"app.get('/a/https://example.com/x', show);\napp.get(P, show);\n"
+	var got []string
+	for _, r := range Extract("app.js", []byte(src)) {
+		got = append(got, r.Signature())
+	}
+	want := []string{"GET /a/https://example.com/x", "GET /docs/https://example.com/spec"}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("routes = %q; want %q", got, want)
+	}
 }

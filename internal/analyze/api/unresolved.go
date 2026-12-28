@@ -162,6 +162,12 @@ func interpolate(body string, lang scanLang, lookup func(string) (string, bool),
 	return out
 }
 
+// isURL reports whether s is an absolute URL, and not a path that holds one.
+func isURL(s string) bool {
+	scheme, _, ok := strings.Cut(s, "://")
+	return ok && !strings.Contains(scheme, "/")
+}
+
 // splitPathConcat splits an expression at its top-level + signs.
 func splitPathConcat(s string) []string {
 	var parts []string
@@ -170,10 +176,10 @@ func splitPathConcat(s string) []string {
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		if quote != 0 {
-			switch {
-			case c == '\\':
+			switch c {
+			case '\\':
 				i++
-			case c == quote:
+			case quote:
 				quote = 0
 			}
 			continue
