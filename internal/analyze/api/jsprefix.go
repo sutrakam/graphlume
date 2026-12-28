@@ -15,7 +15,7 @@ var (
 	// jsPrefixName is a first argument of use() that names a path and not a
 	// middleware: BASE, API_PREFIX, config.apiPrefix, paths.users. Middleware
 	// is named in camel case after what it does.
-	jsPrefixName = relazy.New(`(?:^|\.)[A-Z][A-Z0-9_]*$|(?i:prefix|path|route|base|url|endpoint|mount)\w*$|(?i:^|\.)(?:paths|routes|urls|endpoints)\.\w+$`)
+	jsPrefixName = relazy.New(`(?:^|\.)[A-Z][A-Z0-9_]*$|(?i:prefix|path|route|base|url|endpoint|mount)\w*$|(?:^|\.)(?:api|v\d+)$|[a-z\d](?:Root|Version|Namespace)$|(?i:^|\.)(?:paths|routes|urls|endpoints)\.\w+$`)
 	// jsStringMade is an expression that can only be a string or a list of
 	// them: a template, a concatenation with a literal, an array.
 	jsStringMade = relazy.New("^[`\\[]|^['\"][^'\"]*['\"]\\s*\\+|\\+\\s*['\"`]")
@@ -31,6 +31,9 @@ var (
 // like neither is taken for the middleware it nearly always is.
 func jsMountPrefix(expr string, consts *constSet) (p readPath, isPrefix bool) {
 	p = consts.path(expr)
+	if consts.text[expr] {
+		return p, true // a variable holding a string: no middleware
+	}
 	if len(expr) > maxPathExpr {
 		return p, false
 	}
@@ -386,6 +389,9 @@ func (r JSRouters) ExportedConst(imp JSImport, member string) (string, bool) {
 	name := imp.Name
 	if name == "" {
 		// The whole module or its default export: `paths.API`.
+		if v, ok := r.Consts[defaultObject+"."+member]; ok {
+			return v, true
+		}
 		if name = r.Default; name == "" {
 			name, member = member, ""
 		}
@@ -396,6 +402,9 @@ func (r JSRouters) ExportedConst(imp JSImport, member string) (string, bool) {
 	if member != "" {
 		name += "." + member
 	}
-	v, ok := r.Consts[name]
+	if v, ok := r.Consts[name]; ok {
+		return v, true
+	}
+	v, ok := r.Consts[defaultObject+"."+name] // module.exports = { paths: { ... } }
 	return v, ok
 }

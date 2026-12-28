@@ -15,7 +15,7 @@ var (
 	nodeHTTPPath   = relazy.New(`\b(?:pathname|url\.pathname|req\.url|request\.url|path)\s*===?\s*['"](/[^'"?]*)['"]`)
 	nodeHTTPVerb   = relazy.New(`\bmethod\s*===?\s*['"]([A-Za-z]+)['"]`)
 
-	honoImport = relazy.New(`['"]hono(?:/[\w-]+)?['"]`)
+	honoImport = relazy.New(`['"](?:hono(?:/[\w-]+)?|@hono/zod-openapi)['"]`)
 
 	expoAPIFile = relazy.New(`^(.*)\+api\.(?:ts|tsx|js|jsx|mjs)$`)
 )
@@ -65,12 +65,13 @@ func extractHono(lines []string) []Route {
 		r.Framework = FrameworkHono
 		out = append(out, r)
 	}
-	if !strings.Contains(src, ".on(") {
+	if !strings.Contains(src, ".on(") && !strings.Contains(src, ".openapi(") {
 		return out
 	}
 	v := newCodeView(src, scanJS)
 	consts := readConsts(v)
 	prefixes := ExpressRouters([]byte(src)).Prefixes
+	out = append(out, honoOpenAPI(v, consts, prefixes)...)
 	for _, c := range v.allCalls() {
 		if c.Name != "on" || c.RecvStart >= c.NameStart || len(c.Args) < 3 {
 			continue
@@ -92,6 +93,55 @@ func extractHono(lines []string) []Route {
 				out = append(out, r)
 			}
 		}
+	}
+	return out
+}
+
+// honoOpenAPI reads @hono/zod-openapi's `app.openapi(route, handler)`, whose
+// route is a createRoute({ method, path }) of the file. One defined elsewhere
+// is a route all the same: its method and path are not known here.
+func honoOpenAPI(v *codeView, consts *constSet, prefixes map[string]string) []Route {
+	defs := map[string]scanArg{} // by variable, and by where the call is written
+	at := map[int]scanArg{}
+	for _, c := range v.allCalls() {
+		if c.Name != "createRoute" || len(c.Args) != 1 || v.code[c.Args[0].Start] != '{' {
+			continue
+		}
+		at[c.RecvStart] = c.Args[0]
+		if name := jsAssignedTo(v, c.RecvStart); name != "" {
+			defs[name] = c.Args[0]
+		}
+	}
+	var out []Route
+	for i, c := range v.allCalls() {
+		if c.Name != "openapi" || c.RecvStart >= c.NameStart || len(c.Args) < 2 {
+			continue
+		}
+		def, ok := defs[strings.TrimSpace(v.arg(c.Args[0]))]
+		if !ok {
+			def, ok = at[c.Args[0].Start]
+		}
+		path, verb, read := readPath{val: UnreadPart}, "", false
+		if ok {
+			if expr, has := jsObjectValue(v, def, "path"); has {
+				path = consts.path(expr)
+			}
+			if expr, has := jsObjectValue(v, def, "method"); has {
+				if m := consts.path(expr); m.full && httpMethods[strings.ToUpper(m.val)] {
+					verb, read = strings.ToUpper(m.val), true
+				} else if m.full {
+					continue // a verb this package does not report
+				}
+			}
+		}
+		recv, _ := expressReceiverOf(v, i, nil)
+		r := Route{Method: verb, Path: joinRoutePath(prefixes[recv], path.val), Framework: FrameworkHono,
+			Line: v.line(c.NameStart), Confidence: model.ConfidenceHigh,
+			Unresolved: unreadNote(readPath{full: true}, path, readPath{full: read})}
+		var in inlineAt
+		r.Handler, in = expressHandler(v, c.Args[1], 2)
+		r.setInline(in)
+		out = append(out, r)
 	}
 	return out
 }

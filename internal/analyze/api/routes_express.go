@@ -49,7 +49,7 @@ var (
 	// reassignment) and `this.NAME = INIT`.
 	jsBinding = relazy.New(`(?m)(?:\b(?:const|let|var)\s+|\bthis\s*\.\s*|^\s*(?:(?:private|public|protected|readonly|static)\s+)*)([A-Za-z_$][\w$]*)\s*(?::\s*[\w$.<>\[\], ]+)?=\s*(?:await\s+)?([^=>;\n][^;\n]*)`)
 	// An initialiser that makes a server app or router.
-	jsServerInit = relazy.New(`^(?:new\s+)?(?:express(?:\s*\.\s*Router)?|Router|KoaRouter|Koa|fastify|Fastify|Hono|polka|connect|restify\s*\.\s*createServer|createRouter)\s*(?:<[^>]*>)?\s*\(|^require\s*\(\s*['"](?:express|@koa/router|koa-router|koa|fastify|polka|restify)['"]\s*\)`)
+	jsServerInit = relazy.New(`^(?:new\s+)?(?:express(?:\s*\.\s*Router)?|Router|KoaRouter|Koa|fastify|Fastify|Hono|OpenAPIHono|polka|connect|restify\s*\.\s*createServer|createRouter)\s*(?:<[^>]*>)?\s*\(|^require\s*\(\s*['"](?:express|@koa/router|koa-router|koa|fastify|polka|restify)['"]\s*\)`)
 	// An initialiser that makes an HTTP client.
 	jsClientInit = relazy.New(`^(?:(?:axios|Axios|ky|got|superagent|ofetch|redaxios|apisauce)\s*\.\s*(?:create|extend|agent)\s*\(|(?:wretch|ky|ofetch|\$fetch|create|createClient|createApi|createFetch|setupCache)\s*(?:<[^>]*>)?\s*\(|new\s+[\w$.]*(?:Client|Api|API|Http|HttpClient|Apisauce|Service|DataSource|Axios)\s*(?:<[^>]*>)?\s*\()`)
 	// HTTP client packages: a binding imported from one is a client.
@@ -119,31 +119,62 @@ func expressRouteCalls(src string) []expressRouteCall {
 	}
 	kinds := expressReceiverKinds(src)
 	var consts *constSet
+	pathsOf := func(a scanArg, kind recvKind) (paths []readPath, literal bool) {
+		path, ok := expressPathArg(v, a)
+		if ok && !strings.Contains(path, "${") {
+			return []readPath{{val: path, full: true}}, true
+		}
+		if consts == nil {
+			consts = readConsts(v)
+		}
+		return expressNamedPaths(v.arg(a), path, kind, consts), ok
+	}
+	hono := honoImport.MatchString(src)
+	// left is the paths a call leaves to the verbs chained on it: those of
+	// `app.route('/x').get(h).post(h)`, whose verbs take handlers only, and in
+	// Hono those of the verb before, `app.get('/x', h).post(h)`.
+	type chained struct {
+		paths    []readPath
+		literal  bool
+		handlers bool // every argument after it is a handler
+	}
+	left := map[int]chained{}
 	var out []expressRouteCall
 	for i, c := range calls {
+		if c.Name == "route" && len(c.Args) == 1 && c.RecvStart < c.NameStart && !hono {
+			if receiver, kind := expressReceiverOf(v, i, kinds); receiver != "" && kind != recvClient {
+				if paths, literal := pathsOf(c.Args[0], kind); len(paths) > 0 && !isURL(paths[0].val) {
+					left[i] = chained{paths, literal, true}
+				}
+			}
+			continue
+		}
 		verb, isVerb := expressVerbs[c.Name]
-		if !isVerb || c.RecvStart >= c.NameStart || len(c.Args) < 2 {
+		if !isVerb || c.RecvStart >= c.NameStart || len(c.Args) == 0 {
+			continue
+		}
+		from, inherits := left[c.Prev]
+		inherits = inherits && (from.handlers || len(c.Args) == 1 || v.funcLiteral(c.Args[0]))
+		if len(c.Args) < 2 && !inherits {
 			continue
 		}
 		receiver, kind := expressReceiverOf(v, i, kinds)
 		if kind == recvClient || receiver == "" {
 			continue
 		}
-		paths := []readPath{}
-		literalPath := true
-		if path, ok := expressPathArg(v, c.Args[0]); ok && !strings.Contains(path, "${") {
-			paths = append(paths, readPath{val: path, full: true})
-		} else {
-			if consts == nil {
-				consts = readConsts(v)
-			}
-			literalPath = ok
-			paths = expressNamedPaths(v.arg(c.Args[0]), path, kind, consts)
+		paths, literalPath := from.paths, from.literal
+		first := 0 // the first argument that is no path
+		if !inherits {
+			paths, literalPath = pathsOf(c.Args[0], kind)
+			first = 1
 		}
 		if len(paths) == 0 || isURL(paths[0].val) {
 			continue // a URL is something this code requests, never a route it serves
 		}
-		if !strings.HasPrefix(paths[0].val, "/") && len(c.Args) > 2 {
+		if inherits || hono {
+			left[i] = chained{paths, literalPath, from.handlers}
+		}
+		if !inherits && !strings.HasPrefix(paths[0].val, "/") && len(c.Args) > 2 {
 			// koa-router's named route: router.get('user', '/users/:id', h).
 			if p, ok := v.literal(c.Args[1]); ok && strings.HasPrefix(p, "/") {
 				paths = []readPath{{val: p, full: true}}
@@ -156,7 +187,8 @@ func expressRouteCalls(src string) []expressRouteCall {
 		if kind == recvUnknown && !literalPath && !expressRouterName.MatchString(lastIdent(receiver)) {
 			continue
 		}
-		if kind == recvUnknown && !expressUnknownIsRoute(v, i, paths[0].val) {
+		if kind == recvUnknown && !inherits && !expressUnknownIsRoute(v, i, paths[0].val) ||
+			kind == recvUnknown && inherits && !expressStatement(v, i) {
 			continue
 		}
 		r := Route{Method: verb, Framework: FrameworkExpress, Line: v.line(c.NameStart),
@@ -164,7 +196,7 @@ func expressRouteCalls(src string) []expressRouteCall {
 		var in inlineAt
 		r.Handler, in = expressHandler(v, last, 2)
 		r.setInline(in)
-		for _, a := range c.Args[1 : len(c.Args)-1] {
+		for _, a := range c.Args[min(first, len(c.Args)-1) : len(c.Args)-1] {
 			if t := strings.TrimSpace(v.arg(a)); jsIdentPath.MatchString(t) {
 				r.Middlewares = append(r.Middlewares, lastIdent(t))
 			}
@@ -188,7 +220,7 @@ func expressReceiverOf(v *codeView, i int, kinds map[string]recvKind) (string, r
 		root := strings.TrimPrefix(v.recv(first), "this.")
 		for _, j := range ch[:len(ch)-1] {
 			name := v.calls[j].Name
-			if _, verb := expressVerbs[name]; !verb && name != "use" && name != "route" && j != ch[0] {
+			if _, verb := expressVerbs[name]; !verb && !expressChained[name] && j != ch[0] {
 				return "", recvClient // `.then(...)`, `.json()`: not a router chain
 			}
 		}
@@ -202,6 +234,11 @@ func expressReceiverOf(v *codeView, i int, kinds map[string]recvKind) (string, r
 		// `express.Router().get(...)`.
 		head := strings.TrimSpace(v.text(first.RecvStart, first.Open))
 		if jsServerInit.MatchString(head + "(") {
+			// Named by the variable the chain is assigned to, which is what
+			// a mount of it names.
+			if name := jsMadeRouter(v, first); name != "" {
+				return name, recvServer
+			}
 			return first.Name, recvServer
 		}
 		return "", recvClient
@@ -221,6 +258,12 @@ func expressReceiverOf(v *codeView, i int, kinds map[string]recvKind) (string, r
 		return "", recvClient
 	}
 	return name, kinds[name]
+}
+
+// expressChained are the methods beside the verbs that a router chain may go
+// through.
+var expressChained = map[string]bool{
+	"use": true, "route": true, "basePath": true, "on": true, "openapi": true, "param": true, "prefix": true,
 }
 
 // expressNeverRouter are receivers that have get/delete methods and are never
@@ -393,7 +436,7 @@ func expressStatement(v *codeView, i int) bool {
 	if end < len(code) && code[end] == '.' {
 		for _, c := range v.calls {
 			if c.Prev == i {
-				if _, verb := expressVerbs[c.Name]; verb || c.Name == "use" || c.Name == "route" {
+				if _, verb := expressVerbs[c.Name]; verb || expressChained[c.Name] {
 					return true
 				}
 				return false
@@ -438,6 +481,11 @@ func expressRoutes(lines []string, keep func(path string) bool) []Route {
 			}
 		}
 	}
+	// @fastify/autoload serves a plugin that exports autoPrefix below it.
+	auto := ""
+	if m := fastifyAutoPrefix.FindStringSubmatch(src); m != nil {
+		auto = m[1]
+	}
 	for _, rc := range expressRouteCalls(src) {
 		r := rc.Route
 		if keep != nil && !keep(r.Path) {
@@ -446,6 +494,9 @@ func expressRoutes(lines []string, keep func(path string) bool) []Route {
 		pfx := routers.Prefixes[rc.Receiver]
 		if routers.plugins != nil {
 			pfx = joinRoutePath(routers.plugins.prefix(rc.At), pfx)
+		}
+		if auto != "" {
+			pfx = joinRoutePath(auto, pfx)
 		}
 		if pfx != "" {
 			r.Path = joinRoutePath(pfx, r.Path)

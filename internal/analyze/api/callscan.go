@@ -508,7 +508,7 @@ func (v *codeView) genericBefore(end int) (start int, body string, ok bool) {
 	if j == 0 || code[j-1] != '>' || (j > 1 && (code[j-2] == '=' || code[j-2] == '-')) {
 		return 0, "", false
 	}
-	depth := 0
+	depth, braces := 0, 0
 	for k := j - 1; k >= 0 && j-k < 400; k-- {
 		switch c := code[k]; {
 		case c == '>':
@@ -516,8 +516,20 @@ func (v *codeView) genericBefore(end int) (start int, body string, ok bool) {
 		case c == '<':
 			depth--
 			if depth == 0 {
+				// An object type, `get<{ Querystring: Q }>(`, opens right after
+				// the name; `a < b) { } c > (d)` does not balance.
+				if braces != 0 || strings.Contains(code[k+1:j-1], "{") && (k == 0 || !isIdentByte(code[k-1]) || strings.Count(code[k:j], "(") != strings.Count(code[k:j], ")")) {
+					return 0, "", false
+				}
 				return k, code[k+1 : j-1], true
 			}
+		case v.lang == scanJS && c == '}':
+			braces++
+		case v.lang == scanJS && c == '{':
+			if braces--; braces < 0 {
+				return 0, "", false
+			}
+		case v.lang == scanJS && (c == ';' || c == '|' || c == '"') && braces > 0:
 		case isIdentByte(c), c == ' ', c == ',', c == '.', c == ':', c == '[', c == ']', c == '?', c == '&', c == '\'', c == '*', c == '(', c == ')', c == '\t', c == '\n':
 		default:
 			return 0, "", false
@@ -583,7 +595,11 @@ func (v *codeView) blockCallAt(brace int) (scanCall, bool) {
 	if !has {
 		return scanCall{}, false
 	}
-	ns, name, ok := v.identBefore(brace)
+	at, generic := brace, ""
+	if gs, body, ok := v.genericBefore(brace); ok { // get<Articles> { }
+		at, generic = gs, body
+	}
+	ns, name, ok := v.identBefore(at)
 	if !ok || scanKeywords[name] {
 		return scanCall{}, false
 	}
@@ -597,7 +613,7 @@ func (v *codeView) blockCallAt(brace int) (scanCall, bool) {
 	}
 	nameEnd := ns + len(name)
 	c := scanCall{Name: name, NameStart: ns, Open: nameEnd, Close: nameEnd, Prev: -1, Parent: -1,
-		BlockOpen: brace, BlockClose: end}
+		BlockOpen: brace, BlockClose: end, Generic: generic}
 	c.RecvStart = v.chainStart(ns)
 	return c, true
 }

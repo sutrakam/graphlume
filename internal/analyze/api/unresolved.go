@@ -30,12 +30,13 @@ const (
 	// the whole run, and taken back by them when the mount changes.
 	UnreadMountDoc   = model.UnreadRouteDoc + "the code that mounts it states a prefix the index could not read, shown as " + UnreadPart
 	SeveralMountsDoc = model.UnreadRouteDoc + "it may be served under more than one prefix, so only the path its own file gives it is shown"
+	UnfoundMountDoc  = model.UnreadRouteDoc + "no code that mounts its router was found, so only the path its own file gives it is shown"
 	UnfoundLoaderDoc = model.UnreadRouteDoc + "the code that loads its file under a prefix was not found, shown as " + UnreadPart
 )
 
 // IsMountNote reports whether a doc was written by a mount pass.
 func IsMountNote(doc string) bool {
-	return doc == UnreadMountDoc || doc == SeveralMountsDoc || doc == UnfoundLoaderDoc
+	return doc == UnreadMountDoc || doc == SeveralMountsDoc || doc == UnfoundMountDoc || doc == UnfoundLoaderDoc
 }
 
 // JSPathValue reads a path expression of a JS/TS file; what the file does not
@@ -210,15 +211,22 @@ type constSet struct {
 	exprs map[string]string
 	bad   map[string]bool
 	vals  map[string]string // each constant that is one string, once resolved
+	text  map[string]bool   // JS variables that hold a string and are assigned again
 }
 
 var (
 	javaConst   = relazy.New(`\bfinal\s+(?:static\s+)?String\s+(\w+)\s*=\s*([^;]+);`)
+	javaField   = relazy.New(`\bString\s+(\w+)\s*=\s*([^;]+);`)
+	javaIface   = relazy.New(`\binterface\s+\w+[^{};]*\{$`)
 	kotlinConst = relazy.New(`\bconst\s+val\s+(\w+)\s*(?::\s*String\s*)?=\s*([^\n;]+)`)
 	csharpConst = relazy.New(`\bconst\s+string\s+(\w+)\s*=\s*([^;]+);`)
 	rustConst   = relazy.New(`\b(?:const|static)\s+(\w+)\s*:\s*&\s*(?:'\s*static\s+)?str\s*=\s*([^;]+);`)
 	jsConst     = relazy.New(`\bconst\s+([A-Za-z_$][\w$]*)\s*(?::\s*[\w$]+\s*)?=\s*([^;\n]+)`)
-	jsConstObj  = relazy.New(`\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*\{([^{}]*)\}`)
+	jsConstObj  = relazy.New(`\bconst\s+([A-Za-z_$][\w$]*)\s*(?::\s*[\w$.<>\[\], ]+)?=\s*(?:Object\s*\.\s*freeze\s*\(\s*)?\{|(?:\bexport\s+default|\bmodule\s*\.\s*exports\s*=)\s*\{`)
+	jsExportSet = relazy.New("(?m)^\\s*(?:module\\s*\\.\\s*)?exports\\s*\\.\\s*([A-Za-z_$][\\w$]*)\\s*=\\s*(['\"`][^;\\n]*)")
+	jsLet       = relazy.New("\\b(?:let|var)\\s+([A-Za-z_$][\\w$]*)\\s*(?::\\s*string\\s*)?=\\s*(['\"`][^;\\n]*)")
+	jsField     = relazy.New("(?m)^\\s*(?:(?:public|private|protected|readonly|static)\\s+)*([A-Za-z_$][\\w$]*)\\s*(?::\\s*string\\s*)?=\\s*(['\"`][^;\\n]*)")
+	jsAssigned  = relazy.New(`(?:^|[^\w$.])((?:this\s*\.\s*)?[A-Za-z_$][\w$]*)\s*(?:\+=|=[^=>])`)
 	jsObjEntry  = relazy.New(`^\s*([A-Za-z_$][\w$]*)\s*:`)
 	goConst     = relazy.New(`(?m)^[ \t]*const[ \t]+(\w+)(?:[ \t]+string)?[ \t]*=[ \t]*([^\n;]+)`)
 	goConstOpen = relazy.New(`(?m)^[ \t]*const[ \t]*\(`)
@@ -262,6 +270,19 @@ func readConsts(v *codeView) *constSet {
 	switch v.lang {
 	case scanJava:
 		read(javaConst, 0, all, true)
+		if strings.Contains(v.code, "interface") {
+			// A field of an interface is static and final without saying so.
+			types, typeNames = v.typeSpans()
+			for _, m := range javaField.FindAllStringSubmatchIndex(v.code, -1) {
+				in := types.at(m[2])
+				if in < 0 || !v.isInterface(types.spans[in].Start) || strings.Count(v.code[types.spans[in].Start:m[2]], "{") != strings.Count(v.code[types.spans[in].Start:m[2]], "}") {
+					continue
+				}
+				name, expr := v.code[m[2]:m[3]], v.text(m[4], m[4]+len(strings.TrimRight(v.code[m[4]:m[5]], " \t\r\n")))
+				set(name, expr)
+				set(typeNames[types.spans[in].Start]+"."+name, expr)
+			}
+		}
 	case scanKotlin:
 		read(kotlinConst, 0, all, true)
 	case scanCSharp:
@@ -279,16 +300,80 @@ func readConsts(v *codeView) *constSet {
 		}
 	case scanJS:
 		read(jsConst, 0, all, false)
+		read(jsExportSet, 0, all, false)
 		for _, m := range jsConstObj.FindAllStringSubmatchIndex(v.code, -1) {
-			for _, kv := range v.splitArgs(m[4], m[5]) {
-				if k := jsObjEntry.FindStringSubmatchIndex(v.code[kv.Start:kv.End]); k != nil {
-					set(v.code[m[2]:m[3]]+"."+v.code[kv.Start+k[2]:kv.Start+k[3]],
-						strings.TrimSpace(v.text(kv.Start+k[1], kv.End)))
-				}
+			name := defaultObject
+			if m[2] >= 0 {
+				name = v.code[m[2]:m[3]]
 			}
+			v.objectConsts(name, m[1]-1, 0, set)
 		}
+		c.jsVariables(v, set)
 	}
 	return c
+}
+
+// defaultObject names the object a JS module exports as its default.
+const defaultObject = "<default>"
+
+// objectConsts reads the entries of an object literal, and of those in it, as
+// `name.key` and `name.key.key`.
+func (v *codeView) objectConsts(name string, open, depth int, set func(name, expr string)) {
+	end, ok := v.pair[open]
+	if !ok || depth > 4 {
+		return
+	}
+	for _, kv := range v.splitArgs(open+1, end) {
+		k := jsObjEntry.FindStringSubmatchIndex(v.code[kv.Start:kv.End])
+		if k == nil {
+			continue
+		}
+		key := name + "." + v.code[kv.Start+k[2]:kv.Start+k[3]]
+		at := kv.Start + k[1]
+		for at < kv.End && strings.IndexByte(" \t\r\n", v.code[at]) >= 0 {
+			at++
+		}
+		if at < kv.End && v.code[at] == '{' {
+			v.objectConsts(key, at, depth+1, set)
+			continue
+		}
+		set(key, strings.TrimSpace(v.text(at, kv.End)))
+	}
+}
+
+// jsVariables reads the strings of `let` and `var` variables and of class
+// fields (as this.name) that nothing assigns again.
+func (c *constSet) jsVariables(v *codeView, set func(name, expr string)) {
+	lets := jsLet.FindAllStringSubmatchIndex(v.code, -1)
+	var fields [][]int
+	if strings.Contains(v.code, "class") && strings.Contains(v.code, "this.") {
+		fields = jsField.FindAllStringSubmatchIndex(v.code, -1)
+	}
+	if len(lets) == 0 && len(fields) == 0 {
+		return
+	}
+	times := map[string]int{}
+	for _, m := range jsAssigned.FindAllStringSubmatch(v.code, -1) {
+		times[strings.Join(strings.Fields(strings.ReplaceAll(m[1], ".", " . ")), "")]++
+	}
+	c.text = map[string]bool{}
+	for _, m := range lets {
+		name := v.code[m[2]:m[3]]
+		if times[name] == 1 {
+			set(name, strings.TrimSpace(v.text(m[4], m[5])))
+		} else {
+			c.text[name] = true
+		}
+	}
+	if len(fields) == 0 {
+		return
+	}
+	types, _ := v.typeSpans()
+	for _, m := range fields {
+		if name := v.code[m[2]:m[3]]; types.at(m[2]) >= 0 && times["this."+name] == 0 {
+			set("this."+name, strings.TrimSpace(v.text(m[4], m[5])))
+		}
+	}
 }
 
 // typeSpans is the body of each type of a file, and its name by where the
@@ -305,8 +390,17 @@ func (v *codeView) typeSpans() (nestedSpans, map[int]string) {
 	return newNestedSpans(spans), names
 }
 
+// isInterface reports whether the type whose body starts at an offset is an
+// interface.
+func (v *codeView) isInterface(body int) bool {
+	return javaIface.MatchString(v.code[max(0, body-300):body])
+}
+
 // lookup is a constant's value, when it is one string.
 func (c *constSet) lookup(name string) (string, bool) {
+	if m := goVerbConst.FindStringSubmatch(name); m != nil && c.lang == scanGo {
+		return strings.ToUpper(m[1]), true // net/http's own constants
+	}
 	v, ok := c.values()[strings.ReplaceAll(name, "::", ".")]
 	return v, ok
 }

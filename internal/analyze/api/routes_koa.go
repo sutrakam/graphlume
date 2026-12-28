@@ -24,6 +24,7 @@ import (
 
 var (
 	koaRouterImport = relazy.New(`['"](?:@koa/router|koa-router)['"]`)
+	koaMountImport  = relazy.New(`['"]koa-mount['"]`)
 	koaApp          = relazy.New(`\bnew\s+Koa\s*\(`)
 )
 
@@ -41,6 +42,33 @@ func extractKoa(lines []string) []Route {
 		r.Framework = FrameworkKoa
 		r.Confidence = conf
 		out = append(out, r)
+	}
+	if !strings.Contains(src, ".register(") {
+		return out
+	}
+	// router.register('/x', ['GET', 'POST'], h).
+	v := newCodeView(src, scanJS)
+	consts := readConsts(v)
+	prefixes := ExpressRouters([]byte(src)).Prefixes
+	for _, c := range v.allCalls() {
+		if c.Name != "register" || c.RecvStart >= c.NameStart || len(c.Args) < 3 || v.code[c.Args[1].Start] != '[' {
+			continue
+		}
+		for _, p := range consts.pathList(v.arg(c.Args[0])) {
+			for _, method := range consts.pathList(v.arg(c.Args[1])) {
+				verb := strings.ToUpper(method.val)
+				if !method.full || !httpMethods[verb] {
+					continue
+				}
+				r := Route{Method: verb, Path: joinRoutePath(prefixes[lastIdent(v.recv(c))], p.val), Framework: FrameworkKoa,
+					Line: v.line(c.NameStart), Confidence: conf,
+					Unresolved: unreadNote(readPath{full: true}, p, readPath{full: true})}
+				var in inlineAt
+				r.Handler, in = expressHandler(v, c.Args[2], 2)
+				r.setInline(in)
+				out = append(out, r)
+			}
+		}
 	}
 	return out
 }

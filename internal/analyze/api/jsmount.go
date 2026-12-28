@@ -67,6 +67,20 @@ type JSRouters struct {
 	Parents map[string]string
 	// Consts is the file's string constants, `NAME` and `OBJECT.KEY`.
 	Consts map[string]string
+	// ReExports maps an exported name to the module it is passed on from;
+	// Stars are the modules all of whose exports are.
+	ReExports map[string]JSImport
+	Stars     []string
+	// Made is the routers the file makes to be mounted by another one:
+	// `express.Router()` bound to a name it exports.
+	Made map[string]bool
+	// Autoloads are the directories @fastify/autoload registers.
+	Autoloads []JSAutoload
+	// AutoPrefix is set when the module gives autoload its prefix itself.
+	AutoPrefix bool
+	// Wrapped is set when the module's plugin is wrapped in fastify-plugin,
+	// which makes the prefix it is registered with have no effect.
+	Wrapped bool
 	// plugins is where the file's Fastify plugins are written.
 	plugins *jsPluginScopes
 }
@@ -75,7 +89,7 @@ var (
 	jsRequireImport   = relazy.New(`^(?:export\s+)?(?:const|let|var)\s+([a-zA-Z_$][\w$]*)\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)\s*(?:\.\s*([a-zA-Z_$][\w$]*))?`)
 	jsRequireDestr    = relazy.New(`^(?:const|let|var)\s*\{([^}]*)\}\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)`)
 	jsImportFrom      = relazy.New(`^import\s+(?:type\s+)?(.+?)\s+from\s+['"]([^'"]+)['"]`)
-	jsInlineRequire   = relazy.New(`^require\s*\(\s*['"]([^'"]+)['"]\s*\)$`)
+	jsInlineRequire   = relazy.New(`^(?:require|import)\s*\(\s*['"]([^'"]+)['"]\s*\)$`)
 	jsIdentPath       = relazy.New(`^[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*$`)
 	jsQuoted          = relazy.New(`^['"` + "`" + `]([^'"` + "`" + `$]*)['"` + "`" + `]$`)
 	jsModuleExports   = relazy.New(`^(?:module\.)?exports\s*=\s*([a-zA-Z_$][\w$]*)\s*;?$`)
@@ -104,6 +118,7 @@ func ExpressRouters(src []byte) JSRouters {
 		}
 		out.readImport(t)
 		out.readExport(t)
+		out.readReExport(t)
 		if m := expressRouteStart.FindStringSubmatch(t); m != nil && !expressNoiseReceivers[m[1]] {
 			out.Receivers[i+1] = m[1]
 		}
@@ -138,7 +153,26 @@ func ExpressRouters(src []byte) JSRouters {
 			out.Receivers[line] = recv
 		}
 	}
+	for _, c := range v.allCalls() {
+		if !hono && c.Name != "register" || hono && c.Name != "on" && c.Name != "openapi" || c.RecvStart >= c.NameStart || len(c.Args) < 2 {
+			continue
+		}
+		if recv := lastIdent(v.recv(c)); recv != "" && jsIdentPath.MatchString(v.recv(c)) {
+			if _, seen := out.Receivers[v.line(c.NameStart)]; !seen {
+				out.Receivers[v.line(c.NameStart)] = recv
+			}
+		}
+	}
+	for _, recv := range out.Receivers {
+		if recv == defaultRouter && out.Default == "" {
+			out.Default = defaultRouter
+		}
+	}
 	out.Prefixes, out.Parents = jsInFilePrefixes(out.Mounts, own)
+	out.Made = jsMadeForOthers(string(src), out)
+	out.Autoloads = jsAutoloads(v, consts, out.Imports)
+	out.AutoPrefix = fastifyAutoPrefix.MatchString(string(src))
+	out.Wrapped = jsWrappedPlugin.MatchString(string(src))
 	var registered []JSMount
 	out.plugins, registered = jsPlugins(v, consts, out.Imports)
 	out.Mounts = append(out.Mounts, registered...)
