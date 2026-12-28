@@ -14,10 +14,16 @@ import (
 // " ?" after one whose note says part of it was not read.
 func indexedRoutes(t *testing.T, tree map[string]string) []string {
 	t.Helper()
+	return indexedRoutesIn(t, tree, filepath.Join(t.TempDir(), "index.db"))
+}
+
+// indexedRoutesIn is indexedRoutes with the index at a path of the caller's.
+func indexedRoutesIn(t *testing.T, tree map[string]string, dbPath string) []string {
+	t.Helper()
 	ctx := context.Background()
 	root := t.TempDir()
 	writeTree(t, root, tree)
-	reg, runID, _ := indexTree(t, root, filepath.Join(t.TempDir(), "index.db"))
+	reg, runID, _ := indexTree(t, root, dbPath)
 	eps, err := reg.EndpointReport(ctx, runID)
 	if err != nil {
 		t.Fatal(err)

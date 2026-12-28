@@ -28,6 +28,12 @@ func MountKtorRouters(ctx context.Context, reg *registry.Registry, runID int64) 
 	return mountNativeRouters(ctx, reg, runID, ".kt", `content : "routing" OR content : "route"`, api.KtorRouters)
 }
 
+// MountVaporRouters gives the routes of a RouteCollection the prefix of the
+// builder it is registered on: `app.grouped("api").register(collection: X())`.
+func MountVaporRouters(ctx context.Context, reg *registry.Registry, runID int64) (RouteMountStats, error) {
+	return mountNativeRouters(ctx, reg, runID, ".swift", `content : "register" OR content : "RouteCollection"`, api.VaporRouters)
+}
+
 func mountNativeRouters(ctx context.Context, reg *registry.Registry, runID int64, ext, query string, parse func([]byte) api.NativeRouters) (RouteMountStats, error) {
 	var st RouteMountStats
 	endpoints, err := reg.EndpointsIn(ctx, runID, ext)
@@ -38,9 +44,19 @@ func mountNativeRouters(ctx context.Context, reg *registry.Registry, runID int64
 	if err != nil {
 		return st, err
 	}
+	consts := newRouteConsts(ctx, reg, runID)
+	read := func(file, content string) api.NativeRouters {
+		r := parse([]byte(content))
+		for _, m := range r.Mounts {
+			if strings.Contains(m.Prefix, api.UnreadPart) {
+				return parse([]byte(consts.fill(file, content)))
+			}
+		}
+		return r
+	}
 	parsed := map[string]api.NativeRouters{}
 	for _, f := range files {
-		parsed[f.Path] = parse([]byte(f.Content))
+		parsed[f.Path] = read(f.Path, f.Content)
 	}
 	for _, e := range endpoints {
 		if _, ok := parsed[e.Path]; ok {
@@ -50,7 +66,7 @@ func mountNativeRouters(ctx context.Context, reg *registry.Registry, runID int64
 		if err != nil {
 			return st, err
 		}
-		parsed[e.Path] = parse([]byte(content))
+		parsed[e.Path] = read(e.Path, content)
 	}
 	paths := make([]string, 0, len(parsed))
 	for p := range parsed {
@@ -66,6 +82,7 @@ func mountNativeRouters(ctx context.Context, reg *registry.Registry, runID int64
 
 	incoming := map[mountNode][]mountEdge{}
 	unsure := map[mountNode]bool{}
+	named := map[mountNode]bool{} // something mounts one of its name
 	unsureName := map[string]bool{}
 	for _, p := range paths {
 		if capability.IsTestPath(p) {
@@ -74,6 +91,9 @@ func mountNativeRouters(ctx context.Context, reg *registry.Registry, runID int64
 		for _, m := range parsed[p].Mounts {
 			target, cands := nativeTarget(p, m, parsed, byName)
 			if target == (mountNode{}) {
+				for _, c := range cands {
+					named[c] = true
+				}
 				if m.Prefix != "" && !unsureName[m.Child] {
 					unsureName[m.Child] = true
 					for _, c := range cands {
@@ -93,16 +113,21 @@ func mountNativeRouters(ctx context.Context, reg *registry.Registry, runID int64
 	renames := map[int64]string{}
 	notes := newMountNotes(ctx, reg, runID)
 	for _, e := range endpoints {
-		raw, ok := strings.CutPrefix(e.FQN, e.Path+"#")
+		route, ok := consts.route(e)
 		if !ok {
 			continue
 		}
+		raw := route.sig
 		want := raw
 		node := mountNode{e.Path, parsed[e.Path].Routes[e.Line]}
 		if prefix, ok := mounted[node]; ok {
 			want = underPrefix(raw, prefix)
 		}
-		notes.set(e, raw, mountNote(raw, want, bad[node] || unsure[node] && len(incoming[node]) == 0))
+		note := mountNote(raw, want, bad[node] || unsure[node] && len(incoming[node]) == 0)
+		if note == "" && parsed[e.Path].Unserved[e.Line] && len(incoming[node]) == 0 && !named[node] {
+			note = api.UnfoundMountDoc
+		}
+		notes.set(e, route, note)
 		if want != e.Name {
 			renames[e.ID] = want
 		}

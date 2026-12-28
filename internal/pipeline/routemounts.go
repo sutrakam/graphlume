@@ -100,8 +100,15 @@ func MountPythonRouters(ctx context.Context, reg *registry.Registry, runID int64
 
 	mounted := map[mountNode]string{}
 	bad := map[mountNode]bool{}
+	var reached pyReached
+	consts := newRouteConsts(ctx, reg, runID)
 	if len(mountFiles) > 0 {
-		mounted, bad, st = pythonMountChains(mountFiles, pyFiles)
+		for i, f := range mountFiles {
+			if api.PythonRouters([]byte(f.Content)).Unread() {
+				mountFiles[i].Content = consts.fill(f.Path, f.Content)
+			}
+		}
+		mounted, bad, reached, st = pythonMountChains(mountFiles, pyFiles)
 	}
 
 	src := newPySources(ctx, reg, runID)
@@ -119,10 +126,16 @@ func MountPythonRouters(ctx context.Context, reg *registry.Registry, runID int64
 			}
 		}
 	}
+	// ownPrefix is the prefix a router's declaration gives it.
+	ownPrefix := func(file, router string) string { return src.routers(file).Own[router] }
 	mountedName := func(file string, line int, raw string) string {
 		if recv, ok := receivers[file][line]; ok {
 			if prefix, ok := mounted[mountNode{file, recv}]; ok {
 				if method, p, ok := strings.Cut(raw, " "); ok {
+					if own := ownPrefix(file, recv); own != "" && reached.replaced[mountNode{file, recv}] {
+						// url_prefix= of register_blueprint stands in for it.
+						p = strings.TrimPrefix(p, own)
+					}
 					return method + " " + api.JoinRoutePath(prefix, p)
 				}
 			}
@@ -145,10 +158,11 @@ func MountPythonRouters(ctx context.Context, reg *registry.Registry, runID int64
 		if analyze.IsDerivedEndpointFQN(e.FQN) {
 			continue
 		}
-		raw, ok := analyze.EndpointSignature(e.FQN, e.Path)
+		route, ok := consts.route(e)
 		if !ok {
 			continue
 		}
+		raw := route.sig
 		want := mountedName(e.Path, e.Line, raw)
 		resolvedDoc := e.Doc
 		if list := exp[e.ID]; len(list) > 0 {
@@ -185,7 +199,15 @@ func MountPythonRouters(ctx context.Context, reg *registry.Registry, runID int64
 		if resolvedDoc != e.Doc {
 			docs[e.ID] = resolvedDoc
 		}
-		notes.set(e, raw, mountNote(raw, want, len(exp[e.ID]) == 0 && bad[mountNode{e.Path, receivers[e.Path][e.Line]}]))
+		note := mountNote(raw, want, len(exp[e.ID]) == 0 && bad[mountNode{e.Path, receivers[e.Path][e.Line]}])
+		if note == "" && len(exp[e.ID]) == 0 && !capability.IsTestPath(e.Path) {
+			info := src.routers(e.Path)
+			node := mountNode{e.Path, info.Receivers[e.Line]}
+			if _, router := info.Own[node.variable]; router && !reached.nodes[node] {
+				note = api.UnfoundMountDoc
+			}
+		}
+		notes.set(e, route, note)
 		if want != e.Name {
 			renames[e.ID] = want
 		}
@@ -213,15 +235,22 @@ func MountPythonRouters(ctx context.Context, reg *registry.Registry, runID int64
 // pythonMountPrefixes resolves every cross-file mount and returns, for each
 // mounted router, the prefix its routes gain.
 func pythonMountPrefixes(mountFiles []registry.FileText, pyFiles []string) (map[mountNode]string, RouteMountStats) {
-	out, _, st := pythonMountChains(mountFiles, pyFiles)
+	out, _, _, st := pythonMountChains(mountFiles, pyFiles)
 	return out, st
+}
+
+// pyReached is what the mounts of a run say beside the prefixes: the routers
+// something mounts, and those whose own prefix a mount replaces.
+type pyReached struct {
+	nodes, replaced map[mountNode]bool
 }
 
 // pythonMountChains is pythonMountPrefixes with the routers whose prefix is
 // ambiguous (mounted under two, or through a cycle) named as well.
-func pythonMountChains(mountFiles []registry.FileText, pyFiles []string) (map[mountNode]string, map[mountNode]bool, RouteMountStats) {
+func pythonMountChains(mountFiles []registry.FileText, pyFiles []string) (map[mountNode]string, map[mountNode]bool, pyReached, RouteMountStats) {
 	var st RouteMountStats
 	incoming := map[mountNode][]mountEdge{}
+	reached := pyReached{map[mountNode]bool{}, map[mountNode]bool{}}
 	for _, f := range mountFiles {
 		// A test builds its own app and mounts the router under it, often at
 		// another prefix. That is not how the service serves it, and counting
@@ -236,6 +265,13 @@ func pythonMountChains(mountFiles []registry.FileText, pyFiles []string) (map[mo
 				mod, variable, ok = info.ResolveMountTarget(m.Child)
 			}
 			if !ok {
+				// A router of the same file: Extract gave it the prefixes of
+				// this file, and it has those of its parent's own mounts.
+				child, parent := mountNode{f.Path, m.Child}, mountNode{f.Path, m.Parent}
+				reached.nodes[child] = true
+				if _, router := info.Own[m.Child]; router && child != parent {
+					incoming[child] = append(incoming[child], mountEdge{parent: parent})
+				}
 				continue
 			}
 			target, tie := resolvePyModule(f.Path, mod, pyFiles)
@@ -249,6 +285,8 @@ func pythonMountChains(mountFiles []registry.FileText, pyFiles []string) (map[mo
 				continue // a router of the same file: Extract applied it
 			}
 			child := mountNode{target, variable}
+			reached.nodes[child] = true
+			reached.replaced[child] = reached.replaced[child] || m.Replaces
 			incoming[child] = append(incoming[child], mountEdge{
 				parent: mountNode{f.Path, m.Parent},
 				prefix: joinPrefix(info.Prefixes[m.Parent], m.Prefix),
@@ -256,7 +294,8 @@ func pythonMountChains(mountFiles []registry.FileText, pyFiles []string) (map[mo
 		}
 	}
 
-	return resolveMountChainsFull(incoming, st)
+	mounted, bad, st := resolveMountChainsFull(incoming, st)
+	return mounted, bad, reached, st
 }
 
 func nodesOf(mounted map[mountNode]string) map[mountNode]bool {
@@ -461,11 +500,16 @@ func MountExpressRouters(ctx context.Context, reg *registry.Registry, runID int6
 		parsed[file] = r
 		return r
 	}
-	for _, mf := range mountFiles {
-		parsed[mf.Path] = api.ExpressRouters([]byte(mf.Content))
+	consts := newRouteConsts(ctx, reg, runID)
+	for i, mf := range mountFiles {
+		if jsNamedPrefix.MatchString(mf.Content) {
+			mountFiles[i].Content = consts.fill(mf.Path, mf.Content)
+		}
+		parsed[mf.Path] = api.ExpressRouters([]byte(mountFiles[i].Content))
 	}
 
 	mounted, bad := map[mountNode]string{}, map[mountNode]bool{}
+	incoming := map[mountNode][]mountEdge{}
 	if len(mountFiles) > 0 {
 		paths, err := reg.FilePaths(ctx, runID)
 		if err != nil {
@@ -479,7 +523,6 @@ func MountExpressRouters(ctx context.Context, reg *registry.Registry, runID int6
 		}
 		sort.Strings(jsFiles)
 
-		incoming := map[mountNode][]mountEdge{}
 		for _, mf := range mountFiles {
 			if capability.IsTestPath(mf.Path) {
 				continue // a test's own app, not where the service serves the router
@@ -494,6 +537,7 @@ func MountExpressRouters(ctx context.Context, reg *registry.Registry, runID int6
 				if target == "" || target == mf.Path {
 					continue
 				}
+				target, export = passedOn(target, export, jsFiles, read)
 				variable := read(target).RouterFor(export)
 				if variable == "" || m.Plugin {
 					variable = anyRouter
@@ -505,11 +549,27 @@ func MountExpressRouters(ctx context.Context, reg *registry.Registry, runID int6
 					}
 					return read(from).ExportedConst(imp, member)
 				})
+				if m.Plugin && read(target).Wrapped {
+					prefix = "" // fastify-plugin breaks the encapsulation a prefix needs
+				}
 				child := mountNode{target, variable}
 				incoming[child] = append(incoming[child], mountEdge{
 					parent: mountNode{mf.Path, m.Parent},
 					prefix: joinPrefix(info.Prefixes[m.Parent], prefix),
 				})
+			}
+			for _, a := range info.Autoloads {
+				for _, target := range autoloaded(mf.Path, a, jsFiles) {
+					prefix := a.PrefixOf(strings.TrimPrefix(target, autoloadDir(mf.Path, a)+"/"), read(target).AutoPrefix)
+					if read(target).Wrapped {
+						prefix = ""
+					}
+					child := mountNode{target, anyRouter}
+					incoming[child] = append(incoming[child], mountEdge{
+						parent: mountNode{mf.Path, a.Parent},
+						prefix: joinPrefix(info.Prefixes[a.Parent], prefix),
+					})
+				}
 			}
 		}
 		// A router mounted on another of its own file is served wherever that
@@ -527,6 +587,10 @@ func MountExpressRouters(ctx context.Context, reg *registry.Registry, runID int6
 		mounted, bad, st = resolveMountChainsFull(incoming, st)
 	}
 
+	inApp, err := nestModulePrefixes(ctx, reg, runID, endpoints)
+	if err != nil {
+		return st, err
+	}
 	nest, nestUnsure, nestAmbiguous, err := nestGlobalPrefixes(ctx, reg, runID, endpoints)
 	if err != nil {
 		return st, err
@@ -536,19 +600,27 @@ func MountExpressRouters(ctx context.Context, reg *registry.Registry, runID int6
 
 	renames := map[int64]string{}
 	for _, e := range endpoints {
-		raw, ok := strings.CutPrefix(e.FQN, e.Path+"#")
+		route, ok := consts.route(e)
 		if !ok {
 			continue
 		}
+		raw := route.sig
 		want := raw
 		prefix, several := expressPrefixFor(mounted, bad, read, e)
 		if prefix != "" {
 			want = underPrefix(raw, prefix)
 		}
+		if prefix := inApp.prefix(e); prefix != "" {
+			want = underPrefix(want, prefix)
+		}
 		if prefix, ok := nest[e.Path]; ok {
 			want = underPrefix(want, prefix)
 		}
-		notes.set(e, raw, mountNote(raw, want, several || nestUnsure[e.Path]))
+		note := mountNote(raw, want, several || nestUnsure[e.Path] || inApp.unsure(e))
+		if note == "" && want == raw && neverMounted(read, incoming, e) {
+			note = api.UnfoundMountDoc
+		}
+		notes.set(e, route, note)
 		if want != e.Name {
 			renames[e.ID] = want
 		}
@@ -581,6 +653,92 @@ func expressPrefixFor(mounted map[mountNode]string, bad map[mountNode]bool, read
 	n := mountNode{e.Path, anyRouter}
 	return mounted[n], bad[n]
 }
+
+// passedOn follows an export to the module that declares it, through modules
+// that only pass it on (a routes/index.ts).
+func passedOn(file, export string, jsFiles []string, read func(string) api.JSRouters) (string, string) {
+	for hop := 0; hop < maxConstHops; hop++ {
+		from, ok, stars := read(file).PassedOn(export)
+		if !ok {
+			found := ""
+			for _, s := range stars {
+				if t := api.ResolveJSModulePath(file, s, jsFiles); t != "" && t != file && read(t).RouterFor(export) != "" {
+					if found != "" {
+						return file, export
+					}
+					found = t
+				}
+			}
+			if found == "" {
+				return file, export
+			}
+			file = found
+			continue
+		}
+		next := api.ResolveJSModulePath(file, from.Module, jsFiles)
+		if next == "" || next == file {
+			return file, export
+		}
+		file, export = next, from.Name
+	}
+	return file, export
+}
+
+func autoloadDir(from string, a api.JSAutoload) string { return path.Join(path.Dir(from), a.Dir) }
+
+// autoloaded is the plugin files @fastify/autoload takes from a directory: of
+// one holding an index file, that file only.
+func autoloaded(from string, a api.JSAutoload, jsFiles []string) []string {
+	dir := autoloadDir(from, a)
+	if dir == "." || strings.HasPrefix(dir, "..") {
+		return nil
+	}
+	index := map[string]bool{}
+	var under []string
+	for _, f := range jsFiles {
+		if strings.HasPrefix(f, dir+"/") && f != from && !capability.IsTestPath(f) {
+			under = append(under, f)
+			if base := path.Base(f); strings.TrimSuffix(base, path.Ext(base)) == "index" {
+				index[path.Dir(f)] = true
+			}
+		}
+	}
+	var out []string
+	for _, f := range under {
+		base := path.Base(f)
+		if !index[path.Dir(f)] || strings.TrimSuffix(base, path.Ext(base)) == "index" {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// neverMounted reports whether a route's router is made for another file to
+// mount and no code of the run mounts it: the prefix it is served under, if
+// any, is not known.
+func neverMounted(read func(string) api.JSRouters, incoming map[mountNode][]mountEdge, e registry.EndpointRow) bool {
+	info := read(e.Path)
+	root := info.Receivers[e.Line]
+	for i := 0; i < 32; i++ {
+		up, ok := info.Parents[root]
+		if !ok {
+			break
+		}
+		root = up
+	}
+	if !info.Made[root] {
+		return false
+	}
+	for _, name := range []string{root, anyRouter} {
+		if len(incoming[mountNode{e.Path, name}]) > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// jsNamedPrefix is a mount whose first argument, or prefix option, is a name.
+var jsNamedPrefix = regexp.MustCompile("\\.(?:use|route|basePath|prefix|setGlobalPrefix)\\s*\\(\\s*[A-Za-z_$`][^()]*,|\\.(?:basePath|prefix|setGlobalPrefix)\\s*\\(\\s*[A-Za-z_$`]|\\bprefix\\s*:\\s*[A-Za-z_$`]")
 
 func mountedFile(mounted map[mountNode]string, bad map[mountNode]bool, file string) bool {
 	for n := range mounted {

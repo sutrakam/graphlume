@@ -46,15 +46,29 @@ func MountPHPRoutes(ctx context.Context, reg *registry.Registry, runID int64) (R
 		found     bool
 	}
 	byFile := map[string]pick{}
-	prefixOf := func(file string) (string, bool) {
+	visiting := map[string]bool{}
+	var prefixOf func(file string) (string, bool)
+	prefixOf = func(file string) (string, bool) {
 		if p, ok := byFile[file]; ok {
 			return p.prefix, !p.ambiguous && p.prefix != ""
 		}
 		var got pick
 		seen := false
 		for _, m := range mounts {
-			if !m.PHPMountCovers(file) {
+			if !m.PHPMountCovers(file) || m.From == file {
 				continue
+			}
+			if m.From != "" && !visiting[file] {
+				// A routes file loaded by another is served below what loads
+				// that one.
+				visiting[file] = true
+				above, ok := prefixOf(m.From)
+				delete(visiting, file)
+				if ok {
+					m.Prefix = api.JoinRoutePath(above, m.Prefix)
+				}
+				got.ambiguous = got.ambiguous || byFile[m.From].ambiguous
+				m.Literal = m.Literal && (byFile[m.From].literal || !api.IsLaravelAPIRoutesFile(file))
 			}
 			switch {
 			case !seen:
@@ -89,6 +103,7 @@ func MountPHPRoutes(ctx context.Context, reg *registry.Registry, runID int64) (R
 		return byFile[file].literal
 	}
 	notes := newMountNotes(ctx, reg, runID)
+	consts := newRouteConsts(ctx, reg, runID)
 	renames := map[int64]string{}
 	for _, e := range endpoints {
 		if api.IsLaravelAPIRoutesFile(e.Path) && !analyze.IsDerivedEndpointFQN(e.FQN) && e.Confidence.Valid() {
@@ -103,10 +118,11 @@ func MountPHPRoutes(ctx context.Context, reg *registry.Registry, runID int64) (R
 		if analyze.IsDerivedEndpointFQN(e.FQN) {
 			continue
 		}
-		raw, ok := analyze.EndpointSignature(e.FQN, e.Path)
+		route, ok := consts.route(e)
 		if !ok {
 			continue
 		}
+		raw := route.sig
 		want := raw
 		if prefix, ok := prefixOf(e.Path); ok {
 			want = underPrefix(raw, prefix)
@@ -115,7 +131,7 @@ func MountPHPRoutes(ctx context.Context, reg *registry.Registry, runID int64) (R
 		if note == api.UnreadMountDoc && !byFile[e.Path].found {
 			note = api.UnfoundLoaderDoc
 		}
-		notes.set(e, raw, note)
+		notes.set(e, route, note)
 		if want != e.Name {
 			renames[e.ID] = want
 		}

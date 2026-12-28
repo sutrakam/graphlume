@@ -57,3 +57,18 @@ func (r *Registry) FilesMatchingIn(ctx context.Context, runID int64, ext, query 
 	}
 	return out, rows.Err()
 }
+
+// CountUnreadRoutes is how many endpoints of the run show, in the route their
+// own file declares, a part that was not read: mark, or a name kept as it is written.
+func (r *Registry) CountUnreadRoutes(ctx context.Context, runID int64, mark string) (int, error) {
+	var n int
+	err := r.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM symbols
+		 WHERE index_run_id = ? AND kind = ? AND kind IN ('endpoint', 'event', 'table', 'package')
+		   AND (instr(fqn, ?) > 0 OR instr(fqn, '${') > 0 OR fqn GLOB '*{[A-Z]*' OR fqn GLOB '*{[a-z_]*.[A-Za-z]*}*')`,
+		runID, string(model.KindEndpoint), mark).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("registry: unread routes: %w", err)
+	}
+	return n, nil
+}

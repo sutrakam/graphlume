@@ -46,7 +46,26 @@ func mountNote(raw, want string, several bool) string {
 // set gives an endpoint a mount note, or takes the one it has away. What the
 // route's own file says about it is never overwritten: that route is already
 // noted and already below high.
-func (n *mountNotes) set(e registry.EndpointRow, raw, note string) {
+func (n *mountNotes) set(e registry.EndpointRow, route rawRoute, note string) {
+	if route.reread {
+		// Its file's own note is worked out again with the constants of other
+		// files, and stands above a mount's.
+		doc, conf := route.doc, route.conf
+		if doc == "" && note != "" {
+			doc = note
+			if conf == model.ConfidenceHigh {
+				conf = model.ConfidenceMedium
+			}
+		}
+		if doc != e.Doc {
+			n.docs[e.ID] = doc
+		}
+		if conf != e.Confidence {
+			n.confs[e.ID] = conf
+		}
+		return
+	}
+	raw := route.sig
 	if e.Doc != "" && !api.IsMountNote(e.Doc) {
 		return
 	}
