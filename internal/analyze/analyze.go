@@ -202,6 +202,13 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 	// later router's route is qualified by its router. The same route declared
 	// twice on one router is one endpoint, collapsed by FQN below.
 	routerOf := map[string]string{}
+	// Two routes whose paths were not read look alike ("GET /…") and are not
+	// the same one: their handlers tell them apart, and after that their order.
+	type unread struct {
+		handler string
+		line    int
+	}
+	unreadOf := map[string]unread{}
 	// A handler written as a function literal gets a function symbol of its
 	// own, once per literal: two routes may share one literal.
 	inline := map[[2]int]string{}
@@ -250,6 +257,22 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 			routerOf[sig] = route.Router
 		} else if route.Router != first && route.Router != "" {
 			fqn = QualifiedEndpointFQN(path, sig, route.Router)
+		}
+		if route.Unresolved != "" && route.Handler != "" {
+			this := unread{route.Handler, route.Line}
+			if first, seen := unreadOf[fqn]; seen && first != this {
+				by := strings.TrimSpace(route.Router + " " + route.Handler)
+				if route.Handler != first.handler {
+					fqn = QualifiedEndpointFQN(path, sig, by)
+				}
+				for n := 2; ; n++ {
+					if at, taken := unreadOf[fqn]; !taken || at == this {
+						break
+					}
+					fqn = QualifiedEndpointFQN(path, sig, by+" "+strconv.Itoa(n))
+				}
+			}
+			unreadOf[fqn] = this
 		}
 		doc := route.Unresolved
 		if route.Runtime {
