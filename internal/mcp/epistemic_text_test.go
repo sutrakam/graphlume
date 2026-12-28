@@ -48,7 +48,8 @@ func TestExactYieldsToPoorCoverage(t *testing.T) {
 
 func TestTrustNamesRepositoryStrings(t *testing.T) {
 	parallelTest(t)
-	raw, err := json.Marshal(Response{Summary: "x"})
+	raw, err := json.Marshal(Response{Summary: "x", Codeowners: []string{"@core"}, RequiredReviewers: []string{"@core"},
+		Flow: &FlowVerdict{}, Boundary: &BoundaryReport{}, LexicalCandidates: []LexicalCandidate{{Path: "a.go"}}})
 	if err != nil {
 		t.Fatal(err)
 	}

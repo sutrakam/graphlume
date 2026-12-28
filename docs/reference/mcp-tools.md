@@ -1780,8 +1780,8 @@ The last two are a text check of the kind described under "A function passed as 
 An answer that does not carry every row says how many exist and what to pass next:
 
 ```text
-truncated: showing rows 1-25 of 125 caller(s), so 100 are not shown here. Pass offset=25 to read on (limit accepts up to 200)
-next_cursor: AWQCBtGr8pSloI6KwwGxFCc4cFV9qgAkZHc_SqdF (pass it as cursor to read on; it is refused only if the row it continues after is gone)
+truncated: showing rows 1-25 of 125 caller(s). Pass offset=25 to read on (limit up to 200)
+next_cursor: AWQCBtGr8pSloI6KwwGxFCc4cFV9qgAkZHc_SqdF (pass it as cursor to read on)
 ```
 
 `next_cursor` (also a field of the structured answer) carries the next offset and the row it continues after (the last row of the page: its kind, name, path and line), under an HMAC with a key the server makes when it starts. Pass it back as `cursor` with the same other arguments. An offset reads whatever the index holds when the next page is asked for, so a re-index or an incremental update in between skips or repeats rows without a word. A cursor resumes after its row instead: an edit that does not touch the rows being paged, or a re-index that keeps them, does not refuse it, and where the whole answer is held in memory rows added or removed ahead of the row do not matter. It is refused only when the row is gone:

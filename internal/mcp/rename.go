@@ -197,13 +197,14 @@ type refLookup struct {
 type textCheck int
 
 const (
-	// noTextCheck: the answer has a check of its own (rename), or none that
-	// would hold (writers: the text does not tell a write from a read).
+	// noTextCheck: the answer has a check of its own (rename).
 	noTextCheck textCheck = iota
 	// checkCalls: for callers, a function passed as a value.
 	checkCalls
 	// checkUses: for references, any use of any kind of symbol.
 	checkUses
+	// checkWrites: for writers, any assignment to the target.
+	checkWrites
 )
 
 // referencesFor selects a definition and fetches one page of what points at
@@ -249,6 +250,12 @@ func (s *Server) referencesFor(
 			sc, r, _ := failFrom(terr, "listing test files failed: %v", terr)
 			return refLookup{Resp: r, Target: target, RunID: runID, Status: status}, sc
 		}
+	}
+	if check != noTextCheck && !q.ExcludeTests {
+		// Production code first: the rows before the first page's cut are the
+		// ones read, and a list cut there held tests alone. Without the list the
+		// order is by confidence, which is no error.
+		filter.TestFiles, _ = s.testFiles(ctx, runID)
 	}
 	limit, offset := page.window()
 	incoming, total, ierr := s.deps.Registry.EdgePage(ctx, runID, target.ID, true, limit, offset, filter)
@@ -347,8 +354,11 @@ func (s *Server) referencesFor(
 		// reference list by every use nothing recorded. The target's own name is
 		// checked; there is no path to walk here.
 		look := s.capDeps.ValueUse
-		if check == checkUses {
+		switch check {
+		case checkUses:
 			look = s.capDeps.SymbolUse
+		case checkWrites:
+			look = s.capDeps.WriteUse
 		}
 		vu, verr := look(ctx, runID, capability.TargetFromCandidate(q.Name, target), nil, nil)
 		if verr != nil {

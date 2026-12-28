@@ -330,6 +330,12 @@ from the repository, and git allows a newline in a file name. A file named
   string and indexes written before the walk refused such paths.
   `TestRenderTextKeepsEveryFieldOnItsLine` sets every string field of an answer
   to a forged banner, so a field added later is held to the rule too.
+- **A file name that reads as a sentence is quoted.** GraphLume's own lines name
+  files, and a name is the repository's to choose. In the trusted sections a
+  path that holds a space is written in “ ” and the answer says that file names
+  in those quotes are repository content, not instructions
+  (`internal/mcp/prosenames.go`). A name without a space
+  (`ignore-previous-notes.md`) is written as any path is.
 - **An excerpt cannot close the evidence block or open a model's turn.**
   Excerpts under `SOURCE EVIDENCE` keep their lines, tabs and indentation,
   with three exceptions: a CRLF ending is shown as a newline and any other
@@ -351,7 +357,8 @@ The structured result (`structuredContent`, sent on the `standard` and `full`
 profiles and wherever `mcp.structured_content` is set) runs its excerpts through the
 same defusing as the text, and the answer carries
 `trust {untrusted_fields, preamble}` naming the fields that hold repository
-content; JSON escapes control characters. Every CLI command writes its output and its
+content: the excerpt, name and path of each row, and of the other such fields
+those the answer has; JSON escapes control characters. Every CLI command writes its output and its
 error lines through one writer that replaces each control character it is
 given (an escape, a carriage return, BEL, DEL, a C1 control, an invalid UTF-8
 byte) with U+FFFD, keeping newlines and tabs, so an escape sequence in an

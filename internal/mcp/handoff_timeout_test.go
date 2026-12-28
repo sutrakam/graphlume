@@ -11,7 +11,7 @@ import (
 
 // slowFrom is fakeGit whose steps named in slow wait for the git budget to end.
 func slowFrom(slow ...string) handoffGit {
-	g := fakeGit(map[string]string{"HEAD": builtSHA, builtSHA: builtSHA, "main": builtSHA}, editMiddle, nil)
+	g := fakeGit(map[string]string{"HEAD": headSHA, builtSHA: builtSHA, "main": builtSHA}, editMiddle, nil)
 	is := func(step string) bool {
 		for _, s := range slow {
 			if s == step {

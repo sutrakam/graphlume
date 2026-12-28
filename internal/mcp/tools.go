@@ -12,6 +12,7 @@ import (
 	"github.com/sutrakam/graphlume/internal/capability"
 	"github.com/sutrakam/graphlume/internal/config"
 	"github.com/sutrakam/graphlume/internal/diffmini"
+	"github.com/sutrakam/graphlume/internal/parse"
 	"github.com/sutrakam/graphlume/internal/prune"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/internal/security"
@@ -1596,7 +1597,7 @@ func (s *Server) relationshipQueryOf(ctx context.Context, req *sdk.CallToolReque
 	case callersOnly:
 		check = checkCalls
 	case len(kinds) > 0:
-		check = noTextCheck
+		check = checkWrites
 	}
 	lookup, shortCircuit := s.referencesFor(ctx, req, q, minConf, kinds, page, check)
 	if shortCircuit != nil {
@@ -1678,6 +1679,11 @@ func (s *Server) relationshipQueryOf(ctx context.Context, req *sdk.CallToolReque
 					"Use references to see them.",
 				notCalls, filtered, others))
 		}
+	}
+
+	if check == checkWrites && !parse.RecordsWrites(target.Language) {
+		resp.Notes = append(resp.Notes, fmt.Sprintf("Assignments are not extracted from %s, so no writer is recorded for it: "+
+			"what is known of them here comes from a search of the text.", capability.DisplayLanguage(target.Language)))
 	}
 
 	resp.Notes = append(resp.Notes, s.declaredNotes(ctx, runID)...)

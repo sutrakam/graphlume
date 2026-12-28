@@ -96,7 +96,7 @@ func (s *Server) findTestsForFiles(ctx stdctx.Context, req *sdk.CallToolRequest,
 	best := map[string]tests.TestHit{}
 	var order []string
 	reached := 0
-	var unfinished []string
+	var unfinished, unread []string
 	for _, sy := range syms {
 		tgt := capability.Target{
 			Query: sy.Name, SymbolID: sy.ID, Name: sy.Name, FQN: sy.FQN, Kind: string(sy.Kind),
@@ -113,6 +113,8 @@ func (s *Server) findTestsForFiles(ctx stdctx.Context, req *sdk.CallToolRequest,
 			reached++
 		} else if rep.ValueUse.Unfinished() {
 			unfinished = append(unfinished, sy.Name)
+		} else if !rep.ValueUse.Settled() && !rep.ValueUse.Any() {
+			unread = append(unread, sy.Name)
 		}
 		for _, h := range runnable {
 			k := symbolKey(h.Symbol)
@@ -141,6 +143,10 @@ func (s *Server) findTestsForFiles(ctx stdctx.Context, req *sdk.CallToolRequest,
 	if n := len(unfinished); n > 0 {
 		resp.Summary += fmt.Sprintf(" Whether a test reaches %d of the others is NOT KNOWN: the search for uses of them that "+
 			"are not recorded as calls stopped at its time limit (%s).", n, firstNames(unfinished, 3))
+	}
+	if n := len(unread); n > 0 {
+		resp.Summary += fmt.Sprintf(" Whether a test reaches %d of the others is NOT KNOWN: a name was not checked for uses that "+
+			"are not recorded as calls (%s).", n, firstNames(unread, 3))
 	}
 	resp.Notes = append(resp.Notes, notes...)
 	if len(syms) == 0 {

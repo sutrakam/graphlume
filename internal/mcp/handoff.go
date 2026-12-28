@@ -543,6 +543,17 @@ func (s *Server) handoffDiff(ctx context.Context, runID int64, root, base string
 		}
 		return err.Error()
 	}
+	// status (for untracked files) needs no revision, and it and the diff each
+	// walk the tree: it runs beside the reads below. All are read-only.
+	type statusResult struct {
+		entries []acquiregit.StatusEntry
+		err     error
+	}
+	statusDone := make(chan statusResult, 1)
+	go func() {
+		entries, _, err := g.status(gitCtx, root)
+		statusDone <- statusResult{entries, err}
+	}()
 	explicit := base != ""
 	head, herr := g.revParse(gitCtx, root, "HEAD")
 	if herr == nil {
@@ -561,14 +572,18 @@ func (s *Server) handoffDiff(ctx context.Context, runID int64, root, base string
 			base = "HEAD"
 		}
 	}
-	baseSHA, berr := g.revParse(gitCtx, root, base)
+	// HEAD was just resolved; an index built at it needs no second git.
+	baseSHA, berr := head, herr
+	if base != "HEAD" && (herr != nil || base != head) {
+		baseSHA, berr = g.revParse(gitCtx, root, base)
+	}
 	if berr != nil && !late(berr) && base == c.BuiltAtSHA && base != "" {
 		// The built revision is gone (rebased, or a shallow clone). HEAD
 		// still says what changed, but not where in the index.
 		c.Caveats = append(c.Caveats, fmt.Sprintf("The revision the index was built at (%s) is not in this repository: %v. "+
 			"Diffing against HEAD instead.", shortSHA(base), berr))
 		base = "HEAD"
-		baseSHA, berr = g.revParse(gitCtx, root, base)
+		baseSHA, berr = head, herr
 	}
 	c.BaseRef = base
 	if berr != nil && explicit && herr == nil && !late(berr) {
@@ -581,17 +596,6 @@ func (s *Server) handoffDiff(ctx context.Context, runID int64, root, base string
 		return nil, nil
 	}
 
-	// status (for untracked files) and diff each walk the tree: run them
-	// side by side. Both are read-only.
-	type statusResult struct {
-		entries []acquiregit.StatusEntry
-		err     error
-	}
-	statusDone := make(chan statusResult, 1)
-	go func() {
-		entries, _, err := g.status(gitCtx, root)
-		statusDone <- statusResult{entries, err}
-	}()
 	diffOut, err := g.diff(gitCtx, root, baseSHA)
 	if st := <-statusDone; st.err != nil {
 		c.statusFailed = true

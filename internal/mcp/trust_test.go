@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -92,5 +93,24 @@ func TestReportJSONWrapped(t *testing.T) {
 	fields, _ := tr["untrusted_fields"].([]any)
 	if len(fields) == 0 || fields[0] != "report.evidence" {
 		t.Errorf("trust = %v, want untrusted_fields [report.evidence]", env["trust"])
+	}
+}
+
+// The trust block names a field that is not one of the rows' only when the
+// answer has it, and the names and paths of the rows always.
+func TestTrustNamesTheFieldsTheAnswerHas(t *testing.T) {
+	parallelTest(t)
+	plain := strings.Join((&Response{}).untrustedFields(), " ")
+	if plain != "items[].excerpt items[].name items[].path" {
+		t.Errorf("an answer of rows alone names %q", plain)
+	}
+	full := (&Response{Codeowners: []string{"@a"}, Flow: &FlowVerdict{}, BatchItems: []BatchItemDetail{{}}}).untrustedFields()
+	for _, want := range []string{"codeowners[]", "flow.gaps[]", "batch_items[].boundary.sites[].call"} {
+		if !slices.Contains(full, want) {
+			t.Errorf("%s is not named: %v", want, full)
+		}
+	}
+	if slices.Contains(full, "boundary.sites[].in") {
+		t.Errorf("a field the answer lacks is named: %v", full)
 	}
 }

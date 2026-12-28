@@ -721,8 +721,8 @@ func TestListToolsSayHowManyRowsExistAndHowToReadOn(t *testing.T) {
 		t.Errorf("first line does not give the total and say rows were cut: %q", first)
 	}
 	for _, want := range []string{
-		"showing rows 1-25 of 180 caller(s), so 155 are not shown here",
-		"Pass offset=25 to read on", "limit accepts up to 200",
+		"showing rows 1-25 of 180 caller(s)",
+		"Pass offset=25 to read on", "limit up to 200",
 		"verdict: incomplete",
 	} {
 		if !strings.Contains(text, want) {

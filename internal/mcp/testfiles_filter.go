@@ -10,7 +10,7 @@ import (
 // testFiles lists the run's files that capability.IsTestPath reads as test
 // code, for registry.EdgeFilter.ExcludeFiles.
 func (s *Server) testFiles(ctx context.Context, runID int64) ([]string, error) {
-	files, err := s.deps.Registry.Files(ctx, runID)
+	files, err := s.indexFileList(ctx, runID)
 	if err != nil {
 		return nil, fmt.Errorf("list files: %w", err)
 	}

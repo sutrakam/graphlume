@@ -115,8 +115,13 @@ func TestTestsKeepsItsRowsWhenTheRunCommandIsLong(t *testing.T) {
 	if r.Page == nil || r.Page.Total != 500 || r.Page.Returned == 0 || strings.Contains(text, "smaller offset") {
 		t.Fatalf("want a first page of 500 tests, got %+v:\n%s", r.Page, firstLines(text, 12))
 	}
-	if r.TestPlan == nil || len(r.TestPlan.Commands) != 1 || len(r.TestPlan.Commands[0].Tests) != 500 {
-		t.Fatalf("test_plan does not carry the whole command: %+v", r.TestPlan)
+	if r.TestPlan == nil || len(r.TestPlan.Commands) != 1 || r.TestPlan.Commands[0].TestsTotal != 500 {
+		t.Fatalf("test_plan does not carry the command: %+v", r.TestPlan)
+	}
+	// The command names every test; the list beside it only the first ones.
+	c := r.TestPlan.Commands[0]
+	if n := strings.Count(c.Command, "|") + 1; n != 500 || len(c.Tests) != maxPlanNames {
+		t.Errorf("the command names %d tests and lists %d beside it, want 500 and %d", n, len(c.Tests), maxPlanNames)
 	}
 	for _, n := range r.Notes {
 		if strings.HasPrefix(n, "Run: ") && (len(n) > 1024 || !strings.Contains(n, "test_plan.commands[0]")) {

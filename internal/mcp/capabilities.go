@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/sutrakam/graphlume/internal/capability"
 	"github.com/sutrakam/graphlume/internal/capability/dryrun"
@@ -1054,6 +1055,8 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 			where, strings.TrimSuffix(rep.Undetermined, "."))
 	case rep.Untested && rep.ValueUse.Unfinished():
 		resp.Summary = fmt.Sprintf("%s: no test found, and whether one reaches it is NOT KNOWN.", where)
+	case rep.Untested && !rep.ValueUse.Settled() && !rep.ValueUse.Any():
+		resp.Summary = fmt.Sprintf("%s: no test found, and whether one reaches it is NOT KNOWN (see the note on what was not checked).", where)
 	case rep.Untested && rep.ValueUse.Any():
 		// The same refusal for the same reason: a test that reaches the symbol
 		// through a function passed as a value leaves no edge, and the name
@@ -1148,6 +1151,9 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 		resp.Notes = append(resp.Notes,
 			"No test was found by a call edge, a naming convention or a sibling test file. Whether one "+
 				"reaches the symbol is not known: "+rep.ValueUse.Detail()+" Do not read this as untested.")
+	case rep.Untested && !rep.ValueUse.Settled():
+		resp.Notes = append(resp.Notes,
+			"No test was found by a call edge, a naming convention or a sibling test file. Do not read this as untested.")
 	case rep.Untested:
 		resp.Notes = append(resp.Notes,
 			"No tests found for this symbol. That is a positive finding — but it is bounded "+
@@ -1182,6 +1188,11 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 // text alone, replaced by one that runs more than those tests.
 const maxRunCommandBytes = 400
 
+// maxPlanNames is how many test names each command of a plan lists beside the
+// command, in the answer sent to a client. The command holds the names again,
+// and on a widely used symbol the two were 150 KB beside 12 KB of text.
+const maxPlanNames = 50
+
 // maxUnplannedNotes is how many "run by hand" notes an answer carries, and
 // maxUnplannedFiles how many files the last of them names for the rest.
 const (
@@ -1204,9 +1215,9 @@ func (s *Server) runNotes(plan tests.TestPlan, onAnswer bool) []string {
 		case !inPlan:
 			rows := ""
 			if onAnswer {
-				rows = ", and the rows name each"
+				rows = "; the rows name each"
 			}
-			line = fmt.Sprintf("%s (this also runs other tests beside them: a command for these alone takes %d bytes%s)",
+			line = fmt.Sprintf("%s (runs other tests too: these alone take %d bytes%s)",
 				c.Wider(maxRunCommandBytes), len(line), rows)
 		default:
 			line = fmt.Sprintf("%s (shortened from %d bytes: the whole command is test_plan.commands[%d] in the "+
@@ -1358,7 +1369,14 @@ func (s *Server) planChange(ctx stdctx.Context, req *sdk.CallToolRequest, args p
 	s.applyCoverage(resp, cov, "the change plan")
 
 	if len(plan.AffectedTests) > 0 {
-		resp.Notes = append(resp.Notes, fmt.Sprintf("Covering tests to execute: %s", strings.Join(plan.AffectedTests, ", ")))
+		listed := plan.AffectedTests[:min(len(plan.AffectedTests), maxPlanTestFiles)]
+		note := "Covering tests to execute: " + strings.Join(listed, ", ")
+		if n := len(plan.AffectedTests) - len(listed); n > 0 {
+			// Named one by one, 560 files were 95% of the answer.
+			note += fmt.Sprintf(", and %d more test file(s). Ask tests about %s, and about a caller you change, for theirs and the commands that run them.",
+				n, plan.Target.Name)
+		}
+		resp.Notes = append(resp.Notes, note)
 	}
 	if plan.ValueUse.Any() && len(plan.AffectedTests) == 0 {
 		resp.Notes = append(resp.Notes,
@@ -1375,9 +1393,46 @@ func (s *Server) planChange(ctx stdctx.Context, req *sdk.CallToolRequest, args p
 	return s.reply(ctx, req, resp)
 }
 
+// maxPlanTestFiles is how many covering test files a plan names.
+const maxPlanTestFiles = 10
+
 type blindspotArgs struct {
 	Kind string `json:"kind,omitempty" jsonschema:"Keep one category, a page at a time: unresolved_call, untested_critical, unmapped_endpoint, orphan_table, missing_config or unparsed_file. Omit it for every category."`
 	pageArg
+}
+
+// blindspotMemo keeps one blindspot report, with the index state it was read
+// at (indexVersion). A client reads the report a category and a page at a time,
+// and each call probed hundreds of symbols for tests again.
+type blindspotMemo struct {
+	mu      sync.Mutex
+	version string
+	rep     *missed.Report
+}
+
+// blindspotReport is the blindspot audit of the run as it stands. Callers must
+// not modify it. When the index state cannot be read the report is not kept.
+func (s *Server) blindspotReport(ctx stdctx.Context, runID int64) (*missed.Report, error) {
+	version := s.indexVersion(ctx, runID)
+	keep := version != "" && !strings.HasSuffix(version, "/unread")
+	if keep {
+		s.blindspots.mu.Lock()
+		rep, at := s.blindspots.rep, s.blindspots.version
+		s.blindspots.mu.Unlock()
+		if rep != nil && at == version {
+			return rep, nil
+		}
+	}
+	rep, err := missed.NewDetector(s.deps.Registry, s.capDeps).Detect(ctx, runID, missed.DefaultOptions())
+	if err != nil {
+		return nil, err
+	}
+	if keep {
+		s.blindspots.mu.Lock()
+		s.blindspots.rep, s.blindspots.version = rep, version
+		s.blindspots.mu.Unlock()
+	}
+	return rep, nil
 }
 
 // blindspotKinds are the categories kind accepts.
@@ -1402,8 +1457,7 @@ func (s *Server) detectBlindspots(ctx stdctx.Context, req *sdk.CallToolRequest, 
 		return s.noRun(ctx, req, err)
 	}
 
-	detector := missed.NewDetector(s.deps.Registry, s.capDeps)
-	rep, err := detector.Detect(ctx, runID, missed.DefaultOptions())
+	rep, err := s.blindspotReport(ctx, runID)
 	if err != nil {
 		return failFrom(err, "detect blindspots: %v", err)
 	}
@@ -1444,6 +1498,10 @@ func (s *Server) detectBlindspots(ctx stdctx.Context, req *sdk.CallToolRequest, 
 		resp.Items = items
 	}
 
+	if rep.ByKind[missed.BlindspotUnresolvedCall] > 0 && (kind == "" || kind == missed.BlindspotUnresolvedCall) {
+		resp.Notes = append(resp.Notes, "unresolved_call lists each name once, at its first place. "+
+			"Names this repository does not define (builtins, libraries) are left out.")
+	}
 	if rep.TotalBlindspots == 0 {
 		resp.Notes = append(resp.Notes, "No code intelligence blindspots detected. Graph and configuration linkages are healthy.")
 	}

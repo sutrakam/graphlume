@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sutrakam/graphlume/internal/proofcache"
@@ -112,6 +115,8 @@ func (s *Server) lexicalCallers(ctx context.Context, resp *Response, runID int64
 		}
 	}
 	sort.Strings(paths)
+	covers := len(paths)
+	paths = s.mayHoldName(ctx, runID, files, paths, target.Name)
 
 	deadline := time.Now().Add(s.lexicalBudget)
 	if shared, ok := ctx.Value(lexicalDeadlineKey{}).(time.Time); ok && shared.Before(deadline) {
@@ -226,6 +231,8 @@ scan:
 		}
 	}
 
+	// The files the text index rules out are covered without being read.
+	scanned += covers - len(paths)
 	resp.LexicalCandidates = found
 	if len(found) > 0 {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
@@ -238,8 +245,63 @@ scan:
 	}
 	if stopped != "" {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
-			"The lexical scan stopped %s, so it covers %d of %d file(s) at most.", stopped, scanned, len(paths)))
+			"The lexical scan stopped %s, so it covers %d of %d file(s) at most.", stopped, scanned, covers))
 	}
+}
+
+// mayHoldName keeps the paths whose text may hold name: the ones the text index
+// finds it in, the ones it holds no text of, and the ones that are no longer
+// the file it read (another size or modification time). Reading every file of
+// the language took the whole budget on a repository of 2,500 files and still
+// left some out. paths is returned whole when the index cannot say.
+func (s *Server) mayHoldName(ctx context.Context, runID int64, files []indexedPath, paths []string, name string) []string {
+	holds, ok, err := s.deps.Registry.FilesHoldingWords(ctx, runID, [][]string{{name}})
+	if err != nil || !ok {
+		return paths
+	}
+	noText, err := s.deps.Registry.FilesWithoutText(ctx, runID)
+	if err != nil {
+		return paths
+	}
+	for _, f := range noText {
+		holds[f.ID] = struct{}{}
+	}
+	at := make(map[string]indexedPath, len(files))
+	for _, f := range files {
+		at[f.Path] = f
+	}
+	keep := make([]bool, len(paths))
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range lexicalReaders {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				lo := int(next.Add(lexicalCheckBatch)) - lexicalCheckBatch
+				if lo >= len(paths) {
+					return
+				}
+				for i := lo; i < min(lo+lexicalCheckBatch, len(paths)); i++ {
+					f := at[paths[i]]
+					if _, held := holds[f.ID]; held {
+						keep[i] = true
+						continue
+					}
+					fi, err := os.Lstat(filepath.Join(s.deps.Config.RepoRoot, filepath.FromSlash(f.Path)))
+					keep[i] = err != nil || fi.Size() != f.Size || fi.ModTime().Unix() != f.ModTime
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	var out []string
+	for i, p := range paths {
+		if keep[i] {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // isCallLine reports a code line holding name as a whole word followed by an
@@ -289,8 +351,11 @@ func isDeclarationHead(head string) bool {
 
 // indexedPath is a file of the index as the lexical scan needs it.
 type indexedPath struct {
+	ID       int64
 	Path     string
 	Language string
+	// Size and ModTime (Unix seconds) are the file's when it was indexed.
+	Size, ModTime int64
 }
 
 // indexedPathCache keeps the path and language of every file of one index
@@ -323,7 +388,7 @@ func (s *Server) indexFileList(ctx context.Context, runID int64) ([]indexedPath,
 	}
 	paths := make([]indexedPath, 0, len(files))
 	for _, f := range files {
-		paths = append(paths, indexedPath{Path: f.Path, Language: f.Language})
+		paths = append(paths, indexedPath{ID: f.ID, Path: f.Path, Language: f.Language, Size: f.SizeBytes, ModTime: f.ModTimeUnix})
 	}
 	if cacheable {
 		s.indexed.mu.Lock()

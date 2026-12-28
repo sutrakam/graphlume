@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -685,6 +686,34 @@ func TestHandoffFromPRBrief(t *testing.T) {
 		res, _, err := srv.buildHandoffWith(context.Background(), nil, bad, fakeGit(refs, editMiddle, nil))
 		if err != nil || res == nil || !res.IsError {
 			t.Fatalf("%+v must be refused as invalid_argument (res %v, err %v)", bad, res, err)
+		}
+	}
+}
+
+// TestHandoffResolvesTheBuiltRevisionOnce: an index built at HEAD needs one git
+// to name its base; one built elsewhere needs its own.
+func TestHandoffResolvesTheBuiltRevisionOnce(t *testing.T) {
+	parallelTest(t)
+	for _, c := range []struct {
+		head string
+		want []string
+	}{
+		{builtSHA, []string{"HEAD"}},
+		{headSHA, []string{"HEAD", builtSHA}},
+	} {
+		g := fakeGit(map[string]string{"HEAD": c.head, builtSHA: builtSHA}, editMiddle, nil)
+		var asked []string
+		rev := g.revParse
+		g.revParse = func(ctx context.Context, root, r string) (string, error) {
+			asked = append(asked, r)
+			return rev(ctx, root, r)
+		}
+		capsule, _ := runHandoff(t, newHandoffServer(t), handoffArgs{}, g)
+		if !slices.Equal(asked, c.want) {
+			t.Errorf("HEAD at %s: resolved %v, want %v", c.head, asked, c.want)
+		}
+		if len(capsule.ChangedSymbols) != 1 {
+			t.Errorf("HEAD at %s: changed definitions %+v, want middle", c.head, capsule.ChangedSymbols)
 		}
 	}
 }

@@ -496,6 +496,9 @@ func (c coverage) caveat(subject string) []string {
 	if l := c.level(); c.Elsewhere.OfData() && l != ReliabilityIncomplete && l != ReliabilityUnverified {
 		out = append(out, c.Elsewhere.Detail())
 	}
+	if n := c.Elsewhere.UnreadNote(); n != "" {
+		out = append(out, n)
+	}
 	return out
 }
 

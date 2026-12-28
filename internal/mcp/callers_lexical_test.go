@@ -327,3 +327,89 @@ func TestCallersLexicalSkipsSecretBearingFilesEveryScan(t *testing.T) {
 		}
 	}
 }
+
+// A file whose text the index holds and that does not name the target is not
+// read; one edited after it was indexed is, because the index no longer says
+// what it holds.
+func TestCallersLexicalReadsOnlyFilesThatMayHoldTheName(t *testing.T) {
+	parallelTest(t)
+	root := t.TempDir()
+	when := time.Unix(1_700_000_000, 0)
+	text := map[string]string{
+		"lib.go":    "package p\n\nfunc Render() {}\n\nfunc Page() {\n\tRender()\n}\n",
+		"caller.go": "package p\n\nfunc Other() {\n\tRender()\n}\n",
+		"quiet.go":  "package p\n\nfunc Quiet() {\n\tHammer()\n}\n",
+	}
+	for name, src := range text {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(filepath.Join(root, name), when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed := func(ctx context.Context, reg *registry.Registry, runID int64) {
+		w, err := reg.NewWriter(ctx, runID)
+		if err != nil {
+			panic(err)
+		}
+		var ids [2]int64 // Render, and Page, whose call is recorded
+		for _, name := range []string{"caller.go", "lib.go", "quiet.go"} {
+			f := model.File{Path: name, Language: "go", ContentHash: "h-" + name, ParseStatus: "ok",
+				SizeBytes: int64(len(text[name])), ModTimeUnix: when.Unix()}
+			id, err := w.AddFile(ctx, &f)
+			if err != nil {
+				panic(err)
+			}
+			if err := w.IndexFileText(ctx, id, name, text[name]); err != nil {
+				panic(err)
+			}
+			if name == "lib.go" {
+				for i, sym := range []string{"Render", "Page"} {
+					s := model.Symbol{FileID: id, Kind: model.KindFunction, Name: sym, FQN: "p." + sym,
+						Range:      model.Range{Start: model.Position{Line: 3 + 2*i}, End: model.Position{Line: 3 + 4*i}},
+						Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode}
+					if ids[i], err = w.AddSymbol(ctx, &s); err != nil {
+						panic(err)
+					}
+				}
+			}
+		}
+		if err := w.Flush(ctx); err != nil {
+			panic(err)
+		}
+		if err := w.Close(); err != nil {
+			panic(err)
+		}
+		if _, err := reg.AddResolvedEdges(ctx, runID, []model.Edge{{SrcID: ids[1], DstID: ids[0], Kind: model.EdgeCalls,
+			Confidence: model.ConfidenceHigh, Evidence: model.Evidence{FilePath: "lib.go",
+				Range: model.Range{Start: model.Position{Line: 6}}, Source: model.SourceSourceCode}}}); err != nil {
+			panic(err)
+		}
+	}
+	fs := newFullServer(t, seed, withRepoRoot(root))
+	ask := func() []string {
+		t.Helper()
+		_, res := answer(t, fs.sess, "callers", map[string]any{"name": "Render"})
+		var at []string
+		for _, c := range wireResponse(t, res).LexicalCandidates {
+			at = append(at, c.Path+":"+strconv.Itoa(c.Line))
+		}
+		return at
+	}
+	if got := ask(); strings.Join(got, " ") != "caller.go:4" {
+		t.Errorf("candidates %v, want caller.go:4", got)
+	}
+	if got := fs.srv.lexical.reads; got != 2 {
+		t.Errorf("%d files read, want the 2 that name Render", got)
+	}
+
+	// Same size, a later time: Hammer() became Render().
+	quiet := filepath.Join(root, "quiet.go")
+	if err := os.WriteFile(quiet, []byte(strings.Replace(text["quiet.go"], "Hammer", "Render", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ask(); strings.Join(got, " ") != "caller.go:4 quiet.go:4" {
+		t.Errorf("after the edit: candidates %v, want quiet.go:4 too", got)
+	}
+}

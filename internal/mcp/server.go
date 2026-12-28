@@ -287,6 +287,8 @@ type Server struct {
 	lexicalBudget     time.Duration    // defaultLexicalBudget
 	lexical           lexicalCache     // files the lexical scan read, see lexical_cache.go
 	indexed           indexedPathCache // the index's file list per index state, see callers_lexical.go
+	proseNames        proseNameCache   // indexed paths that hold a blank, see prosenames.go
+	blindspots        blindspotMemo    // the last blindspot report, see capabilities.go
 	lexicalMaxMatches int              // defaultLexicalMaxMatches
 	lexicalKnownEdges int              // lexicalKnownEdges; lower in tests
 	handoffGitBudget  time.Duration    // defaultHandoffGitBudget; Deps.HandoffGitBudget replaces it
@@ -1353,6 +1355,7 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 		r.Provenance = s.provenanceFor(ctx, r.IndexRevision)
 	}
 	r.unseenClause = s.unseenClause(ctx, r)
+	r.proseNames = s.proseNamesOf(ctx, r.IndexRevision)
 	s.stampContentHashes(ctx, r)
 	target := takeTarget(ctx, r, s.deps.PathScope)
 	s.attachInvariants(ctx, r, target)
@@ -1446,6 +1449,10 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 	}
 	// Last, so it counts the files named by the answer as sent.
 	s.noteCitations(ctx, req, r)
+	if r.TestPlan != nil && wireTransport(s.transportOf(req)) {
+		short := r.TestPlan.WithNames(maxPlanNames)
+		r.TestPlan = &short
+	}
 	return &sdk.CallToolResult{
 		Content: []sdk.Content{&sdk.TextContent{Text: r.RenderText()}},
 	}, r, nil

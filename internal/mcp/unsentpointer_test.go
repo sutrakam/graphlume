@@ -110,6 +110,7 @@ var pointsAtTheCopy = map[string]string{
 	"registerResources": "through describedFor, which leaves the sentence out where the copy is not sent",
 	"toolDescriptions":  "a text-only profile is given them through describedFor, and lists no tool that has one",
 	"describedFor":      "what it looks for",
+	"untrustedFields":   "the trust block, which is in the copy alone",
 	"capStructure":      fullProfileOnly,
 	"renderStructure":   fullProfileOnly,
 	"rollupAnswer":      fullProfileOnly,
@@ -162,7 +163,7 @@ func TestNoTextPointsAtTheStructuredCopy(t *testing.T) {
 					text = joinedStrings(e)
 				}
 				if m := structuredPointer.FindString(text); m != "" && (owner != "" || strings.Contains(text, " ")) {
-					// Outside a function, a path alone is a key (untrustedFields).
+					// Outside a function, a path alone is a key.
 					if pointsAtTheCopy[owner] == "" {
 						t.Errorf("%s: %q in %q points at the structured copy, which the compact and minimal profiles do not send. "+
 							"Say it so that the text alone is enough (see runNotes), or say in pointsAtTheCopy why they never read it.",
