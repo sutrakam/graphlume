@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // FileHashes is one file's hash per fact family (migration file_hashes).
@@ -64,4 +66,23 @@ func (r *Registry) StoredFileHashes(ctx context.Context, runID int64, path strin
 		return h, false, fmt.Errorf("registry: file hashes of %s: %w", path, err)
 	}
 	return h, true, nil
+}
+
+// StoredFamilies reports whether the run's rows for path hold a table or a use
+// of one, and a configuration key or a read of one.
+func (r *Registry) StoredFamilies(ctx context.Context, runID int64, path string) (tables, config bool, err error) {
+	err = r.db.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM table_accesses WHERE file_id = f.id)
+		       OR EXISTS (SELECT 1 FROM symbols WHERE file_id = f.id AND kind = ?),
+		       EXISTS (SELECT 1 FROM config_usages WHERE file_id = f.id)
+		       OR EXISTS (SELECT 1 FROM symbols WHERE file_id = f.id AND kind = ?)
+		  FROM files f WHERE f.index_run_id = ? AND f.path = ?`,
+		string(model.KindTable), string(model.KindConfiguration), runID, path).Scan(&tables, &config)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, fmt.Errorf("registry: tables and configuration of %s: %w", path, err)
+	}
+	return tables, config, nil
 }

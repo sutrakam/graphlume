@@ -791,6 +791,16 @@ func Incremental(
 					configTouched = true
 				}
 			}
+			// An edit that takes a file's last table or key away moves what
+			// other files bind to as much as one that adds it. Engine v2
+			// compares the file's stored hashes for this instead.
+			if ch.Kind == ChangeModified && !opts.Engine.V2() && (!tableTouched || !configTouched) {
+				t, c, err := reg.StoredFamilies(ctx, runID, ch.Path)
+				if err != nil {
+					return stats, err
+				}
+				tableTouched, configTouched = tableTouched || t, configTouched || c
+			}
 			// Analysis symbols (endpoints, tables, columns, config keys) are
 			// written with the parser's, exactly as the full path does. Leaving
 			// them out is what made a one-file edit erase them.

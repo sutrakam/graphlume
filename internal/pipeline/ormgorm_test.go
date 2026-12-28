@@ -34,6 +34,12 @@ func tableNodes(t *testing.T, h *harness) string {
 // adding or removing that TableName moves every use without the files that
 // hold them being read again.
 func TestGORMTableNameEditedInAnotherFile(t *testing.T) {
+	for _, engine := range []Engine{EngineV1, EngineV2} {
+		t.Run(string(engine), func(t *testing.T) { gormTableNameEdited(t, engine) })
+	}
+}
+
+func gormTableNameEdited(t *testing.T, engine Engine) {
 	tree := map[string]string{}
 	root := filepath.Join("testdata", "ormregistry", "gorm")
 	for _, p := range []string{"go.mod", "models/company.go", "models/tables.go", "models/user.go", "store/store.go", "cmd/main.go"} {
@@ -68,7 +74,7 @@ func TestGORMTableNameEditedInAnotherFile(t *testing.T) {
 	sync := func() {
 		t.Helper()
 		if _, err := Refresh(context.Background(), h.reg, h.runID, h.walker,
-			RefreshOptions{RunningAs: harnessBuild, Engine: EngineV2}); err != nil {
+			RefreshOptions{RunningAs: harnessBuild, Engine: engine}); err != nil {
 			t.Fatal(err)
 		}
 	}
