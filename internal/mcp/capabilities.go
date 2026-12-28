@@ -1052,6 +1052,8 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 		// says which.
 		resp.Summary = fmt.Sprintf("%s: no test found, and whether one reaches it is UNKNOWN: %s.",
 			where, strings.TrimSuffix(rep.Undetermined, "."))
+	case rep.Untested && rep.ValueUse.Unfinished():
+		resp.Summary = fmt.Sprintf("%s: no test found, and whether one reaches it is NOT KNOWN.", where)
 	case rep.Untested && rep.ValueUse.Any():
 		// The same refusal for the same reason: a test that reaches the symbol
 		// through a function passed as a value leaves no edge, and the name

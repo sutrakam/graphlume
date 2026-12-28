@@ -96,6 +96,7 @@ func (s *Server) findTestsForFiles(ctx stdctx.Context, req *sdk.CallToolRequest,
 	best := map[string]tests.TestHit{}
 	var order []string
 	reached := 0
+	var unfinished []string
 	for _, sy := range syms {
 		tgt := capability.Target{
 			Query: sy.Name, SymbolID: sy.ID, Name: sy.Name, FQN: sy.FQN, Kind: string(sy.Kind),
@@ -110,6 +111,8 @@ func (s *Server) findTestsForFiles(ctx stdctx.Context, req *sdk.CallToolRequest,
 		runnable, _, _ := splitRunnable(rep.Tests)
 		if len(runnable) > 0 {
 			reached++
+		} else if rep.ValueUse.Unfinished() {
+			unfinished = append(unfinished, sy.Name)
 		}
 		for _, h := range runnable {
 			k := symbolKey(h.Symbol)
@@ -135,6 +138,10 @@ func (s *Server) findTestsForFiles(ctx stdctx.Context, req *sdk.CallToolRequest,
 	resp := &Response{IndexRevision: runID, IndexStatus: status}
 	resp.Summary = fmt.Sprintf("%d test(s) reach the %d symbol(s) defined in %d file(s); %d of those symbol(s) have a test.",
 		len(hits), len(syms), len(files), reached)
+	if n := len(unfinished); n > 0 {
+		resp.Summary += fmt.Sprintf(" Whether a test reaches %d of the others is NOT KNOWN: the search for uses of them that "+
+			"are not recorded as calls stopped at its time limit (%s).", n, firstNames(unfinished, 3))
+	}
 	resp.Notes = append(resp.Notes, notes...)
 	if len(syms) == 0 {
 		resp.Notes = append(resp.Notes, "The index holds no symbol for these files: they may be new, excluded or not indexed yet. "+
@@ -166,6 +173,14 @@ func (s *Server) findTestsForFiles(ctx stdctx.Context, req *sdk.CallToolRequest,
 		resp.markTruncated(fmt.Sprintf("only the first %d symbols of the files were walked", maxTestsFileSymbols))
 	}
 	return s.reply(ctx, req, resp)
+}
+
+// firstNames is the first n names and how many more there are.
+func firstNames(names []string, n int) string {
+	if len(names) <= n {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(names[:n], ", "), len(names)-n)
 }
 
 // betterHit reports whether a is stronger evidence than b: higher confidence,

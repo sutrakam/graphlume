@@ -288,6 +288,13 @@ func scoreRisk(r Report) Risk {
 				"a test may be behind one. No points are added for missing tests, because none were shown to be missing.",
 			Evidence: "0 impacted symbols classified as tests, and not every use of the name is recorded",
 		})
+	} else if r.ValueUse.Unfinished() && len(r.ValueUse.Uses) == 0 {
+		risk.Factors = append(risk.Factors, Factor{
+			Name: "observed_tests", Points: 0,
+			Detail: "Whether any test reaches this target is NOT KNOWN: the search for uses of it that are not recorded " +
+				"as calls stopped at its time limit. No points are added for missing tests, because none were shown to be missing.",
+			Evidence: "0 impacted symbols classified as tests, and the search for its name did not finish",
+		})
 	} else if r.ValueUse.Any() {
 		// Not "no test reaches it" either. A test that reaches the target through
 		// a function passed as a value leaves no edge, and the name occurs where
@@ -405,6 +412,8 @@ func partialReason(r Report) string {
 		if len(r.Direct) > 0 { // with none listed the level is withdrawn, and says this
 			parts = append(parts, "uses of the target may be missing from the index")
 		}
+	} else if r.ValueUse.Unfinished() && len(r.ValueUse.Uses) == 0 {
+		parts = append(parts, "the search for uses that are not recorded as calls did not finish")
 	} else if r.ValueUse.Any() {
 		parts = append(parts, "the name occurs where no call is recorded, so a function passed as a value "+
 			"may reach the target")

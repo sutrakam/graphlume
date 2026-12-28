@@ -104,10 +104,14 @@ type ValueUse struct {
 	// OutOfTime is true when the check stopped at TextBudget with names left.
 	OutOfTime bool `json:"out_of_time,omitempty"`
 
-	// Unchecked is the target's name when it is a field, constant, variable or
-	// type whose text could not all be read: whether uses of it are missing is
-	// not known.
+	// Unchecked is the target's name when whether uses of it are missing is not
+	// known: a field, constant, variable or type whose text could not all be
+	// read, or a function (UncheckedFunction) the check ran out of time for.
 	Unchecked string `json:"unchecked,omitempty"`
+
+	// UncheckedFunction is set with Unchecked when the target is a function or
+	// a method, for a reader that explains it.
+	UncheckedFunction bool `json:"unchecked_function,omitempty"`
 
 	// SameLine is how many uses of the target have no row of their own because
 	// another use on their line does. No doubt about the list: every line is in it.
@@ -125,8 +129,12 @@ func (v ValueUse) Any() bool { return len(v.Uses) > 0 || v.Unchecked != "" }
 // for a reader that explains it: such a target is not "passed as a value".
 func (v ValueUse) OfData() bool {
 	u, ok := v.OnTarget()
-	return v.Unchecked != "" || ok && u.Kind != ""
+	return v.Unchecked != "" && !v.UncheckedFunction || ok && u.Kind != ""
 }
+
+// Unfinished reports whether the target is a function whose name was not
+// looked for in time: nothing was found, and nothing was shown to be absent.
+func (v ValueUse) Unfinished() bool { return v.Unchecked != "" && v.UncheckedFunction }
 
 // OnTarget is the finding for the target itself, if there is one.
 func (v ValueUse) OnTarget() (NameUse, bool) {
@@ -160,7 +168,10 @@ func placesWord(u NameUse) string {
 // how many places, that they are not recorded as calls, and the consequence.
 func (v ValueUse) Lead() string {
 	var parts []string
-	if v.Unchecked != "" {
+	if v.Unfinished() {
+		parts = append(parts, fmt.Sprintf("%s: the search for uses of it that are not recorded as calls stopped at its "+
+			"time limit, so some may be missing", v.Unchecked))
+	} else if v.Unchecked != "" {
 		parts = append(parts, fmt.Sprintf("%s: not all the code that may use it could be checked, so uses of it may be missing", v.Unchecked))
 	}
 	if u, ok := v.OnTarget(); ok && u.Kind != "" {
@@ -220,7 +231,11 @@ func (v ValueUse) Detail() string {
 	}
 	var b strings.Builder
 	functions := 0
-	if v.Unchecked != "" {
+	if v.Unfinished() {
+		fmt.Fprintf(&b, "The search for uses of %s that are not recorded as calls (passed as a value, registered by name) "+
+			"stopped at its time limit before it had read the code. Ask again, or search for the name, before concluding "+
+			"that nothing reaches it. ", v.Unchecked)
+	} else if v.Unchecked != "" {
 		fmt.Fprintf(&b, "Too many files hold the name %s, or it has too many recorded references, to check them all for uses "+
 			"that are not recorded. Search for the name before treating the list as complete.", v.Unchecked)
 	}
@@ -433,6 +448,7 @@ func (d Deps) ValueUse(ctx context.Context, runID int64, tgt Target, idx *Symbol
 		if err := check(tgt.SymbolID, tgt.Name, tgt.FilePath, tgt.Line, false); err != nil {
 			if expired(err) {
 				out.OutOfTime = true
+				out.Unchecked, out.UncheckedFunction = tgt.Name, true
 				return out, nil
 			}
 			return out, err

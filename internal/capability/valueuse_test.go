@@ -2,6 +2,7 @@ package capability
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,8 +39,12 @@ func TestTheUsedAsAValueCheckStopsAtItsTimeBudget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a check that ran out of time is an answer, not an error: %v", err)
 	}
-	if !vu.OutOfTime || vu.Checked != 0 || vu.Any() {
+	if !vu.OutOfTime || vu.Checked != 0 || len(vu.Uses) != 0 {
 		t.Errorf("ValueUse = %+v, want out of time with nothing checked", vu)
+	}
+	// Not found is not the same as not looked for.
+	if !vu.Any() || !vu.Unfinished() || vu.OfData() || !strings.Contains(vu.Lead(), "handle: the search") {
+		t.Errorf("ValueUse = %+v, want the target reported as not checked: %q", vu, vu.Lead())
 	}
 	if took := time.Since(start); took > TextBudget+2*time.Second {
 		t.Errorf("the check took %s, far over its %s budget", took, TextBudget)
