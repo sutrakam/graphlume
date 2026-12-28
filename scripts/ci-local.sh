@@ -207,6 +207,9 @@ cleanup='git worktree remove --force "$work" 2>/dev/null; rm -rf "$tmp"'
   diff -u "$tmp/docs-a/CAPABILITIES.md" "$tmp/docs-b/CAPABILITIES.md"
 )
 
+current="an index of the last release is still usable"; step "$current"
+scripts/regression/gate.sh --old-index
+
 current="retrieval benchmark on the bundled fixture"; step "$current"
 (
   cd "$work/fixtures/payment-platform"

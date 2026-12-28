@@ -131,7 +131,7 @@ leaks=$(cd "$out" && grep -rnIiE -e 'co-authored-by:.*(claude|anthropic|copilot|
 # 5. Build and vet; the full CI gate with --verify.
 (cd "$out" && go build ./... && go vet ./...) || die "the export does not build or vet"
 if [ "$verify" = 1 ]; then
-  (cd "$out" && git init -q && git add -A && git -c user.name=publish -c user.email=publish@localhost commit -qm export && bash scripts/ci-local.sh) \
+  (cd "$out" && git init -q && git add -A && git -c user.name=publish -c user.email=publish@localhost commit -qm export && GRAPHLUME_LAST_RELEASE_REPO="$repo" bash scripts/ci-local.sh) \
     || die "scripts/ci-local.sh failed on the export"
   rm -rf "$out/.git"
   # The VS Code extension is not in ci.yml or the release; its tests run here.
