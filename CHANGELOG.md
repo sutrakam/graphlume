@@ -501,7 +501,8 @@ Claude hooks and ignore lines behind. Registrations shared by every project
 - **A one-off `callers`, `references`, `tests` or `handoff` starts faster**: it checks that the index can be trusted without reading all of it first.
 - **A re-export that moves reaches the files that import through it** in an incremental update, and an edit that removes a file's last table or key is followed by the files that used it.
 - **Shorter answers.** `plan` on a widely used symbol fell from 24.5 KB to 10.2 KB, and the structured copy of a long test list names 50 and gives the total. `callers` lists production code before tests, and `context` names the next files its budget left out.
-- `blindspots`, `handoff` and warm `callers` reuse their lookups. `pr-impact`, `verify` and `ci check` read a long branch's files from git by commit id.
+- `blindspots`, `handoff` and warm `callers` reuse their lookups. `pr-impact`, `verify` and `ci check` read a long branch's files from git by commit id. On a branch of 4,877 changed files `pr-impact` fell from 221 to 71 seconds and `verify` from 130 to 48.
+- **Smaller updates.** A Go edit that changes only comments moves the file's rows without a type check, added notes and headings no longer make code resolve again, and a new worktree is seeded faster.
 
 ### Storage
 - The write-ahead log stays bounded: a guard runs a `RESTART` checkpoint once `-wal` passes 16 MiB, and every writable connection truncates the log left on disk to 64 MiB after a checkpoint. With four readers issuing back-to-back queries against a writer committing 200 KiB at a time the log peaks near 17 MiB; it grew to 3.7 GB before. If the guard is stopped or backing off, the writer runs the same checkpoint at 64 MiB, which is the ceiling. A `TRUNCATE` checkpoint waits up to 200 ms for readers before it falls back to `PASSIVE`.
