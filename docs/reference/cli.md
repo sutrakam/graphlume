@@ -1418,7 +1418,7 @@ unit on Linux, a Task Scheduler logon task on Windows. It needs no
 administrator rights. The service runs this binary by its resolved path, so
 reinstall after moving or upgrading it to a new location. `service status`
 says whether it is installed and running; `service uninstall` stops and
-removes it.
+removes it, as `uninstall` does.
 
 ### `status`
 
@@ -5966,12 +5966,12 @@ flags widen the scope:
 
 | Flag | Effect |
 |---|---|
-| `-a`, `--all` | the whole machine: stop processes, unregister from every agent, remove `~/.graphlume/` and clean every registered project |
+| `-a`, `--all` | the whole machine: remove the login service, stop processes, unregister from every agent, remove `~/.graphlume/` and clean every registered project |
 | `--agents` | only unregister the MCP server from detected agents |
 | `--processes` | only stop running `serve` and `watch` processes |
 | `--hooks` | only remove the git hooks |
 | `--self` | also remove the `graphlume` binary |
-| `--dry-run` | show every action, change nothing; with `--json`, print what it would do as one document (`dry_run`, `processes`, `agents`, `projects`, `global`) |
+| `--dry-run` | show every action, change nothing; with `--json`, print what it would do as one document (`dry_run`, `login_service` when one is installed, `processes`, `agents`, `projects`, `global`) |
 | `-y`, `--yes` | do not ask for confirmation (`-f`, `--force` still works for one release, deprecated) |
 | `--explain` | describe every artifact GraphLume writes and how to recover it |
 | `--all-projects` | clean every registered project, and nothing machine-wide |

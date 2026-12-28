@@ -3,10 +3,14 @@ package cli
 import (
 	"bytes"
 	"encoding/xml"
+	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"testing"
 
 	"github.com/spf13/cobra"
 )
@@ -14,6 +18,27 @@ import (
 // serviceLabel names the login service on every platform: the launchd label,
 // the systemd unit's base name and the Task Scheduler task.
 const serviceLabel = "dev.graphlume.watch"
+
+// runServiceTool runs the system's service manager (launchctl, systemctl,
+// schtasks) and returns what it printed. They act on the user's real login
+// session whatever HOME says, so a test binary never starts one: a test that
+// needs an answer sets its own.
+var runServiceTool = func(name string, args ...string) ([]byte, error) {
+	if testing.Testing() {
+		return nil, errors.New(name + " is not run from a test")
+	}
+	return exec.Command(name, args...).CombinedOutput() //nolint:gosec // G204: name and args are this package's constants, the user id and paths it made
+}
+
+// removeLoginService is the login service step of a machine cleanup. Nothing
+// is run and "" is returned when no service is installed.
+func removeLoginService(dryRun bool) (string, error) {
+	where := serviceInstalled()
+	if where == "" || dryRun {
+		return where, nil
+	}
+	return where, serviceUninstall(io.Discard)
+}
 
 func newServiceCmd(g *Global) *cobra.Command {
 	cmd := &cobra.Command{

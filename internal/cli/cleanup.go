@@ -625,6 +625,7 @@ func printCleanList(out io.Writer, home string) error {
 // would do, by step, in the same units the text lists.
 type cleanPreview struct {
 	DryRun         bool            `json:"dry_run"`
+	LoginService   string          `json:"login_service,omitempty"` // the login service's definition file or task name
 	Processes      []int           `json:"processes"`
 	Agents         []string        `json:"agents"`
 	Projects       []projectResult `json:"projects"`

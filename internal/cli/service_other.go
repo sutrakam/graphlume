@@ -11,4 +11,5 @@ var errServiceUnsupported = errors.New("graphlume service supports macOS, Linux 
 
 func serviceInstall(string, io.Writer) error { return errServiceUnsupported }
 func serviceUninstall(io.Writer) error       { return errServiceUnsupported }
+func serviceInstalled() string               { return "" }
 func serviceStatus(io.Writer) error          { return errServiceUnsupported }
