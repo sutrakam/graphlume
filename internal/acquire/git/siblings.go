@@ -25,15 +25,18 @@ import (
 // process outlives the call.
 
 const (
-	// SiblingListDeadline bounds `git worktree list`.
-	SiblingListDeadline = 150 * time.Millisecond
+	// SiblingListDeadline bounds `git worktree list`, which reads the HEAD of
+	// every worktree: 50 of them on a busy machine take 200 ms, and a shorter
+	// limit left the check out every time there. It is only waited for in full
+	// when git hangs.
+	SiblingListDeadline = time.Second
 	// siblingRootsDeadline bounds the same listing for SiblingRoots, whose
 	// caller asks once and otherwise builds an index from nothing: a busy
 	// machine must not cost it that.
 	siblingRootsDeadline = 10 * time.Second
 	// SiblingDiffDeadline is the one deadline every sibling's diff shares;
-	// the diffs run in parallel.
-	SiblingDiffDeadline = 200 * time.Millisecond
+	// the diffs run in parallel. As long as the listing's, for the same reason.
+	SiblingDiffDeadline = time.Second
 	// MaxSiblingWorktrees is how many siblings are diffed, the first in path
 	// order. The rest are reported as not checked.
 	MaxSiblingWorktrees = 10

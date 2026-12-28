@@ -1644,7 +1644,7 @@ The structured result carries `sibling_worktrees.overlaps` (`file`, and
   as the history readers (no fsmonitor hook, external diff driver or textconv
   filter, and `GIT_OPTIONAL_LOCKS=0`, so a sibling's index is not refreshed).
   Nothing is written under `.git` and no process outlives the call.
-- **Bounds:** the listing has 150 ms and the diffs share one 200 ms deadline.
+- **Bounds:** the listing has 1 s and the diffs share one 1 s deadline.
   At most 10 siblings are diffed, the first in path order. A repository with
   no linked worktrees runs no git process for this.
 - **Fails open:** a listing or diff that errors or runs out of time never fails
