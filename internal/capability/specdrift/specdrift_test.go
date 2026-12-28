@@ -3,6 +3,7 @@ package specdrift
 import (
 	"testing"
 
+	"github.com/sutrakam/graphlume/internal/analyze/api"
 	"github.com/sutrakam/graphlume/internal/registry"
 )
 
@@ -74,5 +75,23 @@ func TestARouteNotFullyReadIsNotCalledUndocumented(t *testing.T) {
 	})
 	if d.Undocumented[1] || !d.Undocumented[2] {
 		t.Errorf("undocumented = %v", d.Undocumented)
+	}
+}
+
+// A route whose router no code was found to mount is undocumented unless an
+// operation is its path under some prefix.
+func TestARouteOfAnUnmountedRouterIsComparedByItsOwnPath(t *testing.T) {
+	ops := []registry.SymbolHit{{ID: 1, Name: "GET /v1/users/{id}", FilePath: "openapi.yaml"}}
+	_, d := Analyse(ops, []registry.Endpoint{
+		{SymbolID: 1, Signature: "GET /users/:id", FilePath: "a.go", Note: api.UnfoundMountDoc},
+		{SymbolID: 2, Signature: "GET /all", FilePath: "a.go", Note: api.UnfoundMountDoc},
+		{SymbolID: 3, Signature: "POST /users/:id", FilePath: "a.go", Note: api.UnfoundMountDoc},
+		{SymbolID: 4, Signature: "GET /sers/:id", FilePath: "a.go", Note: api.UnfoundMountDoc},
+		{SymbolID: 5, Signature: "GET /", FilePath: "a.go", Note: api.UnfoundMountDoc},
+	})
+	for id, want := range map[int64]bool{1: false, 2: true, 3: true, 4: true, 5: false} {
+		if d.Undocumented[id] != want {
+			t.Errorf("route %d undocumented = %v, want %v", id, d.Undocumented[id], want)
+		}
 	}
 }

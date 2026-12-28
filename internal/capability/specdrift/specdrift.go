@@ -19,6 +19,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/sutrakam/graphlume/internal/analyze/api"
 	"github.com/sutrakam/graphlume/internal/analyze/openapi"
 	"github.com/sutrakam/graphlume/internal/capability"
 	"github.com/sutrakam/graphlume/internal/registry"
@@ -131,10 +132,11 @@ func Analyse(ops []registry.SymbolHit, endpoints []registry.Endpoint) (map[int64
 		}
 	}
 	// A route not fully read may be the one a spec declares, under the part of
-	// its path the index could not read.
+	// its path the index could not read. One whose router no code was found to
+	// mount has a whole path, short of a prefix at most.
 	unread := map[int64]bool{}
 	for _, e := range endpoints {
-		unread[e.SymbolID] = e.Note != ""
+		unread[e.SymbolID] = e.Note != "" && (e.Note != api.UnfoundMountDoc || declaredUnderPrefix(ops, e.Signature))
 	}
 	for _, r := range routes {
 		if covered[r.ID] && !served[r.ID] && !unread[r.ID] {
@@ -142,6 +144,23 @@ func Analyse(ops []registry.SymbolHit, endpoints []registry.Endpoint) (map[int64
 		}
 	}
 	return matches, d
+}
+
+// declaredUnderPrefix reports whether some operation is the route signature
+// ("GET /all") names with a prefix in front of its path.
+func declaredUnderPrefix(ops []registry.SymbolHit, signature string) bool {
+	method, p, _ := strings.Cut(signature, " ")
+	tail := openapi.Template(p)
+	for _, s := range ops {
+		op := OperationOf(s)
+		if method != "ANY" && !strings.EqualFold(method, op.Method) {
+			continue
+		}
+		if tail == "/" || strings.HasSuffix("/"+strings.TrimPrefix(openapi.Template(op.Base+op.Path), "/"), "/"+strings.TrimPrefix(tail, "/")) {
+			return true
+		}
+	}
+	return false
 }
 
 // Report reads the run's OpenAPI operations and analyses them against the
