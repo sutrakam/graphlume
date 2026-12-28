@@ -2137,6 +2137,12 @@ type importEntry struct {
 	// case.
 	raw string
 
+	// colons is raw split on "::", for a path written with one (Rust's `use`
+	// paths), and nil for any other. Kept because the Rust rules ask it of
+	// every import for every reference: splitting it there was a third of an
+	// update's time on a 2,200-file crate. Shared: never append to it.
+	colons []string
+
 	// relative is how many leading dots the path was written with: 0 for an
 	// absolute import, 1 for `from .mod`, 2 for `from ..mod`. The unanchored
 	// import tier ignores it, as it always did; the rules that know the
@@ -2146,6 +2152,14 @@ type importEntry struct {
 	// scoped is true for an import that holds in a part of the file only
 	// (registry.Import.Scopes).
 	scoped bool
+}
+
+// colonPath is importEntry.colons of a path.
+func colonPath(raw string) []string {
+	if !strings.Contains(raw, "::") {
+		return nil
+	}
+	return strings.Split(raw, "::")
 }
 
 // leadingDots counts the dots a relative import path begins with. A path that
@@ -2215,7 +2229,7 @@ func buildImportSet(spec LanguageSpec, imports []registry.Import) importSet {
 				i = len(s.imports)
 				byPath[imp.Path] = i
 				s.imports = append(s.imports, importEntry{
-					segments: importSegments(spec, p), relative: leadingDots(imp.Path), raw: imp.Path})
+					segments: importSegments(spec, p), relative: leadingDots(imp.Path), raw: imp.Path, colons: colonPath(imp.Path)})
 			}
 			if s.members == nil {
 				s.members = make(map[string][]int, len(imports))
@@ -2234,7 +2248,7 @@ func buildImportSet(spec LanguageSpec, imports []registry.Import) importSet {
 		if p == "" {
 			continue
 		}
-		e := importEntry{alias: imp.Alias, segments: importSegments(spec, p), relative: leadingDots(imp.Path), raw: imp.Path, scoped: len(imp.Scopes) > 0}
+		e := importEntry{alias: imp.Alias, segments: importSegments(spec, p), relative: leadingDots(imp.Path), raw: imp.Path, colons: colonPath(imp.Path), scoped: len(imp.Scopes) > 0}
 		if len(e.segments) == 0 {
 			continue
 		}

@@ -636,6 +636,12 @@ func resetResolutions(ctx context.Context, tx *sql.Tx, runID int64, fileIDs []in
 // The compiler's edges are left by source_id, which the schema ties to
 // confidence 'exact' (store.SourceCompilerID).
 func resetResolutionsSQL(n int) string {
+	return `
+		DELETE FROM edges WHERE id IN (` + resolverEdgeIDsSQL(n) + `)`
+}
+
+// resolverEdgeIDsSQL selects the ids of the edges resetResolutionsSQL deletes.
+func resolverEdgeIDsSQL(n int) string {
 	files := `f.index_run_id = ?`
 	if n >= 0 {
 		files += ` AND f.id IN (` + placeholders(n) + `)`
@@ -659,7 +665,6 @@ func resetResolutionsSQL(n int) string {
 		            WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line AND sr.start_col = e.evidence_col
 		              AND sr.resolution_source = 'compiler')))`
 	return `
-		DELETE FROM edges WHERE id IN (
 		  SELECT e.id FROM files f
 		   CROSS JOIN edges e INDEXED BY idx_edges_evidence ON e.evidence_file_id = f.id
 		   WHERE ` + files + ` AND e.index_run_id = f.index_run_id` + decided + `
@@ -667,7 +672,7 @@ func resetResolutionsSQL(n int) string {
 		  SELECT e.id FROM files f
 		   CROSS JOIN edges e INDEXED BY idx_edges_evidence_path
 		      ON e.evidence_path = f.path AND e.index_run_id = f.index_run_id
-		   WHERE ` + files + decided + `)`
+		   WHERE ` + files + decided
 }
 
 func (r *Registry) fileIDs(ctx context.Context, q string, args ...any) ([]int64, error) {

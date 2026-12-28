@@ -65,7 +65,8 @@ func (t *SelectionTrace) Rules() map[string][]string {
 	return out
 }
 
-// Selected returns every file any rule chose, sorted.
+// Selected returns every file any rule chose, sorted, whether it was resolved
+// again or left as it was.
 func (t *SelectionTrace) Selected() []string {
 	t.mu.Lock()
 	defer t.mu.Unlock()

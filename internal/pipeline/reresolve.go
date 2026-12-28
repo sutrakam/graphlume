@@ -83,6 +83,10 @@ import (
 // left alone, because resolution does not re-create it; the compiler passes
 // that do run after resolution.
 //
+// Being selected is not being rewritten: an unchanged file is resolved
+// without a reset first and left alone when its answers have not moved
+// (unchanged_answers.go).
+//
 // COST. Rules 1, 2 and 4 cost what changed. Rule 5 compares paths, and for
 // a C# change reads the stored text of the run's C# files. Rule 3 reads the run's distinct
 // receivers and imports once (an index scan) when a signature changed, which a
@@ -647,8 +651,13 @@ func reresolveIncremental(
 	// The run-wide binders read the whole run, so a pass runs them once,
 	// when its queue is empty (settleOwed): a step only records them.
 	stepOwed := registry.ResolveOwed{Binders: true, GoMounts: goChanged, RouteMounts: routesTouched}
+	// The unchanged files of this step whose answers are compared once the
+	// others are resolved (unchanged_answers.go), and the round that takes the
+	// ones that moved, which is not one that followed an ancestry.
+	var compare []int64
+	lastRound := maxAncestryRounds
 	for round := 0; round == 0 || len(sel) > 0; round++ {
-		if round == maxAncestryRounds {
+		if round == lastRound {
 			// Still moving after the bound: resolve everything not yet
 			// resolved, so the result is converged even if the pass is not
 			// cheap. Real hierarchies do not get here.
@@ -668,6 +677,17 @@ func reresolveIncremental(
 				deferredIDs[id] = struct{}{}
 			}
 			ids = ids[:lim.cap]
+		}
+		if round == 0 {
+			first := make(map[int64]bool, len(changedIDs)+len(pending))
+			for _, group := range [][]int64{changedIDs, pending} {
+				for _, id := range group {
+					first[id] = true
+				}
+			}
+			if ids, compare = splitUnchanged(ids, byID, first); len(compare) > 0 {
+				lastRound++
+			}
 		}
 		paths := make([]string, 0, len(ids)+len(extraPaths))
 		for _, id := range ids {
@@ -697,6 +717,11 @@ func reresolveIncremental(
 				owe = append(append([]string(nil), queued...), deferred...)
 			}
 			owe = append(owe, paths[:len(ids)]...)
+			if round == 0 {
+				for _, id := range compare {
+					owe = append(owe, byID[id].Path)
+				}
+			}
 			owed := lim.owed.Or(owedFor(deferred)).Or(stepOwed).Or(owedFor(paths[:len(ids)]))
 			consumed := consumedPaths
 			if round > 0 {
@@ -721,16 +746,25 @@ func reresolveIncremental(
 		for _, id := range ids {
 			done[id] = struct{}{}
 		}
-		if round == maxAncestryRounds {
+		if round == lastRound {
 			break
+		}
+		sel = selection{}
+		if round == 0 && len(compare) > 0 {
+			moved, err := movedAnswers(ctx, reg, runID, compare, ResolveOptions{RepoRoot: lim.root})
+			if err != nil {
+				return nil, err
+			}
+			sel.add(moved...)
 		}
 		now, err := reg.HeuristicInheritance(ctx, runID, paths)
 		if err != nil {
 			return nil, err
 		}
 		moved := movedSupertypes(old, now)
+		inheritanceBefore, extraPaths = nil, nil
 		if len(moved) == 0 {
-			break
+			continue // with the files whose answers moved, if any
 		}
 		members, err := ancestryMembers(ctx, reg, runID, moved, old)
 		if err != nil {
@@ -740,7 +774,6 @@ func reresolveIncremental(
 		if err != nil {
 			return nil, err
 		}
-		sel = selection{}
 		for _, id := range next {
 			if _, ok := done[id]; !ok {
 				if _, def := deferredIDs[id]; !def {
@@ -748,7 +781,6 @@ func reresolveIncremental(
 				}
 			}
 		}
-		inheritanceBefore, extraPaths = nil, nil
 	}
 
 	// What this step left is all that is owed now; with nothing left the

@@ -120,7 +120,7 @@ func (r *Resolver) renamedMember(c call, ren renamedImport) renamedType {
 		}
 		// As an import of the name itself is placed (rustUsedTypes).
 		as := c
-		as.imports.imports = []importEntry{{raw: raw + "::" + ren.exported}}
+		as.imports.imports = []importEntry{{raw: raw + "::" + ren.exported, colons: colonPath(raw + "::" + ren.exported)}}
 		used, _ := r.rustUsedTypes(as, ren.exported, types)
 		return renamedTo(c.spec, used)
 	}

@@ -155,27 +155,6 @@ func Resolve(
 		batch = DefaultResolveBatch
 	}
 
-	// Candidates are read per file rather than preloaded for the whole run.
-	//
-	// LoadSymbolIndex pulled every symbol into one map before resolving
-	// anything, so peak memory tracked repository size: 725,000 entries on a
-	// 25,000-file tree, of which 69% had a name no reference in the run ever
-	// mentioned. A bounded cache answers the same questions with a working set
-	// that does not grow with the repository.
-	// Candidate cache reading up to DefaultPerNameLimit (1,000) candidates per name.
-	// We cannot cap at MaxCandidates+1 because narrowByReceiver (and inherited dispatch)
-	// rescues over-subscribed names (e.g. build() with 250 definitions) by filtering
-	// candidates on receiver class/file identity. Truncating candidates to MaxCandidates+1
-	// at the SQL level starves narrowByReceiver and drops valid calls as ambiguous.
-	// What the run knows about the repository as a whole: its directories and
-	// its declared dependencies. Read once, so that a call qualified by a
-	// package outside the repository can be recorded as external without a
-	// query per reference.
-	paths, dependencies, err := reg.RunLayout(ctx, runID)
-	if err != nil {
-		return stats, fmt.Errorf("read layout: %w", err)
-	}
-
 	// Code outside every definition (a test file's describe/it callbacks, a
 	// module's top level) gets a synthetic caller of its own before anything is
 	// bound, so that a call written there has a source for its edge. Only files
@@ -183,32 +162,6 @@ func Resolve(
 	// no edge are removed again below.
 	if _, err := reg.EnsureFileCallers(ctx, runID); err != nil {
 		return stats, fmt.Errorf("create file callers: %w", err)
-	}
-
-	layout := infer.NewLayout(paths, dependencies)
-	// The packages the repository declares for itself, so `pkg::f()` in its own
-	// code is told from a call into somebody else's package.
-	own, err := reg.OwnPackages(ctx, runID)
-	if err != nil {
-		return stats, fmt.Errorf("read own packages: %w", err)
-	}
-	layout.SetOwnPackages(own)
-	manifests, err := reg.RunDependencyManifests(ctx, runID)
-	if err != nil {
-		return stats, fmt.Errorf("read dependency manifests: %w", err)
-	}
-	layout.SetDependencyManifests(manifests)
-	if opts.RepoRoot != "" {
-		var aliases []infer.ScriptAlias
-		for _, a := range indexer.ScriptAliases(opts.RepoRoot, paths) {
-			aliases = append(aliases, infer.ScriptAlias(a))
-		}
-		layout.SetScriptAliases(aliases)
-		var psr4 []infer.PSR4Mapping
-		for _, m := range indexer.PSR4Mappings(opts.RepoRoot, paths) {
-			psr4 = append(psr4, infer.PSR4Mapping(m))
-		}
-		layout.SetPSR4(psr4)
 	}
 
 	concurrent := concurrentResolve(ctx, reg, opts)
@@ -220,24 +173,15 @@ func Resolve(
 		}
 	}
 
-	cands := registry.NewCandidateCache(reg, runID, opts.CandidateBudget, registry.DefaultPerNameLimit)
 	// The files each resolved file's imports point at, as the resolver itself
 	// computed them; written once the loop ends (registry.FileImportTargets).
 	var targetRows []registry.FileImportTargets
-	resolver := infer.NewStreaming(cands, infer.Options{
-		MinConfidence:    opts.MinConfidence,
-		Layout:           layout,
-		NativeBridge:     nativeBridge(opts.RepoRoot, paths),
-		CallableFlow:     flow,
-		ReturnedFunction: returnedFunction(opts.RepoRoot),
-		OnImportTargets: func(fileID int64, targets []int64, wide bool) {
-			targetRows = append(targetRows, registry.FileImportTargets{FileID: fileID, Targets: targets, Wide: wide})
-		},
-		// A21 — supply the Ancestry port and the deferred inherited-dispatch
-		// pass switches on. Without it the resolver parks nothing and
-		// ResolveDeferred is a no-op, which is how this pass sat inert.
-		Ancestry: runAncestry{reg: reg, runID: runID},
+	resolver, cands, err := newRunResolver(ctx, reg, runID, opts, flow, func(row registry.FileImportTargets) {
+		targetRows = append(targetRows, row)
 	})
+	if err != nil {
+		return stats, err
+	}
 
 	var (
 		pending  = make([]model.Edge, 0, batch)
@@ -438,6 +382,87 @@ func Resolve(
 		return stats, err
 	}
 	return stats, nil
+}
+
+// newRunResolver builds the resolver of one run: what the run knows of the
+// repository as a whole, and a candidate cache. flow is the callable-flow
+// lookup, nil for the one opts.RepoRoot gives; onTargets is told what each
+// resolved file's imports point at.
+func newRunResolver(
+	ctx context.Context,
+	reg *registry.Registry,
+	runID int64,
+	opts ResolveOptions,
+	flow func(registry.FileRefs) []infer.CallableSite,
+	onTargets func(registry.FileImportTargets),
+) (*infer.Resolver, *registry.CandidateCache, error) {
+	// Candidates are read per file rather than preloaded for the whole run.
+	//
+	// LoadSymbolIndex pulled every symbol into one map before resolving
+	// anything, so peak memory tracked repository size: 725,000 entries on a
+	// 25,000-file tree, of which 69% had a name no reference in the run ever
+	// mentioned. A bounded cache answers the same questions with a working set
+	// that does not grow with the repository.
+	// Candidate cache reading up to DefaultPerNameLimit (1,000) candidates per name.
+	// We cannot cap at MaxCandidates+1 because narrowByReceiver (and inherited dispatch)
+	// rescues over-subscribed names (e.g. build() with 250 definitions) by filtering
+	// candidates on receiver class/file identity. Truncating candidates to MaxCandidates+1
+	// at the SQL level starves narrowByReceiver and drops valid calls as ambiguous.
+	// What the run knows about the repository as a whole: its directories and
+	// its declared dependencies. Read once, so that a call qualified by a
+	// package outside the repository can be recorded as external without a
+	// query per reference.
+	paths, dependencies, err := reg.RunLayout(ctx, runID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read layout: %w", err)
+	}
+
+	layout := infer.NewLayout(paths, dependencies)
+	// The packages the repository declares for itself, so `pkg::f()` in its own
+	// code is told from a call into somebody else's package.
+	own, err := reg.OwnPackages(ctx, runID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read own packages: %w", err)
+	}
+	layout.SetOwnPackages(own)
+	manifests, err := reg.RunDependencyManifests(ctx, runID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read dependency manifests: %w", err)
+	}
+	layout.SetDependencyManifests(manifests)
+	if opts.RepoRoot != "" {
+		var aliases []infer.ScriptAlias
+		for _, a := range indexer.ScriptAliases(opts.RepoRoot, paths) {
+			aliases = append(aliases, infer.ScriptAlias(a))
+		}
+		layout.SetScriptAliases(aliases)
+		var psr4 []infer.PSR4Mapping
+		for _, m := range indexer.PSR4Mappings(opts.RepoRoot, paths) {
+			psr4 = append(psr4, infer.PSR4Mapping(m))
+		}
+		layout.SetPSR4(psr4)
+	}
+
+	if flow == nil {
+		flow = callableFlow(opts.RepoRoot)
+	}
+
+	cands := registry.NewCandidateCache(reg, runID, opts.CandidateBudget, registry.DefaultPerNameLimit)
+	resolver := infer.NewStreaming(cands, infer.Options{
+		MinConfidence:    opts.MinConfidence,
+		Layout:           layout,
+		NativeBridge:     nativeBridge(opts.RepoRoot, paths),
+		CallableFlow:     flow,
+		ReturnedFunction: returnedFunction(opts.RepoRoot),
+		OnImportTargets: func(fileID int64, targets []int64, wide bool) {
+			onTargets(registry.FileImportTargets{FileID: fileID, Targets: targets, Wide: wide})
+		},
+		// A21 — supply the Ancestry port and the deferred inherited-dispatch
+		// pass switches on. Without it the resolver parks nothing and
+		// ResolveDeferred is a no-op, which is how this pass sat inert.
+		Ancestry: runAncestry{reg: reg, runID: runID},
+	})
+	return resolver, cands, nil
 }
 
 // runWideHook, when set by a test, is called each time RunWideBinders runs.

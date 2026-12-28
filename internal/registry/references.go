@@ -421,6 +421,20 @@ const filePageSize = 512
 
 // loadFilePage reads one page of files' references, imports and symbols.
 func (r *Registry) loadFilePage(ctx context.Context, files []fileRow) ([]FileRefs, error) {
+	return r.loadFilePageOf(ctx, files, pendingRefs)
+}
+
+// refsWhere is which of a file's references a page holds, as SQL.
+type refsWhere string
+
+const (
+	// pendingRefs are the ones no pass has decided.
+	pendingRefs refsWhere = `resolution = 'pending'`
+	// resettableRefs are the ones pending after a reset (resetFilesTx).
+	resettableRefs refsWhere = `(resolution = 'pending' OR resolution_source <> 'compiler')`
+)
+
+func (r *Registry) loadFilePageOf(ctx context.Context, files []fileRow, which refsWhere) ([]FileRefs, error) {
 	page := make([]FileRefs, 0, len(files))
 	var err error
 	for _, f := range files {
@@ -432,7 +446,7 @@ func (r *Registry) loadFilePage(ctx context.Context, files []fileRow) ([]FileRef
 		if fr.Imports, err = r.importsForFile(ctx, f.id); err != nil {
 			return nil, err
 		}
-		if fr.Refs, err = r.refsForFile(ctx, f.id); err != nil {
+		if fr.Refs, err = r.refsForFile(ctx, f.id, which); err != nil {
 			return nil, err
 		}
 		if fr.ExternalSites, err = r.externalSitesForFile(ctx, f.id); err != nil {
@@ -492,7 +506,7 @@ func (r *Registry) importsForFile(ctx context.Context, fileID int64) ([]Import, 
 	return out, rows.Err()
 }
 
-// refsForFile returns a file's pending references in the order they are bound.
+// refsForFile returns a file's references, those which says, in the order they are bound.
 //
 // Two calls that begin at the same position are a chain: `Builder::new().build()`
 // has `new` and `build` both at the start of the expression, and a call on the
@@ -500,12 +514,12 @@ func (r *Registry) importsForFile(ctx context.Context, fileID int64) ([]Import, 
 // on, which is what its type is read from. The tags are stored outermost first,
 // so among calls at one position the later-stored is the inner one: those that
 // carry no producer first, then each producer's consumer, innermost first.
-func (r *Registry) refsForFile(ctx context.Context, fileID int64) ([]Reference, error) {
+func (r *Registry) refsForFile(ctx context.Context, fileID int64, which refsWhere) ([]Reference, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, name, kind, receiver, receiver_kind, start_line, start_col, arg_count,
 		       value_line, value_col, reassigns, flags, type_args
 		  FROM symbol_references
-		 WHERE file_id = ? AND resolution = 'pending'
+		 WHERE file_id = ? AND `+string(which)+`
 		 ORDER BY start_line, start_col, CASE WHEN value_line <> 0 THEN 1 ELSE 0 END, id DESC`, fileID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: references for file %d: %w", fileID, err)

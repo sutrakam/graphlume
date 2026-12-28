@@ -207,11 +207,11 @@ func (r *Resolver) rustImportedBare(c call, reach []registry.SymbolIndexEntry) (
 	var globs [][]string
 	explicit := false
 	for i, e := range c.imports.imports {
-		if memberEntry[i] || e.alias != "" || !strings.Contains(e.raw, "::") {
+		if memberEntry[i] || e.alias != "" || len(e.colons) == 0 {
 			continue
 		}
-		segs := strings.Split(e.raw, "::")
-		last, mod := segs[len(segs)-1], segs[:len(segs)-1]
+		segs := e.colons
+		last, mod := segs[len(segs)-1], segs[:len(segs)-1:len(segs)-1]
 		if last == "*" {
 			globs = append(globs, mod)
 			continue
@@ -309,10 +309,10 @@ func (r *Resolver) rustScopedCall(c call, segs []string) (decision, bool) {
 		}
 	}
 	for i, e := range c.imports.imports {
-		if memberEntry[i] || e.alias != "" || !strings.Contains(e.raw, "::") {
+		if memberEntry[i] || e.alias != "" || len(e.colons) == 0 {
 			continue
 		}
-		parts := strings.Split(e.raw, "::")
+		parts := e.colons
 		if parts[len(parts)-1] != segs[0] {
 			continue
 		}
@@ -360,14 +360,14 @@ func (r *Resolver) rustUsedTypes(c call, name string, types []registry.SymbolInd
 	var out []registry.SymbolIndexEntry
 	inCrate := false
 	for _, e := range c.imports.imports {
-		if e.alias != "" || !strings.Contains(e.raw, "::") {
+		if e.alias != "" || len(e.colons) == 0 {
 			continue
 		}
-		segs := strings.Split(e.raw, "::")
+		segs := e.colons
 		if segs[len(segs)-1] != name {
 			continue
 		}
-		mod := segs[:len(segs)-1]
+		mod := segs[: len(segs)-1 : len(segs)-1]
 		if len(mod) == 0 || c.spec.hasExternalRoot(mod) {
 			continue
 		}
@@ -474,10 +474,10 @@ func (r *Resolver) rustPathTypeCall(c call, segs []string, stats *Stats) (decisi
 		// The head is a module a `use` brought in: `use crate::config;`
 		// then `config::Settings::load()`.
 		for _, e := range c.imports.imports {
-			if e.alias != "" || !strings.Contains(e.raw, "::") {
+			if e.alias != "" || len(e.colons) == 0 {
 				continue
 			}
-			parts := strings.Split(e.raw, "::")
+			parts := e.colons
 			if parts[len(parts)-1] == head && parts[0] == "crate" {
 				places = append(places, append(append([]string{}, parts[1:]...), mod[1:]...))
 			}
@@ -533,10 +533,10 @@ func (c call) rustExternalType(name string) (string, bool) {
 	}
 	l := c.imports.layout
 	for _, e := range c.imports.imports {
-		if e.alias != "" || !strings.Contains(e.raw, "::") {
+		if e.alias != "" || len(e.colons) == 0 {
 			continue
 		}
-		segs := strings.Split(e.raw, "::")
+		segs := e.colons
 		if segs[len(segs)-1] != name || len(segs) < 2 {
 			continue
 		}
@@ -547,7 +547,7 @@ func (c call) rustExternalType(name string) (string, bool) {
 		}
 		if root, caller, ok := rustSrc(c.fr.Path); ok {
 			placed := false
-			for f := range rustFilesOf(root, rustPlace(caller, segs[:len(segs)-1], false)) {
+			for f := range rustFilesOf(root, rustPlace(caller, segs[:len(segs)-1:len(segs)-1], false)) {
 				if l.HasRustFile(f) {
 					placed = true
 				}
