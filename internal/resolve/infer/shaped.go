@@ -3130,6 +3130,9 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 		limit = model.ConfidenceLow
 	}
 
+	// The receiver may be of a type the repository does not declare.
+	limit = c.spec.Calls.Measured.ofName(c.ref.Name, limit)
+
 	// A receiver named after a type is evidence about its type: `request` is
 	// usually a Request. It chooses between types that declare the member.
 	if hint := namingHint(c.ref); hint != "" && !c.producerStatesType && !c.spec.isObjectMemberName(c.ref.Name) {
@@ -3196,6 +3199,11 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 			// The name is all there is to go on, and the one type that
 			// declares it is in the test tree.
 			return unresolvedCall
+		}
+		if c.spec.Calls.Measured.UnexportedOnly && !r.goTypeInReach(c, first) {
+			// Go: no package the file is in or imports declares the type. The
+			// value is far more often another package's (`rows.Scan`).
+			limit = model.ConfidenceLow
 		}
 		if o.overloaded() {
 			// The type is the only one to declare the name, and it declares it
