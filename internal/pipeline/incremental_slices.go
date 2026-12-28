@@ -408,6 +408,7 @@ func (s *IncrementalStats) add(o IncrementalStats) {
 	s.ReResolved += o.ReResolved
 	s.IdentityFallbacks += o.IdentityFallbacks
 	s.BodyOnlyDefinitions += o.BodyOnlyDefinitions
+	s.CommentOnly += o.CommentOnly
 	s.SummaryCutoffs += o.SummaryCutoffs
 	s.DefinitionsBackfilled += o.DefinitionsBackfilled
 	s.ScopedBinders += o.ScopedBinders
