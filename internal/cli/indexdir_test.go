@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func trackedIndexDirRepo(t *testing.T) string {
@@ -40,6 +41,22 @@ func TestRefuseTrackedIndexDirAllowsUntracked(t *testing.T) {
 	root := trackedIndexDirRepo(t)
 	if err := refuseTrackedIndexDir(root); err != nil {
 		t.Fatalf("untracked .graphlume refused: %v", err)
+	}
+}
+
+// A git that does not answer in time has not said that nothing is committed.
+// The check used to read that as "nothing there" and let a committed index
+// through whenever the machine was busy.
+func TestRefuseTrackedIndexDirRefusesWhenGitDoesNotAnswer(t *testing.T) {
+	parallelTest(t)
+	root := trackedIndexDirRepo(t)
+	err := refuseTrackedIndexDirWithin(root, time.Nanosecond)
+	if err == nil || !strings.Contains(err.Error(), "git did not answer") || !strings.Contains(err.Error(), ".graphlume") {
+		t.Fatalf("want a refusal that names the timeout, got %v", err)
+	}
+	// Outside a repository git is not asked, so there is nothing to wait for.
+	if err := refuseTrackedIndexDirWithin(t.TempDir(), time.Nanosecond); err != nil {
+		t.Fatalf("a directory outside any repository was refused: %v", err)
 	}
 }
 
