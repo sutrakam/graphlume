@@ -453,12 +453,10 @@ func (r *Resolver) resolvePyPI(c *Component) {
 	c.Note += "; no poetry.lock or uv.lock entry pins it"
 }
 
-var pypiSeparators = regexp.MustCompile(`[-_.]+`)
-
 // pypiNormalize is PEP 503 name normalisation: case-insensitive, with runs of
 // "-", "_" and "." equivalent.
 func pypiNormalize(name string) string {
-	return pypiSeparators.ReplaceAllString(strings.ToLower(strings.TrimSpace(name)), "-")
+	return deps.NormalizePyPI(name)
 }
 
 // ---------------------------------------------------------------- Cargo

@@ -637,8 +637,14 @@ func parseGradle(src string) []Dependency {
 // com.google.common.*). Measured on a fixture, every Maven dependency whose
 // group was not a prefix read "not imported". Matches stays the way it is; this
 // only stops its silence from being read as a verdict.
-func NoMatchIsAFinding(eco Ecosystem) bool {
-	return eco != EcosystemMaven && eco != EcosystemGradle
+//
+// A PyPI distribution is not named after the modules it installs either, so
+// for one whose modules are not known (PyPIModulesKnown) a miss is as empty.
+func NoMatchIsAFinding(dep Dependency) bool {
+	if dep.Ecosystem == EcosystemPyPI {
+		return PyPIModulesKnown(dep.Name)
+	}
+	return dep.Ecosystem != EcosystemMaven && dep.Ecosystem != EcosystemGradle
 }
 
 // Matches reports whether an import path uses a declared dependency.
@@ -675,9 +681,20 @@ func Matches(dep Dependency, importPath string) bool {
 		return importPath == group || strings.HasPrefix(importPath, group+".")
 	case EcosystemPyPI:
 		// PyPI distribution names and import names differ freely
-		// (`PyYAML` -> `yaml`, `beautifulsoup4` -> `bs4`). Normalising the
-		// separators handles the common case; the rest is why the report is a
-		// prompt, not a verdict.
+		// (`PyYAML` -> `yaml`, `beautifulsoup4` -> `bs4`). The table holds the
+		// well-known ones, and a distribution in it installs those modules and
+		// no other. For the rest, normalising the separators handles the
+		// common case, and a miss is not a verdict (NoMatchIsAFinding).
+		lower := strings.ToLower(importPath)
+		for _, module := range PyPIModules(dep.Name) {
+			m := strings.ToLower(module)
+			if lower == m || strings.HasPrefix(lower, m+".") {
+				return true
+			}
+		}
+		if PyPIModulesKnown(dep.Name) {
+			return false
+		}
 		norm := func(s string) string {
 			return strings.ToLower(strings.NewReplacer("-", "_", ".", "_").Replace(s))
 		}
