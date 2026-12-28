@@ -326,7 +326,12 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 				// AutoMigrate(&models.Order{}) declares the table under GORM's
 				// default name; the binding pass drops the node when Order's
 				// own package names the table otherwise.
-				if _, def, _, ok := model.ParseConventionRef(table); ok {
+				//
+				// A model on a base from another file declares nothing here:
+				// the binding pass adds the node once it knows the base is a
+				// model's.
+				if _, ok := model.ParseInheritRef(table); ok {
+				} else if _, def, _, ok := model.ParseConventionRef(table); ok {
 					node := tableSymbol(def, stmt, len(res.Symbols))
 					node.Signature, node.Confidence = model.ConventionTable, model.ConfidenceMedium
 					res.Symbols = append(res.Symbols, node)

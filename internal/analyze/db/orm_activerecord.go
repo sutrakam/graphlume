@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/relazy"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // ActiveRecord. `self.table_name = "x"` states the table; otherwise Rails
@@ -11,7 +12,8 @@ import (
 // certain.
 
 var (
-	arClass     = relazy.New(`^class\s+(\w+)\s*<\s*(?:ApplicationRecord|ActiveRecord::Base)\b`)
+	arClass     = relazy.New(`^class\s+(\w+)\s*<\s*(?:::)?((?:\w+::)*\w+)`)
+	arAbstract  = relazy.New(`^(?:self\.abstract_class\s*=\s*true|primary_abstract_class)\b`)
 	arTableName = relazy.New(`^self\.table_name\s*=\s*["':]([\w.]+)["']?`)
 	rbClassLine = relazy.New(`^class\s+\w+`)
 )
@@ -47,32 +49,88 @@ var rbNotModels = methodSet("File", "Dir", "Time", "Date", "DateTime", "Rails", 
 	"ActiveRecord", "ActiveSupport", "ActionController", "ApplicationRecord", "I18n", "Logger", "URI", "Net",
 	"Digest", "Base64", "SecureRandom", "Marshal", "ObjectSpace", "GC", "Gem", "Bundler", "Rake", "Redis", "JWT")
 
+// arModels is every model the file declares that has a table.
+//
+// A class on ApplicationRecord has its own, one marked abstract has none, and
+// one on another model shares that model's (single-table inheritance). A base
+// of another file is staged (model.InheritRef) from app/models, where models
+// are kept: whether it is a model, and an abstract one, is that file's to say.
+func arModels(path string, lines []string) []ormEntity {
+	type class struct {
+		base     string
+		abstract bool
+		ent      ormEntity
+	}
+	classes := map[string]*class{}
+	var order []string
+	for i, l := range lines {
+		m := arClass.FindStringSubmatch(strings.TrimSpace(l))
+		if m == nil {
+			continue
+		}
+		c := &class{base: m[2], ent: ormEntity{receiver: m[1], line: i + 1, table: pluralise(snakeCase(m[1])), verb: "activerecord.model"}}
+		for _, b := range ormBody(lines, i, rbClassLine) {
+			b = strings.TrimSpace(b)
+			if t := arTableName.FindStringSubmatch(b); t != nil {
+				c.ent.table, c.ent.certain = t[1], true
+			}
+			c.abstract = c.abstract || arAbstract.MatchString(b)
+		}
+		if _, dup := classes[m[1]]; !dup {
+			order = append(order, m[1])
+		}
+		classes[m[1]] = c
+	}
+	inModels := strings.Contains("/"+strings.ToLower(strings.ReplaceAll(path, `\`, "/")), "/app/models/")
+	var ents []ormEntity
+	for _, name := range order {
+		c := classes[name]
+		if c.abstract {
+			continue
+		}
+		e, base, seen := c.ent, c.base, map[string]bool{name: true}
+		for {
+			if base == "ApplicationRecord" || base == "ActiveRecord::Base" {
+				ents = append(ents, e)
+				break
+			}
+			up := classes[base]
+			if up == nil {
+				if inModels {
+					if !e.certain {
+						e.table = model.InheritRef{Class: name, Table: e.table, Rule: model.InheritShared,
+							Bases: []model.InheritBase{{Class: base[strings.LastIndexByte(base, ':')+1:]}}}.String()
+					}
+					ents = append(ents, e)
+				}
+				break
+			}
+			if seen[base] {
+				break
+			}
+			seen[base] = true
+			if !up.abstract && !e.certain {
+				e.table, e.certain, e.shared = up.ent.table, up.ent.certain, true
+			}
+			base = up.base
+		}
+	}
+	return ents
+}
+
 func activeRecordStatements(path, src string) []ORMStatement {
 	lines := strings.Split(src, "\n")
 	// A model class is a global constant with no import; a use of one is
 	// read only in application code (railsAppFile).
 	guesses := railsAppFile(path)
-	if !ormGated(src, "ApplicationRecord", "ActiveRecord::Base") {
+	ents := arModels(path, lines)
+	if len(ents) == 0 && !ormGated(src, "ApplicationRecord", "ActiveRecord::Base") {
 		// No model is declared here: a controller, a job, a service. A
 		// query on a model class is staged by the class's name.
 		if !guesses {
 			return nil
 		}
 		return append(ormGuessSites("activerecord", lines, rbNotModels, ".", arMethods), arInstanceWrites(lines)...)
-	}
-	var ents []ormEntity
-	for i, l := range lines {
-		m := arClass.FindStringSubmatch(strings.TrimSpace(l))
-		if m == nil {
-			continue
-		}
-		e := ormEntity{receiver: m[1], line: i + 1, table: pluralise(snakeCase(m[1])), verb: "activerecord.model"}
-		for _, b := range ormBody(lines, i, rbClassLine) {
-			if t := arTableName.FindStringSubmatch(strings.TrimSpace(b)); t != nil {
-				e.table, e.certain = t[1], true
-			}
-		}
-		ents = append(ents, e)
 	}
 	local := map[string]bool{}
 	for name := range rbNotModels {

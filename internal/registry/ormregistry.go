@@ -87,7 +87,7 @@ func ormSimpleName(name string) string {
 // Data repository interface is registered under its own name with its
 // entity's table, so `owners.save(o)` on an injected OwnerRepository
 // resolves in a file that names neither the entity nor the table.
-func (r *Registry) ormModels(ctx context.Context, runID int64) (ormModelIndex, error) {
+func (r *Registry) ormModels(ctx context.Context, runID int64) (ormModelIndex, inheritedTables, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT ta.verb, s.kind, CASE s.kind WHEN 'method' THEN s.fqn ELSE s.name END, f.path, lower(ta.table_name), ta.certain,
 		       s.start_line, ta.start_line
@@ -101,18 +101,20 @@ func (r *Registry) ormModels(ctx context.Context, runID int64) (ormModelIndex, e
 		   AND ta.verb GLOB '*.*'
 		 ORDER BY f.path, ta.start_line, s.start_line DESC, s.id`, runID)
 	if err != nil {
-		return nil, fmt.Errorf("registry: read ORM models: %w", err)
+		return nil, nil, fmt.Errorf("registry: read ORM models: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	out := ormModelIndex{}
 	seen := map[string]bool{}
 	type repo struct{ name, path, table string }
 	var repos []repo
+	// Models on a base of another file, settled once every other is known.
+	var pending []inheritDecl
 	for rows.Next() {
 		var verb, kind, name, p, table string
 		var certain, symLine, line int
 		if err := rows.Scan(&verb, &kind, &name, &p, &table, &certain, &symLine, &line); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		family, isDecl := ormDeclFamilies[verb]
 		isRepo := !isDecl && strings.HasPrefix(verb, "jpa.") && strings.HasSuffix(verb, "Repository")
@@ -156,6 +158,10 @@ func (r *Registry) ormModels(ctx context.Context, runID int64) (ormModelIndex, e
 			continue
 		}
 		seen[key] = true
+		if ref, ok := model.ParseInheritRef(table); ok {
+			pending = append(pending, inheritDecl{path: p, family: family, name: name, ref: table, parsed: ref})
+			continue
+		}
 		if isRepo {
 			repos = append(repos, repo{name: name, path: p, table: table})
 			continue
@@ -164,7 +170,7 @@ func (r *Registry) ormModels(ctx context.Context, runID int64) (ormModelIndex, e
 		out[k] = append(out[k], ormModelDecl{path: p, table: table, family: family, certain: certain != 0, qual: strings.ToLower(name)})
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// Repositories last: a repository's table may itself be a reference to
 	// an entity declared in another file.
@@ -180,7 +186,11 @@ func (r *Registry) ormModels(ctx context.Context, runID int64) (ormModelIndex, e
 		k := ormSimpleName(rp.name)
 		out[k] = append(out[k], ormModelDecl{path: rp.path, table: table, family: "jpa", certain: certain})
 	}
-	return out, nil
+	tables, err := r.resolveInherited(ctx, runID, out, pending)
+	if err != nil {
+		return nil, nil, err
+	}
+	return out, tables, nil
 }
 
 // Module markers an extractor writes in place of an import path.

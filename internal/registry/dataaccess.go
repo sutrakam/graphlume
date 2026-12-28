@@ -121,7 +121,7 @@ func (r *Registry) bindTableAccesses(ctx context.Context, runID int64, fileIDs [
 	if err != nil {
 		return st, err
 	}
-	models, err := r.ormModels(ctx, runID)
+	models, inherited, err := r.ormModels(ctx, runID)
 	if err != nil {
 		return st, err
 	}
@@ -129,7 +129,7 @@ func (r *Registry) bindTableAccesses(ctx context.Context, runID int64, fileIDs [
 	if err != nil {
 		return st, err
 	}
-	if changed, err := r.settleConventionTables(ctx, runID, models, modules); err != nil {
+	if changed, err := r.settleConventionTables(ctx, runID, models, inherited, modules); err != nil {
 		return st, err
 	} else if changed {
 		if tables, err = r.tableSymbols(ctx, runID); err != nil {
@@ -176,6 +176,14 @@ func (r *Registry) bindTableAccesses(ctx context.Context, runID int64, fileIDs [
 				st.Models++
 				table, viaModel = stated, how
 			}
+		} else if ref, ok := model.ParseInheritRef(table); ok {
+			st.Models++
+			resolved := inherited.of(filePaths[fileID], table)
+			if resolved == "" {
+				bindings = append(bindings, row)
+				continue
+			}
+			table, viaModel, weak = resolved, "ORM model "+ref.Class+", through the model it inherits from", true
 		} else if mod, class, isRef := model.ParseEntityRef(table); isRef {
 			st.Models++
 			resolved, how, byConvention := "", "", false

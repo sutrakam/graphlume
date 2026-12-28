@@ -132,6 +132,27 @@ func TestRegistryBindsORMUsesAcrossFiles(t *testing.T) {
 			},
 		},
 		{
+			// Bases in other files. An abstract one, re-exported by its
+			// package, leaves the table to its child; Django's own user is
+			// one too. A proxy has its base's table and a child of a
+			// concrete model its own. pydantic's models have none.
+			"djangobases", []string{
+				"customers READS shop_customer medium",
+				"orders READS shop_order medium",
+				"paid READS shop_order medium",
+				"refunds READS billing_refund medium",
+			},
+		},
+		{
+			// An abstract class has no table and a model on a concrete one
+			// shares its table. A class in app/models on something else is
+			// no model.
+			"railsbases", []string{
+				"admins READS users medium",
+				"index READS users medium",
+			},
+		},
+		{
 			// The Flask layout: db, Model and Column re-exported by an
 			// application module. A class with a __tablename__ attribute in
 			// a file that declares no model is not a table.

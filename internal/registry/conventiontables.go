@@ -9,8 +9,12 @@ import (
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
-// settleConventionTables makes the table nodes that stand on GORM's naming
+// settleConventionTables makes the table nodes that stand on an ORM's naming
 // convention agree with the run, and reports whether it changed any.
+//
+// A model on a base of another file (model.InheritRef) has a table of its own
+// only when that base is a model, and an abstract one where the ORM shares a
+// concrete model's table: its node is added here and removed here.
 //
 // `db.AutoMigrate(&models.Company{})` declares a table, and the file it is in
 // can only give it the default name, `companies`. When Company's own package
@@ -18,13 +22,14 @@ import (
 // a node called `companies` is a table that does not exist: it is removed. It
 // is put back when the method goes, since the AutoMigrate file, unchanged, is
 // not read again.
-func (r *Registry) settleConventionTables(ctx context.Context, runID int64, models ormModelIndex, modules map[string]string) (bool, error) {
+func (r *Registry) settleConventionTables(ctx context.Context, runID int64, models ormModelIndex, inherited inheritedTables, modules map[string]string) (bool, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT ta.table_name, ta.file_id, f.path, ta.start_line
 		  FROM table_accesses ta JOIN files f ON f.id = ta.file_id
 		 WHERE ta.index_run_id = ? AND ta.access = 'DDL'
 		   AND ta.file_id IN (SELECT file_id FROM table_accesses
-		                       WHERE index_run_id = ? AND access = 'DDL' AND table_name GLOB '`+model.EntityRefPrefix+`~*@*')
+		                       WHERE index_run_id = ? AND access = 'DDL'
+		                          AND (table_name GLOB '`+model.EntityRefPrefix+`~*@*' OR table_name GLOB '`+model.EntityRefPrefix+`~<*'))
 		 ORDER BY ta.file_id, ta.start_line, ta.id`, runID, runID)
 	if err != nil {
 		return false, fmt.Errorf("registry: convention tables: %w", err)
@@ -50,6 +55,12 @@ func (r *Registry) settleConventionTables(ctx context.Context, runID int64, mode
 		if convention {
 			n.name = def
 			if stated, _ := models.resolveGo(pkg, class, from, modules); stated != "" && stated != def {
+				line = 0
+			}
+		} else if ref, ok := model.ParseInheritRef(table); ok {
+			// Its own table, unless it has none or uses its base's.
+			n.name = ref.Table
+			if inherited.of(from, table) != ref.Table {
 				line = 0
 			}
 		}
