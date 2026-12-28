@@ -57,6 +57,9 @@ func (c *workingDiffCache) put(key string, v workingDiff) {
 	c.key, c.val = key, v
 }
 
+// workingDiffBudget bounds the git reads of one working-tree diff.
+var workingDiffBudget = 5 * time.Second
+
 // workingDiff reads the working-tree diff of the repository against the
 // revision runID was built at.
 func (s *Server) workingDiff(ctx context.Context, runID int64) workingDiff {
@@ -71,7 +74,7 @@ func (s *Server) workingDiffWith(ctx context.Context, runID int64, g handoffGit)
 	if root == "" || built == "" {
 		return workingDiff{}
 	}
-	gitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	gitCtx, cancel := context.WithTimeout(ctx, workingDiffBudget)
 	defer cancel()
 	base, err := g.revParse(gitCtx, root, built)
 	if err != nil {

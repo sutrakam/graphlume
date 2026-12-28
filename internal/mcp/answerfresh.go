@@ -27,8 +27,11 @@ import (
 const (
 	answerFreshMaxFiles = 200
 	answerFreshMaxBytes = 8 << 20
-	answerFreshBudget   = 250 * time.Millisecond
 )
+
+// answerFreshBudget is the time bound of one check. A variable so the tests of
+// what a check finds can raise it (TestMain).
+var answerFreshBudget = 250 * time.Millisecond
 
 // answerFreshLimits bounds one check. The zero value means the defaults.
 type answerFreshLimits struct {

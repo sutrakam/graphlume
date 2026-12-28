@@ -16,8 +16,12 @@ import (
 // The lexical scan of callers is bounded: it is a cross-check on the index,
 // not a second index. A server starts with these bounds
 // (Server.lexicalBudget, Server.lexicalMaxMatches).
+//
+// The time bound is a variable so the tests of what a scan finds can raise it
+// (TestMain).
+var defaultLexicalBudget = 500 * time.Millisecond
+
 const (
-	defaultLexicalBudget     = 500 * time.Millisecond
 	defaultLexicalMaxMatches = 200
 	// lexicalKnownEdges bounds the recorded edges one read returns: all of a
 	// target's, or one file's when the target has more than that.

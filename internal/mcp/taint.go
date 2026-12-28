@@ -30,7 +30,7 @@ const taintMaxFiles = 10_000
 
 // taintTreeReadLimit bounds the git status that finds the working tree's
 // changes; on a 17,700-file checkout it takes 100-200 ms.
-const taintTreeReadLimit = 5 * time.Second
+var taintTreeReadLimit = 5 * time.Second
 
 func (s *Server) registerTaint(allowed map[string]bool) {
 	if s.deps.Graph == nil {

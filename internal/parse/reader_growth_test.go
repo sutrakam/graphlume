@@ -60,12 +60,26 @@ func requireLinear(t *testing.T, n int, build func(int) string, read func([]byte
 		}
 		return best
 	}
-	small, large := least([]byte(build(n))), least([]byte(build(4*n)))
-	t.Logf("%d parts: %v, %d parts: %v", n, small, 4*n, large)
-	// Below the floor a difference is the clock's.
-	if large > 9*max(small, 10*time.Millisecond/9) {
-		t.Errorf("%d parts took %v and %d took %v, more than nine times as long", n, small, 4*n, large)
+	one, four := []byte(build(n)), []byte(build(4*n))
+	requireGrowth(t, n, 4*n, func() (time.Duration, time.Duration) { return least(one), least(four) })
+}
+
+// requireGrowth fails when the work for `many` parts takes more than nine times
+// that for `few`, a quarter of them, in every one of a few measurements. A busy
+// machine makes one measurement slow, not all; a reader that looks through the
+// file again for each part takes sixteen times as long in each.
+func requireGrowth(t *testing.T, few, many int, measure func() (small, large time.Duration)) {
+	t.Helper()
+	var small, large time.Duration
+	for range 5 {
+		small, large = measure()
+		t.Logf("%d parts: %v, %d parts: %v", few, small, many, large)
+		// Below the floor a difference is the clock's.
+		if large <= 9*max(small, 10*time.Millisecond/9) {
+			return
+		}
 	}
+	t.Errorf("%d parts took %v and %d took %v, more than nine times as long", few, small, many, large)
 }
 
 // TestTemplateReaderStopsWhenCancelled: the reader looks at its context, so a file
@@ -144,15 +158,14 @@ func TestManyNamesInOneDeclaration(t *testing.T) {
 				}
 				return best, len(tags)
 			}
-			small, few := least(1000)
-			large, many := least(4000)
-			t.Logf("%d tags: %v, %d tags: %v", few, small, many, large)
-			if few < 1000 || many < 4000 {
-				t.Errorf("%d and %d tags: the names were not read", few, many)
-			}
-			if large > 9*max(small, 10*time.Millisecond/9) {
-				t.Errorf("%d tags took %v and %d took %v, more than nine times as long", few, small, many, large)
-			}
+			requireGrowth(t, 1000, 4000, func() (time.Duration, time.Duration) {
+				small, few := least(1000)
+				large, many := least(4000)
+				if few < 1000 || many < 4000 {
+					t.Errorf("%d and %d tags: the names were not read", few, many)
+				}
+				return small, large
+			})
 		})
 	}
 }

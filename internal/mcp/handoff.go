@@ -79,7 +79,7 @@ const (
 // and the base blobs) together. It bounds nothing else: the index reads that
 // follow run under the call's own deadline. A server starts with it
 // (Server.handoffGitBudget); Deps.HandoffGitBudget replaces it for one server.
-const defaultHandoffGitBudget = 5 * time.Second
+var defaultHandoffGitBudget = 5 * time.Second
 
 // HandoffSymbol is one indexed definition the working tree changed.
 type HandoffSymbol struct {

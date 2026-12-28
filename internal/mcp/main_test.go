@@ -17,6 +17,14 @@ func TestMain(m *testing.M) {
 	// Set before m.Run, so no test reads it while it changes. The tests check
 	// what the suggestions say, not the 100 ms bound itself.
 	nearNameBudget = 10 * time.Second
+	// The same for the other wall-clock limits: on a busy machine a 500 ms scan
+	// or a 5 s git read ran out, and tests of what an answer holds failed on an
+	// answer that rightly said it was cut short. A test of a limit running out
+	// sets a short one on its own server.
+	const ample = time.Minute
+	defaultLexicalBudget, answerFreshBudget, depSignatureBudget = ample, ample, ample
+	groundingTreeReadLimit, taintTreeReadLimit, editedBudget = ample, ample, ample
+	workingDiffBudget, defaultHandoffGitBudget = ample, ample
 	// No test writes to the locks of the person running it.
 	locks, err := os.MkdirTemp("", "graphlume-locks")
 	if err != nil {
