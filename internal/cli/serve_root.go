@@ -51,9 +51,9 @@ func registeredRoots() []string {
 }
 
 // checkoutRuntime opens the tool server of one checkout for the pool. A
-// checkout with no index yet starts from the shared store's index of its
-// HEAD or nearest ancestor, as a new worktree's auto-index pass does; with
-// none to seed from, the answer says to build one there.
+// checkout with no index yet starts from the shared store or another
+// worktree's live index (seedFromSharedStore), as a new worktree's auto-index
+// pass does; with none to seed from, the answer says to build one there.
 //
 // The server records no audit lines and takes no `root` of its own: the
 // server the call came in on records it as routed, and routes it.
@@ -78,6 +78,9 @@ func checkoutRuntime(ctx context.Context, g *Global, opts agentServerOptions) mu
 		gen := store.CurrentGeneration(dbPath)
 		// The server's own context, not the call's: the runtime outlives it.
 		srv, stop, err := openAgentServer(ctx, sub, opts)
+		if errors.Is(err, errNotIndexed) {
+			return nil, classed(devmcp.ErrRootNotIndexed, err)
+		}
 		if err != nil {
 			return nil, err
 		}

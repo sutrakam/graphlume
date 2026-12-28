@@ -27,6 +27,10 @@ import (
 const (
 	// SiblingListDeadline bounds `git worktree list`.
 	SiblingListDeadline = 150 * time.Millisecond
+	// siblingRootsDeadline bounds the same listing for SiblingRoots, whose
+	// caller asks once and otherwise builds an index from nothing: a busy
+	// machine must not cost it that.
+	siblingRootsDeadline = 10 * time.Second
 	// SiblingDiffDeadline is the one deadline every sibling's diff shares;
 	// the diffs run in parallel.
 	SiblingDiffDeadline = 200 * time.Millisecond
@@ -249,6 +253,31 @@ func siblingEdits(ctx context.Context, root string, lim siblingLimits, run gitRu
 	}
 	edits.Skipped = strings.Join(notes, "; ")
 	return edits
+}
+
+// SiblingRoots lists the directories that are, in the repository's other
+// working trees, what root is in its own: their tops, or the same directory
+// below them. Bare, missing and unlisted ones are left out, and a listing that
+// fails or outlasts siblingRootsDeadline gives none.
+func SiblingRoots(ctx context.Context, root string) []string {
+	if !hasLinkedWorktrees(root) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, siblingRootsDeadline)
+	defer cancel()
+	out, err := readOnlyGit(ctx, root, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return nil
+	}
+	self, prefix, siblings := classifyWorktrees(root, parseWorktreeList(out))
+	if !self {
+		return nil
+	}
+	roots := make([]string, 0, len(siblings))
+	for _, s := range siblings {
+		roots = append(roots, filepath.Join(s.Path, filepath.FromSlash(prefix)))
+	}
+	return roots
 }
 
 // worktreeEntry is one record of `git worktree list --porcelain -z`.

@@ -185,16 +185,23 @@ type Pointer struct {
 	Dir          string `json:"dir"`
 	SettingsHash string `json:"settings_hash,omitempty"`
 	SeededFrom   string `json:"seeded_from,omitempty"`
-	Updated      string `json:"updated"`
+	// SeededCheckout is the checkout whose live index it was seeded from; ""
+	// when it was a committed index.
+	SeededCheckout string `json:"seeded_checkout,omitempty"`
+	Updated        string `json:"updated"`
 }
 
 // WritePointer records in root's .graphlume/store.json that the checkout uses
 // s; seededFrom is the commit its index was seeded from, or "".
 func (s *Store) WritePointer(root, seededFrom string) error {
-	p := Pointer{Key: s.Key, Dir: s.Dir, SettingsHash: s.SettingsHash, SeededFrom: seededFrom,
+	return s.writePointer(root, seededFrom, "")
+}
+
+func (s *Store) writePointer(root, seededFrom, checkout string) error {
+	p := Pointer{Key: s.Key, Dir: s.Dir, SettingsHash: s.SettingsHash, SeededFrom: seededFrom, SeededCheckout: checkout,
 		Updated: time.Now().UTC().Format(time.RFC3339)}
 	if old, ok := ReadPointer(root); ok && seededFrom == "" && old.Key == s.Key {
-		p.SeededFrom = old.SeededFrom
+		p.SeededFrom, p.SeededCheckout = old.SeededFrom, old.SeededCheckout
 	}
 	data, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -20,37 +21,70 @@ import (
 // SeedDepth is how far back from HEAD Seed looks for a committed index.
 const SeedDepth = 200
 
-// Seed gives the checkout at root an index to start from: the committed index
-// of head, or of its nearest ancestor within SeedDepth commits, under the
-// store's settings hash. The copy is written to .graphlume/index.db with a
-// new stamp and store.json is written beside it. It never replaces an index
-// that is there, and seeds nothing from a committed index whose stamp this
-// machine did not make. It returns the commit seeded from.
-func (s *Store) Seed(root string, head string) (seededFrom string, ok bool) {
+// Seed gives the checkout at root an index to start from. It is the one
+// whose commit differs from head in the fewest files, of the committed index
+// of head or its nearest ancestor within SeedDepth commits (under the store's
+// settings hash) and the live indexes of other checkouts; a committed index
+// wins a tie. The copy is written to .graphlume/index.db with a new stamp and
+// store.json is written beside it. It never replaces an index that is there,
+// and seeds nothing from an index whose stamp this machine did not make. It
+// returns the commit seeded from.
+//
+// A live index can hold edits its checkout has not committed. They do not
+// stay in the copy: the first update compares every file by content (see
+// seedFrom).
+func (s *Store) Seed(root string, head string, live ...LiveIndex) (seededFrom string, ok bool) {
 	ctx := context.Background()
 	dst := filepath.Join(root, indexDir, indexFile)
 	if _, err := os.Lstat(dst); !isNotExist(err) {
 		return "", false
 	}
+	type source struct {
+		commit, checkout string
+		differs          int
+		copyTo           func(tmp string) error
+	}
+	var from []source
 	for _, c := range ancestors(ctx, root, head, SeedDepth) {
 		src := s.committedPath(c, s.SettingsHash)
 		if _, err := os.Lstat(src); err != nil {
 			continue
 		}
-		if err := s.seedFrom(ctx, src, dst); err != nil {
+		if n, ok := differing(ctx, root, c, head); ok {
+			from = append(from, source{commit: c, differs: n, copyTo: func(tmp string) error { return copyCommitted(src, tmp) }})
+		}
+		break
+	}
+	if len(from) == 0 || from[0].differs > 0 {
+		for _, l := range live {
+			rev, ok := s.revision(ctx, l)
+			if !ok {
+				continue
+			}
+			if n, ok := differing(ctx, root, rev, head); ok {
+				from = append(from, source{commit: rev, checkout: l.Root, differs: n,
+					copyTo: func(tmp string) error { return snapshot(ctx, l.path(), tmp) }})
+			}
+		}
+	}
+	sort.SliceStable(from, func(i, j int) bool { return from[i].differs < from[j].differs })
+	for _, src := range from {
+		if err := s.seedFrom(ctx, src.copyTo, dst); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				return "", false
+			}
+			continue
+		}
+		if err := s.writePointer(root, src.commit, src.checkout); err != nil {
 			return "", false
 		}
-		if err := s.WritePointer(root, c); err != nil {
-			return "", false
-		}
-		return c, true
+		return src.commit, true
 	}
 	return "", false
 }
 
-// seedFrom copies the committed index src to dst, checks that this machine
-// stamped it and stamps the copy anew. Nothing is left at dst on a failure.
-func (s *Store) seedFrom(ctx context.Context, src, dst string) (err error) {
+// copyCommitted copies the committed index src to the new file tmp.
+func copyCommitted(src, tmp string) error {
 	fi, err := os.Lstat(src)
 	if err != nil {
 		return err
@@ -61,6 +95,18 @@ func (s *Store) seedFrom(ctx context.Context, src, dst string) (err error) {
 	if err := checkOwner(src, fi); err != nil {
 		return err
 	}
+	return copyFile(src, tmp)
+}
+
+// seedFrom has copyTo write an index beside dst, checks that this machine
+// stamped it, stamps the copy anew and names it dst. Nothing is left at dst on
+// a failure.
+//
+// The copy's record of when its files were last compared is cleared. The
+// sizes and times it holds are those of the files of another checkout, and a
+// file here can have the same ones and other content, so the first update
+// must read every file rather than trust them.
+func (s *Store) seedFrom(ctx context.Context, copyTo func(tmp string) error, dst string) (err error) {
 	if s.StampKey == nil {
 		return fmt.Errorf("seed the index: no machine key")
 	}
@@ -68,19 +114,21 @@ func (s *Store) seedFrom(ctx context.Context, src, dst string) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
+	dir := filepath.Dir(dst)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
-	tmp := dst + ".seed"
-	_ = os.Remove(tmp)
-	defer func() {
-		if err != nil {
-			_ = os.Remove(tmp)
-			_ = os.Remove(tmp + "-wal")
-			_ = os.Remove(tmp + "-shm")
-		}
-	}()
-	if err := copyFile(src, tmp); err != nil {
+	if err := ignoreDir(dir); err != nil {
+		return err
+	}
+	// A directory of its own: two processes can seed one checkout at once.
+	work, err := os.MkdirTemp(dir, ".seed-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(work) }()
+	tmp := filepath.Join(work, indexFile)
+	if err := copyTo(tmp); err != nil {
 		return err
 	}
 	db, err := store.Open(ctx, store.Options{Path: tmp, SingleConn: true})
@@ -89,10 +137,13 @@ func (s *Store) seedFrom(ctx context.Context, src, dst string) (err error) {
 	}
 	st, err := store.ReadStamp(ctx, db.DB, key)
 	if err == nil && st != store.StampValid {
-		err = fmt.Errorf("the committed index %s was not stamped on this machine", src)
+		err = errors.New("the index to start from was not stamped on this machine")
 	}
 	if err == nil {
 		err = store.WriteStamp(ctx, db.DB, key)
+	}
+	if err == nil {
+		_, err = db.ExecWrite(ctx, `UPDATE index_runs SET started_unix = 0 WHERE committed = 1`)
 	}
 	if err == nil {
 		_, _ = db.ExecWrite(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
@@ -103,14 +154,26 @@ func (s *Store) seedFrom(ctx context.Context, src, dst string) (err error) {
 	if err != nil {
 		return err
 	}
-	_ = os.Remove(tmp + "-wal")
-	_ = os.Remove(tmp + "-shm")
-	return os.Rename(tmp, dst)
+	return putInPlace(tmp, dst)
+}
+
+// ignoreDir keeps git from listing the checkout's .graphlume, as init does;
+// a .gitignore that is there is left as it is.
+func ignoreDir(dir string) error {
+	f, err := os.OpenFile(filepath.Join(dir, ".gitignore"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: the checkout's .graphlume
+	if errors.Is(err, os.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString("*\n")
+	return errors.Join(err, f.Close())
 }
 
 // copyFile copies src to a new file dst, mode 0600.
 func copyFile(src, dst string) error {
-	in, err := os.Open(src) //nolint:gosec // G304: seedFrom admitted only a regular file owned by this user, and the copy's stamp is checked after
+	in, err := os.Open(src) //nolint:gosec // G304: copyCommitted admitted only a regular file owned by this user, and the copy's stamp is checked after
 	if err != nil {
 		return err
 	}

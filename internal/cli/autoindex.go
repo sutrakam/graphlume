@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"sync/atomic"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/sutrakam/graphlume/internal/acquire/fs"
 	"github.com/sutrakam/graphlume/internal/autorun"
+	"github.com/sutrakam/graphlume/internal/config"
 	"github.com/sutrakam/graphlume/internal/procreg"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/internal/safefile"
@@ -182,10 +184,10 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 				}
 				// A checkout with no index yet (the post-checkout hook of
 				// `git worktree add`, a fresh clone) starts from the shared
-				// store's committed index of HEAD or its nearest ancestor, so
-				// the pass below is an incremental update, not a cold build.
+				// store or another worktree's live index (see
+				// seedFromSharedStore), so the pass below is an incremental update, not a cold build.
 				if from := seedFromSharedStore(baseCtx, autoG); from != "" {
-					logMsg("started from the shared store's index of commit %s; updating it to the work tree", shortSHA(from))
+					logMsg("started from %s; updating it to the work tree", from)
 				}
 				build := func() error {
 					hadRun := hasCommittedIndexRun(baseCtx, autoG)
@@ -236,7 +238,7 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 				// most (see selfHealIndex).
 				if failure != nil && selfHealIndex(baseCtx, autoG, autoG.DBPath(), failure, time.Now(), logMsg) != "" {
 					if from := seedFromSharedStore(baseCtx, autoG); from != "" {
-						logMsg("started from the shared store's index of commit %s; updating it to the work tree", shortSHA(from))
+						logMsg("started from %s; updating it to the work tree", from)
 					}
 					failure = build()
 				}
@@ -354,10 +356,11 @@ func logWriter(f *os.File) io.Writer {
 	return f
 }
 
-// seedFromSharedStore copies the shared store's committed index of HEAD, or
-// of its nearest ancestor, to the checkout's index path when the checkout has
-// no index, and returns the commit it came from. It returns "" when there is
-// an index already, the store is off or refused, or it has no index to give.
+// seedFromSharedStore gives the checkout an index to start from when it has
+// none: the shared store's committed index of HEAD or its nearest ancestor, or
+// the live index of another worktree when that is nearer. It returns what it
+// started from, in words, or "" when there is an index already, the store is
+// off or refused, or there is nothing to start from.
 func seedFromSharedStore(ctx context.Context, g *Global) string {
 	if _, err := os.Lstat(g.DBPath()); !os.IsNotExist(err) {
 		return ""
@@ -366,11 +369,69 @@ func seedFromSharedStore(ctx context.Context, g *Global) string {
 	if s == nil {
 		return ""
 	}
+	_, from := startIndex(ctx, g, s)
+	return from
+}
+
+// startIndex is seedFromSharedStore for a caller that has the store open and
+// knows the checkout has no index. commit is the commit started from, and from
+// names the index in words; both are "" when nothing was seeded.
+func startIndex(ctx context.Context, g *Global, s *sharedstore.Store) (commit, from string) {
 	root := g.Config().RepoRoot
 	head, ok := sharedstore.Head(ctx, root)
 	if !ok {
-		return ""
+		return "", ""
 	}
-	from, _ := s.Seed(root, head)
-	return from
+	commit, ok = s.Seed(root, head, liveIndexes(ctx, g, s.SettingsHash)...)
+	if !ok {
+		return "", ""
+	}
+	if p, ok := sharedstore.ReadPointer(root); ok && p.SeededCheckout != "" {
+		return commit, fmt.Sprintf("the live index of %s at commit %s", p.SeededCheckout, shortSHA(commit))
+	}
+	return commit, "the shared store's index of commit " + shortSHA(commit)
+}
+
+// maxLiveIndexes bounds how many worktrees' indexes are considered for a new
+// one: each is opened and its commit compared with HEAD.
+const maxLiveIndexes = 8
+
+// liveIndexes are the other worktrees of the project's repository that have
+// an index made under the same settings (settingsHash), the most recently
+// written first.
+func liveIndexes(ctx context.Context, g *Global, settingsHash string) []sharedstore.LiveIndex {
+	type candidate struct {
+		root    string
+		written time.Time
+	}
+	var found []candidate
+	for _, root := range git.SiblingRoots(ctx, g.Config().RepoRoot) {
+		db := filepath.Join(root, IndexDir, IndexFile)
+		fi, err := os.Lstat(db)
+		if err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		written := fi.ModTime()
+		if wal, err := os.Lstat(db + "-wal"); err == nil && wal.ModTime().After(written) {
+			written = wal.ModTime()
+		}
+		found = append(found, candidate{root, written})
+	}
+	sort.SliceStable(found, func(i, j int) bool { return found[i].written.After(found[j].written) })
+	var live []sharedstore.LiveIndex
+	for _, c := range found {
+		if len(live) == maxLiveIndexes {
+			break
+		}
+		cfg, err := config.Load(c.root)
+		if err != nil {
+			continue
+		}
+		other := g.cloneForBackground(0, false)
+		other.Project, other.cfg, other.dbOverride = c.root, cfg, ""
+		if indexSettingsHash(other) == settingsHash {
+			live = append(live, sharedstore.LiveIndex{Root: c.root})
+		}
+	}
+	return live
 }

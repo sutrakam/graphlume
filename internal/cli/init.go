@@ -298,18 +298,17 @@ func newInitCmd(g *Global) *cobra.Command {
 			}
 
 			// A new index starts from the shared store's committed index of
-			// HEAD or its nearest ancestor, when there is one; the index pass
+			// HEAD or its nearest ancestor, or from another worktree's live
+			// index (see seedFromSharedStore), when there is one; the pass
 			// below then updates it to the working tree. --force starts over.
 			var shared *sharedstore.Store
-			seededFrom := ""
+			seededFrom, seededWords := "", ""
 			if withIndex {
 				shared = sharedStoreFor(g)
 			}
 			if shared != nil && !existed && !force {
 				if _, err := os.Lstat(primary); os.IsNotExist(err) {
-					if head, ok := sharedstore.Head(ctx, cfg.RepoRoot); ok {
-						seededFrom, _ = shared.Seed(cfg.RepoRoot, head)
-					}
+					seededFrom, seededWords = startIndex(ctx, g, shared)
 				}
 			}
 
@@ -426,7 +425,7 @@ func newInitCmd(g *Global) *cobra.Command {
 				_, _ = fmt.Fprintf(out, "Initialized GraphLume for %q\n", cfg.ProjectName)
 			}
 			if seededFrom != "" {
-				_, _ = fmt.Fprintf(out, "Started the index from the shared store's index of commit %s; it is updated below.\n", shortSHA(seededFrom))
+				_, _ = fmt.Fprintf(out, "Started the index from %s; it is updated below.\n", seededWords)
 			}
 			if withClaude {
 				printClaudeHookSetup(out, hookDid)

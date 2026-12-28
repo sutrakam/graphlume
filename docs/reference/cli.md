@@ -5546,9 +5546,10 @@ Every tool also takes an optional `root`: the path of a linked worktree of this
 repository (`git worktree add`), or of a registered repository checked out
 inside this project (a workspace member), answered from that checkout's own
 index, so edits made only in the worktree are seen. A checkout with no index
-starts from the shared store's index of its nearest commit. The checkouts
-opened this way share a 1 GiB estimated-memory budget, the least recently used
-closed first. A call without `root` is answered as before.
+starts from the nearest one there is: the shared store's index of its commit or
+an ancestor, or the live index of another worktree of the repository. The
+checkouts opened this way share a 1 GiB estimated-memory budget, the least
+recently used closed first. A call without `root` is answered as before.
 
 Any other `root` is refused before anything is opened for it, and the answer
 names the allowed roots and the opt-in. Paths are compared after symlinks are

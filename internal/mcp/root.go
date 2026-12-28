@@ -47,6 +47,10 @@ const rootArg = "root"
 // repository nor a linked worktree of one.
 var ErrRootNotRegistered = errors.New("not a registered repository or a linked worktree of one")
 
+// ErrRootNotIndexed marks the pool's error for a checkout that has no index:
+// the call is answered with how to build one, not as a failure.
+var ErrRootNotIndexed = errors.New("that checkout has no index")
+
 // AllowAnyRootFlag and AllowAnyRootKey are the opt-in that lets `root` name
 // any registered repository: the serve flag and the user-config key.
 const (
@@ -252,6 +256,13 @@ func (s *Server) rootMiddleware(next sdk.MethodHandler) sdk.MethodHandler {
 		}
 		start := s.now()
 		rt, release, err := r.Pool.Acquire(ctx, target)
+		if errors.Is(err, ErrRootNotIndexed) {
+			// A state to fix, not a failure: see errNotIndexed.
+			return s.rootGuide(ctx, call, "absent",
+				fmt.Sprintf("UNKNOWN — %s has no index yet, and there was none of this repository to start it from, so there is nothing to answer from.", target),
+				"Run 'graphlume init --index' in that directory, then ask again. This is not a tool failure.",
+				"Until then, search the files there: without root the answer is about another checkout's code.")
+		}
 		if err != nil {
 			res, _, ferr := failFrom(err, "%s could not be opened to answer %s: %v", target, call.Params.Name, err)
 			s.recordRouted(call, target, start, res)

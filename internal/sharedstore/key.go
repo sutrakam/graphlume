@@ -5,10 +5,10 @@
 // store under ~/.graphlume/stores/<key>/. It holds one immutable committed
 // index per (commit, settings hash). A checkout keeps its own writable
 // .graphlume/index.db: a new one is seeded from the committed index of HEAD,
-// or of its nearest ancestor, and is updated from there as usual. The
-// checkout's .graphlume/store.json says which store it uses.
+// or of its nearest ancestor, or from the live index of another worktree when
+// that is nearer, and is updated from there as usual. The checkout's .graphlume/store.json says which store it uses.
 //
-// A committed index is only ever seeded if this machine stamped it
+// An index is only ever seeded from if this machine stamped it
 // (store/stamp.go), and the copy gets a stamp of its own. A store directory
 // another user owns, or one others can write, is refused.
 package sharedstore

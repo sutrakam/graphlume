@@ -460,3 +460,64 @@ func TestReadPointerReadsOnlyASmallRegularFile(t *testing.T) {
 		t.Fatal("a pointer that is a symlink was followed")
 	}
 }
+
+// The index nearest to HEAD is seeded, counted in files that differ: a live
+// one of another checkout when it is nearer than the committed one, and the
+// committed one when they are equally near.
+func TestSeedTakesTheNearestIndex(t *testing.T) {
+	testBase(t)
+	key := machine(t, "machine-one")
+	root, commits := newRepo(t, 2)
+	if err := os.WriteFile(filepath.Join(root, "g.txt"), []byte("g"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git(t, root, "add", "g.txt")
+	git(t, root, "commit", "-q", "-m", "g")
+	head := git(t, root, "rev-parse", "HEAD")
+	s, err := Open(root, "s", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := func(rev string) LiveIndex {
+		l := LiveIndex{Root: t.TempDir()}
+		builtIndex(t, l.path())
+		db, err := store.Open(context.Background(), store.Options{Path: l.path()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = db.Close() }()
+		if _, err := db.ExecWrite(context.Background(),
+			`INSERT INTO index_runs (status, committed, started_unix, git_revision) VALUES ('ready', 1, 77, ?)`, rev); err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	built := filepath.Join(t.TempDir(), "index.db")
+	builtIndex(t, built)
+	if err := s.CommitIndex(commits[1], "s", built); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		live     []LiveIndex
+		want     string
+		fromLive bool
+	}{
+		{"live nearer", []LiveIndex{live(commits[0]), live(head)}, head, true},
+		{"equally near", []LiveIndex{live(commits[1])}, commits[1], false},
+		{"live farther", []LiveIndex{live(commits[0])}, commits[1], false},
+		{"unknown commit", []LiveIndex{live(strings.Repeat("ab", 20))}, commits[1], false},
+	} {
+		if err := os.RemoveAll(filepath.Join(root, ".graphlume")); err != nil {
+			t.Fatal(err)
+		}
+		from, ok := s.Seed(root, head, tc.live...)
+		p, _ := ReadPointer(root)
+		if !ok || from != tc.want || (p.SeededCheckout != "") != tc.fromLive {
+			t.Errorf("%s: seeded from %q (checkout %q), %v; want %s", tc.name, from, p.SeededCheckout, ok, tc.want)
+		}
+		if left, _ := filepath.Glob(filepath.Join(root, ".graphlume", ".seed-*")); len(left) > 0 {
+			t.Errorf("%s: left %v", tc.name, left)
+		}
+	}
+}
