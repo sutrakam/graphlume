@@ -467,7 +467,7 @@ func reresolveIncremental(
 			}
 			for _, s := range syms {
 				if s.Kind != registry.FileCallerKind && s.Kind != string(model.KindConfiguration) &&
-					s.Kind != string(model.KindLocale) {
+					s.Kind != string(model.KindLocale) && s.Kind != string(model.KindHeading) {
 					names[s.Name] = struct{}{}
 				}
 			}
@@ -502,8 +502,12 @@ func reresolveIncremental(
 			}
 		}
 		if kind != ChangeModified || !sameImports(before.Imports, after.Imports) {
-			for _, k := range importKeysOf(rel) {
-				importKeys[k] = struct{}{}
+			// Nothing imports a note or a data file; a manifest stands for its
+			// directory.
+			if !infer.HoldsNoModule(rel) || projectMarkers[path.Base(rel)] {
+				for _, k := range importKeysOf(rel) {
+					importKeys[k] = struct{}{}
+				}
 			}
 			if before.Language == "cmake" || after.Language == "cmake" {
 				// What a CMakeLists.txt includes is run before every directory
@@ -942,18 +946,22 @@ func changedNames(before, after registry.FileSnapshot) []registry.SymbolSignatur
 	return out
 }
 
-// referenceableNames is changedNames without the configuration keys and
-// locale files. No reference in code binds to one, so a changed key or
+// referenceableNames is changedNames without the configuration keys, locale
+// files and section titles. No reference in code binds to one, so a changed key or
 // translation file cannot rebind any file;
 // the code that reads it is linked by the configuration pass, which an edit
 // to a configuration file already triggers. Selecting by such a name matched
 // every source file that merely contained the word: adding .mcp.json with an
 // "mcpServers" key re-resolved sixty Go files and then type-checked the whole
 // module, fourteen seconds after `graphlume init` had finished.
+//
+// The section titles of a document are left out for the same reason, and are no
+// candidates either (registry.CandidateCache): 157 notes titled "Load the
+// items" and the like resolved most of a repository again.
 func referenceableNames(before, after registry.FileSnapshot) []registry.SymbolSignature {
 	var out []registry.SymbolSignature
 	for _, n := range changedNames(before, after) {
-		if n.Kind != string(model.KindConfiguration) && n.Kind != string(model.KindLocale) {
+		if n.Kind != string(model.KindConfiguration) && n.Kind != string(model.KindLocale) && n.Kind != string(model.KindHeading) {
 			out = append(out, n)
 		}
 	}
@@ -1024,7 +1032,9 @@ func layoutTokens(oldPaths []string, now []registry.FileRef, moved bool) map[str
 		m := map[string]struct{}{}
 		for _, p := range paths {
 			base := path.Base(p)
-			m["stem\x00"+strings.ToLower(strings.TrimSuffix(base, path.Ext(base)))] = struct{}{}
+			if !infer.HoldsNoModule(base) {
+				m["stem\x00"+strings.ToLower(strings.TrimSuffix(base, path.Ext(base)))] = struct{}{}
+			}
 			d := path.Dir(p)
 			for d != "." && d != "/" && d != "" {
 				m["dir\x00"+d] = struct{}{}

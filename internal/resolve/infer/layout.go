@@ -35,8 +35,8 @@ type Layout struct {
 	// directory ends `a/b`, under any source root.
 	reversed []string
 
-	// dirNames is every directory's own name, and stems every file's name
-	// without its extension.
+	// dirNames is every directory's own name, and stems the name without its
+	// extension of every file that can be a module (HoldsNoModule).
 	dirNames map[string]struct{}
 	stems    map[string]struct{}
 
@@ -223,6 +223,20 @@ func secondaryMarkerInSubfolder(base, dir string) bool {
 	return secondaryMarkers[base] && conventionalSubfolders[path.Base(dir)]
 }
 
+// proseAndData are the extensions of files no language here imports as a
+// module: a note called react.md does not make `react` a module of this
+// repository, nor does redis.yaml make `redis` one. JSON is not among them,
+// since a script can import it.
+var proseAndData = map[string]bool{
+	".md": true, ".markdown": true, ".rst": true, ".adoc": true, ".txt": true, ".log": true,
+	".csv": true, ".tsv": true, ".yaml": true, ".yml": true, ".toml": true, ".ini": true,
+}
+
+// HoldsNoModule reports whether a file, by its path, cannot be what an import
+// or a qualifier names. Its directory still counts: a folder whose code is not
+// indexed may hold nothing else that is.
+func HoldsNoModule(p string) bool { return proseAndData[strings.ToLower(path.Ext(p))] }
+
 // NewLayout builds a Layout from every indexed file's path and every declared
 // dependency's name.
 func NewLayout(filePaths, dependencies []string) *Layout {
@@ -259,7 +273,9 @@ func NewLayout(filePaths, dependencies []string) *Layout {
 				}
 			}
 		}
-		l.stems[strings.ToLower(strings.TrimSuffix(base, path.Ext(base)))] = struct{}{}
+		if !HoldsNoModule(base) {
+			l.stems[strings.ToLower(strings.TrimSuffix(base, path.Ext(base)))] = struct{}{}
+		}
 		if strings.HasSuffix(base, ".rs") {
 			l.rustFiles[p] = struct{}{}
 		}
@@ -412,7 +428,8 @@ func (l *Layout) HasRustFile(p string) bool {
 	return ok
 }
 
-// HasStem reports whether any indexed file has this name, extension aside.
+// HasStem reports whether any indexed file that can be a module has this name,
+// extension aside.
 func (l *Layout) HasStem(stem string) bool {
 	if l == nil {
 		return false

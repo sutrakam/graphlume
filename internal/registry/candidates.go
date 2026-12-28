@@ -369,6 +369,9 @@ func (c *CandidateCache) fetch(ctx context.Context, names []string) (map[string]
 		// file new, higher ids, which moved its definitions to the end of
 		// every name, and out of the cap, where an index of the same tree from
 		// scratch kept them in front.
+		//
+		// The section titles of documents are left out: no reference binds to
+		// one, and a "Load" in every README filled the cap before the code.
 		q := `SELECT id, name, fqn, kind, file_id, path, exported, param_count, language, return_type, flags,
 		             line, col, generic, sig FROM (
 		        SELECT s.id AS id, s.name AS name, s.fqn AS fqn, s.kind AS kind,
@@ -382,7 +385,7 @@ func (c *CandidateCache) fetch(ctx context.Context, names []string) (map[string]
 		                                  ORDER BY f.path, s.start_line, s.start_col, s.id) AS rn
 		          FROM symbols s
 		          JOIN files f ON f.id = s.file_id
-		         WHERE s.index_run_id = ? AND s.name IN (` +
+		         WHERE s.index_run_id = ? AND s.kind <> 'heading' AND s.name IN (` +
 			strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",") + `))
 		       WHERE rn <= ?
 		       ORDER BY name, path, line, col, id`
