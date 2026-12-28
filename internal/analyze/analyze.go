@@ -468,6 +468,12 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 
 	topLevel := false
 	for _, b := range events.Extract(path, src) {
+		if testCode && !events.InProcess(b.Broker) {
+			// As with routes: a topic only a test publishes is not one this
+			// service has. An in-process dispatch is kept, because it is a
+			// call: a test that runs a job is a caller of it.
+			continue
+		}
 		if b.SrcSymbolFQN == "" {
 			b.SrcSymbolFQN = enclosing.at(b.Line)
 		}

@@ -303,9 +303,13 @@ async function queueJob() {
 	if b := find(bs, "emails", DirectionConsume); b == nil || b.Broker != BrokerBullMQ {
 		t.Errorf("expected emails queue consume, got: %+v", b)
 	}
-	// emailQueue.add publishes welcome-email job
-	if b := find(bs, "welcome-email", DirectionPublish); b == nil || b.Broker != BrokerBullMQ {
-		t.Errorf("expected welcome-email publish, got: %+v", b)
+	// emailQueue.add puts a job on the emails queue; the job's own name is no
+	// topic, and no worker consumes one.
+	if b := find(bs, "emails", DirectionPublish); b == nil || b.Broker != BrokerBullMQ {
+		t.Errorf("expected emails publish, got: %+v", bs)
+	}
+	if b := find(bs, "welcome-email", DirectionPublish); b != nil {
+		t.Errorf("a job name read as a topic: %+v", b)
 	}
 }
 
@@ -473,12 +477,12 @@ export async function signup(user) {
 new Worker('emails', async job => {});
 `
 	got := bindingSet(Extract("jobs.ts", []byte(src)))
-	if !got["bullmq publish welcome @"] && !got["bullmq publish welcome @signup"] {
-		t.Errorf("emails.add('welcome') not read as a job; got %v", got)
+	if !got["bullmq publish emails @"] && !got["bullmq publish emails @signup"] {
+		t.Errorf("emails.add('welcome') not read as a job on emails; got %v", got)
 	}
 	found := false
 	for b := range got {
-		if strings.Contains(b, "publish daily") {
+		if strings.Contains(b, "publish reportQueue (queue name not read)") {
 			found = true
 		}
 		if strings.Contains(b, "publish x") {
@@ -486,7 +490,7 @@ new Worker('emails', async job => {});
 		}
 	}
 	if !found {
-		t.Errorf("reportQueue.add('daily') not read as a job; got %v", got)
+		t.Errorf("reportQueue.add('daily') not marked as a job on an unnamed queue; got %v", got)
 	}
 }
 

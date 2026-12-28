@@ -69,6 +69,17 @@ func DispatchBrokers() []DispatchBroker {
 	}
 }
 
+// InProcess reports a broker whose publish and consume are a call inside one
+// process.
+func InProcess(b Broker) bool {
+	for _, d := range DispatchBrokers() {
+		if d.Broker == b {
+			return true
+		}
+	}
+	return false
+}
+
 func dispatchPublish(b Broker, topic string, line int) EventBinding {
 	return EventBinding{Broker: b, Direction: DirectionPublish, Topic: topic, Line: line,
 		Confidence: model.ConfidenceMedium, EdgeKind: model.EdgePublishes}
