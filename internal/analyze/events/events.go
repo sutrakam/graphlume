@@ -758,10 +758,11 @@ func Extract(filePath string, src []byte) []EventBinding {
 					})
 				}
 			}
-			if !(usesPubSub && rePubSubPublish.MatchString(trimmed)) && !inProcess(on(reChanPublish)) && !reStompJSPublish.MatchString(trimmed) {
+			pubsub := usesPubSub && (rePubSubPublish.MatchString(trimmed) || rePubSubConsume.MatchString(trimmed))
+			if !pubsub && !inProcess(on(reChanPublish)) && !reStompJSPublish.MatchString(trimmed) {
 				ch(reChanPublish, broker, DirectionPublish, model.EdgePublishes)
 			}
-			if !(usesPubSub && rePubSubConsume.MatchString(trimmed)) && !inProcess(on(reChanSubscribe)) && !reStompPySubscribe.MatchString(trimmed) {
+			if !pubsub && !inProcess(on(reChanSubscribe)) && !reStompPySubscribe.MatchString(trimmed) {
 				ch(reChanSubscribe, broker, DirectionConsume, model.EdgeConsumes)
 			}
 			if usesRedis {

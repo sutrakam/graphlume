@@ -278,7 +278,7 @@ func stringLiterals(path, src string) []literal {
 			i = end - 1
 			continue
 		}
-		if syntax.rust && c == '\'' && !(i+2 < len(src) && (src[i+1] == '\\' || src[i+2] == '\'')) {
+		if syntax.rust && c == '\'' && (i+2 >= len(src) || src[i+1] != '\\' && src[i+2] != '\'') {
 			continue // a lifetime: `&'static str`
 		}
 		if c != '"' && c != '\'' && c != '`' {

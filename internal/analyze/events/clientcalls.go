@@ -68,7 +68,8 @@ func clientBinding(b Broker, dir Direction, topic, fn string, line int, sure boo
 // sendToQueue is not.
 func amqplibBindings(lines []string, i int, fn string, usesAMQP bool, names *constLookup) []EventBinding {
 	l := lines[i]
-	if !strings.Contains(l, ".sendToQueue") && !(usesAMQP && (strings.Contains(l, ".consume") || strings.Contains(l, ".publish"))) {
+	shared := usesAMQP && (strings.Contains(l, ".consume") || strings.Contains(l, ".publish"))
+	if !shared && !strings.Contains(l, ".sendToQueue") {
 		return nil
 	}
 	text := callText(lines, i)
