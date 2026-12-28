@@ -1211,7 +1211,7 @@ you:
 
 ```
 $ graphlume index --accuracy nonsense
-error: --accuracy "nonsense": want fast, auto or exact      # exit 1, either path
+error: --accuracy "nonsense": want fast, auto or exact      # exit 2, either path
 ```
 
 Both flags are VALIDATED on both paths even though they only take effect on the

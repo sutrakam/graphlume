@@ -91,7 +91,7 @@ func parseParts(spec string) (partSet, error) {
 			}
 		}
 		if !ok {
-			return nil, fmt.Errorf("unknown part %q; the parts are %s", f, partNames())
+			return nil, exitUsage(fmt.Errorf("unknown part %q; the parts are %s", f, partNames()))
 		}
 	}
 	if len(s) == 0 {

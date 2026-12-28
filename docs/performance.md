@@ -1295,7 +1295,7 @@ files over the limit, and the `files` table records the size of every one.
 
   ```
   $ graphlume index --accuracy nonsense
-  error: --accuracy "nonsense": want fast, auto or exact     # exit 1
+  error: --accuracy "nonsense": want fast, auto or exact     # exit 2
   ```
 
 - The default memory limit is applied only to a run that discovers at most

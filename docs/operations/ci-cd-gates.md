@@ -96,7 +96,7 @@ never as a score:
   them;
 - what was **not checked**, and why.
 
-`verify` exits 1 on a fact and 2 when nothing could be verified; the action
+`verify` exits 1 on a fact and 3 when nothing could be verified; the action
 records its report either way and leaves the gate to `fail-on`. The comment is
 rendered from the JSON files alone, deterministically: the same inputs give
 the same bytes. Every table is bounded and the whole comment is capped below
@@ -188,7 +188,7 @@ graphlume ci check --base origin/main --format sarif --out graphlume.sarif --fai
 ```
 
 `ci check` writes `markdown`, `sarif` or `json`. With `--fail-on-violations` it
-exits 2 when an architecture rule or an error-severity rule of the `policy:`
+exits 1 when an architecture rule or an error-severity rule of the `policy:`
 block is broken (see `graphlume policy explain`). `arch --fail-on <severity>`
 and `blindspots --fail-on <severity>` gate on one check each.
 

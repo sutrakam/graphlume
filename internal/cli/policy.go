@@ -95,6 +95,11 @@ file, because code scanning drops results that have no location.`,
 			if g.JSON && !cmd.Flags().Changed("format") {
 				format = "json"
 			}
+			switch strings.ToLower(strings.TrimSpace(format)) {
+			case "", "text", "json", "sarif":
+			default:
+				return exitUsage(fmt.Errorf("policy check: unknown --format %q: want text, json or sarif", format))
+			}
 			ctx := cmd.Context()
 			cfg := g.Config()
 			if cfg.Policy.Empty() {
@@ -304,7 +309,7 @@ func writePolicyResult(cmd *cobra.Command, res policycheck.Result, format, outPa
 		renderPolicyText(&b, res)
 		out = []byte(b.String())
 	default:
-		return fmt.Errorf("policy check: unknown --format %q: want text, json or sarif", format)
+		return exitUsage(fmt.Errorf("policy check: unknown --format %q: want text, json or sarif", format))
 	}
 	if err != nil {
 		return fmt.Errorf("policy check: encode report: %w", err)

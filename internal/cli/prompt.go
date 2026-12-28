@@ -179,6 +179,16 @@ so the prompt is still sent, without added context.`,
 	cmd.Flags().IntVar(&maxTokens, "max-tokens", 0, "Maximum estimated token budget (bytes/4)")
 	cmd.Flags().IntVar(&timeoutMS, "timeout-ms", 0, "Maximum grounding budget in milliseconds, 50 to 5000 (default: the user config, else 200)")
 	cmd.Flags().BoolVar(&noDiff, "no-diff", false, "Do not include uncommitted git diff files")
+	// As a prompt hook, exit 2 means "block the prompt" to Claude Code. Input
+	// this command cannot read must never do that, so every failure is exit 1.
+	runPrompt := cmd.RunE
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		err := runPrompt(cmd, args)
+		if err != nil && hookOut {
+			return newExit(1, err)
+		}
+		return err
+	}
 	cmd.Flags().BoolVar(&hookOut, "hook", false, "Emit UserPromptSubmit hook JSON payload")
 	cmd.Flags().StringVar(&scopeDir, "scope", "", "Scope candidate symbols to a directory prefix")
 	cmd.Flags().StringSliceVar(&expand, "expand", nil, "Identifier names the code may use, comma-separated (at most 12)")

@@ -189,8 +189,8 @@ Every command uses one convention:
 | Code | Meaning |
 |---|---|
 | 0 | OK, including "nothing found" in `tool call` |
-| 1 | Verdict: a gate failed, a violation was found, a symbol was not found |
-| 2 | Usage: a bad flag or argument |
+| 1 | Verdict: a gate failed, a violation was found, a symbol was not found, a name has several definitions and none was picked |
+| 2 | Usage: a bad flag or argument, or a revision git does not know |
 | 3 | Operational: no index, a corrupt index, I/O, a timeout, or a check that could not reach an answer |
 | 4 | Refused by policy: rename or move refused, OS policy, root |
 
@@ -2506,7 +2506,7 @@ path, a closure or lambda, or a frame with no line is `medium`; a match on the
 file name alone is `low`. Lines are matched against the indexed text, so a
 trace from another revision can point at lines that have moved.
 
-The trace is read up to 256 KB; a longer one is refused, exit 1. `--json`
+The trace is read up to 256 KB; a longer one is refused, exit 2. `--json`
 carries every frame under `stack_trace`.
 
 ### `prompt [task]`
@@ -3227,8 +3227,8 @@ git could not be run. The goal takes at most an eighth of the budget.
 
 | Flag | Effect |
 |---|---|
-| `--base <rev>` | revision to diff against (default: the one the index was built at, else `HEAD`); a revision git cannot resolve is refused, exit 1 |
-| `--budget N` | estimated token budget for the text (bytes/4), 100 to 20000 (default 1500); any other value is refused, exit 1 |
+| `--base <rev>` | revision to diff against (default: the one the index was built at, else `HEAD`); a revision git cannot resolve is refused, exit 2 |
+| `--budget N` | estimated token budget for the text (bytes/4), 100 to 20000 (default 1500); any other value is refused, exit 2 |
 | `--goal <text>` | a goal line for the capsule's header |
 | `--from-pr <n>` | render a task brief from a pull request number, or `diff` for the working tree, instead of the capsule |
 | `--client <name>` | brief format with `--from-pr`: `claude-code` (default), `cursor` or `codex` |
@@ -4479,7 +4479,7 @@ so nothing this command produces is `exact`, and an edge's confidence is the
 minimum over every leg of the path including the match. A call two members
 could both answer is refused rather than assigned. The report always begins
 with the members, including any whose index is absent or stale, and ends with
-what it could not join. Exit status is 2 when a member could not be read, so
+what it could not join. Exit status is 3 when a member could not be read, so
 the report is a floor rather than a total.
 
 A single member is refused: one repository is already answered by `api` and
@@ -4659,7 +4659,7 @@ side is incomplete — a member whose index is missing, partial or older than
 — every finding loses one confidence tier and the report names the member that
 cost it.
 
-Exit status is 0 when every member was read and 2 when one was not. Findings do
+Exit status is 0 when every member was read and 3 when one was not. Findings do
 not change it: they are leads to check, not a gate.
 
 ### `system callers <member>:<symbol>`
@@ -5521,8 +5521,8 @@ exposing the index to a coding agent.
 | Started by | Behaviour |
 |---|---|
 | An MCP client, over a pipe (Claude Desktop, an editor, any agent) | Starts. Lists its tools. Every call is answered, not as an error, with the project directory and the commands to run in it (`graphlume init`, `graphlume index`, `graphlume resolve`) and `index_status: absent`. The server's `instructions` say the same at connect time. When the index exists, the same process answers from it. An index that is there but will not open is treated the same way: the server starts, and every answer says why and what fixes it, with `index_status` `newer`, `outdated` or `unreadable`. |
-| A person at a terminal (standard input is a terminal) | Exits 1 with `no index at ... run 'graphlume init --index' first` |
-| `--http` | Exits 1 with the same message |
+| A person at a terminal (standard input is a terminal) | Exits 3 with `no index at ... run 'graphlume init --index' first` |
+| `--http` | Exits 3 with the same message |
 
 It does not index implicitly in any of the three, and writes nothing to the
 project. A client-launched server that exited was shown by the client as a

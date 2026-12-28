@@ -427,7 +427,7 @@ func parseToolArg(pair string, stdin io.Reader) (string, any, error) {
 	}
 	k, v, ok := strings.Cut(pair, "=")
 	if !ok || !validArgKey(k) {
-		return "", nil, fmt.Errorf("argument %q: want key=value, or key:=<json>", pair)
+		return "", nil, exitUsage(fmt.Errorf("argument %q: want key=value, or key:=<json>", pair))
 	}
 	if path, isFile := strings.CutPrefix(v, "@"); isFile {
 		b, err := readArgSource(path, stdin)

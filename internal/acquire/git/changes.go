@@ -236,8 +236,20 @@ func resolveError(repo *gogit.Repository, rev string, err error) error {
 			return fmt.Errorf("git: resolve revision %q: %w", rev, ErrShallowHistory)
 		}
 	}
-	return fmt.Errorf("git: resolve revision %q: %w", rev, err)
+	return fmt.Errorf("git: resolve revision %q: %w", rev, &UnknownRevisionError{Revision: rev, Err: err})
 }
+
+// UnknownRevisionError is a revision name git does not know: the caller's
+// mistake, where a shallow clone (ErrShallowHistory) or an unreadable
+// repository is not. Its text is the cause's.
+type UnknownRevisionError struct {
+	Revision string
+	Err      error
+}
+
+func (e *UnknownRevisionError) Error() string { return e.Err.Error() }
+
+func (e *UnknownRevisionError) Unwrap() error { return e.Err }
 
 // IsAncestor reports whether commit ancestor is reachable from commit
 // descendant (a commit counts as its own ancestor). It reads only commit

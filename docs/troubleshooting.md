@@ -2,7 +2,8 @@
 
 Symptom, cause, fix. Every message quoted here is either a literal from the
 source or a transcript of an actual run; the CLI prints all command errors to
-stderr prefixed with `error: ` and exits 1. Every entry describes current
+stderr prefixed with `error: ` and exits with one of the
+[exit codes](CLI.md#exit-codes). Every entry describes current
 behaviour.
 
 ---
@@ -382,7 +383,7 @@ discarded:
 
 ```
 $ graphlume index --accuracy nonsense
-error: --accuracy "nonsense": want fast, auto or exact          # exit 1
+error: --accuracy "nonsense": want fast, auto or exact          # exit 2
 
 $ graphlume index --workers -1
 error: --workers -1: must be zero (use the default) or positive
@@ -618,7 +619,7 @@ onboarding wizard and also registers agents and writes rules.)
 `graphlume doctor` finds this damage too, including pages corrupted in the
 middle of the file while the header and schema still read: it runs SQLite's
 `quick_check` over every page, reports the `index` check as failed with
-`... is corrupt: ...` and the same fix, and exits 1. On a large index the
+`... is corrupt: ...` and the same fix, and exits 3. On a large index the
 check stops after three seconds without failing; `doctor --verify-index` is
 the complete check.
 
