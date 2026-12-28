@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sutrakam/graphlume/internal/multirepo"
 	"github.com/sutrakam/graphlume/internal/store"
 )
 
@@ -47,10 +48,9 @@ type killScenario struct {
 	// before are commands run after the kill and before doctor (migrate
 	// finishes its own work before anything reads the index).
 	before [][]string
-	// adopt, when set, runs after before: it makes the index one this
-	// machine built (the golden v7 file was built elsewhere, and GraphLume
-	// reads no index another machine wrote).
-	adopt func(t *testing.T, k *killKit, root string)
+	// register, when set, runs on each copy before the command: it enters the
+	// index in the registry of the machine, as the build that made it did.
+	register func(t *testing.T, k *killKit, root string)
 	// want is a definition the index holds once the next index has run.
 	want string
 }
@@ -249,36 +249,20 @@ func killScenarios() []killScenario {
 			}
 			copyGoldenFile(t, filepath.Join(goldenV7Dir, "mixed.db"), filepath.Join(root, ".graphlume", "index.db"))
 			return root
-		}, args: []string{"migrate"}, before: [][]string{{"migrate"}}, adopt: adoptStamp},
+		}, args: []string{"migrate"}, before: [][]string{{"migrate"}}, register: registerV7},
 		{name: "scip-import", template: indexedTemplate, args: []string{"scip", "import", "SCIP"}, want: "caller"},
 	}
 }
 
-// adoptStamp copies this machine's stamp, from an index the binary builds
-// under the same home, into root's index.
-func adoptStamp(t *testing.T, k *killKit, root string) {
+// registerV7 registers root's index as the schema v7 build that made it did.
+// GraphLume upgrades an unstamped index only when this machine's registry
+// says an older build made it here.
+func registerV7(t *testing.T, k *killKit, root string) {
 	t.Helper()
-	ctx := context.Background()
-	own := t.TempDir()
-	writeTree(t, own, map[string]string{"a.go": "package a\n\nfunc A() {}\n"})
-	k.mustRun(t, own, "index")
-	var nonce, mac string
-	src, err := store.Open(ctx, store.Options{Path: filepath.Join(own, ".graphlume", "index.db"), ReadOnly: true})
+	err := multirepo.RecordIndexed(context.Background(), k.home, multirepo.ProjectEntry{
+		RootPath: root, DBPath: filepath.Join(root, ".graphlume", "index.db"), SchemaVersion: 7})
 	if err != nil {
 		t.Fatal(err)
-	}
-	err = src.QueryRowContext(ctx, `SELECT nonce, mac FROM index_stamp WHERE id = 1`).Scan(&nonce, &mac)
-	_ = src.Close()
-	if err != nil {
-		t.Fatalf("read this machine's stamp: %v", err)
-	}
-	dst, err := store.Open(ctx, store.Options{Path: filepath.Join(root, ".graphlume", "index.db")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = dst.Close() }()
-	if _, err := dst.ExecWrite(ctx, `INSERT OR REPLACE INTO index_stamp (id, nonce, mac) VALUES (1, ?, ?)`, nonce, mac); err != nil {
-		t.Fatalf("stamp the migrated index: %v", err)
 	}
 }
 
@@ -340,6 +324,9 @@ func TestKillNineSafety(t *testing.T) {
 			if sc.mutate != nil {
 				sc.mutate(t, probe)
 			}
+			if sc.register != nil {
+				sc.register(t, k, probe)
+			}
 			began := time.Now()
 			k.mustRun(t, probe, args...)
 			took := time.Since(began)
@@ -353,6 +340,9 @@ func TestKillNineSafety(t *testing.T) {
 					sc.mutate(t, root)
 				}
 				dbPath := filepath.Join(root, ".graphlume", "index.db")
+				if sc.register != nil {
+					sc.register(t, k, root)
+				}
 				finished := k.killAfter(t, root, delay, args...)
 				t.Logf("%s: finished before the kill: %v", key, finished)
 				killReadable(t, key, dbPath)
@@ -360,9 +350,6 @@ func TestKillNineSafety(t *testing.T) {
 					if code, out := k.run(t, root, b...); code != 0 {
 						t.Errorf("%s: graphlume %s after the kill exited %d:\n%s", key, strings.Join(b, " "), code, out)
 					}
-				}
-				if sc.adopt != nil {
-					sc.adopt(t, k, root)
 				}
 				if code, out := k.run(t, root, "doctor", "--verify-index"); code != 0 {
 					t.Errorf("%s: doctor --verify-index after the kill exited %d:\n%s", key, code, out)
