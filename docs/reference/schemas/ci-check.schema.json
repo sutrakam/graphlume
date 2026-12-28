@@ -1554,11 +1554,20 @@
                       "path_candidates": {
                         "type": "integer"
                       },
+                      "same_line": {
+                        "type": "integer"
+                      },
+                      "unchecked": {
+                        "type": "string"
+                      },
                       "uses": {
                         "items": {
                           "properties": {
                             "count_is_lower_bound": {
                               "type": "boolean"
+                            },
+                            "kind": {
+                              "type": "string"
                             },
                             "line": {
                               "type": "integer"
