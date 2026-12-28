@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"os"
@@ -86,7 +87,7 @@ func relayClientFlags(t *testing.T, sock, root string, flags sharedFlags) *sdk.C
 	outR, outW := io.Pipe()
 	relayDone := make(chan error, 1)
 	go func() {
-		err := relayShared(context.Background(), sock, root, flags, inR, outW)
+		err := relayShared(context.Background(), sock, root, flags, inR, outW, nil)
 		_ = outW.Close()
 		relayDone <- err
 	}()
@@ -239,15 +240,45 @@ func TestRelayStartsDaemon(t *testing.T) {
 	}
 }
 
-// A repository with no index is refused at the hello, and the relay says why.
-func TestRelayReportsRefusedRepository(t *testing.T) {
-	a, _ := twoProjects(t)
+// A repository with no index is served as plain `serve` serves it: the client
+// sees a running server whose answers say what to run, and which uses the
+// index once there is one. Refused at the hello, the relay only exited.
+func TestSharedServerAnswersForARepositoryWithNoIndex(t *testing.T) {
+	a, b := twoProjects(t)
 	sock := sharedSocketForTest(t)
 	startSharedForTest(t, globalFor(t, a, ""), sock)
-	empty := t.TempDir()
-	err := relayShared(context.Background(), sock, empty, sharedTestFlags, strings.NewReader(""), io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "index") {
-		t.Fatalf("relay for a repository with no index: %v, want an error naming the index", err)
+	db := globalFor(t, b, b).DBPath()
+	if err := os.Rename(db, db+".away"); err != nil {
+		t.Fatal(err)
+	}
+	cs := relayClient(t, sock, b)
+	if text := overviewText(t, cs); !strings.Contains(text, "no index yet") {
+		t.Fatalf("a client of a repository with no index got:\n%s", text)
+	}
+	if err := os.Rename(db+".away", db); err != nil {
+		t.Fatal(err)
+	}
+	if text := overviewText(t, cs); !strings.Contains(text, "betaproj") {
+		t.Fatalf("the same client once the index exists got:\n%s", text)
+	}
+}
+
+// An index that does not open is explained in every answer, too.
+func TestSharedServerExplainsAnIndexThatDoesNotOpen(t *testing.T) {
+	a, b := twoProjects(t)
+	db := globalFor(t, b, b).DBPath()
+	raw, err := sql.Open("sqlite", db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`UPDATE schema_migrations SET version = version + 1000 WHERE version = (SELECT max(version) FROM schema_migrations)`); err != nil {
+		t.Fatal(err)
+	}
+	_ = raw.Close()
+	sock := sharedSocketForTest(t)
+	startSharedForTest(t, globalFor(t, a, ""), sock)
+	if text := overviewText(t, relayClient(t, sock, b)); !strings.Contains(text, "newer graphlume") {
+		t.Fatalf("a client of an index this build cannot open got:\n%s", text)
 	}
 }
 
@@ -263,7 +294,7 @@ func TestRelayRefusesOtherFlags(t *testing.T) {
 
 	ro := sharedTestFlags
 	ro.ReadOnly = true
-	err := relayShared(context.Background(), sock, a, ro, strings.NewReader(""), io.Discard)
+	err := relayShared(context.Background(), sock, a, ro, strings.NewReader(""), io.Discard, nil)
 	if err == nil {
 		t.Fatal("a --read-only relay was served by a server that allows edits")
 	}
@@ -460,7 +491,7 @@ func runTestRelayChild() bool {
 		return false
 	}
 	sock, root, _ := strings.Cut(v, "\n")
-	if err := relayShared(context.Background(), sock, root, sharedTestFlags, os.Stdin, os.Stdout); err != nil {
+	if err := relayShared(context.Background(), sock, root, sharedTestFlags, os.Stdin, os.Stdout, nil); err != nil {
 		_, _ = os.Stderr.WriteString(err.Error() + "\n")
 		os.Exit(1)
 	}

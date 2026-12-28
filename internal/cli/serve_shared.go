@@ -305,9 +305,7 @@ func (s *sharedServer) build(_ context.Context, root string) (*multirepo.Runtime
 	g.Project, g.cfg, g.dbOverride = root, cfg, ""
 	g.semModels = s.models
 	dbPath := g.DBPath()
-	if _, err := os.Stat(dbPath); err != nil {
-		return nil, fmt.Errorf("%s has no index yet: run 'graphlume init && graphlume index && graphlume resolve' there", root)
-	}
+	_, statErr := os.Stat(dbPath)
 	// The audit log as stdio serve opens it here: a relative path is the
 	// repository's, and the settings are those loaded at its root.
 	opts := s.opts
@@ -321,7 +319,17 @@ func (s *sharedServer) build(_ context.Context, root string) (*multirepo.Runtime
 		}
 		opts.Audit, closeAudit = log, release
 	}
-	srv, stop, err := openAgentServer(s.ctx, g, opts)
+	// A repository with no index, or one that does not open, gets what plain
+	// `serve` gives it: a server whose every answer says what to do, and which
+	// uses the index once there is one. A relay refused here only exits, and
+	// its client shows a server that is gone, not why.
+	var srv *devmcp.Server
+	var stop func()
+	if errors.Is(statErr, os.ErrNotExist) {
+		srv, stop, err = openPendingAgentServer(s.ctx, g, opts)
+	} else {
+		srv, stop, _, err = openServe(s.ctx, g, opts, true)
+	}
 	if err != nil {
 		closeAudit()
 		return nil, err
@@ -556,38 +564,6 @@ func spawnSharedServer(path string, flags sharedFlags) error {
 		c.Stdout, c.Stderr = logf, logf
 	}
 	return startDetached(c)
-}
-
-// relayShared connects a client's stdin and stdout to the shared server on
-// path for the repository at root, starting the server when none answers.
-// The server refuses a relay whose flags are not its own. It returns when
-// either side closes.
-func relayShared(ctx context.Context, path, root string, flags sharedFlags, in io.Reader, out io.Writer) error {
-	conn, br, stop, err := openSharedSession(ctx, path, root, flags)
-	if errors.Is(err, errSharedClosedEarly) && ctx.Err() == nil {
-		// The server was exiting for want of clients as it took this
-		// connection. Nothing of the client's has been read yet: dial
-		// again, starting a fresh server, once.
-		conn, br, stop, err = openSharedSession(ctx, path, root, flags)
-	}
-	if err != nil {
-		return err
-	}
-	defer func() { _ = conn.Close() }()
-	defer stop()
-
-	go func() {
-		_, _ = io.Copy(conn, in)
-		// End of the client's input: the server answers what is pending,
-		// then ends the session and closes its side.
-		if uc, ok := conn.(*net.UnixConn); ok {
-			_ = uc.CloseWrite()
-		}
-	}()
-	if _, err := io.Copy(out, br); err != nil && !errors.Is(err, net.ErrClosed) && ctx.Err() == nil {
-		return fmt.Errorf("shared server: %w", err)
-	}
-	return nil
 }
 
 // errSharedClosedEarly is a shared server closing a connection before it

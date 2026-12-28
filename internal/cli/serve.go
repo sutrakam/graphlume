@@ -242,7 +242,11 @@ someone other than you.`,
 				}
 				runCtx, stopWatch := exitWhenParentDies(ctx, parentPollInterval)
 				defer stopWatch()
-				return relayShared(runCtx, path, root, flags, os.Stdin, os.Stdout)
+				// A person at a terminal is told at once, as by plain `serve`.
+				if _, err := os.Stat(g.DBPath()); errors.Is(err, os.ErrNotExist) && stdinIsTerminal() {
+					return errNoIndex(g.DBPath())
+				}
+				return relayShared(runCtx, path, root, flags, os.Stdin, os.Stdout, g.Log().Warn)
 			}
 			// The flag, when given, wins over serve.stateless in user config.
 			if !cmd.Flags().Changed("stateless") {
@@ -372,11 +376,9 @@ someone other than you.`,
 					}()
 					go func() {
 						defer close(watcherDone)
-						werr := watchLoop(watchCtx, g, 300*time.Millisecond, io.Discard, io.Discard)
-						if errors.Is(werr, errAlreadyWatched) {
-							g.Log().Info("another GraphLume process already watches this repository; --watch leaves it to that one")
-							return
-						}
+						werr := watchWhenFree(watchCtx, g.Log(), func() error {
+							return watchLoop(watchCtx, g, 300*time.Millisecond, io.Discard, io.Discard)
+						})
 						if werr != nil && watchCtx.Err() == nil {
 							g.Log().Warn("the in-process watcher stopped; answers may describe code from before your edits", "error", werr)
 						}
