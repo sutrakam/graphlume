@@ -1505,9 +1505,13 @@ The first line under `SYSTEM METADATA` is the summary. It is written to be safe 
 | `UNKNOWN` | Nothing can be concluded. The symbol's language yields no references in this index, or none has been resolved | Do not use the answer. Search for the name |
 | `UNRELIABLE` | Most references in the symbol's language are unbound, so the rows are a minority of the evidence. Not said of a symbol whose own references are all accounted for (below). Also said, with the files named, when a file the answer uses changed on disk and is not re-indexed yet (see [Freshness](#freshness)) | Treat the rows as leads; for changed files, ask again once they are re-indexed |
 | `UNVERIFIED` | Some rows are probably bound to the wrong definition: the index records a call made on something that cannot reach it, such as a Go function called through a value | Read how each row's call is written; discard the ones made on a value, an instance or an expression |
-| `INCOMPLETE` | The rows are sound and the list is known to be short: rows were cut, references spelled like the symbol were left unbound, its name occurs where no call is recorded, the confidence floor left callers out, or supertype references did not become subtypes | Use the rows, conclude nothing from what is absent, read on with `offset` |
+| `INCOMPLETE` | The rows are sound and the list is known to be short: rows were cut and no page holds them, references spelled like the symbol were left unbound, its name occurs where no call is recorded, the confidence floor left callers out, or supertype references did not become subtypes | Use the rows, conclude nothing from what is absent, read on with `offset` |
 | `AMBIGUOUS` | The name matched several definitions and nothing was analysed | Pass `path` and `line` from one of the listed rows |
 | `AMBIGUOUS` (on one overload) | Calls of the name were bound to the first of several overloads by choice, because their argument types did not decide it; any of them may reach another overload | Read the call sites the answer counts before relying on the list |
+
+A first line that opens `Rows 1-25 of 180 are shown.` is one page of a list with no known gap: the verdict is still `incomplete`, because the rows on the other pages have not been read, and `next_step` says to read on with `offset`.
+
+A `within` that no indexed file is under, or a `lang` no indexed file has, opens `UNKNOWN — no indexed file is at or under "…"` and names the nearest folders or the languages the index holds. It is never reported as zero results: nothing was looked at.
 
 A first line with none of these words has no known problem. It is still a lower bound: static analysis does not see reflection, dependency injection or code in other repositories.
 
@@ -1616,7 +1620,7 @@ An answer whose rows carry a confidence tier has a `verdict` line, in structured
 | Field | Text line | Meaning |
 |---|---|---|
 | `reliability.level` | first word of the summary | `good`, `incomplete`, `unverified`, `low` or `none`. Present on relationship answers |
-| `page` | `truncated:` | `offset`, `limit`, `total`, `returned`, `next_offset` for a paged list |
+| `page` | `truncated:` | `offset`, `limit`, `total`, `returned`, `next_offset` for a paged list. `total_unknown: true` (with `total` 0) when more rows follow and were not counted, as in `symbol` by name, prefix or fuzzy match |
 | `outcome` | `outcome:` | `ambiguous_name` when the answer is a list of definitions to choose from; `kind_not_indexed` when the name has definitions and none of the kind the tool is about (no rows). Absent otherwise |
 | `truncated`, `truncated_reason` | `truncated:` | Rows or traversal were cut, and why |
 | `omitted` | `omitted:` | What the cut rows were, by kind and confidence |

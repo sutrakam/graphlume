@@ -5188,7 +5188,8 @@ checking every file is unchanged and still parses.
 Shows what implements or extends a type, directly or through other types, and
 what it implements or extends. Direct subtypes come first; a deeper one shows its
 depth and the type it names. Flags: `--path`, `--limit`, `--min-confidence`,
-`--direct-only`. Only declared relationships are visible without a compiler
+`--direct-only`, `--path` and `--line` (to choose between types of one name).
+Only declared relationships are visible without a compiler
 index. The first line is the one the agent tool `implementations` leads
 with, including how many subtypes the index saw and could not list. A table row
 is always a type: an anonymous class or a class declared inside a function is

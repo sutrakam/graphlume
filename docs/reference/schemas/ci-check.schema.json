@@ -1560,6 +1560,9 @@
                       "unchecked": {
                         "type": "string"
                       },
+                      "unchecked_function": {
+                        "type": "boolean"
+                      },
                       "uses": {
                         "items": {
                           "properties": {

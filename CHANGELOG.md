@@ -242,6 +242,17 @@ default* below.
 - **Definitions in functions with no name are told apart.** Two `it(...)` callbacks that each declare `class Foo` gave both classes one qualified name, and the second `new Foo()` bound to the first; two methods of a Dart class shared their local functions the same way. A file that needs it names the function after what it is passed to (`<it>`, `<it#2>`), and a call reaches the definition of its own function. Names that did not collide are unchanged.
 - JavaScript: `const { send } = require("./a")` binds `send` when it is the only name taken; two or more already did.
 
+### Answers that claimed too much
+- **A mistyped filter is not a zero.** A `within` that no indexed file is under, or a `lang` no indexed file has (`golang`), was answered "0 caller(s) … the lexical scan agrees". The answer now opens `UNKNOWN`, says nothing was looked at, and names the nearest folders or the languages the index holds.
+- **A mistyped `min_confidence` or a negative `hub_degree_limit`** is reported as `invalid_argument` with the accepted values, not as "GraphLume failed internally".
+- **A search that ran out of time is not a zero.** When the text check for a function's unrecorded uses stops at its time limit, `tests`, `impact` and `callers` say the result is not known instead of "0 test(s)". `handoff` says which git command stopped at its limit, and prints `(unknown)` rather than `(0)` for what it could not read.
+- **A page is not a gap.** One page of a list with no known gap opens `Rows 1-25 of 180 are shown.`; `INCOMPLETE` is kept for what the index does not know. `symbol` listings give the real total, and a lookup that did not count says that more rows follow (`page.total_unknown`) where it printed the last row plus one.
+- **`context` no longer says "no gap is known".** Its rows are a ranked selection, and the verdict says so. A symbol chosen only for its text is `medium`, not `high`.
+- **`status` agrees with itself.** `Health` no longer reads `ready` under `Index: DEGRADED`, the database row counts its own files, and "codebase is intact" is said only when every file that was not read is data by its extension, not by its folder.
+- **`status` and `index` name the submodules they left out**, with the setting that includes them (`skipped_submodules` in the JSON).
+- **`blindspots` no longer ends "Graph and configurations are complete"**, and lists files over the size limit that were only line-scanned.
+- **`callers`, `callees`, `references`, `implementations` and `tests` keep the tool's warning** when several definitions share the name; it was dropped. `implementations --line` chooses between two types in one file.
+
 ### Evidence files and overlapping pull requests
 - `verify --evidence <file>` and `pr-impact --evidence <file>` write the edges
   an answer relied on, for a compliance record: each edge's tier, both ends and
