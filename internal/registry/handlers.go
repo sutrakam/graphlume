@@ -346,6 +346,20 @@ func (r *Registry) preferServiceImplementers(ctx context.Context, runID int64, s
 	return out, true, nil
 }
 
+// handlerSupertypesSQL lists what the types of one name extend. CROSS JOIN
+// fixes the order, named type first: on a first build the planner has no
+// statistics for idx_symbols_name and otherwise walks every reference of the
+// run for each candidate handler.
+const handlerSupertypesSQL = `
+		SELECT r.name, tf.path
+		  FROM symbols t
+		 CROSS JOIN files tf ON tf.id = t.file_id
+		 CROSS JOIN symbol_references r ON r.file_id = t.file_id AND r.index_run_id = t.index_run_id
+		 WHERE t.index_run_id = ? AND t.name = ?
+		   AND t.kind IN (?, ?)
+		   AND r.start_line BETWEEN t.start_line AND t.end_line
+		   AND (r.kind LIKE '%extend%' OR r.kind LIKE '%inherit%' OR r.kind LIKE '%implementation%')`
+
 // typeImplements reports whether type typ, declared in file (or, for Go, in
 // dir), names one of bases as a supertype, or names a type of the same file
 // or package that does, up to three levels.
@@ -353,15 +367,7 @@ func (r *Registry) typeImplements(ctx context.Context, runID int64, typ, file, d
 	if depth > 3 {
 		return false, nil
 	}
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT r.name, tf.path
-		  FROM symbols t
-		  JOIN files tf ON tf.id = t.file_id
-		  JOIN symbol_references r ON r.file_id = t.file_id AND r.index_run_id = t.index_run_id
-		 WHERE t.index_run_id = ? AND t.name = ?
-		   AND t.kind IN (?, ?)
-		   AND r.start_line BETWEEN t.start_line AND t.end_line
-		   AND (r.kind LIKE '%extend%' OR r.kind LIKE '%inherit%' OR r.kind LIKE '%implementation%')`,
+	rows, err := r.db.QueryContext(ctx, handlerSupertypesSQL,
 		runID, typ, string(model.KindClass), string(model.KindInterface))
 	if err != nil {
 		return false, fmt.Errorf("registry: handler supertypes: %w", err)
