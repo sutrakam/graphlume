@@ -39,7 +39,7 @@ type groundingTree struct {
 
 // groundingTreeReadLimit bounds one status read, which may outlast the call
 // that started it.
-const groundingTreeReadLimit = 5 * time.Second
+var groundingTreeReadLimit = 5 * time.Second
 
 func newGroundingTree(root string) *groundingTree {
 	return &groundingTree{root: root, read: acquiregit.TrackedChanges}

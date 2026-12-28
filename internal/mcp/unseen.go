@@ -90,7 +90,7 @@ func (s *Server) unseenClause(ctx context.Context, r *Response) string {
 // editedBudget bounds the git status editedSinceIndexed asks for. It runs
 // only before an empty answer, and a status that runs out of it is reported
 // as a check that did not finish, so it is set for a loaded machine.
-const editedBudget = 5 * time.Second
+var editedBudget = 5 * time.Second
 
 // editedSinceIndexed says that indexed files were edited and not re-indexed,
 // when an answer is about to be handed over as an empty one: HEAD has not

@@ -138,10 +138,9 @@ const maxCitedSignatures = 12
 // step to run. On the private corpus the step took the whole 60 s tool deadline, and the
 // coverage read after it failed (audit B-1). Signatures are an extra; the
 // pack and its coverage verdict are the answer.
-const (
-	depSignatureBudget  = 2 * time.Second
-	depSignatureMinLeft = 5 * time.Second
-)
+const depSignatureMinLeft = 5 * time.Second
+
+var depSignatureBudget = 2 * time.Second
 
 // attachDependencySignatures adds, after the pack's own items, the signatures
 // of the dependency symbols the cited definitions call, read from deps.db.

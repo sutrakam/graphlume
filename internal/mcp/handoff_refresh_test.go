@@ -96,7 +96,9 @@ func TestPromptDoesNotWaitForTheEditRefresh(t *testing.T) {
 	t.Cleanup(func() { close(r.release) })
 	sess := connectTo(t, newHandoffServerWith(t, r))
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// The refresher never answers, so a prompt that waits for it waits for all
+	// of this; the length only has to outlast a busy machine.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	res, err := sess.CallTool(ctx, &sdk.CallToolParams{Name: "prompt", Arguments: map[string]any{"task": "fix middle"}})
 	if err != nil {

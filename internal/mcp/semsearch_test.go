@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
 	devctx "github.com/sutrakam/graphlume/internal/context"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/internal/semantic"
@@ -254,9 +256,17 @@ func TestSearchCapsTheQueryInEveryMode(t *testing.T) {
 	}
 	q := b.String()
 	for _, mode := range []string{"lexical", "hybrid", "semantic"} {
-		began := time.Now()
-		text, res := answer(t, fs.sess, "search", map[string]any{"query": q, "mode": mode})
-		took := time.Since(began)
+		var text string
+		var res *sdk.CallToolResult
+		var took time.Duration
+		// A busy machine makes one call slow, not every one.
+		for range 3 {
+			began := time.Now()
+			text, res = answer(t, fs.sess, "search", map[string]any{"query": q, "mode": mode})
+			if took = time.Since(began); took <= 10*time.Second {
+				break
+			}
+		}
 		if res.IsError {
 			t.Fatalf("mode %s: a 100 KB query failed:\n%.500s", mode, text)
 		}

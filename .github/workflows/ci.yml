@@ -116,6 +116,8 @@ jobs:
           "$gl" docs --out "$RUNNER_TEMP/docs-a" && "$gl" docs --out "$RUNNER_TEMP/docs-b"
           diff -u "$RUNNER_TEMP/docs-a/ARCHITECTURE.md" "$RUNNER_TEMP/docs-b/ARCHITECTURE.md"
           diff -u "$RUNNER_TEMP/docs-a/CAPABILITIES.md" "$RUNNER_TEMP/docs-b/CAPABILITIES.md"
+      - name: an index of the last release is still usable
+        run: scripts/regression/gate.sh --old-index
       - name: retrieval benchmark on the bundled fixture
         shell: bash
         working-directory: fixtures/payment-platform

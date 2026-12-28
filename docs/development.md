@@ -154,6 +154,7 @@ three times as long.
 | Unit | Each package's own tests, beside the code | `go test ./internal/<pkg>/` | `test` (with `-race`), `macos` (`-short`) | seconds to 2 min a package |
 | Race | The unit and integration tests under the race detector | `go test -race ./...` (leave `internal/cli` out; run it sharded as `test-cli` does) | `test`, `test-cli` (3 shards) | 25 to 30 min each |
 | Integration | Cross-package suites in `tests/` (`tests/integration`, `tests/architecture`, `tests/regression`). A directory, not a build tag: `go test ./...` runs them | `go test ./tests/integration/` | `test`, `macos` | 15 s to 2 min |
+| Release gate | Known answers from the December 2026 audit, golden questions, answer sizes, processor time, and an index made by the last release (built from its tag) | `scripts/regression/gate.sh` | `test` | 2 to 5 min |
 | Slow (`-tags slow`) | `internal/cli` end-to-end tests behind `skipUnlessSlow`; the default run skips them to stay inside its budget | `go test -tags slow ./internal/cli/` | `test-cli`, `windows` | 20 to 30 min |
 | End to end | The built binary on this repository (init, index, resolve, compile, verify, accuracy, docs determinism) and the retrieval benchmark on `fixtures/payment-platform` | the "end-to-end" steps in `scripts/ci-local.sh` | `test` | 3 to 5 min |
 | Portal | `graphlume ui` in Chromium through Playwright, at 1280, 1440 and 1920 wide | `make portal-test` | `portal-e2e` | 5 to 10 min |

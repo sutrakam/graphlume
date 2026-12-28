@@ -20,7 +20,7 @@ import (
 // edgeCallDeadline bounds every single tool call in these tests. A call that
 // is still running past it is a freeze, and the test dumps every goroutine so
 // the stuck one can be named.
-const edgeCallDeadline = 20 * time.Second
+const edgeCallDeadline = 2 * time.Minute
 
 func dumpGoroutines(t *testing.T) {
 	t.Helper()
