@@ -8,11 +8,16 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sutrakam/graphlume/internal/config"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+// handoffTestGitBudget is far over what git needs on these small repositories,
+// however busy the machine is.
+const handoffTestGitBudget = 2 * time.Minute
 
 // handoffOverServer starts the tool server as a default `serve` wires it
 // (check-edits on, full profile) and returns a connected client session.
@@ -26,7 +31,12 @@ func handoffOverServer(t *testing.T, root string) *sdk.ClientSession {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	srv, closeSrv, err := openAgentServer(ctx, g, agentServerOptions{Profile: config.MCPFull, CheckEdits: true})
+	srv, closeSrv, err := openAgentServer(ctx, g, agentServerOptions{
+		Profile: config.MCPFull, CheckEdits: true,
+		// What the capsule says is tested here, not the tool's own limit on
+		// git: on a busy machine git passes it and nothing is diffed.
+		HandoffGitBudget: handoffTestGitBudget,
+	})
 	if err != nil {
 		cancel()
 		t.Fatal(err)
