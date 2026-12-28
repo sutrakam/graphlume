@@ -369,6 +369,7 @@ a failure and 0 otherwise, including when the answer is "nothing found".`,
 			Profile:     config.MCPProfile(*profile),
 			AuditPath:   auditLog,
 			KeepOutputs: true,
+			OneShot:     true,
 		})
 		if err != nil {
 			return err

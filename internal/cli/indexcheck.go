@@ -28,12 +28,23 @@ const syncCheckMaxBytes = 64 << 20
 // suspect header. A large index whose header passes is checked in the
 // background, and damage found there is set aside and rebuilt the same way;
 // the answers of this session then read the rebuilding record.
-func checkIndexOnOpen(ctx stdctx.Context, g *Global, dbPath string) {
+//
+// oneShot is a command that asks one question and exits. It skips the full
+// check when the header passes, as the commands that open the index without a
+// server do: reading the whole file cost more than the answer, and the process
+// ended before a background check could act. A damaged page its query reads is
+// still reported as a damaged index. Whether the index was built on this
+// machine is not decided here but at every open (guardOpened).
+func checkIndexOnOpen(ctx stdctx.Context, g *Global, dbPath string, oneShot bool) {
 	fi, err := os.Stat(dbPath)
 	if err != nil {
 		return
 	}
-	if suspect, _ := store.HeaderSuspect(dbPath); !suspect && fi.Size() > syncCheckMaxBytes {
+	suspect, _ := store.HeaderSuspect(dbPath)
+	if !suspect && oneShot {
+		return
+	}
+	if !suspect && fi.Size() > syncCheckMaxBytes {
 		go fullIndexCheck(stdctx.WithoutCancel(ctx), g, dbPath)
 		return
 	}

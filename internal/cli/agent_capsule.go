@@ -82,7 +82,7 @@ func compactCapsule(ctx context.Context, g *Global, d time.Duration) string {
 func buildCompactCapsule(ctx context.Context, g *Global) string {
 	// The capsule's deadline bounds the whole call, git included: handoff's
 	// own git bound must not cut it shorter.
-	opts := agentServerOptions{Profile: config.MCPFull, NoAudit: true}
+	opts := agentServerOptions{Profile: config.MCPFull, NoAudit: true, OneShot: true}
 	if dl, ok := ctx.Deadline(); ok {
 		opts.HandoffGitBudget = time.Until(dl)
 	}

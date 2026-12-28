@@ -67,7 +67,7 @@ agent tool.`,
 			if err != nil {
 				return err
 			}
-			srv, closeServer, err := openAgentServer(ctx, g, agentServerOptions{Profile: config.MCPFull})
+			srv, closeServer, err := openAgentServer(ctx, g, agentServerOptions{Profile: config.MCPFull, OneShot: true})
 			if err != nil {
 				return err
 			}

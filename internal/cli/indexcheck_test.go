@@ -21,7 +21,7 @@ func TestOpenSetsAsideCorruptIndexAndReportsRebuilding(t *testing.T) {
 	if err := os.WriteFile(dbPath, []byte("not a sqlite file, only text that is long enough to be a page of junk"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	checkIndexOnOpen(ctx, g, dbPath)
+	checkIndexOnOpen(ctx, g, dbPath, false)
 	matches, _ := filepath.Glob(dbPath + ".damaged-*")
 	if len(matches) != 1 {
 		t.Fatalf("set-aside copies: %v", matches)
@@ -61,8 +61,34 @@ func TestCheckIndexOnOpenGatesTheFullCheck(t *testing.T) {
 	if err := os.WriteFile(dbPath, []byte(strings.Repeat("junk", 64)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	checkIndexOnOpen(context.Background(), g, dbPath)
+	checkIndexOnOpen(context.Background(), g, dbPath, true)
 	if m, _ := filepath.Glob(dbPath + ".damaged-*"); len(m) != 1 {
 		t.Fatalf("a suspect header was not checked at once: %v", m)
+	}
+}
+
+// TestOneShotCommandsSkipTheFullCheck: a command that asks one question does
+// not read the whole index first (it cost more than the answer), while a
+// server still does. Damage a command's own query meets is named as damage,
+// and a one-shot open sets nothing aside.
+func TestOneShotCommandsSkipTheFullCheck(t *testing.T) {
+	root := indexedRepo(t)
+	damageTableRoot(t, root, "edges")
+	g := testGlobal(t, root)
+	dbPath := g.DBPath()
+	damaged := func() int {
+		m, _ := filepath.Glob(dbPath + ".damaged-*")
+		return len(m)
+	}
+	out, err := run(t, root, "tool", "call", "callers", "name=Save")
+	if err == nil || !strings.Contains(out+err.Error(), "index_corrupt") {
+		t.Errorf("tool callers over a damaged edges table = %v; want index_corrupt\n%s", err, out)
+	}
+	if n := damaged(); n != 0 {
+		t.Fatalf("a one-off command ran the full check: %d set-aside copies", n)
+	}
+	checkIndexOnOpen(context.Background(), g, dbPath, false)
+	if n := damaged(); n == 0 {
+		t.Fatalf("a server did not run the full check: %d set-aside copies", n)
 	}
 }
