@@ -204,6 +204,7 @@ func wordRuns(s string) []string {
 
 func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args searchArgs) (*sdk.CallToolResult, *Response, error) {
 	var err error
+	ctx = withFilter(ctx, args.Within, args.Lang)
 	if ctx, err = withFieldsArg(ctx, args.fieldsArg); err != nil {
 		return failEcho("invalid_argument", "Pass valid fields (kind, symbol, fqn, path, line, evidence, confidence, source, why, excerpt).", "invalid fields"+errEvidenceTail, err.Error())
 	}

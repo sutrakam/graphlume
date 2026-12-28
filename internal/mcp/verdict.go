@@ -328,6 +328,19 @@ func (r *Response) gradeSelf() {
 		incomplete = strings.TrimPrefix(incomplete+"; "+r.staleClause, "; ")
 	}
 	v := verdictFor(r.Items, r.Reliability, r.Truncated, incomplete)
+	if v.Status == VerdictIncomplete && r.onlyPaged() && incomplete == "" &&
+		(r.Reliability == nil || r.Reliability.Level == ReliabilityGood) {
+		v.NextStep = "The rows shown are high confidence or better and can be used as they are. " +
+			"More rows exist: read on with offset before concluding anything from what is absent."
+	}
+	if r.selection {
+		v.Signals = append(v.Signals, "these are the places ranked highest for the task, not every place the task needs")
+		if v.Status.actionable() {
+			v.Status = VerdictIncomplete
+			v.NextStep = "The rows shown are high confidence or better: read them first. Then search for whatever the " +
+				"task needs that is not among them before editing."
+		}
+	}
 	// An index whose files match the working tree describes it, whatever
 	// commit it was last stamped at (applyDisk made that current).
 	stale := false

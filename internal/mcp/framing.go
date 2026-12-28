@@ -356,6 +356,23 @@ type Response struct {
 	// not parsed); lead opens the answer INCOMPLETE with it. See unseenClause.
 	unseenClause string
 
+	// gitClause says what a failed or late git read left out of a handoff; lead
+	// opens the answer INCOMPLETE with it.
+	gitClause string
+
+	// selection marks an answer whose rows were ranked and chosen for a task
+	// (context): their tiers grade the links, and nothing grades the choice,
+	// so the verdict never calls the set complete.
+	selection bool
+
+	// filterClause says that the call's filter names no indexed file, so
+	// nothing was looked at; lead opens the answer UNKNOWN with it.
+	filterClause string
+
+	// pagedBound is set when Epistemic is a lower bound for one reason: the
+	// answer is a page. No call went unattributed, so lead does not say so.
+	pagedBound bool
+
 	// Languages is the coverage tool's per-language table in numbers: the same
 	// rows as Items, with how many of each language's files a compiler read.
 	// Absent on every other tool. See LanguageCoverage.
@@ -511,6 +528,14 @@ type Page struct {
 	// reaches every readable row; a page can hold fewer than Limit.
 	TotalWithheld bool `json:"total_withheld,omitempty"`
 
+	// TotalUnknown is set, and Total is 0, when the rows are read a page at a
+	// time and were never counted: more follow, and how many is not known.
+	TotalUnknown bool `json:"total_unknown,omitempty"`
+
+	// readTo is the offset the page's query read up to, for a page with
+	// TotalUnknown: rows a floor dropped count as read.
+	readTo int
+
 	// Returned is how many rows this answer carries after every bound, the
 	// response size limit included, so it can be smaller than Limit.
 	Returned int `json:"returned"`
@@ -619,6 +644,9 @@ func (r *Response) syncPage() {
 			end = p.Offset + p.rawIdx[p.Returned]
 		}
 	}
+	if p.TotalUnknown {
+		total = p.readTo + 1
+	}
 	if end < total {
 		p.NextOffset = end
 		if p.Returned == 0 && !p.TotalWithheld {
@@ -656,6 +684,10 @@ func pageSentence(p *Page) string {
 			"so a page can hold fewer rows than the limit, even none). Pass offset=%d to read on",
 			pageReasonPrefix, p.Returned, noun, p.Offset, p.NextOffset)
 	}
+	if p.TotalUnknown {
+		return fmt.Sprintf("%s%d-%d of the %s, and more follow (they are not counted). Pass offset=%d to read on "+
+			"(limit accepts up to %d)", pageReasonPrefix, p.Offset+min(1, p.Returned), p.Offset+p.Returned, noun, p.NextOffset, max(p.max, 1))
+	}
 	if p.Returned == 0 {
 		if p.Offset < p.Total {
 			// The rows exist; what was said around them took the room.
@@ -681,6 +713,9 @@ func (r *Response) rowsWithheld() (string, bool) {
 	if p := r.Page; p != nil && p.NextOffset > 0 && p.TotalWithheld {
 		return fmt.Sprintf("%d row(s) from offset %d are shown and more may follow", p.Returned, p.Offset), true
 	}
+	if p := r.Page; p != nil && p.NextOffset > 0 && p.TotalUnknown {
+		return fmt.Sprintf("rows %d-%d are shown and more follow", p.Offset+min(1, p.Returned), p.Offset+p.Returned), true
+	}
 	if p := r.Page; p != nil && p.NextOffset > 0 {
 		return fmt.Sprintf("rows %d-%d of %d are shown", p.Offset+1, p.Offset+p.Returned, p.Total), true
 	}
@@ -696,6 +731,14 @@ func (r *Response) rowsWithheld() (string, bool) {
 	return "", false
 }
 
+// onlyPaged reports whether the one thing this answer lacks is its other pages:
+// every row exists in the index, and the cursor or offset reads it. That is how
+// a list is read, not a gap in what the index knows.
+func (r *Response) onlyPaged() bool {
+	p := r.Page
+	return p != nil && p.NextOffset > 0 && !p.held
+}
+
 // lead is what the first line of the answer opens with, or "" when nothing the
 // index knows undermines it.
 //
@@ -709,6 +752,10 @@ func (r *Response) rowsWithheld() (string, bool) {
 func (r *Response) lead() string {
 	var word string
 	var clauses []string
+	if r.filterClause != "" {
+		word = leadUnknown
+		clauses = append(clauses, r.filterClause)
+	}
 	if rel := r.Reliability; rel != nil {
 		switch rel.Level {
 		case ReliabilityNone:
@@ -724,8 +771,11 @@ func (r *Response) lead() string {
 			clauses = append(clauses, strings.TrimSuffix(rel.Lead, "."))
 		}
 	}
+	paged := ""
 	if clause, ok := r.rowsWithheld(); ok {
-		if word == "" {
+		if r.onlyPaged() {
+			paged = clause
+		} else if word == "" {
 			word = leadIncomplete
 		}
 		clauses = append(clauses, clause)
@@ -750,6 +800,12 @@ func (r *Response) lead() string {
 		}
 		clauses = append(clauses, r.captureClause)
 	}
+	if r.gitClause != "" {
+		if word == "" {
+			word = leadIncomplete
+		}
+		clauses = append(clauses, r.gitClause)
+	}
 	if r.unseenClause != "" {
 		if word == "" {
 			word = leadIncomplete
@@ -762,11 +818,16 @@ func (r *Response) lead() string {
 		}
 		clauses = append(clauses, r.ambiguousClause)
 	}
-	if r.Epistemic == epistemicLowerBound {
+	if r.Epistemic == epistemicLowerBound && !r.pagedBound {
 		if word == "" {
 			word = leadIncomplete
 		}
 		clauses = append(clauses, lowerBoundClause)
+	}
+	if word == "" && paged != "" {
+		// A page of a list with no known gap. INCOMPLETE is kept for what
+		// the index does not know: said of every page, it was read past.
+		return strings.ToUpper(paged[:1]) + paged[1:] + ". "
 	}
 	if word == "" {
 		return ""

@@ -22,15 +22,8 @@ func (r *Registry) SymbolsInScope(ctx context.Context, runID int64, kind, within
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
 		 WHERE s.index_run_id = ? AND s.kind <> 'file'`
-	args := []any{runID}
-	if kind != "" {
-		q += ` AND s.kind = ?`
-		args = append(args, kind)
-	}
-	if w, wargs := withinColumnSQL("f.path", within); w != "" {
-		q += w
-		args = append(args, wargs...)
-	}
+	narrow, args := scopeSQL(runID, kind, within)
+	q += narrow
 	q += ` ORDER BY f.path, s.start_line, s.id LIMIT ? OFFSET ?`
 	args = append(args, limit+1, offset)
 	rows, err := r.db.QueryContext(ctx, q, args...)
@@ -57,4 +50,33 @@ func (r *Registry) SymbolsInScope(ctx context.Context, runID int64, kind, within
 		out = out[:limit]
 	}
 	return out, more, nil
+}
+
+// CountSymbolsInScope is how many definitions SymbolsInScope lists in all.
+func (r *Registry) CountSymbolsInScope(ctx context.Context, runID int64, kind, within string) (int, error) {
+	narrow, args := scopeSQL(runID, kind, within)
+	var n int
+	if err := r.db.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		  FROM symbols s
+		  JOIN files f ON f.id = s.file_id
+		 WHERE s.index_run_id = ? AND s.kind <> 'file'`+narrow, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("registry: count symbols in scope: %w", err)
+	}
+	return n, nil
+}
+
+// scopeSQL is the narrowing both read by, and the arguments of the whole
+// WHERE clause, the run's first.
+func scopeSQL(runID int64, kind, within string) (string, []any) {
+	q, args := "", []any{runID}
+	if kind != "" {
+		q += ` AND s.kind = ?`
+		args = append(args, kind)
+	}
+	if w, wargs := withinColumnSQL("f.path", within); w != "" {
+		q += w
+		args = append(args, wargs...)
+	}
+	return q, args
 }

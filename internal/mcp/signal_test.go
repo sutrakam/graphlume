@@ -199,10 +199,10 @@ func TestLeadOpensTheFirstLine(t *testing.T) {
 		}
 	}
 
-	// Rows cut from a well-covered answer still make its first line unsafe to
-	// read as the whole answer.
+	// The first line of a page says it is one, and does not call a list the
+	// index holds in full INCOMPLETE.
 	cut := &Response{Summary: "50 caller(s).", Page: &Page{Offset: 0, Returned: 50, Total: 180, NextOffset: 50}}
-	if got := cut.lead(); !strings.HasPrefix(got, leadIncomplete+" — rows 1-50 of 180 are shown. ") {
+	if got := cut.lead(); got != "Rows 1-50 of 180 are shown. " {
 		t.Errorf("a cut answer leads with %q", got)
 	}
 }

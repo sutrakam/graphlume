@@ -70,7 +70,7 @@ func TestHandoffWithoutGitSaysChangedFilesAreUnresolved(t *testing.T) {
 	if c.LineMapping != mappingUnavailable {
 		t.Fatalf("mapping %q, want %q", c.LineMapping, mappingUnavailable)
 	}
-	for _, title := range []string{"## Changed files (0)\n", "## Changes outside indexed definitions (0)\n"} {
+	for _, title := range []string{"## Changed files (unknown)\n", "## Changes outside indexed definitions (unknown)\n"} {
 		i := strings.Index(text, title)
 		if i < 0 || !strings.HasPrefix(text[i+len(title):], "- none found (unresolved, not absent)") {
 			t.Fatalf("%q must read unresolved when nothing was diffed:\n%s", strings.TrimSpace(title), text)

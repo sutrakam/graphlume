@@ -160,6 +160,10 @@ type HandoffCapsule struct {
 	// that is neither the base's nor the working tree's, so their changed
 	// definitions cannot be named.
 	unmappedFiles bool
+	// statusFailed: git status did not answer, so untracked files are unknown.
+	statusFailed bool
+	// gitFailure is what a failed git read left out, for the first line.
+	gitFailure string
 	// behind is how many changed files the index holds in a version other
 	// than the working tree's: re-indexing them would change the answer.
 	behind int
@@ -476,6 +480,7 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 		Items:         items,
 		Notes:         append([]string(nil), c.Caveats...),
 		Handoff:       &c,
+		gitClause:     c.gitFailure,
 		document:      true,
 		repeatable:    true,
 		Provenance:    handoffProvenance(s.provenanceFor(ctx, runID)),
@@ -527,6 +532,17 @@ func (s *Server) handoffDiff(ctx context.Context, runID int64, root, base string
 	}
 	gitCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
+	// late is whether git ran out of its own time: what it was asked is then
+	// not known, which is not the same as a failure it reported.
+	late := func(err error) bool {
+		return err != nil && ctx.Err() == nil && gitCtx.Err() != nil
+	}
+	said := func(err error) string {
+		if late(err) {
+			return fmt.Sprintf("git did not answer within %s", budget)
+		}
+		return err.Error()
+	}
 	explicit := base != ""
 	head, herr := g.revParse(gitCtx, root, "HEAD")
 	if herr == nil {
@@ -546,7 +562,7 @@ func (s *Server) handoffDiff(ctx context.Context, runID int64, root, base string
 		}
 	}
 	baseSHA, berr := g.revParse(gitCtx, root, base)
-	if berr != nil && base == c.BuiltAtSHA && base != "" {
+	if berr != nil && !late(berr) && base == c.BuiltAtSHA && base != "" {
 		// The built revision is gone (rebased, or a shallow clone). HEAD
 		// still says what changed, but not where in the index.
 		c.Caveats = append(c.Caveats, fmt.Sprintf("The revision the index was built at (%s) is not in this repository: %v. "+
@@ -555,12 +571,13 @@ func (s *Server) handoffDiff(ctx context.Context, runID int64, root, base string
 		baseSHA, berr = g.revParse(gitCtx, root, base)
 	}
 	c.BaseRef = base
-	if berr != nil && explicit && herr == nil {
+	if berr != nil && explicit && herr == nil && !late(berr) {
 		// git works (HEAD resolves), so the caller's revision is wrong.
 		return nil, errUnresolvableBase{base: base, err: berr}
 	}
 	if berr != nil {
-		c.Caveats = append(c.Caveats, fmt.Sprintf("git_unavailable: could not resolve %s: %v. Nothing was diffed.", base, berr))
+		c.gitFailure = "nothing was diffed: " + gitFailureClause(late(berr), said(berr))
+		c.Caveats = append(c.Caveats, fmt.Sprintf("git_unavailable: could not resolve %s: %s. Nothing was diffed.", shortSHA(base), said(berr)))
 		return nil, nil
 	}
 
@@ -577,7 +594,9 @@ func (s *Server) handoffDiff(ctx context.Context, runID int64, root, base string
 	}()
 	diffOut, err := g.diff(gitCtx, root, baseSHA)
 	if st := <-statusDone; st.err != nil {
-		c.Caveats = append(c.Caveats, fmt.Sprintf("git status failed (%v): untracked files are not listed.", st.err))
+		c.statusFailed = true
+		c.gitFailure = "untracked files are not listed: " + gitFailureClause(late(st.err), said(st.err))
+		c.Caveats = append(c.Caveats, fmt.Sprintf("git status failed (%s): untracked files are not listed.", said(st.err)))
 	} else {
 		for _, e := range st.entries {
 			if e.Untracked() {
@@ -586,7 +605,8 @@ func (s *Server) handoffDiff(ctx context.Context, runID int64, root, base string
 		}
 	}
 	if err != nil {
-		c.Caveats = append(c.Caveats, fmt.Sprintf("git_unavailable: git diff against %s failed: %v.", shortSHA(base), err))
+		c.gitFailure = "nothing was diffed: " + gitFailureClause(late(err), said(err))
+		c.Caveats = append(c.Caveats, fmt.Sprintf("git_unavailable: git diff against %s failed: %s.", shortSHA(base), said(err)))
 		return nil, nil
 	}
 	files := parseUnifiedDiff(string(diffOut))
@@ -771,6 +791,16 @@ func firstNonEmpty(xs ...string) string {
 
 // errUnresolvableBase is a base the caller passed that git, which otherwise
 // works, cannot resolve: a wrong argument, not git being unavailable.
+// gitFailureClause words a failed git read for the first line. git's own
+// message can quote the repository, so only a timeout is given in full there;
+// the caveat carries the rest.
+func gitFailureClause(late bool, said string) string {
+	if late {
+		return said
+	}
+	return "git failed (see the caveats)"
+}
+
 type errUnresolvableBase struct {
 	base string
 	err  error
@@ -982,6 +1012,8 @@ func unresolvedSections(c *HandoffCapsule) []string {
 	if c.LineMapping == mappingUnavailable {
 		// Nothing was diffed: the changed files are unknown, not absent.
 		out = append(out, "changed_files", "unindexed_changes")
+	} else if c.statusFailed && len(c.UnindexedChanges) == 0 {
+		out = append(out, "unindexed_changes")
 	}
 	if !mapped || len(c.ChangedSymbols) > 0 {
 		// With changed definitions, an empty caller or test list is still
@@ -1099,6 +1131,10 @@ func formatHandoffCapsule(c *HandoffCapsule, budgetTokens int) string {
 		return b.String()
 	}
 	heading := func(sec handoffSection) string {
+		if len(sec.lines) == 0 && unresolved[sec.key] {
+			// Never counted, so it has no count: "(0)" reads as none.
+			return fmt.Sprintf("\n## %s (unknown)\n", sec.title)
+		}
 		return fmt.Sprintf("\n## %s (%d)\n", sec.title, len(sec.lines))
 	}
 	tail := func(sec handoffSection, n int) string {

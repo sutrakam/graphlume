@@ -22,9 +22,9 @@ func renderedTokens(text string) int { return int(EstimateTokens(int64(len(text)
 
 var minimumRE = regexp.MustCompile(`less than this answer's minimum: .* take ~(\d+) tokens`)
 
-// cutMarkerRE is how the first line of a cut answer opens: INCOMPLETE, or a
-// word that says worse, and always the rows it shows.
-var cutMarkerRE = regexp.MustCompile(`^(INCOMPLETE|UNRELIABLE|UNKNOWN|UNVERIFIED) — .*rows \d+-\d+ of \d+ are shown`)
+// cutMarkerRE is how the first line of a cut answer opens: with the rows it
+// shows, after the word and reason of a known gap when there is one.
+var cutMarkerRE = regexp.MustCompile(`^(Rows|(INCOMPLETE|UNRELIABLE|UNKNOWN|UNVERIFIED) — .*rows) \d+-\d+ of \d+ are shown`)
 
 // checkBudget fails when text is over tokens and does not say, truthfully,
 // that its minimum is more.

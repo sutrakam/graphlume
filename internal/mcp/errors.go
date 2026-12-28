@@ -12,6 +12,7 @@ package mcp
 // is where that documented distinction becomes something the agent receives.
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -144,10 +145,23 @@ func failEvidence(code, hint, msg, evidence string, fields ...string) (*sdk.Call
 // error's text can quote the repository (a path, a parser's complaint, a
 // config value), so the formatted message goes under SOURCE EVIDENCE; the
 // metadata line is the format's own leading words, which GraphLume wrote.
+//
+// An argumentError is the caller's own mistake, so it is reported as one: its
+// text is GraphLume's and the caller's, and no part of it is evidence.
 func failFrom(err error, format string, args ...any) (*sdk.CallToolResult, *Response, error) {
+	var bad argumentError
+	if errors.As(err, &bad) {
+		return failEvidence("invalid_argument", bad.hint, bad.msg, "")
+	}
 	code, hint := hintForKind(errs.KindOf(err))
 	return failEvidence(code, hint, failedMessage(format), fmt.Sprintf(format, args...))
 }
+
+// argumentError is an argument the caller must change: msg says what is wrong
+// with it, in words that hold nothing but GraphLume's and the caller's own.
+type argumentError struct{ msg, hint string }
+
+func (e argumentError) Error() string { return e.msg }
 
 // failedMessage is the fixed metadata message for a failFrom format: the
 // literal words before its first verb, e.g. "config report" for

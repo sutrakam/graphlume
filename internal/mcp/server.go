@@ -1312,6 +1312,9 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 	// anything is counted, bounded or graded: what the caller may not see
 	// must not shape the answer it gets.
 	r.narrowToPaths(s.deps.PathScope)
+	if instead := s.unmatchedFilter(ctx, r); instead != nil {
+		r = instead
+	}
 	if s.at != nil {
 		r.Summary = s.at.Label() + " " + r.Summary
 		r.Notes = append(r.Notes, s.at.Notes()...)

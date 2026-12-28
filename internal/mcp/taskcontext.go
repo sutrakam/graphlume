@@ -98,6 +98,7 @@ func (s *Server) registerTaskContext(allowed map[string]bool) {
 
 func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, args taskContextArgs) (*sdk.CallToolResult, *Response, error) {
 	var err error
+	ctx = withFilter(ctx, args.Within, "")
 	if ctx, err = withFieldsArg(ctx, args.fieldsArg); err != nil {
 		return failEcho("invalid_argument", "Pass valid fields (kind, symbol, fqn, path, line, evidence, confidence, source, why, excerpt).", "invalid fields"+errEvidenceTail, err.Error())
 	}
@@ -253,9 +254,10 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 		// The answer is held to the budget the pack was assembled for, the
 		// caller's or the default, not to the limit of tools that take none:
 		// its rows first (maxBytes), then the whole of it (limit).
-		maxBytes: MaxBytesForTokens(packTokens(req.Budget)),
-		limit:    answerLimit{tokens: packTokens(req.Budget), arg: "max_tokens", given: args.MaxTokens > 0, floor: true},
-		clipWhy:  true,
+		maxBytes:  MaxBytesForTokens(packTokens(req.Budget)),
+		limit:     answerLimit{tokens: packTokens(req.Budget), arg: "max_tokens", given: args.MaxTokens > 0, floor: true},
+		clipWhy:   true,
+		selection: true,
 	}
 
 	// The interpretation goes first. Almost every bad pack comes from a

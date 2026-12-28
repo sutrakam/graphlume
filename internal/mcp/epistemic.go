@@ -106,6 +106,7 @@ func (r *Response) reconcileEpistemic() {
 		return
 	}
 	if r.Truncated {
+		r.pagedBound = r.onlyPaged()
 		r.Epistemic = epistemicLowerBound
 		r.Causes = append(r.Causes, "the response was truncated, so completeness cannot be claimed")
 		return

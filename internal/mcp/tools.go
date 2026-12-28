@@ -176,7 +176,10 @@ type hubDegreeLimitArg struct {
 // blast radius than was asked for while looking like a success.
 func parseHubDegreeLimit(n int) error {
 	if n < 0 {
-		return fmt.Errorf("hub_degree_limit %d is negative: pass a positive edge count, or omit it to disable pruning", n)
+		return argumentError{
+			msg:  fmt.Sprintf("hub_degree_limit %d is negative", n),
+			hint: "Pass hub_degree_limit as a positive edge count, or omit it to disable pruning.",
+		}
 	}
 	return nil
 }
@@ -194,7 +197,10 @@ func parseMinConfidence(raw string) (model.Confidence, error) {
 	}
 	c := model.Confidence(trimmed)
 	if !c.Valid() {
-		return "", fmt.Errorf("unknown confidence %q: use exact, high, medium or low", raw)
+		return "", argumentError{
+			msg:  fmt.Sprintf("unknown confidence %q: use exact, high, medium or low", clipEchoed(raw)),
+			hint: "Pass min_confidence as exact, high, medium or low, or omit it.",
+		}
 	}
 	return c, nil
 }
@@ -1048,15 +1054,16 @@ func (s *Server) getProjectOverview(ctx context.Context, req *sdk.CallToolReques
 // ---------------------------------------------------------------- symbols
 
 func matchesWithinPath(filePath, within string) bool {
-	if within == "" {
+	w := strings.TrimSuffix(cleanWithin(within), "/")
+	if w == "" {
 		return true
 	}
-	w := strings.TrimSuffix(within, "/")
 	return filePath == w || strings.HasPrefix(filePath, w+"/")
 }
 
 func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args symbolArgs) (*sdk.CallToolResult, *Response, error) {
 	var err error
+	ctx = withFilter(ctx, args.Within, "")
 	if ctx, err = withFieldsArg(ctx, args.fieldsArg); err != nil {
 		return failEcho("invalid_argument", "Pass valid fields (kind, symbol, fqn, path, line, evidence, confidence, source, why, excerpt).", "invalid fields"+errEvidenceTail, err.Error())
 	}
@@ -1155,16 +1162,7 @@ func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 	}
 	if hasMore {
 		next := args.Offset + len(syms)
-		resp.markTruncated(fmt.Sprintf("more definition(s) named %q exist; pass offset=%d or within to narrow", args.Name, next))
-		resp.Page = &Page{
-			Offset:     args.Offset,
-			Limit:      limit,
-			Total:      next + 1,
-			Returned:   len(syms),
-			NextOffset: next,
-			noun:       "definition(s)",
-			max:        limit,
-		}
+		resp.Page = uncountedPage(args.Offset, limit, next)
 	}
 	if note := floorNote(minConf, dropped); note != "" {
 		resp.Notes = append(resp.Notes, note)
@@ -1257,16 +1255,7 @@ func (s *Server) findSymbolLike(ctx context.Context, req *sdk.CallToolRequest, a
 	}
 	if more {
 		next := args.Offset + read
-		resp.markTruncated(fmt.Sprintf("more definition(s) match %q; pass offset=%d", args.Name, next))
-		resp.Page = &Page{
-			Offset:     args.Offset,
-			Limit:      limit,
-			Total:      next + 1,
-			Returned:   len(syms),
-			NextOffset: next,
-			noun:       "definition(s)",
-			max:        limit,
-		}
+		resp.Page = uncountedPage(args.Offset, limit, next)
 	}
 	if note := floorNote(minConf, dropped); note != "" {
 		resp.Notes = append(resp.Notes, note)
@@ -1301,12 +1290,12 @@ func (s *Server) listSymbols(ctx context.Context, req *sdk.CallToolRequest, args
 		Summary:       fmt.Sprintf("%d definition(s) listed%s.", len(syms), listScope(args.Kind, within)),
 	}
 	if more {
-		next := args.Offset + read
-		resp.markTruncated(fmt.Sprintf("more definition(s) exist here; pass offset=%d or narrow within or kind", next))
-		resp.Page = &Page{
-			Offset: args.Offset, Limit: limit, Total: next + 1, Returned: len(syms),
-			NextOffset: next, noun: "definition(s)", max: limit,
+		resp.Page = uncountedPage(args.Offset, limit, args.Offset+read)
+		total, err := s.deps.Registry.CountSymbolsInScope(ctx, runID, strings.TrimSpace(args.Kind), within)
+		if err != nil {
+			return failFrom(err, "symbol listing failed: %v", err)
 		}
+		resp.Page.Total, resp.Page.TotalUnknown = total, false
 	}
 	if note := floorNote(minConf, dropped); note != "" {
 		resp.Notes = append(resp.Notes, note)
@@ -1322,6 +1311,12 @@ func (s *Server) listSymbols(ctx context.Context, req *sdk.CallToolRequest, args
 			"Nothing is indexed there. Check within is a path as the index records it, and kind is one of the entity kinds.")
 	}
 	return s.reply(ctx, req, resp)
+}
+
+// uncountedPage is a page of a listing whose query knows that more rows follow
+// and not how many: next is where they start.
+func uncountedPage(offset, limit, next int) *Page {
+	return &Page{Offset: offset, Limit: limit, TotalUnknown: true, NextOffset: next, readTo: next, noun: "definition(s)", max: limit}
 }
 
 // listScope words the narrowing of a listing: " of kind function under billing/".
@@ -1559,6 +1554,7 @@ func (s *Server) relationshipQuery(ctx context.Context, req *sdk.CallToolRequest
 // the edge kinds chosen by the caller; callers overrides them.
 func (s *Server) relationshipQueryOf(ctx context.Context, req *sdk.CallToolRequest, args siteArgs, callersOnly bool, tool, label string, kinds []string) (*sdk.CallToolResult, *Response, error) {
 	var err error
+	ctx = withFilter(ctx, args.Within, "")
 	if ctx, err = withFieldsArg(ctx, args.fieldsArg); err != nil {
 		return failEcho("invalid_argument", "Pass valid fields (kind, symbol, fqn, path, line, evidence, confidence, source, why, excerpt).", "invalid fields"+errEvidenceTail, err.Error())
 	}

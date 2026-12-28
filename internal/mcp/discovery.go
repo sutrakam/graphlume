@@ -61,6 +61,7 @@ func pathWithin(path, within string) bool {
 }
 
 func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest, args apiEndpointArgs) (*sdk.CallToolResult, *Response, error) {
+	ctx = withFilter(ctx, args.Within, "")
 	page, err := s.page(args.pageArg, "endpoint(s)")
 	if err != nil {
 		return pageFailure(err)
@@ -335,6 +336,7 @@ type dbAccessArgs struct {
 }
 
 func (s *Server) findDBAccess(ctx context.Context, req *sdk.CallToolRequest, args dbAccessArgs) (*sdk.CallToolResult, *Response, error) {
+	ctx = withFilter(ctx, args.Within, "")
 	page, err := s.page(args.pageArg, "table(s)")
 	if err != nil {
 		return pageFailure(err)
@@ -834,6 +836,7 @@ func (s *Server) findOutboundCalls(ctx context.Context, req *sdk.CallToolRequest
 	if err != nil {
 		return s.noRun(ctx, req, err)
 	}
+	ctx = withFilter(ctx, args.Within, "")
 	calls, err := s.deps.Registry.ClientCallReport(ctx, runID)
 	if err != nil {
 		return failFrom(err, "outbound call report: %v", err)

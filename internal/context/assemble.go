@@ -823,6 +823,10 @@ func (b *builder) finishSignals(seeds []seed) {
 			switch {
 			case c.pathConf != "":
 				c.relates = c.pathConf
+			case c.nameScore > 0 && c.nameFromText:
+				// Chosen for the words in its text, not for its name: a lead.
+				// It was high, the tier of a symbol the task names.
+				c.relates = model.ConfidenceMedium
 			case c.nameScore > 0:
 				// The task naming a symbol says a lot about intent, but it is
 				// still a name match. Nothing short of a compiler earns exact.

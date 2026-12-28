@@ -200,8 +200,8 @@ func TestCallersDefaultPageAndCursorReachEverySite(t *testing.T) {
 					t.Errorf("first page does not say %q:\n%s", want, text)
 				}
 			}
-			if !strings.HasPrefix(firstLine(text), leadIncomplete) {
-				t.Errorf("a cut page does not lead INCOMPLETE: %q", firstLine(text))
+			if !strings.HasPrefix(firstLine(text), "Rows 1-25 of 60 are shown. ") {
+				t.Errorf("a cut page does not lead with the rows it shows: %q", firstLine(text))
 			}
 		}
 		for _, m := range rowRE.FindAllStringSubmatch(text, -1) {

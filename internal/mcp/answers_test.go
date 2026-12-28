@@ -716,7 +716,7 @@ func TestListToolsSayHowManyRowsExistAndHowToReadOn(t *testing.T) {
 		t.Errorf("default page carries %d rows, want %d", n, siteListDefaultRows)
 	}
 	first := firstLine(text)
-	if !strings.HasPrefix(first, leadIncomplete+" — rows 1-25 of 180 are shown. ") ||
+	if !strings.HasPrefix(first, "Rows 1-25 of 180 are shown. ") ||
 		!strings.Contains(first, "180 caller(s) of cn (ui/cn.go:5)") {
 		t.Errorf("first line does not give the total and say rows were cut: %q", first)
 	}
