@@ -365,6 +365,7 @@ func tryIncremental(cmd *cobra.Command, g *Global, workers int, showDigest, reha
 		// out on every run, and a command that reports "up to date" over it
 		// without naming it is how it stayed unnoticed.
 		writeIndexGaps(out, report.Parse)
+		writeSkippedSubmodules(out, cfg)
 		writeReclaimed(out, "  ", report.Reclaimed)
 	} else {
 		if colorSupported(out) {
@@ -382,6 +383,7 @@ func tryIncremental(cmd *cobra.Command, g *Global, workers int, showDigest, reha
 				report.Remaining, plural(int(report.Remaining), "file", "files"))
 		}
 		writeParseSummary(out, report.Parse, "  ", indexLabelWidth)
+		writeSkippedSubmodules(out, cfg)
 		if report.Digest != "" {
 			_, _ = fmt.Fprintf(out, "  Digest:         %s\n", report.Digest)
 		}
@@ -875,6 +877,7 @@ func renderIndexReport(cmd *cobra.Command, g *Global, r indexReport) error {
 	// every file no syntax tree was built for; these rows say which of them
 	// are still searchable, which were too large, and name the largest.
 	writeParseSummary(out, r.Parse, "  ", indexLabelWidth)
+	writeSkippedSubmodules(out, g.Config())
 	if r.Digest != "" {
 		_, _ = fmt.Fprintf(out, "  Digest:         %s\n", r.Digest)
 	}

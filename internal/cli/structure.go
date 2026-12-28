@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -575,6 +576,7 @@ func newImplementationsCmd(g *Global) *cobra.Command {
 		limit         int
 		minConfidence string
 		directOnly    bool
+		atLine        int
 	)
 	cmd := &cobra.Command{
 		Use:   "implementations <name>",
@@ -621,13 +623,22 @@ exist.`,
 			if err != nil {
 				return err
 			}
+			if atLine > 0 {
+				all = slices.DeleteFunc(all, func(h registry.SymbolHit) bool { return h.StartLine != atLine })
+				if len(all) == 0 {
+					return classed(errNotFound, fmt.Errorf("no definition of %q starts on line %d of the files --path selects", name, atLine))
+				}
+			}
 			// The implementations tool's choice among same-named definitions.
 			target := preferKinds(all, preferType)
 			agentArgs := relationshipArgs(name, path, minConfidence, limit)
 			if directOnly {
 				agentArgs["direct_only"] = true
 			}
-			line := askAgentTool(ctx, g, "implementations", agentArgs)
+			if atLine > 0 {
+				agentArgs["line"] = atLine
+			}
+			line := askAboutTarget(ctx, g, "implementations", agentArgs, target.FilePath, target.StartLine)
 			if line.refused() && !g.JSON {
 				// The name has no type: the tool says so and answered for
 				// nothing, and a table of zeros under it would answer for the
@@ -660,6 +671,7 @@ exist.`,
 			}
 
 			out := cmd.OutOrStdout()
+			announceAmbiguity(out, all, name, target)
 			line.print(out)
 			fmt.Fprintf(out, "%s (%s) at %s:%d\n", target.Name, target.Kind, target.FilePath, target.StartLine)
 			section := func(title string, edges []registry.EdgeHit, incoming bool, depths []int, total int) {
@@ -707,6 +719,7 @@ exist.`,
 		},
 	}
 	cmd.Flags().StringVar(&path, "path", "", "disambiguate by file path substring")
+	cmd.Flags().IntVar(&atLine, "line", 0, "disambiguate by the line the definition starts on")
 	cmd.Flags().IntVarP(&limit, "limit", "n", 100, "maximum relationships to report in each direction")
 	cmd.Flags().StringVar(&minConfidence, "min-confidence", "",
 		"drop edges below this confidence (exact, high, medium, low)")
@@ -812,7 +825,7 @@ To find the tests for everything a change touches, use 'graphlume impact'.`,
 			if minConfidence != "" {
 				testArgs["min_confidence"] = minConfidence
 			}
-			line := askAgentTool(ctx, g, "tests", testArgs)
+			line := askAboutTarget(ctx, g, "tests", testArgs, rep.Target.FilePath, rep.Target.Line)
 
 			out := cmd.OutOrStdout()
 			line.print(out)

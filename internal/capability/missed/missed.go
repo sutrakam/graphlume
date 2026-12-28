@@ -94,6 +94,13 @@ func unparsedBlindspots(files []model.File, limit int) []Blindspot {
 			b.Description = "This file is over the size limit and is not in the index: " + orUnknown(f.ParseError)
 			b.Remediation = "Raise index.max_file_bytes in .graphlume.yml to include it, or leave it out if it is generated."
 			found = append(found, ranked{2, b})
+		case reason == model.ParseReasonOversized:
+			b.Severity = "medium"
+			b.Description = "This file is over the size limit and was not parsed whole: its definitions come from a line scan " +
+				"(C and C++ are parsed in pieces): " + orUnknown(f.ParseError)
+			b.Remediation = "Calls made in this file may be missing from answers. Raise index.max_file_bytes in " +
+				".graphlume.yml to parse it, or leave it out if it is generated."
+			found = append(found, ranked{2, b})
 		case reason == model.ParseReasonSyntaxErrors:
 			b.Severity = "low"
 			b.Description = "The parser read this file to the end and reported " + orUnknown(f.ParseError)

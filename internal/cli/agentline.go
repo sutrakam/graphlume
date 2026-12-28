@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 
 	"github.com/sutrakam/graphlume/internal/config"
 	devmcp "github.com/sutrakam/graphlume/internal/mcp"
@@ -25,6 +26,27 @@ type agentLine struct {
 	Summary string
 	// Outcome is Response.Outcome: "ambiguous_name", "kind_not_indexed" or "".
 	Outcome string
+	// Shared is set when the name alone was ambiguous and the line is about
+	// the definition the command chose (askAboutTarget).
+	Shared bool
+}
+
+// askAboutTarget is askAgentTool for a command that answers for one of several
+// definitions sharing a name. The tool answers for none of them, which left the
+// command's table without the line that says what the table cannot: asked again
+// about the definition the command chose, it says it.
+func askAboutTarget(ctx context.Context, g *Global, tool string, args map[string]any, path string, startLine int) agentLine {
+	line := askAgentTool(ctx, g, tool, args)
+	if line.Outcome != "ambiguous_name" {
+		return line
+	}
+	args = maps.Clone(args)
+	args["path"], args["line"] = path, startLine
+	if chosen := askAgentTool(ctx, g, tool, args); chosen.Summary != "" && chosen.Outcome != "ambiguous_name" {
+		chosen.Shared = true
+		return chosen
+	}
+	return line
 }
 
 // askAgentTool calls tool in-process and returns its first line. Any failure

@@ -119,7 +119,7 @@ Examples:
 			}
 
 			if rep.TotalBlindspots == 0 {
-				fmt.Fprintln(out, "No code intelligence blindspots detected. Graph and configurations are complete.")
+				fmt.Fprintln(out, noBlindspots)
 				return nil
 			}
 
@@ -161,6 +161,11 @@ Examples:
 	cmd.Flags().StringVar(&failOn, "fail-on", "", "exit non-zero when a blindspot of this severity or worse exists (high|medium|low)")
 	return cmd
 }
+
+// noBlindspots is the answer when nothing was found. It claims what was looked
+// for and no more: these checks do not see a call made through reflection, or
+// one the index bound to the wrong definition.
+const noBlindspots = "No blind spots found by these checks. That is not proof the graph is complete."
 
 // blindspotKinds lists the kinds --kind accepts, in a stable order.
 func blindspotKinds() []string {
@@ -229,7 +234,7 @@ func writeBlindspotsTTY(out io.Writer, rep *missed.Report, limit int) {
 	figureLine(out, "  Total:", total, "", 34)
 	if rep.TotalBlindspots == 0 {
 		_, _ = fmt.Fprintln(out)
-		ui.Success("No code intelligence blind spots detected. Graph and configurations are complete.")
+		ui.Success(noBlindspots)
 		return
 	}
 	capped := map[missed.BlindspotKind]bool{}

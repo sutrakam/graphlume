@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -409,6 +410,7 @@ func statusRun(cmd *cobra.Command, g *Global, render func(*cobra.Command, *Globa
 		st.ParseFailures = summary.Abandoned()
 		st.PartialParses = summary.SyntaxErrors + summary.Incomplete + summary.LegacyPartial
 		st.IndexRun = runID
+		st.SkippedSubmodules = skippedSubmodules(cfg)
 		st.ScopeBreakdown = buildScopeBreakdown(ctx, db, runID, &st, syms.byLang)
 		if finished > 0 {
 			st.LastIndexed = time.Unix(finished, 0).Format(time.RFC3339)
@@ -608,6 +610,9 @@ type statusReport struct {
 	Semantic *semanticStatus `json:"semantic,omitempty"`
 	// ScopeBreakdown categorizes files, symbols, and resolution scope by architectural role (code, UI, DB, config, docs).
 	ScopeBreakdown []ScopeTypeAnalysis `json:"scope_breakdown,omitempty"`
+	// SkippedSubmodules are the submodules checked out here whose code is not
+	// in the index, because index.submodules is off.
+	SkippedSubmodules []string `json:"skipped_submodules,omitempty"`
 }
 
 // ScopeTypeAnalysis breaks down files, symbols, and resolution provenance by architectural role.
@@ -667,31 +672,12 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 	announceEnrichment(g, cmd.OutOrStdout())
 	w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintf(w, "Project:\t%s\n", st.Project)
-	if strings.ToLower(st.IndexStatus) == "degraded" && st.Parse != nil {
-		isOnlyData := true
-		dataCount := 0
-		for _, f := range st.Parse.IncompleteFiles {
-			if isDataOrMigrationFile(f.Path) {
-				dataCount++
-			} else {
-				isOnlyData = false
-			}
-		}
-		for _, f := range st.Parse.FailedFiles {
-			if isDataOrMigrationFile(f.Path) {
-				dataCount++
-			} else {
-				isOnlyData = false
-			}
-		}
-		if isOnlyData && dataCount > 0 {
-			_, _ = fmt.Fprintf(w, "Index:\t%s (codebase is intact; %d data/migration file reached parse ceiling)\n", stateValue(cmd.OutOrStdout(), "DEGRADED"), dataCount)
-		} else {
-			_, _ = fmt.Fprintf(w, "Index:\t%s\n", stateValue(cmd.OutOrStdout(), strings.ToUpper(st.IndexStatus)))
-		}
-	} else {
-		_, _ = fmt.Fprintf(w, "Index:\t%s\n", stateValue(cmd.OutOrStdout(), strings.ToUpper(st.IndexStatus)))
+	indexState := stateValue(cmd.OutOrStdout(), strings.ToUpper(st.IndexStatus))
+	if strings.EqualFold(st.IndexStatus, "degraded") && st.Parse != nil && onlyDataAbandoned(*st.Parse) {
+		indexState += fmt.Sprintf(" (codebase is intact; %d data/migration %s not fully read)",
+			st.Parse.Abandoned(), plural(int(st.Parse.Abandoned()), "file was", "files were"))
 	}
+	_, _ = fmt.Fprintf(w, "Index:\t%s\n", indexState)
 	if r := st.Rebuilding; r != nil {
 		_, _ = fmt.Fprintf(w, "Rebuilding:\tUNRELIABLE: %s; the damaged index was set aside as %s at %s (%s)\n",
 			store.RebuildingLead, r.Backup, r.At, r.Detail)
@@ -815,6 +801,12 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 			if h.State != indexhealth.StateReady && h.Why != "" {
 				line += " (" + h.Why + ")"
 			}
+			if h.State == indexhealth.StateReady && strings.EqualFold(st.IndexStatus, "degraded") {
+				// Nothing is owed, and files are still missing from it: "ready"
+				// under "Index: DEGRADED" said both.
+				line = fmt.Sprintf("degraded (up to date, but %d %s not fully read; see the parse rows)",
+					st.ParseFailures, plural(int(st.ParseFailures), "file was", "files were"))
+			}
 			// "Health", not a second "Index" line: the run's status is
 			// already printed under Index, and two lines of one label read
 			// as a contradiction when they differ.
@@ -857,6 +849,9 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 			_, _ = fmt.Fprintf(w, "Kept current:\tby agents, which re-index edited files before answering; for the CLI and portal run 'graphlume hooks install' or 'graphlume watch'\n")
 		}
 	}
+	if len(st.SkippedSubmodules) > 0 {
+		_, _ = fmt.Fprintf(w, "Submodules:\t%s\n", termSafe(submodulesLine(st.SkippedSubmodules)))
+	}
 	if st.IndexSizeBytes > 0 {
 		_, _ = fmt.Fprintf(w, "Index size:\t%s\n", humanBytes(st.IndexSizeBytes))
 	}
@@ -896,16 +891,23 @@ func verdictLanguage(lang string) string {
 	return titleCase(lang)
 }
 
+// isDataOrMigrationFile reports whether a file holds data or SQL rather than
+// source, by its extension. A folder says nothing: db/ and fixtures/ hold Go and
+// Python too, and those were called data when they failed to parse.
 func isDataOrMigrationFile(p string) bool {
-	clean := strings.ToLower(filepath.ToSlash(p))
-	ext := filepath.Ext(clean)
-	if ext == ".sql" || ext == ".csv" || ext == ".tsv" || ext == ".dump" || ext == ".bak" {
-		return true
-	}
-	if strings.Contains(clean, "/db/") || strings.Contains(clean, "/migrations/") || strings.Contains(clean, "/seeds/") || strings.Contains(clean, "/fixtures/") {
+	switch strings.ToLower(path.Ext(filepath.ToSlash(p))) {
+	case ".sql", ".csv", ".tsv", ".dump", ".bak":
 		return true
 	}
 	return false
+}
+
+// onlyDataAbandoned reports whether every file the parse gave up on is data. The
+// summary lists only the first of them, so it is said only when all are listed.
+func onlyDataAbandoned(s registry.ParseSummary) bool {
+	listed := slices.Concat(s.FailedFiles, s.IncompleteFiles)
+	return len(listed) > 0 && int64(len(listed)) == s.Abandoned() &&
+		!slices.ContainsFunc(listed, func(f registry.FileNote) bool { return !isDataOrMigrationFile(f.Path) })
 }
 
 // codeLanguages are the language names the index gives source code: each is
@@ -981,8 +983,9 @@ func buildScopeBreakdown(ctx context.Context, db *store.DB, runID int64, st *sta
 	}
 
 	langFiles := make(map[string]int64)
+	unparsed := make(map[string]int64) // files of a language with no clean parse
 	rows, err := db.QueryContext(ctx, `
-		SELECT COALESCE(language, ''), count(*)
+		SELECT COALESCE(language, ''), count(*), sum(parse_status NOT IN ('ok', ''))
 		FROM files
 		WHERE index_run_id = ?
 		GROUP BY language`, runID)
@@ -990,17 +993,18 @@ func buildScopeBreakdown(ctx context.Context, db *store.DB, runID int64, st *sta
 		defer rows.Close()
 		for rows.Next() {
 			var lang string
-			var count int64
-			if err := rows.Scan(&lang, &count); err == nil {
-				langFiles[lang] = count
+			var count, partly int64
+			if err := rows.Scan(&lang, &count, &partly); err == nil {
+				langFiles[lang], unparsed[lang] = count, partly
 			}
 		}
 	}
 
 	type bucket struct {
-		name    string
-		files   int64
-		symbols int64
+		name     string
+		files    int64
+		unparsed int64
+		symbols  int64
 	}
 
 	buckets := map[string]*bucket{
@@ -1017,6 +1021,7 @@ func buildScopeBreakdown(ctx context.Context, db *store.DB, runID int64, st *sta
 		cat := classify(lang)
 		if b, ok := buckets[cat]; ok {
 			b.files += cnt
+			b.unparsed += unparsed[lang]
 		}
 	}
 	for lang, cnt := range langSymbols {
@@ -1054,10 +1059,12 @@ func buildScopeBreakdown(ctx context.Context, db *store.DB, runID int64, st *sta
 		case "UI / Templates":
 			scopeDesc = "Component hierarchy, templates & UI bindings (Tree-sitter AST)"
 		case "DB & Migrations":
-			if st.Parse != nil && (st.Parse.Incomplete > 0 || st.Parse.TooLarge > 0) {
-				scopeDesc = fmt.Sprintf("Schema tables & SQL ops (%d file reached parse ceiling)", st.Parse.Incomplete)
+			// This bucket's own files: the repository's count blamed the SQL
+			// for a YAML file.
+			if b.unparsed > 0 {
+				scopeDesc = fmt.Sprintf("Schema tables & SQL ops (%d of %d not fully parsed)", b.unparsed, b.files)
 			} else {
-				scopeDesc = "Schema tables, column mappings & SQL ops (100% parsed)"
+				scopeDesc = "Schema tables, column mappings & SQL ops (every file parsed)"
 			}
 		case "Config & Infra":
 			scopeDesc = "Declarative service topology, Docker, env keys & manifests"
@@ -1867,21 +1874,8 @@ func parseChecks(cmd *cobra.Command, dbPath string) []check {
 	}
 	if s.Abandoned() > 0 {
 		parsed.Status = "warn"
-		isOnlyData := true
-		for _, f := range s.FailedFiles {
-			if !isDataOrMigrationFile(f.Path) {
-				isOnlyData = false
-				break
-			}
-		}
-		for _, f := range s.IncompleteFiles {
-			if !isDataOrMigrationFile(f.Path) {
-				isOnlyData = false
-				break
-			}
-		}
-		if isOnlyData && (len(s.FailedFiles) > 0 || len(s.IncompleteFiles) > 0) {
-			parsed.Impact = "codebase is intact; definitions in data/migration dumps reached parse ceiling"
+		if onlyDataAbandoned(s) {
+			parsed.Impact = "codebase is intact; only data/migration files were not fully read"
 			parsed.Remedy = dataDumpRemedy
 		} else {
 			parsed.Impact = "definitions in these files, and every edge through them, are missing from answers"

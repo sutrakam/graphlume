@@ -951,7 +951,7 @@ because "nothing found" and "nothing resolvable" are different facts.`,
 			// What an agent asking the same question is told first. The table
 			// below lists edges; this line says what the edges cannot (a
 			// function passed as a value, callers the floor left out).
-			line := askAgentTool(ctx, g, spec.tool, relationshipArgs(name, path, minConfidence, limit))
+			line := askAboutTarget(ctx, g, spec.tool, relationshipArgs(name, path, minConfidence, limit), target.FilePath, target.StartLine)
 
 			if g.JSON {
 				return emitJSON(cmd.OutOrStdout(), map[string]any{
@@ -1098,6 +1098,9 @@ func ambiguityNotice(all []registry.SymbolHit, name string, target registry.Symb
 func jsonSummary(line agentLine, all []registry.SymbolHit, name string, target registry.SymbolHit) string {
 	if line.Outcome == "ambiguous_name" && len(all) > 1 {
 		return ambiguityNotice(all, name, target)
+	}
+	if line.Shared && len(all) > 1 {
+		return ambiguityNotice(all, name, target) + " " + line.Summary
 	}
 	return line.Summary
 }
