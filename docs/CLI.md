@@ -5568,7 +5568,7 @@ worktree of one.
 
 | Flag | Effect |
 |---|---|
-| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~1,470 tokens), `minimal` (8 tools, ~3.2k tokens, the default), `standard` (21 tools, ~9.1k tokens), `full` (55 tools, 56 over stdio or with an estate, ~18.5k tokens) |
+| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~1.5k tokens), `minimal` (8 tools, ~3.6k tokens, the default), `standard` (21 tools, ~12.6k tokens), `full` (55 tools, 56 over stdio or with an estate, ~26.1k tokens), each as `tools/list` sends it |
 
 | `--list-tools` | print the exposed tools and exit |
 | `--workspace <name\|dir>` | narrow the index the server keeps current to one monorepo workspace; see [Sparse workspaces](#sparse-workspaces) |
@@ -5641,7 +5641,7 @@ segment (`/mcp/<token>`). See the
 The tool set is governed by `mcp.profile` in `.graphlume.yml` — `minimal`
 (default), `standard`, `full`, or `compact` (single front door). The default is deliberately small: every tool's
 schema is injected into the agent's context on every request, so a large surface
-spends the very context this tool exists to save. Using `compact` exposes a single unified `graphlume` tool, saving over 25 KB of agent prompt context. It routes a subset of the tools; an action naming one it leaves out (such as `hotspots` or `coverage`) is refused with `unsupported` and the profile that has it.
+spends the very context this tool exists to save. Using `compact` exposes a single unified `graphlume` tool, about 1,530 tokens per request against about 3,570 for the default `minimal` profile and 26,100 for `full`. It routes a subset of the tools; an action naming one it leaves out (such as `hotspots` or `coverage`) is refused with `unsupported` and the profile that has it.
 
 ```
 $ graphlume serve --list-tools
