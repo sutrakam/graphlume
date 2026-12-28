@@ -252,6 +252,7 @@ default* below.
 - **`status` and `index` name the submodules they left out**, with the setting that includes them (`skipped_submodules` in the JSON).
 - **`blindspots` no longer ends "Graph and configurations are complete"**, and lists files over the size limit that were only line-scanned.
 - **`callers`, `callees`, `references`, `implementations` and `tests` keep the tool's warning** when several definitions share the name; it was dropped. `implementations --line` chooses between two types in one file.
+- **A slow git no longer lets a committed index through.** The refusal of a repository that commits `.graphlume/` gave git 5 seconds and read a timeout as nothing committed. It now waits 30 seconds, then refuses and says why.
 
 ### Evidence files and overlapping pull requests
 - `verify --evidence <file>` and `pr-impact --evidence <file>` write the edges
