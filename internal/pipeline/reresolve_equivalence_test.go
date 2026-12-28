@@ -157,6 +157,34 @@ var equivalenceCases = []struct {
 		ops:  []equivOp{writeOp("src/more.rs", rustImplsTree["src/more.rs"])},
 	},
 	{
+		// app.ts imports api.ts, which re-exports mid.ts, whose re-export moves:
+		// neither the name nor a file app.ts imports changed.
+		name: "a TypeScript re-export two files away moves",
+		tree: barrelTree("export * from './util';\n"),
+		ops:  []equivOp{writeOp("src/mid.ts", "export * from './other';\n")},
+	},
+	{
+		name: "a TypeScript re-export two files away is added",
+		tree: barrelTree("export const unrelated = 1;\n"),
+		ops:  []equivOp{writeOp("src/mid.ts", "export { slug } from './util';\n")},
+	},
+	{
+		name: "a TypeScript barrel two files away is deleted",
+		tree: barrelTree("export * from './util';\n"),
+		ops:  []equivOp{removeOp("src/mid.ts")},
+	},
+	{
+		name: "a script sourced two files away sources another",
+		tree: map[string]string{
+			"util.sh":  "slug() { echo 1; }\n",
+			"other.sh": "slug() { echo 2; }\n",
+			"mid.sh":   ". ./util.sh\n",
+			"api.sh":   ". ./mid.sh\n",
+			"app.sh":   ". ./api.sh\nrun() { slug a; }\n",
+		},
+		ops: []equivOp{writeOp("mid.sh", ". ./other.sh\n")},
+	},
+	{
 		name: "7b remove a Dart barrel export",
 		tree: mixTree,
 		ops: []equivOp{writeOp("dart/lib/lib.dart",
@@ -299,6 +327,18 @@ var equivalenceCases = []struct {
 			writeOp("services/a/pub.go", eventTopicTree["services/a/pub.go"]+"// edited\n"),
 		},
 	},
+}
+
+// barrelTree is a caller two re-exports from the definition, and a second
+// definition of the name so that the name alone does not decide.
+func barrelTree(mid string) map[string]string {
+	return map[string]string{
+		"src/util.ts":  "export function slug(s: string): string { return s; }\n",
+		"src/other.ts": "export function slug(s: string): string { return s + 'x'; }\n",
+		"src/mid.ts":   mid,
+		"src/api.ts":   "export * from './mid';\n",
+		"src/app.ts":   "import { slug } from './api';\nexport function run() { return slug('a'); }\n",
+	}
 }
 
 var scalaObjectsTree = map[string]string{

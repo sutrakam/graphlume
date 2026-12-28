@@ -388,6 +388,18 @@ func (r *Registry) FileIDsImporting(ctx context.Context, runID int64, paths []st
 	}, runID)
 }
 
+// FilesReExporting lists the files that import one of the given paths and pass
+// on some of what they import: an ECMAScript barrel, a Dart library or a D
+// module with an export row.
+func (r *Registry) FilesReExporting(ctx context.Context, runID int64, paths []string) ([]int64, error) {
+	return r.chunkedFileIDs(ctx, paths, func(n int) string {
+		return `SELECT DISTINCT i.file_id FROM file_imports i
+		         WHERE i.index_run_id = ? AND i.path IN (` + placeholders(n) + `)
+		           AND EXISTS (SELECT 1 FROM file_imports e
+		                        WHERE e.file_id = i.file_id AND (e.alias = 'export' OR e.alias LIKE 'export;%'))`
+	}, runID)
+}
+
 // FilesBoundToReturnTypes lists the files holding a reference bound to a
 // definition that declares it returns one of the given type names: the calls
 // a variable's type is read from (see migration 0001).
