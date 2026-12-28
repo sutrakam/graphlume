@@ -165,16 +165,18 @@ func (r *Registry) recordedUses(ctx context.Context, runID int64, name string) (
 	if err != nil || !ok {
 		return nil, false, err
 	}
+	// From the definitions to their edges (CROSS JOIN keeps the order): read the
+	// other way it walks every edge of the run.
 	ok, err = read(`
 		SELECT e.evidence_file, e.evidence_line, e.evidence_col, e.source = 'compiler'
-		  FROM edges_v e
-		  JOIN symbols d ON d.id = e.dst_id
-		 WHERE e.index_run_id = ? AND d.index_run_id = ? AND d.name = ?
+		  FROM symbols d
+		 CROSS JOIN edges_v e ON e.dst_id = d.id
+		 WHERE d.index_run_id = ? AND d.name = ? AND +e.index_run_id = ?
 		 LIMIT ?`, func(p Place, col int, compiler bool) {
 		l := at(p)
 		l.edges[col] = true
 		l.proven = l.proven || compiler
-	}, runID, runID, name)
+	}, runID, name, runID)
 	if err != nil || !ok {
 		return nil, false, err
 	}
