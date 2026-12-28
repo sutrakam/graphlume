@@ -1,6 +1,7 @@
 package api
 
 import (
+	"path"
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/relazy"
@@ -15,7 +16,13 @@ import (
 // only read under a routes/ directory; Symfony's is the attribute itself.
 
 var (
-	laravelVerbCall = relazy.New(`(?:::|->)(get|post|put|patch|delete|any|match|resource|apiResource)\s*\(`)
+	laravelVerbCall = relazy.New(`(?:::|->)(get|post|put|patch|delete|any|match|resource|apiResource|resources|apiResources|singleton|apiSingleton|view|redirect|permanentRedirect)\s*\(`)
+	laravelAssign   = relazy.New(`(?m)^\s*(?:const\s+(\w+)|\$(\w+))\s*=\s*('[^'\\]*'|"[^"\\$]*")\s*;`)
+	laravelAssigned = relazy.New(`\$(\w+)\s*(?:\.|\?\?)?=[^=>]`)
+	laravelDefine   = relazy.New(`(?m)^\s*define\(\s*['"](\w+)['"]\s*,\s*('[^'\\]*'|"[^"\\$]*")\s*\)`)
+	laravelInText   = relazy.New(`\{\$(\w+)\}|\$\{(\w+)\}|\$(\w+)`)
+	laravelRequire  = relazy.New(`^(?:require|include)(?:_once)?\b\s*\(?\s*(.+?)\)?\s*;`)
+	laravelFile     = relazy.New(`^(?:(base_path)\(\s*['"]([^'"$]+\.php)['"]\s*\)|(__DIR__)\s*\.\s*['"]([^'"$]+\.php)['"])$`)
 	laravelPrefix   = relazy.New(`\bprefix\s*\(`)
 	laravelPrefixKV = relazy.New(`['"]prefix['"]\s*=>`)
 	laravelCtrlCall = relazy.New(`\bcontroller\s*\(\s*\\?(?:[\w\\]*\\)?(\w+)::class`)
@@ -218,20 +225,90 @@ func laravelHandler(arg, groupCtrl string) (recv, action string) {
 
 // phpPath is a path argument's literal, or UnreadPart for a value the file
 // does not state: config('app.prefix'), self::BASE, "$version/x".
-func phpPath(expr string) string {
-	if m := laravelStr.FindStringSubmatch(expr); m != nil && (expr[0] == '\'' || !strings.Contains(m[1], "$")) {
-		return m[1]
+func phpPath(expr string, vals map[string]string) string {
+	out := ""
+	for _, part := range splitPHPConcat(expr) {
+		part = strings.TrimSpace(part)
+		v := UnreadPart
+		if m := laravelStr.FindStringSubmatch(part); m != nil {
+			v = m[1]
+			if part[0] == '"' {
+				v = laravelInText.ReplaceAllStringFunc(v, func(ref string) string {
+					m := laravelInText.FindStringSubmatch(ref)
+					if val, ok := vals["$"+m[1]+m[2]+m[3]]; ok {
+						return val
+					}
+					return UnreadPart
+				})
+			}
+		} else if val, ok := vals[part]; ok {
+			v = val
+		}
+		if v == UnreadPart && strings.HasSuffix(out, UnreadPart) {
+			continue
+		}
+		out += v
 	}
-	return UnreadPart
+	return out
 }
 
-func laravelPrefixes(chain string) string {
+// splitPHPConcat splits an expression at its top-level dots.
+func splitPHPConcat(s string) []string {
+	var parts []string
+	depth, start := 0, 0
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quote != 0:
+			switch c {
+			case '\\':
+				i++
+			case quote:
+				quote = 0
+			}
+		case c == '\'' || c == '"':
+			quote = c
+		case c == '(' || c == '[' || c == '{':
+			depth++
+		case c == ')' || c == ']' || c == '}':
+			depth--
+		case c == '.' && depth == 0:
+			parts = append(parts, s[start:i])
+			start = i + 1
+		}
+	}
+	return append(parts, s[start:])
+}
+
+// laravelValues is the strings a routes file gives names: constants, and
+// variables assigned once.
+func laravelValues(src string) map[string]string {
+	out := map[string]string{}
+	times := map[string]int{}
+	for _, m := range laravelAssigned.FindAllStringSubmatch(src, -1) {
+		times[m[1]]++
+	}
+	for _, m := range laravelAssign.FindAllStringSubmatch(src, -1) {
+		if m[1] != "" {
+			out[m[1]] = m[3][1 : len(m[3])-1]
+		} else if times[m[2]] == 1 {
+			out["$"+m[2]] = m[3][1 : len(m[3])-1]
+		}
+	}
+	for _, m := range laravelDefine.FindAllStringSubmatch(src, -1) {
+		out[m[1]] = m[2][1 : len(m[2])-1]
+	}
+	return out
+}
+
+func laravelPrefixes(chain string, vals map[string]string) string {
 	var p string
 	for _, re := range []*relazy.Regexp{laravelPrefix, laravelPrefixKV} {
 		for _, m := range re.FindAllStringIndex(chain, -1) {
 			expr, _, _ := goFirstArg(chain[m[1]:])
 			if expr != "" {
-				p = webJoin(p, phpPath(expr))
+				p = webJoin(p, phpPath(expr, vals))
 			}
 		}
 	}
@@ -245,8 +322,24 @@ func IsLaravelAPIRoutesFile(path string) bool {
 }
 
 func extractLaravel(path string, lines []string) []Route {
+	routes, _ := laravelScan(path, lines)
+	return routes
+}
+
+// laravelScan reads a routes file: its routes, and the other routes files it
+// loads, each with the prefix of the groups around it.
+func laravelScan(file string, lines []string) ([]Route, []PHPRouteMount) {
+	var mounts []PHPRouteMount
+	vals := laravelValues(strings.Join(lines, "\n"))
+	load := func(expr, prefix string, line int) bool {
+		target, ok := laravelTarget(file, strings.TrimSpace(expr))
+		if ok {
+			mounts = append(mounts, PHPRouteMount{From: file, Target: target, Prefix: prefix, Line: line, Literal: true})
+		}
+		return ok
+	}
 	conf := model.ConfidenceHigh
-	if IsLaravelAPIRoutesFile(path) {
+	if IsLaravelAPIRoutesFile(file) {
 		// routes/api.php is mounted under a prefix (default /api) that the
 		// framework's bootstrap states, not this file. MountPHPRoutes raises
 		// it to high when a provider or bootstrap/app.php names the file.
@@ -265,6 +358,9 @@ func extractLaravel(path string, lines []string) []Route {
 	for i := 0; i < len(lines); i++ {
 		trimmed := strings.TrimSpace(lines[i])
 		if !strings.HasPrefix(trimmed, "Route::") {
+			if m := laravelRequire.FindStringSubmatch(trimmed); m != nil {
+				load(m[1], cur().prefix, i+1)
+			}
 			depth += phpBraceDelta(lines[i])
 			for len(stack) > 0 && stack[len(stack)-1].depth > depth {
 				stack = stack[:len(stack)-1]
@@ -295,7 +391,7 @@ func extractLaravel(path string, lines []string) []Route {
 		if loc := laravelVerbCall.FindStringSubmatchIndex(stmt); loc != nil {
 			verb := stmt[loc[2]:loc[3]]
 			args, _ := balancedArgs(stmt[loc[1]:])
-			prefix := webJoin(before.prefix, laravelPrefixes(stmt[:loc[0]]))
+			prefix := webJoin(before.prefix, laravelPrefixes(stmt[:loc[0]], vals))
 			if prefix == "" {
 				prefix = before.prefix
 			}
@@ -303,9 +399,12 @@ func extractLaravel(path string, lines []string) []Route {
 			if m := laravelCtrlCall.FindStringSubmatch(stmt[:loc[0]]); m != nil {
 				ctrl = m[1]
 			}
-			out = append(out, laravelRoutes(verb, args, stmt[loc[1]:], prefix, ctrl, start+1, conf)...)
+			out = append(out, laravelRoutes(verb, args, stmt[loc[1]:], prefix, ctrl, start+1, conf, vals)...)
+		} else if at := strings.Index(stmt, "group("); at >= 0 && delta == 0 && laravelLoads(stmt[at+len("group("):]) {
+			args, _ := balancedArgs(stmt[at+len("group("):])
+			load(args[len(args)-1], webJoin(before.prefix, laravelPrefixes(stmt, vals)), start+1)
 		} else if strings.Contains(stmt, "group(") && delta > 0 {
-			f := laravelFrame{prefix: webJoin(before.prefix, laravelPrefixes(stmt)), ctrl: before.ctrl}
+			f := laravelFrame{prefix: webJoin(before.prefix, laravelPrefixes(stmt, vals)), ctrl: before.ctrl}
 			if f.prefix == "" {
 				f.prefix = before.prefix
 			}
@@ -323,7 +422,26 @@ func extractLaravel(path string, lines []string) []Route {
 		}
 		i = end
 	}
-	return out
+	return out, mounts
+}
+
+// laravelLoads reports whether a group's last argument names a routes file.
+func laravelLoads(rest string) bool {
+	args, _ := balancedArgs(rest)
+	return len(args) > 0 && laravelFile.MatchString(args[len(args)-1])
+}
+
+// laravelTarget is the routes file an expression of a routes file names.
+func laravelTarget(from, expr string) (string, bool) {
+	m := laravelFile.FindStringSubmatch(expr)
+	if m == nil {
+		return "", false
+	}
+	if m[3] != "" {
+		return path.Join(path.Dir(from), m[4]), true
+	}
+	root, ok := laravelAppRoot(from)
+	return path.Join(root, m[2]), ok
 }
 
 // balancedArgs returns the text inside the parenthesis a verb call opens (the
@@ -364,25 +482,44 @@ var laravelResourceActions = []struct {
 	{"update", "PUT", "/{p}", true}, {"update", "PATCH", "/{p}", true}, {"destroy", "DELETE", "/{p}", true},
 }
 
-func laravelRoutes(verb string, args []string, after, prefix, groupCtrl string, line int, conf model.Confidence) []Route {
+func laravelRoutes(verb string, args []string, after, prefix, groupCtrl string, line int, conf model.Confidence, vals map[string]string) []Route {
 	mk := func(method, p, recv, action string) Route {
 		return Route{Method: method, Path: p, Handler: action, HandlerRecv: recv,
 			Framework: FrameworkLaravel, Line: line, Confidence: conf}
 	}
-	unq := func(a string) string {
-		if m := laravelStr.FindStringSubmatch(strings.TrimSpace(a)); m != nil {
-			return m[1]
-		}
-		return ""
-	}
+	unq := func(a string) string { return phpPath(strings.TrimSpace(a), vals) }
 	switch verb {
-	case "resource", "apiResource":
+	case "resources", "apiResources":
+		// Route::resources(['photos' => PhotoController::class, ...]).
+		if len(args) < 1 || !strings.HasPrefix(args[0], "[") || !strings.HasSuffix(args[0], "]") {
+			return nil
+		}
+		var out []Route
+		for _, kv := range splitTopLevel(args[0][1 : len(args[0])-1]) {
+			if k, v, ok := strings.Cut(kv, "=>"); ok {
+				one := append([]string{strings.TrimSpace(k), strings.TrimSpace(v)}, args[1:]...)
+				out = append(out, laravelRoutes(strings.TrimSuffix(verb, "s"), one, after, prefix, groupCtrl, line, conf, vals)...)
+			}
+		}
+		return out
+	case "redirect", "permanentRedirect":
+		if len(args) < 2 {
+			return nil
+		}
+		return []Route{mk("", laravelPath(prefix, unq(args[0])), "", "")}
+	case "view":
+		if len(args) < 2 {
+			return nil
+		}
+		return []Route{mk("GET", laravelPath(prefix, unq(args[0])), "", "")}
+	case "resource", "apiResource", "singleton", "apiSingleton":
+		single := strings.HasSuffix(verb, "ingleton")
 		if len(args) < 1 {
 			return nil
 		}
 		name := unq(args[0])
-		if name == "" {
-			return nil
+		if name == "" || name == UnreadPart {
+			return nil // the resource's own name is its parameter's: nothing to say
 		}
 		// The controller is the second argument; the third, when given, is
 		// the options array.
@@ -434,9 +571,18 @@ func laravelRoutes(verb string, args []string, after, prefix, groupCtrl string, 
 			return nil // ->only($actions): not a literal list
 		}
 		var out []Route
+		made := single && strings.Contains(after, "->creatable(")
+		gone := made || single && strings.Contains(after, "->destroyable(")
 		for _, a := range laravelResourceActions {
-			if verb == "apiResource" && !a.api {
+			if strings.HasPrefix(verb, "api") && !a.api {
 				continue
+			}
+			if single {
+				// One thing with no key: /profile, /profile/edit.
+				a.suffix = strings.ReplaceAll(a.suffix, "/{p}", "")
+				if a.action == "index" || !made && (a.action == "create" || a.action == "store") || !gone && a.action == "destroy" {
+					continue
+				}
 			}
 			if only != nil && !only[a.action] || except != nil && except[a.action] {
 				continue
@@ -466,9 +612,6 @@ func laravelRoutes(verb string, args []string, after, prefix, groupCtrl string, 
 		return nil
 	}
 	p := unq(args[0])
-	if p == "" && !strings.HasPrefix(strings.TrimSpace(args[0]), "'") && !strings.HasPrefix(strings.TrimSpace(args[0]), `"`) {
-		return nil
-	}
 	var recv, action string
 	if len(args) > 1 {
 		recv, action = laravelHandler(args[1], groupCtrl)

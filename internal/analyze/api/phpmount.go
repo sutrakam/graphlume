@@ -32,14 +32,17 @@ type PHPRouteMount struct {
 	// (base_path('routes/api.php'), api: __DIR__.'/../routes/api.php'), not
 	// through a value the source does not state.
 	Literal bool
+	// From is the routes file that loads the target; its own prefix applies as
+	// well. "" for a provider or a configuration file.
+	From string
 }
 
 // IsPHPMountFile reports whether a file may mount PHP routes: a Laravel
-// provider or bootstrap file, or a Symfony routes configuration file.
+// provider, bootstrap or routes file, or a Symfony routes configuration file.
 func IsPHPMountFile(p string) bool {
 	switch {
 	case strings.HasSuffix(p, ".php"):
-		return !isLaravelRoutesFile(p)
+		return true
 	case strings.HasSuffix(p, ".yaml") || strings.HasSuffix(p, ".yml"):
 		return symfonyRoutesConfig(p)
 	}
@@ -56,6 +59,10 @@ func symfonyRoutesConfig(p string) bool {
 
 // PHPRouteMounts reads the mounts a file declares.
 func PHPRouteMounts(p string, src []byte) []PHPRouteMount {
+	if isLaravelRoutesFile(p) {
+		_, mounts := laravelScan(p, strings.Split(string(src), "\n"))
+		return mounts
+	}
 	if strings.HasSuffix(p, ".php") {
 		return laravelMounts(p, src)
 	}
@@ -63,9 +70,9 @@ func PHPRouteMounts(p string, src []byte) []PHPRouteMount {
 }
 
 // laravelAppRoot is the directory base_path() names for a file of the
-// application: the parent of app/ or bootstrap/.
+// application: the parent of app/, bootstrap/ or routes/.
 func laravelAppRoot(p string) (string, bool) {
-	for _, marker := range []string{"app/", "bootstrap/"} {
+	for _, marker := range []string{"app/", "bootstrap/", "routes/"} {
 		if strings.HasPrefix(p, marker) {
 			return "", true
 		}
