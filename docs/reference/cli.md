@@ -1688,9 +1688,10 @@ $ graphlume accuracy --compare predictions.csv --label "External Indexer"
 
 ### `version`
 
-**Answers:** which build is this? A source build reports `dev`/`none`/`unknown`,
-which is correct rather than broken — the real values are injected with
-`-ldflags` at release time.
+**Answers:** which build is this? A source build reports `dev` and `unknown`,
+which is correct rather than broken: the real values are injected with
+`-ldflags` at release time. Its commit is the one Go recorded, with `-dirty`
+when files were changed since, or `none` when Go recorded none.
 
 ```
 $ graphlume version
@@ -1701,7 +1702,7 @@ A binary built with build tags names them at the end of the line, as in
 `graphlume v1.1.0 (commit abc1234, built 2026-12-12, linux/amd64, tags cgo_parser,embedmodel)`,
 so two builds of one commit with different features (the C parser backend, the
 built-in semantic model, OTLP export) print different lines; `--version` adds
-`(tags ...)` the same way.
+the commit and the tags the same way: `(commit abc1234, tags ...)`.
 
 `--json` (also `graphlume --version --json`) prints `version`, `commit`,
 `build_time`, `go_os`, `go_arch`, `build_tags` (comma separated, empty for a

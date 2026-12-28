@@ -458,9 +458,17 @@ func versionText(cmd *cobra.Command) string {
 		_ = emitJSON(&b, versionDoc())
 		return b.String()
 	}
-	line := "graphlume version " + cmd.Root().Version
+	// The commit tells two builds of one unreleased version apart.
+	var about []string
+	if Commit != "none" {
+		about = append(about, "commit "+Commit)
+	}
 	if len(BuildTags) > 0 {
-		line += " (tags " + buildTagsText(BuildTags) + ")"
+		about = append(about, "tags "+buildTagsText(BuildTags))
+	}
+	line := "graphlume version " + cmd.Root().Version
+	if len(about) > 0 {
+		line += " (" + strings.Join(about, ", ") + ")"
 	}
 	return line + "\n"
 }

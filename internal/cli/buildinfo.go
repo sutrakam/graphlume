@@ -16,7 +16,16 @@ import (
 // version it was built from. The recorded version is used when nothing was
 // stamped, and only when it names a release: a pseudo-version (a commit
 // between tags) or a "+dirty" local build stays "dev".
+//
+// The commit is filled in the same way when Go recorded one, whatever the
+// version says: a build stamped with a version alone looked like every other
+// build of it.
 func init() {
+	if Commit == "none" {
+		if c := recordedCommit(debug.ReadBuildInfo()); c != "" {
+			Commit = c
+		}
+	}
 	if Version != "dev" {
 		return
 	}
@@ -43,6 +52,28 @@ func moduleReleaseVersion(info *debug.BuildInfo, ok bool) string {
 		return ""
 	}
 	return v
+}
+
+// recordedCommit is the commit Go recorded for a build made inside a git
+// checkout, shortened, with "-dirty" when files were changed since it; "" when
+// none was recorded.
+func recordedCommit(info *debug.BuildInfo, ok bool) string {
+	if !ok || info == nil {
+		return ""
+	}
+	var rev, dirty string
+	for _, s := range info.Settings {
+		switch {
+		case s.Key == "vcs.revision":
+			rev = s.Value
+		case s.Key == "vcs.modified" && s.Value == "true":
+			dirty = "-dirty"
+		}
+	}
+	if len(rev) < 12 {
+		return ""
+	}
+	return rev[:12] + dirty
 }
 
 // BuildTags are the build tags this binary was compiled with (cgo_parser,

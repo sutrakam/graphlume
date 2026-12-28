@@ -10,8 +10,11 @@ Releases are tags on `main`: `vX.Y.Z` for each release, and a moving `v1` tag fo
 the GitHub Action, which follows the latest `v1.x.y`. The release workflow runs
 from the tag, and only after two gates pass on the commit being tagged: the CI
 workflow, and `python3 scripts/first-run.py`, which runs every case in the
-[release checklist](operations/release-checklist.md) the way a new user would. A source build reports `dev`/`none`/`unknown` from
-`graphlume version`; real values are injected with `-ldflags` at release time.
+[release checklist](operations/release-checklist.md) the way a new user would. A source build reports `dev`, the commit Go
+recorded and `unknown` from `graphlume version`; real values are injected with
+`-ldflags` at release time. To stamp a build made before the tag, use the coming
+version with `-dev` or `-rc.N` (`1.2.0-dev`), never the bare number: only the
+tagged build is that version.
 Nothing in the repository depends on branch naming.
 
 ## Commit messages
