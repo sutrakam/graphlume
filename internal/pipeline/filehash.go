@@ -75,6 +75,10 @@ const ormTablenameVerb = "sqlalchemy.__tablename__"
 // query that names it, though the table symbol itself is unchanged.
 const prismaModelVerb = "prisma.model"
 
+// gormTableNameVerb starts the verb of a Go TableName method, which names its
+// receiver's table for every other file of the run.
+const gormTableNameVerb = "gorm.TableName"
+
 // noneHash is the hash of an empty declaration side. It differs from "" (not
 // computed), so a file with no declarations compares equal to itself.
 const noneHash = "none"
@@ -113,6 +117,15 @@ func FamilyHashes(facts FileFacts, symbols []model.Symbol) registry.FileHashes {
 		}
 	}
 	for _, a := range facts.Analysis.Accesses {
+		if strings.HasPrefix(a.Verb, gormTableNameVerb) {
+			// Joined to the method whose receiver is the model.
+			for _, s := range ordered {
+				if s.Kind == model.KindMethod && s.Range.Start.Line <= a.Line && a.Line <= s.Range.End.Line {
+					tables = append(tables, "model\x1f"+s.FQN+"\x1f"+strings.ToLower(a.Table))
+				}
+			}
+			continue
+		}
 		if a.Verb != ormTablenameVerb && a.Verb != prismaModelVerb {
 			continue
 		}

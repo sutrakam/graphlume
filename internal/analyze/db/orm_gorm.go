@@ -1,6 +1,10 @@
 package db
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/sutrakam/graphlume/pkg/model"
+)
 
 // GORM (gorm.io/gorm).
 //
@@ -25,6 +29,9 @@ import "strings"
 //     entity type, mapped by GORM's default NamingStrategy: snake_case, then
 //     pluralised. `OrderItem` -> `order_items`. Not certain: `SingularTable`
 //     is a one-line configuration change.
+//     A type whose TableName method is not in this file is staged as a
+//     reference that carries this default (gormEntityRef): the method may be
+//     in another file of the type's package, which only the whole run shows.
 //  4. `Find(&orders)` — the variable's declared element type, when the file
 //     declares it. Not certain, because the type map here is file-scoped
 //     rather than block-scoped.
@@ -82,13 +89,20 @@ var gormTakesEntityArgs = map[string]bool{
 }
 
 func gormStatements(src string) []ORMStatement {
+	hasTableName := strings.Contains(src, "TableName()")
 	toks := lexBraced(src)
 	if !usesGORM(toks) {
-		return nil
+		if !hasTableName {
+			return nil
+		}
+		// A model file need not import GORM: its interface asks only for a
+		// method. Only the method is read here, in its strictest shape.
+		return goTableNameStatements(toks)
 	}
 	match := matchIndex(toks)
 
 	overrides := gormTableNameMethods(toks, match)
+	imports := goImportNames(toks)
 	handles := gormHandles(toks)
 	vars := goVarTypes(toks)
 
@@ -118,7 +132,7 @@ func gormStatements(src string) []ORMStatement {
 		if access == "" {
 			continue
 		}
-		tables, certain := gormTables(c, overrides, vars)
+		tables, certain := gormTables(c, overrides, vars, imports)
 		if len(tables) == 0 {
 			continue
 		}
@@ -206,7 +220,7 @@ func gormOperation(c chain) (string, Access) {
 }
 
 // gormTables resolves the table or tables a chain targets.
-func gormTables(c chain, overrides gormOverrides, vars pyVars) ([]string, bool) {
+func gormTables(c chain, overrides gormOverrides, vars pyVars, imports map[string]string) ([]string, bool) {
 	// 1. Stated outright. `Table("orders o")` carries an alias; the table is
 	//    the first field, and nothing else in that string is a name.
 	if seg, ok := c.call("Table"); ok {
@@ -239,7 +253,7 @@ func gormTables(c chain, overrides gormOverrides, vars pyVars) ([]string, bool) 
 			tables = append(tables, m)
 			continue
 		}
-		tables = append(tables, gormDefaultTable(ty))
+		tables = append(tables, gormEntityRef(ty, imports))
 	}
 	if len(tables) > 0 {
 		// A chain naming several entities (AutoMigrate) is certain only if
@@ -271,7 +285,7 @@ func gormTables(c chain, overrides gormOverrides, vars pyVars) ([]string, bool) 
 				continue
 			}
 			if ty, ok := vars.at(t.text, c.line); ok {
-				if ty == "DB" {
+				if ty == "DB" || strings.HasSuffix(ty, ".DB") {
 					// The gorm handle itself (`d *gorm.DB` handed to an
 					// application function called AutoMigrate): no entity.
 					continue
@@ -279,7 +293,7 @@ func gormTables(c chain, overrides gormOverrides, vars pyVars) ([]string, bool) 
 				if m, ok := overrides.table[ty]; ok {
 					return []string{m}, false
 				}
-				return []string{gormDefaultTable(ty)}, false
+				return []string{gormEntityRef(ty, imports)}, false
 			}
 		}
 	}
@@ -301,6 +315,88 @@ func gormDefaultTable(typeName string) string {
 	return pluralise(snakeCase(typeName))
 }
 
+// gormEntityRef is a type whose table this file does not state: a reference
+// to the type that carries GORM's default name for it, and the package the
+// type is in, as `~<default>@<import path>` or `~<default>@.` for this
+// file's own package. The binding pass (registry.ormModels) looks for the
+// type's TableName method in that package and takes the default when there is
+// none.
+func gormEntityRef(ty string, imports map[string]string) string {
+	pkg, name := ".", ty
+	if i := strings.LastIndexByte(ty, '.'); i >= 0 {
+		name = ty[i+1:]
+		if pkg = imports[ty[:i]]; pkg == "" {
+			// A qualifier no import explains names no package to look in.
+			return gormDefaultTable(name)
+		}
+	}
+	return model.ConventionRef(gormDefaultTable(name), pkg, name)
+}
+
+// goImportNames maps the name a Go file uses for each package it imports to
+// the package's path: the alias, else the last segment of the path that is
+// not a major version.
+func goImportNames(toks []token) map[string]string {
+	out := map[string]string{}
+	add := func(i int) {
+		p := toks[i].text
+		if i > 0 && toks[i-1].kind == tokIdent && toks[i-1].text != "import" && toks[i-1].line == toks[i].line {
+			out[toks[i-1].text] = p
+			return
+		}
+		segs := strings.Split(p, "/")
+		last := segs[len(segs)-1]
+		if len(segs) > 1 && len(last) > 1 && last[0] == 'v' && strings.Trim(last[1:], "0123456789") == "" {
+			last = segs[len(segs)-2]
+		}
+		out[last] = p
+	}
+	for i := 0; i < len(toks); i++ {
+		if toks[i].kind != tokIdent {
+			continue
+		}
+		switch toks[i].text {
+		case "func", "type":
+			return out
+		case "import":
+			for j := i + 1; j < len(toks); j++ {
+				if toks[j].kind == tokString {
+					add(j)
+					if !isPunct(toks[i+1], "(") {
+						break
+					}
+				}
+				if isPunct(toks[j], ")") {
+					break
+				}
+			}
+		}
+	}
+	return out
+}
+
+// goTableNameStatements reads the table names a Go file that never mentions
+// GORM states through `func (T) TableName() string { return "..." }`. Every
+// other shape of the method is left alone: without GORM in the file, the
+// literal is the only thing that says this is a table's name.
+func goTableNameStatements(toks []token) []ORMStatement {
+	match := matchIndex(toks)
+	ov := gormTableNameMethods(toks, match)
+	var out []ORMStatement
+	for _, d := range ov.order {
+		if !ov.plain[d] {
+			continue
+		}
+		if st, ok := emit("gorm", goTableNameVerb, AccessDDL, ov.line[d], true, ov.table[d]); ok {
+			out = append(out, st)
+		}
+	}
+	return out
+}
+
+// goTableNameVerb is a TableName method in a file that does not name GORM.
+const goTableNameVerb = "gorm.TableName()"
+
 // entityTypesIn finds composite-literal type names in an argument list:
 // `&Order{}`, `Order{}`, `[]Order{}`, `&[]Order{}`, `&pkg.Order{}`.
 //
@@ -316,9 +412,17 @@ func entityTypesIn(args []token) []string {
 		if !isTypeName(args[i].text) {
 			continue
 		}
-		out = append(out, args[i].text)
+		out = append(out, goQualified(args, i))
 	}
 	return out
+}
+
+// goQualified is the type name at i with the package qualifier before it.
+func goQualified(toks []token, i int) string {
+	if i > 1 && isPunct(toks[i-1], ".") && toks[i-2].kind == tokIdent {
+		return toks[i-2].text + "." + toks[i].text
+	}
+	return toks[i].text
 }
 
 // gormOverrides is the entity-to-table map a file states through TableName
@@ -328,6 +432,9 @@ type gormOverrides struct {
 	order []string
 	table map[string]string
 	line  map[string]int
+	// plain marks a method that returns string and does nothing but return
+	// one literal, or one constant of the file.
+	plain map[string]bool
 }
 
 // gormTableNameMethods reads `func (o Order) TableName() string { return "..." }`.
@@ -336,7 +443,7 @@ type gormOverrides struct {
 // parameter list — rather than on the word, so a field or a local called
 // TableName is not mistaken for the declaration.
 func gormTableNameMethods(toks []token, match []int) gormOverrides {
-	ov := gormOverrides{table: map[string]string{}, line: map[string]int{}}
+	ov := gormOverrides{table: map[string]string{}, line: map[string]int{}, plain: map[string]bool{}}
 	for i := 0; i+3 < len(toks); i++ {
 		if toks[i].kind != tokIdent || toks[i].text != "TableName" {
 			continue
@@ -369,23 +476,65 @@ func gormTableNameMethods(toks []token, match []int) gormOverrides {
 		if body < len(toks) && match[body] >= 0 {
 			end = match[body]
 		}
-		for j := body; j < end; j++ {
-			if toks[j].kind != tokString {
-				continue
-			}
-			name := strings.TrimSpace(toks[j].text)
+		state := func(name string, plain bool) {
+			name = strings.TrimSpace(name)
 			if name == "" || !isIdentifier(name) {
-				break
+				return
 			}
 			if _, dup := ov.table[recv]; !dup {
 				ov.order = append(ov.order, recv)
 			}
 			ov.table[recv] = unqualify(name)
 			ov.line[recv] = toks[i].line
+			ov.plain[recv] = plain
+		}
+		// `{ return X }`: X is the name, a literal or a constant of this file
+		// (what gorm/gen writes).
+		if body+3 < len(toks) && end == body+3 && toks[body+1].text == "return" {
+			plain := body == i+4 && toks[i+3].text == "string"
+			switch v := toks[body+2]; v.kind {
+			case tokString:
+				state(v.text, plain)
+			case tokIdent:
+				state(goStringConst(toks, v.text), plain)
+			}
+			continue
+		}
+		for j := body; j < end; j++ {
+			if toks[j].kind != tokString {
+				continue
+			}
+			if isPunct(toks[j-1], "+") || j+1 < end && isPunct(toks[j+1], "+") {
+				// A piece of a name built at run time is not the name.
+				break
+			}
+			state(toks[j].text, false)
 			break
 		}
 	}
 	return ov
+}
+
+// goStringConst is the value of `name = "..."` in a const or var declaration
+// of the file, "" when it is not declared as one literal.
+func goStringConst(toks []token, name string) string {
+	for i := 1; i+2 < len(toks); i++ {
+		if toks[i].kind != tokIdent || toks[i].text != name || isPunct(toks[i-1], ".") {
+			continue
+		}
+		j := i + 1
+		if toks[j].kind == tokIdent && toks[j].text == "string" {
+			j++
+		}
+		if j+1 >= len(toks) || !isPunct(toks[j], "=") || toks[j+1].kind != tokString {
+			continue
+		}
+		if j+2 < len(toks) && isPunct(toks[j+2], "+") {
+			return ""
+		}
+		return toks[j+1].text
+	}
+	return ""
 }
 
 // goVarTypes maps a variable to the entity type it holds, for the declaration
@@ -437,7 +586,7 @@ func goDeclaredType(toks []token, i int) string {
 		limit = len(toks)
 	}
 	line := toks[i].line
-	last := ""
+	last, at := "", 0
 	makeOrNew := false
 	for j := i; j < limit && toks[j].line == line; j++ {
 		t := toks[j]
@@ -450,7 +599,7 @@ func goDeclaredType(toks []token, i int) string {
 		case isPunct(t, "(") && makeOrNew:
 			continue
 		case t.kind == tokIdent:
-			last = t.text
+			last, at = t.text, j
 			continue
 		case isPunct(t, "("):
 			// `Load(` — a call, not a type.
@@ -459,7 +608,7 @@ func goDeclaredType(toks []token, i int) string {
 		break
 	}
 	if isTypeName(last) {
-		return last
+		return goQualified(toks, at)
 	}
 	return ""
 }

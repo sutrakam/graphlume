@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // The ORM extractors are held to the same two standards as the SQL recogniser:
@@ -58,7 +60,7 @@ func checkFixture(t *testing.T, name string, want []wantAccess) {
 		if g.Access != w.access {
 			t.Errorf("%s[%d] line %d: access %s, want %s", name, i, g.Line, g.Access, w.access)
 		}
-		if !equalStrings(g.Tables, w.tables) {
+		if !equalStrings(namedTables(g.Tables), w.tables) {
 			t.Errorf("%s[%d] line %d: tables %v, want %v", name, i, g.Line, g.Tables, w.tables)
 		}
 		if w.columns != nil && !equalStrings(g.Columns, w.columns) {
@@ -367,13 +369,25 @@ func TestEveryStatementIsStageable(t *testing.T) {
 			if st.Line <= 0 {
 				t.Errorf("%s: line %d cannot be attributed to a symbol", name, st.Line)
 			}
-			for _, tbl := range st.Tables {
+			for _, tbl := range namedTables(st.Tables) {
 				if tbl != strings.ToLower(tbl) || strings.Contains(tbl, ".") {
 					t.Errorf("%s line %d: table %q is not lowercased and unqualified", name, st.Line, tbl)
 				}
 			}
 		}
 	}
+}
+
+// namedTables reads a GORM type staged with its default table as that table.
+func namedTables(tables []string) []string {
+	out := make([]string, len(tables))
+	for i, t := range tables {
+		out[i] = t
+		if _, def, _, ok := model.ParseConventionRef(t); ok {
+			out[i] = def
+		}
+	}
+	return out
 }
 
 func equalStrings(a, b []string) bool {

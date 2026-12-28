@@ -322,7 +322,17 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 				// parsed first. ALTER, DROP and CREATE INDEX work on a table
 				// declared elsewhere: they are accesses (below), not
 				// declarations.
-				res.Symbols = append(res.Symbols, tableSymbol(table, stmt, len(res.Symbols)))
+				//
+				// AutoMigrate(&models.Order{}) declares the table under GORM's
+				// default name; the binding pass drops the node when Order's
+				// own package names the table otherwise.
+				if _, def, _, ok := model.ParseConventionRef(table); ok {
+					node := tableSymbol(def, stmt, len(res.Symbols))
+					node.Signature, node.Confidence = model.ConventionTable, model.ConfidenceMedium
+					res.Symbols = append(res.Symbols, node)
+				} else {
+					res.Symbols = append(res.Symbols, tableSymbol(table, stmt, len(res.Symbols)))
+				}
 			}
 			src := enclosing.at(stmt.Line)
 			if src == "" && stmt.Owner != "" && !strings.EqualFold(stmt.Owner, table) {

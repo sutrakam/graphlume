@@ -110,6 +110,19 @@ func TestRegistryBindsORMUsesAcrossFiles(t *testing.T) {
 			},
 		},
 		{
+			// TableName is in another file than the struct, one that does
+			// not import GORM. The store's own Company is another type, in
+			// another package: it keeps GORM's default, which no table here
+			// has. A Company of a module outside the repository, too.
+			"gorm", []string{
+				"Add WRITES corp_companies high",
+				"List READS corp_companies high",
+				"Orders WRITES orders low",
+				"Users READS corp_users high",
+				"Users WRITES corp_users high",
+			},
+		},
+		{
 			// Two models named Article in two apps: each view reaches the
 			// one its import names, one of them under an alias.
 			"django", []string{
