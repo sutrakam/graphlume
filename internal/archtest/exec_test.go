@@ -33,6 +33,7 @@ var execAllow = allowList{
 	"internal/cli.runIndexChild":       "this graphlume binary (os.Executable), re-run as `index` with fixed arguments",
 	"internal/cli.spawnHub":            "this graphlume binary (os.Executable), started with arguments built here",
 	"internal/cli.spawnSharedServer":   "this graphlume binary (os.Executable), started as the shared server with arguments built here",
+	"internal/cli.<service.go>":        "launchctl, systemctl or schtasks, constants at every call of runServiceTool",
 	"internal/cli.slimRelay":           "this graphlume binary (os.Executable), re-run in place with its own arguments and a small runtime",
 	"internal/cli.ghClient.run":        "gh as exec.LookPath(\"gh\") found it; arguments are fixed API paths",
 	"internal/deps.runGo":              "the go command the caller named (default \"go\"), resolved with exec.LookPath",

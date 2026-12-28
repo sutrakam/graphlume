@@ -227,8 +227,8 @@ func TestALongRunCommandIsStillRunnable(t *testing.T) {
 	}
 	fs := newFullServer(t, seedManyTestedSave(40), withRepoRoot(root), withProfile(config.MCPCompact), textOnlyWire)
 	text := resultText(callTool(t, fs.sess, "graphlume", map[string]any{"action": "tests", "name": "Save"}))
-	const want = "Run: go test -race ./store (this also runs other tests beside them: a command for these alone takes "
-	if !strings.Contains(text, want) || !strings.Contains(text, "bytes, and the rows name each) (40 test(s), found by graph, confidence high)") {
+	const want = "Run: go test -race ./store (runs other tests too: these alone take "
+	if !strings.Contains(text, want) || !strings.Contains(text, "bytes; the rows name each) (40 test(s), found by graph, confidence high)") {
 		t.Errorf("the text has no command to run:\n%s", clipRunes(text, 3000))
 	}
 }
