@@ -122,13 +122,42 @@ func TrackedFiles(ctx context.Context, root string, pathspec ...string) ([]strin
 	if err != nil {
 		return nil, err
 	}
+	return splitNUL(out), nil
+}
+
+func splitNUL(out []byte) []string {
 	var files []string
 	for _, p := range strings.Split(string(out), "\x00") {
 		if p != "" {
 			files = append(files, p)
 		}
 	}
-	return files, nil
+	return files
+}
+
+// ErrNoGit is a machine with no git executable on PATH.
+var ErrNoGit = errors.New("git: no git executable on PATH")
+
+// TrackedFilesAnyOwner is TrackedFiles for a check that must have an answer.
+// git refuses a repository another user owns, because that repository's
+// configuration could name programs to run; every such setting is turned off
+// here (gitexec), so a refusal for that reason alone is asked again. A
+// directory in no repository has no tracked files, which is not an error.
+func TrackedFilesAnyOwner(ctx context.Context, root string, pathspec ...string) ([]string, error) {
+	if gitBinary() == "" {
+		return nil, ErrNoGit
+	}
+	files, err := TrackedFiles(ctx, root, pathspec...)
+	if err != nil && ctx.Err() == nil && strings.Contains(err.Error(), "dubious ownership") {
+		out, serr := readOnlyGit(ctx, root, append([]string{"-c", "safe.directory=*", "ls-files", "-z", "--"}, pathspec...)...)
+		if err = serr; err == nil {
+			files = splitNUL(out)
+		}
+	}
+	if err != nil && ctx.Err() == nil && strings.Contains(err.Error(), "not a git repository") {
+		return nil, nil
+	}
+	return files, err
 }
 
 // ChangedFiles lists every file that differs between root's working tree

@@ -45,10 +45,13 @@ const anyCase = ":(icase)"
 // file there is GraphLume's own (the index, its locks, pid files, logs and
 // caches); one the repository supplies is attacker-chosen content in a place
 // GraphLume writes, a link to a file in the user's home included. git is run
-// read-only, fsmonitor off. A git error, no git, or a directory that is not a
-// repository gives nil: there is nothing committed to refuse. A git that does
-// not answer in time is refused: it has not said that nothing is committed,
-// and a slow machine must not be a way past the check. Outside any
+// read-only, fsmonitor off. A directory that is not a repository gives nil:
+// there is nothing committed to refuse. A git that fails, or does not answer
+// in time, is refused: it has not said that nothing is committed, and neither
+// a slow machine nor a repository git cannot read must be a way past the
+// check. A repository another user owns is read all the same. On a machine
+// with no git the check is not made; the stamp every index is checked for
+// (indextrust.go) still keeps a committed one from being read. Outside any
 // repository git is not started at all (outsideAnyRepository): every command
 // makes this check, and starting git for nothing was most of its cost.
 func refuseTrackedIndexDir(root string) error {
@@ -65,12 +68,15 @@ func refuseTrackedIndexDirWithin(root string, limit time.Duration) error {
 	}
 	ctx, cancel := stdctx.WithTimeout(stdctx.Background(), limit)
 	defer cancel()
-	files, err := git.TrackedFiles(ctx, root, anyCase+IndexDir)
+	files, err := git.TrackedFilesAnyOwner(ctx, root, anyCase+IndexDir)
 	if err != nil && ctx.Err() != nil {
 		return fmt.Errorf("could not check whether %s/ is committed to this repository: git did not answer within %s; GraphLume does not use an index it could not check. Run the command again when the machine is less busy", IndexDir, limit)
 	}
-	if err != nil || len(files) == 0 {
-		return nil //nolint:nilerr // no git, or not a repository: nothing is committed; documented above
+	if err != nil && !errors.Is(err, git.ErrNoGit) {
+		return fmt.Errorf("could not check whether %s/ is committed to this repository: %w; GraphLume does not use an index it could not check. Run 'git status' here to see what is wrong with the repository", IndexDir, err)
+	}
+	if len(files) == 0 {
+		return nil
 	}
 	return fmt.Errorf("%s/ is committed to this repository (%d files); GraphLume will not use it. Remove it from git: git rm -r --cached %s", IndexDir, len(files), IndexDir)
 }
