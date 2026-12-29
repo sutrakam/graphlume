@@ -356,7 +356,7 @@ func TestJSONErrorCodeClasses(t *testing.T) {
 			t.Errorf("%v: code %q, want %q", c.err, got, c.code)
 		}
 	}
-	if e := errNoIndex("/p"); e.Error() != "no index at /p — run 'graphlume init --index' first" {
+	if e := errNoIndex("/x/.graphlume/index.db"); e.Error() != "no index at /x/.graphlume/index.db — run 'graphlume init --index' first" {
 		t.Errorf("message changed: %q", e)
 	}
 }

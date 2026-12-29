@@ -117,6 +117,10 @@ func TestServeOnAnIndexItCannotOpenSaysWhyAndNotToBuildOne(t *testing.T) {
 func TestAnIndexThatWillNotOpenForAnotherReason(t *testing.T) {
 	parallelTest(t)
 	root := t.TempDir()
+	// An empty folder in no repository is no project, and is answered as one.
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	db := filepath.Join(root, "index.db")
 	p := &pendingServer{g: testGlobal(t, root), root: root, db: db}
 	openErr := errors.New("disk I/O error")
