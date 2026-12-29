@@ -22,6 +22,13 @@ type CompilerRestoreOutcome struct {
 	// Restored is the edges put back from the cached index (new or upgraded
 	// from heuristic); the incremental pass then lowers them (LowerEdited).
 	Restored int
+	// Stale is the files of those projects that are no longer what the index
+	// was built from. An edge put back into one is written exact, whichever
+	// pass changed the file, so the caller lowers those too
+	// (registry.LowerRestored) and not only the files it changed itself. Exact
+	// is the edges of these files that were exact before the restore.
+	Stale []string
+	Exact map[int64]bool
 	// Discarded is the cached indexes removed unread because their SHA-256
 	// is not the one their sidecar records.
 	Discarded int
@@ -60,7 +67,8 @@ type CompilerRestoreOutcome struct {
 // WHAT IT CLAIMS. The cached index proved the call before the target's file
 // was edited, so the edge it puts back is the compiler's but not exact: the
 // pass that called it lowers every compiler edge into or out of a file it
-// changed (registry.LowerEdited) to high, with the reason, and the next
+// changed (registry.LowerEdited), and each one put back into a file an
+// earlier pass changed (registry.LowerRestored), to high, with the reason, and the next
 // `resolve` proves it again or retracts it. The repair keeps the relationship
 // and its provenance; it does not claim a proof of the edited code.
 //
@@ -163,6 +171,18 @@ func RestoreCompilerProof(ctx context.Context, reg *registry.Registry, runID int
 	// the mutation sequence here, failed or not, does not depend on the caller
 	// doing it: readers holding a CSR snapshot or hub limits reload on it.
 	defer reg.MarkMutated(ctx, runID)
+
+	for _, rec := range todo {
+		for p, h := range rec.Files {
+			if cur, here := current[p]; here && cur != h {
+				out.Stale = append(out.Stale, p)
+			}
+		}
+	}
+	if out.Exact, err = reg.ExactAt(ctx, runID, out.Stale); err != nil {
+		out.Err, out.Stale = err, nil
+		return out
+	}
 
 	// One table read for every project, as resolve shares them.
 	shared := &scipimport.SharedTables{}

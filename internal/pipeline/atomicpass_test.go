@@ -135,6 +135,27 @@ func TestLargePassReportsUpdating(t *testing.T) {
 	}
 }
 
+// TestAtomicPassFinishesWhatIsNearlyDone: a pass over its time stops only when
+// the files left would take that long again.
+func TestAtomicPassFinishesWhatIsNearlyDone(t *testing.T) {
+	a := AtomicPass{Files: 200, Budget: 2 * time.Second}
+	for _, tc := range []struct {
+		elapsed time.Duration
+		written int
+		want    bool
+	}{
+		{4 * time.Second, 1, false},
+		{5 * time.Second, 40, true},
+		{5 * time.Second, 60, false},
+		{9 * time.Second, 60, true},
+		{9 * time.Second, 94, false},
+	} {
+		if got := a.overran(tc.elapsed, tc.written, 100); got != tc.want {
+			t.Errorf("overran(%s, %d of 100) = %v, want %v", tc.elapsed, tc.written, got, tc.want)
+		}
+	}
+}
+
 // TestAtomicPassOverrunFallsBackToSlices: a pass whose transaction runs past
 // twice its budget commits what it has applied and goes on in today's
 // yielding slices; a writer in another process waiting on the index gets in

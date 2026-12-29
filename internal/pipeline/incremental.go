@@ -628,6 +628,7 @@ func Incremental(
 	// and on every way out: a pass that stops halfway has changed files too.
 	var edited []string
 	typedEdits := false
+	var restored CompilerRestoreOutcome
 	defer func() {
 		if len(edited) == 0 {
 			return
@@ -643,6 +644,13 @@ func Incremental(
 			retErr = fmt.Errorf("lower compiler proof the edits predate: %w", err)
 		}
 		retStats.ProofLowered = n
+		// After the pass's own files, whose edit is the reason to give for an
+		// edge between one of them and a file changed before.
+		n, err = reg.LowerRestored(context.WithoutCancel(ctx), runID, restored.Stale, restored.Exact)
+		if err != nil && retErr == nil {
+			retErr = fmt.Errorf("lower restored compiler proof: %w", err)
+		}
+		retStats.ProofLowered += n
 	}()
 
 	// Compiler edges a Go file kept across an edit (engine v2). They stand only
@@ -1080,6 +1088,7 @@ func Incremental(
 			endProof := phasetrace.Begin("update", "restore compiler proof")
 			r := RestoreCompilerProof(ctx, reg, runID, opts.Root, owed)
 			endProof()
+			restored = r
 			stats.CompilerProofRestored = int64(r.Restored)
 			stats.CompilerProofProjects = int64(r.Projects)
 		}

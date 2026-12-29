@@ -26,6 +26,58 @@ import (
 //
 // Returns how many edges were lowered.
 func (r *Registry) LowerEdited(ctx context.Context, runID int64, paths []string, skipDetail string) (int, error) {
+	return r.lowerProof(ctx, runID, paths, skipDetail, nil)
+}
+
+// LowerRestored lowers, as LowerEdited does, the compiler edges into or out of
+// paths that were not exact before a cached index was read again. keep is what
+// ExactAt returned for the same paths then: proof another index gave, which the
+// cached one says nothing about.
+func (r *Registry) LowerRestored(ctx context.Context, runID int64, paths []string, keep map[int64]bool) (int, error) {
+	return r.lowerProof(ctx, runID, paths, "", keep)
+}
+
+// editedProofSQL selects as hit the exact compiler edges into or out of the
+// files whose paths ?2 lists.
+const editedProofSQL = `
+		WITH edited(id, path) AS (
+		       SELECT f.id, f.path FROM files f
+		        WHERE f.index_run_id = ?1 AND f.path IN (SELECT value FROM json_each(?2))),
+		     hit(id) AS (
+		       SELECT e.id FROM edited x CROSS JOIN edges e INDEXED BY idx_edges_compiler
+		        WHERE e.index_run_id = ?1 AND e.evidence_file_id = x.id
+		          AND e.source_id = 1 AND e.confidence = 'exact'
+		       UNION
+		       SELECT e.id FROM edited x CROSS JOIN symbols d CROSS JOIN edges e INDEXED BY idx_edges_dst
+		        WHERE d.file_id = x.id AND e.dst_id = d.id AND e.index_run_id = ?1
+		          AND e.source_id = 1 AND e.confidence = 'exact')`
+
+// ExactAt returns the ids of the exact compiler edges into or out of paths.
+func (r *Registry) ExactAt(ctx context.Context, runID int64, paths []string) (map[int64]bool, error) {
+	out := map[int64]bool{}
+	if len(paths) == 0 {
+		return out, nil
+	}
+	pj, err := json.Marshal(paths)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := r.db.QueryContext(ctx, editedProofSQL+` SELECT id FROM hit`, runID, string(pj))
+	if err != nil {
+		return nil, fmt.Errorf("registry: exact edges of files: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
+func (r *Registry) lowerProof(ctx context.Context, runID int64, paths []string, skipDetail string, keep map[int64]bool) (int, error) {
 	if len(paths) == 0 {
 		return 0, nil
 	}
@@ -38,18 +90,7 @@ func (r *Registry) LowerEdited(ctx context.Context, runID int64, paths []string,
 		return 0, fmt.Errorf("registry: lower edited proof: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, err := tx.QueryContext(ctx, `
-		WITH edited(id, path) AS (
-		       SELECT f.id, f.path FROM files f
-		        WHERE f.index_run_id = ?1 AND f.path IN (SELECT value FROM json_each(?2))),
-		     hit(id) AS (
-		       SELECT e.id FROM edited x CROSS JOIN edges e INDEXED BY idx_edges_compiler
-		        WHERE e.index_run_id = ?1 AND e.evidence_file_id = x.id
-		          AND e.source_id = 1 AND e.confidence = 'exact'
-		       UNION
-		       SELECT e.id FROM edited x CROSS JOIN symbols d CROSS JOIN edges e INDEXED BY idx_edges_dst
-		        WHERE d.file_id = x.id AND e.dst_id = d.id AND e.index_run_id = ?1
-		          AND e.source_id = 1 AND e.confidence = 'exact')
+	rows, err := tx.QueryContext(ctx, editedProofSQL+`
 		SELECT e.id, COALESCE(e.detail, ''), COALESCE(ef.path, e.evidence_path, ''), COALESCE(df.path, '')
 		  FROM hit h
 		  JOIN edges e ON e.id = h.id
@@ -77,6 +118,9 @@ func (r *Registry) LowerEdited(ctx context.Context, runID int64, paths []string,
 		if err := rows.Scan(&id, &detail, &evid, &dstDir); err != nil {
 			_ = rows.Close()
 			return 0, fmt.Errorf("registry: lower edited proof: scan: %w", err)
+		}
+		if keep[id] {
+			continue
 		}
 		what := dstDir
 		if changed[evid] {

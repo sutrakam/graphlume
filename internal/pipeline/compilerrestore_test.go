@@ -191,6 +191,50 @@ func TestRefreshRunsTheRepair(t *testing.T) {
 	}
 }
 
+// TestALaterPassKeepsTheEditedProofLowered: a pass over another file reads the
+// cached index again and puts back the edge into the file an earlier pass
+// changed. It proves no more about that file than it did then.
+func TestALaterPassKeepsTheEditedProofLowered(t *testing.T) {
+	h, _ := restoreRepo(t)
+	refresh := func() IncrementalStats {
+		t.Helper()
+		stats, err := Refresh(context.Background(), h.reg, h.runID, h.walker, RefreshOptions{RunningAs: harnessBuild, Root: h.root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stats
+	}
+	h.write("src/third.rs", "pub fn third() {\n}\n")
+	refresh()
+	h.write("src/other.rs", "// edited\npub fn target() {\n}\n")
+	refresh()
+	h.write("src/third.rs", "pub fn fourth() {\n}\n")
+	if stats := refresh(); stats.CompilerProofProjects != 1 {
+		t.Fatalf("stats = %+v, want the cached index read again; this proves nothing", stats)
+	}
+	if n := h.exactFrom("caller"); n != 0 {
+		t.Errorf("%d exact edges into the edited file after a later pass, want 0", n)
+	}
+	if n, d := h.pendingFrom("caller"); n != 1 || d != restoredDetail {
+		t.Errorf("lowered edges from caller: %d %q, want 1 %q", n, d, restoredDetail)
+	}
+
+	// Proof of the edited file from another index (scip import) is not the
+	// cached one's to take back.
+	if _, err := h.db.ExecContext(context.Background(), `
+		UPDATE edges SET confidence = 'exact', detail = 'scip: another index' WHERE index_run_id = ? AND confidence = 'high'
+		   AND source_id = (SELECT id FROM edge_sources WHERE name = 'compiler')`, h.runID); err != nil {
+		t.Fatal(err)
+	}
+	h.write("src/third.rs", "pub fn fifth() {\n}\n")
+	if stats := refresh(); stats.CompilerProofProjects != 1 {
+		t.Fatalf("stats = %+v, want the cached index read again; this proves nothing", stats)
+	}
+	if n := h.exactFrom("caller"); n != 1 {
+		t.Errorf("%d exact edges from caller, want the other index's 1 kept", n)
+	}
+}
+
 // TestRefreshDoesNotProveAnEdgeToARemovedDefinition: the target is gone, so
 // there is nothing for the compiler's edge to point at and nothing is invented.
 func TestRefreshDoesNotProveAnEdgeToARemovedDefinition(t *testing.T) {

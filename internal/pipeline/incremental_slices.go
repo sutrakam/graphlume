@@ -132,10 +132,11 @@ func incrementalSliced(
 // A pass qualifies when its changed files number at most Files and their
 // estimated cost fits Budget. Its files are written, then resolved and
 // type-checked once, and only then published. If writing the files runs past
-// twice Budget, the pass stops writing, resolves and commits what it has
-// applied (the rest named as pending) and goes on in today's yielding slices,
-// so a writer in another process is not held behind a pass that turned out
-// much larger than estimated. A larger pass keeps the slices throughout.
+// twice Budget and the rest would take as long again, the pass stops
+// writing, resolves and commits what it has applied (the rest named as
+// pending) and goes on in today's yielding slices, so a writer in another
+// process is not held behind a pass that turned out much larger than
+// estimated (see overran). A larger pass keeps the slices throughout.
 // The zero value is off.
 type AtomicPass struct {
 	// Files is index.atomic_pass_files; 0 turns atomic passes off.
@@ -151,6 +152,20 @@ type AtomicPass struct {
 	now     func() time.Time // the pass's clock; time.Now when nil (tests)
 	began   func()           // called once BEGIN IMMEDIATE has run (tests)
 	stepped func()           // called after each step inside the transaction (tests)
+}
+
+// overran reports whether a pass that has written so many of its total files
+// stops writing, elapsed after the first of them: what the pass reads before
+// it writes says nothing of how long the rest will take. Stopping is not free:
+// what is left is a second pass, which chooses, resolves and restores proof
+// over the whole run again, far longer than writing a few files (94 files on a
+// 3,900-file repository: 4 s of writing, 40 s a pass). So past twice Budget it
+// stops only when the rest, at the rate so far, would take as long again.
+func (a AtomicPass) overran(elapsed time.Duration, written, total int) bool {
+	if elapsed <= 2*a.Budget || written <= 0 {
+		return false
+	}
+	return elapsed*time.Duration(total-written)/time.Duration(written) > 2*a.Budget
 }
 
 // atomicPerFile is the estimated cost of applying one changed file, by which
@@ -201,7 +216,6 @@ func incrementalAtomic(
 	if a.began != nil {
 		a.began()
 	}
-	began := now()
 	step := batch
 	if step <= 0 {
 		// One step for the whole pass would leave the overrun check below
@@ -219,14 +233,17 @@ func incrementalAtomic(
 	// module, once per step; that alone took a pass of two steps past twice
 	// its budget, and the pass published its first step beside the old state
 	// of the rest.
+	var began time.Time
 	written := 0
 	one := opts
 	one.overrun = func() bool {
-		written++
+		if written++; written == 1 {
+			began = now()
+		}
 		if written%step == 0 && a.stepped != nil {
 			a.stepped()
 		}
-		return now().Sub(began) > 2*a.Budget
+		return a.overran(now().Sub(began), written, len(work))
 	}
 	changes := make([]FileChange, 0, len(work)+len(touched))
 	changes = append(append(changes, work...), touched...)
@@ -277,7 +294,7 @@ func incrementalAtomic(
 // the changed files and the files that refer to them, so edges into a changed
 // file from an unchanged one are kept or bound again.
 //
-// Past twice AtomicPass.Budget the writes stop: what is written is resolved
+// When the writes overrun (AtomicPass.overran) they stop: what is written is resolved
 // and committed, and the rest goes on in yielding slices, as an atomic pass
 // that overran does. Without the lock, a budget, or a store that can hold a
 // pass, the switch is applied as any change is.
@@ -312,12 +329,18 @@ func incrementalSwitch(
 	if a.began != nil {
 		a.began()
 	}
-	began := now()
 	if err := reg.SetPendingChanges(pctx, runID, pendingOf(work)); err != nil {
 		return IncrementalStats{}, err
 	}
 	one := opts
-	one.overrun = func() bool { return now().Sub(began) > 2*a.Budget }
+	var began time.Time
+	written := 0
+	one.overrun = func() bool {
+		if written++; written == 1 {
+			began = now()
+		}
+		return a.overran(now().Sub(began), written, len(work))
+	}
 	total, err := Incremental(pctx, reg, runID, walker, work, one)
 	if err != nil {
 		return total, err

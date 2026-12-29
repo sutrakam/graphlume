@@ -664,10 +664,11 @@ func reresolveIncremental(
 	// The run-wide binders read the whole run, so a pass runs them once,
 	// when its queue is empty (settleOwed): a step only records them.
 	stepOwed := registry.ResolveOwed{Binders: true, GoMounts: goChanged, RouteMounts: routesTouched}
-	// The unchanged files of this step whose answers are compared once the
-	// others are resolved (unchanged_answers.go), and the round that takes the
-	// ones that moved, which is not one that followed an ancestry.
-	var compare []int64
+	// Each round, the unchanged files whose answers are compared once the
+	// others are resolved (unchanged_answers.go). The round that takes the ones
+	// that moved is not one that followed an ancestry, so each comparison
+	// allows one more, up to as many again.
+	moving := append(append([]int64(nil), changedIDs...), pending...)
 	lastRound := maxAncestryRounds
 	for round := 0; round == 0 || len(sel) > 0; round++ {
 		if round == lastRound {
@@ -691,14 +692,13 @@ func reresolveIncremental(
 			}
 			ids = ids[:lim.cap]
 		}
-		if round == 0 {
-			first := make(map[int64]bool, len(changedIDs)+len(pending))
-			for _, group := range [][]int64{changedIDs, pending} {
-				for _, id := range group {
-					first[id] = true
-				}
+		var compare []int64
+		if round < lastRound {
+			first := make(map[int64]bool, len(moving))
+			for _, id := range moving {
+				first[id] = true
 			}
-			if ids, compare = splitUnchanged(ids, byID, first); len(compare) > 0 {
+			if ids, compare = splitUnchanged(ids, byID, first); len(compare) > 0 && lastRound < 2*maxAncestryRounds {
 				lastRound++
 			}
 		}
@@ -730,10 +730,8 @@ func reresolveIncremental(
 				owe = append(append([]string(nil), queued...), deferred...)
 			}
 			owe = append(owe, paths[:len(ids)]...)
-			if round == 0 {
-				for _, id := range compare {
-					owe = append(owe, byID[id].Path)
-				}
+			for _, id := range compare {
+				owe = append(owe, byID[id].Path)
 			}
 			owed := lim.owed.Or(owedFor(deferred)).Or(stepOwed).Or(owedFor(paths[:len(ids)]))
 			consumed := consumedPaths
@@ -753,8 +751,12 @@ func reresolveIncremental(
 			// left for the next step, and the cap would bound the resets only.
 			ropts.Files = append([]int64(nil), ids...)
 		}
-		if _, err := Resolve(ctx, reg, runID, ropts); err != nil {
-			return nil, err
+		// A later round may only compare. Resolve given no files would take
+		// every pending reference of the run.
+		if round == 0 || len(ids) > 0 {
+			if _, err := Resolve(ctx, reg, runID, ropts); err != nil {
+				return nil, err
+			}
 		}
 		for _, id := range ids {
 			done[id] = struct{}{}
@@ -763,12 +765,18 @@ func reresolveIncremental(
 			break
 		}
 		sel = selection{}
-		if round == 0 && len(compare) > 0 {
-			moved, err := movedAnswers(ctx, reg, runID, compare, ResolveOptions{RepoRoot: lim.root})
+		// The files compared this round, which saw what it moved.
+		judged := make(map[int64]bool, len(compare))
+		moving = nil
+		if len(compare) > 0 {
+			moving, err = movedAnswers(ctx, reg, runID, compare, ResolveOptions{RepoRoot: lim.root})
 			if err != nil {
 				return nil, err
 			}
-			sel.add(moved...)
+			sel.add(moving...)
+			for _, id := range compare {
+				judged[id] = true
+			}
 		}
 		now, err := reg.HeuristicInheritance(ctx, runID, paths)
 		if err != nil {
@@ -788,7 +796,7 @@ func reresolveIncremental(
 			return nil, err
 		}
 		for _, id := range next {
-			if _, ok := done[id]; !ok {
+			if _, ok := done[id]; !ok && !judged[id] {
 				if _, def := deferredIDs[id]; !def {
 					sel.from(ctx, "ancestry", byID, id)
 				}
