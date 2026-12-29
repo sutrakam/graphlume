@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -22,6 +23,13 @@ type CompilerRestoreOutcome struct {
 	// Restored is the edges put back from the cached index (new or upgraded
 	// from heuristic); the incremental pass then lowers them (LowerEdited).
 	Restored int
+	// Stale is the files of those projects that are no longer what the index
+	// was built from. An edge put back into one is written exact, whichever
+	// pass changed the file, so the caller lowers those too
+	// (registry.LowerRestored) and not only the files it changed itself. Exact
+	// is the edges of these files that were exact before the restore.
+	Stale []string
+	Exact map[int64]bool
 	// Discarded is the cached indexes removed unread because their SHA-256
 	// is not the one their sidecar records.
 	Discarded int
@@ -60,7 +68,8 @@ type CompilerRestoreOutcome struct {
 // WHAT IT CLAIMS. The cached index proved the call before the target's file
 // was edited, so the edge it puts back is the compiler's but not exact: the
 // pass that called it lowers every compiler edge into or out of a file it
-// changed (registry.LowerEdited) to high, with the reason, and the next
+// changed (registry.LowerEdited), and each one put back into a file an
+// earlier pass changed (registry.LowerRestored), to high, with the reason, and the next
 // `resolve` proves it again or retracts it. The repair keeps the relationship
 // and its provenance; it does not claim a proof of the edited code.
 //
@@ -89,17 +98,42 @@ type CompilerRestoreOutcome struct {
 // never read, and when a pass holds the lock the repair is skipped, because
 // that pass is about to import a current index anyway.
 func RestoreCompilerProof(ctx context.Context, reg *registry.Registry, runID int64, root string, changes []FileChange) CompilerRestoreOutcome {
-	start := time.Now()
-	var out CompilerRestoreOutcome
-	defer func() { out.Elapsed = time.Since(start) }()
-
 	modified := map[string]struct{}{}
 	for _, ch := range changes {
 		if ch.Kind == ChangeModified {
 			modified[ch.Path] = struct{}{}
 		}
 	}
-	if len(modified) == 0 || root == "" {
+	if len(modified) == 0 {
+		return CompilerRestoreOutcome{}
+	}
+	return restoreProof(ctx, reg, runID, root, modified)
+}
+
+// RestoreRebuiltProof puts back into a rebuilt run, bound and not yet
+// published, what the indexes `resolve` cached prove about the files that are
+// still what they read, without running an indexer. A rebuild starts from no
+// edges, and the watcher rebuilds by itself after a large change or an upgrade:
+// until somebody ran `resolve`, a repository whose compiler had proven 200,000
+// calls answered from guesses.
+//
+// The edges of a file edited since are left to the resolver, and an edge into
+// one is lowered from exact, both as after an update. The files read are on
+// record as compiler-indexed again. What needs every index of a full pass to
+// say (that a reference leaves the repository) is written only when each cached
+// index was read whole, and withdrawing what no index proved is left to
+// `resolve`.
+func RestoreRebuiltProof(ctx context.Context, reg *registry.Registry, runID int64, root string) CompilerRestoreOutcome {
+	return restoreProof(ctx, reg, runID, root, nil)
+}
+
+// restoreProof is RestoreCompilerProof for the modified files, or
+// RestoreRebuiltProof when modified is nil.
+func restoreProof(ctx context.Context, reg *registry.Registry, runID int64, root string, modified map[string]struct{}) (out CompilerRestoreOutcome) {
+	start := time.Now()
+	defer func() { out.Elapsed = time.Since(start) }()
+	rebuilt := modified == nil
+	if root == "" {
 		return out
 	}
 	dir, err := CompilerCacheDir(root)
@@ -136,6 +170,15 @@ func RestoreCompilerProof(ctx context.Context, reg *registry.Registry, runID int
 				family[l] = true
 			}
 		}
+		if rebuilt {
+			for p, h := range rec.Files {
+				if current[p] == h {
+					todo = append(todo, rec)
+					break
+				}
+			}
+			continue
+		}
 		prefix := ""
 		if rec.Dir != "." && rec.Dir != "" {
 			prefix = rec.Dir + "/"
@@ -164,9 +207,25 @@ func RestoreCompilerProof(ctx context.Context, reg *registry.Registry, runID int
 	// doing it: readers holding a CSR snapshot or hub limits reload on it.
 	defer reg.MarkMutated(ctx, runID)
 
+	for _, rec := range todo {
+		for p, h := range rec.Files {
+			if cur, here := current[p]; here && cur != h {
+				out.Stale = append(out.Stale, p)
+			}
+		}
+	}
+	if out.Exact, err = reg.ExactAt(ctx, runID, out.Stale); err != nil {
+		out.Err, out.Stale = err, nil
+		return out
+	}
+
 	// One table read for every project, as resolve shares them.
 	shared := &scipimport.SharedTables{}
 	marks := &scipimport.MarkScope{}
+	proof := scipimport.NewProof()
+	for _, own := range ownPackages(root, files) {
+		proof.AddOwn(own[0], own[1])
+	}
 	for _, rec := range todo {
 		if err := ctx.Err(); err != nil {
 			out.Err = err
@@ -196,12 +255,13 @@ func RestoreCompilerProof(ctx context.Context, reg *registry.Registry, runID int
 		if rec.Dir != "" && rec.Dir != "." {
 			impOpts.PathPrefix = rec.Dir
 		}
-		res, err := scipimport.NewImporter(reg, runID, impOpts).ShareTables(shared).ShareMarkScope(marks).Restore(ctx, path, scipimport.RestoreSpec{
+		res, err := scipimport.NewImporter(reg, runID, impOpts).ShareTables(shared).ShareMarkScope(marks).Collect(proof).Restore(ctx, path, scipimport.RestoreSpec{
 			Fresh: func(p string) bool {
 				h, ok := recorded[p]
 				cur, here := current[p]
 				return ok && here && h == cur
 			},
+			All: rebuilt,
 		})
 		if err != nil {
 			if out.Err == nil {
@@ -212,6 +272,14 @@ func RestoreCompilerProof(ctx context.Context, reg *registry.Registry, runID int
 		out.Projects++
 		out.Restored += res.Edges.Inserted + res.Edges.Upgraded
 	}
+	if out.Projects > 0 && rebuilt {
+		if err := applyRebuiltProof(ctx, reg, runID, proof, len(out.Stale) == 0 && out.Projects == len(sidecars)); err != nil && out.Err == nil {
+			out.Err = err
+		}
+		if _, err := reg.LowerRestored(ctx, runID, out.Stale, out.Exact); err != nil && out.Err == nil {
+			out.Err = err
+		}
+	}
 	if out.Projects > 0 {
 		// The same two steps resolve takes after an import: a heuristic call the
 		// compiler's edge contradicts goes, and its reference moves to the
@@ -221,4 +289,20 @@ func RestoreCompilerProof(ctx context.Context, reg *registry.Registry, runID int
 		}
 	}
 	return out
+}
+
+// applyRebuiltProof records what files the cached indexes read and, when they
+// are whole, what they resolved outside the repository.
+func applyRebuiltProof(ctx context.Context, reg *registry.Registry, runID int64, proof *scipimport.Proof, whole bool) error {
+	if whole {
+		_, _, err := proof.Apply(ctx, reg, runID)
+		return err
+	}
+	paths := make([]string, 0)
+	for p := range proof.Covered() {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	_, err := proof.ApplyScoped(ctx, reg, runID, paths)
+	return err
 }

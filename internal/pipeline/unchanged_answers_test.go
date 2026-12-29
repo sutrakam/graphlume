@@ -56,6 +56,60 @@ func TestCommonNameLeavesUnchangedAnswers(t *testing.T) {
 	}
 }
 
+// TestMovedAncestryLeavesUnchangedAnswers: a class that changes its base
+// selects every file naming a member of either, and the files that call a
+// member of their own class by that name are left as they are.
+func TestMovedAncestryLeavesUnchangedAnswers(t *testing.T) {
+	tree := map[string]string{
+		"a.py":     "class A:\n    def save(self):\n        pass\n",
+		"b.py":     "class B:\n    def save(self):\n        pass\n",
+		"child.py": "from a import A\nfrom b import B\n\n\nclass Child(A):\n    pass\n",
+		"use.py":   "from child import Child\n\n\ndef run():\n    c = Child()\n    c.save()\n",
+	}
+	for i := 0; i < 60; i++ {
+		tree[fmt.Sprintf("m%d.py", i)] = fmt.Sprintf(
+			"class T%d:\n    def save(self):\n        pass\n\n\ndef run%d():\n    t = T%d()\n    t.save()\n", i, i, i)
+	}
+	ops := []equivOp{writeOp("child.py", strings.Replace(tree["child.py"], "Child(A)", "Child(B)", 1))}
+	full := newHarness(t, applyOps(tree, ops))
+	full.resolveAll()
+	want := full.answers()
+	if !slices.ContainsFunc(want, func(s string) bool {
+		return strings.HasPrefix(s, "CALLS") && strings.Contains(s, "run@use.py -> ") && strings.HasSuffix(s, "save@b.py")
+	}) {
+		t.Fatalf("a full index does not bind the inherited call; this proves nothing:\n%s", strings.Join(want, "\n"))
+	}
+
+	h := newHarness(t, tree)
+	h.resolveAll()
+	h.apply(ops)
+	stats := h.syncResolving()
+	diffEdges(t, "incremental index", h.answers(), want)
+	if stats.ReResolved > 5 {
+		t.Errorf("re-resolved %d files for one changed base class, want the changed file, its user and few others", stats.ReResolved)
+	}
+}
+
+// TestProvenCallsLeaveUnchangedAnswers: an edge the compiler proved stands
+// where the resolver would write its own, so a file holding one has not moved.
+func TestProvenCallsLeaveUnchangedAnswers(t *testing.T) {
+	h := newHarness(t, commonNameTree(60))
+	h.resolveAll()
+	res, err := h.db.ExecContext(context.Background(), `
+		UPDATE edges SET confidence = 'exact', source_id = (SELECT id FROM edge_sources WHERE name = 'compiler')
+		 WHERE index_run_id = ? AND kind_id = (SELECT id FROM edge_kinds WHERE name = 'CALLS')`, h.runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := res.RowsAffected(); n < 60 {
+		t.Fatalf("%d calls made proven, want one a file at least", n)
+	}
+	h.apply([]equivOp{writeOp("src/added.rs", "pub struct Added;\nimpl Added { pub fn new() -> Self { Added } }\n")})
+	if stats := h.syncResolving(); stats.ReResolved > 5 {
+		t.Errorf("re-resolved %d files for one added `new`, want the added file and few others", stats.ReResolved)
+	}
+}
+
 // TestAddedMethodReachesCallersThroughItsBaseClass: the caller names nothing
 // of the changed file. Its answer moves only through the EXTENDS edge from
 // child.py into that file, which replacing the file takes away and resolving

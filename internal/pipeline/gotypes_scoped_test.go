@@ -172,7 +172,7 @@ func TestGoTypesScopedUnderV2(t *testing.T) {
 	for k, v := range scopedModule {
 		edited[k] = v
 	}
-	edited["a/a.go"] = "package a\n\n// A does little.\nfunc A() { helper() }\n\nfunc helper() {}\n"
+	edited["a/a.go"] = "package a\n\nfunc A() {\n\thelper()\n\thelper()\n}\n\nfunc helper() {}\n"
 
 	full := newHarness(t, edited)
 	if _, err := Resolve(ctx, full.reg, full.runID, ResolveOptions{}); err != nil {

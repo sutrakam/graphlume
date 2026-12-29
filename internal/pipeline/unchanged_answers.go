@@ -25,9 +25,10 @@ import (
 //
 // The comparison runs after the changed files themselves are resolved, never
 // before: an inherited call is answered through the EXTENDS edges they
-// evidence, which are gone between their replacement and their resolution. A
-// supertype relation that moves later in the pass is rule 6's, for a file left
-// alone here exactly as for one never selected.
+// evidence, which are gone between their replacement and their resolution. So a
+// file left alone has been judged under every supertype relation that round
+// moved, and rule 6 does not select it for them. A relation a later round moves
+// selects it again, and it is compared again.
 
 // compareAnswersFrom is how many unchanged files a step must have selected
 // before their answers are compared. Below it the second look costs about what
@@ -156,11 +157,8 @@ func answersNow(ctx context.Context, resolver *infer.Resolver, page []registry.F
 	return a, nil
 }
 
-// answerKey is what makes two edges of one file the same row (edges_identity).
-type answerKey struct {
-	src, dst int64
-	kind     model.EdgeKind
-	line     int
+func answerKeyOf(e model.Edge) registry.AnswerKey {
+	return registry.AnswerKey{Src: e.SrcID, Dst: e.DstID, Kind: e.Kind, Line: e.Evidence.Range.Start.Line}
 }
 
 func sameAnswers(fr registry.FileRefs, stored registry.StoredAnswers, now answers) bool {
@@ -174,18 +172,30 @@ func sameAnswers(fr registry.FileRefs, stored registry.StoredAnswers, now answer
 		}
 	}
 	// The first edge of a key is the one the table keeps.
-	want := make(map[answerKey]model.Edge, len(stored.Edges))
+	want := make(map[registry.AnswerKey]model.Edge, len(stored.Edges))
 	for _, e := range now.edges[fr.Path] {
-		k := answerKey{e.SrcID, e.DstID, e.Kind, e.Evidence.Range.Start.Line}
+		k := answerKeyOf(e)
 		if _, dup := want[k]; !dup {
 			want[k] = e
+		}
+	}
+	// An edge where one a reset leaves already stands would not be written: a
+	// compiler proved it, and counting it as new resolved again every file
+	// holding a proven call.
+	mine := make(map[registry.AnswerKey]bool, len(stored.Edges))
+	for _, e := range stored.Edges {
+		mine[answerKeyOf(e)] = true
+	}
+	for k := range want {
+		if stored.Held[k] && !mine[k] {
+			delete(want, k)
 		}
 	}
 	if len(want) != len(stored.Edges) {
 		return false
 	}
 	for _, e := range stored.Edges {
-		w, ok := want[answerKey{e.SrcID, e.DstID, e.Kind, e.Evidence.Range.Start.Line}]
+		w, ok := want[answerKeyOf(e)]
 		if !ok || w.Confidence != e.Confidence || w.Evidence.Source != e.Evidence.Source ||
 			w.Evidence.Detail != e.Evidence.Detail || w.Evidence.Range.Start.Col != e.Evidence.Range.Start.Col {
 			return false

@@ -15,9 +15,21 @@ type StoredAnswers struct {
 	// Outcomes is keyed by reference.
 	Outcomes map[int64]RefOutcome
 	Edges    []model.Edge
+	// Held is every edge evidenced in the file, those a reset would leave
+	// (a compiler's) among them. The table keeps the first edge of a key, so
+	// resolution writes nothing where one of these stands.
+	Held map[AnswerKey]bool
 	// Undecided is true when a reference has no outcome, or one that carries a
 	// record a reset clears and resolution does not write back.
 	Undecided bool
+}
+
+// AnswerKey is what makes two edges evidenced in one file the same row
+// (edges_identity).
+type AnswerKey struct {
+	Src, Dst int64
+	Kind     model.EdgeKind
+	Line     int
 }
 
 // EachFilePageWithAnswers hands fn the given files a page at a time, each with
@@ -54,6 +66,9 @@ func (r *Registry) EachFilePageWithAnswers(ctx context.Context, runID int64, ids
 				return err
 			}
 			if a.Edges, err = r.resolverEdgesOf(ctx, runID, fr); err != nil {
+				return err
+			}
+			if a.Held, err = r.edgeKeysOf(ctx, runID, fr.FileID); err != nil {
 				return err
 			}
 			stored[fr.FileID] = a
@@ -129,6 +144,28 @@ func (r *Registry) resolverEdgesOf(ctx context.Context, runID int64, fr FileRefs
 			return nil, err
 		}
 		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// edgeKeysOf reads the keys of the edges evidenced in one file.
+func (r *Registry) edgeKeysOf(ctx context.Context, runID, fileID int64) (map[AnswerKey]bool, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT e.src_id, e.dst_id, k.name, e.evidence_line
+		  FROM edges e INDEXED BY idx_edges_evidence
+		  JOIN edge_kinds k ON k.id = e.kind_id
+		 WHERE e.evidence_file_id = ? AND e.index_run_id = ?`, fileID, runID)
+	if err != nil {
+		return nil, fmt.Errorf("registry: stored answers: edge keys: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[AnswerKey]bool{}
+	for rows.Next() {
+		var k AnswerKey
+		if err := rows.Scan(&k.Src, &k.Dst, &k.Kind, &k.Line); err != nil {
+			return nil, err
+		}
+		out[k] = true
 	}
 	return out, rows.Err()
 }

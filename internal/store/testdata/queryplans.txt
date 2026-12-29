@@ -5,7 +5,7 @@
 # re-plan only with: go test ./internal/store -run TestEveryIndexIsUsed -update
 # Sites starting "fk " are not captured: they are the child lookup SQLite runs
 # for each foreign key when a parent row is deleted.
-# source-fingerprint: cbb9ab7b57ba58e5
+# source-fingerprint: 247349b5037c43f9
 
 ### captest.BuildSynthetic
 SELECT count(*) FROM edges_v WHERE index_run_id = ?
@@ -2861,32 +2861,6 @@ SELECT s.id, s.name, s.fqn, s.kind, s.file_id, f.path, s.exported, s.param_count
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH s USING INDEX idx_symbols_file_name (file_id=?)
 
-### registry.(*Registry).LowerEdited
-UPDATE edges SET confidence = 'high', detail = ? WHERE id = ? AND confidence = 'exact'
-  SEARCH edges USING INTEGER PRIMARY KEY (rowid=?)
-
-### registry.(*Registry).LowerEdited
-WITH edited(id, path) AS ( SELECT f.id, f.path FROM files f WHERE f.index_run_id = ?1 AND f.path IN (SELECT value FROM json_each(?2))), hit(id) AS ( SELECT e.id FROM edited x CROSS JOIN edges e INDEXED BY idx_edges_compiler WHERE e.index_run_id = ?1 AND e.evidence_file_id = x.id AND e.source_id = 1 AND e.confidence = 'exact' UNION SELECT e.id FROM edited x CROSS JOIN symbols d CROSS JOIN edges e INDEXED BY idx_edges_dst WHERE d.file_id = x.id AND e.dst_id = d.id AND e.index_run_id = ?1 AND e.source_id = 1 AND e.confidence = 'exact') SELECT e.id, COALESCE(e.detail, ''), COALESCE(ef.path, e.evidence_path, ''), COALESCE(df.path, '') FROM hit h JOIN edges e ON e.id = h.id LEFT JOIN files ef ON ef.id = e.evidence_file_id LEFT JOIN symbols ds ON ds.id = e.dst_id LEFT JOIN files df ON df.id = ds.file_id WHERE COALESCE(e.detail, '') <> ?3
-  CO-ROUTINE hit
-  MERGE (UNION)
-  LEFT
-  SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=? AND path=?)
-  LIST SUBQUERY 1
-  SCAN json_each VIRTUAL TABLE INDEX 1:
-  SEARCH e USING INDEX idx_edges_compiler (index_run_id=? AND evidence_file_id=?)
-  USE TEMP B-TREE FOR ORDER BY
-  RIGHT
-  SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=? AND path=?)
-  REUSE LIST SUBQUERY 1
-  SEARCH d USING COVERING INDEX idx_symbols_file_name (file_id=?)
-  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
-  USE TEMP B-TREE FOR ORDER BY
-  SCAN h
-  SEARCH e USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH ef USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
-  SEARCH ds USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
-  SEARCH df USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
-
 ### registry.(*Registry).LowerMarked
 UPDATE edges SET confidence = 'high' WHERE index_run_id = ? AND source_id = 1 AND confidence = 'exact' AND instr(COALESCE(detail, ''), ?) > 0
   SEARCH edges USING INDEX idx_edges_compiler (index_run_id=?)
@@ -5036,6 +5010,32 @@ SELECT u.id, f.path, u.format, u.name, u.unit_type, u.image, u.build_context, u.
 ### registry.(*Registry).liveFigures
 SELECT file_id, language, definitions, relationships, hierarchy, total, resolved, ambiguous, unresolved, ignored, pending, by_compiler FROM run_file_stats WHERE index_run_id = ?
   SEARCH run_file_stats USING PRIMARY KEY (index_run_id=?)
+
+### registry.(*Registry).lowerProof
+UPDATE edges SET confidence = 'high', detail = ? WHERE id = ? AND confidence = 'exact'
+  SEARCH edges USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).lowerProof
+WITH edited(id, path) AS ( SELECT f.id, f.path FROM files f WHERE f.index_run_id = ?1 AND f.path IN (SELECT value FROM json_each(?2))), hit(id) AS ( SELECT e.id FROM edited x CROSS JOIN edges e INDEXED BY idx_edges_compiler WHERE e.index_run_id = ?1 AND e.evidence_file_id = x.id AND e.source_id = 1 AND e.confidence = 'exact' UNION SELECT e.id FROM edited x CROSS JOIN symbols d CROSS JOIN edges e INDEXED BY idx_edges_dst WHERE d.file_id = x.id AND e.dst_id = d.id AND e.index_run_id = ?1 AND e.source_id = 1 AND e.confidence = 'exact') SELECT e.id, COALESCE(e.detail, ''), COALESCE(ef.path, e.evidence_path, ''), COALESCE(df.path, '') FROM hit h JOIN edges e ON e.id = h.id LEFT JOIN files ef ON ef.id = e.evidence_file_id LEFT JOIN symbols ds ON ds.id = e.dst_id LEFT JOIN files df ON df.id = ds.file_id WHERE COALESCE(e.detail, '') <> ?3
+  CO-ROUTINE hit
+  MERGE (UNION)
+  LEFT
+  SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=? AND path=?)
+  LIST SUBQUERY 1
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  SEARCH e USING INDEX idx_edges_compiler (index_run_id=? AND evidence_file_id=?)
+  USE TEMP B-TREE FOR ORDER BY
+  RIGHT
+  SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=? AND path=?)
+  REUSE LIST SUBQUERY 1
+  SEARCH d USING COVERING INDEX idx_symbols_file_name (file_id=?)
+  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
+  USE TEMP B-TREE FOR ORDER BY
+  SCAN h
+  SEARCH e USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH ef USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  SEARCH ds USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  SEARCH df USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
 
 ### registry.(*Registry).markCompilerResolutions
 SELECT r.file_id, r.start_line, r.name, r.id, r.start_col, r.resolution, r.resolution_source, COALESCE(r.resolved_symbol_id, 0), e.evidence_col, e.dst_id FROM edges e JOIN files ef ON ef.id = e.evidence_file_id JOIN symbols s ON s.id = e.dst_id JOIN symbol_references r ON r.file_id = ef.id AND r.start_line = e.evidence_line AND (r.name = s.name OR (r.receiver_kind = 'bare' AND r.start_col = e.evidence_col AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('CALLS','INSTANTIATES')))) AND r.index_run_id = e.index_run_id WHERE e.index_run_id = ? AND e.source_id = 1 AND e.evidence_line > 0 ORDER BY r.file_id, r.start_line, r.name, r.id, e.evidence_col

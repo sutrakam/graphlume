@@ -191,7 +191,7 @@ revision in place.`,
 	cmd.Flags().BoolVar(&keepNested, "keep-nested", false, keepNestedHelp)
 	cmd.Flags().StringVar(&accuracy, "accuracy", "", "override accuracy mode: fast|auto|exact")
 	cmd.Flags().BoolVar(&full, "full", false,
-		"rebuild from scratch instead of updating incrementally (drops compiler-proved edges; re-run 'graphlume resolve' to prove them again)")
+		"rebuild from scratch instead of updating incrementally (what a compiler proved is read back for files that have not changed; 'graphlume resolve' proves the rest)")
 	cmd.Flags().BoolVar(&rehash, "rehash", false,
 		"read and hash every file instead of trusting an unchanged size and modification time")
 	cmd.Flags().BoolVar(&planOnly, "plan", false,
@@ -712,6 +712,25 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	if berr != nil {
 		commitSpin.Finish("Index build failed")
 		return fmt.Errorf("before publishing: %w", berr)
+	}
+
+	// What the compilers proved about files that have not changed since. A
+	// failure is reported and never stops the publish, as for Go below.
+	if cfg.Accuracy != config.AccuracyFast {
+		stopProof := busy(cmd.OutOrStdout(), g, "Reading back what the compilers proved")
+		endProof := phasetrace.Begin("index", "restore compiler proof")
+		out := pipeline.RestoreRebuiltProof(ctx, reg, run.ID, cfg.RepoRoot)
+		endProof()
+		stopProof()
+		if err := ctx.Err(); err != nil {
+			commitSpin.Finish("Index build stopped")
+			return fmt.Errorf("before publishing: %w", err)
+		}
+		if out.Err != nil {
+			log.Warn("compiler proof was not all read back; graphlume resolve proves it again", "err", out.Err)
+		} else if out.Projects > 0 {
+			log.Info("read back what the compilers proved", "projects", out.Projects, "edges", out.Restored)
+		}
 	}
 
 	// A Go package that does not parse (an edit in progress) cannot be

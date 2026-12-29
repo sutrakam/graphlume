@@ -30,11 +30,11 @@ internal/registry/guided.go:115 idx_symbols_file_name
 internal/registry/hierarchy.go:52 idx_refs_name_binding
 internal/registry/languages.go:104 idx_symbols_name
 internal/registry/localcalls.go:64 idx_edges_evidence
-internal/registry/proofpending.go:131 idx_edges_compiler
-internal/registry/proofpending.go:147 idx_edges_dst
-internal/registry/proofpending.go:147 idx_edges_src
-internal/registry/proofpending.go:41 idx_edges_compiler
-internal/registry/proofpending.go:41 idx_edges_dst
+internal/registry/proofpending.go:175 idx_edges_compiler
+internal/registry/proofpending.go:191 idx_edges_dst
+internal/registry/proofpending.go:191 idx_edges_src
+internal/registry/proofpending.go:42 idx_edges_compiler
+internal/registry/proofpending.go:42 idx_edges_dst
 internal/registry/questionsignals.go:29 idx_refs_name_binding
 internal/registry/questionsignals.go:58 idx_edges_dst
 internal/registry/questionsignals.go:58 idx_edges_src
@@ -48,6 +48,7 @@ internal/registry/runstats.go:281 idx_edges_dst
 internal/registry/runstats_files.go:255 idx_symbols_file_name
 internal/registry/runstats_files.go:272 idx_refs_file_line
 internal/registry/segments.go:78 idx_refs_run_receiver
+internal/registry/stored_answers.go:153 idx_edges_evidence
 internal/registry/structure.go:114 idx_edges_dst
 internal/registry/structure.go:134 idx_refs_name_binding
 internal/registry/structure.go:139 idx_edges_src
