@@ -24,6 +24,8 @@ var (
 
 // sensitiveNames are files whose entire content is a credential. Matching is on
 // the base name, lower-cased.
+//
+//nolint:dupl // a list of names that only looks like another list
 var sensitiveNames = map[string]bool{
 	".env": true, ".envrc": true,
 	"credentials": true, "credential": true, "credentials.json": true,
@@ -218,6 +220,8 @@ func IsSecretBearingPath(file string) bool {
 // pattern-matched rather than suppressed. The list covers the languages the
 // indexer parses plus common component and script formats; it lives here, not
 // in the parse layer, so this package keeps no dependency on the parsers.
+//
+//nolint:dupl // a list of extensions that only looks like another list
 var envSourceExts = map[string]bool{
 	".go": true, ".py": true, ".pyi": true, ".rb": true, ".php": true, ".lua": true, ".pl": true, ".pm": true,
 	".js": true, ".jsx": true, ".mjs": true, ".cjs": true,

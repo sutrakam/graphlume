@@ -260,7 +260,7 @@ func FuzzRedactValue(f *testing.F) {
 	f.Add(uint8(0), "abc'def\"gh=1:2$x#7")
 	f.Fuzz(func(t *testing.T, form uint8, secret string) {
 		if len(secret) < 8 || !hasLetterAndDigit(secret) || strings.IndexFunc(secret, func(r rune) bool {
-			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("\"'\\=:$#", r))
+			return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("\"'\\=:$#", r)
 		}) >= 0 {
 			return
 		}

@@ -64,8 +64,8 @@ func urlPasswordEnd(text string, vs, end int) int {
 			continue
 		}
 		host := untilAny(text[vs+ve+1:i], "/?#")
-		if strings.IndexAny(host, ".:$%{[") >= 0 || text[i-1] == '/' || isVersion(text[i+1:end]) ||
-			strings.IndexAny(text[vs+ve+1:i], "?#") >= 0 || host == "localhost" {
+		if strings.ContainsAny(host, ".:$%{[") || text[i-1] == '/' || isVersion(text[i+1:end]) ||
+			strings.ContainsAny(text[vs+ve+1:i], "?#") || host == "localhost" {
 			break
 		}
 		ve = i - vs
@@ -287,7 +287,7 @@ func statementValue(text string, s, e int, quoted bool, f format) (int, int) {
 	if !quoted {
 		val = strings.TrimRight(untilAny(val, ";\"'`"), ",)]}\\")
 		if !configValue("password", val) || !plausibleValue("password", val, false, true, "") ||
-			!hasLetterAndDigit(val) && !(f.has(formatSQL) && isLetters(val) && s+len(val) < len(text) && text[s+len(val)] == ';') {
+			!hasLetterAndDigit(val) && (!f.has(formatSQL) || !isLetters(val) || s+len(val) >= len(text) || text[s+len(val)] != ';') {
 			return s, s
 		}
 		return s, s + len(val)

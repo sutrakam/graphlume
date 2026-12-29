@@ -325,26 +325,6 @@ func skipSpace(src []byte, i, to int) int {
 	return i
 }
 
-// matchingParen is the position of the parenthesis that closes the one at
-// open, or -1. Strings inside are skipped.
-func matchingParen(src []byte, open, to int) int {
-	depth := 0
-	for i := open; i < to; i++ {
-		switch src[i] {
-		case '"':
-			i = skipRustString(src, i+1, to, 0) - 1
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth == 0 {
-				return i
-			}
-		}
-	}
-	return -1
-}
-
 // lineIndex turns byte offsets into tree-sitter points.
 type lineIndex struct{ starts []int }
 

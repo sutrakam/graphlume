@@ -32,7 +32,7 @@ func (e errNotEnoughDisk) Error() string {
 func compactSpaceNeeded(dbPath string) uint64 {
 	var need uint64
 	for _, p := range []string{dbPath, dbPath + "-wal"} {
-		if fi, err := os.Stat(p); err == nil && fi.Size() > 0 {
+		if fi, err := os.Stat(p); err == nil && fi.Size() > 0 { //nolint:gosec // G703: the user's own index path; only its size is read
 			need += uint64(fi.Size()) //nolint:gosec // G115: the size is checked positive above
 		}
 	}

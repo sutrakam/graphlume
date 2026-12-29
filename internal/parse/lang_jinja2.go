@@ -83,9 +83,9 @@ func jinja2Tags(ctx context.Context, src []byte) []ts.Tag {
 	between := func(start, end int) ts.Range {
 		point := func(at int) ts.Point {
 			row := sort.SearchInts(starts, at+1) - 1
-			return ts.Point{Row: uint32(row), Column: uint32(at - starts[row])}
+			return ts.Point{Row: clampU32(row), Column: clampU32(at - starts[row])}
 		}
-		return ts.Range{StartByte: uint32(start), EndByte: uint32(end), StartPoint: point(start), EndPoint: point(end)}
+		return ts.Range{StartByte: clampU32(start), EndByte: clampU32(end), StartPoint: point(start), EndPoint: point(end)}
 	}
 	type openTag struct {
 		word string
