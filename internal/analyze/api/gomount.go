@@ -471,6 +471,9 @@ func goLocalMounts(lines []string, from int) map[string]goLocalSub {
 		made[routerParam(m[3])] = true
 	}
 	for i := from + 1; i < len(lines) && lines[i] != "}"; i++ {
+		if strings.HasPrefix(lines[i], "func") {
+			break // the function was written on one line: this is the next one
+		}
 		if strings.Contains(lines[i], "New") {
 			if m := goNewRouter.FindStringSubmatch(lines[i]); m != nil {
 				made[m[1]] = true
