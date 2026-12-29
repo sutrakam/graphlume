@@ -276,9 +276,9 @@ func pyRouterLoops(lines []string) pyLoops {
 					depth--
 				}
 				if depth == 0 && c == closer {
-					b.WriteString(seg[1:k])
-					if j != i {
-						b.Reset()
+					if j == i {
+						b.WriteString(seg[1:k])
+					} else {
 						b.WriteString(pyJoinedIterable(lines, i, j, k, open))
 					}
 					done = true
