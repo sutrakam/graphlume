@@ -549,7 +549,7 @@ func (w *Walker) WalkStreamTrusting(ctx context.Context, trust *Trust, fn func(D
 		return fmt.Errorf("read repository root %q: %w", w.root, err)
 	}
 	defer func() { _ = root.Close() }()
-	st := &walkState{w: w, root: root, ctx: walkCtx, done: walkCtx.Done(), trust: trust, onEmit: fn, stop: cancel}
+	st := &walkState{w: w, root: root, ctx: walkCtx, done: walkCtx.Done(), trust: trust, onEmit: fn, stop: cancel, staged: w.StagedFiles()}
 	if n := w.workers - 1; n > 0 {
 		st.sem = make(chan struct{}, n)
 	}
@@ -583,7 +583,7 @@ func (w *Walker) WalkTrusting(ctx context.Context, trust *Trust) ([]Discovered, 
 		return nil, fmt.Errorf("read repository root %q: %w", w.root, err)
 	}
 	defer func() { _ = root.Close() }()
-	st := &walkState{w: w, root: root, ctx: ctx, done: ctx.Done(), trust: trust}
+	st := &walkState{w: w, root: root, ctx: ctx, done: ctx.Done(), trust: trust, staged: w.StagedFiles()}
 	// One slot per worker beyond the caller's own goroutine, which does real
 	// work rather than blocking on a queue.
 	if n := w.workers - 1; n > 0 {
@@ -597,6 +597,7 @@ func (w *Walker) WalkTrusting(ctx context.Context, trust *Trust) ([]Discovered, 
 		return nil, err
 	}
 	w.finished(st)
+	st.dropStaged()
 
 	slices.SortFunc(st.out, func(a, b Discovered) int { return strings.Compare(a.Path, b.Path) })
 	return st.out, nil
@@ -614,6 +615,10 @@ type walkState struct {
 
 	// trust is read-only for the whole walk, so workers share it unlocked.
 	trust *Trust
+
+	// staged is what a compiler pass had written into the tree when the walk
+	// began (staged.go). Read-only for the whole walk.
+	staged StagedFiles
 
 	sem chan struct{}
 	wg  sync.WaitGroup
@@ -660,6 +665,9 @@ func (st *walkState) firstErr() error {
 
 func (st *walkState) emit(d Discovered) {
 	if st.onEmit != nil {
+		if st.isStaged(st.staged, &d) {
+			return
+		}
 		st.emitMu.Lock()
 		err := st.onEmit(d)
 		st.emitMu.Unlock()
