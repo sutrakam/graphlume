@@ -10,10 +10,14 @@ import (
 // affectedFixture is one module and the edits made to it, each applied on its
 // own to a fresh copy. narrow names the edits whose scope must leave a package
 // out, so the test proves the scope was taken and not widened to everything.
+// unchecked names those that change only comments, which owe no type check
+// (commentedit.go).
 type affectedFixture struct {
 	files  map[string]string
 	edits  map[string]map[string]string // "" deletes the file
 	narrow map[string]bool
+
+	unchecked map[string]bool
 }
 
 var affectedFixtures = map[string]affectedFixture{
@@ -33,9 +37,11 @@ var affectedFixtures = map[string]affectedFixture{
 			"a call removed":        {"b/b.go": "package b\n\nimport \"example.com/p/a\"\n\nfunc B() int { _ = a.A; return 0 }\n"},
 			"a leaf file deleted":   {"d/d.go": ""},
 			"a new package":         {"n/n.go": "package n\n\nimport \"example.com/p/a\"\n\nfunc N() int { return a.A() }\n"},
-			"a function moved down": {"a/a.go": "package a\n\n// helper comes second now.\n\nfunc A() int { return helper() }\n\nfunc helper() int { return 1 }\n"},
+			"a function moved down": {"a/a.go": "package a\n\nfunc helper() int { return 1 }\n\nfunc A() int { return helper() }\n"},
+			"a comment added":       {"a/a.go": "package a\n\n// A asks helper.\n\nfunc A() int { return helper() }\n\nfunc helper() int { return 1 }\n"},
 		},
-		narrow: map[string]bool{"a body edit": true, "a call removed": true, "a function moved down": true},
+		narrow:    map[string]bool{"a body edit": true, "a call removed": true, "a function moved down": true},
+		unchecked: map[string]bool{"a comment added": true},
 	},
 	"interfaces": {
 		files: map[string]string{
@@ -106,6 +112,9 @@ func TestAffectedScopeEqualsFull(t *testing.T) {
 				}
 				if fx.narrow[ename] && st.GoTypesFiles == 0 {
 					t.Errorf("the type check after %s read every Go file; the default scope (%q) should leave unrelated packages out", ename, scope)
+				}
+				if fx.unchecked[ename] && (st.CommentOnly != 1 || st.GoTypesFiles != 0) {
+					t.Errorf("after %s: %d comment-only files, %d type-checked; want 1 and 0", ename, st.CommentOnly, st.GoTypesFiles)
 				}
 				diffEdges(t, "edges", inc.edgeSet(), full.edgeSet())
 				diffEdges(t, "type-checker edges", inc.compilerEdgesIn(), full.compilerEdgesIn())
