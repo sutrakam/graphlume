@@ -545,6 +545,10 @@ type RestoreSpec struct {
 	// is now: the file's content is what the index was built from. A document
 	// that is not fresh has moved positions and is never the evidence of an edge.
 	Fresh func(path string) bool
+	// All writes the proven edges of every fresh document, whatever file they
+	// lead to: after a rebuild, which starts from none. With it a Proof is
+	// collected too (Importer.Collect), over the fresh documents.
+	All bool
 }
 
 // Restore re-imports the index at path for the one purpose of putting back the
@@ -568,9 +572,15 @@ type RestoreSpec struct {
 // positions have moved), not its relationships.
 //
 // Nothing here is collected into a Proof: coverage rows belong to the pass that
-// ran the indexer, and a replaced file already lost its row with the file.
+// ran the indexer, and a replaced file already lost its row with the file. A
+// rebuild lost them all, so spec.All collects.
 func (imp *Importer) Restore(ctx context.Context, path string, spec RestoreSpec) (ImportResult, error) {
+	var proof *Proof
+	if spec.All {
+		proof = imp.proof
+	}
 	return imp.run(ctx, runMode{
+		proof:   proof,
 		label:   "scip restore",
 		promote: true,
 		restore: &spec,
@@ -584,6 +594,7 @@ func (imp *Importer) Restore(ctx context.Context, path string, spec RestoreSpec)
 			} else if opts.Text == nil {
 				opts.Text = imp.indexedText(ctx)
 			}
+			opts.KeepSites = proof != nil
 			return scip.New(opts).IngestFile(ctx, path, emit)
 		},
 	})
@@ -816,7 +827,7 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (res ImportResult, e
 	// Restore only: the definitions of documents that are no longer fresh, which
 	// are the targets whose incoming edges may have been deleted.
 	var restoreDst map[int64]struct{}
-	if mode.restore != nil {
+	if mode.restore != nil && !mode.restore.All {
 		restoreDst = map[int64]struct{}{}
 	}
 	// Every definition the index makes, matched to the repository's symbols or
@@ -838,7 +849,11 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (res ImportResult, e
 	st, err := mode.ingest(ctx, known, false, func(_ context.Context, f *scip.FileFacts) error {
 		checked[f.Path] = true
 		if mode.proof != nil {
-			mode.proof.cover(f.Path, f.Tool.Name, f.Packages)
+			if mode.restore == nil || mode.restore.Fresh(f.Path) {
+				mode.proof.cover(f.Path, f.Tool.Name, f.Packages)
+			} else {
+				mode.proof.owns(f.Packages)
+			}
 			for _, pk := range f.Packages {
 				definedPkgs[normalizePackage(pk)] = struct{}{}
 			}

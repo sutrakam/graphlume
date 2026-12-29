@@ -1194,8 +1194,9 @@ Use `--full` when you have changed exclude patterns, upgraded GraphLume, or want
 to reclaim space from a long-lived incrementally-updated index.
 
 **A full rebuild binds references before it publishes**, so the new revision
-never appears with its references unbound. Compiler-proved edges are not part
-of that: re-run `graphlume resolve` afterwards to bring them back.
+never appears with its references unbound. What the compiler indexers proved is
+read back from their last indexes for every file that has not changed since;
+run `graphlume resolve` afterwards to prove the rest, and for Go.
 
 ### Flags
 

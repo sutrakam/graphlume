@@ -193,6 +193,11 @@ func NewProof() *Proof {
 // cover records that tool read path and which packages it defines.
 func (p *Proof) cover(path, tool string, packages []string) {
 	p.covered[path] = tool
+	p.owns(packages)
+}
+
+// owns records packages the repository's own documents define.
+func (p *Proof) owns(packages []string) {
 	for _, pkg := range packages {
 		p.own[normalizePackage(pkg)] = struct{}{}
 	}
