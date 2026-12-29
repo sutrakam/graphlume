@@ -9,6 +9,20 @@ import (
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
+// eventEdgeFilesSQL reads the edges at the topics of n files: the topics first, then each end of their edges by its own index:
+// "dst = topic OR src = topic" in one join read every edge of the run
+// (19 s of CPU per update on one of 1.3 million).
+func eventEdgeFilesSQL(n int) string {
+	return `WITH ev(id) AS MATERIALIZED (
+		        SELECT s.id FROM files f CROSS JOIN symbols s ON s.file_id = f.id
+		         WHERE s.index_run_id = ?1 AND s.kind = ?2
+		           AND f.index_run_id = ?1
+		           AND f.path IN (` + strings.TrimSuffix(strings.Repeat("?,", n), ",") + `))
+		      SELECT e.evidence_file FROM ev CROSS JOIN edges_v e ON e.dst_id = ev.id WHERE e.index_run_id = ?1
+		       UNION
+		      SELECT e.evidence_file FROM ev CROSS JOIN edges_v e ON e.src_id = ev.id WHERE e.index_run_id = ?1`
+}
+
 // EventEdgeFiles lists the files, other than the given ones, whose edges
 // start or end at an event topic node held by one of the given files.
 //
@@ -35,12 +49,7 @@ func (r *Registry) EventEdgeFiles(ctx context.Context, runID int64, paths []stri
 		for _, p := range part {
 			args = append(args, p)
 		}
-		q := `SELECT DISTINCT e.evidence_file
-		        FROM symbols ev
-		        JOIN files f ON f.id = ev.file_id
-		        JOIN edges_v e ON e.index_run_id = ev.index_run_id AND (e.dst_id = ev.id OR e.src_id = ev.id)
-		       WHERE ev.index_run_id = ? AND ev.kind = ?
-		         AND f.path IN (` + strings.TrimSuffix(strings.Repeat("?,", len(part)), ",") + `)`
+		q := eventEdgeFilesSQL(len(part))
 		rows, err := r.db.QueryContext(ctx, q, args...)
 		if err != nil {
 			return nil, fmt.Errorf("registry: event edge files: %w", err)

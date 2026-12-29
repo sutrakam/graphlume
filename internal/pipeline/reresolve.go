@@ -375,7 +375,7 @@ func reresolveIncremental(
 	reg *registry.Registry,
 	runID int64,
 	p *reresolvePlan,
-	routesTouched bool,
+	routesTouched registry.RouteLangs,
 	lim resolveLimit,
 ) ([]string, error) {
 	files, err := reg.RunFiles(ctx, runID)
@@ -744,7 +744,7 @@ func reresolveIncremental(
 		} else if _, _, err := reg.ResetFileResolutions(ctx, runID, ids); err != nil {
 			return nil, err
 		}
-		ropts := ResolveOptions{SkipGoMounts: !goChanged, SkipRouteMounts: !routesTouched, SkipRunWide: true, RepoRoot: lim.root}
+		ropts := ResolveOptions{SkipGoMounts: !goChanged, SkipRouteMounts: routesTouched == 0, RouteLangs: routesTouched, SkipRunWide: true, RepoRoot: lim.root}
 		if lim.cap > 0 {
 			// Only what this step took. Without it Resolve would bind every
 			// pending reference in the run, including those of the files just
@@ -815,7 +815,7 @@ func reresolveIncremental(
 		if err := lim.backlog.save(ctx, left, lim.owed.Or(owedFor(deferred)).Or(stepOwed)); err != nil {
 			return nil, fmt.Errorf("record the files left for the next step: %w", err)
 		}
-	} else if err := RunWideBinders(ctx, reg, runID, ResolveOptions{SkipGoMounts: !goChanged, SkipRouteMounts: !routesTouched}); err != nil {
+	} else if err := RunWideBinders(ctx, reg, runID, ResolveOptions{SkipGoMounts: !goChanged, SkipRouteMounts: routesTouched == 0, RouteLangs: routesTouched}); err != nil {
 		return nil, err
 	}
 	out := make([]string, 0, len(done))

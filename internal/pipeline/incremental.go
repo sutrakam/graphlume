@@ -597,7 +597,7 @@ func Incremental(
 	// are: choosing which references to resolve again compares it with what
 	// replaces it. See reresolve.go.
 	var plan *reresolvePlan
-	routeTouched := false
+	var routeTouched registry.RouteLangs
 	if opts.Resolve {
 		endPlan := phasetrace.Begin("update", "plan re-resolution")
 		var err error
@@ -1039,7 +1039,7 @@ func Incremental(
 			// changed, no router mount renamed a route, and no earlier pass
 			// left binders owed for files this one does not know.
 			var wide ResolveOptions
-			if opts.Engine.V2() && !declCalls && !owed.Binders && !owedNow.GoMounts && !owedNow.RouteMounts &&
+			if opts.Engine.V2() && !declCalls && !owed.Binders && !owedNow.GoMounts && owedNow.RouteMounts == 0 &&
 				len(queuedBefore) == 0 && len(left) == 0 {
 				wide.ClientCallsScoped = true
 				wide.ClientCallFiles = plan.changedFileIDs(ctx, reg, runID)
@@ -1152,6 +1152,7 @@ var (
 	routeDeclRust   = regexp.MustCompile(`\.(?:nest|merge|service|configure|mount|route)\s*\(|#\[(?:\w+::)?(?:get|post|put|patch|delete|route)\b|\broutes!`)
 	routeDeclKotlin = regexp.MustCompile(`io\.ktor|\bRoute\.\w`)
 	routeDeclPHP    = regexp.MustCompile(`Route::|\bRoute\s*\(|withRouting|base_path|\brequire`)
+	routeDeclCSharp = regexp.MustCompile(`\[\s*(?:Http\w+|Route|AcceptVerbs)\b|\.Map\w+\s*\(|Convention`)
 	routeDeclYAML   = regexp.MustCompile(`\bresource\s*:`)
 	routeDeclJava   = regexp.MustCompile(`@\w*Mapping\b|@Path\b|\bRouterFunction\b|@(?:Get|Post|Put|Patch|Delete)\s*\(`)
 	routeDeclSwift  = regexp.MustCompile(`\bRoutesBuilder\b|\.grouped\s*\(|\bimport\s+Vapor\b`)
@@ -1207,48 +1208,66 @@ func withEventRereads(ctx context.Context, reg *registry.Registry, runID int64, 
 	return rereads, out, nil
 }
 
-// routeMountTouched reports whether any changed source file
+// routeMountTouched reports the languages in which a changed source file
 // declares, creates or mounts routes, in its indexed text (before) or on disk
 // (after), or held endpoints in the index. A file that does none of these
 // cannot move a mount prefix. A deleted or added file counts when its one
 // readable side does; one that cannot be read counts, to be safe.
-func routeMountTouched(ctx context.Context, reg *registry.Registry, runID int64, root string, changes []FileChange) bool {
+func routeMountTouched(ctx context.Context, reg *registry.Registry, runID int64, root string, changes []FileChange) registry.RouteLangs {
 	unread := sync.OnceValue(func() bool {
 		n, err := reg.CountUnreadRoutes(ctx, runID, api.UnreadPart)
 		return err != nil || n > 0
 	})
+	var touched registry.RouteLangs
 	for _, ch := range changes {
 		if ch.Kind == ChangeSame {
 			continue
 		}
 		var re *regexp.Regexp
+		var lang registry.RouteLangs
 		switch path.Ext(ch.Path) {
 		case ".py":
-			re = routeDeclPy
+			re, lang = routeDeclPy, registry.RoutePython
 		case ".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs", ".mts", ".cts":
-			re = routeDeclJS
+			re, lang = routeDeclJS, registry.RouteJS
 		case ".rs":
-			re = routeDeclRust
+			re, lang = routeDeclRust, registry.RouteRust
 		case ".kt":
-			re = routeDeclKotlin
+			re, lang = routeDeclKotlin, registry.RouteJVM
 		case ".java":
-			re = routeDeclJava
+			re, lang = routeDeclJava, registry.RouteJVM
 		case ".swift":
-			re = routeDeclSwift
+			re, lang = routeDeclSwift, registry.RouteSwift
 		case ".php":
-			re = routeDeclPHP
+			re, lang = routeDeclPHP, registry.RoutePHP
 		case ".yaml", ".yml":
-			re = routeDeclYAML
+			re, lang = routeDeclYAML, registry.RoutePHP
+		case ".cs":
+			re, lang = routeDeclCSharp, registry.RouteCSharp
+		case ".csproj":
+			// Which project a controller is in, so which convention it is under.
+			touched |= registry.RouteCSharp
+			continue
+		case ".json":
+			if strings.HasPrefix(path.Base(ch.Path), "appsettings") {
+				touched |= registry.RouteCSharp // a convention's prefix may be configured
+			}
+			continue
 		default:
+			continue
+		}
+		if touched.Has(lang) {
 			continue
 		}
 		if ch.Kind != ChangeAdded {
 			old, err := reg.FileContent(ctx, runID, ch.Path)
 			if err != nil || re.MatchString(old) || pathConst.MatchString(old) || textConst.MatchString(old) && unread() {
-				return true
+				touched |= lang
+				continue
 			}
 			if n, err := reg.CountFileSymbols(ctx, runID, ch.Path, model.KindEndpoint); err != nil || n > 0 {
-				return true
+				touched |= lang
+				continue
 			}
 		}
 		if ch.Kind != ChangeDeleted {
@@ -1259,11 +1278,12 @@ func routeMountTouched(ctx context.Context, reg *registry.Registry, runID int64,
 				continue
 			}
 			if err != nil || re.Match(b) || pathConst.Match(b) || textConst.Match(b) && unread() {
-				return true
+				touched |= lang
+				continue
 			}
 		}
 	}
-	return false
+	return touched
 }
 
 // RefreshOptions configures Refresh.

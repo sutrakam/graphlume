@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/sutrakam/graphlume/internal/analyze"
 	"github.com/sutrakam/graphlume/internal/analyze/api"
@@ -449,6 +452,38 @@ func resolvePyModule(importer, module string, pyFiles []string) (file string, ti
 	return best, false
 }
 
+// pyModules is a run's Python files by the last name of the module each is, so
+// that following an import does not read the whole list.
+type pyModules map[string][]string
+
+func newPyModules(sorted []string) pyModules {
+	m := pyModules{}
+	for _, f := range sorted {
+		name := strings.TrimSuffix(path.Base(f), ".py")
+		m[name] = append(m[name], f)
+		if name == "__init__" {
+			if pkg := path.Base(path.Dir(f)); pkg != name {
+				m[pkg] = append(m[pkg], f)
+			}
+		}
+	}
+	return m
+}
+
+// resolve is resolvePyModule over the files that can be the module.
+func (m pyModules) resolve(importer, module string) (file string, tie bool) {
+	rest := strings.TrimLeft(module, ".")
+	name := rest[strings.LastIndex(rest, ".")+1:]
+	if name == "" {
+		dir := path.Dir(importer)
+		for i := 1; i < len(module); i++ {
+			dir = path.Dir(dir)
+		}
+		name = path.Base(dir)
+	}
+	return resolvePyModule(importer, module, m[name])
+}
+
 func containsSorted(sorted []string, s string) bool {
 	i := sort.SearchStrings(sorted, s)
 	return i < len(sorted) && sorted[i] == s
@@ -501,7 +536,21 @@ func MountExpressRouters(ctx context.Context, reg *registry.Registry, runID int6
 		if jsNamedPrefix.MatchString(mf.Content) {
 			mountFiles[i].Content = consts.fill(mf.Path, mf.Content)
 		}
-		parsed[mf.Path] = api.ExpressRouters([]byte(mountFiles[i].Content))
+	}
+	// Reading each file is independent, and there can be thousands.
+	infos := make([]api.JSRouters, len(mountFiles))
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(max(1, runtime.GOMAXPROCS(0)/2), len(mountFiles)) {
+		wg.Go(func() {
+			for i := int(next.Add(1)) - 1; i < len(mountFiles); i = int(next.Add(1)) - 1 {
+				infos[i] = api.ExpressRouters([]byte(mountFiles[i].Content))
+			}
+		})
+	}
+	wg.Wait()
+	for i, mf := range mountFiles {
+		parsed[mf.Path] = infos[i]
 	}
 
 	mounted, bad := map[mountNode]string{}, map[mountNode]bool{}

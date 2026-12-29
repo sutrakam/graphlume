@@ -8,6 +8,18 @@ import (
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
+// definitionTotalSQL counts from idx_symbols_fold, which holds every symbol but
+// the synthetic file callers, and takes off the convention's tables through
+// idx_symbols_rare_kinds. Asking each symbol for its signature instead read
+// every row of the table: 15 s on 560,000 symbols, before the first file of an
+// update was looked at.
+const definitionTotalSQL = `
+	SELECT (SELECT COUNT(*) FROM symbols INDEXED BY idx_symbols_fold
+	         WHERE index_run_id = ?1 AND kind <> '` + FileCallerKind + `')
+	     - (SELECT COUNT(*) FROM symbols
+	         WHERE index_run_id = ?1 AND kind = 'table' AND kind IN ('endpoint', 'event', 'table', 'package')
+	           AND COALESCE(signature, '') = ?2)`
+
 // DefinitionTotals returns how many definitions the run holds, and how many
 // of them the files at paths hold. The synthetic callers of files are left
 // out: resolve adds one to a file with code outside every definition and
@@ -20,10 +32,7 @@ import (
 // it has finished: what the files it did not change define is the difference,
 // and it cannot shrink (pipeline's shrink guard, audit 2).
 func (r *Registry) DefinitionTotals(ctx context.Context, runID int64, paths []string) (total, inPaths int, err error) {
-	if err := r.db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM symbols
-		 WHERE index_run_id = ? AND kind <> ? AND NOT (kind = 'table' AND COALESCE(signature, '') = ?)`,
-		runID, FileCallerKind, model.ConventionTable).Scan(&total); err != nil {
+	if err := r.db.QueryRowContext(ctx, definitionTotalSQL, runID, model.ConventionTable).Scan(&total); err != nil {
 		return 0, 0, fmt.Errorf("registry: count definitions: %w", err)
 	}
 	for _, batch := range chunkStrings(paths, retractBatch) {

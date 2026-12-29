@@ -468,7 +468,7 @@ func readBacklog(ctx context.Context, reg *registry.Registry, runID int64, metaD
 	b := &backlogStatus{}
 	if sel, ch, owed, err := reg.ResolveQueueStats(ctx, runID); err == nil {
 		b.QueuedFiles, b.ChangedUnplanned = sel, ch
-		b.OwesGoTypes, b.OwesBinders = owed.GoTypes, owed.Binders || owed.GoMounts || owed.RouteMounts
+		b.OwesGoTypes, b.OwesBinders = owed.GoTypes, owed.Binders || owed.GoMounts || owed.RouteMounts != 0
 	}
 	if _, err := os.Stat(filepath.Join(metaDir, "reindex.pending")); err == nil {
 		b.HintPending = true

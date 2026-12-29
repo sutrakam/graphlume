@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/sutrakam/graphlume/internal/indexer"
+	"github.com/sutrakam/graphlume/internal/phasetrace"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/internal/resolve/infer"
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -73,12 +74,17 @@ type ResolveOptions struct {
 	// can only write what is already there.
 	SkipGoMounts bool
 
-	// SkipRouteMounts leaves the Python and Express router-mount passes out.
-	// Set by an incremental pass in which no changed file declares, creates
-	// or mounts a route (see routeMountTouched): the passes re-read every
-	// route of the repository, 5 s on a 17,700-file index, to write what is
-	// already there.
+	// SkipRouteMounts leaves the router-mount passes of every language but Go
+	// out. Set by an incremental pass in which no changed file declares,
+	// creates or mounts a route (see routeMountTouched): the passes re-read
+	// every route of the repository, 5 s on a 17,700-file index, to write what
+	// is already there.
 	SkipRouteMounts bool
+
+	// RouteLangs limits those passes to the languages whose routes changed: a
+	// Python edit cannot move an Express route, and working the Express mounts
+	// out again took 43 s on a 32,000-file index. Zero is every language.
+	RouteLangs registry.RouteLangs
 
 	// SkipRunWide leaves out the passes that read the whole run (route and
 	// Go mounts, endpoint handlers, client calls, deployment units, the event
@@ -468,6 +474,24 @@ func newRunResolver(
 // runWideHook, when set by a test, is called each time RunWideBinders runs.
 var runWideHook func()
 
+// routeMountPasses are the passes that give a route the prefix another file of
+// its language serves it under, in the order they run.
+var routeMountPasses = []struct {
+	name string
+	lang registry.RouteLangs
+	run  func(context.Context, *registry.Registry, int64) (RouteMountStats, error)
+}{
+	{"python", registry.RoutePython, MountPythonRouters},
+	{"express", registry.RouteJS, MountExpressRouters},
+	{"asp.net", registry.RouteCSharp, MountASPNetConventions},
+	// Laravel and Symfony routes loaded by another file under a prefix.
+	{"php", registry.RoutePHP, MountPHPRoutes},
+	{"rust", registry.RouteRust, MountRustRouters},
+	{"ktor", registry.RouteJVM, MountKtorRouters},
+	{"vapor", registry.RouteSwift, MountVaporRouters},
+	{"java", registry.RouteJVM, ReadJavaRouteConstants},
+}
+
 // RunWideBinders is the part of Resolve that reads the whole run: the router
 // mounts (each unless opts skips it), endpoint handlers, client calls,
 // deployment units and the event merge. Resolve runs it unless
@@ -476,6 +500,8 @@ func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, op
 	if runWideHook != nil {
 		runWideHook()
 	}
+	step := phasetrace.Steps("binders")
+	defer step("")
 	// Client calls bind in the same pass, for exactly the reason references and
 	// table accesses do: the endpoint a call targets may be declared by a file
 	// parsed long after the call was, so the earliest honest moment to bind is
@@ -493,36 +519,18 @@ func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, op
 	// calls below bind against the URL the service actually answers.
 	var mounts RouteMountStats
 	if !opts.SkipRouteMounts {
-		pyMounts, err := MountPythonRouters(ctx, reg, runID)
-		if err != nil {
-			return fmt.Errorf("mount python routers: %w", err)
+		langs := opts.RouteLangs
+		if langs == 0 {
+			langs = registry.RouteLangsAll
 		}
-		jsMounts, err := MountExpressRouters(ctx, reg, runID)
-		if err != nil {
-			return fmt.Errorf("mount express routers: %w", err)
-		}
-		csMounts, err := MountASPNetConventions(ctx, reg, runID)
-		if err != nil {
-			return fmt.Errorf("mount asp.net conventions: %w", err)
-		}
-		mounts = pyMounts
-		mounts.Mounts += jsMounts.Mounts + csMounts.Mounts
-		mounts.Renamed += csMounts.Renamed
-		mounts.Ambiguous += csMounts.Ambiguous
-		mounts.Renamed += jsMounts.Renamed
-		mounts.Ambiguous += jsMounts.Ambiguous
-		// Laravel and Symfony routes loaded by another file under a prefix.
-		phpMounts, err := MountPHPRoutes(ctx, reg, runID)
-		if err != nil {
-			return fmt.Errorf("mount php routes: %w", err)
-		}
-		mounts.Mounts += phpMounts.Mounts
-		mounts.Renamed += phpMounts.Renamed
-		mounts.Ambiguous += phpMounts.Ambiguous
-		for _, mount := range []func(context.Context, *registry.Registry, int64) (RouteMountStats, error){MountRustRouters, MountKtorRouters, MountVaporRouters, ReadJavaRouteConstants} {
-			st, err := mount(ctx, reg, runID)
+		for _, m := range routeMountPasses {
+			if !langs.Has(m.lang) {
+				continue
+			}
+			step(m.name + " route mounts")
+			st, err := m.run(ctx, reg, runID)
 			if err != nil {
-				return fmt.Errorf("mount rust, ktor, vapor and java routes: %w", err)
+				return fmt.Errorf("mount %s routes: %w", m.name, err)
 			}
 			mounts.Mounts += st.Mounts
 			mounts.Renamed += st.Renamed
@@ -530,6 +538,7 @@ func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, op
 		}
 	}
 	if !opts.SkipGoMounts {
+		step("go router mounts")
 		goMounts, err := MountGoRouters(ctx, reg, runID)
 		if err != nil {
 			return fmt.Errorf("mount go routers: %w", err)
@@ -542,12 +551,15 @@ func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, op
 		opts.OnRouteMounts(mounts)
 	}
 
+	step("node grpc services")
 	if _, err := BindNodeGRPCServices(ctx, reg, runID); err != nil {
 		return fmt.Errorf("bind node grpc services: %w", err)
 	}
+	step("imported js handlers")
 	if _, err := BindJSImportedHandlers(ctx, reg, runID); err != nil {
 		return fmt.Errorf("bind imported js handlers: %w", err)
 	}
+	step("endpoint handlers")
 	handlers, err := reg.BindEndpointHandlers(ctx, runID)
 	if err != nil {
 		return fmt.Errorf("bind endpoint handlers: %w", err)
@@ -555,6 +567,7 @@ func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, op
 	if opts.OnHandlers != nil {
 		opts.OnHandlers(handlers)
 	}
+	step("ui routes")
 	if _, err := BindUIRoutes(ctx, reg, runID); err != nil {
 		return fmt.Errorf("bind ui routes: %w", err)
 	}
@@ -562,6 +575,7 @@ func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, op
 	// FastAPI dependencies have no call site: the routes and functions they
 	// run for are linked here, where a router's dependencies can be seen from
 	// the routes another file declares on it.
+	step("python dependencies")
 	if _, err := LinkPythonDependencies(ctx, reg, runID); err != nil {
 		return fmt.Errorf("link python dependencies: %w", err)
 	}
@@ -569,6 +583,7 @@ func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, op
 	// Middleware, guards, filters, hooks and interceptors are linked to the
 	// routes they run before once handlers are bound: a controller's
 	// before_action reaches a route through the handler the pass above found.
+	step("route guards")
 	if _, err := LinkRouteGuards(ctx, reg, runID); err != nil {
 		return fmt.Errorf("link route guards: %w", err)
 	}
@@ -576,10 +591,12 @@ func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, op
 	// OpenAPI operations and ADRs link to the code once handlers are bound:
 	// an operation is linked through the route that serves it to that
 	// route's handler, which the pass above may only now have found.
+	step("specs and decisions")
 	if _, err := LinkSpecsAndDecisions(ctx, reg, runID); err != nil {
 		return fmt.Errorf("link specs and decisions: %w", err)
 	}
 
+	step("client calls")
 	var calls registry.CallBindStats
 	if opts.ClientCallsScoped {
 		calls, err = reg.BindClientCallsIn(ctx, runID, opts.ClientCallFiles)
@@ -608,6 +625,7 @@ func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, op
 	// so swallowing the error would leave a repository silently unable to
 	// answer "which service does this code run in" — which is the single
 	// question this whole feature exists for.
+	step("deployment units")
 	unitsBound, err := bindInfra(ctx, reg, runID)
 	if err != nil {
 		return err
@@ -618,33 +636,40 @@ func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, op
 	// The deploy chain (compose service -> Dockerfile stage -> entry file, CI
 	// job -> script) is cross-file for the same reason, and reads the
 	// manifests the run indexed.
+	step("deploy chain")
 	if _, err := bindDeployChain(ctx, reg, runID); err != nil {
 		return fmt.Errorf("bind deploy chain: %w", err)
 	}
 	// Angular templates call their component's members and render other
 	// components by selector, from a file the class's parser never read.
+	step("angular templates")
 	if _, err := bindAngularTemplates(ctx, reg, runID); err != nil {
 		return fmt.Errorf("bind angular templates: %w", err)
 	}
 	// A Vue component registered globally (app.component) is rendered by
 	// templates that never import it.
+	step("vue global components")
 	if _, err := bindVueGlobalComponents(ctx, reg, runID); err != nil {
 		return fmt.Errorf("bind vue global components: %w", err)
 	}
 	// A GraphQL schema field is implemented by the resolver of its
 	// Type.field.
+	step("graphql fields")
 	if _, err := bindGraphQLFields(ctx, reg, runID); err != nil {
 		return fmt.Errorf("bind graphql fields: %w", err)
 	}
 	// An RTK Query hook runs the endpoint it is named after.
+	step("rtk hooks")
 	if _, err := bindRTKHooks(ctx, reg, runID); err != nil {
 		return fmt.Errorf("bind rtk hooks: %w", err)
 	}
 	// An AndroidManifest instantiates the classes it declares.
+	step("android manifests")
 	if _, err := bindAndroidManifests(ctx, reg, runID); err != nil {
 		return fmt.Errorf("bind android manifests: %w", err)
 	}
 
+	step("event symbols")
 	merged, err := reg.UnifyEventSymbols(ctx, runID)
 	if err != nil {
 		return fmt.Errorf("unify event symbols: %w", err)

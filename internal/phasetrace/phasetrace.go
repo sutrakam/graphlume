@@ -119,3 +119,16 @@ func Write(path string) error {
 	}
 	return os.WriteFile(path, b, 0o600)
 }
+
+// Steps times passes that run one after another: each call ends the step
+// before it and begins the one named, and "" ends the last.
+func Steps(cat string) func(name string) {
+	end := func() {}
+	return func(name string) {
+		end()
+		end = func() {}
+		if name != "" {
+			end = Begin(cat, name)
+		}
+	}
+}

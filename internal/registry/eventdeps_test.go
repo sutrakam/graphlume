@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -47,5 +48,49 @@ func TestEventEdgeFilesNamesTheFilesWhoseEdgesMeetAtATopicNode(t *testing.T) {
 	}
 	if got, err := r.EventEdgeFiles(ctx, 1, []string{"b.go"}); err != nil || len(got) != 0 {
 		t.Errorf("EventEdgeFiles(b.go) = %v, %v; b.go holds no topic node", got, err)
+	}
+}
+
+// TestEventEdgeFilesReadsEdgesByTheirEnds: reading them by run alone walks
+// every edge of the index on every update.
+func TestEventEdgeFilesReadsEdgesByTheirEnds(t *testing.T) {
+	r, _ := newTestRegistry(t)
+	rows, err := r.db.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+eventEdgeFilesSQL(1), 1, "event", "a.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	plan := ""
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan += detail + "\n"
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"dst_id=?", "src_id=?"} {
+		if !strings.Contains(plan, want) {
+			t.Errorf("the plan does not search %q:\n%s", want, plan)
+		}
+	}
+}
+
+// TestOwedRouteLanguagesSurviveTheQueue: the languages come back as saved.
+func TestOwedRouteLanguagesSurviveTheQueue(t *testing.T) {
+	r, _ := newTestRegistry(t)
+	if _, err := r.db.ExecContext(t.Context(), `INSERT INTO index_runs(id, status, committed, started_unix) VALUES(1,'ready',1,0)`); err != nil {
+		t.Fatal(err)
+	}
+	want := ResolveOwed{Binders: true, RouteMounts: RoutePython | RouteSwift}
+	if err := r.ReplaceResolveQueue(t.Context(), 1, nil, want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readOwed(t.Context(), r.db, 1)
+	if err != nil || got != want {
+		t.Errorf("read back %+v, %v; want %+v", got, err, want)
 	}
 }

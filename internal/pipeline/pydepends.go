@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 
@@ -106,6 +107,7 @@ func LinkPythonDependencies(ctx context.Context, reg *registry.Registry, runID i
 		}
 	}
 	sort.Strings(l.pyFiles)
+	l.modules = newPyModules(l.pyFiles)
 
 	var edges []model.Edge
 	seen := map[[5]any]bool{}
@@ -256,7 +258,7 @@ func LinkPythonDependencies(ctx context.Context, reg *registry.Registry, runID i
 				}
 				child := mountNode{f.Path, m.Child}
 				if mod, variable, ok := info.ResolveMountTarget(m.Child); ok {
-					target, _ := resolvePyModule(f.Path, mod, l.pyFiles)
+					target, _ := l.modules.resolve(f.Path, mod)
 					if target == "" {
 						continue
 					}
@@ -324,6 +326,7 @@ type pyDepLinker struct {
 	runID   int64
 	src     *pySources
 	pyFiles []string
+	modules pyModules
 	parsed  map[string]api.PyDepends
 	defs    map[string]map[string]registry.PyDefinition
 }
@@ -378,7 +381,7 @@ func (l *pyDepLinker) locate(file, expr string, depth int) (string, string, bool
 	if !ok {
 		return "", "", false
 	}
-	target, _ := resolvePyModule(file, mod, l.pyFiles)
+	target, _ := l.modules.resolve(file, mod)
 	if target == "" || target == file {
 		return "", "", false
 	}
@@ -457,8 +460,15 @@ func (l *pyDepLinker) aliasUsers(depFiles []string, use func(file string, a api.
 	}
 	sort.Strings(names)
 	done := map[string]bool{}
-	for _, alias := range names {
-		users, err := l.reg.PythonFilesMatching(l.ctx, l.runID, `content : "`+strings.ReplaceAll(alias, `"`, ``)+`"`)
+	// Many aliases to a query: the files that use one mostly use others, and a
+	// query for each read the same text once per alias.
+	const perQuery = 100
+	for part := range slices.Chunk(names, perQuery) {
+		terms := make([]string, len(part))
+		for i, alias := range part {
+			terms[i] = `content : "` + strings.ReplaceAll(alias, `"`, ``) + `"`
+		}
+		users, err := l.reg.PythonFilesMatching(l.ctx, l.runID, strings.Join(terms, " OR "))
 		if err != nil {
 			return err
 		}

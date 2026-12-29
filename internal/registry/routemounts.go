@@ -553,7 +553,7 @@ func (r *Registry) CSharpEndpoints(ctx context.Context, runID int64) ([]Endpoint
 		SELECT s.id, s.name, s.fqn, f.path, s.start_line, COALESCE(s.signature, '')
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
-		 WHERE s.index_run_id = ? AND s.kind = ? AND f.path LIKE '%.cs'
+		 WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package') AND f.path LIKE '%.cs'
 		 ORDER BY f.path, s.start_line, s.id`,
 		runID, string(model.KindEndpoint))
 	if err != nil {

@@ -653,7 +653,7 @@ func drainResolveBacklog(
 				return len(paths), fmt.Errorf("plan re-resolution: %w", err)
 			}
 			lim := resolveLimit{cap: opts.ResolveCap, take: true, backlog: backlog, owed: owed, root: opts.Root}
-			resolved, err := reresolveIncremental(ctx, reg, runID, plan, false, lim)
+			resolved, err := reresolveIncremental(ctx, reg, runID, plan, 0, lim)
 			if err != nil {
 				return len(paths), fmt.Errorf("incremental resolve: %w", err)
 			}
@@ -700,7 +700,7 @@ var afterGoTypesForTest func()
 // ScopedGoFiles); a settle of a persisted queue passes nil, because the files
 // an earlier pass changed are not kept.
 func settleOwedChecked(ctx context.Context, reg *registry.Registry, runID int64, root string, session *gotypes.Session, gv GoVariants, owed registry.ResolveOwed, goFiles []string, wide ResolveOptions) (typed bool, sessionHits int, err error) {
-	if owed.Binders || owed.GoMounts || owed.RouteMounts {
+	if owed.Binders || owed.GoMounts || owed.RouteMounts != 0 {
 		endBinders := phasetrace.Begin("update", "run-wide binders")
 		err := RunWideBinders(ctx, reg, runID, withMounts(wide, owed))
 		endBinders()
@@ -745,7 +745,7 @@ func recoverQueuedChanges(ctx context.Context, reg *registry.Registry, runID int
 		return 0, fmt.Errorf("plan re-resolution: %w", err)
 	}
 	lim := resolveLimit{cap: opts.ResolveCap, take: opts.ResolveCap > 0, backlog: backlog, owed: owed, root: opts.Root}
-	resolved, err := reresolveIncremental(ctx, reg, runID, plan, true, lim)
+	resolved, err := reresolveIncremental(ctx, reg, runID, plan, registry.RouteLangsAll, lim)
 	if err != nil {
 		return 0, fmt.Errorf("incremental resolve: %w", err)
 	}
@@ -773,6 +773,7 @@ func recoverQueuedChanges(ctx context.Context, reg *registry.Registry, runID int
 // withMounts is wide with the router-mount passes owed this settle left in.
 func withMounts(wide ResolveOptions, owed registry.ResolveOwed) ResolveOptions {
 	wide.SkipGoMounts = !owed.GoMounts
-	wide.SkipRouteMounts = !owed.RouteMounts
+	wide.SkipRouteMounts = owed.RouteMounts == 0
+	wide.RouteLangs = owed.RouteMounts
 	return wide
 }

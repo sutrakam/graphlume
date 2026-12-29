@@ -664,7 +664,7 @@ func TestRouteMountTouchedNeverReadsThroughASymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	changes := []FileChange{{Path: "leak.py", Kind: ChangeAdded, SkipReason: fs.SkipSymlinkEscape}}
-	if routeMountTouched(context.Background(), h.reg, h.runID, h.root, changes) {
+	if routeMountTouched(context.Background(), h.reg, h.runID, h.root, changes) != 0 {
 		t.Error("a link was read as declaring a route mount")
 	}
 }

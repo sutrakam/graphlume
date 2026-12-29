@@ -176,11 +176,16 @@ func TestResolvePyModule(t *testing.T) {
 		{"svc/api/v.py", ".orders", "svc/api/orders.py", false},
 		{"svc/api/deep/v.py", "..orders", "svc/api/orders.py", false},
 		{"svc/main.py", "fastapi_users", "", false}, // outside the repository
+		{"pkg/v.py", ".", "pkg/__init__.py", false},
+		{"pkg/deep/v.py", "..", "pkg/__init__.py", false},
 	}
 	for _, c := range cases {
 		got, tie := resolvePyModule(c.importer, c.module, files)
 		if got != c.want || tie != c.tie {
 			t.Errorf("resolvePyModule(%q, %q) = %q, %v; want %q, %v", c.importer, c.module, got, tie, c.want, c.tie)
+		}
+		if got, tie := newPyModules(files).resolve(c.importer, c.module); got != c.want || tie != c.tie {
+			t.Errorf("pyModules.resolve(%q, %q) = %q, %v; want %q, %v", c.importer, c.module, got, tie, c.want, c.tie)
 		}
 	}
 }

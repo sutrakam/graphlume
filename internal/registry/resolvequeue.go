@@ -12,20 +12,45 @@ import (
 // ResolveOwed is what a pass deferred until its queue is empty: the run-wide
 // passes that would otherwise run once per step.
 type ResolveOwed struct {
-	GoTypes     bool // the Go type check
-	Binders     bool // route mounts, handlers, client calls, deployment units, event merge
-	GoMounts    bool // the Go router mounts, when a Go file or go.mod changed
-	RouteMounts bool // the Python/Express router mounts, when a route changed
+	GoTypes  bool // the Go type check
+	Binders  bool // route mounts, handlers, client calls, deployment units, event merge
+	GoMounts bool // the Go router mounts, when a Go file or go.mod changed
+	// RouteMounts is the languages whose router mounts run, when a route of
+	// theirs changed.
+	RouteMounts RouteLangs
 }
 
+// RouteLangs is a set of the languages whose routes are mounted from files of
+// that language alone. The database stores it as a number, so a value keeps
+// its meaning.
+type RouteLangs uint16
+
+// RouteLangsAll is every language: 1, which is what a build that recorded
+// only whether mounts were owed wrote.
+const RouteLangsAll RouteLangs = 1
+
+// The languages. Java and Kotlin are one: each reads the other's constants.
+const (
+	RoutePython RouteLangs = 2 << iota
+	RouteJS
+	RouteCSharp
+	RoutePHP
+	RouteRust
+	RouteJVM
+	RouteSwift
+)
+
+// Has reports whether l takes in lang.
+func (l RouteLangs) Has(lang RouteLangs) bool { return l&(lang|RouteLangsAll) != 0 }
+
 // Any reports whether anything is owed.
-func (o ResolveOwed) Any() bool { return o.GoTypes || o.Binders || o.GoMounts || o.RouteMounts }
+func (o ResolveOwed) Any() bool { return o.GoTypes || o.Binders || o.GoMounts || o.RouteMounts != 0 }
 
 // Or is what either owes.
 func (o ResolveOwed) Or(p ResolveOwed) ResolveOwed {
 	return ResolveOwed{
 		GoTypes: o.GoTypes || p.GoTypes, Binders: o.Binders || p.Binders,
-		GoMounts: o.GoMounts || p.GoMounts, RouteMounts: o.RouteMounts || p.RouteMounts,
+		GoMounts: o.GoMounts || p.GoMounts, RouteMounts: o.RouteMounts | p.RouteMounts,
 	}
 }
 
@@ -203,7 +228,7 @@ func writeQueueTx(ctx context.Context, tx *sql.Tx, runID int64, paths []string, 
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO resolve_owed(index_run_id, go_types, binders, go_mounts, route_mounts)
 			VALUES (?, ?, ?, ?, ?)`, runID, boolToInt(owed.GoTypes), boolToInt(owed.Binders),
-			boolToInt(owed.GoMounts), boolToInt(owed.RouteMounts)); err != nil {
+			boolToInt(owed.GoMounts), int(owed.RouteMounts)); err != nil {
 			return fmt.Errorf("registry: resolve owed: %w", err)
 		}
 	}
@@ -215,7 +240,8 @@ type queryRower interface {
 }
 
 func readOwed(ctx context.Context, q queryRower, runID int64) (ResolveOwed, error) {
-	var g, b, gm, rm int
+	var g, b, gm int
+	var rm RouteLangs
 	err := q.QueryRowContext(ctx, `
 		SELECT go_types, binders, go_mounts, route_mounts FROM resolve_owed WHERE index_run_id = ?`, runID).
 		Scan(&g, &b, &gm, &rm)
@@ -225,7 +251,7 @@ func readOwed(ctx context.Context, q queryRower, runID int64) (ResolveOwed, erro
 	if err != nil {
 		return ResolveOwed{}, fmt.Errorf("registry: resolve owed: %w", err)
 	}
-	return ResolveOwed{GoTypes: g == 1, Binders: b == 1, GoMounts: gm == 1, RouteMounts: rm == 1}, nil
+	return ResolveOwed{GoTypes: g == 1, Binders: b == 1, GoMounts: gm == 1, RouteMounts: rm}, nil
 }
 
 // RestampAndQueueAll records that version now produces the run and queues
