@@ -13,6 +13,7 @@ import (
 
 func main() {
 	parse.EnableHeapCeilingUnlessSet()
+	cli.ExtendPath()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := cli.Execute(ctx)
 	stop()
