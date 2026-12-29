@@ -56,7 +56,7 @@ func (g *schemaGuard) middleware(root, dbPath string, db *sql.DB) sdk.Middleware
 				if err := g.check(ctx, db); schemaMoved(err) != nil {
 					res := unreadable(root, dbPath, err)
 					res.IsError = true
-					return res, nil
+					return res, nil //nolint:nilerr // the error is the tool result the caller reads
 				}
 			}
 			return next(ctx, method, req)
