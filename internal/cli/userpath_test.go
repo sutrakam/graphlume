@@ -66,3 +66,32 @@ func TestToolsOfAShellProfileAreFound(t *testing.T) {
 		t.Errorf("extending twice changed the path: %s", again)
 	}
 }
+
+// TestNoVersionManagerShimIsAdded: a shim runs the version the repository
+// being indexed names, so the repository would choose the program.
+func TestNoVersionManagerShimIsAdded(t *testing.T) {
+	home := t.TempDir()
+	shims := []string{
+		filepath.Join(home, ".volta", "bin"),
+		filepath.Join(home, ".asdf", "shims"),
+		filepath.Join(home, ".local", "share", "mise", "shims"),
+	}
+	real := filepath.Join(home, ".asdf", "installs", "nodejs", "22.1.0", "bin")
+	for _, d := range append([]string{real}, shims...) {
+		if err := os.MkdirAll(d, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, "node"), []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // G306: a stand-in program
+			t.Fatal(err)
+		}
+	}
+	got := strings.Join(userToolDirs(home), "\n")
+	for _, d := range shims {
+		if strings.Contains(got, d) {
+			t.Errorf("a shim folder is searched: %s", d)
+		}
+	}
+	if !strings.Contains(got, real) {
+		t.Errorf("the installed Node is not searched:\n%s", got)
+	}
+}

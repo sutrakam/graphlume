@@ -23,12 +23,19 @@ func userToolDirs(home string) []string {
 		dirs = append(dirs,
 			filepath.Join(home, ".local", "bin"),
 			filepath.Join(home, ".cargo", "bin"),
-			filepath.Join(home, ".volta", "bin"),
-			filepath.Join(home, ".local", "share", "mise", "shims"),
-			filepath.Join(home, ".asdf", "shims"),
 		)
-		if d := nvmNodeBin(filepath.Join(home, ".nvm")); d != "" {
-			dirs = append(dirs, d)
+		// The installed Node itself, never a version manager's shims (volta,
+		// mise, asdf): a shim picks its version, and may fetch it, from files
+		// in the working directory, which is the repository being indexed.
+		for _, d := range []string{
+			nvmNodeBin(filepath.Join(home, ".nvm")),
+			newestNodeBin(filepath.Join(home, ".volta", "tools", "image", "node"), ""),
+			newestNodeBin(filepath.Join(home, ".local", "share", "mise", "installs", "node"), ""),
+			newestNodeBin(filepath.Join(home, ".asdf", "installs", "nodejs"), ""),
+		} {
+			if d != "" {
+				dirs = append(dirs, d)
+			}
 		}
 		dirs = append(dirs, filepath.Join(home, "go", "bin"))
 	}
@@ -38,47 +45,52 @@ func userToolDirs(home string) []string {
 // nvmNodeBin is the bin folder of the Node nvm would use: the version its
 // default alias names, or the newest installed.
 func nvmNodeBin(nvm string) string {
-	entries, err := os.ReadDir(filepath.Join(nvm, "versions", "node"))
-	if err != nil {
-		return ""
-	}
 	want := ""
 	if b, err := os.ReadFile(filepath.Join(nvm, "alias", "default")); err == nil { //nolint:gosec // G304: a fixed file in the user's own nvm folder
 		want = strings.TrimPrefix(strings.TrimSpace(string(b)), "v")
 	}
-	var best, bestDefault string
-	var bestV, bestDefaultV []int
+	versions := filepath.Join(nvm, "versions", "node")
+	if want != "" {
+		if d := newestNodeBin(versions, want); d != "" {
+			return d
+		}
+	}
+	return newestNodeBin(versions, "")
+}
+
+// newestNodeBin is the bin folder of the newest Node under versions, a folder
+// of one folder per version; want, when set, limits it to that version or
+// those it begins ("22").
+func newestNodeBin(versions, want string) string {
+	entries, err := os.ReadDir(versions)
+	if err != nil {
+		return ""
+	}
+	var best string
+	var bestV []int
 	for _, e := range entries {
 		v, ok := nodeVersion(e.Name())
-		if !ok {
+		if !ok || !e.IsDir() {
 			continue
 		}
-		bin := filepath.Join(nvm, "versions", "node", e.Name(), "bin")
+		name := strings.TrimPrefix(e.Name(), "v")
+		if want != "" && name != want && !strings.HasPrefix(name, want+".") {
+			continue
+		}
+		bin := filepath.Join(versions, e.Name(), "bin")
 		if fi, err := os.Stat(filepath.Join(bin, "node")); err != nil || !fi.Mode().IsRegular() {
 			continue
 		}
 		if best == "" || slices.Compare(v, bestV) > 0 {
 			best, bestV = bin, v
 		}
-		name := strings.TrimPrefix(e.Name(), "v")
-		if want != "" && (name == want || strings.HasPrefix(name, want+".")) &&
-			(bestDefault == "" || slices.Compare(v, bestDefaultV) > 0) {
-			bestDefault, bestDefaultV = bin, v
-		}
-	}
-	if bestDefault != "" {
-		return bestDefault
 	}
 	return best
 }
 
 func nodeVersion(name string) ([]int, bool) {
-	rest, ok := strings.CutPrefix(name, "v")
-	if !ok {
-		return nil, false
-	}
 	var out []int
-	for _, p := range strings.Split(rest, ".") {
+	for _, p := range strings.Split(strings.TrimPrefix(name, "v"), ".") {
 		n, err := strconv.Atoi(p)
 		if err != nil {
 			return nil, false
