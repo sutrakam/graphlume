@@ -1548,6 +1548,12 @@
                       "checked": {
                         "type": "integer"
                       },
+                      "late": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
                       "out_of_time": {
                         "type": "boolean"
                       },
@@ -1556,6 +1562,12 @@
                       },
                       "same_line": {
                         "type": "integer"
+                      },
+                      "too_common": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
                       },
                       "unchecked": {
                         "type": "string"
@@ -1607,6 +1619,9 @@
                             },
                             "symbol_id": {
                               "type": "integer"
+                            },
+                            "write": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
