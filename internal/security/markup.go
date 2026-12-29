@@ -95,7 +95,7 @@ func elementText(text string, vs, ve int, name string, labelled, whole bool) (sp
 // isCodeName is a dotted name such as process.env.PASSWORD. For scanWhole
 // one with a digit in it is not: it could be a password with a dot.
 func isCodeName(s string, whole bool) bool {
-	return dottedIdentRE.MatchString(s) && !(whole && hasLetterAndDigit(s))
+	return dottedIdentRE.MatchString(s) && (!whole || !hasLetterAndDigit(s))
 }
 
 func isASCII(s string) bool {

@@ -242,7 +242,7 @@ func isReferenceTo(val string) bool {
 
 // isLabel is text of nothing but the names of schemes and credentials.
 func isLabel(s string) bool {
-	for _, w := range strings.FieldsFunc(s, func(r rune) bool { return !(r < 0x80 && isWordByte(byte(r))) || r == '_' }) {
+	for _, w := range strings.FieldsFunc(s, func(r rune) bool { return !isASCIIWord(r) || r == '_' }) {
 		if !isAuthScheme(w) && (!isLetters(w) || classifyKey(w) == keyNone) {
 			return false
 		}
@@ -269,7 +269,7 @@ func isProse(s string) bool {
 }
 
 func isLetters(s string) bool {
-	return strings.IndexFunc(s, func(r rune) bool { return r < 0x80 && (lowerASCII(byte(r)) < 'a' || lowerASCII(byte(r)) > 'z') }) < 0
+	return strings.IndexFunc(s, func(r rune) bool { return r < 0x80 && (r|0x20 < 'a' || r|0x20 > 'z') }) < 0
 }
 
 // isPlainURL is a URL with nobody's password in it, and nothing after it.
@@ -277,7 +277,10 @@ func isPlainURL(val string) bool {
 	return schemeRE.MatchString(val) && !strings.ContainsAny(val, "@\"'`\\")
 }
 
-func isWordRune(r rune) bool { return r >= 0x80 || isWordByte(byte(r)) }
+func isWordRune(r rune) bool { return r >= 0x80 || isASCIIWord(r) }
+
+// isASCIIWord reports an ASCII letter, digit or underscore, as isWordByte.
+func isASCIIWord(r rune) bool { return r >= 0 && r < 0x80 && isWordByte(byte(r)) }
 
 // isAddress is a URL some of which was a reference, and that has no user name
 // or password written in it.
@@ -377,10 +380,10 @@ func referenceLen(s string) int {
 func accessorsLen(s string, n int) int {
 	for n < len(s) {
 		m := n
-		switch {
-		case s[n] == '[':
+		switch s[n] {
+		case '[':
 			m = balanced(s, n, '[', ']')
-		case s[n] == '(':
+		case '(':
 			m = balanced(s, n, '(', ')')
 		default:
 			for _, op := range [...]string{"?->", "->", "::", "?.", "."} {

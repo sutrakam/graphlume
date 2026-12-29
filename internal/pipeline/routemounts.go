@@ -310,14 +310,10 @@ func nodesOf(mounted map[mountNode]string) map[mountNode]bool {
 // whose exported router the file does not say.
 const anyRouter = "*"
 
-// resolveMountChains composes each mounted router's prefix from the chain of
-// mounts above it. A router reached under two different full prefixes, or
-// through a cycle, is counted as ambiguous and left out.
-func resolveMountChains(incoming map[mountNode][]mountEdge, st RouteMountStats) (map[mountNode]string, RouteMountStats) {
-	out, _, st := resolveMountChainsFull(incoming, st)
-	return out, st
-}
-
+// resolveMountChainsFull composes each mounted router's prefix from the chain
+// of mounts above it. A router reached under two different full prefixes, or
+// through a cycle, is counted as ambiguous, left out, and returned in the
+// second map.
 func resolveMountChainsFull(incoming map[mountNode][]mountEdge, st RouteMountStats) (map[mountNode]string, map[mountNode]bool, RouteMountStats) {
 	edgesOf := func(n mountNode) []mountEdge {
 		edges := incoming[n]

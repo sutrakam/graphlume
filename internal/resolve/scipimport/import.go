@@ -1122,7 +1122,7 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (res ImportResult, e
 					}
 					refLines = lines
 				}
-				if _, ok := refLines[r.Evidence.Range.Start.Line]; !ok && !(f.NoExtents && encl && holdsUses(kindOf[src], f.Tool.Name)) {
+				if _, ok := refLines[r.Evidence.Range.Start.Line]; !ok && (!f.NoExtents || !encl || !holdsUses(kindOf[src], f.Tool.Name)) {
 					rest = append(rest, r)
 					continue
 				}

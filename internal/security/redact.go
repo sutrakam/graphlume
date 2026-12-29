@@ -509,7 +509,7 @@ func appendAssignments(out []span, text string, f format) []span {
 		}
 
 		val := text[vs:ve]
-		if literalOnly && !quoted && !(credentialLiteral(val) && hasLetterAndDigit(val) && strings.IndexByte(val, '(') < 0) {
+		if literalOnly && !quoted && (!credentialLiteral(val) || !hasLetterAndDigit(val) || strings.IndexByte(val, '(') >= 0) {
 			continue
 		}
 		if !quoted {
@@ -963,7 +963,7 @@ func valueAfter(text string, from int, colon bool, f format, open *quotes) (star
 	if o := openingQuote(text, j, len(text)); o >= 0 {
 		j = o
 		q := text[j]
-		if strings.HasPrefix(text[j+1:], string([]byte{q, q})) && !(q == '\'' && f.has(formatYAML)) {
+		if strings.HasPrefix(text[j+1:], string([]byte{q, q})) && (q != '\'' || !f.has(formatYAML)) {
 			// Python's three quotes.
 			end = trimmedLine(text, j+3, len(text))
 			if n := strings.Index(text[j+3:end], text[j:j+3]); n >= 0 {

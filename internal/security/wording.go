@@ -109,11 +109,11 @@ func appendWholeValues(out []span, text string, f format) []span {
 			for b > 0 && (text[b-1] == ' ' || text[b-1] == '\t') {
 				b--
 			}
-			if b == 0 || text[b-1] != ']' && !(text[b-1] == '\n' && f.has(formatJSON)) {
+			if b == 0 || text[b-1] != ']' && (text[b-1] != '\n' || !f.has(formatJSON)) {
 				continue
 			}
 		}
-		after := i
+		var after int
 		key, ok := keyBefore(text, i)
 		if ok {
 			ok = classifyKey(key) == keyStrong
@@ -362,7 +362,7 @@ func valueBelow(out []span, text, key string, sep, sepEnd int, f format) (spans 
 	if i < len(text) && strings.IndexByte("\r\n|>#!&", text[i]) < 0 {
 		return out, sep // before the line's end is looked for: a line can hold many names
 	}
-	if i < len(text) && strings.IndexByte("#!&", text[i]) >= 0 && !(f.has(formatYAML) && opensEntry(text, sep+1)) {
+	if i < len(text) && strings.IndexByte("#!&", text[i]) >= 0 && (!f.has(formatYAML) || !opensEntry(text, sep+1)) {
 		return out, sep
 	}
 	le, next := lineAt(text, i)
@@ -392,7 +392,7 @@ func valueBelow(out []span, text, key string, sep, sepEnd int, f format) (spans 
 	ls := next
 	for {
 		le, next = lineAt(text, ls)
-		if i = skipBlanks(text, ls, le); i < le && !(text[i] == '#' && f.has(formatYAML)) {
+		if i = skipBlanks(text, ls, le); i < le && (text[i] != '#' || !f.has(formatYAML)) {
 			break
 		}
 		if next == le {

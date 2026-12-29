@@ -61,7 +61,8 @@ func yamlLines(text string) []yamlLine {
 
 // yamlKey reads `key:` or `"key":` at i.
 func yamlKey(text string, i, le int) (key string, valueAt int) {
-	s, e := i, i
+	s := i
+	var e int
 	if i < le && (text[i] == '"' || text[i] == '\'') {
 		n := strings.IndexByte(text[i+1:le], text[i])
 		if n < 0 {

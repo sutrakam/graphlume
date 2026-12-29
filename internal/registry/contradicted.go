@@ -111,7 +111,7 @@ func (r *Registry) withdrawContradicted(ctx context.Context, runID int64, scope 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM contradicted_edge`); err != nil {
 		return 0, 0, fmt.Errorf("registry: withdraw contradicted calls: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO contradicted_edge (id) `+contradictedSQL, runID, scope); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO contradicted_edge (id) `+contradictedSQL, runID, scope); err != nil { //nolint:gosec // G202: built only from constant SQL
 		return 0, 0, fmt.Errorf("registry: withdraw contradicted calls: select: %w", err)
 	}
 

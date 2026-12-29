@@ -847,17 +847,6 @@ func (v *codeView) chain(i int) []int {
 	return rev
 }
 
-// chainRoot is the expression a chain starts from: the text before the first
-// call's name, without the joining `.` or `::` (`router` for
-// `router.route('/x').get(h)`, "" for `Router().use(...)`).
-func (v *codeView) chainRoot(i int) string {
-	ch := v.chain(i)
-	if len(ch) == 0 {
-		return ""
-	}
-	return v.recv(v.calls[ch[0]])
-}
-
 // lastPathIdent is the final identifier of a qualified name: `feed` for
 // `listing::feed`, `h.Get` -> `Get`, `Ctl::index` -> `index`.
 func lastPathIdent(s string) string {

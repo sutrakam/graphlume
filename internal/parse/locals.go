@@ -182,7 +182,7 @@ func nearerLocal(a, b localName) bool {
 
 func (t *localTracker) hidden(e localName, at uint32) bool {
 	for _, r := range t.opaque {
-		if r[0] <= at && at < r[1] && !(r[0] <= e.from && e.to <= r[1]) {
+		if r[0] <= at && at < r[1] && (r[0] > e.from || e.to > r[1]) {
 			return true
 		}
 	}

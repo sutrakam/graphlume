@@ -77,8 +77,8 @@ func squirrelBases(_ []byte, tags []ts.Tag) []ts.Tag {
 	for i := range tags {
 		if dot := strings.LastIndexByte(tags[i].Name, '.'); dot >= 0 && tags[i].Kind == "reference.extends" {
 			tags[i].Name = tags[i].Name[dot+1:]
-			tags[i].NameRange.StartByte += uint32(dot + 1)
-			tags[i].NameRange.StartPoint.Column += uint32(dot + 1)
+			tags[i].NameRange.StartByte += clampU32(dot + 1)
+			tags[i].NameRange.StartPoint.Column += clampU32(dot + 1)
 		}
 	}
 	return tags

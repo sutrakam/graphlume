@@ -58,7 +58,7 @@ func appendAuthorization(out []span, text string, f format) []span {
 		} else if !f.has(formatHTTP) {
 			continue
 		}
-		ve := vs
+		var ve int
 		if f.has(formatHTTP) {
 			ve = trimmedLine(text, vs, len(text)) // "Basic user password"
 		} else {
