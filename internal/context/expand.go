@@ -34,6 +34,10 @@ type reach struct {
 // followed and confidence is applied as a discount during ranking, so a
 // weakly-supported path can still surface and says so.
 func expand(ctx context.Context, g Graph, seeds []seed, b Budget, th Thresholds) (map[int64]reach, []string, error) {
+	return expandDir(ctx, g, seeds, b, th, graph.Both)
+}
+
+func expandDir(ctx context.Context, g Graph, seeds []seed, b Budget, th Thresholds, dir graph.Direction) (map[int64]reach, []string, error) {
 	if len(seeds) == 0 || g == nil {
 		return map[int64]reach{}, nil, nil
 	}
@@ -49,7 +53,7 @@ func expand(ctx context.Context, g Graph, seeds []seed, b Budget, th Thresholds)
 		MaxDepth:       b.MaxGraphDepth,
 		MaxNodes:       th.MaxGraphNodes,
 		HubDegreeLimit: b.HubDegreeLimit,
-		Direction:      graph.Both,
+		Direction:      dir,
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("context: expand from %d seed(s): %w", len(roots), err)

@@ -89,7 +89,8 @@ verification scan and automatic rollback on any failure.
   |                     runtime). Query layers over the graph. None parse.     |
   |                              |                                             |
   |  mcp / cli          internal/mcp (`graphlume serve`)   internal/cli          |
-  |                     bounded, framed responses over stdio; 24 CLI commands  |
+  |                     bounded, framed responses over stdio; default --help   |
+  |                     lists the agent path, `help --all` lists every command |
   |                              |                                             |
   +------------------------------v---------------------------------------------+
                                  |
