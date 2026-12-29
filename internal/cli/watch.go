@@ -423,7 +423,7 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 
 	// update brings the index up to date with the tree: in slices, or by a
 	// rebuild when the change is that large.
-	update := func(why string) (pipeline.IncrementalStats, error) {
+	runUpdate := func(why string) (pipeline.IncrementalStats, error) {
 		lastActive = time.Now()
 		if err := reopen(); err != nil {
 			return pipeline.IncrementalStats{}, err
@@ -467,6 +467,15 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 			log.Info("index rebuilt", "symbols", current.SymbolsFound, "took", time.Since(start).Round(time.Millisecond))
 		}
 		return pipeline.IncrementalStats{Modified: int64(bulk.Changed)}, nil
+	}
+	outcome := watchOutcome{metaDir: filepath.Dir(dbPath)}
+	update := func(why string) (pipeline.IncrementalStats, error) {
+		start := time.Now()
+		stats, err := runUpdate(why)
+		if ctx.Err() == nil {
+			outcome.note(start, time.Since(start), err)
+		}
+		return stats, err
 	}
 	// A full disk pauses the writer: retrying each edit fails the same way,
 	// so the watcher says so once, notes that the index is behind
@@ -611,6 +620,11 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 					continue
 				}
 			}
+			if outcome.retryDue(time.Now()) {
+				// The edits of a failed update are not in the index, and no
+				// further edit need ever come.
+				markPending(metaDir)
+			}
 			if _, opInProgress := git.OperationInProgress(cfg.RepoRoot); !opInProgress {
 				if _, err := os.Stat(pendingPath); err == nil && !held() {
 					deferral.Done()
@@ -620,6 +634,11 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 					}
 					if pauseIfFull(err) {
 						continue
+					}
+					if err != nil && !errors.Is(err, fs.ErrLocked) && ctx.Err() == nil {
+						// Tried again when outcome says so, not every second.
+						_ = os.Remove(pendingPath)
+						log.Error("index update failed; it is tried again by itself", "error", err)
 					}
 					if err == nil {
 						_ = os.Remove(pendingPath)

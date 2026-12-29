@@ -95,7 +95,7 @@ func Read(metaDir, dbPath string, committed bool, q Queue, now time.Time) Health
 	case !committed && h.LockHeld:
 		h.State, h.Why = StateRebuilding, "the first index is being built"
 	case h.LastOutcome == "failed":
-		h.State, h.Why = StateStuck, "the last background index failed: "+last.Error
+		h.State, h.Why = StateStuck, "the last background index failed: "+last.Error+"; run graphlume index to bring the index up to date"
 	case work && !h.LockHeld && !lastAt.IsZero() && now.Sub(lastAt) > StuckAfter:
 		h.State, h.Why = StateStuck, "work is left and no index has run for "+now.Sub(lastAt).Round(time.Minute).String()+"; run graphlume index"
 	case work:
