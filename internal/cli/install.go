@@ -404,6 +404,9 @@ func installClients(home, root string, spec agentServerSpec, createAll, dryRun, 
 		var entry agentServerSpec
 		if isProjectScoped(c, root) {
 			entry = projectLevelSpec(spec, root)
+			if c.WorkspaceVar != "" {
+				entry.Args = append([]string{"--project", c.WorkspaceVar}, entry.Args...)
+			}
 		} else {
 			entry = userLevelSpec(spec, root)
 			if c.GUI {

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/sutrakam/graphlume/internal/store"
 )
 
@@ -41,6 +43,25 @@ func (g *schemaGuard) check(ctx context.Context, db *sql.DB) error {
 		return &store.ErrSchemaOutdated{Found: v, Wanted: g.want}
 	}
 	return nil
+}
+
+// middleware answers a tool call with what to do once the index was migrated
+// under a running server. A desktop client keeps its server through an
+// upgrade of graphlume; the old one went on querying tables that had changed
+// and answered "no such column", or could have answered wrongly.
+func (g *schemaGuard) middleware(root, dbPath string, db *sql.DB) sdk.Middleware {
+	return func(next sdk.MethodHandler) sdk.MethodHandler {
+		return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+			if method == "tools/call" {
+				if err := g.check(ctx, db); schemaMoved(err) != nil {
+					res := unreadable(root, dbPath, err)
+					res.IsError = true
+					return res, nil
+				}
+			}
+			return next(ctx, method, req)
+		}
+	}
 }
 
 // errSchemaMoved is how a watcher reports that its index was migrated or

@@ -285,6 +285,11 @@ func newRoot(g *Global) *cobra.Command {
 					return err
 				}
 			}
+			if strings.HasPrefix(g.Project, "${") {
+				// A client that does not know its own workspace variable passes
+				// it on as written; the working directory decides then.
+				g.Project = ""
+			}
 			if err := checkAtFlag(cmd, g); err != nil {
 				return err
 			}

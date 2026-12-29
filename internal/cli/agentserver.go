@@ -300,6 +300,9 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 		cleanup()
 		return nil, nil, err
 	}
+	if sg, err := newSchemaGuard(ctx, db.DB); err == nil {
+		srv.AddReceivingMiddleware(sg.middleware(cfg.RepoRoot, dbPath, db.DB))
+	}
 	if !opts.noReopen {
 		ro := &indexReopener{ctx: ctx, g: g, opts: opts, dbPath: dbPath, opened: openedInfo}
 		srv.AddReceivingMiddleware(ro.middleware)

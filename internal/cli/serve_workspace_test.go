@@ -70,6 +70,10 @@ func TestWorkspaceDiscoveryWithoutRoots(t *testing.T) {
 		if err := os.MkdirAll(d, 0o750); err != nil {
 			t.Fatal(err)
 		}
+		// An empty folder in no repository is not taken for a project.
+		if err := os.WriteFile(filepath.Join(d, "main.go"), []byte("package main\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	t.Run("--project", func(t *testing.T) {

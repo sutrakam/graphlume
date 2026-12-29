@@ -74,6 +74,10 @@ type mcpClient struct {
 	// profile with more is warned about. DefaultProfile is the profile its
 	// entry names when `install` is not given one.
 	ToolLimit int
+	// WorkspaceVar is what the client replaces with the project's folder in a
+	// project-level entry, for one that starts servers somewhere else. The
+	// committed file then names the project and no path of this machine.
+	WorkspaceVar string
 	// Hook registers the read and search interception in the client's own
 	// settings file; nil when GraphLume has none for the client.
 	Hook           *clientHook
@@ -210,7 +214,7 @@ func mcpClients(home, root string) []mcpClient {
 		{Name: "Cursor", Path: filepath.Join(home, ".cursor", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			ToolLimit: cursorToolLimit, DefaultProfile: config.MCPStandard, Docs: "https://cursor.com/docs/context/mcp"},
 		{Name: "Cursor (this project)", Path: filepath.Join(root, ".cursor", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
-			DetectDirs: []string{filepath.Join(root, ".cursor")}, ToolLimit: cursorToolLimit, DefaultProfile: config.MCPStandard, Docs: "https://cursor.com/docs/context/mcp"},
+			DetectDirs: []string{filepath.Join(root, ".cursor")}, WorkspaceVar: "${workspaceFolder}", ToolLimit: cursorToolLimit, DefaultProfile: config.MCPStandard, Docs: "https://cursor.com/docs/context/mcp"},
 		{Name: "Devin Desktop", Path: filepath.Join(devinDir, "mcp_config.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectBins: []string{"devin"}, Docs: "https://docs.devin.ai/windsurf/plugins/cascade/mcp.md"},
 		{Name: "Factory Droid", Path: filepath.Join(home, ".factory", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,

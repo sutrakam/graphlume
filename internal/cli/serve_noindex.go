@@ -361,7 +361,7 @@ const noIndexSummary = "UNKNOWN — GraphLume is running, but this project has n
 // there could not be opened, which is another answer (unreadable).
 func (p *pendingServer) absent(openErr error) *sdk.CallToolResult {
 	root, db := p.location()
-	if err := refuseBroadRoot(root); err != nil {
+	if err := refuseBroadRoot(root); err != nil || p.inNoProject(root) {
 		return p.startedOutside(root)
 	}
 	if openErr != nil {
@@ -424,6 +424,7 @@ func unreadable(root, db string, openErr error) *sdk.CallToolResult {
 		}
 		notes = append(notes, running)
 		next = "Upgrade that binary, or point the agent's server entry at a newer one, then restart the agent's GraphLume server. " +
+			"If graphlume was upgraded while this server ran, only the restart is needed: quit the agent's application fully and open it again, as a new chat keeps the old server. " +
 			"The index is fine: do not rebuild or delete it."
 	case errors.As(openErr, &outdated):
 		summary = "UNKNOWN — this project's index was made by an older graphlume and needs upgrading, so no tool can answer."
@@ -775,7 +776,7 @@ func (p *pendingServer) middleware(next sdk.MethodHandler) sdk.MethodHandler {
 			if p.unopened {
 				state = unopenedInstructions
 			}
-			if root, _ := p.location(); refuseBroadRoot(root) != nil {
+			if root, _ := p.location(); refuseBroadRoot(root) != nil || p.inNoProject(root) {
 				state = outsideInstructions
 			}
 			switch r := res.(type) {
@@ -930,6 +931,35 @@ func (p *pendingServer) closeAuditLocked() {
 	}
 }
 
+// inNoProject is holdsNoProject for a folder nobody named: one given by
+// --project is the project, whatever it holds yet.
+func (p *pendingServer) inNoProject(root string) bool {
+	p.mu.Lock()
+	named := p.g.Project != ""
+	p.mu.Unlock()
+	return !named && holdsNoProject(root)
+}
+
+// holdsNoProject reports whether root is a folder in no repository with
+// nothing in it to index. An agent host starts servers in a folder of its own
+// (~/.grok/agent-host-daemon/daemon-cwd), and the answer told the agent to
+// build an index there.
+func holdsNoProject(root string) bool {
+	if !outsideAnyRepository(root) {
+		return false
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), ".") {
+			return false
+		}
+	}
+	return true
+}
+
 const startedOutsideSummary = "GraphLume was started outside any project, so no tool can answer."
 
 // startedOutside is the answer when the server's folder is the home
@@ -948,7 +978,8 @@ func (p *pendingServer) startedOutside(root string) *sdk.CallToolResult {
 	notes := []string{
 		"Started in: " + root + " (not a project folder)",
 		how,
-		"Start the agent in the project's folder (the entries 'graphlume install' writes rely on that), or give GraphLume's server entry --project <the project's path>.",
+		"Start the agent in the project's folder (the entries 'graphlume install' writes rely on that), or give GraphLume's server entry --project <the project's path>. " +
+			"In Cursor, run 'graphlume install --local --client cursor' in the project: it writes .cursor/mcp.json, which names the project.",
 		"Do not build an index here. If the project already has one (graphlume status in its folder says so), nothing needs rebuilding.",
 	}
 	text := startedOutsideSummary + "\n\n" + strings.Join(notes, "\n") + "\n"
