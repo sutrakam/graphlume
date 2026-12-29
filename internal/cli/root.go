@@ -438,6 +438,7 @@ func newRoot(g *Global) *cobra.Command {
 	refuseStrayArgs(root)
 	registerCompletions(root)
 	applyCommandGroups(root)
+	applyShortHelp(root)
 	addActivity(root, g)
 	origHelp := root.HelpFunc()
 	root.SetHelpFunc(func(cmd *cobra.Command, args []string) {

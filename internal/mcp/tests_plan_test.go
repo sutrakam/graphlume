@@ -128,6 +128,29 @@ func TestTestsKeepsItsRowsWhenTheRunCommandIsLong(t *testing.T) {
 			t.Errorf("run note of %d bytes does not point at test_plan: %.200s", len(n), n)
 		}
 	}
+	if len(text) > 24*1024 {
+		t.Errorf("tests answer is %d bytes, want at most 24 KiB", len(text))
+	}
+}
+
+// TestTestsAndPlanAnswersStayInsideTheInlineBudget: a widely tested symbol
+// must not blow the host's inline cap on the default profiles.
+func TestTestsAndPlanAnswersStayInsideTheInlineBudget(t *testing.T) {
+	parallelTest(t)
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/shop\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sess := newGraphTestServerAt(t, root, seedManyTestedSave(80))
+	for _, tool := range []string{"tests", "plan"} {
+		text, res := answer(t, sess, tool, map[string]any{"symbol": "Save"})
+		if res.IsError {
+			t.Fatalf("%s failed:\n%s", tool, text)
+		}
+		if len(text) > 24*1024 {
+			t.Errorf("%s answer is %d bytes, want at most 24 KiB", tool, len(text))
+		}
+	}
 }
 
 // seedTwoTestedFiles is Save (store/store.go) and Load (store/load.go), each

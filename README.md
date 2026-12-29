@@ -348,7 +348,7 @@ Details for each agent: [coding agents](docs/guides/coding-agents.md).
 | `minimal` | 8 | The default: search, symbols, callers and task context |
 | `standard` | 21 | Adds impact, tests, planning, rename, routes and tables |
 | `full` | 55 | Everything, including policy, dependencies, events and tracing |
-| `compact` | 1 | One front-door tool of about 1,470 tokens |
+| `compact` | 1 | One front-door tool of about 1,468 tokens |
 
 Change it with `--profile <name>` or `mcp.profile` in `.graphlume.yml`. Reference: [MCP tools](docs/reference/mcp-tools.md).
 

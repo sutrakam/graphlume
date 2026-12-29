@@ -45,9 +45,11 @@ import (
 func newAccuracyCmd(g *Global) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "accuracy",
-		Short: "Measure resolution precision, recall and F1 against an imported compiler index",
-		Long: `Reports how accurate GraphLume is on THIS repository, adjudicated against the
-compiler index YOU imported — per confidence tier and per language.
+		Short: "Compare this index with GraphLume's own imported compiler facts",
+		Long: `Reports how this index compares with GraphLume's own imported compiler
+facts on THIS repository — per confidence tier and per language. This is not
+an independent judge: the compiler index was imported by GraphLume, and the
+heuristic graph is scored against those facts.
 
 Precision alone cannot answer the question a change-safety tool is asked. A
 resolver that emits one edge and stays silent everywhere else scores 100%

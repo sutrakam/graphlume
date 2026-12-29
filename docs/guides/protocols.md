@@ -252,15 +252,15 @@ on this build:
 
 | Profile | Tools | Per request, as sent | Name, description and input schema alone |
 |---|---|---|---|
-| `compact` | 1 (`graphlume`, a front door to all the others) | about 1,580 tokens | about 1,470 |
-| `minimal` (default for `serve`) | 8 | about 3,990 tokens | about 3,180 |
-| `standard` | 21 | about 13,740 tokens | about 9,220 |
-| `full` | 55 (56 over stdio or with an estate) | about 29,900 tokens | about 18,620 |
+| `compact` | 1 (`graphlume`, a front door to all the others) | about 1,530 tokens | about 1,468 |
+| `minimal` (default for `serve`) | 8 | about 3,565 tokens | about 3,184 |
+| `standard` | 21 | about 12,640 tokens | about 9,216 |
+| `full` | 55 (56 over stdio or with an estate) | about 26,105 tokens | about 18,618 |
 
 "As sent" is the whole `tools/list` answer, output schemas and annotations
 included; a client that passes only the name, description and input schema on to
 the model pays the last column. Tokens are estimated as bytes divided by four,
-measured on 2026-12-29. Set the profile in `.graphlume.yml`:
+measured on 2026-12-30. Set the profile in `.graphlume.yml`:
 
 ```yaml
 mcp: { profile: standard }
