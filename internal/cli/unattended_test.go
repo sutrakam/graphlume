@@ -68,10 +68,10 @@ func TestAServerSaysSoWhenItsIndexWasUpgradedUnderIt(t *testing.T) {
 func TestCursorsProjectEntryNamesTheWorkspace(t *testing.T) {
 	home, root := isolateHome(t), t.TempDir()
 	path := filepath.Join(root, ".cursor", "mcp.json")
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := installClients(home, root, testSpec, true, false, true, []string{"cursor"}); err != nil {
+	// As the server's own message has the user run it, in a project Cursor has
+	// left nothing in, on a machine whose PATH does not show it.
+	t.Setenv("PATH", t.TempDir())
+	if _, err := installClients(home, root, testSpec, false, false, true, []string{"cursor"}); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(path) //nolint:gosec // G304: the test's own file

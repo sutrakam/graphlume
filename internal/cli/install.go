@@ -380,7 +380,9 @@ func installClients(home, root string, spec agentServerSpec, createAll, dryRun, 
 			if _, err := os.Stat(c.Path); err != nil {
 				continue
 			}
-		} else if !createAll && !clientInstalled(c) {
+		} else if named := projectOnly && len(only) > 0; !createAll && !named && !clientInstalled(c) {
+			// A client named for this project is wanted here: its folder is
+			// what this makes, so its absence says nothing.
 			results = append(results, installResult{Client: c.Name, Path: c.Path, Action: "skipped", Note: "not detected"})
 			continue
 		}
@@ -642,7 +644,8 @@ Kiro, LM Studio, mcphub.nvim, Qoder CLI, Qwen Code, Tabnine CLI, VS Code
 which are detected here and the manual step for the rest.
 
 A client counts as detected when its config file, config directory or command
-exists. Pass --create to write every client's file regardless. A file GraphLume
+exists. Pass --create to write every client's file regardless; --local with
+--client <name> writes that client's project file without detecting it. A file GraphLume
 cannot merge safely (for example JSON with comments) is reported with the manual
 step and left untouched.
 
