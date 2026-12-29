@@ -118,6 +118,7 @@ func switchChanges(ctx context.Context, reg *registry.Registry, runID int64, wal
 	same := func(f *model.File, fi iofs.FileInfo) bool { return sameAsIndexed(probe, f, fi, run.StartedUnix) }
 	ignored := walker.IgnorePredicate()
 	deeper := deeperIgnore(probe)
+	staged := walker.StagedFiles()
 	seen := map[string]bool{}
 	for _, p := range named {
 		p = strings.TrimSuffix(p, "/")
@@ -153,6 +154,12 @@ func switchChanges(ctx context.Context, reg *registry.Registry, runID int64, wal
 		f := have[p]
 		switch {
 		case taken && f == nil:
+			if _, ok := staged[p]; ok {
+				// Written by a compiler pass, not the user (fs.StagedFiles).
+				if sum, err := probe.Hash(p); err == nil && staged.Is(p, sum) {
+					continue
+				}
+			}
 			changes = append(changes, FileChange{Path: p, Kind: ChangeAdded})
 		case taken:
 			// A commit of edits the index already took in names files

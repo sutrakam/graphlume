@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	acqfs "github.com/sutrakam/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/proofcache"
 )
 
 // Files the compiler pass writes into the user's tree, and how a crash is
@@ -26,17 +27,14 @@ import (
 // The ledger records each file before the indexers run. The next run removes
 // what a dead run left — but only a file whose content is still exactly what
 // GraphLume wrote, so nothing the user has since edited or created is ever
-// deleted. A tsconfig.json the indexer inferred has no content GraphLume
+// deleted. Every walk of the tree leaves out the same files by the same rule
+// (acquire/fs, staged.go), so a watcher that updates while the indexers run
+// does not index them. A tsconfig.json the indexer inferred has no content GraphLume
 // chose, so it is reported and left in place.
 
-const stagingLedger = "staged-files.json"
+const stagingLedger = proofcache.StagingLedger
 
-type stagedFile struct {
-	Path string `json:"path"`
-	// SHA256 is the digest of what GraphLume wrote; empty for a file a tool
-	// creates during the run (an inferred tsconfig.json).
-	SHA256 string `json:"sha256,omitempty"`
-}
+type stagedFile = proofcache.StagedFile
 
 func fileDigest(path string) (string, bool) {
 	raw, err := os.ReadFile(path) //nolint:gosec // G304: a path from this package's own ledger, inside the repository
