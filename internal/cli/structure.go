@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	stdctx "context"
 	"errors"
 	"fmt"
@@ -721,6 +722,7 @@ func newTestsCmd(g *Global) *cobra.Command {
 	var minConfidence, path string
 	var gaps, selectTests bool
 	var selBase, selEvidence string
+	var limit, offset int
 	cmd := &cobra.Command{
 		Use:   "tests <symbol>",
 		Short: "Find the tests that reach a symbol",
@@ -798,15 +800,31 @@ To find the tests for everything a change touches, use 'graphlume impact'.`,
 			}
 			runnable, helpers := splitRunnableCLI(rep.Tests)
 			plan := tests.MinimalCommands(runnable, tests.RootWorkspace(g.Config().RepoRoot))
+			pageLimit := limit
+			allRows := cmd.Flags().Changed("limit") && limit == 0
+			if !allRows && pageLimit <= 0 {
+				pageLimit = capability.DefaultAnswerItems
+			}
 			if g.JSON {
 				// runnable is the total the tests tool states; tests also lists
 				// the helpers in test files, which a runner does not run.
+				// The default JSON path pages the same way the table does.
+				// --limit 0 is the machine consumer asking for every row.
+				shown := runnable
+				truncated := false
+				if !allRows {
+					shown, _, truncated = capability.Page(runnable, offset, pageLimit)
+				}
+				rep.Tests = append(append([]tests.TestHit{}, shown...), helpers...)
 				return emitJSON(cmd.OutOrStdout(), struct {
 					tests.TestReport
-					Runnable int            `json:"runnable"`
-					Helpers  int            `json:"helpers"`
-					Plan     tests.TestPlan `json:"plan"`
-				}{rep, len(runnable), len(helpers), plan})
+					Runnable  int            `json:"runnable"`
+					Helpers   int            `json:"helpers"`
+					Returned  int            `json:"returned"`
+					Offset    int            `json:"offset"`
+					Truncated bool           `json:"truncated"`
+					Plan      tests.TestPlan `json:"plan"`
+				}{rep, len(runnable), len(helpers), len(shown), offset, truncated, plan})
 			}
 			testArgs := map[string]any{"symbol": name}
 			if minConfidence != "" {
@@ -832,12 +850,42 @@ To find the tests for everything a change touches, use 'graphlume impact'.`,
 			// Helpers in test files (_create, _make_task_at) reach the symbol
 			// too, but a runner never runs them, so they are not tests to
 			// run: listed apart, as tests does, rather than under TEST.
-			tw := tabwriter.NewWriter(out, 0, 8, 2, ' ', 0)
-			fmt.Fprintln(tw, "TEST\tFILE\tKIND\tSIGNAL\tCONFIDENCE")
-			for _, t := range runnable {
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", t.Name, t.FilePath, t.Kind, t.Strongest, t.Confidence)
+			shown := runnable
+			pageTruncated := false
+			if !allRows {
+				shown, _, pageTruncated = capability.Page(runnable, offset, pageLimit)
 			}
-			_ = tw.Flush()
+			var table bytes.Buffer
+			render := func(rows []tests.TestHit) {
+				table.Reset()
+				tw := tabwriter.NewWriter(&table, 0, 8, 2, ' ', 0)
+				fmt.Fprintln(tw, "TEST\tFILE\tKIND\tSIGNAL\tCONFIDENCE")
+				for _, t := range rows {
+					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", t.Name, t.FilePath, t.Kind, t.Strongest, t.Confidence)
+				}
+				_ = tw.Flush()
+			}
+			render(shown)
+			if fitted, dropped := capability.FitPrefix(shown, capability.DefaultAnswerBytes, func(rows []tests.TestHit) int {
+				render(rows)
+				return table.Len()
+			}); dropped > 0 {
+				shown = fitted
+				pageTruncated = true
+				render(shown)
+			}
+			if _, err := out.Write(table.Bytes()); err != nil {
+				return err
+			}
+			if pageTruncated || offset > 0 {
+				from := offset + 1
+				to := offset + len(shown)
+				if len(shown) == 0 {
+					from, to = 0, 0
+				}
+				fmt.Fprintf(out, "Rows %d-%d of %d. Next: graphlume tests %s --offset %d\n",
+					from, to, len(runnable), name, offset+len(shown))
+			}
 			dispatched := 0
 			for _, t := range runnable {
 				if t.Strongest == tests.SignalDispatch {
@@ -881,6 +929,8 @@ To find the tests for everything a change touches, use 'graphlume impact'.`,
 	cmd.Flags().BoolVar(&selectTests, "select", false, "pick the tests a CI run should execute for the commits since --base (takes no symbol)")
 	cmd.Flags().StringVar(&selBase, "base", "", "with --select: the branch the change is compared with (its merge base with HEAD is used)")
 	cmd.Flags().StringVar(&selEvidence, "evidence", "", "with --select: a coverage map measured at the merge base, bound to it by SHA-256")
+	cmd.Flags().IntVar(&limit, "limit", capability.DefaultAnswerItems, "how many tests to list (0 with --json: every row)")
+	cmd.Flags().IntVar(&offset, "offset", 0, "skip this many tests before listing")
 	return cmd
 }
 
@@ -978,12 +1028,24 @@ func writeTestPlan(out io.Writer, plan tests.TestPlan) {
 		return
 	}
 	fmt.Fprintln(out, "\nRun:")
+	const maxRunCommandBytes = 400
 	for _, c := range plan.Commands {
+		line := c.CommandLine()
+		if len(line) > maxRunCommandBytes {
+			line = fmt.Sprintf("%s (runs other tests too: these alone take %d bytes)",
+				c.Wider(maxRunCommandBytes), len(line))
+		}
 		fmt.Fprintf(out, "  %s\n    %d test(s), found by %s, confidence %s\n",
-			c.CommandLine(), len(c.Tests), c.Signal, c.Confidence)
+			line, len(c.Tests), c.Signal, c.Confidence)
 	}
+	shown := 0
 	for _, u := range plan.Unplanned {
+		if shown == 10 {
+			fmt.Fprintf(out, "  %d more test(s) have no command and are run by hand\n", len(plan.Unplanned)-shown)
+			break
+		}
 		fmt.Fprintf(out, "  %s (%s): no command written; %s\n", u.Test, u.File, u.Reason)
+		shown++
 	}
 }
 

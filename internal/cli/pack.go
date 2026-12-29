@@ -23,6 +23,8 @@ func newPackCmd(g *Global) *cobra.Command {
 		Short: "Bundle codebase files into an AI-ready prompt pack with directory tree and secret protection",
 		Long: `Assembles repository source files into an AI-ready XML, Markdown, or JSON bundle.
 Includes an ASCII directory tree, token counts, and automated secret redaction.
+This CLI command bundles files. The MCP pack action outlines named files; it
+does not write this bundle.
 
   graphlume pack
   graphlume pack --format markdown --out prompt.md

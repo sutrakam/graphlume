@@ -36,7 +36,7 @@ func newSetupCmd(g *Global) *cobra.Command {
 	}
 	cmd := &cobra.Command{
 		Use:   "setup",
-		Short: "One-stop zero-config setup: initialize, register MCP in detected agents, and index",
+		Short: "Same as init --all: initialize, register MCP in detected agents, and index",
 		Long: `One-stop zero-config setup command for developers and teams.
 1. Initializes GraphLume registry and schema (.graphlume/index.db).
 2. Auto-detects installed coding agents (Claude Code, Cursor, Windsurf, VS Code, Zed, Copilot, etc.) and registers the GraphLume MCP server idempotently.

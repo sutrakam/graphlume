@@ -22,6 +22,8 @@ func newPlanChangeCmd(g *Global) *cobra.Command {
 		minConfStr string
 		symbols    []string
 		files      []string
+		limit      int
+		offset     int
 	)
 
 	cmd := &cobra.Command{
@@ -95,14 +97,33 @@ index (new, excluded, or misspelled)", not as an error.
 				return fmt.Errorf("plan change: %w", err)
 			}
 
+			allRows := cmd.Flags().Changed("limit") && limit == 0
+			pageLimit := limit
+			if !allRows && pageLimit <= 0 {
+				pageLimit = capability.DefaultAnswerItems
+			}
+			shownSteps := plan.Steps
+			stepsTruncated := false
+			if !allRows {
+				shownSteps, _, stepsTruncated = capability.Page(plan.Steps, offset, pageLimit)
+			}
+
 			if g.JSON {
+				paged := *plan
+				paged.Steps = shownSteps
+				if !allRows {
+					testsPage, _, _ := capability.Page(plan.AffectedTests, 0, pageLimit)
+					paged.AffectedTests = testsPage
+				}
 				// The two fields a Plan keeps out of its own JSON, so the command
 				// that prints the plan does not drop what the agent tool says.
 				return emitJSON(cmd.OutOrStdout(), struct {
-					*planchange.Plan
+					planchange.Plan
 					RiskPartial string              `json:"risk_partial,omitempty"`
 					ValueUse    capability.ValueUse `json:"value_use"`
-				}{plan, plan.RiskPartial, plan.ValueUse})
+					Returned    int                 `json:"returned"`
+					Truncated   bool                `json:"truncated"`
+				}{paged, plan.RiskPartial, plan.ValueUse, len(shownSteps), stepsTruncated})
 			}
 
 			// Human readable output
@@ -140,15 +161,23 @@ index (new, excluded, or misspelled)", not as an error.
 			fmt.Fprintln(out)
 
 			fmt.Fprintln(out, "Execution Sequence:")
-			for _, step := range plan.Steps {
+			for _, step := range shownSteps {
 				loc := ""
 				if step.Path != "" {
 					loc = fmt.Sprintf(" [%s]", step.Path)
 				}
 				fmt.Fprintf(out, "  Step %d: %s%s\n", step.Order, step.Description, loc)
 				if step.Command != "" {
-					fmt.Fprintf(out, "          Run: `%s`\n", step.Command)
+					line := step.Command
+					if len(line) > 400 {
+						line = line[:400] + "…"
+					}
+					fmt.Fprintf(out, "          Run: `%s`\n", line)
 				}
+			}
+			if stepsTruncated || offset > 0 {
+				fmt.Fprintf(out, "Rows %d-%d of %d plan step(s). Next: graphlume plan-change %s --offset %d\n",
+					offset+1, offset+len(shownSteps), len(plan.Steps), targetSymbol, offset+len(shownSteps))
 			}
 			fmt.Fprintln(out)
 
@@ -164,6 +193,8 @@ index (new, excluded, or misspelled)", not as an error.
 	cmd.Flags().StringVar(&minConfStr, "min-confidence", "medium", "Lowest confidence edge to walk (exact, high, medium, low)")
 	cmd.Flags().StringSliceVar(&symbols, "symbols", nil, "dry run: comma-separated symbols the edit will change")
 	cmd.Flags().StringSliceVar(&files, "files", nil, "dry run: comma-separated files the edit will change, relative to the project root")
+	cmd.Flags().IntVar(&limit, "limit", capability.DefaultAnswerItems, "how many plan steps to list (0 with --json: every row)")
+	cmd.Flags().IntVar(&offset, "offset", 0, "skip this many plan steps before listing")
 	return cmd
 }
 

@@ -452,8 +452,11 @@ func newInitCmd(g *Global) *cobra.Command {
 			in := bufio.NewReader(cmd.InOrStdin())
 			// A temporary checkout's build (--at) writes to no one, so it
 			// asks nothing: a question would wait unseen.
+			// Non-interactive init --index still prints the indexer plan and
+			// installs nothing: the help already promises that, and a silent
+			// skip left TypeScript and Python at 0 exact edges with no offer.
 			wantIndexers := !g.ephemeral && (!existed || force || cmd.Flags().Changed("indexers")) &&
-				(withIndexers || (withIndex && setupInteractive()))
+				(withIndexers || withIndex)
 			wantIndexers = wantIndexers && (!g.JSON || assumeYes)
 			if wantIndexers {
 				if note := indexer.HostPlatformProofNote(); note != "" {

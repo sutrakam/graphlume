@@ -10,6 +10,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/graph"
 	"github.com/sutrakam/graphlume/internal/security"
 	"github.com/sutrakam/graphlume/internal/slice"
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -196,9 +198,44 @@ func assemble(ctx context.Context, cache *catalogueCache, reg Registry, g Graph,
 	seeds = addSemanticSeeds(cat, req.Task, seeds, semHits, lexical, expHits, defEvidence, structure, tuning.Thresholds)
 	seeds = addExpansionSeeds(cat, req.Task, intent, expTerms, seeds, lexical, expHits, nearFiles, tuning.Thresholds)
 
-	reached, notes, err := expand(ctx, g, expansionRoots(cat, seeds), budget, tuning.Thresholds)
-	if err != nil {
-		return Pack{}, err
+	question := Classify(req.Task)
+	dir := graph.Both
+	roots := expansionRoots(cat, seeds)
+	skipExpand := false
+	if named := seedsNamed(cat, roots, question.Subject); question.Narrow() && len(named) > 0 {
+		roots = named
+		seeds = named
+		switch question.Kind {
+		case QuestionDefinition:
+			// The definition is the seed. Walking the neighbourhood is what
+			// turned "where is BeginRun defined" into a 2,000-node pack.
+			skipExpand = true
+			pack.Notes = append(pack.Notes, "This question asks where "+question.Subject+" is defined. The pack is that definition. Use symbol for the paged lookup.")
+		case QuestionCallers:
+			budget.MaxGraphDepth = 1
+			tuning.Thresholds.MaxGraphNodes = capability.DefaultAnswerItems + len(roots)
+			dir = graph.Incoming
+			pack.Notes = append(pack.Notes, "This question asks who calls "+question.Subject+". The pack lists that neighbourhood. Use callers for the full paged list.")
+		case QuestionTests:
+			budget.MaxGraphDepth = 4
+			tuning.Thresholds.MaxGraphNodes = capability.DefaultAnswerItems + len(roots)
+			dir = graph.Incoming
+			pack.Notes = append(pack.Notes, "This question asks which tests cover "+question.Subject+". The pack lists that neighbourhood. Use tests for the full paged list.")
+		}
+	}
+
+	var reached map[int64]reach
+	var notes []string
+	if skipExpand {
+		reached = map[int64]reach{}
+		for _, s := range roots {
+			reached[s.symbolID] = reach{}
+		}
+	} else {
+		reached, notes, err = expandDir(ctx, g, roots, budget, tuning.Thresholds, dir)
+		if err != nil {
+			return Pack{}, err
+		}
 	}
 	pack.Notes = append(pack.Notes, notes...)
 	pack.Interpretation = interpret(intent, seedNames(cat, seeds), len(reached))
@@ -338,6 +375,20 @@ func expansionRoots(cat *catalogue, seeds []seed) []seed {
 		return seeds
 	}
 	return roots
+}
+
+// seedsNamed keeps the seeds whose symbol name is the lookup subject.
+func seedsNamed(cat *catalogue, seeds []seed, subject string) []seed {
+	if subject == "" {
+		return nil
+	}
+	var out []seed
+	for _, s := range seeds {
+		if strings.EqualFold(cat.symbols[s.symbolID].Name, subject) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // maxTestsPerFile bounds how many units one test file contributes. A test file
